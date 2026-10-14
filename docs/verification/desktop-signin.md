@@ -117,7 +117,7 @@ home already had dogs and the Mac's dogs stayed (`kept-local`).
 
 For each account (`electron/cloud-ai-accounts.mjs`):
 
-1. The Mac's server lists what can move (`GET /api/laterdog/mac-accounts`,
+1. The Mac's server lists what can move (`GET /api/mac-accounts`,
    desktop-only, `server/laterdog/mac-accounts.ts`): the default Claude login,
    each added Claude account (`claude-<uuid>`) and the ordinary Codex (ChatGPT)
    login, with where the CLI keeps each one. The Keychain item name follows
@@ -133,7 +133,7 @@ For each account (`electron/cloud-ai-accounts.mjs`):
    (no shell; a macOS prompt is acceptable), else the CLI's plaintext
    `.credentials.json`, else Codex's `auth.json` (file storage only; a Codex
    login kept in the Keychain is left out).
-4. It sends `PUT /api/laterdog/accounts/<id>` to the home
+4. It sends `PUT /api/cloud-accounts/<id>` to the home
    (`server/laterdog/home-accounts.ts`), accepted only on a Cloud home and only
    from a bearer session with owner scope (the paired desktop; a browser cookie
    is refused). The home writes the login in the Linux form the CLI reads, into
@@ -203,16 +203,29 @@ pnpm exec vitest run src/components/CloudSignInGate.dom.test.ts \
   src/lib/cloud-sign-in-view.test.ts src/lib/cloud-move-line.test.ts \
   server/laterdog/claude-keychain.test.ts server/laterdog/mac-accounts.test.ts \
   server/laterdog/home-accounts.test.ts server/laterdog/account-handoff.e2e.test.ts \
-  server/plan-usage.test.ts
+  server/laterdog/account-handoff-servers.e2e.test.ts server/plan-usage.test.ts
 ```
 
-`account-handoff.e2e.test.ts` is the fixture proof for the sign-in move: the
-real Mac and home route handlers on loopback HTTP, the real desktop engine, a
-fake Keychain, fixture logins in temporary folders. It covers the happy path, a
-partial failure and its retry, the Mac refusing to start a moved account, the
-home keeping its own sign-in, moving back on sign-out (with the home's
-refreshed token, and without overwriting a newer Mac login), and that no login
-reaches logs, answers, summaries or records.
+Two fixture proofs for the sign-in move, both on fixture logins in temporary
+folders:
+
+- `account-handoff.e2e.test.ts`: the real Mac and home route handlers on
+  loopback HTTP, the real desktop engine and a fake Keychain. It covers the
+  happy path, a partial failure and its retry, the Mac refusing to start a moved
+  account, the home keeping its own sign-in, a Keychain item that cannot be
+  read, moving back on sign-out (with the home's refreshed token, keeping the
+  Keychain item's other keys, and without overwriting a newer Mac login), an
+  account that cannot come back yet, and that no login reaches logs, answers,
+  summaries or records.
+- `account-handoff-servers.e2e.test.ts`: two real `server/index.ts` processes,
+  a Mac and a Cloud home (cloud-home mode, real HMAC pairing, real bearer
+  session, real config saves), with fixture `claude` and `codex` CLIs whose
+  `auth status` / `login status` follow the credential file. Three sign-ins go
+  up, the Mac lists them as unavailable "on My Cloud", the home lists them signed
+  in under the Mac's ids and names, a browser request without the device's
+  bearer is refused, then they come back on sign-out (with a token the home
+  refreshed) and the home is signed out of all three. Neither server log holds
+  a login.
 
 The screens are driven in the real renderer against the fake-engine fixture with
 a scripted desktop bridge. The bridge runs the real `createCloudSignIn`,

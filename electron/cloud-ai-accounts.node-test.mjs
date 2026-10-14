@@ -26,9 +26,9 @@ test("reads Claude's stored login as plain or hex JSON and refuses a dead one", 
 });
 
 test("only talks to this Mac's account routes and to a home over HTTPS", () => {
-  assert.ok(MAC_ACCOUNT_ROUTES.test("/api/laterdog/mac-accounts"));
-  assert.ok(MAC_ACCOUNT_ROUTES.test("/api/laterdog/mac-accounts/claude-0f6c5a52-8d1e-4c3b-9a7e-2b1d0c9e8f7a/hold"));
-  for (const route of ["/api/laterdog/mac-accounts/chatgpt/hold", "/api/workspace-backup/export", "/api/laterdog/mac-accounts/../../x"]) assert.equal(MAC_ACCOUNT_ROUTES.test(route), false);
+  assert.ok(MAC_ACCOUNT_ROUTES.test("/api/mac-accounts"));
+  assert.ok(MAC_ACCOUNT_ROUTES.test("/api/mac-accounts/claude-0f6c5a52-8d1e-4c3b-9a7e-2b1d0c9e8f7a/hold"));
+  for (const route of ["/api/mac-accounts/chatgpt/hold", "/api/workspace-backup/export", "/api/mac-accounts/../../x"]) assert.equal(MAC_ACCOUNT_ROUTES.test(route), false);
   assert.ok(homeOriginAllowed("https://home.fixture.test"));
   assert.ok(homeOriginAllowed("http://127.0.0.1:8123"));
   for (const origin of ["http://home.fixture.test", "https://home.fixture.test/path", "ftp://x", 7]) assert.equal(homeOriginAllowed(origin), false);
@@ -96,7 +96,7 @@ test("does nothing more once every account has moved, and waits for the person a
   const timers = [];
   let listings = 0;
   const localRequest = async route => {
-    if (route === "/api/laterdog/mac-accounts") { listings++; return Response.json({ accounts: [{ instanceId: "codex", kind: "codex", displayName: "ChatGPT", held: false, file: "/fixture/.codex/auth.json" }] }); }
+    if (route === "/api/mac-accounts") { listings++; return Response.json({ accounts: [{ instanceId: "codex", kind: "codex", displayName: "ChatGPT", held: false, file: "/fixture/.codex/auth.json" }] }); }
     return Response.json({ held: true });
   };
   const accounts = createCloudAiAccounts({

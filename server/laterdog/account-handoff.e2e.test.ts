@@ -134,7 +134,7 @@ describe("a signed-in desktop hands its Claude and ChatGPT sign-ins to My Cloud 
         return true;
       }
       if (path === "/api/auth/logout") { json(res, 200, { ok: true }); return true; }
-      const id = /^\/api\/laterdog\/accounts\/([\w.-]+)$/.exec(path)?.[1];
+      const id = /^\/api\/cloud-accounts\/([\w.-]+)$/.exec(path)?.[1];
       if (id && req.method === "PUT" && refuseOnce.delete(id)) { req.resume(); json(res, 503, { error: "busy" }); return true; }
       return false;
     });
@@ -244,9 +244,9 @@ describe("a signed-in desktop hands its Claude and ChatGPT sign-ins to My Cloud 
     const accounts = engine();
     await accounts.ensure(destination());
     await accounts.bringBack(destination());
-    const anonymous = await fetch(`${home.origin}/api/laterdog/accounts/claude/return`, { method: "POST" });
+    const anonymous = await fetch(`${home.origin}/api/cloud-accounts/claude/return`, { method: "POST" });
     expect(anonymous.status).toBe(403);
-    const peek = await fetch(`${mac.origin}/api/laterdog/mac-accounts`);
+    const peek = await fetch(`${mac.origin}/api/mac-accounts`);
     const seen = [logs.join("\n"), JSON.stringify(summaries), records ?? "", await peek.text(), await anonymous.text(),
       ...[macHeldFile(), homeHeldFile()].filter(existsSync).map((file) => readFileSync(file, "utf8")),
       ...allFiles(join(homeData, "providers")).filter((path) => path.endsWith("handoff.json")).map((file) => readFileSync(file, "utf8"))];

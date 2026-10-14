@@ -32,7 +32,7 @@ export interface HomeAccountDeps {
   signedIn(instanceId: string): Promise<boolean | null>;
 }
 
-const ROUTE = /^\/api\/laterdog\/accounts\/([\w.-]+)(\/return|\/keep)?$/;
+const ROUTE = /^\/api\/cloud-accounts\/([\w.-]+)(\/return|\/keep)?$/;
 const MARKER = "handoff.json";
 const FILE_LIMIT = 256 * 1024;
 

@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { Readable } from "node:stream";
 import { AUTO_MOVE_RETRY_MS } from "./cloud-auto-move.mjs";
 
-export const MAC_ACCOUNT_ROUTES = /^\/api\/laterdog\/mac-accounts(?:\/(?:claude|codex|claude-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/hold)?$/;
+export const MAC_ACCOUNT_ROUTES = /^\/api\/mac-accounts(?:\/(?:claude|codex|claude-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/hold)?$/;
 const ACCOUNT_ID = /^(?:claude|codex|claude-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const KEYCHAIN_SERVICE = /^Claude Code-credentials(?:-[0-9a-f]{8})?$/;
 const KEYCHAIN_ACCOUNT = /^[a-zA-Z0-9._-]+$/;
@@ -165,8 +165,8 @@ async function readJson(response, limit = 512 * 1024) {
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null"); } catch { return null; }
 }
 
-const holdRoute = instanceId => `/api/laterdog/mac-accounts/${instanceId}/hold`;
-const homeRoute = instanceId => `/api/laterdog/accounts/${instanceId}`;
+const holdRoute = instanceId => `/api/mac-accounts/${instanceId}/hold`;
+const homeRoute = instanceId => `/api/cloud-accounts/${instanceId}`;
 
 export function createCloudAiAccounts({ localRequest, fetchImpl = fetch, keychain = null, readFile = readSecretFile, writeFile = writeSecretFile,
   read, write, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, retryDelaysMs = AUTO_MOVE_RETRY_MS, onChange = () => {}, log = () => {} }) {
@@ -183,7 +183,7 @@ export function createCloudAiAccounts({ localRequest, fetchImpl = fetch, keychai
     return { status: response.status, body: await readJson(response) };
   }
   async function listed() {
-    const answer = await local("GET", "/api/laterdog/mac-accounts");
+    const answer = await local("GET", "/api/mac-accounts");
     if (answer.status !== 200 || !Array.isArray(answer.body?.accounts)) throw new Error("local_unavailable");
     return answer.body.accounts.map(parseMacAccountSource).filter(Boolean);
   }

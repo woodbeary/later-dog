@@ -27,7 +27,7 @@ export interface MacAccountDeps {
   platform?: NodeJS.Platform;
 }
 
-const ROUTE = /^\/api\/laterdog\/mac-accounts(?:\/([\w.-]+)\/hold)?$/;
+const ROUTE = /^\/api\/mac-accounts(?:\/([\w.-]+)\/hold)?$/;
 const CODEX_STORE = /^\s*cli_auth_credentials_store\s*=\s*["']?(\w+)["']?/m;
 
 const raw = (entry: InstanceConfig): Record<string, unknown> =>

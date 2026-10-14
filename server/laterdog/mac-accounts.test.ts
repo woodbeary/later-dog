@@ -85,34 +85,34 @@ describe("this Mac's Claude and ChatGPT sign-ins, as the desktop app sees them",
 
   it("answers only this Mac's own desktop app, never on a Cloud home", async () => {
     const { deps } = fakeMac();
-    expect((await call({ ...deps, cloudHome: true }, "GET", "/api/laterdog/mac-accounts")).status).toBe(403);
+    expect((await call({ ...deps, cloudHome: true }, "GET", "/api/mac-accounts")).status).toBe(403);
     for (const auth of [
       { kind: "session", via: "bearer", scopes: ["admin", "client"] },
       { kind: "loopback", scopes: ["client"], trust: "service" },
       { kind: "loopback", scopes: ["admin", "client"], localTools: true },
-    ]) expect((await call(deps, "GET", "/api/laterdog/mac-accounts", auth as unknown as RequestAuth)).status).toBe(403);
-    expect((await call(deps, "GET", "/api/laterdog/mac-accounts")).status).toBe(200);
+    ]) expect((await call(deps, "GET", "/api/mac-accounts", auth as unknown as RequestAuth)).status).toBe(403);
+    expect((await call(deps, "GET", "/api/mac-accounts")).status).toBe(200);
   });
 
   it("pauses an account on this Mac before it moves, never while a dog is using it, and lets it go again", async () => {
     const busy = new Set(["codex"]);
     const { deps, reloads } = fakeMac(busy);
-    expect(await call(deps, "PUT", "/api/laterdog/mac-accounts/codex/hold")).toMatchObject({ status: 409, body: { code: "busy" } });
+    expect(await call(deps, "PUT", "/api/mac-accounts/codex/hold")).toMatchObject({ status: 409, body: { code: "busy" } });
     expect(readHeldAccounts(deps.file).size).toBe(0);
     busy.clear();
-    expect(await call(deps, "PUT", "/api/laterdog/mac-accounts/codex/hold")).toMatchObject({ status: 200, body: { held: true } });
+    expect(await call(deps, "PUT", "/api/mac-accounts/codex/hold")).toMatchObject({ status: 200, body: { held: true } });
     expect(heldAccountReason(deps.file, "codex")).toBe(HELD_ACCOUNT_REASON.cloud);
     expect(reloads).toEqual(["codex"]);
-    expect((await call(deps, "PUT", "/api/laterdog/mac-accounts/chatgpt/hold")).status).toBe(404);
-    expect((await call(deps, "PUT", "/api/laterdog/mac-accounts/claudeApi/hold")).status).toBe(404);
-    expect(await call(deps, "DELETE", "/api/laterdog/mac-accounts/codex/hold")).toMatchObject({ status: 200, body: { held: false } });
+    expect((await call(deps, "PUT", "/api/mac-accounts/chatgpt/hold")).status).toBe(404);
+    expect((await call(deps, "PUT", "/api/mac-accounts/claudeApi/hold")).status).toBe(404);
+    expect(await call(deps, "DELETE", "/api/mac-accounts/codex/hold")).toMatchObject({ status: 200, body: { held: false } });
     expect(heldAccountReason(deps.file, "codex")).toBeNull();
   });
 
   it("never starts an account that is on My Cloud: no CLI, no turn, no token refresh on this Mac", async () => {
     const fake = makeFakeDriver({ kind: "claudeAgent" });
     const { deps } = fakeMac();
-    await call(deps, "PUT", `/api/laterdog/mac-accounts/claude-${UUID}/hold`);
+    await call(deps, "PUT", `/api/mac-accounts/claude-${UUID}/hold`);
     const registry = new ProviderRegistry([fake.driver], { held: (id) => heldAccountReason(deps.file, id) });
     await registry.load({ claude: { driver: "claudeAgent" }, [`claude-${UUID}`]: { driver: "claudeAgent", displayName: "Work Claude" } });
     expect(registry.get(`claude-${UUID}`)).toBeNull();
@@ -120,7 +120,7 @@ describe("this Mac's Claude and ChatGPT sign-ins, as the desktop app sees them",
     expect(registry.entries().find((entry) => entry.instanceId === `claude-${UUID}`)?.shadow).toMatchObject({
       displayName: "Work Claude", reason: HELD_ACCOUNT_REASON.cloud,
     });
-    await call(deps, "DELETE", `/api/laterdog/mac-accounts/claude-${UUID}/hold`);
+    await call(deps, "DELETE", `/api/mac-accounts/claude-${UUID}/hold`);
     await registry.load({ [`claude-${UUID}`]: { driver: "claudeAgent", displayName: "Work Claude" } });
     expect(registry.get(`claude-${UUID}`)).not.toBeNull();
   });

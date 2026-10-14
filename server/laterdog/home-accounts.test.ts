@@ -69,9 +69,9 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
   it("accepts a sign-in only from the paired owner device on a Cloud home", async () => {
     const { deps } = fakeHome(dataDir);
     const body = { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() };
-    expect((await call({ ...deps, cloudHome: false }, "PUT", `/api/laterdog/accounts/claude-${UUID}`, body)).status).toBe(403);
+    expect((await call({ ...deps, cloudHome: false }, "PUT", `/api/cloud-accounts/claude-${UUID}`, body)).status).toBe(403);
     for (const auth of [session("cookie", ["admin", "client"]), session("bearer", ["client"]), { kind: "loopback", scopes: ["admin", "client"] } as unknown as RequestAuth]) {
-      expect((await call(deps, "PUT", `/api/laterdog/accounts/claude-${UUID}`, body, { auth })).status).toBe(403);
+      expect((await call(deps, "PUT", `/api/cloud-accounts/claude-${UUID}`, body, { auth })).status).toBe(403);
     }
     expect(existsSync(join(dataDir, "providers", `claude-${UUID}`))).toBe(false);
   });
@@ -79,11 +79,11 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
   it("refuses odd names, the wrong kind, other content types and oversized or damaged bodies without echoing them", async () => {
     const { deps } = fakeHome(dataDir);
     const good = { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() };
-    for (const id of ["chatgpt-plan", "claude-not-a-uuid", "..", "company.claude"]) expect((await call(deps, "PUT", `/api/laterdog/accounts/${id}`, good)).status).toBe(400);
-    expect((await call(deps, "PUT", "/api/laterdog/accounts/codex", good)).status).toBe(400);
-    expect((await call(deps, "PUT", "/api/laterdog/accounts/claude", good, { contentType: "text/plain" })).status).toBe(415);
-    expect((await call(deps, "PUT", "/api/laterdog/accounts/claude", { ...good, displayName: "x".repeat(70_000) })).status).toBe(413);
-    const damaged = await call(deps, "PUT", "/api/laterdog/accounts/claude", { ...good, login: { ...fixtureClaudeLogin(), refreshToken: "" } });
+    for (const id of ["chatgpt-plan", "claude-not-a-uuid", "..", "company.claude"]) expect((await call(deps, "PUT", `/api/cloud-accounts/${id}`, good)).status).toBe(400);
+    expect((await call(deps, "PUT", "/api/cloud-accounts/codex", good)).status).toBe(400);
+    expect((await call(deps, "PUT", "/api/cloud-accounts/claude", good, { contentType: "text/plain" })).status).toBe(415);
+    expect((await call(deps, "PUT", "/api/cloud-accounts/claude", { ...good, displayName: "x".repeat(70_000) })).status).toBe(413);
+    const damaged = await call(deps, "PUT", "/api/cloud-accounts/claude", { ...good, login: { ...fixtureClaudeLogin(), refreshToken: "" } });
     expect(damaged.status).toBe(400);
     expect(JSON.stringify(damaged.body)).not.toContain("fixture-claude-access-1");
     expect(existsSync(join(dataDir, "providers", "claude"))).toBe(false);
@@ -92,7 +92,7 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
   it("writes a Claude sign-in privately into that account's own folder and lists it under the Mac's id and name", async () => {
     const { deps, state } = fakeHome(dataDir);
     const id = `claude-${UUID}`;
-    const answer = await call(deps, "PUT", `/api/laterdog/accounts/${id}`, { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() });
+    const answer = await call(deps, "PUT", `/api/cloud-accounts/${id}`, { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() });
     expect(answer).toMatchObject({ status: 200, body: { instanceId: id, signedIn: true } });
     expect(answer.headers["cache-control"]).toBe("no-store");
     expect(JSON.stringify(answer.body)).not.toContain("fixture-claude");
@@ -107,7 +107,7 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
   it("keeps a sign-in the home made itself and never overwrites it", async () => {
     const { deps, state } = fakeHome(dataDir);
     state.ownLogin.add("claude");
-    const answer = await call(deps, "PUT", "/api/laterdog/accounts/claude", { kind: "claude", displayName: "Claude", login: fixtureClaudeLogin() });
+    const answer = await call(deps, "PUT", "/api/cloud-accounts/claude", { kind: "claude", displayName: "Claude", login: fixtureClaudeLogin() });
     expect(answer).toMatchObject({ status: 409, body: { code: "home_signed_in" } });
     expect(existsSync(join(dataDir, "providers", "claude"))).toBe(false);
     expect(state.instances.claude).toEqual({ driver: "claudeAgent", config: { cli: "fixture-claude" } });
@@ -116,10 +116,10 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
   it("answers a repeated hand-over without replacing a sign-in the home has refreshed since", async () => {
     const { deps } = fakeHome(dataDir);
     const body = { kind: "claude", displayName: "Claude", login: fixtureClaudeLogin(1) };
-    expect((await call(deps, "PUT", "/api/laterdog/accounts/claude", body)).status).toBe(200);
+    expect((await call(deps, "PUT", "/api/cloud-accounts/claude", body)).status).toBe(200);
     const file = join(dataDir, "providers", "claude", ".credentials.json");
     writeFileSync(file, JSON.stringify({ claudeAiOauth: fixtureClaudeLogin(2) }), { mode: 0o600 });
-    expect((await call(deps, "PUT", "/api/laterdog/accounts/claude", body)).status).toBe(200);
+    expect((await call(deps, "PUT", "/api/cloud-accounts/claude", body)).status).toBe(200);
     expect(JSON.parse(readFileSync(file, "utf8")).claudeAiOauth.refreshToken).toBe("fixture-claude-refresh-2");
   });
 
@@ -127,7 +127,7 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
     const { deps, state } = fakeHome(dataDir);
     state.failSignIn = true;
     const id = `claude-${UUID}`;
-    const answer = await call(deps, "PUT", `/api/laterdog/accounts/${id}`, { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() });
+    const answer = await call(deps, "PUT", `/api/cloud-accounts/${id}`, { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() });
     expect(answer).toMatchObject({ status: 422, body: { code: "not_signed_in" } });
     expect(existsSync(join(dataDir, "providers", id, ".credentials.json"))).toBe(false);
     expect(state.instances[id]).toBeUndefined();
@@ -135,7 +135,7 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
 
   it("puts a ChatGPT sign-in where the Codex CLI reads it, as a file", async () => {
     const { deps, state } = fakeHome(dataDir);
-    expect((await call(deps, "PUT", "/api/laterdog/accounts/codex", { kind: "codex", displayName: "ChatGPT", login: fixtureCodexLogin() })).status).toBe(200);
+    expect((await call(deps, "PUT", "/api/cloud-accounts/codex", { kind: "codex", displayName: "ChatGPT", login: fixtureCodexLogin() })).status).toBe(200);
     const folder = join(dataDir, "providers", "codex");
     expect(mode(join(folder, "auth.json"))).toBe(0o600);
     expect(JSON.parse(readFileSync(join(folder, "auth.json"), "utf8"))).toEqual(fixtureCodexLogin());
@@ -145,34 +145,34 @@ describe("My Cloud receiving this Mac's Claude and ChatGPT sign-ins", () => {
 
   it("gives a sign-in back to the Mac, stops using it first, and forgets it after", async () => {
     const { deps, state } = fakeHome(dataDir);
-    await call(deps, "PUT", "/api/laterdog/accounts/codex", { kind: "codex", displayName: "ChatGPT", login: fixtureCodexLogin(1) });
+    await call(deps, "PUT", "/api/cloud-accounts/codex", { kind: "codex", displayName: "ChatGPT", login: fixtureCodexLogin(1) });
     const folder = join(dataDir, "providers", "codex");
     writeFileSync(join(folder, "auth.json"), JSON.stringify(fixtureCodexLogin(2)), { mode: 0o600 });
     state.busy.add("codex");
-    expect((await call(deps, "POST", "/api/laterdog/accounts/codex/return")).status).toBe(409);
+    expect((await call(deps, "POST", "/api/cloud-accounts/codex/return")).status).toBe(409);
     state.busy.clear();
-    const back = await call(deps, "POST", "/api/laterdog/accounts/codex/return");
+    const back = await call(deps, "POST", "/api/cloud-accounts/codex/return");
     expect(back.status).toBe(200);
     expect(back.body).toMatchObject({ kind: "codex", login: fixtureCodexLogin(2) });
     expect((back.body as { received: string }).received).toMatch(/^[0-9a-f]{16}$/);
     expect(heldAccountReason(deps.file, "codex")).toBe(HELD_ACCOUNT_REASON.mac);
-    expect((await call(deps, "POST", "/api/laterdog/accounts/codex/keep")).status).toBe(200);
+    expect((await call(deps, "POST", "/api/cloud-accounts/codex/keep")).status).toBe(200);
     expect(heldAccountReason(deps.file, "codex")).toBeNull();
-    expect((await call(deps, "POST", "/api/laterdog/accounts/codex/return")).status).toBe(200);
-    expect((await call(deps, "DELETE", "/api/laterdog/accounts/codex")).body).toEqual({ instanceId: "codex", forgotten: true });
+    expect((await call(deps, "POST", "/api/cloud-accounts/codex/return")).status).toBe(200);
+    expect((await call(deps, "DELETE", "/api/cloud-accounts/codex")).body).toEqual({ instanceId: "codex", forgotten: true });
     expect(existsSync(join(folder, "auth.json"))).toBe(false);
     expect(heldAccountReason(deps.file, "codex")).toBeNull();
     expect(state.instances.codex).toEqual({ driver: "codex", displayName: "ChatGPT" });
-    expect((await call(deps, "POST", "/api/laterdog/accounts/codex/return")).status).toBe(404);
-    expect((await call(deps, "DELETE", "/api/laterdog/accounts/codex")).status).toBe(200);
+    expect((await call(deps, "POST", "/api/cloud-accounts/codex/return")).status).toBe(404);
+    expect((await call(deps, "DELETE", "/api/cloud-accounts/codex")).status).toBe(200);
   });
 
   it("keeps an added Claude account listed but signed out after it goes back", async () => {
     const { deps, state } = fakeHome(dataDir);
     const id = `claude-${UUID}`;
-    await call(deps, "PUT", `/api/laterdog/accounts/${id}`, { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() });
-    await call(deps, "POST", `/api/laterdog/accounts/${id}/return`);
-    await call(deps, "DELETE", `/api/laterdog/accounts/${id}`);
+    await call(deps, "PUT", `/api/cloud-accounts/${id}`, { kind: "claude", displayName: "Work Claude", login: fixtureClaudeLogin() });
+    await call(deps, "POST", `/api/cloud-accounts/${id}/return`);
+    await call(deps, "DELETE", `/api/cloud-accounts/${id}`);
     expect(state.instances[id]).toMatchObject({ displayName: "Work Claude" });
     expect(await deps.signedIn(id)).toBe(false);
   });
