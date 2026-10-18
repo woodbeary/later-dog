@@ -9790,6 +9790,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
         const ownedBoatComputers = cloudInventory.instances.filter((instance) => instance.ownerBotId === bot.id);
 
         revalidate();
+        if (bot.id === store.mainBotId()) return deletionResponse(409, { error: MAIN_DOG_DELETE_REFUSAL });
         const browserCleanupRequest = browserCleanup.prepare("bot", bot.id);
         try {
           for (const instance of ownedBoatComputers) {
@@ -9837,6 +9838,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           localVmIdles.get(target.key)?.cancel();
           localVmIdles.delete(target.key);
           revalidate();
+          if (bot.id === store.mainBotId()) throw Object.assign(new Error(MAIN_DOG_DELETE_REFUSAL), { status: 409 });
           store.deleteBot(bot.id);
           await boat.releaseDeletedDogsComputers(cfg).catch((error: unknown) => console.warn(`free trial computer: could not release a deleted dog's computer: ${error instanceof Error ? error.message : String(error)}`));
           routines!.disableForBot(bot.id);

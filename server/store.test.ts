@@ -1252,8 +1252,9 @@ describe("Store", () => {
     expect(store.setMainBot(second.id)?.map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
     expect(store.setMainBot("missing")).toBeNull();
     expect(store.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([second.id]);
+    expect(store.bot(first.id)?.chiefOfStaff).toBe(false);
     store.patchBot(first.id, { chiefOfStaff: true });
-    expect(store.bot(first.id)?.chiefOfStaff).toBeUndefined();
+    expect(store.bot(first.id)?.chiefOfStaff).toBe(false);
 
     store.patchBot(second.id, { hidden: true });
     expect(new Store(selection).mainBotId()).toBe(second.id);

@@ -4258,6 +4258,8 @@ describe("harness HTTP API", () => {
       expect(await mainOf()).toEqual([expect.objectContaining({ id: first.id, hidden: true })]);
       expect((await api("PATCH", `/api/bots/${second.id}`, { chiefOfStaff: true })).status).toBe(200);
       expect((await mainOf()).map((bot) => bot.id)).toEqual([second.id]);
+      const listed = (await api("GET", "/api/bots?messages=0")).body.bots as Array<{ id: string; chiefOfStaff?: boolean }>;
+      expect(listed.find((bot) => bot.id === first.id)?.chiefOfStaff).toBe(false);
       expect((await api("PATCH", "/api/main-dog", { botId: "missing" })).status).toBe(404);
       expect((await api("PATCH", "/api/main-dog", {})).status).toBe(400);
     } finally {

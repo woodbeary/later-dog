@@ -1781,8 +1781,7 @@ export class Store {
       const main = bot.id === this.mainId;
       const legacy = bot as BotRecord & { managedSections?: unknown };
       if (Boolean(bot.chiefOfStaff) === main && legacy.managedSections === undefined) continue;
-      if (main) bot.chiefOfStaff = true;
-      else delete bot.chiefOfStaff;
+      bot.chiefOfStaff = main;
       delete legacy.managedSections;
       changed.push(bot);
     }
