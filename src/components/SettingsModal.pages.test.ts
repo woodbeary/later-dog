@@ -208,6 +208,29 @@ describe("Computer", () => {
 
 });
 
+describe("Settings in the Cloud's window", () => {
+  const pending = () => new Promise<never>(() => {});
+  const CLOUD = { laterdog: {
+    platform: "darwin",
+    cloudPermissions: { status: vi.fn(), request: vi.fn(), openSettings: vi.fn() },
+    cloudPlan: { state: vi.fn(pending), manage: vi.fn(), signOut: vi.fn() },
+    cloudLending: { state: vi.fn(pending), setHome: vi.fn() },
+  } };
+
+  it("is the same Settings: the account card, and this Mac's permission rows on General and on Computer", () => {
+    vi.stubGlobal("window", CLOUD);
+    const general = render();
+    expect(groups(general)).toEqual(["later-dog-cloud", "accounts", "profile", "appearance", "system", "help"]);
+    expect(general).toContain('data-cloud-account="on-cloud"');
+    expect(markers(general)).toEqual(["accounts", "permissions=microphone"]);
+    expect(general).not.toContain("You&#x27;re on My Cloud");
+    fixture.section = "computer";
+    const computer = render();
+    expect(groups(computer)).toEqual(["your-computer", "cloud-computers"]);
+    expect(markers(computer)).toEqual(["permissions=accessibility+screen", "cloud-computers"]);
+  });
+});
+
 describe("Usage & Billing", () => {
   it("is the usage section, nothing else", () => {
     fixture.section = "usage";
