@@ -1364,10 +1364,10 @@ function windowOnMyCloud() {
 }
 
 async function openLendingSettings(section = "cloud-settings") {
-  const shown = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-  if (section === "lending" && shown && windowOnMyCloud()) {
+  if (section === "lending" && windowOnMyCloud()) {
+    const onCloud = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createWindow({ deferNavigation: false });
     if (!desktopTray?.show()) activateExistingWindow(BrowserWindow.getAllWindows());
-    openLendingInPlace(shown.webContents);
+    openLendingInPlace(onCloud.webContents);
     return;
   }
   if (!app.isPackaged || !serverReady) return;
@@ -2509,9 +2509,26 @@ const updaterPageOffered = event => {
 ipcMain.on("update:offered", event => {
   try { event.returnValue = updaterPageOffered(event) === true; } catch { event.returnValue = false; }
 });
+const lendingOpensWaiting = new WeakSet();
 function openLendingInPlace(contents) {
-  if (contents.isLoadingMainFrame()) contents.once("did-finish-load", () => contents.send("app:open-settings", "lending"));
-  else contents.send("app:open-settings", "lending");
+  if (!contents.isLoadingMainFrame()) {
+    contents.send("app:open-settings", "lending");
+    return;
+  }
+  if (lendingOpensWaiting.has(contents)) return;
+  lendingOpensWaiting.add(contents);
+  const settle = (open) => {
+    lendingOpensWaiting.delete(contents);
+    contents.removeListener("did-finish-load", loaded);
+    contents.removeListener("did-fail-load", failed);
+    if (open) contents.send("app:open-settings", "lending");
+  };
+  const loaded = () => settle(true);
+  const failed = (_event, errorCode, _description, _url, isMainFrame) => {
+    if (isMainFrame !== false && errorCode !== -3) settle(false);
+  };
+  contents.on("did-finish-load", loaded);
+  contents.on("did-fail-load", failed);
 }
 
 ipcMain.handle("cloud-lending:open", cloudPageSender("cloud-lending:open", () => { openLendingInPlace(mainWindow.webContents); }));

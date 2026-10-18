@@ -885,27 +885,78 @@ test("a server's Copy opens this computer's Settings → Servers on that server'
   assert.deepEqual(calls, [["send", "workspaces:open-settings", "vps", "copy"], ["send", "workspaces:open-settings", "vps"]]);
 });
 
-test("the menu-bar lending item opens Settings → Computer on the Cloud in place, even while the page loads, and never moves the window to this Mac", async () => {
+function lendingContext(overrides = {}) {
   const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const slice = (head) => { const start = source.indexOf(head), end = source.indexOf("\n}\n", start) + 3; assert.ok(start >= 0 && end > start); return source.slice(start, end); };
   const calls = [];
-  let loading = true, finished = null;
-  const contents = { isLoadingMainFrame: () => loading, once: (name, listener) => { calls.push(["once", name]); finished = listener; }, send: (...args) => calls.push(["send", ...args]) };
+  const fakeContents = () => {
+    const listeners = new Map();
+    let loading = true;
+    return {
+      isLoadingMainFrame: () => loading,
+      on: (name, listener) => { calls.push(["on", name]); listeners.set(name, [...(listeners.get(name) ?? []), listener]); },
+      removeListener: (name, listener) => listeners.set(name, (listeners.get(name) ?? []).filter(entry => entry !== listener)),
+      emit: (name, ...args) => { if (name === "did-finish-load") loading = false; for (const listener of listeners.get(name) ?? []) listener({}, ...args); },
+      listening: (name) => (listeners.get(name) ?? []).length,
+      send: (...args) => calls.push(["send", ...args]),
+    };
+  };
   const context = vm.createContext({
     LOCAL_ID: "local", app: { isPackaged: true }, serverReady: true, BrowserWindow: { getAllWindows: () => [] },
     desktopTray: { show: () => true }, activateExistingWindow: () => {}, activeEnvironment: environments.activeEnvironment,
     environmentsState: { environments: [{ id: "cloud", name: "My Cloud", origin: ORIGIN }], activeId: "cloud" },
-    myCloud: () => ORIGIN, mainWindow: { isDestroyed: () => false, webContents: contents },
+    myCloud: () => ORIGIN, mainWindow: null, lendingOpensWaiting: new WeakSet(),
     persistEnvironments: state => calls.push(["persist", state.activeId]), withActive: (state, id) => ({ ...state, activeId: id }),
     createWindow: () => { throw new Error("no new window"); }, senderIsLocal: () => false, rendererOrigin: () => LOCAL,
+    ...overrides,
   });
   vm.runInContext(`${slice("function windowOnMyCloud(")}${slice("function openLendingInPlace(")}${slice("async function openLendingSettings(")}\nglobalThis.openLendingSettings = openLendingSettings;`, context);
+  return { context, calls, fakeContents };
+}
+
+test("the menu-bar lending item opens Settings → Computer on the Cloud in place, even while the page loads, and never moves the window to this Mac", async () => {
+  const { context, calls, fakeContents } = lendingContext();
+  const contents = fakeContents();
+  context.mainWindow = { isDestroyed: () => false, webContents: contents };
   await context.openLendingSettings("lending");
-  assert.deepEqual(calls, [["once", "did-finish-load"]]);
-  finished();
-  loading = false;
   await context.openLendingSettings("lending");
-  assert.deepEqual(calls, [["once", "did-finish-load"], ["send", "app:open-settings", "lending"], ["send", "app:open-settings", "lending"]]);
+  assert.deepEqual(calls, [["on", "did-finish-load"], ["on", "did-fail-load"]]);
+  contents.emit("did-finish-load");
+  assert.equal(contents.listening("did-finish-load") + contents.listening("did-fail-load"), 0);
+  await context.openLendingSettings("lending");
+  assert.deepEqual(calls, [["on", "did-finish-load"], ["on", "did-fail-load"], ["send", "app:open-settings", "lending"], ["send", "app:open-settings", "lending"]]);
+});
+
+test("with the window closed, the menu-bar lending item reopens the window on the Cloud and opens Settings → Computer once it loads, without saving this Mac", async () => {
+  let created = 0;
+  const { context, calls, fakeContents } = lendingContext();
+  const contents = fakeContents();
+  context.createWindow = (options) => {
+    created += 1;
+    assert.equal(options?.deferNavigation, false);
+    const win = { isDestroyed: () => false, webContents: contents };
+    context.mainWindow = win;
+    return win;
+  };
+  await context.openLendingSettings("lending");
+  assert.equal(created, 1);
+  assert.deepEqual(calls, [["on", "did-finish-load"], ["on", "did-fail-load"]]);
+  contents.emit("did-finish-load");
+  assert.deepEqual(calls, [["on", "did-finish-load"], ["on", "did-fail-load"], ["send", "app:open-settings", "lending"]]);
+  assert.ok(!calls.some(([kind]) => kind === "persist"));
+});
+
+test("a Cloud page that fails to load drops the waiting lending open, so a later load never opens Settings by surprise", async () => {
+  const { context, calls, fakeContents } = lendingContext();
+  const contents = fakeContents();
+  context.mainWindow = { isDestroyed: () => false, webContents: contents };
+  await context.openLendingSettings("lending");
+  contents.emit("did-fail-load", -3, "ERR_ABORTED", ORIGIN, true);
+  assert.equal(contents.listening("did-finish-load"), 1);
+  contents.emit("did-fail-load", -105, "ERR_NAME_NOT_RESOLVED", ORIGIN, true);
+  assert.equal(contents.listening("did-finish-load") + contents.listening("did-fail-load"), 0);
+  contents.emit("did-finish-load");
+  assert.ok(!calls.some(([kind]) => kind === "send"));
 });
 
 test("the person's own Cloud page reads and flips the lending switch and this Mac's permissions here, only from a click, and nothing else can", async () => {
