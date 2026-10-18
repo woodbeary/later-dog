@@ -39,7 +39,7 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
   const runOns: string[] = [];
   const triggerSources: string[] = [];
   const conversations: Array<{ runId: string; target: string; groupId?: string }> = [];
-  const interruptedTurns: Array<{ botId: string; threadId: string }> = [];
+  const interruptedTurns: Array<{ botId: string; threadId: string; runId: string }> = [];
   const interruptedGoals: Array<{
     groupId: string;
     threadId: string;
@@ -67,8 +67,8 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
     startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError) => {
       startedGoals.push({ groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError });
     },
-    interruptTurn: async (botId, threadId) => {
-      interruptedTurns.push({ botId, threadId });
+    interruptTurn: async (botId, threadId, run) => {
+      interruptedTurns.push({ botId, threadId, runId: run.id });
     },
     interruptGoal: async (groupId, threadId, outcome) => {
       interruptedGoals.push({ groupId, threadId, ...(outcome ? { outcome } : {}) });
@@ -1668,7 +1668,7 @@ describe("RoutineManager", () => {
       finishedAt: startedAt! + 5 * 60_000,
     });
     expect(h.interruptedTurns).toEqual([
-      { botId: "dog-timeout", threadId: "thread-1" },
+      { botId: "dog-timeout", threadId: "thread-1", runId: run.id },
     ]);
   });
 

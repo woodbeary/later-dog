@@ -7340,6 +7340,14 @@ function routineTurnBelongsToRun(run: Pick<RoutineRun, "id" | "threadId">): bool
   return owner?.runId === run.id && owner.generation === directTurnGenerationByThread.get(run.threadId!);
 }
 
+function routineOwnsConversationTurn(run: Pick<RoutineRun, "id" | "threadId" | "target">): boolean {
+  return run.target === "room-goal" || routineTurnBelongsToRun(run);
+}
+
+function forgetRoutineDelegationWake(threadId: string, runId: string): void {
+  if (pendingDelegationWakes.get(threadId)?.routineRunId === runId) pendingDelegationWakes.delete(threadId);
+}
+
 function routineRunForTurn(threadId: string): RoutineRun | null {
   const run = activeRoutineRunForThread(threadId);
   return run && (run.target === "room-goal" || routineTurnBelongsToRun(run)) ? run : null;
@@ -9649,9 +9657,10 @@ routines = new RoutineManager({
       goalRunId: runId,
     });
   },
-  interruptTurn: async (botId, threadId) => {
+  interruptTurn: async (botId, threadId, run) => {
+    forgetRoutineDelegationWake(threadId, run.id);
+    if (!routineTurnBelongsToRun(run)) return;
     const bot = botForThread(botId, threadId);
-    pendingDelegationWakes.delete(threadId);
     discardDelegations(commsBus, threadId);
     cancelDirectTurnDispatch(botId, threadId);
     revokeInternalCapabilitiesForThread(threadId);
@@ -9665,8 +9674,8 @@ routines = new RoutineManager({
   onRunChanged: syncRoutineRunToSource,
   onRunFailed: (run) => {
     if (run.threadId) {
-      pendingDelegationWakes.delete(run.threadId);
-      discardDelegations(commsBus, run.threadId);
+      forgetRoutineDelegationWake(run.threadId, run.id);
+      if (routineOwnsConversationTurn(run)) discardDelegations(commsBus, run.threadId);
     }
     const bot = store.bot(run.botId);
     if (!bot) return;
@@ -19983,9 +19992,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, { error: "this dog is running a routine in another conversation" });
         }
-        cancelDirectTurnDispatch(bot.id, routineRun.threadId ?? expectedThreadId);
-        if (routineRun.threadId) {
-          revokeInternalCapabilitiesForThread(routineRun.threadId);
+        if (routineTurnBelongsToRun(routineRun)) {
+          cancelDirectTurnDispatch(bot.id, routineRun.threadId ?? expectedThreadId);
+          if (routineRun.threadId) revokeInternalCapabilitiesForThread(routineRun.threadId);
         }
         await routines!.cancelRun(routineRun.id);
         return json(res, 200, { ok: true });

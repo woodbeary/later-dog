@@ -256,3 +256,94 @@ it("lets only a routine's own turns move its run while the person chats, delegat
     await fixture.close();
   }
 }, 120_000);
+
+it("cancels a waiting routine without touching the person's reply or their teammate's answer in the same conversation", async () => {
+  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+  const evidence: unknown[] = [{ fixture: fixture.info }];
+  const planPath = join(fixture.info.dataDir, "room-plan.json");
+  const api = async (method: string, path: string, body?: unknown, status = 200) => {
+    const response = await fetch(`${fixture.info.url}${path}`, {
+      method, headers: { "content-type": "application/json", origin: fixture.info.url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const value = await response.json() as any;
+    expect(response.status, `${method} ${path}: ${JSON.stringify(value)}`).toBe(status);
+    if (method !== "GET") evidence.push({ method, path, body, status: response.status, result: value });
+    return value;
+  };
+  const cli = (...args: string[]) => runControlLaterDog([...args, "--url", fixture.info.url]) as Promise<any>;
+  const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages?limit=200`)).messages as any[];
+  const turns = () => existsSync(`${planPath}.evidence.jsonl`)
+    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  try {
+    const ops = (await cli("new-bot", "--name", "Ops", "--section", "Operations")).bot;
+    const lead = (await cli("new-bot", "--name", "Lead", "--section", "Operations")).bot;
+    const helper = (await cli("new-bot", "--name", "Helper", "--section", "Operations")).bot;
+    const main = ops.activeTaskId as string;
+    const leadGate = join(fixture.info.dataDir, "lead-report.gate");
+    const helperGate = join(fixture.info.dataDir, "helper-answer.gate");
+    const personGate = join(fixture.info.dataDir, "person-reply.gate");
+    const personReady = join(fixture.info.dataDir, "person-reply.ready");
+    writeFileSync(planPath, JSON.stringify({
+      [ops.id]: { turns: [
+        { steps: [{ tool: "delegate_bot", arguments: { bot_id: lead.id, message: "Write the weekly report." } }], reply: "ROUTINE asked Lead" },
+        { steps: [{ arguments: { bot_ids: [helper.id], message: "Check the invoice total." } }], reply: "PERSON asked Helper" },
+        { reply: "PERSON held reply", readyFile: personReady, gateFile: personGate },
+        { reply: "PERSON got Helper's answer" },
+      ] },
+      [helper.id]: { turns: [{ reply: "The invoice total is 42", gateFile: helperGate }] },
+    }));
+    writeFileSync(`${planPath}.gates.json`, JSON.stringify([
+      { promptIncludes: "Write the weekly report.", gateFile: leadGate },
+      { promptIncludes: "Check the invoice total.", gateFile: helperGate },
+    ]));
+    const { routine } = await api("POST", "/api/routines", {
+      name: "Weekly report", prompt: "Get the weekly report from Lead.", botId: ops.id, enabled: false,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
+    }, 201);
+    const runState = async () => (await api("GET", "/api/routines")).runs.find((candidate: any) => candidate.routineId === routine.id);
+    await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
+    await expect.poll(async () => (await runState())?.status, { timeout: 20_000 }).toBe("waiting");
+    const run = await runState();
+    expect(run).toMatchObject({ threadId: main, output: "ROUTINE asked Lead" });
+
+    await cli("send", "--bot", ops.id, "--task", main, "--text", "Ask Helper to check the invoice total.");
+    await expect.poll(async () => (await messages(main)).some((message) => message.text === "PERSON asked Helper"), { timeout: 20_000 }).toBe(true);
+    await cli("wait", "--bot", ops.id, "--task", main, "--timeout", "20");
+
+    await cli("send", "--bot", ops.id, "--task", main, "--text", "Hold this reply for a moment.");
+    await expect.poll(() => existsSync(personReady), { timeout: 20_000 }).toBe(true);
+    writeFileSync(helperGate, "let Helper answer while the person's reply is still going");
+    await expect.poll(() => turns().some((turn) => turn.botId === helper.id), { timeout: 20_000 }).toBe(true);
+    await expect.poll(async () => (await messages(main)).some((message) => message.tool?.name === "Helper replied"), { timeout: 20_000 }).toBe(true);
+    expect((await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === ops.id).busy).toBe(true);
+
+    const cancelled = await api("POST", `/api/routine-runs/${run.id}/cancel`);
+    expect(cancelled.run).toMatchObject({ id: run.id, status: "cancelled" });
+    expect((await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === ops.id).busy).toBe(true);
+    writeFileSync(personGate, "finish the person's reply");
+    await expect.poll(async () => (await messages(main)).some((message) => message.text === "PERSON held reply"), { timeout: 20_000 }).toBe(true);
+    await expect.poll(async () => (await messages(main)).some((message) => message.text === "PERSON got Helper's answer"), { timeout: 25_000 }).toBe(true);
+    await cli("wait", "--bot", ops.id, "--task", main, "--timeout", "20");
+
+    writeFileSync(leadGate, "release the isolated teammate after the run was cancelled");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await cli("wait", "--bot", ops.id, "--task", main, "--timeout", "20");
+    expect(await runState()).toMatchObject({ id: run.id, status: "cancelled", output: "ROUTINE asked Lead" });
+    const opsTurns = turns().filter((turn) => turn.botId === ops.id);
+    expect(opsTurns).toHaveLength(4);
+    expect(opsTurns.every((turn) => turn.threadId === main)).toBe(true);
+    const lines = await messages(main);
+    expect(lines.some((message) => message.role === "bot" && /interrupted|stopped/i.test(message.tool?.name ?? "") && message.at > run.startedAt)).toBe(false);
+    expect(lines.some((message) => /queued delegation.* dropped/.test(message.tool?.name ?? ""))).toBe(false);
+    evidence.push({ run: await runState(), main: lines, turns: turns().map(({ botId, turnIndex, threadId }) => ({ botId, turnIndex, threadId })) });
+  } finally {
+    const bots = await fetch(`${fixture.info.url}/api/bots`).then((response) => response.json()).catch(() => null) as any;
+    for (const bot of bots?.bots ?? []) evidence.push({ bot: bot.name, lines: await messages(bot.threadId).catch(() => []) });
+    evidence.push({ turns: turns().map(({ botId, turnIndex, threadId, prompt }) => ({ botId, turnIndex, threadId, prompt })) });
+    const evidencePath = `${fixture.info.logPath}.cancel-during-person.json`;
+    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
+    console.info(JSON.stringify({ logPath: fixture.info.logPath, evidencePath }));
+    await fixture.close();
+  }
+}, 150_000);
