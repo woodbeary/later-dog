@@ -48,7 +48,6 @@ function mac({ local = LOCAL, saved = null, homeHasTestDogs = true, otherMacMove
     clearTimer: timer => { timer.cleared = true; },
     destinationFor: choice => ({ id: "cloud", name: "My Cloud", origin: choice.origin, kind: "cloud", grant: async () => ({}) }),
     showHome: destination => log.window.push(`home ${destination.origin}`),
-    showLocal: () => log.window.push("local"),
     log: line => log.logs.push(line),
   });
   return { window, log, dogs, home, store };
@@ -62,12 +61,15 @@ test("signed out, the window stays on the local server and nothing is held", asy
   assert.equal(m.dogs.held, false);
 });
 
-test("while the home is waking, the window stays local and shows the waking screen choice", async () => {
-  assert.deepEqual(windowChoice({ state: connected({ status: "provisioning" }), autoMove: "pending" }), { kind: "local", screen: "waking", accountId: "acct" });
-  assert.deepEqual(windowChoice({ state: connected({ status: "stopped" }), autoMove: "pending" }), { kind: "local", screen: "waking", accountId: "acct" });
-  assert.deepEqual(windowChoice({ state: connected(), autoMove: "moving" }), { kind: "local", screen: "moving", accountId: "acct" });
-  assert.deepEqual(windowChoice({ state: connected(), autoMove: "failed" }), { kind: "local", screen: null, accountId: "acct" });
-  assert.deepEqual(windowChoice({ state: { status: "signed-out", message: "restoring" }, autoMove: "pending" }), { kind: "keep", signedOut: false });
+test("while the home is waking or the first copy runs, the window stays where it is and never picks this Mac's dogs", async () => {
+  assert.deepEqual(windowChoice({ state: connected({ status: "provisioning" }), autoMove: "pending" }), { kind: "keep", screen: "waking", accountId: "acct" });
+  assert.deepEqual(windowChoice({ state: connected({ status: "stopped" }), autoMove: "pending" }), { kind: "keep", screen: "waking", accountId: "acct" });
+  assert.deepEqual(windowChoice({ state: connected(), autoMove: "moving" }), { kind: "keep", screen: "moving", accountId: "acct" });
+  assert.deepEqual(windowChoice({ state: { status: "signed-out", message: "restoring" }, autoMove: "pending" }), { kind: "keep" });
+  assert.deepEqual(windowChoice({ state: { status: "unavailable", account: { id: "acct" } }, autoMove: "pending" }), { kind: "keep", screen: "waking", accountId: "acct" });
+  for (const state of [connected({ status: "provisioning" }), connected({ status: "stopped" }), connected({ status: "failed" }), connected({ status: "ready" }), { status: "unavailable", account: { id: "acct" } }]) {
+    for (const autoMove of ["pending", "moving"]) assert.notEqual(windowChoice({ state, autoMove }).kind, "local", "only a real sign-out shows this Mac's page");
+  }
   assert.deepEqual(windowChoice({ state: connected(), autoMove: "pending" }), { kind: "cloud", origin: HOME, accountId: "acct" });
   const m = mac();
   await m.window.sync(connected({ status: "provisioning" }));
@@ -127,16 +129,17 @@ test("a second Mac with its own dogs shows the home without replacing it, leaves
   assert.equal(m.log.moves.length, 1);
 });
 
-test("a failed move keeps the local workspace on screen, lets the Mac's dogs work again, and tries again on its own a little later", async () => {
+test("a failed copy still shows the home, lets the Mac's dogs work again, and tries the copy again on its own a little later", async () => {
   const m = mac({ moveFails: "network" });
   const result = await m.window.sync(connected());
-  assert.deepEqual([result.kind, result.screen], ["local", null]);
-  assert.deepEqual(m.log.window, ["local"]);
+  assert.deepEqual([result.kind, result.origin, result.move], ["cloud", HOME, "failed"]);
+  assert.deepEqual(m.log.window, [`home ${HOME}`]);
+  assert.equal(m.log.window.includes("local"), false);
   assert.equal(m.log.failures.length, 1);
   assert.deepEqual(m.log.hold, [false, true, false], "the Mac's dogs wait during the copy and work again once it fails");
   assert.equal(m.dogs.held, false);
   assert.deepEqual(m.log.timers.map(timer => timer.ms), [20_000]);
-  await m.window.sync(connected());
+  assert.equal((await m.window.sync(connected())).kind, "cloud", "an account refresh keeps the home");
   assert.equal(m.log.moves.length, 1, "an account refresh does not start another copy");
   await m.log.timers[0].run();
   assert.equal(m.log.moves.length, 2, "the scheduled retry copies again");
@@ -181,4 +184,25 @@ test("a Mac with only the starter dog just shows the home and does not hold", as
   assert.deepEqual([result.kind, result.move], ["cloud", "nothing"]);
   assert.equal(m.log.moves.length, 0);
   assert.equal(m.dogs.held, false);
+});
+
+test("a copy that can never finish keeps showing the home and does not schedule another copy", async () => {
+  const m = mac({ moveFails: "too_large" });
+  const result = await m.window.sync(connected());
+  assert.deepEqual([result.kind, result.move], ["cloud", "failed"]);
+  assert.deepEqual(m.log.window, [`home ${HOME}`]);
+  assert.deepEqual(m.log.timers, []);
+  assert.equal(m.dogs.held, false);
+});
+
+test("a copy already running leaves the window where it is", async () => {
+  const shown = [];
+  const window = createCloudWindow({
+    autoMove: { ensure: async () => ({ status: "busy" }), retry: async () => ({ status: "busy" }), stop() {} },
+    hold: { set: async () => {} },
+    destinationFor: choice => ({ id: "cloud", name: "My Cloud", origin: choice.origin, kind: "cloud" }),
+    showHome: destination => shown.push(destination.origin),
+  });
+  assert.deepEqual(await window.sync(connected()), { kind: "keep", screen: "moving", accountId: "acct" });
+  assert.deepEqual(shown, []);
 });
