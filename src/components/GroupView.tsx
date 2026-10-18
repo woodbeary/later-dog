@@ -50,7 +50,6 @@ import { SecureFormCard } from "./SecureFormCard";
 import { TakeoverCard } from "./TakeoverCard";
 import { RoutineRunCard } from "./RoutineRunCard";
 import { ownerShowingElsewhere } from "@/lib/open-elsewhere";
-import { GoalRunCard } from "./GoalRunCard";
 import { AttachmentGallery, MessageAttachmentGallery } from "./AttachmentGallery";
 import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
 import { OptionCard } from "./OptionCard";
@@ -270,9 +269,11 @@ export const Transcript = memo(function Transcript({
               <OptionCard botId={m.from.botId} threadId={group.threadId} groupId={group.id} message={m} />
             </div>
           ) : m.kind === "goal.run" ? (
-            <div className="flex justify-start">
-              <GoalRunCard message={m} />
-            </div>
+            m.text ? (
+              <div className="flex justify-start">
+                <div className="w-fit max-w-[min(42rem,88%)] rounded-2xl bg-card px-4 py-2.5 text-[14px] leading-relaxed text-ink">{m.text}</div>
+              </div>
+            ) : null
           ) : m.kind === "routine.run" ? (
             <div className="flex justify-start">
               <RoutineRunCard
@@ -621,7 +622,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
       : group.defaultResponder.kind === "auto" && group.defaultResponder.fallbackBotId ? group.defaultResponder.fallbackBotId
         : members[0]?.id ?? "",
   );
-  const [instructions, setInstructions] = useState(group.bulletin);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [leadPickerOpen, setLeadPickerOpen] = useState(false);
@@ -666,7 +666,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
               action,
               cwd: folder.trim() || null,
               defaultResponder: responder(),
-              bulletin: instructions,
             };
       const result = await api(`/api/groups/${group.id}/setup`, {
         method: "PATCH",
@@ -925,18 +924,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
           </div>
         </fieldset>
 
-        <label className="block">
-          <span className="text-[13px] font-semibold text-ink">{t("room.setup.instructions")}</span>
-          <span className="mt-1 block text-[12px] text-ink-secondary">{t("room.setup.instructionsDetail")}</span>
-          <textarea
-            value={instructions}
-            onChange={(event) => setInstructions(event.target.value)}
-            rows={5}
-            placeholder={t("room.setup.instructionsPlaceholder")}
-            className="mt-2 w-full resize-y rounded-xl border border-hairline/50 bg-inset px-3 py-2.5 text-[13px] leading-relaxed text-ink placeholder:text-ink-secondary focus:border-accent focus:outline-none"
-          />
-        </label>
-
         {error && <div role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">{error}</div>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
           <button
@@ -967,8 +954,6 @@ export function GroupView({ group }: { group: Group }) {
   const { dragStyle: headerDragStyle, noDragStyle: headerNoDragStyle, controlsShiftStyle } = useCaptionChrome();
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
-  const [bulletinOpen, setBulletinOpen] = useState(false);
-  const [bulletinDraft, setBulletinDraft] = useState(group.bulletin);
   const [folderOpen, setFolderOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -1083,15 +1068,8 @@ export function GroupView({ group }: { group: Group }) {
   });
 
   useScrollAnchor(scrollRef, transcriptRef, followingRef, !setupPending);
-  useEffect(() => setBulletinDraft(group.bulletin), [group.id, group.bulletin]);
   useEffect(() => setFolderOpen(false), [group.id]);
   useEffect(() => setMembersOpen(false), [group.id]);
-  const saveBulletin = () => {
-    setBulletinOpen(false);
-    if (bulletinDraft !== group.bulletin) {
-      dispatch({ type: "patchGroup", groupId: group.id, patch: { bulletin: bulletinDraft } });
-    }
-  };
 
   const memberDogs = members.map((b) => {
     const busy = group.busyBotId === b.id;
@@ -1207,40 +1185,6 @@ export function GroupView({ group }: { group: Group }) {
           </p>
         </div>
       )}
-
-      {!setupPending && <div className="w-full px-5">
-        {bulletinOpen ? (
-          <div className="mb-1 rounded-lg border border-hairline/40 bg-panel p-2">
-            <textarea
-              autoFocus
-              value={bulletinDraft}
-              onChange={(e) => setBulletinDraft(e.target.value)}
-              onBlur={saveBulletin}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) saveBulletin();
-                if (e.key === "Escape") {
-                  setBulletinDraft(group.bulletin);
-                  setBulletinOpen(false);
-                }
-              }}
-              placeholder={t("room.bulletin.placeholder")}
-              rows={4}
-              className="w-full resize-none bg-transparent text-[13px] leading-relaxed text-ink placeholder:text-ink-secondary focus:outline-none"
-            />
-          </div>
-        ) : (
-          <button
-            onClick={() => setBulletinOpen(true)}
-            className="mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-raised/40"
-            title={t("room.bulletin.title")}
-          >
-            <Pin size={12} className="shrink-0 text-ink-secondary" />
-            <span className={cn("truncate text-[12.5px]", group.bulletin ? "text-ink-secondary" : "text-ink-tertiary")}>
-              {group.bulletin.split("\n")[0] || t("room.bulletin.add")}
-            </span>
-          </button>
-        )}
-      </div>}
 
       {!setupPending && folderOpen && !group.dm && (
         <div className="w-full px-5">

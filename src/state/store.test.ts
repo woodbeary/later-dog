@@ -1062,7 +1062,6 @@ describe("optimistic sent messages", () => {
         threadId: group.threadId,
         sendId: "room-preview",
         text: "show this",
-        mode: "chat",
       },
     );
     expect(sent.groups[0]?.messages).toEqual([

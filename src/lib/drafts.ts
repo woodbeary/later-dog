@@ -4,12 +4,10 @@ import { isAttachment, type Attachment } from "./composer-attachments.js";
 const KEY = "laterdog-drafts";
 const ATTACHMENTS_KEY = "laterdog-draft-attachments";
 const SEND_IDS_KEY = "laterdog-draft-send-ids";
-const CHANNEL_MODES_KEY = "laterdog-draft-channel-modes";
 const POSITIONS_KEY = "laterdog-draft-positions";
 const draftRevisions = new Map<string, number>();
 const replyDrafts = new Map<string, string>();
-type ChannelMode = "chat" | "goal";
-type DraftRestore = { text: string; attachments: Attachment[]; channelMode?: ChannelMode };
+type DraftRestore = { text: string; attachments: Attachment[] };
 type DraftRestoreListener = (draft: DraftRestore) => void;
 const restoreListeners = new Map<string, Set<DraftRestoreListener>>();
 const attachmentPendingCounts = new Map<string, number>();
@@ -21,7 +19,6 @@ export interface FailedComposerSend {
   requestText: string;
   replyToId?: string;
   threadId: string;
-  channelMode?: "chat" | "goal";
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -41,8 +38,6 @@ const fallbackTextDrafts = new Map<string, string>();
 const fallbackAttachmentDrafts = new Map<string, Attachment[]>();
 const textDraftsByStore = new WeakMap<object, Map<string, string>>();
 const attachmentDraftsByStore = new WeakMap<object, Map<string, Attachment[]>>();
-const fallbackChannelModes = new Map<string, ChannelMode>();
-const channelModesByStore = new WeakMap<object, Map<string, ChannelMode>>();
 export interface DraftPosition {
   start: number;
   end: number;
@@ -180,24 +175,6 @@ export function composerDraftPosition(id: string): DraftPosition | null {
 
 export function rememberComposerDraftPosition(id: string, position: DraftPosition): void {
   setDraftPosition(getStore(), id, position);
-}
-
-export function getDraftChannelMode(store: Store, id: string): ChannelMode {
-  const memory = memoryFor(store, channelModesByStore, fallbackChannelModes);
-  if (memory.has(id)) return memory.get(id)!;
-  const mode = read(store, CHANNEL_MODES_KEY)[id] === "goal" ? "goal" : "chat";
-  memory.set(id, mode);
-  return mode;
-}
-
-export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode): void {
-  memoryFor(store, channelModesByStore, fallbackChannelModes).set(id, mode);
-  const modes = read(store, CHANNEL_MODES_KEY);
-  if (mode === "goal") modes[id] = mode;
-  else delete modes[id];
-  try {
-    store?.setItem(CHANNEL_MODES_KEY, JSON.stringify(modes));
-  } catch {}
 }
 
 export function getDraftAttachments(store: Store, id: string): Attachment[] {
@@ -343,7 +320,6 @@ export function restoreComposerDraft(id: string, draft: DraftRestore): void {
   setDraftPosition(store, id, null);
   setDraft(store, id, draft.text);
   setDraftAttachments(store, id, draft.attachments);
-  setDraftChannelMode(store, id, draft.channelMode ?? "chat");
   for (const listener of restoreListeners.get(id) ?? []) listener(draft);
 }
 
@@ -354,7 +330,6 @@ export function appendComposerDraft(id: string, text: string): void {
   restoreComposerDraft(id, {
     text: current ? `${current}\n\n${text}` : text,
     attachments: getDraftAttachments(store, id),
-    channelMode: getDraftChannelMode(store, id),
   });
 }
 
@@ -365,7 +340,6 @@ export function prependComposerDraft(id: string, text: string): void {
   restoreComposerDraft(id, {
     text: current.trim() ? `${text}\n\n${current}` : text,
     attachments: getDraftAttachments(store, id),
-    channelMode: getDraftChannelMode(store, id),
   });
 }
 
@@ -472,7 +446,6 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
       requestText: sent.requestText,
       replyToId: sent.replyToId,
       threadId: sent.threadId,
-      channelMode: sent.channelMode,
     });
     return "outbox";
   }
@@ -480,7 +453,6 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
   restoreComposerDraft(sent.draftId, {
     text: sent.text,
     attachments: sent.attachments,
-    channelMode: sent.channelMode,
   });
   restoredSendIds.set(sent.draftId, sent.sendId);
   setStoredSendId(getStore(), sent.draftId, sent.sendId);
@@ -515,22 +487,6 @@ function getStore(): Store {
   } catch {
     return undefined;
   }
-}
-
-export function useComposerChannelMode(id: string): [ChannelMode, (next: SetStateAction<ChannelMode>) => void] {
-  const store = getStore();
-  const [mode, setMode] = useState(() => getDraftChannelMode(store, id));
-  useEffect(() => {
-    const unsubscribe = subscribeToDraftRestores(id, () => setMode(getDraftChannelMode(store, id)));
-    setMode(getDraftChannelMode(store, id));
-    return unsubscribe;
-  }, [id, store]);
-  const set = useCallback((next: SetStateAction<ChannelMode>) => {
-    const value = typeof next === "function" ? next(getDraftChannelMode(store, id)) : next;
-    setDraftChannelMode(store, id, value);
-    setMode(value);
-  }, [id, store]);
-  return [mode, set];
 }
 
 export function useDraft(id: string, legacyId?: string): [string, (next: string) => void] {

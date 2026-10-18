@@ -78,7 +78,7 @@ it("creates and manages an own-section room through the mounted MCP proxy, for t
     const peerMount = await mount(peer, "Say hello.");
     expect(peerMount.env.LATERDOG_CHIEF_OF_STAFF).toBeUndefined();
     const peerTools = await toolNames(connect(peerMount));
-    expect(peerTools).toContain("list_rooms");
+    expect(peerTools).not.toContain("list_rooms");
     expect(peerTools).toEqual(expect.arrayContaining(["create_bot", "create_room", "manage_room"]));
     expect(REMOVED_TEAM_TOOLS.filter((name) => peerTools.includes(name))).toEqual([]);
     evidence.push({ peerTools });
@@ -105,16 +105,15 @@ it("creates and manages an own-section room through the mounted MCP proxy, for t
       return result.content.map((item) => item.text).join("\n");
     };
     const rooms = async () => (await api<{ groups: Room[] }>("GET", "/api/bots?messages=0")).groups;
-    await tool("create_room", { name: "Review room", member_bot_ids: [peer.id], bulletin: "Review only the assigned change." });
+    await tool("create_room", { name: "Review room", member_bot_ids: [peer.id] });
     const room = (await rooms()).find((candidate) => candidate.name === "Review room")!;
     expect(room).toMatchObject({ section: "Room verification", memberIds: [chief.id, peer.id], working: false });
-    expect(await tool("list_rooms", {})).toContain(room.id);
     await tool("manage_room", { room_id: room.id, action: "rename", name: "Verified room" });
     await tool("manage_room", { room_id: room.id, action: "add_members", member_bot_ids: [second.id] });
     await tool("manage_room", { room_id: room.id, action: "remove_members", member_bot_ids: [peer.id] });
-    await tool("manage_room", { room_id: room.id, action: "set_bulletin", bulletin: "Verified short brief ✓" });
+    await tool("manage_room", { room_id: room.id, action: "set_bulletin", bulletin: "Verified short brief ✓" }, true);
     const saved = (await rooms()).find((candidate) => candidate.id === room.id);
-    expect(saved).toMatchObject({ name: "Verified room", memberIds: [chief.id, second.id], bulletin: "Verified short brief ✓", section: "Room verification" });
+    expect(saved).toMatchObject({ name: "Verified room", memberIds: [chief.id, second.id], bulletin: "", section: "Room verification" });
     evidence.push({ saved });
     await tool("create_room", { name: "Forbidden room", member_bot_ids: [foreign.id] }, true);
     await tool("manage_room", { room_id: room.id, action: "add_members", member_bot_ids: [foreign.id] }, true);

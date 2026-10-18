@@ -25,7 +25,6 @@ import type { ProfileRequestCardData } from "../../shared/profile-request";
 import type { ModelRequestCardData } from "../../shared/model-request";
 import type { RoutineRequestCardData } from "../../shared/routine-request";
 import type { RoutineRunCardData } from "../../shared/routine-run";
-import type { GroupGoalRunCardData } from "../../shared/group-goal-run";
 import type { SecureFormCardData } from "../../shared/secure-form";
 import type { PlaceRow } from "../../shared/place-view";
 import type { FailedTurnQuota } from "../../shared/failed-turn";
@@ -102,7 +101,6 @@ export interface OptionCardData {
   routineRequest?: RoutineRequestCardData;
   skillRequest?: SkillRequestCardData;
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
-  teamMemoryRequest?: { section: string; entryId: string; kind: string };
   profileRequest?: ProfileRequestCardData;
   modelRequest?: ModelRequestCardData;
   questionRequest?: QuestionRequestCardData;
@@ -149,8 +147,6 @@ export interface Message {
   secret?: SecretRequestCardData;
   secureForm?: SecureFormCardData;
   routineRun?: RoutineRunCardData;
-  goalRun?: GroupGoalRunCardData;
-  channelMode?: "chat" | "goal";
   tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; quota?: FailedTurnQuota; carry?: { from: string; to: string }; resume?: { handoffId: string }; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; statusLine?: "live" | "folded" };
   steered?: boolean;
   via?: "api" | "call";
@@ -826,13 +822,12 @@ export type Action =
       sendId?: string;
       replyToId?: string;
       threadId?: string;
-      mode?: "chat" | "goal";
       onError?: () => void;
     }
   | {
       type: "patchGroup";
       groupId: string;
-      patch: Partial<Pick<Group, "name" | "bulletin" | "memberIds" | "defaultResponder" | "pinnedMessageId" | "section">>;
+      patch: Partial<Pick<Group, "name" | "memberIds" | "defaultResponder" | "pinnedMessageId" | "section">>;
     }
   | { type: "deleteGroup"; groupId: string }
   | { type: "setConversationTurnLimit"; groupId: string; threadId: string; minutes: number | null; dm: boolean }
@@ -1051,7 +1046,6 @@ function optimisticUserMessage(
   sendId: string,
   replyToId?: string,
   parentId?: string | null,
-  channelMode?: "chat" | "goal",
 ): Message {
   return {
     id: optimisticMessageId(sendId),
@@ -1062,7 +1056,6 @@ function optimisticUserMessage(
     parentId: parentId ?? null,
     replyToId,
     sendId,
-    channelMode,
   };
 }
 
@@ -1835,7 +1828,6 @@ export function reducer(state: AppState, action: Action): AppState {
         action.sendId,
         action.replyToId,
         null,
-        action.mode ?? "chat",
       );
       return bumpThreadUpdatedAt({
         ...state,
@@ -2311,8 +2303,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const { botId, threadId, text, replyToId } = action;
           heldSendId = uncertainSends.recall(botId, threadId ?? bots.find((bot) => bot.id === botId)?.threadId, text, replyToId);
         } else if (action.type === "sendGroup") {
-          const { groupId, threadId, text, replyToId, mode } = action;
-          heldSendId = uncertainSends.recall(groupId, threadId ?? groups.find((group) => group.id === groupId)?.threadId, text, `${replyToId ?? ""}|${mode ?? "chat"}`);
+          const { groupId, threadId, text, replyToId } = action;
+          heldSendId = uncertainSends.recall(groupId, threadId ?? groups.find((group) => group.id === groupId)?.threadId, text, replyToId);
         }
         action = { ...action, sendId: heldSendId ?? crypto.randomUUID() };
       }
@@ -2724,12 +2716,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 replyToId: action.replyToId,
                 threadId,
                 sendId,
-                mode: action.mode ?? "chat",
               }),
               timeoutMs: SEND_ATTEMPT_TIMEOUT_MS,
             })))
             .then((body) => {
-              uncertainSends.forget(action.groupId, threadId, action.text, `${action.replyToId ?? ""}|${action.mode ?? "chat"}`);
+              uncertainSends.forget(action.groupId, threadId, action.text, action.replyToId);
               if (body?.message && typeof body.threadId === "string") {
                 rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });
               }
@@ -2752,7 +2743,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
             })
             .catch((error) => {
-              if (isUncertainSendFailure(error)) uncertainSends.remember(action.groupId, threadId, action.text, sendId, `${action.replyToId ?? ""}|${action.mode ?? "chat"}`);
+              if (isUncertainSendFailure(error)) uncertainSends.remember(action.groupId, threadId, action.text, sendId, action.replyToId);
               if (threadId) {
                 rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId });
               }
