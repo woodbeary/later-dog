@@ -77,11 +77,18 @@ own dogs because the home is down, and a failed first copy of the Mac's dogs
 still opens the home while the copy is tried again in the background
 (`electron/home-unreachable.mjs`, `electron/cloud-window.mjs`). Once a copy
 has failed, the home is the person's to use: every later automatic copy to
-that home, the home's own Try again, and a copy after a relaunch go in only
-while the home is still empty. A home that has dogs or chats by then stops the
-copy with `not_empty` ("Your home already has dogs, so the dogs on this Mac
-stayed here."), and only the Copy control in this Mac's Settings can replace it
-(`electron/cloud-auto-move.mjs` records the failed copy per account and home).
+that home, the home's own Try again, and a copy after a relaunch asks for an
+empty home. The copy checks when it starts, checks again after packing and
+uploading, and sends `requireEmpty` with the restore, so the home itself refuses
+under its maintenance lock, after it flushes its chats and right before it swaps
+workspaces, if it gained a dog, a room or a chat in the meantime
+(`server/cloud-move-http.ts`). Any of these stops the copy with `not_empty`
+("Your home already has dogs, so the dogs on this Mac stayed here."), releases
+the Mac's paused dogs and ends the automatic retries. Only the Copy control in
+this Mac's Settings can replace such a home (`electron/cloud-auto-move.mjs`
+records the failed copy per account and home). A home on an older build ignores
+`requireEmpty`; there only the client's second check guards it, which leaves the
+time of one request.
 From the Server menu, a person signed in to Cloud whose home can't be reached
 also stays on the home with the line, instead of this Mac's Settings.
 

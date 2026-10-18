@@ -23,9 +23,12 @@ function mac({ local = LOCAL, saved = null, homeHasTestDogs = true, otherMacMove
       const { onPacked, ...rest } = flags;
       log.moves.push({ destination: destination.origin, ...rest });
       if (otherMacMoved && flags.yieldToOtherComputer) return { phase: "failed", action: "move", error: { code: "other_computer_moved", message: "x" } };
-      if (flags.requireEmpty && home.workspace !== "empty") return { phase: "failed", action: "move", error: { code: "not_empty", message: "My Cloud already has bots or chats of its own, so nothing was copied." } };
+      const notEmpty = { phase: "failed", action: "move", error: { code: "not_empty", message: "My Cloud already has bots or chats of its own, so nothing was copied." } };
+      if (flags.requireEmpty && home.workspace !== "empty") return notEmpty;
       const packed = { ...dogs.routines };
       await onPacked();
+      control.duringCopy?.(home);
+      if (flags.requireEmpty && home.workspace !== "empty") return notEmpty;
       if (control.moveFails) return { phase: "failed", action: "move", error: { code: control.moveFails, message: "The home did not answer." } };
       home.previousKept = home.workspace !== "empty";
       home.workspace = "mac-dogs";
@@ -231,6 +234,20 @@ test("a home used after a failed copy is never replaced: not by the copy trying 
   assert.equal((await relaunched.window.sync(connected())).kind, "cloud");
   assert.equal(relaunched.home.workspace, "chats-on-the-home");
   assert.deepEqual(relaunched.log.moves.map(entry => entry.requireEmpty), [true]);
+});
+
+test("a retry that starts on a still-empty home stops at commit when the person chats on the home during the copy, and the Mac's dogs work again", async () => {
+  const m = mac({ moveFails: "network", homeHasTestDogs: false });
+  await m.window.sync(connected());
+  m.control.moveFails = null;
+  m.control.duringCopy = home => { home.workspace = "chats-on-the-home"; };
+  await m.log.timers[0].run();
+  assert.equal(m.home.workspace, "chats-on-the-home");
+  assert.equal(m.home.previousKept, false, "nothing on the home was set aside");
+  assert.deepEqual(m.log.failures.map(reason => reason.code), ["network", "not_empty"]);
+  assert.deepEqual(m.log.timers.map(timer => timer.ms), [20_000], "a home that gained chats ends the automatic copies");
+  assert.deepEqual(m.log.hold, [false, true, false, true, false], "the Mac's dogs are released once the copy stops");
+  assert.equal(m.dogs.held, false);
 });
 
 test("a home still empty after a failed copy gets the Mac's dogs when the copy tries again", async () => {
