@@ -2800,13 +2800,13 @@ function connectedAppsIntegration(bot: Pick<BotRecord, "id" | "connectorTools">,
 const computerControlRevision = new Map<string, number>();
 const takeoverWaits = new TakeoverWaits();
 const computerControl = new ComputerControl((key, snapshot) => {
-  const members = key.startsWith("computer_") ? [] : [key];
-  for (const botId of members) {
-  computerControlRevision.set(botId, (computerControlRevision.get(botId) ?? 0) + 1);
-  if (snapshot.held && /^[A-Za-z0-9_-]{1,120}$/.test(botId)) {
-    postDesktopPrivateMessage({ type: "laterdog:browser-control", botId, held: true });
-  }
-  broadcast({ kind: "computer-control", botId, held: snapshot.held, helpReason: snapshot.helpReason });
+  if (!key.startsWith(teamComputerOwner(""))) {
+    const botId = key;
+    computerControlRevision.set(botId, (computerControlRevision.get(botId) ?? 0) + 1);
+    if (snapshot.held && /^[A-Za-z0-9_-]{1,120}$/.test(botId)) {
+      postDesktopPrivateMessage({ type: "laterdog:browser-control", botId, held: true });
+    }
+    broadcast({ kind: "computer-control", botId, held: snapshot.held, helpReason: snapshot.helpReason });
   }
   settleTakeoverWaits(key, snapshot);
 });
@@ -5692,7 +5692,7 @@ function teamComputerInUse(computer: TeamComputerRecord): boolean {
 
 function claimTeamComputerLifecycle(computer: TeamComputerRecord): () => void {
   if (computerProviderConfigTransitions.has("box")) throw Object.assign(new Error(providerTransitionMessage("box")), { status: 409 });
-  if (teamComputerInUse(computer)) throw Object.assign(new Error("This pack computer is in use; stop the pack's work and release computer control first"), { status: 409 });
+  if (teamComputerInUse(computer)) throw Object.assign(new Error("This shared computer is in use; stop the work on it and release computer control first"), { status: 409 });
   return claimBotComputerLifecycle(teamComputerOwner(computer.id));
 }
 
@@ -9351,6 +9351,10 @@ if (recoveryOwners.length > 0) {
   );
 }
 
+async function probeCloudComputer(botId: string): Promise<void> {
+  await boat.findBoat(cfg, botId);
+}
+
 async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<{ ready: boolean; reason?: string }> {
   const projected = threadId ? store.projectBotForTask(botId, threadId) : store.bot(botId);
   const selection = threadId ? turnSelection(botId, threadId) : projected?.modelSelection;
@@ -9370,7 +9374,7 @@ async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<
     if ((await instance.snapshot()).state !== "available") {
       return { ready: false, reason: "The dog's model is not ready to use the cloud computer." };
     }
-    await boat.findBoat(cfg, bot.id);
+    await probeCloudComputer(bot.id);
     return { ready: true };
   } catch (error) {
     return {
@@ -12692,9 +12696,6 @@ const workspaceBackupAccess = {
       (current.kind !== "session" || (original.kind === "session" && current.session.id === original.session.id)));
   },
   exclusive: <T>(work: () => Promise<T>, keepLocked?: boolean) => workspaceMaintenance.run(async () => {
-    if (keepLocked && teamComputers.list().some(computer => computer.section !== null)) {
-      throw Object.assign(new Error("Unassign pack computers before restoring this workspace"), { status: 409 });
-    }
     return work();
   }, {
     idle: () => !providerFleetReloading && !providerAuthSessions.active && !browserEngineInstall &&
@@ -13211,9 +13212,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     beginAdminAudit(req, res, method, path, auth);
 
-    if (method === "POST" && path === "/api/workspace-backup/restore" && teamComputers.list().some(computer => computer.section !== null)) {
-      return json(res, 409, { error: "Unassign pack computers before restoring a workspace; restored pack names must not gain access to existing desktops" });
-    }
     if (await workspaceBackupRoutes(req, res, path, auth)) return;
     if (await cloudMoveRoutes(req, res, path, auth)) return;
     if (await cloudHoldRoutes(req, res, path, auth)) return;
@@ -14795,7 +14793,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!parsed.success) return json(res, 400, { error: "provide roomId and a supported room action; section moves are user-only" });
         const room = store.group(parsed.data.roomId);
         if (!room || room.dm || sectionKey(room.section) !== sectionKey(maker.section) || !allowedRoster(room.memberIds)) {
-          return json(res, 403, { error: "you can only manage rooms in your own pack that you belong to, with allowed peers from this workspace" });
+          return json(res, 403, { error: "you can only manage rooms in your own section that you belong to, with allowed peers from this workspace" });
         }
         const { action, memberIds, name } = parsed.data;
         const patch: Record<string, unknown> = {};
@@ -16704,41 +16702,42 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (path === "/api/sidebar-sections" && (method === "PATCH" || method === "DELETE")) {
       const section = url.searchParams.get("section")?.trim();
-      if (!section) return json(res, 400, { error: "Choose a named pack" });
-      if (method === "DELETE" && teamComputers.forSection(section)) return json(res, 409, { error: "Unassign this pack's computer before deleting the pack" });
+      if (!section) return json(res, 400, { error: "Choose a named section" });
       let nextName: string | null = null;
       if (method === "PATCH") {
         const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(await readBody(req));
-        if (!parsed.success) return json(res, 400, { error: "Pack name must be 1 to 60 characters" });
+        if (!parsed.success) return json(res, 400, { error: "Section name must be 1 to 60 characters" });
         nextName = parsed.data.name;
       }
+      const sectionComputer = nextName === null ? teamComputers.forSection(section) : undefined;
       const error = nextName === null ? store.deleteSection(section) : store.renameSection(section, nextName, teamComputers);
-      if (error) return json(res, error === "No such pack" ? 404 : 409, { error });
+      if (error) return json(res, error === "No such section" ? 404 : 409, { error });
+      if (sectionComputer) teamComputers.assign(sectionComputer.id, null);
       return json(res, 200, { sections: store.sections });
     }
     if (method === "PUT" && path === "/api/sidebar-sections") {
       const section = url.searchParams.get("section")?.trim();
-      if (!section || !store.sections.includes(section)) return json(res, 404, { error: "No such pack" });
+      if (!section || !store.sections.includes(section)) return json(res, 404, { error: "No such section" });
       const ids = z.array(z.string().regex(/^[\w-]+$/)).max(MAX_BOT_IDS_PER_REQUEST);
       const parsed = z.object({ addBotIds: ids, removeBotIds: ids }).strict().safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide addBotIds and removeBotIds" });
       const result = store.updateTeamMembers(section, parsed.data.addBotIds, parsed.data.removeBotIds);
       if (!result.ok) return json(res, result.reason === "unavailable" ? 404 : 409, { error:
-        result.reason === "membership-changed" ? "Pack membership changed. Reopen the dialog and try again."
+        result.reason === "membership-changed" ? "This section changed. Reopen the dialog and try again."
           : "One or more dogs are unavailable" });
       return json(res, 200, { sections: store.sections, bots: result.bots.map(wireBot) });
     }
     if (method === "POST" && path === "/api/sidebar-sections") {
       const parsed = createSidebarSectionSchema.safeParse(await readBody(req));
       if (!parsed.success) {
-        return json(res, 400, { error: "Provide a team name and up to 100 valid botIds" });
+        return json(res, 400, { error: "Provide a section name and up to 100 valid botIds" });
       }
       const name = parsed.data.name.trim();
       if (name.length > 60) {
         return json(res, 400, { error: "name must be at most 60 characters" });
       }
       const botIds = [...new Set(parsed.data.botIds)];
-      if (!name && !botIds.length) return json(res, 400, { error: "Pack name is required" });
+      if (!name && !botIds.length) return json(res, 400, { error: "Section name is required" });
       const result = store.setBotsSection(botIds, name);
       if (!result.ok) {
         return json(res, 404, { error: "one or more dogs are unavailable" });
@@ -18726,17 +18725,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const section = parsed.data.section;
         const checkAssignment = () => {
           assertCurrentOwner();
-          if (section !== null && section !== "" && !store.sections.includes(section)) throw Object.assign(new Error("Create the pack before assigning a computer"), { status: 404 });
+          if (section !== null && section !== "" && !store.sections.includes(section)) throw Object.assign(new Error("Create the section before assigning a computer"), { status: 404 });
           if (section !== null && store.bots.some(bot => sectionKey(bot.section) === section && (
             botHasActiveTurn(bot.id) || routines?.activeRunForBot(bot.id) || botComputerControlSnapshot(bot.id).held || boatLifecycleBusyBots.has(bot.id)
-          ))) throw Object.assign(new Error("Stop the target pack's work and release computer control before assigning this computer"), { status: 409 });
+          ))) throw Object.assign(new Error("Stop the work in that section and release computer control before assigning this computer"), { status: 409 });
         };
         checkAssignment();
         const release = claimTeamComputerLifecycle(found);
         try {
-          if (section !== null && !(await boat.findBoat(cfg, teamComputerOwner(found.id)))) return json(res, 409, { error: "Create or retry this computer before assigning it to a pack" });
+          if (section !== null && !(await boat.findBoat(cfg, teamComputerOwner(found.id)))) return json(res, 409, { error: "Create or retry this computer before assigning it to a section" });
           checkAssignment();
-          if (teamComputerInUse(found)) return json(res, 409, { error: "This pack computer became busy; stop its work before assigning it" });
+          if (teamComputerInUse(found)) return json(res, 409, { error: "This shared computer became busy; stop its work before assigning it" });
           teamComputers.assign(found.id, section);
           return json(res, 200, { ok: true });
         } finally { release(); }

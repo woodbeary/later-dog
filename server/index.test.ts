@@ -3158,6 +3158,46 @@ describe("harness HTTP API", () => {
     }
   }, 30_000);
 
+  it("deletes a section that has a team computer and frees the computer", async () => {
+    const requestId = randomUUID();
+    const section = `Deletable ${requestId.slice(0, 8)}`;
+    let botId = "";
+    const computer = async () => (await api("GET", "/api/team-computers")).body.computers.find(
+      (candidate: { id: string }) => candidate.id === requestId);
+    try {
+      expect((await api("PUT", "/api/config", { box: { token: "box_route" } })).status).toBe(200);
+      botId = (await api("POST", "/api/bots", { name: "Section member", section,
+        modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot.id;
+      managedBoatCreateMode = "success";
+      managedBoatCreateId = "bx_mnpqrstu";
+      managedBoatCreateName = "";
+      expect((await api("POST", "/api/team-computers", { requestId, name: "Old section desktop", acknowledgeCost: true })).status).toBe(201);
+      expect((await api("PATCH", `/api/team-computers/${requestId}`, { section, acknowledgeSharedAccess: true })).status).toBe(200);
+      expect((await computer())?.section).toBe(section);
+
+      const deleted = await api("DELETE", `/api/sidebar-sections?section=${encodeURIComponent(section)}`);
+      expect(deleted.status).toBe(200);
+      expect(deleted.body.sections).not.toContain(section);
+      expect((await computer())?.section).toBeNull();
+      const member = (await api("GET", "/api/bots?messages=1")).body.bots.find((candidate: { id: string }) => candidate.id === botId);
+      expect(member?.section).toBeUndefined();
+
+      const missing = await api("DELETE", `/api/sidebar-sections?section=${encodeURIComponent(section)}`);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toBe("No such section");
+    } finally {
+      await api("PATCH", `/api/team-computers/${requestId}`, { section: null, acknowledgeSharedAccess: true }).catch(() => undefined);
+      managedBoatRows = [];
+      managedBoatCreatedIds.clear();
+      if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      await api("PUT", "/api/config", { box: { token: "" } }).catch(() => undefined);
+      managedBoatCreateMode = "refuse";
+      managedBoatCreateId = "bx_cdefghjk";
+      managedBoatCreateName = "";
+      boatRouteCalls.length = 0;
+    }
+  }, 30_000);
+
   it("blocks bot-scoped Boat lifecycle changes after a direct turn claims the bot", async () => {
     let botId = "";
     try {
