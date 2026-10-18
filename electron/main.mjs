@@ -1358,12 +1358,16 @@ function stopLending() {
   void computerSharing?.setHome(false);
 }
 
+function windowOnMyCloud() {
+  const home = myCloud();
+  return Boolean(home) && activeEnvironment(environmentsState)?.origin === home;
+}
+
 async function openLendingSettings(section = "cloud-settings") {
   const shown = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-  if (section === "lending" && shown && !shown.webContents.isLoadingMainFrame() &&
-      cloudPageAsking({ sender: shown.webContents, senderFrame: shown.webContents.mainFrame }) === "cloud") {
+  if (section === "lending" && shown && windowOnMyCloud()) {
     if (!desktopTray?.show()) activateExistingWindow(BrowserWindow.getAllWindows());
-    shown.webContents.send("app:open-settings", "lending");
+    openLendingInPlace(shown.webContents);
     return;
   }
   if (!app.isPackaged || !serverReady) return;
@@ -2505,6 +2509,12 @@ const updaterPageOffered = event => {
 ipcMain.on("update:offered", event => {
   try { event.returnValue = updaterPageOffered(event) === true; } catch { event.returnValue = false; }
 });
+function openLendingInPlace(contents) {
+  if (contents.isLoadingMainFrame()) contents.once("did-finish-load", () => contents.send("app:open-settings", "lending"));
+  else contents.send("app:open-settings", "lending");
+}
+
+ipcMain.handle("cloud-lending:open", cloudPageSender("cloud-lending:open", () => { openLendingInPlace(mainWindow.webContents); }));
 ipcMain.handle("cloud-lending:state", cloudPageSender("cloud-lending:state", () => lendingSnapshot()));
 ipcMain.handle("cloud-lending:home", cloudPageSender("cloud-lending:home", async (_cloud, on) => {
   await sharingController().setHome(on === true);
@@ -2599,11 +2609,16 @@ ipcMain.handle("environments:add-from-link", localWorkspaceOnly("environments:ad
 }));
 
 ipcMain.handle("workspaces:state", workspaceOnly(() => workspaceSummary(environmentsState)));
+const MAC_NAME_FRESH_MS = 60_000;
 let thisMacName = null;
 const macNameFor = async (event) => {
   if (!cloudPageAsking(event)) return null;
-  thisMacName ??= sharedComputerName().catch(() => null);
-  return thisMacName;
+  if (!thisMacName || Date.now() - thisMacName.at > MAC_NAME_FRESH_MS) {
+    const name = sharedComputerName().catch(() => null);
+    thisMacName = { at: Date.now(), name };
+    void name.then(value => { if (!value && thisMacName?.name === name) thisMacName = null; });
+  }
+  return thisMacName.name;
 };
 ipcMain.handle("desktop:capabilities", async (event) => {
   return desktopCapabilities({

@@ -366,6 +366,13 @@ describe("Settings, later.dog Cloud while the window shows My Cloud", () => {
     expect(text()).toContain("Sign in again to keep using My Cloud");
   });
 
+  it("says the plan isn't active when the account has none, instead of naming the paid plan", async () => {
+    await show({ cloudPlan: { state: vi.fn(async () => ({ status: "none" as const, email: "jo@example.test" })), manage: vi.fn(), signOut: vi.fn() } });
+    expect(text()).toContain("jo@example.test");
+    expect(text()).toContain("Your later.dog Cloud plan isn't active right now.");
+    expect(host.querySelector("[data-cloud-account]")?.getAttribute("data-cloud-plan")).toBe("inactive");
+  });
+
   it("shows nothing in a plain browser", async () => {
     await show({});
     expect(host.querySelector("[data-cloud-account]")).toBeNull();

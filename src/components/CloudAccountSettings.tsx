@@ -21,7 +21,8 @@ const OPEN_RETRY_MS = 5_000;
 export function planSubtitle(summary: CloudPlanSummary | null, failed: boolean): string {
   if (!summary) return t(failed ? "cloudAccount.unreachable" : "cloudAccount.loading");
   if (summary.signIn) return t("cloudAccount.reauth");
-  const line = t(summary.line ? PLAN_LINE[summary.line] : "cloudAccount.plan.paid");
+  if (!summary.line) return t(summary.checking ? "cloudAccount.checking" : "cloudAccount.plan.inactive");
+  const line = t(PLAN_LINE[summary.line]);
   return summary.checking ? `${line} · ${t("cloudAccount.checking")}` : line;
 }
 

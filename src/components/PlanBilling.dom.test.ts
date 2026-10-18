@@ -71,6 +71,15 @@ describe("Usage & Billing, the plan row", () => {
     expect(host.querySelector("[data-trial-row]"), "a home's key is not a trial to end or buy").toBeNull();
   });
 
+  it("never reads as a paid plan when the Cloud's window knows of no plan", async () => {
+    fixture.cloudHome = true;
+    await show({ cloudPlan: { state: vi.fn(async () => ({ status: "none" as const, email: "jo@example.test" })), manage: vi.fn(async () => {}), signOut: vi.fn() } });
+    const row = host.querySelector("[data-plan-row]");
+    expect(row?.getAttribute("data-plan-row")).toBe("inactive");
+    expect(row?.textContent).toContain("Your later.dog Cloud plan isn't active right now.");
+    expect(row?.textContent).not.toMatch(/later\.dog Cloud(?! plan)/);
+  });
+
   it("says so when Manage can't open the page", async () => {
     const cloudPlan = { state: vi.fn(async () => ({ status: "paid" as const })), manage: vi.fn(async () => { throw new Error("Choose Manage"); }), signOut: vi.fn() };
     await show({ cloudPlan });

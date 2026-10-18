@@ -263,6 +263,7 @@ const bridge = {
     },
   } : undefined,
   cloudLending: process.argv.includes("--laterdog-company-desktop=1") && process.argv.includes("--laterdog-cloud-account=1") ? {
+    open: () => ipcRenderer.invoke("cloud-lending:open"),
     state: () => ipcRenderer.invoke("cloud-lending:state"),
     setHome: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-lending:home", on === true) : Promise.reject(new Error("Choose the switch to change this.")),

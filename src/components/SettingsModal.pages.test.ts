@@ -31,6 +31,7 @@ vi.mock("./SavedApiKeys", async (importOriginal) => ({
 }));
 vi.mock("./UsageSection", () => ({ UsageSection: marker("usage") }));
 vi.mock("./CloudComputerRows", () => ({ CloudComputerRows: marker("cloud-computers") }));
+vi.mock("./CloudLending", () => ({ CloudLending: marker("lending") }));
 vi.mock("./PermissionChecklist", () => ({
   PermissionChecklist: ({ permissions }: { permissions: readonly string[] }) => `MARKER:permissions=${permissions.join("+")};`,
 }));
@@ -224,6 +225,14 @@ describe("Settings in the Cloud's window", () => {
     expect(general).toContain('data-cloud-account="on-cloud"');
     expect(markers(general)).toEqual(["accounts", "permissions=microphone"]);
     expect(general).not.toContain("You&#x27;re on My Cloud");
+    fixture.section = "computer";
+    const computer = render();
+    expect(groups(computer)).toEqual(["your-computer", "cloud-computers"]);
+    expect(markers(computer)).toEqual(["lending", "permissions=accessibility+screen", "cloud-computers"]);
+  });
+
+  it("leaves the lending switch out when an older desktop app gives the Cloud only the old open call", () => {
+    vi.stubGlobal("window", { laterdog: { ...CLOUD.laterdog, cloudLending: { open: vi.fn() } } });
     fixture.section = "computer";
     const computer = render();
     expect(groups(computer)).toEqual(["your-computer", "cloud-computers"]);

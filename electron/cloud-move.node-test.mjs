@@ -885,13 +885,36 @@ test("a server's Copy opens this computer's Settings → Servers on that server'
   assert.deepEqual(calls, [["send", "workspaces:open-settings", "vps", "copy"], ["send", "workspaces:open-settings", "vps"]]);
 });
 
+test("the menu-bar lending item opens Settings → Computer on the Cloud in place, even while the page loads, and never moves the window to this Mac", async () => {
+  const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const slice = (head) => { const start = source.indexOf(head), end = source.indexOf("\n}\n", start) + 3; assert.ok(start >= 0 && end > start); return source.slice(start, end); };
+  const calls = [];
+  let loading = true, finished = null;
+  const contents = { isLoadingMainFrame: () => loading, once: (name, listener) => { calls.push(["once", name]); finished = listener; }, send: (...args) => calls.push(["send", ...args]) };
+  const context = vm.createContext({
+    LOCAL_ID: "local", app: { isPackaged: true }, serverReady: true, BrowserWindow: { getAllWindows: () => [] },
+    desktopTray: { show: () => true }, activateExistingWindow: () => {}, activeEnvironment: environments.activeEnvironment,
+    environmentsState: { environments: [{ id: "cloud", name: "My Cloud", origin: ORIGIN }], activeId: "cloud" },
+    myCloud: () => ORIGIN, mainWindow: { isDestroyed: () => false, webContents: contents },
+    persistEnvironments: state => calls.push(["persist", state.activeId]), withActive: (state, id) => ({ ...state, activeId: id }),
+    createWindow: () => { throw new Error("no new window"); }, senderIsLocal: () => false, rendererOrigin: () => LOCAL,
+  });
+  vm.runInContext(`${slice("function windowOnMyCloud(")}${slice("function openLendingInPlace(")}${slice("async function openLendingSettings(")}\nglobalThis.openLendingSettings = openLendingSettings;`, context);
+  await context.openLendingSettings("lending");
+  assert.deepEqual(calls, [["once", "did-finish-load"]]);
+  finished();
+  loading = false;
+  await context.openLendingSettings("lending");
+  assert.deepEqual(calls, [["once", "did-finish-load"], ["send", "app:open-settings", "lending"], ["send", "app:open-settings", "lending"]]);
+});
+
 test("the person's own Cloud page reads and flips the lending switch and this Mac's permissions here, only from a click, and nothing else can", async () => {
   const local = preload();
   await local.bridge.cloudLending.state({ origin: "https://evil.example.test" });
   await local.bridge.cloudLending.setHome("yes");
   assert.deepEqual(local.invoked, [["cloud-lending:state"], ["cloud-lending:home", false]]);
   const page = preload({ remote: true });
-  assert.deepEqual(Object.keys(page.bridge.cloudLending), ["state", "setHome"]);
+  assert.deepEqual(Object.keys(page.bridge.cloudLending), ["open", "state", "setHome"]);
   assert.deepEqual(Object.keys(page.bridge.cloudPermissions), ["status", "request", "openSettings"]);
   assert.equal(page.bridge.permissions, undefined, "the local permission channels stay this computer's own");
   await page.bridge.cloudLending.state();
@@ -945,7 +968,13 @@ test("the person's own Cloud page reads and flips the lending switch and this Ma
   }
   context.environmentsState = { environments: [{ id: "other", name: "Other", origin: "https://other.example.test" }], activeId: "other" };
   for (const channel of channels) assert.throws(() => handlers.get(channel)(asCloud, true), /only available/);
-  assert.equal(handlers.has("cloud-lending:open"), false, "nothing on the Cloud's page sends the window back to this Mac");
+  context.environmentsState = { environments: [{ id: "cloud", name: "My Cloud", origin: ORIGIN }], activeId: "cloud" };
+  const sent = [];
+  Object.assign(cloudContents, { isLoadingMainFrame: () => false, send: (...args) => sent.push(args) });
+  await handlers.get("cloud-lending:open")(asCloud);
+  assert.deepEqual(sent, [["app:open-settings", "lending"]], "an older Cloud page's Manage opens Settings → Computer in place");
+  assert.equal(context.environmentsState.activeId, "cloud", "nothing on the Cloud's page sends the window back to this Mac");
+  assert.throws(() => handlers.get("cloud-lending:open")({ sender: cloudContents, senderFrame: { url: "https://other.example.test/" } }), /only available/);
 });
 
 test("Settings on the person's own Cloud shows the plan read only, and can only open the dashboard or sign out", async () => {

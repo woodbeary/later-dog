@@ -25,7 +25,7 @@ export function summaryFromSnapshot(snapshot: CloudPlanSnapshot | null): CloudPl
     case "attention": return { email, line: "inactive", checking: false, signIn: false };
     case "checking": return { email, line: snapshot.tier === "beta" ? "beta" : "paid", checking: true, signIn: false };
     case "signin": return { email, line: null, checking: false, signIn: true };
-    case "none": return { email, line: null, checking: false, signIn: false };
+    case "none": return { email, line: "inactive", checking: false, signIn: false };
   }
 }
 
@@ -34,9 +34,14 @@ export function cloudPlanBridge(): CloudPlanBridge | undefined {
   return window.laterdog?.cloudPlan;
 }
 
+function usableLending(bridge: Partial<CloudLendingBridge> | undefined): CloudLendingBridge | undefined {
+  return bridge && typeof bridge.state === "function" && typeof bridge.setHome === "function" ? bridge as CloudLendingBridge : undefined;
+}
+
 export function cloudLendingBridge(): CloudLendingBridge | undefined {
   if (typeof window === "undefined") return undefined;
-  return window.laterdog?.cloudAccount?.lending ?? window.laterdog?.cloudLending;
+  const laterdog = window.laterdog as { cloudAccount?: { lending?: Partial<CloudLendingBridge> }; cloudLending?: Partial<CloudLendingBridge> } | undefined;
+  return usableLending(laterdog?.cloudAccount?.lending) ?? usableLending(laterdog?.cloudLending);
 }
 
 export function useCloudPagePlan(bridge: CloudPlanBridge): { summary: CloudPlanSummary | null; failed: boolean } {
