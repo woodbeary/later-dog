@@ -1411,6 +1411,9 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
 
   const plusMenuRef = useRef<HTMLDivElement>(null);
   usePopoverDismiss(plusOpen, plusMenuRef, () => setPlusOpen(false));
+  useEffect(() => {
+    if (plusOpen) plusMenuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+  }, [plusOpen]);
 
   useEffect(() => {
     return window.laterdog?.onPackageInstall?.((url) => setAddDogSource({ url }));
@@ -1661,7 +1664,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
           </button>
           {plusMotion.shown && (
             <>
-              <div role="menu" aria-label={t("sidebar.new")} className={cn(
+              <div role="menu" aria-label={t("sidebar.new")} onKeyDown={navigateMenu} className={cn(
                 "absolute top-full z-40 mt-1 w-52 overflow-hidden rounded-xl border border-hairline/50 bg-menu py-1.5 shadow-2xl shadow-black/60",
                 density === "icons" ? "left-0" : "right-0",
                 plusMotion.className,
