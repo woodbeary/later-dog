@@ -125,6 +125,51 @@ describe("a later.dog Cloud home's computers", () => {
     expect((await call(w, key, id, "wake")).status).toBe(200);
   });
 
+  it("refuses to end a home's grant with its own key, so every dog's computer survives", async () => {
+    const w = await world();
+    const key = trialKey("h");
+    await grantHome(w, key);
+    const scout = await created(w, key, { name: "Scout" });
+    const juniper = await created(w, key, { name: "Juniper" });
+
+    const ending = await w.fetch(apiRequest("DELETE", "/v1/trial", key));
+    expect(ending.status).toBe(409);
+    expect((await body(ending)).error).toMatchObject({ code: "home_grant", message: "This computer is part of your later.dog Cloud." });
+
+    expect((await body(await w.fetch(apiRequest("GET", "/v1/trial", key)))).trial).toMatchObject({ state: "active" });
+    expect((await body(await w.fetch(apiRequest("GET", "/v1/computers", key)))).computers).toHaveLength(2);
+    await w.advance(MINUTE);
+    expect([await state(w, key, scout), await state(w, key, juniper)]).toEqual(["running", "running"]);
+  });
+
+  it("keeps every computer on a home within the one shared allowance, however many are awake at once", async () => {
+    const w = await world({ PLAN_HOURS: "1", IDLE_SLEEP_MINUTES: "240" });
+    const key = trialKey("h");
+    await grantHome(w, key);
+    const ids: string[] = [];
+    for (const name of ["A", "B", "C", "D", "E", "F"]) ids.push(await created(w, key, { name }));
+
+    let awakeMinutes = 0;
+    for (let minute = 0; minute < 240; minute++) {
+      await w.advance(MINUTE);
+      awakeMinutes += ids.filter((id) => w.containers.get(id)!.running).length;
+    }
+    expect(awakeMinutes).toBeGreaterThanOrEqual(55);
+    expect(awakeMinutes).toBeLessThanOrEqual(60 + ids.length * 5 + ids.length);
+    expect(ids.every((id) => !w.containers.get(id)!.running)).toBe(true);
+    expect((await body(await w.fetch(apiRequest("GET", "/v1/trial", key)))).trial).toMatchObject({ state: "used_up" });
+  });
+
+  it("keeps a home's grant that was renewed while its expiry was being processed", async () => {
+    const w = await world();
+    const key = trialKey("h");
+    const granted = await body(await grantHome(w, key));
+    expect(granted.trial).toBeDefined();
+    const holder = await w.trials.named("trials").holder(await sha256Hex(key));
+    await w.trials.named("trials").end(holder!.trial.id, { expiredOnly: true });
+    expect((await body(await w.fetch(apiRequest("GET", "/v1/trial", key)))).trial).toMatchObject({ state: "active" });
+  });
+
   it("still ends a home's grant and its computers when it is never renewed", async () => {
     const w = await world();
     const key = trialKey("h");
@@ -161,5 +206,24 @@ describe("a later.dog Cloud plan's computers", () => {
     await created(w, key);
     await created(w, key, { size: "large" });
     expect((await body(await w.fetch(apiRequest("GET", "/v1/computers", key)))).computers).toHaveLength(3);
+  });
+
+  it("puts a lapsed plan's computers back on the free trial's idle time when they wake", async () => {
+    const w = await world();
+    const key = trialKey("p");
+    const keySha256 = await sha256Hex(key);
+    const registry = w.trials.named("trials");
+    await registry.grant({ keySha256, limitMs: 40 * 60 * MINUTE, windowMs: 90 * DAY });
+    await registry.planPending({ keySha256, ref: "b".repeat(32), linkId: "LINK2", orderId: "ORDER2" });
+    await registry.applyPlan({ keySha256, customerId: "CUST2", subscriptionId: "SUB2", status: "active", periodEnd: T0 + DAY, limitMs: 40 * 60 * MINUTE, graceMs: 0 });
+    const id = await created(w, key);
+    await w.advance(10 * MINUTE);
+    expect(await state(w, key, id)).toBe("running");
+    expect((await call(w, key, id, "sleep")).status).toBe(200);
+
+    await w.advance(5 * DAY);
+    expect((await call(w, key, id, "wake")).status).toBe(200);
+    await w.advance(6 * MINUTE);
+    expect(await state(w, key, id)).toBe("sleeping");
   });
 });

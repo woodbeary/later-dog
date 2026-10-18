@@ -54,7 +54,7 @@ declare global {
   }
 }
 
-type Caller = { registry: DurableObjectStub<ComputerRegistry>; trial?: TrialRecord; keySha256?: string; fullAllowance?: boolean };
+type Caller = { registry: DurableObjectStub<ComputerRegistry>; trial?: TrialRecord; keySha256?: string; fullAllowance?: boolean; home?: boolean };
 
 const trialLimited = (caller: Caller): boolean => Boolean(caller.trial && !caller.fullAllowance);
 
@@ -107,8 +107,8 @@ async function identify(request: Request, env: Env, via: Via): Promise<Identifie
     const keySha256 = await sha256Hex(token);
     const holder = await trials(env).holder(keySha256);
     if (!holder) return { ok: false, response: apiError(NO_TRIAL, CHALLENGE) };
-    const { trial, fullAllowance } = holder;
-    return { ok: true, caller: { registry: registry(env, trialListing(trial.id)), trial, keySha256, ...(fullAllowance ? { fullAllowance } : {}) } };
+    const { trial, fullAllowance, home } = holder;
+    return { ok: true, caller: { registry: registry(env, trialListing(trial.id)), trial, keySha256, ...(fullAllowance ? { fullAllowance } : {}), ...(home ? { home } : {}) } };
   }
   const refusal = await refuseApiRequest(request.headers, env.COMPUTERS_KEY_SHA256);
   if (refusal) return { ok: false, response: apiError(refusal, refusal.status === 401 ? CHALLENGE : {}) };
@@ -204,7 +204,7 @@ async function computerRequest(op: ComputerOp, id: string, request: Request, env
     }
     case "wake":
       if (trialLimited(caller) && !trialPolicy(env).enabled) return apiError(TRIALS_OFF);
-      return answer(await stub.wake(caller.fullAllowance ? { fullAllowance: true } : {}), (value) => json({ computer: value }));
+      return answer(await stub.wake({ fullAllowance: Boolean(caller.fullAllowance) }), (value) => json({ computer: value }));
     case "sleep":
       return answer(await stub.sleep("request"), (value) => json({ computer: value }));
     case "exec": {
@@ -241,11 +241,14 @@ async function computerRequest(op: ComputerOp, id: string, request: Request, env
   }
 }
 
+const HOME_KEY: Refusal = { status: 409, code: "home_grant", message: "This computer is part of your later.dog Cloud." };
+
 async function trialRequest(op: TrialOp, env: Env, caller: Caller): Promise<Response> {
   const trial = caller.trial;
   if (!trial) return apiError({ status: 404, code: "no_trial", message: "This key is not a free trial key." });
   const plan = caller.keySha256 ? await trials(env).planFor(caller.keySha256) : null;
   if (op === "end") {
+    if (caller.home) return apiError(HOME_KEY);
     if (plan && (plan.status === "active" || plan.status === "canceled")) {
       return apiError({ status: 409, code: "plan_active", message: "This computer is on later.dog Cloud. Cancel the plan to stop it." });
     }

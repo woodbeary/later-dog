@@ -233,10 +233,20 @@ export class TrialRegistry extends DurableObject<Env> {
     return { ok: true, trial: { id: prior.id, createdAt: prior.created_at, expiresAt: until, limitMs: input.limitMs, usedMs }, replayed: true };
   }
 
-  holder(keySha256: string): { trial: TrialRecord; fullAllowance: boolean } | null {
+  holder(keySha256: string): { trial: TrialRecord; fullAllowance: boolean; home: boolean } | null {
     const trial = this.find(keySha256);
     if (!trial) return null;
-    return { trial, fullAllowance: this.homeGrant(keySha256) || this.planPaid(keySha256) };
+    const home = this.homeGrant(keySha256);
+    return { trial, fullAllowance: home || this.planPaid(keySha256), home };
+  }
+
+  private renewed(id: string): boolean {
+    const row = this.ctx.storage.sql.exec<{ expires_at: number }>("SELECT expires_at FROM trials WHERE id = ?", id).toArray()[0];
+    if (row && row.expires_at > Date.now()) {
+      console.log(`laterdog computers: trial ${id} was renewed while it was ending, so it stays`);
+      return true;
+    }
+    return false;
   }
 
   private homeGrant(keySha256: string): boolean {
@@ -300,13 +310,15 @@ export class TrialRegistry extends DurableObject<Env> {
     return true;
   }
 
-  async end(id: string): Promise<void> {
+  async end(id: string, options: { expiredOnly?: boolean } = {}): Promise<void> {
+    if (options.expiredOnly && this.renewed(id)) return;
     const listing = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(trialListing(id)));
     for (const computer of await listing.list()) {
       const removed = await this.env.COMPUTER.get(this.env.COMPUTER.idFromName(computer.id)).remove();
       if (!removed.ok && removed.refusal.status !== 404) throw new Error(`${computer.id}: ${removed.refusal.message}`);
       await listing.remove(computer.id);
     }
+    if (options.expiredOnly && this.renewed(id)) return;
     this.ctx.storage.sql.exec("DELETE FROM homes WHERE key_sha256 IN (SELECT key_sha256 FROM trials WHERE id = ?)", id);
     this.ctx.storage.sql.exec("DELETE FROM trials WHERE id = ?", id);
     console.log(`laterdog computers: trial ${id} ended`);
@@ -319,7 +331,7 @@ export class TrialRegistry extends DurableObject<Env> {
     for (const { id, key_sha256 } of sql.exec<{ id: string; key_sha256: string }>("SELECT id, key_sha256 FROM trials WHERE expires_at <= ? ORDER BY expires_at", now).toArray()) {
       try {
         if (await this.renewedPlan(key_sha256)) continue;
-        await this.end(id);
+        await this.end(id, { expiredOnly: true });
       } catch (error) {
         failed = true;
         console.error(`laterdog computers: ending trial ${id} failed: ${describeError(error)}`);

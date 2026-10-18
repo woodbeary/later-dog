@@ -198,7 +198,8 @@ export class DogComputer extends DurableObject<Env> {
     return this.serially(async () => {
       const found = this.load();
       if (!found) return notFound();
-      const record = input.fullAllowance && !found.fullAllowance ? this.update((r) => { r.fullAllowance = true; })! : found;
+      const record = input.fullAllowance === undefined || input.fullAllowance === Boolean(found.fullAllowance) ? found
+        : this.update((r) => { if (input.fullAllowance) r.fullAllowance = true; else delete r.fullAllowance; })!;
       if ((record.state === "running" || record.state === "starting") && this.ctx.container?.running) {
         return ok(view(this.markActive()!));
       }
@@ -565,6 +566,7 @@ export class DogComputer extends DurableObject<Env> {
   private async watch(): Promise<void> {
     if (await this.reconcile()) return;
     await this.charge();
+    await this.refreshBudget();
     const record = this.load();
     if (!record || record.state !== "running") return;
     const decision = this.idleDecision(record);
@@ -632,6 +634,24 @@ export class DogComputer extends DurableObject<Env> {
     const usable = left - (this.load()?.unchargedMs ?? 0);
     if (usable < MINUTE) return fail(409, "trial_used_up", "This free trial has no minutes left.");
     return ok(usable);
+  }
+
+  private async refreshBudget(): Promise<void> {
+    const record = this.load();
+    if (!record?.trial || record.budgetEndsAt === undefined) return;
+    let left: number | null;
+    try {
+      left = await trials(this.env).budgetLeft(record.trial);
+    } catch (error) {
+      console.error(`laterdog computers: ${record.id} could not re-read its trial: ${describeError(error)}`);
+      return;
+    }
+    const now = Date.now();
+    const usable = (left ?? 0) - (record.unchargedMs ?? 0);
+    this.update((r) => {
+      if (r.budgetEndsAt === undefined) return;
+      r.budgetEndsAt = usable > 0 ? now + usable : Math.min(r.budgetEndsAt, now);
+    });
   }
 
   private async charge(stop = false): Promise<void> {
