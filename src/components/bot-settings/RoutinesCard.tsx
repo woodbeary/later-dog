@@ -25,6 +25,8 @@ function draftHas(id: string, text: string): boolean {
   }
 }
 
+const SIDE_BY_SIDE = "(min-width: 768px)";
+
 export function RoutinesCard({ bot }: { bot: Bot }) {
   const { state, dispatch } = useStore();
   const [menu, setMenu] = useState<{ routineId: string; left: number; top: number } | null>(null);
@@ -119,7 +121,10 @@ export function RoutinesCard({ bot }: { bot: Bot }) {
                     <button
                       type="button"
                       data-routine-last-run={lastRun.id}
-                      onClick={() => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId: lastRunMessage })}
+                      onClick={() => {
+                        dispatch({ type: "focusMessage", threadId: bot.threadId, messageId: lastRunMessage });
+                        if (!window.matchMedia?.(SIDE_BY_SIDE)?.matches) dispatch({ type: "toggleSettings", open: false });
+                      }}
                       className="block max-w-full truncate rounded-md text-left text-[12px] text-ink-tertiary outline-none hover:text-ink focus-visible:ring-1 focus-visible:ring-focus"
                     >
                       {lastRunText}

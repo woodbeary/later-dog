@@ -192,8 +192,14 @@ describe("the routines card", () => {
     const line = find(rendered, "data-routine-last-run", "new");
     expect(line.type).toBe("button");
     expect(line.props.children).toMatch(/^Last run .+ · Completed$/);
+    const focus = { type: "focusMessage", threadId: "thread-scout", messageId: "m-new" };
+    const wide = (matches: boolean) => Object.assign(window, { matchMedia: (query: string) => ({ matches: matches && query === "(min-width: 768px)" }) });
+    wide(true);
     click(line);
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "focusMessage", threadId: "thread-scout", messageId: "m-new" });
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(focus);
+    wide(false);
+    click(line);
+    expect(vi.mocked(fixture.dispatch).mock.calls.slice(-2)).toEqual([[focus], [{ type: "toggleSettings", open: false }]]);
     expect(rendered.nodes.some((node) => node.props["data-routine-last-run"] === "old")).toBe(false);
     const elsewhere = find(rendered, "data-routine-last-run", "unseen");
     expect(elsewhere.type).toBe("div");

@@ -33,33 +33,75 @@ export async function readHomeTimeZone(fetchImpl: typeof fetch = fetch): Promise
   return homeTimeZoneFrom(await res.json().catch(() => null));
 }
 
-export async function syncHomeTimeZone(zone: string | null, fetchImpl: typeof fetch = fetch): Promise<HomeTimeZone | null> {
+export interface SyncedZoneMemory {
+  read(): string | null;
+  write(zone: string): void;
+}
+
+const SYNCED_ZONE_KEY = "laterdog.timeZone.lastSynced";
+
+export const browserSyncedZone: SyncedZoneMemory = {
+  read() {
+    try {
+      return localStorage.getItem(SYNCED_ZONE_KEY) || null;
+    } catch {
+      return null;
+    }
+  },
+  write(zone) {
+    try {
+      localStorage.setItem(SYNCED_ZONE_KEY, zone);
+    } catch {}
+  },
+};
+
+export function zoneToSave(home: HomeTimeZone, device: string, lastSynced: string | null): string | null {
+  if (home.saved === device) return null;
+  if (home.saved === null) return device;
+  return lastSynced !== null && lastSynced !== device ? device : null;
+}
+
+export async function syncHomeTimeZone(
+  zone: string | null,
+  memory: SyncedZoneMemory,
+  fetchImpl: typeof fetch = fetch,
+): Promise<HomeTimeZone | null> {
   if (!zone) return null;
   const home = await readHomeTimeZone(fetchImpl);
-  if (!home || home.saved === zone) return home;
+  if (!home) return null;
+  const next = zoneToSave(home, zone, memory.read());
+  if (!next) {
+    memory.write(zone);
+    return home;
+  }
   const res = await fetchImpl(ROUTE, {
     method: "PUT",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ timeZone: zone }),
+    body: JSON.stringify({ timeZone: next }),
   });
   if (!res.ok) return home;
+  memory.write(zone);
   return homeTimeZoneFrom(await res.json().catch(() => null)) ?? home;
 }
 
-export function useTimeZoneSync(connection: string | null): void {
+export function useTimeZoneSync(
+  connection: string | null,
+  memory: SyncedZoneMemory = browserSyncedZone,
+  fetchImpl: typeof fetch = fetch,
+): void {
   useEffect(() => {
     if (!connection) return;
-    let synced: string | null = null;
+    let checked: string | null = null;
     let busy = false;
     let alive = true;
     const sync = () => {
       const zone = deviceTimeZone();
-      if (!zone || zone === synced || busy) return;
+      if (!zone || zone === checked || busy) return;
       busy = true;
-      void readSessionState()
-        .then((session) => isOwnerOrAdmin(session) ? syncHomeTimeZone(zone) : null)
-        .then((home) => { if (alive && home?.saved === zone) synced = zone; })
+      void readSessionState(fetchImpl)
+        .then((session) => alive && isOwnerOrAdmin(session) ? syncHomeTimeZone(zone, memory, fetchImpl) : null)
+        .then((home) => { if (home) checked = zone; })
         .catch(() => {})
         .finally(() => { busy = false; });
     };
@@ -70,5 +112,5 @@ export function useTimeZoneSync(connection: string | null): void {
       alive = false;
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [connection]);
+  }, [connection, memory, fetchImpl]);
 }

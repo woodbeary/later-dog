@@ -544,7 +544,7 @@
   "settings.language.aria": "App language",
   "settings.language.error": "Could not save the language.",
   "settings.timeZone.title": "Time zone",
-  "settings.timeZone.hint": "Routines run in this time zone. It follows your computer or phone automatically.",
+  "settings.timeZone.hint": "Routines run in this time zone.",
   "settings.toolCalls.show": "Show tool calls",
   "chat.unread.new": "New",
   "chat.unread.aria": "New since you were last here",
