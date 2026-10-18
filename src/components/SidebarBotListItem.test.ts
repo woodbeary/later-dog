@@ -247,7 +247,7 @@ describe("archive / delete confirmation", () => {
     expect(copy.body).toMatch(/permanently/i);
     expect(copy.body).toMatch(/any computer it owns/i);
     expect(copy.body).toMatch(/files and browser sign-ins/i);
-    expect(copy.body).toMatch(/shared pack computers remain/i);
+    expect(copy.body).not.toMatch(/pack/i);
     expect(copy.tone).toBe("danger");
   });
 

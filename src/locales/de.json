@@ -204,7 +204,7 @@
   "sidebar.confirm.archiveTitle": "{name} archivieren?",
   "sidebar.confirm.archiveBody": "{name} verschwindet aus der Seitenleiste, aber jede Unterhaltung bleibt erhalten. Du kannst den Hund jederzeit unter „Archivierte Hunde“ wiederherstellen.",
   "sidebar.confirm.deleteTitle": "{name} löschen?",
-  "sidebar.confirm.deleteBody": "Damit werden {name}, alle Unterhaltungen, Dateien, der Speicher und jeder diesem Hund zugeordnete Computer dauerhaft entfernt — einschließlich der Dateien und Browser-Anmeldungen auf diesem Computer. Gemeinsam genutzte Computer des Rudels bleiben erhalten. Das lässt sich nicht rückgängig machen.",
+  "sidebar.confirm.deleteBody": "Damit werden {name}, alle Unterhaltungen, Dateien, der Speicher und jeder diesem Hund zugeordnete Computer dauerhaft entfernt — einschließlich der Dateien und Browser-Anmeldungen auf diesem Computer. Das lässt sich nicht rückgängig machen.",
   "sidebar.archived.title": "Archivierte Hunde",
   "sidebar.archived.subtitle": "Unterhaltungen bleiben erhalten, bis du einen Hund löschst.",
   "sidebar.archived.restoreAll": "Alle wiederherstellen",

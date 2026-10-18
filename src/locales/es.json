@@ -204,7 +204,7 @@
   "sidebar.confirm.archiveTitle": "¿Archivar {name}?",
   "sidebar.confirm.archiveBody": "{name} desaparece de la barra lateral, pero se conservan todas las conversaciones. Puedes restaurarlo cuando quieras desde Perros archivados.",
   "sidebar.confirm.deleteTitle": "¿Eliminar {name}?",
-  "sidebar.confirm.deleteBody": "Esto elimina de forma permanente a {name}, sus conversaciones, archivos, memoria y cualquier computadora que le pertenezca, incluidos los archivos y las sesiones del navegador de esa computadora. Las computadoras compartidas de la manada se conservan. No se puede deshacer.",
+  "sidebar.confirm.deleteBody": "Esto elimina de forma permanente a {name}, sus conversaciones, archivos, memoria y cualquier computadora que le pertenezca, incluidos los archivos y las sesiones del navegador de esa computadora. No se puede deshacer.",
   "sidebar.archived.title": "Perros archivados",
   "sidebar.archived.subtitle": "Las conversaciones se conservan hasta que decidas eliminar un perro.",
   "sidebar.archived.restoreAll": "Restaurar todos",

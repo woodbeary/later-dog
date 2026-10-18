@@ -204,7 +204,7 @@
   "sidebar.confirm.archiveTitle": "Arquivar {name}?",
   "sidebar.confirm.archiveBody": "{name} sai da barra lateral, mas todas as conversas são mantidas. Você pode restaurá-lo a qualquer momento em Cachorros arquivados.",
   "sidebar.confirm.deleteTitle": "Excluir {name}?",
-  "sidebar.confirm.deleteBody": "Isso remove permanentemente {name}, suas conversas, arquivos, memória e qualquer computador que pertença a esse cachorro, incluindo os arquivos e logins do navegador nesse computador. Computadores compartilhados da matilha são preservados. Não dá para desfazer.",
+  "sidebar.confirm.deleteBody": "Isso remove permanentemente {name}, suas conversas, arquivos, memória e qualquer computador que pertença a esse cachorro, incluindo os arquivos e logins do navegador nesse computador. Não dá para desfazer.",
   "sidebar.archived.title": "Cachorros arquivados",
   "sidebar.archived.subtitle": "As conversas são mantidas até você decidir excluir um cachorro.",
   "sidebar.archived.restoreAll": "Restaurar todos",

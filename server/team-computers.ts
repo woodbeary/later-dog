@@ -52,9 +52,6 @@ export class TeamComputers {
   forSection(section: string | undefined): TeamComputerRecord | undefined {
     return this.list().find(entry => entry.section !== null && entry.section === (section?.trim() || ""));
   }
-  forBot(bot: { computer?: string; cloudBackend?: string; section?: string }): TeamComputerRecord | undefined {
-    return bot.computer === undefined && bot.cloudBackend !== "vps" ? this.forSection(bot.section) : undefined;
-  }
   create(name: string, id: string = randomUUID()): TeamComputerRecord {
     const entries = this.list();
     const existing = entries.find(entry => entry.id === id);

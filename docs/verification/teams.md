@@ -36,17 +36,16 @@ the header menu's **Rename section** renames it for its dogs.
 
 ## Team computers
 
-Section ("team") computers are no longer reachable from the app: Pack map,
-where they were created and assigned, is gone, and the Computer panel and the
-dog panel's Computer tab no longer have a shared-computer state. The server
-routes under `/api/team-computers` and their tests still exist:
+Section ("team") computers are gone from the app and no longer run any dog's
+work. A dog in a section with an old team computer keeps its own computer: its
+turns, Computer panel status, control and Open desktop are its own. The server
+routes under `/api/team-computers` and their tests still exist, so an old box
+can still be found until Settings lists it:
 
 ```sh
-pnpm exec vitest run scripts/testing/team-computers-fixture.test.ts
-pnpm exec vitest run server/index.test.ts -t "creates team computers|shares one team computer" --maxWorkers=1
+pnpm exec vitest run server/team-computers.test.ts scripts/testing/team-computers-fixture.test.ts
+pnpm exec vitest run server/index.test.ts -t "creates team computers|keeps every dog on its own computer" --maxWorkers=1
 ```
-
-Each dog keeps its own cloud computer.
 
 ## The owner API
 

@@ -206,7 +206,7 @@
   "sidebar.confirm.archiveTitle": "{name} をアーカイブしますか？",
   "sidebar.confirm.archiveBody": "{name} はサイドバーから消えますが、会話はすべて残ります。「アーカイブ済みの犬」からいつでも戻せます。",
   "sidebar.confirm.deleteTitle": "{name} を削除しますか？",
-  "sidebar.confirm.deleteBody": "{name} と、その会話、ファイル、メモリー、その犬が所有するすべてのコンピューターを完全に削除します。そのコンピューター内のファイルとブラウザーのログイン情報も消去されます。群れで共有しているコンピューターは残ります。元に戻せません。",
+  "sidebar.confirm.deleteBody": "{name} と、その会話、ファイル、メモリー、その犬が所有するすべてのコンピューターを完全に削除します。そのコンピューター内のファイルとブラウザーのログイン情報も消去されます。元に戻せません。",
   "sidebar.archived.title": "アーカイブ済みの犬",
   "sidebar.archived.subtitle": "犬を削除するまで、会話は保持されます。",
   "sidebar.archived.restoreAll": "すべて戻す",

@@ -1661,12 +1661,14 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
           </button>
           {plusMotion.shown && (
             <>
-              <div className={cn(
+              <div role="menu" aria-label={t("sidebar.new")} className={cn(
                 "absolute top-full z-40 mt-1 w-52 overflow-hidden rounded-xl border border-hairline/50 bg-menu py-1.5 shadow-2xl shadow-black/60",
                 density === "icons" ? "left-0" : "right-0",
                 plusMotion.className,
               )} {...plusMotion.exitProps}>
                 <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     setPlusOpen(false);
                     dispatch({ type: "toggleNewBot", open: true });
@@ -1678,6 +1680,8 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
                   <ShortcutHint id="new-bot" />
                 </button>
                 <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     setPlusOpen(false);
                     setNewRoom(true);
