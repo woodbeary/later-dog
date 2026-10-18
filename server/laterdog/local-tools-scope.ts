@@ -39,7 +39,7 @@ export const LOCAL_TOOLS_ALLOWED_ROUTES: readonly AllowedRoute[] = [
   { methods: ["POST"], path: /^\/api\/bots$/, keys: { name: text, title: text, description: text, modelSelection, requireAvailableModel: flag } },
   { methods: ["PATCH"], path: /^\/api\/bots\/[\w-]+$/, keys: { name: text, title: text, description: text, modelSelection, requireAvailableModel: flag } },
   { methods: ["POST"], path: /^\/api\/groups$/, keys: { name: text, memberIds: strings, setup: roomSetup } },
-  { methods: ["PATCH"], path: /^\/api\/groups\/[\w-]+$/, keys: { name: text, memberIds: strings, defaultResponder: responder } },
+  { methods: ["PATCH"], path: /^\/api\/groups\/[\w-]+$/, keys: { name: text, memberIds: strings, defaultResponder: responder, bulletin: ignoredLegacyBulletin } },
   { methods: ["POST"], path: /^\/api\/(?:bots|groups)\/[\w-]+\/tasks$/, keys: { title: text } },
   { methods: ["POST"], path: /^\/api\/(?:bots|groups)\/[\w-]+\/tasks\/[\w-]+$/, keys: NO_BODY },
   { methods: ["PATCH"], path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/, keys: { title: text, modelSelection, requireAvailableModel: flag } },
