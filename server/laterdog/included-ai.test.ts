@@ -86,7 +86,7 @@ describe("when later.dog AI can't answer", () => {
     const role = process.env.LATERDOG_CLOUD_ROLE;
     process.env.LATERDOG_CLOUD_ROLE = "home";
     try {
-      expect(includedAiError(401, "{}")).toBe("The free models on your later.dog Cloud need a moment to renew. Try again in a minute, or sign in to Claude, ChatGPT, Grok or Cursor.");
+      expect(includedAiError(401, "{}")).toBe("The free models on your later.dog Cloud are renewing. Try again a little later, or sign in to Claude, ChatGPT, Grok or Cursor.");
       const instance = await create();
       const { reason } = await instance.snapshot();
       expect(reason).toBe("The free models are still being set up on your later.dog Cloud. Try again in a minute, or sign in to Claude, ChatGPT, Grok or Cursor.");

@@ -250,6 +250,18 @@ describe("a running free trial", () => {
     expect(saved()).toEqual({ api: API, confirmed: true });
   });
 
+  it("never ends or sells a plan over the key of a later.dog Cloud home", async () => {
+    const trial = await running();
+    const home = { ...options, cloudHome: true };
+    const calls = service.calls.length;
+    expect(await rejection(endTrial(home))).toMatchObject({ status: 409, message: "This computer is part of your later.dog Cloud." });
+    expect(await rejection(startPlan(home))).toMatchObject({ status: 409 });
+    expect(service.calls).toHaveLength(calls);
+    expect(trial.ended).toBe(false);
+    expect(existsSync(keyFile())).toBe(true);
+    expect(trialInUse()).toBe(true);
+  });
+
   it("ends here when the service had already ended it", async () => {
     const trial = await running();
     trial.ended = true;

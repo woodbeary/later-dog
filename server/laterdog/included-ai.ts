@@ -18,7 +18,7 @@ const NOT_STARTED = "Start the free trial to use the free models.";
 const HOME_SETTING_UP = `The free models are still being set up on your later.dog Cloud. Try again in a minute, or sign in to ${ACCOUNTS}.`;
 const ENDED = `Your free trial has ended. Sign in to ${ACCOUNTS} to keep going.`;
 const ENDED_WITH_PLAN = `Your free trial has ended. Sign in to ${ACCOUNTS}, or keep going on later.dog Cloud in Settings → Computer.`;
-const HOME_LAPSED = `The free models on your later.dog Cloud need a moment to renew. Try again in a minute, or sign in to ${ACCOUNTS}.`;
+const HOME_LAPSED = `The free models on your later.dog Cloud are renewing. Try again a little later, or sign in to ${ACCOUNTS}.`;
 const ended = () => (onCloudHome() ? HOME_LAPSED : planOfferedNow() ? ENDED_WITH_PLAN : ENDED);
 const DAILY = `You've used today's free messages. They come back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
 const BUSY = `The free model is busy right now. Try again in a minute, or sign in to ${ACCOUNTS}.`;
