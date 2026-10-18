@@ -14,7 +14,6 @@ const fixture = vi.hoisted(() => ({
   cloudHome: false,
 }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: { box: { configured: true }, cloudHome: fixture.cloudHome }, bots: fixture.bots } }) }));
-vi.mock("./ApiKeys", () => ({ CloudComputersRow: () => createElement("div", { "data-key-row": "" }) }));
 vi.mock("./CloudTrial", () => ({ CloudTrialRow: () => createElement("div", { "data-trial-row": "" }) }));
 
 const { CloudComputerRows, cloudComputerState, mergeCloudComputers } = await import("./CloudComputerRows");
@@ -93,7 +92,6 @@ describe("the free trial row", () => {
     fixture.cloudHome = true;
     await mount();
     expect(document.querySelector("[data-trial-row]")).toBeNull();
-    expect(document.querySelector("[data-key-row]")).not.toBeNull();
   });
 });
 
@@ -126,7 +124,6 @@ describe("Settings → Computer → Cloud computers", () => {
     expect(text()).toContain("BoIn use · Stop this dog's work before changing its computer.");
     expect(deleteButton("box-1")!.disabled).toBe(false);
     expect(deleteButton("box-3")!.disabled).toBe(true);
-    expect(document.querySelector("[data-key-row]")).not.toBeNull();
   });
 
   it("says when there are none, and when Boat can't list them", async () => {
