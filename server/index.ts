@@ -714,6 +714,7 @@ import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { autoStartTrial } from "./laterdog/cloud-trial.ts";
+import { newDogComputer } from "./laterdog/new-dog-computer.ts";
 import { isStorageFailure, plainFailure, tooBigMessage } from "./laterdog/plain-error.ts";
 import { retryUntilDone } from "./laterdog/retry-until.ts";
 import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
@@ -3344,6 +3345,7 @@ const store = new Store(
   () => bootSelection,
   (selection) => withNewBotEffort(selection, cfg.newBots?.effort, offeredEffortLevels(registry.get(selection.instanceId), selection.model)),
   (instanceId) => registry.cliTarget(instanceId)?.driverKind,
+  () => newDogComputer(Boolean(CLOUD_HOME)),
 );
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
 let followupsReady = false;
@@ -13990,7 +13992,7 @@ if (!process.env.VITEST) setTimeout(() => {
     const own = (await describeInstances()).some((instance) => !INCLUDED_AI_INSTANCES.includes(instance.instanceId)
       && instance.snapshot.state === "available" && instance.snapshot.authenticated !== false);
     if (own) return;
-    if (await autoStartTrial({ otherComputers: () => boat.otherComputersConfigured(cfg) })) {
+    if (await autoStartTrial({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) })) {
       broadcast({ kind: "config", ...configStatus() });
       await reloadIncludedAi();
     }
@@ -18431,7 +18433,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           ...ordinary, name: bot.name, section, modelSelection: bot.modelSelection,
           mascotExpression: ordinary.mascotExpression ?? undefined,
           avatarUrl: ordinary.avatarUrl || undefined,
-          computer: ordinary.computer ?? undefined, cwd: checkedCwd.cwd ?? undefined,
+          computer: ordinary.computer ?? bot.computer, cwd: checkedCwd.cwd ?? undefined,
           peers: ordinary.peers ?? undefined, mcpServers: ordinary.mcpServers ?? undefined,
           browserProfile: ordinary.browserProfile || undefined,
           autoApprove: ordinary.approvalMode === "auto",

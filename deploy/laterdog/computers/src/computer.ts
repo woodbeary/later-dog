@@ -53,6 +53,7 @@ interface ComputerRecord {
   error?: string;
   registry?: string;
   trial?: string;
+  fullAllowance?: boolean;
   budgetEndsAt?: number;
   chargedUntil?: number;
   unchargedMs?: number;
@@ -155,7 +156,7 @@ export class DogComputer extends DurableObject<Env> {
     }
   }
 
-  async init(input: { id: string; name: string; size: Size; registry?: string; trial?: string }): Promise<Result<ComputerView>> {
+  async init(input: { id: string; name: string; size: Size; registry?: string; trial?: string; fullAllowance?: boolean }): Promise<Result<ComputerView>> {
     return this.serially(async () => {
       const existing = this.load();
       if (existing) return ok(view(existing));
@@ -170,6 +171,7 @@ export class DogComputer extends DurableObject<Env> {
         generation: 0,
         ...(input.registry === undefined ? {} : { registry: input.registry }),
         ...(input.trial === undefined ? {} : { trial: input.trial }),
+        ...(input.fullAllowance ? { fullAllowance: true } : {}),
       });
       const booted = await this.boot();
       return booted.ok ? ok(view(this.load()!)) : booted;
@@ -192,10 +194,11 @@ export class DogComputer extends DurableObject<Env> {
     return ok(view(record));
   }
 
-  async wake(): Promise<Result<ComputerView>> {
+  async wake(input: { fullAllowance?: boolean } = {}): Promise<Result<ComputerView>> {
     return this.serially(async () => {
-      const record = this.load();
-      if (!record) return notFound();
+      const found = this.load();
+      if (!found) return notFound();
+      const record = input.fullAllowance && !found.fullAllowance ? this.update((r) => { r.fullAllowance = true; })! : found;
       if ((record.state === "running" || record.state === "starting") && this.ctx.container?.running) {
         return ok(view(this.markActive()!));
       }
@@ -590,7 +593,7 @@ export class DogComputer extends DurableObject<Env> {
   }
 
   private policyFor(record: ComputerRecord | undefined): IdlePolicy {
-    return record?.trial ? this.trialIdle : this.policy;
+    return record?.trial && !record.fullAllowance ? this.trialIdle : this.policy;
   }
 
   private async scheduleWatch(): Promise<void> {

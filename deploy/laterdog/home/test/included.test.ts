@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,12 +28,35 @@ describe("a new home's included services", () => {
     expect(statSync(join(laterdog, "computers-trial-key")).mode & 0o777).toBe(0o600);
   });
 
-  it("never replaces a key the home already has", async () => {
+  it("keeps the home's key and record when they are already in place", async () => {
     const laterdog = home();
     await seedIncluded(laterdog, { key: KEY, api: "https://cloud.later.dog/v1" }, null);
-    writeFileSync(join(laterdog, "computers-trial-key"), "ldt_mine\n");
-    expect(await seedIncluded(laterdog, { key: `ldt_${"b".repeat(43)}`, api: "https://cloud.later.dog/v1" }, null)).toBe("kept");
-    expect(readFileSync(join(laterdog, "computers-trial-key"), "utf8")).toBe("ldt_mine\n");
+    expect(await seedIncluded(laterdog, { key: KEY, api: "https://cloud.later.dog/v1" }, null)).toBe("kept");
+    expect(readFileSync(join(laterdog, "computers-trial-key"), "utf8")).toBe(`${KEY}\n`);
+  });
+
+  it("replaces a public free-trial key the home started on its own with the home's key", async () => {
+    const laterdog = home();
+    mkdirSync(laterdog, { recursive: true });
+    writeFileSync(join(laterdog, "computers-trial-key"), `ldt_${"p".repeat(43)}\n`, { mode: 0o644 });
+    writeFileSync(join(laterdog, "computers-trial.json"), `${JSON.stringify({ api: "https://cloud.later.dog/v1", confirmed: true })}\n`);
+    expect(await seedIncluded(laterdog, { key: KEY, api: "https://cloud.later.dog/v1" }, null)).toBe("replaced");
+    expect(readFileSync(join(laterdog, "computers-trial-key"), "utf8").trim()).toBe(KEY);
+    expect(JSON.parse(readFileSync(join(laterdog, "computers-trial.json"), "utf8"))).toEqual({
+      api: "https://cloud.later.dog/v1",
+      confirmed: true,
+      included: ["decisions", "voice", "ai"],
+    });
+    expect(statSync(join(laterdog, "computers-trial-key")).mode & 0o777).toBe(0o600);
+  });
+
+  it("brings back a renewed key that a restored backup had marked as ended", async () => {
+    const laterdog = home();
+    mkdirSync(laterdog, { recursive: true });
+    writeFileSync(join(laterdog, "computers-trial-key"), `${KEY}\n`);
+    writeFileSync(join(laterdog, "computers-trial.json"), `${JSON.stringify({ api: "https://cloud.later.dog/v1", confirmed: true, ended: true })}\n`);
+    expect(await seedIncluded(laterdog, { key: KEY, api: "https://cloud.later.dog/v1" }, null)).toBe("replaced");
+    expect(JSON.parse(readFileSync(join(laterdog, "computers-trial.json"), "utf8"))).not.toHaveProperty("ended");
   });
 
   it("does nothing without a well-formed key", async () => {

@@ -157,9 +157,9 @@ export function startTrial(options: TrialOptions): Promise<TrialStatus> {
 
 const startBody = z.object({ included: z.array(z.string().max(32)).max(16).optional() });
 
-export function autoStartTrial(options: TrialOptions): Promise<boolean> {
+export function autoStartTrial(options: TrialOptions & { cloudHome: boolean }): Promise<boolean> {
   return serial(async () => {
-    if (savedTrial() || options.otherComputers()) return false;
+    if (options.cloudHome || savedTrial() || options.otherComputers()) return false;
     const api = trialApi();
     if (!api) return false;
     const key = `ldt_${randomBytes(32).toString("base64url")}`;
