@@ -709,6 +709,22 @@ describe("default fleet", () => {
     expect(map.cursor).toEqual({ driver: "cursorAgent", environment: {} });
   });
 
+  it("carries the saved OpenAI-compatible URL and model into a custom OpenAI-compatible instance", () => {
+    const map = instanceConfigs({
+      openaiCompat: { key: "secret", url: "https://models.example.test/v1", model: "fixture-model" },
+      instances: {
+        compat: { driver: "openai-compat" },
+        pinned: { driver: "openai-compat", config: { model: "own-model" } },
+      },
+    });
+    expect(map.compat.config).toEqual({ url: "https://models.example.test/v1", model: "fixture-model" });
+    expect(map.compat.environment).toEqual({
+      OPENAI_COMPAT_API_KEY: "secret",
+      OPENAI_COMPAT_URL: "https://models.example.test/v1",
+    });
+    expect(map.pinned.config).toEqual({ url: "https://models.example.test/v1", model: "own-model" });
+  });
+
   it("hands a saved Anthropic key only to Claude instances, as the variable the CLI reads", () => {
     const map = instanceConfigs({ anthropic: { key: "sk-ant-fixture", url: "https://anthropic-proxy.example.test" } });
     expect(map.claude.environment).toEqual({ ANTHROPIC_API_KEY: "sk-ant-fixture", ANTHROPIC_BASE_URL: "https://anthropic-proxy.example.test" });
