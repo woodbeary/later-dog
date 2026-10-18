@@ -56,7 +56,6 @@ export function CloudComputerRows() {
   const { state } = useStore();
   const keyConfigured = state.config?.box?.configured === true;
   const [computers, setComputers] = useState<CloudComputer[]>([]);
-  const [listed, setListed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +72,6 @@ export function CloudComputerRows() {
     for (const boxId of deleting.current) if (!next.some((computer) => computer.boxId === boxId)) deleting.current.delete(boxId);
     latest.current = next;
     setComputers(next);
-    setListed(list.configured === true && list.available === true);
     setProblem(list.configured === true && list.available !== true ? list.problem ?? t("vm.err.cloudUnavailable") : null);
   }, []);
 
@@ -147,8 +145,8 @@ export function CloudComputerRows() {
         </div>
       ) : problem ? (
         <p className="border-t border-hairline/40 py-4 text-[12px] text-ink-secondary">{problem}</p>
-      ) : listed && computers.length === 0 ? (
-        <p className="border-t border-hairline/40 py-4 text-[12px] text-ink-secondary">{t("vm.cloud.noneFound")}</p>
+      ) : computers.length === 0 ? (
+        <p className="border-t border-hairline/40 py-4 text-[12px] text-ink-secondary first:border-t-0">{t("vm.cloud.noneFound")}</p>
       ) : computers.map((computer) => {
         const title = computer.orphaned ? t("vm.cloud.orphan") : computer.ownerName ?? computer.name;
         const held = pending !== null || computer.inUse || computer.state === "removing";

@@ -139,6 +139,13 @@ describe("Settings → Computer → Cloud computers", () => {
     expect(text()).not.toContain("No cloud computers yet.");
   });
 
+  it("says there are none yet, with no Coming soon row, before any computer is set up", async () => {
+    fixture.lists = [list([], { configured: false, available: false, problem: null })];
+    await mount();
+    expect(text()).toContain("No cloud computers yet.");
+    expect(text()).not.toContain("Coming soon");
+  });
+
   it("deletes after the person confirms, reads Removing, and drops the row once Boat's list does", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     fixture.lists = [list([computer()]), list([computer()]), list([])];
