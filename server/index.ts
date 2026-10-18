@@ -119,6 +119,8 @@ import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
 import { pickComputer } from "./computer-selection.ts";
 import { isMacOffline, macOfflineResult, macOptions, macSelectReply, type KnownMac } from "./laterdog/mac-computer.ts";
 import { requestGone } from "./laterdog/request-gone.ts";
+import { configuredSpeechKey, SpeechCache } from "./laterdog/speech-cache.ts";
+import { mp3DurationMs } from "./laterdog/mp3-duration.ts";
 import { startHomeHealthLog } from "./laterdog/home-health-log.ts";
 import * as boat from "./computers.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts";
@@ -328,9 +330,10 @@ import { createCloudHoldRoutes } from "./laterdog/cloud-hold-http.ts";
 import { RESTART_EXIT_CODE } from "./restart.ts";
 import { holdIncludedServices, voiceCredential } from "./included-services.ts";
 import type { ProviderInstance } from "./contracts.ts";
-import { selectDefaultModelSelection, withNewBotEffort } from "./default-model-selection.ts";
+import { readyToRun, selectDefaultModelSelection, withNewBotEffort } from "./default-model-selection.ts";
 import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
-import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines } from "./computer-engine-removal.ts";
+import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines, type ComputerEngineMove } from "./computer-engine-removal.ts";
+import { namesRetiredInstance, retiredEngineMoveText, retiredInstanceIds } from "./laterdog/engine-trim.ts";
 import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerCards, peerApprovalFailure, requestPeerApproval, resolvePeerComms, type ApprovalBus } from "./peer-approval.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
 import { peerProvenanceNote, withPeerProvenance } from "./peer-provenance.ts";
@@ -452,7 +455,7 @@ import { LocalVmSeatPool, type LocalVmSeatHolder } from "./local-vm-seat-pool.ts
 import { RepeatDetector, callKey } from "./repeat-detector.ts";
 import { redactSecretsInText } from "./redact.ts";
 import * as vps from "./vps-computer.ts";
-import { RoutineManager, type RoutineGoalStatus, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts";
+import { RoutineManager, type Routine, type RoutineGoalStatus, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts";
 import { CalendarCallManager, type CalendarCall } from "./calendar-calls.ts";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import { BrowserRuntime, browserRuntimeEnv } from "./browser-runtime.ts";
@@ -639,7 +642,7 @@ import { roomIdentityPrompt } from "./laterdog/room-prompt.ts";
 import { GROUP_CHAT_REFUSAL, groupChatsOf, mayMakeGroupChats } from "./laterdog/group-chats.ts";
 import { groupRoutineReply, SILENT_GROUP_ROUTINE } from "./laterdog/group-routine-reply.ts";
 import { botNames, dogActivityWords, teammateResultLabel } from "./laterdog/activity-words.ts";
-import { INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
+import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
 import { cloudEmailDelivery } from "./laterdog/email-me.ts";
 import { CONNECT_MAC, macOffline, withConnectMac } from "./laterdog/connect-mac.ts";
@@ -698,7 +701,8 @@ import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
 import { expireStaleApprovals } from "./laterdog/stale-approvals.ts";
 import { createUndoRoutes } from "./routes/undo.ts";
 import { createVoiceTranscribeRoutes } from "./routes/voice-transcribe.ts";
-import { createTimeZoneRoutes, restoreTimeZone } from "./laterdog/time-zone.ts";
+import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
+import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
 import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
@@ -1260,6 +1264,10 @@ function cloudGuestDriven(threadId: string): boolean {
   return person !== undefined && !cloudOwnerPerson(person);
 }
 
+function labelledRoutine(routine: Routine) {
+  return withScheduleLabel(routine, currentTimeZone());
+}
+
 function cloudOwnerSession(auth: RequestAuth): boolean {
   return auth.kind === "session" && auth.scopes.includes("admin");
 }
@@ -1323,10 +1331,7 @@ function canManageCommandAllowlist(auth: RequestAuth): boolean {
   return auth.kind === "loopback" ? auth.trust !== "service" : auth.scopes.includes("admin");
 }
 
-const COMMAND_ALLOWLIST_DRIVERS = new Set([
-  "claudeAgent", "codex", "antigravityAgent", "grokAgent", "opencodeGo", "kimiAgent",
-  "droidAgent", "cursorAgent", "qwenAgent", "geminiAgent", "hermesAgent", "customAcp",
-]);
+const COMMAND_ALLOWLIST_DRIVERS = new Set(["claudeAgent", "codex", "grokAgent", "cursorAgent"]);
 
 function commandAllowlistResponse(bot: BotRecord): CommandAllowlistResponse {
   const instance = registry.get(bot.modelSelection.instanceId);
@@ -2587,6 +2592,7 @@ const pendingCancelledProviderHandshakes = new PendingTurnCancellations();
 type ParkedTurnAttachment = NonNullable<Message["attachments"]>[number] & { text?: string };
 
 const turnAttachmentsByTurn = new Map<string, Array<ParkedTurnAttachment>>();
+const speechCache = new SpeechCache();
 
 function turnAttachmentKey(threadId: string, turnId?: string): string {
   return `${threadId}:${turnId ?? "active"}`;
@@ -2904,10 +2910,38 @@ async function defaultSelection(saved: ModelSelection | null = cfg.defaultModelS
   });
 }
 
-async function moveOffComputerEngine(): Promise<void> {
-  if (hostedModels) return;
-  const removed = removedComputerInstanceIds(cfg.instances);
-  const named = (selection?: { instanceId: string }) => Boolean(selection && removed.has(selection.instanceId));
+interface EngineRemoval {
+  removed: ReadonlySet<string>;
+  label: string;
+  replacement: () => Promise<ModelSelection>;
+  text: (move: ComputerEngineMove, botName: string, engine: string) => string;
+}
+
+async function computerEngineReplacement(): Promise<ModelSelection> {
+  const replacement = cfg.defaultModelSelection && removedComputerInstanceIds(cfg.instances).has(cfg.defaultModelSelection.instanceId)
+    ? { instanceId: "", model: "" }
+    : await defaultSelection();
+  return replacement.instanceId ? replacement : defaultSelection(null);
+}
+
+async function includedAiReplacement(): Promise<ModelSelection> {
+  const included = (await registry.describe()).find((instance) => instance.instanceId === INCLUDED_AI_INSTANCE);
+  const selection = (instance: typeof included) => ({ instanceId: INCLUDED_AI_INSTANCE, model: instance?.models.default ?? "" });
+  if (included && readyToRun(included, { refusal: (instance) => policyModelRefusal(instance) })) return selection(included);
+  const fallback = await defaultSelection(null);
+  if (fallback.instanceId) return fallback;
+  return included?.models.default ? selection(included) : { instanceId: "", model: "" };
+}
+
+function engineRemovals(): EngineRemoval[] {
+  return [
+    { removed: removedComputerInstanceIds(cfg.instances), label: "Computer engine", replacement: computerEngineReplacement, text: computerEngineMoveText },
+    { removed: retiredInstanceIds(cfg.instances), label: "retired engines", replacement: includedAiReplacement, text: retiredEngineMoveText },
+  ];
+}
+
+async function moveOffRemovedEngine({ removed, label, replacement: pick, text }: EngineRemoval): Promise<void> {
+  const named = (selection?: { instanceId: string }) => namesRetiredInstance(removed, selection);
   if (named(cfg.automaticRecovery?.backup)) {
     saveConfig({ automaticRecovery: { enabled: false } });
     cfg.automaticRecovery = { enabled: false };
@@ -2915,10 +2949,9 @@ async function moveOffComputerEngine(): Promise<void> {
   const defaults = named(cfg.defaultModelSelection) || named(cfg.newBotDefaults?.profile.modelSelection);
   if (!defaults && !store.bots.some(bot => named(bot.modelSelection) || bot.fallback?.some(named) ||
     store.tasks(bot.id).some(task => named(task.modelSelection)))) return;
-  let replacement = named(cfg.defaultModelSelection) ? { instanceId: "", model: "" } : await defaultSelection();
-  if (!replacement.instanceId) replacement = await defaultSelection(null);
+  const replacement = await pick();
   if (!replacement.instanceId) {
-    console.warn("[engines] the Computer engine was removed and no other engine is available yet; its bots move when one is");
+    console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
     return;
   }
   if (defaults) {
@@ -2938,15 +2971,25 @@ async function moveOffComputerEngine(): Promise<void> {
   });
   writeComputerEngineMoveLines(moves, (move) => {
     const bot = store.bot(move.botId);
-    if (bot) store.appendMessage(move.threadId, { role: "bot", kind: "activity", tool: { name: computerEngineMoveText(move, bot.name, engine), ok: true } });
-  });
+    if (bot) store.appendMessage(move.threadId, { role: "bot", kind: "activity", tool: { name: text(move, bot.name, engine), ok: true } });
+  }, label);
 }
-let computerEngineMoveRunning: Promise<void> | null = null;
-function retryComputerEngineMove(): Promise<void> {
-  computerEngineMoveRunning ??= moveOffComputerEngine()
-    .catch((error) => console.warn(`[engines] moving bots off the removed Computer engine failed: ${error instanceof Error ? error.message : String(error)}`))
-    .finally(() => { computerEngineMoveRunning = null; });
-  return computerEngineMoveRunning;
+
+async function moveOffRemovedEngines(): Promise<void> {
+  if (hostedModels) return;
+  for (const removal of engineRemovals()) await moveOffRemovedEngine(removal);
+}
+
+function onRemovedEngine(instanceId: string): boolean {
+  return engineRemovals().some(({ removed }) => removed.has(instanceId));
+}
+
+let removedEngineMoveRunning: Promise<void> | null = null;
+function retryRemovedEngineMove(): Promise<void> {
+  removedEngineMoveRunning ??= moveOffRemovedEngines()
+    .catch((error) => console.warn(`[engines] moving bots off removed engines failed: ${error instanceof Error ? error.message : String(error)}`))
+    .finally(() => { removedEngineMoveRunning = null; });
+  return removedEngineMoveRunning;
 }
 const giveFirstEngine = firstEngine({
   bots: () => store.bots,
@@ -3300,7 +3343,7 @@ const store = new Store(
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
-await retryComputerEngineMove();
+await retryRemovedEngineMove();
 if (store.needsSeed()) bootSelection = await defaultSelection();
 else enginesRead = defaultSelection().then(
   (selection) => { bootSelection = selection; },
@@ -6712,7 +6755,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           .join("\n\n");
         const staged = settled.map((attachment) =>
           attachment.kind === "audio"
-            ? { kind: "audio" as const, path: attachment.path, mime: attachment.mime }
+            ? { kind: "audio" as const, path: attachment.path, mime: attachment.mime, ...(attachment.durationMs ? { durationMs: attachment.durationMs } : {}) }
             : attachment,
         );
         if (response) {
@@ -8027,7 +8070,7 @@ async function startTurn(
   const plan = turnSurfacePlan(bot, opts?.runOn, threadId);
   const instance = registry.get(bot.modelSelection.instanceId);
   if (!instance) {
-    if (removedComputerInstanceIds(cfg.instances).has(bot.modelSelection.instanceId)) void retryComputerEngineMove();
+    if (onRemovedEngine(bot.modelSelection.instanceId)) void retryRemovedEngineMove();
     throw Object.assign(
       new Error(`provider instance "${bot.modelSelection.instanceId}" is unavailable — pick another model in settings`),
       { status: 409 },
@@ -12423,7 +12466,7 @@ function persistMcpServers(next: Record<string, unknown>): void {
 
 async function describeInstances() {
   const configs = providerConfigs();
-  void retryComputerEngineMove();
+  void retryRemovedEngineMove();
   void giveFirstEngine();
   return (await registry.describe()).map((listed) => {
     const instance = CLOUD_HOME ? withHandedOverEmail(DATA_DIR, listed) : listed;
@@ -14850,7 +14893,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const saved = saveAudio(Buffer.from(audio.bytes), audio.mime);
           const key = turnAttachmentKey(internalCapability.threadId, turnId);
           const current = turnAttachmentsByTurn.get(key) ?? [];
-          current.push({ kind: "audio", path: saved.path, mime: saved.mime, text });
+          const durationMs = mp3DurationMs(audio.bytes);
+          current.push({ kind: "audio", path: saved.path, mime: saved.mime, ...(durationMs ? { durationMs } : {}), text });
           turnAttachmentsByTurn.set(key, current);
           return json(res, 201, { attached: true });
         } catch (error) {
@@ -15208,7 +15252,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const from = fromParam == null ? undefined : Number(fromParam);
       const to = toParam == null ? undefined : Number(toParam);
       return json(res, 200, {
-        routines: routines!.listRoutines().filter((routine) => routineVisible(routine, visible)),
+        routines: routines!.listRoutines().filter((routine) => routineVisible(routine, visible)).map(labelledRoutine),
         runs: routines!.listRuns(from != null && Number.isFinite(from) ? from : undefined, to != null && Number.isFinite(to) ? to : undefined)
           .filter((run) => routineVisible(run, visible)),
       });
@@ -15221,7 +15265,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const routine = routines!.create(body);
       if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
       cloudRoutineAuthors?.wrote(routine.id, writer);
-      return json(res, 201, { routine });
+      return json(res, 201, { routine: labelledRoutine(routine) });
     }
     if (path === "/api/routines/wake" && method === "GET") {
       return json(res, 200, routines!.wakeHold());
@@ -15252,7 +15296,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         else if (ownerAuthors) cloudRoutineAuthors.record(routine.id, routine);
         cloudRoutineAuthors.wrote(routine.id, writer);
       }
-      return routine ? json(res, 200, { routine }) : json(res, 404, { error: "no such routine" });
+      return routine ? json(res, 200, { routine: labelledRoutine(routine) }) : json(res, 404, { error: "no such routine" });
     }
     if (routineMatch && method === "DELETE") {
       const removed = routines!.remove(routineMatch[1]);
@@ -20143,7 +20187,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!text) return json(res, 400, { error: "text required" });
       if (text.length > 500) return json(res, 413, { error: "voice utterances are limited to 500 characters" });
       try {
-        const audio = await tts.speak(cfg, text, typeof body.voiceId === "string" ? body.voiceId : undefined);
+        const voiceId = typeof body.voiceId === "string" ? body.voiceId : undefined;
+        const audio = await speechCache.speak(
+          configuredSpeechKey(tts.voiceProvider(cfg), cfg.tts, text, voiceId),
+          () => tts.speak(cfg, text, voiceId),
+        );
         res.writeHead(200, {
           "content-type": audio.mime,
           "content-length": String(audio.bytes.byteLength),
