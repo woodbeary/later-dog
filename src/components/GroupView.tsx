@@ -159,7 +159,7 @@ function RoomMessageActions({ side, message, threadId, onReply }: {
       {canReactTo(message) && (
         <ReactionPicker
           reacted={myReactions(message.reactions)}
-          onReact={(emoji) => void reactToMessage(dispatch, threadId, message.id, emoji)}
+          onReact={(emoji) => void reactToMessage(dispatch, threadId, message, emoji)}
           onOpenChange={setPicking}
           align={side === "user" ? "end" : "start"}
         />
@@ -375,7 +375,7 @@ export const Transcript = memo(function Transcript({
                 reactions={m.reactions}
                 side={user ? "user" : "bot"}
                 nameOf={(by) => memberOf(by)?.name ?? (by === m.from?.botId ? m.from.name : by)}
-                onToggle={!readOnly && canReactTo(m) ? (emoji) => void reactToMessage(dispatch, group.threadId, m.id, emoji) : undefined}
+                onToggle={!readOnly && canReactTo(m) ? (emoji) => void reactToMessage(dispatch, group.threadId, m, emoji) : undefined}
               />
               {user && m.id.startsWith(OPTIMISTIC_PREFIX) && <SendingTrack at={m.at} />}
             </div>

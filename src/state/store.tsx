@@ -53,7 +53,6 @@ import type { OutboxItem, OutboxRecovery } from "@/lib/outbox";
 import { createSendOutbox, type SendOutbox } from "./send-outbox";
 import { receiveHelperEvent, receiveHelpersSnapshot, forgetHelpers } from "@/lib/helpers-state";
 import { receiveReasoningEvent, forgetReasoning } from "@/lib/turn-reasoning";
-import { toggledReactions } from "@/lib/reactions";
 
 const MAX_ROUTINE_RUNS = 2_000;
 const ACTIVE_ROUTINE_RUN_STATUSES = new Set<RoutineRun["status"]>(["queued", "running", "waiting"]);
@@ -886,7 +885,7 @@ export type Action =
   | { type: "botPatched"; bot: BotAnnouncement }
   | { type: "messageAdded"; threadId: string; message: Message }
   | { type: "messagePatched"; threadId: string; message: Message }
-  | { type: "reactionToggled"; threadId: string; messageId: string; emoji: string }
+  | { type: "reactionsSet"; threadId: string; messageId: string; reactions: Message["reactions"] }
   | { type: "optimisticMessageRemoved"; threadId: string; sendId: string }
   | { type: "outboxShown"; items: OutboxItem[] }
   | { type: "computerStart"; botId: string; start: ComputerStart | null }
@@ -1482,12 +1481,12 @@ export function reducer(state: AppState, action: Action): AppState {
         messages: b.messages.map((m) => (m.id === action.message.id ? action.message : m)),
       }));
     }
-    case "reactionToggled": {
-      const toggle = (messages: Message[]) => messages.map((m) => (m.id === action.messageId ? { ...m, reactions: toggledReactions(m.reactions, action.emoji) } : m));
+    case "reactionsSet": {
+      const react = (messages: Message[]) => messages.map((m) => (m.id === action.messageId ? { ...m, reactions: action.reactions } : m));
       const bot = state.bots.find((b) => b.threadId === action.threadId);
-      if (bot) return updateBot(state, bot.id, (b) => ({ ...b, messages: toggle(b.messages) }));
+      if (bot) return updateBot(state, bot.id, (b) => ({ ...b, messages: react(b.messages) }));
       if (!state.groups.some((g) => g.threadId === action.threadId)) return state;
-      return { ...state, groups: state.groups.map((g) => (g.threadId === action.threadId ? { ...g, messages: toggle(g.messages) } : g)) };
+      return { ...state, groups: state.groups.map((g) => (g.threadId === action.threadId ? { ...g, messages: react(g.messages) } : g)) };
     }
     case "computerStart": {
       const { [action.botId]: _ended, ...others } = state.computerStarts;

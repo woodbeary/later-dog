@@ -138,6 +138,7 @@ interface ChatRows {
   locale: string;
   dispatch: Dispatch<Action>;
   onBranch: (messageId: string) => boolean;
+  canWrite: boolean | null;
 }
 
 const ChatRowsContext = createContext<ChatRows | null>(null);
@@ -332,13 +333,13 @@ const Bubble = memo(function Bubble({
   replyTarget?: Message;
   onReply: (message: Message) => void;
 }) {
-  const { botId, threadId, botName, mentionPeers, focus, dispatch, onBranch, bots } = useChatRows();
+  const { botId, threadId, botName, mentionPeers, focus, dispatch, onBranch, bots, canWrite } = useChatRows();
   const peer = peerLine(message);
   const user = message.role === "user" && !peer;
   const [expanded, setExpanded] = useState(false);
   const [picking, setPicking] = useState(false);
-  const reactable = canReactTo(message);
-  const react = (emoji: string) => void reactToMessage(dispatch, threadId, message.id, emoji);
+  const reactable = canReactTo(message) && canWrite !== false;
+  const react = (emoji: string) => void reactToMessage(dispatch, threadId, message, emoji);
   const reactionName = (by: string) => (by === botId ? botName : bots.find((candidate) => candidate.id === by)?.name ?? by);
   const focusedSearch = focus?.messageId === message.id && Boolean(focus.matchText);
   const speech = useSpeech();
@@ -890,8 +891,8 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
   branch.current = messages;
   const onBranch = useCallback((messageId: string) => branch.current.some((m) => m.id === messageId), []);
   const rows = useMemo<ChatRows>(
-    () => ({ botId: bot.id, threadId: bot.threadId, botName: bot.name, bots, mentionPeers, focus, showToolCalls, locale, dispatch, onBranch }),
-    [bot.id, bot.threadId, bot.name, bots, mentionPeers, focus, showToolCalls, locale, dispatch, onBranch],
+    () => ({ botId: bot.id, threadId: bot.threadId, botName: bot.name, bots, mentionPeers, focus, showToolCalls, locale, dispatch, onBranch, canWrite }),
+    [bot.id, bot.threadId, bot.name, bots, mentionPeers, focus, showToolCalls, locale, dispatch, onBranch, canWrite],
   );
   const place = effectivePlace(bot, bot.tasks?.find((task) => task.threadId === bot.threadId));
 

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AppState, Bot, InstanceInfo, Message } from "@/state/store";
 
 const renders = vi.hoisted(() => ({ botText: 0, userText: 0, toolChip: 0 }));
+const guest = vi.hoisted(() => ({ canWrite: true as boolean | null }));
 vi.mock("./ChatMarkdown", async (importOriginal) => ({
   ...await importOriginal<typeof import("./ChatMarkdown")>(),
   ChatMarkdown: ({ text }: { text: string }) => {
@@ -32,7 +33,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => guest.canWrite }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("./ChatView");
@@ -164,7 +165,7 @@ describe("chat transcript rows", () => {
     expect([...picker.querySelectorAll("button")].map((button) => button.textContent || button.getAttribute("aria-label")))
       .toEqual(["👍", "👎", "❤️", "😂", "🎉", t("chat.reaction.more")]);
     flushSync(() => picker.querySelector<HTMLButtonElement>(`[aria-label="${t("chat.reaction.add", { emoji: "🎉" })}"]`)!.click());
-    expect(dispatch).toHaveBeenCalledWith({ type: "reactionToggled", threadId: "pepper-thread", messageId: "m3", emoji: "🎉" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "reactionsSet", threadId: "pepper-thread", messageId: "m3", reactions: [{ emoji: "🎉", by: "user" }] });
     expect(fetch).toHaveBeenCalledWith("/api/threads/pepper-thread/messages/m3/reactions", expect.objectContaining({ method: "POST", body: JSON.stringify({ emoji: "🎉" }) }));
   });
 
@@ -180,5 +181,25 @@ describe("chat transcript rows", () => {
       search.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect([...picker().querySelectorAll('[role="group"] button')].map((button) => button.textContent)).toEqual(["🚀"]);
+  });
+
+  it("lets a Cloud guest see reactions in a chat that is not theirs, but not add or change one", async () => {
+    guest.canWrite = false;
+    try {
+      await draw();
+      expect(document.querySelectorAll(`[data-mid] [aria-label="${t("chat.reaction.open")}"]`)).toHaveLength(0);
+      const pill = document.querySelector<HTMLButtonElement>('[data-mid="m5"] [data-testid="reaction-pills"] button')!;
+      expect(pill.textContent).toBe("👍2");
+      expect(pill.disabled).toBe(true);
+      const fetch = vi.fn(() => new Promise(() => {}));
+      vi.stubGlobal("fetch", fetch);
+      dispatch.mockClear();
+      flushSync(() => pill.click());
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      guest.canWrite = true;
+      await draw();
+    }
   });
 });
