@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { WorkingDots } from "@/components/WorkingIndicator";
 import { MessageActions, messageActionClass } from "@/components/MessageActions";
+import { ReactionPicker } from "@/components/ReactionPicker";
+import { ReactionPills } from "@/components/ReactionPills";
+import { myReactions } from "@/lib/reactions";
+import { canReactTo, reactToMessage } from "@/lib/react-to-message";
 import { useSpeech } from "@/lib/tts/useSpeech";
 import { computerStartLine } from "@/lib/computer-start";
 import { useCaptionChrome, useDesktopCapabilities } from "@/components/DesktopCapabilities";
@@ -332,6 +336,10 @@ const Bubble = memo(function Bubble({
   const peer = peerLine(message);
   const user = message.role === "user" && !peer;
   const [expanded, setExpanded] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const reactable = canReactTo(message);
+  const react = (emoji: string) => void reactToMessage(dispatch, threadId, message.id, emoji);
+  const reactionName = (by: string) => (by === botId ? botName : bots.find((candidate) => candidate.id === by)?.name ?? by);
   const focusedSearch = focus?.messageId === message.id && Boolean(focus.matchText);
   const speech = useSpeech();
   const speaking = speech.messageId === message.id && speech.status !== "idle";
@@ -371,7 +379,8 @@ const Bubble = memo(function Bubble({
       )}
       <div className={cn("flex w-full items-center gap-1.5", user ? "justify-end" : "justify-start")}>
         {user && (
-          <MessageActions side="user">
+          <MessageActions side="user" forceOpen={picking}>
+            {reactable && <ReactionPicker reacted={myReactions(message.reactions)} onReact={react} onOpenChange={setPicking} align="end" />}
             {Boolean(visibleText.trim()) && <CopyButton text={visibleText} className="opacity-100" />}
             <button
               type="button"
@@ -483,8 +492,9 @@ const Bubble = memo(function Bubble({
           )}
         </div>
         {!user && (
-          <MessageActions side="bot" forceOpen={speaking}>
+          <MessageActions side="bot" forceOpen={speaking || picking}>
             {speaking && <StopSpeakingButton preparing={speech.status === "preparing"} />}
+            {reactable && <ReactionPicker reacted={myReactions(message.reactions)} onReact={react} onOpenChange={setPicking} />}
             {text && <CopyButton text={text} className="opacity-100" />}
             <button
               type="button"
@@ -506,6 +516,7 @@ const Bubble = memo(function Bubble({
           {formatTime(message.at)}
         </span>
       </div>
+      <ReactionPills reactions={message.reactions} side={user ? "user" : "bot"} nameOf={reactionName} onToggle={reactable ? react : undefined} />
       {user && message.id.startsWith(OPTIMISTIC_PREFIX) && <SendingTrack at={message.at} />}
     </div>
   );

@@ -135,11 +135,50 @@ describe("chat transcript rows", () => {
     expect(document.body.textContent).not.toContain("Today");
   });
 
-  it("shows only Copy and Reply on hover, with no More menu or edit", () => {
+  it("shows only React, Copy and Reply on hover, with no More menu or edit", () => {
     const row = (mid: string) => [...document.querySelectorAll(`[data-mid="${mid}"] [data-testid="message-actions"] > button`)]
       .map((button) => button.getAttribute("aria-label"));
-    expect(row("m5")).toEqual([t("chat.copyMessage"), t("chat.replyToMessage")]);
-    expect(row("m3")).toEqual([t("chat.copyMessage"), t("chat.replyToMessage")]);
+    expect(row("m5")).toEqual([t("chat.reaction.open"), t("chat.copyMessage"), t("chat.replyToMessage")]);
+    expect(row("m3")).toEqual([t("chat.reaction.open"), t("chat.copyMessage"), t("chat.replyToMessage")]);
     expect(document.querySelectorAll(`[data-mid] [aria-label="${t("chat.messageActions")}"]`)).toHaveLength(0);
+  });
+
+  it("shows a reaction made on the phone under its bubble", async () => {
+    const answer = messages.find((candidate) => candidate.id === "m5")!;
+    await rowRendersAfter((current) => reducer(current, {
+      type: "messagePatched", threadId: "pepper-thread", message: { ...answer, reactions: [{ emoji: "👍", by: "user" }, { emoji: "👍", by: "pepper" }] },
+    }));
+    const pill = document.querySelector<HTMLButtonElement>('[data-mid="m5"] [data-testid="reaction-pills"] button')!;
+    expect(pill.textContent).toBe("👍2");
+    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    expect(pill.getAttribute("aria-label")).toBe(t("chat.reaction.by", { names: `${t("chat.reaction.you")} and pepper`, emoji: "👍" }));
+    expect(document.querySelectorAll('[data-mid="m3"] [data-testid="reaction-pills"]')).toHaveLength(0);
+  });
+
+  it("reacts from the picker and posts the reaction to the home", async () => {
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    dispatch.mockClear();
+    flushSync(() => document.querySelector<HTMLButtonElement>(`[data-mid="m3"] [aria-label="${t("chat.reaction.open")}"]`)!.click());
+    const picker = document.querySelector('[data-testid="reaction-picker"]')!;
+    expect([...picker.querySelectorAll("button")].map((button) => button.textContent || button.getAttribute("aria-label")))
+      .toEqual(["👍", "👎", "❤️", "😂", "🎉", t("chat.reaction.more")]);
+    flushSync(() => picker.querySelector<HTMLButtonElement>(`[aria-label="${t("chat.reaction.add", { emoji: "🎉" })}"]`)!.click());
+    expect(dispatch).toHaveBeenCalledWith({ type: "reactionToggled", threadId: "pepper-thread", messageId: "m3", emoji: "🎉" });
+    expect(fetch).toHaveBeenCalledWith("/api/threads/pepper-thread/messages/m3/reactions", expect.objectContaining({ method: "POST", body: JSON.stringify({ emoji: "🎉" }) }));
+  });
+
+  it("searches the full emoji list from More", async () => {
+    flushSync(() => document.querySelector<HTMLButtonElement>(`[data-mid="m3"] [aria-label="${t("chat.reaction.open")}"]`)!.click());
+    const picker = () => document.querySelector('[data-testid="reaction-picker"]:not([aria-hidden])')!;
+    flushSync(() => picker().querySelector<HTMLButtonElement>(`[aria-label="${t("chat.reaction.more")}"]`)!.click());
+    const search = picker().querySelector<HTMLInputElement>("input")!;
+    expect(document.activeElement).toBe(search);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    flushSync(() => {
+      setValue.call(search, "rocket");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect([...picker().querySelectorAll('[role="group"] button')].map((button) => button.textContent)).toEqual(["🚀"]);
   });
 });
