@@ -128,6 +128,32 @@ not necessarily asking the user for approval: its attention text can explain
 that delegated work is still running. Status, result and scheduled/manual
 trigger must agree with the saved server record.
 
+## Time zone and last run
+
+Routines run in the home's time zone, and the app that the owner has open keeps
+that zone equal to its computer's: on load and whenever the computer's zone
+changes, `src/lib/time-zone-sync.ts` reads `GET /api/time-zone` and sends
+`PUT /api/time-zone` only when the saved zone differs. The phone does the same,
+so the device that last opened wins. A guest's PUT is refused and nothing
+changes. General › Appearance shows the zone in a read-only **Time zone** row.
+
+On a fixture from `ui launch`, `PUT /api/time-zone` with `Asia/Kolkata` (as the
+phone would), create a daily 09:00 routine (its `nextRunAt` is 09:00 in
+Kolkata), reload the renderer, and read both again: `saved` is the Mac's zone
+and `nextRunAt` moved to 09:00 there. Every routine from `GET`, `POST` and
+`PATCH /api/routines` carries a plain `scheduleLabel` (cron rules name their
+zone), which the phone shows in place of "Custom schedule".
+
+In a dog's Details, each routine with a run shows one line,
+`Last run <time> · <status>`. When that run's row is in the conversation, the
+line is a button that scrolls to the row and flashes it.
+
+```sh
+pnpm exec vitest run src/lib/time-zone-sync.test.ts server/laterdog/routine-schedule-label.test.ts \
+  src/components/bot-settings/RoutinesCard.test.ts src/lib/routine-display.test.ts \
+  server/laterdog/time-zone.test.ts server/bot-overview.test.ts
+```
+
 ## Evidence and cleanup
 
 Keep screenshots or a browser action transcript for renderer checks, and the
