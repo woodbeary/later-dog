@@ -7,6 +7,7 @@ import { isLiveCallRunning, useLiveMedia } from "@/lib/live-call-media";
 import { speaker } from "@/lib/tts";
 import { cn } from "@/lib/cn";
 import { evenLevels, voiceNoteClock, voiceNoteLevels } from "@/lib/voice-note-levels";
+import { whenSeen } from "@/lib/when-seen";
 
 const SEEK_STEP_SECONDS = 5;
 
@@ -25,6 +26,7 @@ export function VoiceNoteBubble({
   className?: string;
 }) {
   const url = attachmentAudioUrl(attachment.path);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const releaseRef = useRef<(() => void) | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -41,11 +43,14 @@ export function VoiceNoteBubble({
   useEffect(() => {
     if (!url) return;
     let current = true;
-    void voiceNoteLevels(url).then((measured) => {
-      if (current && measured?.length) setLevels(measured);
+    const release = whenSeen(rootRef.current, () => {
+      void voiceNoteLevels(url).then((measured) => {
+        if (current && measured?.length) setLevels(measured);
+      });
     });
     return () => {
       current = false;
+      release();
     };
   }, [url]);
 
@@ -83,6 +88,7 @@ export function VoiceNoteBubble({
 
   return (
     <div
+      ref={rootRef}
       className={cn("flex w-full items-center gap-3 rounded-xl bg-inset/60 px-3 py-2", className)}
       data-test-voice-note=""
     >

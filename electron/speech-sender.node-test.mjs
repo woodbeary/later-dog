@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { speechSender } from "./speech-sender.mjs";
+import { speechSender, stopSpeechWhenPageLeaves } from "./speech-sender.mjs";
 
 const LOCAL = "http://127.0.0.1:48995";
 const HOME = "https://laterdog-t-0123456789ab.fly.dev";
@@ -28,7 +28,31 @@ test("main lets every speech channel through the speech sender, never a looser g
   for (const channel of ["speech:start", "speech:stop", "speech:audio", "speech:finish"]) {
     assert.ok(main.includes(`ipcMain.handle("${channel}", speechPage("${channel}", `), channel);
   }
-  assert.match(main, /remoteSpeech: cloudPageAsking\(event\) === "cloud"/);
+  assert.match(main, /isCloudPage: \(asking\) => cloudPageAsking\(asking\) === "cloud"/);
+  assert.match(main, /ipcMain\.handle\("desktop:capabilities", \(event\) => capabilitiesFor\(event, senderIsLocal\)\)/);
+  assert.match(main, /capabilitiesFor\(windowPage\(window\.webContents\), windowIsLocal\)/);
+  assert.equal(main.match(/desktop:capabilities-changed/g)?.length, 1);
+});
+
+test("dictation stops when the page that started it navigates to another document", () => {
+  const listeners = [];
+  const contents = { on: (name, listener) => listeners.push([name, listener]) };
+  let stops = 0;
+  const stop = () => { stops += 1; };
+  stopSpeechWhenPageLeaves(contents, stop);
+  stopSpeechWhenPageLeaves(contents, stop);
+  assert.equal(listeners.length, 1);
+  const [name, leave] = listeners[0];
+  assert.equal(name, "did-start-navigation");
+  leave({ isMainFrame: true, isSameDocument: true });
+  leave({ isMainFrame: false, isSameDocument: false });
+  assert.equal(stops, 0);
+  leave({ isMainFrame: true, isSameDocument: false });
+  assert.equal(stops, 1);
+  leave({}, "https://other.example", false, true);
+  assert.equal(stops, 2);
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(main, /stopSpeechWhenPageLeaves\(win\.webContents, stopSpeech\);\n  startSpeech\(/);
 });
 
 test("a remote page gets the speech bridge but still not permissions or local controls", () => {

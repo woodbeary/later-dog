@@ -654,6 +654,7 @@ export function Composer({
 
   const retryVoiceNote = () => {
     if (!voiceNote || listening) return;
+    dictationCancelled.current = false;
     retryFile.current = voiceNote;
     setVoiceNote(null);
     setRetryingNote(voiceNote);

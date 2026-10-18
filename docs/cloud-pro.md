@@ -319,7 +319,9 @@ the Cloud's address.
   shows one voice button. It takes turns with the included voice and the Mac
   app's on-device speech recognition, which the Mac app also lends to the
   person's own Cloud page (`electron/speech-sender.mjs`, `remoteSpeech` in
-  `electron/capabilities.cjs`). Only when taking turns can't work in that
+  `electron/capabilities.cjs`, kept on every capabilities change by
+  `electron/page-capabilities.mjs`). Dictation stops when that page navigates
+  away. Only when taking turns can't work in that
   window and a Live key is already saved does it make a Live call. Otherwise
   it says "Voice call unavailable" with one plain reason; it never asks for a
   key (`callRoute` in `src/lib/call-route.ts`). A room has no call.
