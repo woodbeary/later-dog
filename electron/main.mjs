@@ -1607,7 +1607,11 @@ async function switchEnvironment(id) {
   if (entry && cloudAccount && isCloudHomeEntry(entry, { homeOrigin: cloudAccount.homeTarget()?.origin, remembered: rememberedHome })) {
     try { await connectCloudHome(); return; } catch (error) {
       slog(`cloud home: could not connect (${error?.message ?? error})`);
-      if (!(await cloudHomeSignedIn(entry.origin))) { await openLendingSettings(); return; }
+      if (!(await cloudHomeSignedIn(entry.origin))) {
+        if (cloudAccount.state().account) stayOnCloudHome(entry.origin);
+        else await openLendingSettings();
+        return;
+      }
     }
   }
   persistEnvironments(withActive(environmentsState, id));

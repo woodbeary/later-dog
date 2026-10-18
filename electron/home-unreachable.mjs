@@ -35,7 +35,7 @@ export function isTryAgainLink(url) {
 }
 
 export function createHomeRetry({ reconnect, show, delays = HOME_RETRY_DELAYS_MS, setTimer = laterBy, clearTimer = clearTimeout, log = () => {} }) {
-  let failing = null, attempts = 0, timer = null;
+  let failing = null, attempts = 0, timer = null, inFlight = null;
 
   function cancel() {
     if (timer) clearTimer(timer);
@@ -50,13 +50,16 @@ export function createHomeRetry({ reconnect, show, delays = HOME_RETRY_DELAYS_MS
     return wait;
   }
 
-  async function attempt() {
+  function attempt() {
     const target = failing;
-    if (!target) return;
-    try { await reconnect(target); } catch (error) {
-      log(`${unreachableLine(target)} (${error?.message ?? error}); trying again`);
-      if (failing === target && !timer) schedule();
-    }
+    if (!target) return Promise.resolve();
+    inFlight ??= (async () => {
+      try { await reconnect(target); } catch (error) {
+        log(`${unreachableLine(target)} (${error?.message ?? error}); trying again`);
+        if (failing === target && !timer) schedule();
+      }
+    })().finally(() => { inFlight = null; });
+    return inFlight;
   }
 
   function failed(target) {

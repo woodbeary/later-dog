@@ -84,6 +84,21 @@ test("Try again reconnects at once and resets the wait", async () => {
   assert.equal(controller.tryNow(), false);
 });
 
+test("pressing Try again while a reconnect is still running does not start a second one", async () => {
+  let finish;
+  const { controller, log } = retry({ reconnect: () => new Promise(resolve => { finish = resolve; }) });
+  controller.failed({ origin: HOME, name: CLOUD_HOME_NAME, home: true });
+  assert.equal(controller.tryNow(), true);
+  assert.equal(controller.tryNow(), true);
+  await settled();
+  assert.deepEqual(log.reconnects, [HOME]);
+  finish();
+  await settled();
+  controller.tryNow();
+  await settled();
+  assert.deepEqual(log.reconnects, [HOME, HOME], "once it ends, Try again reconnects again");
+});
+
 test("a reconnect that throws before loading keeps the line up and schedules the next try without reloading it", async () => {
   const { controller, log } = retry({ reconnect: async () => { throw new Error("My Cloud is not ready to connect yet."); } });
   controller.failed({ origin: HOME, name: CLOUD_HOME_NAME, home: true });

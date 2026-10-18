@@ -3,7 +3,7 @@ import type { MacHold } from "./cloud-hold.mjs";
 import type { MoveTarget } from "./cloud-move.mjs";
 
 export type WindowChoice =
-  | { kind: "keep"; screen?: "waking" | "moving"; accountId?: string }
+  | { kind: "keep" }
   | { kind: "local"; signedOut: true }
   | { kind: "cloud"; origin: string; accountId: string; move?: string };
 export declare function windowChoice(input: { state: unknown; autoMove: "pending" | "moving" }): WindowChoice;

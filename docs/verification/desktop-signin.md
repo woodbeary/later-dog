@@ -75,7 +75,15 @@ and tries again by itself after 5 s, 15 s, 30 s, 1 min, 2 min, then every
 5 min. Try again reconnects at once. The window never switches to this Mac's
 own dogs because the home is down, and a failed first copy of the Mac's dogs
 still opens the home while the copy is tried again in the background
-(`electron/home-unreachable.mjs`, `electron/cloud-window.mjs`).
+(`electron/home-unreachable.mjs`, `electron/cloud-window.mjs`). Once a copy
+has failed, the home is the person's to use: every later automatic copy to
+that home, the home's own Try again, and a copy after a relaunch go in only
+while the home is still empty. A home that has dogs or chats by then stops the
+copy with `not_empty` ("Your home already has dogs, so the dogs on this Mac
+stayed here."), and only the Copy control in this Mac's Settings can replace it
+(`electron/cloud-auto-move.mjs` records the failed copy per account and home).
+From the Server menu, a person signed in to Cloud whose home can't be reached
+also stays on the home with the line, instead of this Mac's Settings.
 
 The ownership alternatives and staged unification are documented in
 [workspace ownership](../laterdog/workspace-ownership.md).

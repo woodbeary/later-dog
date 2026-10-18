@@ -4,8 +4,7 @@ export function windowChoice({ state, autoMove }) {
   if (realSignOut) return { kind: "local", signedOut: true };
   if (!accountId) return { kind: "keep" };
   const machine = state.status === "connected" ? state.machine ?? null : null;
-  if (machine?.status !== "ready" || !machine.origin) return { kind: "keep", screen: "waking", accountId };
-  if (autoMove === "moving") return { kind: "keep", screen: "moving", accountId };
+  if (machine?.status !== "ready" || !machine.origin || autoMove === "moving") return { kind: "keep" };
   return { kind: "cloud", origin: machine.origin, accountId };
 }
 
@@ -52,7 +51,7 @@ export function createCloudWindow({ autoMove, hold, showHome, destinationFor, lo
     let outcome;
     try { outcome = await (manual ? autoMove.retry(first.accountId, destination) : autoMove.ensure(first.accountId, destination)); } finally { moving = false; }
     if (!sameAccount(latest, first.accountId)) return { kind: "keep" };
-    if (outcome.status === "busy") return { kind: "keep", screen: "moving", accountId: first.accountId };
+    if (outcome.status === "busy") return { kind: "keep" };
     if (outcome.status === "failed") {
       if (outcome.retryInMs) retryLater(outcome.retryInMs);
       await showHome(destination);
