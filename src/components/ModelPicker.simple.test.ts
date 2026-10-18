@@ -507,13 +507,12 @@ describe("the model picker in Simple mode", () => {
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: true }));
   });
 
-  it("does not reuse the full picker's bot scope for a Cloud guest's Simple choice", () => {
+  it("keeps a Cloud guest's choice to their own conversation after the full picker", () => {
     fixture.cloudHome = true;
     fixture.ownerOrAdmin = false;
     const forBot = bot();
     pane(open(forBot))!.props.onSetUp();
     const full = render(forBot);
-    click(full.nodes.find((node) => node.type === "button" && node.props.children === "Thread + dog default"));
     click(full.nodes.find((node) => node.props["data-tour"] === "model"));
     pane(open(forBot))!.props.onPick("claude-sonnet-5-5");
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: false }));
@@ -534,12 +533,13 @@ describe("the model picker in Simple mode", () => {
     });
   });
 
-  it("keeps the full picker's own scope choice (this thread unless asked)", () => {
+  it("offers no thread scope choice in the full picker", () => {
     const forBot = bot();
     pane(open(forBot))!.props.onSetUp();
     const full = render(forBot);
     expect(pane(full)).toBeUndefined();
-    expect(full.html).toContain("Only this thread");
+    expect(full.html).not.toContain("Only this thread");
+    expect(full.html).not.toContain("Thread + dog default");
   });
 
   it("shows the Simple pane inline for the bot panel's Default model and edits the bot's default", () => {
@@ -990,23 +990,13 @@ describe("a thread's picker and its bot's model", () => {
     expect(menu(opened.html)).not.toContain("(dog&#x27;s model)");
   });
 
-  it("right after a pick changes the bot's model, says how many threads keep their own, until it opens again", () => {
+  it("says nothing about other threads after a pick changes the dog's model", () => {
     const forBot = scout(null, [{ threadId: "kept", model: haiku }, { threadId: "follows", model: null }]);
-    const opened = open(forBot);
-    pane(opened)!.props.onPick("claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: true }));
-    const closed = render(forBot);
-    expect(closed.html).toContain("data-thread-models-notice");
-    expect(closed.html).toContain("1 thread uses its own model.");
-    expect(closed.html).toContain("Switch it too");
-    open(forBot);
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
-  });
-
-  it("says nothing after a bot model change when every thread follows the bot", () => {
-    const forBot = scout(null, [{ threadId: "follows", model: null }]);
     pane(open(forBot))!.props.onPick("claude-sonnet-5-5");
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: true }));
+    const closed = render(forBot).html;
+    expect(closed).not.toContain("data-thread-models-notice");
+    expect(closed).not.toContain("own model.");
   });
 });
 
