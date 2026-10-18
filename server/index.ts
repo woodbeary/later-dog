@@ -521,6 +521,7 @@ import {
   presetFromDefaults, presetOffered, readPublishedLibrary, writePublishedLibrary,
 } from "./presets.ts";
 import { readPublishedTeam, writePublishedTeam } from "./published-teams.ts";
+import { DOG_SHARE_MISSING, dogShareKey, sharedDog } from "./laterdog/dog-share.ts";
 import { OrgLibrary } from "./org-library.ts";
 import { createTeamBackup, importTeamBackup } from "./team-backup.ts";
 import { MAX_TEAM_BACKUP_BYTES } from "../shared/team-backup.ts";
@@ -15274,36 +15275,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 404, { error: "unknown internal endpoint" });
     }
 
-    if (method === "GET" && path === "/api/team-map") {
-      const mapped = new Set(store.bots.filter((bot) => !bot.hidden && visible.bot(bot.id)).map((bot) => bot.id));
-      const collaborations = store.groups
-        .filter(
-          (group) =>
-            group.dm === true &&
-            group.memberIds.length === 2 &&
-            group.memberIds.every((botId) => mapped.has(botId)),
-        )
-        .map((group) => ({
-          groupId: group.id,
-          botIds: [group.memberIds[0], group.memberIds[1]] as [string, string],
-          lastAt: store.messagesFor(group.threadId).at(-1)?.at ?? group.createdAt,
-        }))
-        .sort((a, b) => b.lastAt - a.lastAt);
-      const queued = pendingDelegationSnapshot().flatMap((item) => {
-        if (!mapped.has(item.sourceBotId) || !mapped.has(item.toBotId)) return [];
-        return [{ sourceBotId: item.sourceBotId, targetBotId: item.toBotId, reason: item.reason }];
-      });
-      const running = [...delegationWatch.entries()].flatMap(([threadId, watch]) => {
-        if (!mapped.has(watch.toBotId)) return [];
-        const channel = watch.channelId ? store.group(watch.channelId) : undefined;
-        const sourceBotId = watch.sourceBotId ??
-          channel?.memberIds.find((botId) => botId !== watch.toBotId);
-        if (!sourceBotId || !mapped.has(sourceBotId)) return [];
-        return [{ sourceBotId, targetBotId: watch.toBotId, threadId, groupId: channel?.id }];
-      });
-      return json(res, 200, { collaborations, queued, running });
-    }
-
     if (path === "/api/routines" && method === "GET") {
       const fromParam = url.searchParams.get("from");
       const toParam = url.searchParams.get("to");
@@ -15993,13 +15964,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
       }
       if (body.format === "package" && body.version === 2) {
-        if (typeof body.team !== "string") return json(res, 400, { error: "Choose a pack to share." });
-        const team = body.team.trim();
-        if (team && !store.sections.includes(team) && !store.bots.some((bot) => sectionKey(bot.section) === team)) {
+        const dog = typeof body.botId === "string" ? sharedDog(store.bots, body.botId) : null;
+        if (typeof body.botId === "string" && !dog) return json(res, 404, { error: DOG_SHARE_MISSING });
+        if (!dog && typeof body.team !== "string") return json(res, 400, { error: "Choose a pack to share." });
+        const team = dog ? "" : String(body.team).trim();
+        if (!dog && team && !store.sections.includes(team) && !store.bots.some((bot) => sectionKey(bot.section) === team)) {
           return json(res, 404, { error: "That pack no longer exists." });
         }
+        const publishedKey = dog ? dogShareKey(dog.id) : team;
         const optional = (value: unknown) => (typeof value === "string" ? value : undefined);
-        const teamBots = store.bots.filter((bot) => !bot.hidden && sectionKey(bot.section) === team);
+        const teamBots = dog ? [dog] : store.bots.filter((bot) => !bot.hidden && sectionKey(bot.section) === team);
         const skills = collectTeamSkills(teamBots, body.skills);
         if (!skills.ok) return json(res, 400, { error: skills.error, choices: { skills: skills.available } });
         const avatars = body.avatars && typeof body.avatars === "object" && !Array.isArray(body.avatars)
@@ -16009,17 +15983,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         try {
           const exported = createTeamPackageExport({
             team,
-            name: optional(body.name),
+            name: optional(body.name) ?? dog?.name,
             tagline: optional(body.tagline),
             summary: optional(body.summary),
             release: optional(body.release),
             notes: optional(body.notes),
             authorName: profileName,
-            bots: store.bots,
-            groups: store.groups,
+            bots: dog ? teamBots : store.bots,
+            groups: dog ? [] : store.groups,
             routines: routines!.listRoutines(),
-            brief: readSectionContext(team)?.text,
-            published: readPublishedTeam(team),
+            brief: dog ? undefined : readSectionContext(team)?.text,
+            published: readPublishedTeam(publishedKey),
             skillsByBot: skills.skillsByBot,
             skillSelection: skills.all ? "all" : "chosen",
             memoryByBot: body.includeMemory === true ? new Map(teamBots.map((bot) => [bot.id, starterNotes(bot.id)])) : undefined,
@@ -16028,7 +16002,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             skipped: [...skills.skipped, ...(defaults?.skipped ?? [])],
             preset: defaults?.preset ?? null,
           });
-          if (body.dryRun !== true) writePublishedTeam(team, exported.published);
+          if (body.dryRun !== true) writePublishedTeam(publishedKey, exported.published);
           return json(res, 200, {
             document: exported.document,
             filename: exported.filename,
