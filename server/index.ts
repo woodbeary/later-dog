@@ -11197,8 +11197,10 @@ function startGroupTurn(
     }
     const routineRun = operation.routineRun;
     if (routineRun && !routineRun.finished && !operation.cancelled) {
+      const reply = routineRun.failure ? "" : latestGroupReply(threadId, message.id, routineRun.botId);
       if (routineRun.failure) finishGroupRoutineRun(operation, "failed", routineRun.failure);
-      else finishGroupRoutineRun(operation, "completed", latestGroupReply(threadId, message.id, routineRun.botId));
+      else if (!reply.trim()) finishGroupRoutineRun(operation, "failed", "The dog finished without replying in the group chat.");
+      else finishGroupRoutineRun(operation, "completed", reply);
     }
   });
   const tracked = next.finally(() => finishGroupTurnOperation(groupId, operation));
