@@ -827,13 +827,13 @@ export function BotContextMenu({
           bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
           () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } }),
         ),
-        item(
-          <Crown size={16} className={bot.chiefOfStaff ? "text-accent" : "text-ink-secondary"} />,
-          bot.chiefOfStaff ? t("sidebar.bot.removeChief") : t("sidebar.bot.makeChief"),
-          () => dispatch({ type: "updateBot", botId: bot.id, patch: { chiefOfStaff: !bot.chiefOfStaff } }),
+        !bot.chiefOfStaff && item(
+          <Crown size={16} className="text-ink-secondary" />,
+          t("sidebar.bot.makeChief"),
+          () => dispatch({ type: "updateBot", botId: bot.id, patch: { chiefOfStaff: true } }),
           {
-            disabled: !bot.chiefOfStaff && !canCoordinate,
-            hint: !bot.chiefOfStaff && !canCoordinate ? t("sidebar.bot.chiefNeedsEngine") : undefined,
+            disabled: !canCoordinate,
+            hint: !canCoordinate ? t("sidebar.bot.chiefNeedsEngine") : undefined,
           },
         ),
         item(<FolderPlus size={16} className="text-ink-secondary" />, t("sidebar.bot.moveToSection"), () => {
@@ -865,7 +865,7 @@ export function BotContextMenu({
             hint: archiveHint,
           },
         ),
-        <BotDeleteMenuItem
+        !bot.chiefOfStaff && <BotDeleteMenuItem
           key="delete"
           deleting={deleting}
           onClick={() => {
