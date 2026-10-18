@@ -1830,17 +1830,32 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("persists room setup and blocks the first message until it is finished", async () => {
+  it("accepts the first message in a room created without a setup step", async () => {
+    const bot = (await api("GET", "/api/bots")).body.bots[0];
+    const created = await api("POST", "/api/groups", { name: "No setup probe", memberIds: [bot.id] });
+    expect(created.status).toBe(201);
+    const group = created.body.group;
+    try {
+      expect(group).toMatchObject({ setupCompletedAt: null, setupSkippedAt: null, messages: [] });
+      const sent = await api("POST", `/api/groups/${group.id}/messages`, { text: "first words" });
+      expect(sent.status).toBe(202);
+      await expect.poll(async () =>
+        (await api("GET", "/api/bots")).body.groups
+          .find((candidate: { id: string }) => candidate.id === group.id)
+          .messages.some((message: { role: string; text: string }) => message.role === "user" && message.text === "first words"),
+      ).toBe(true);
+    } finally {
+      await api("POST", `/api/groups/${group.id}/interrupt`, {});
+      await api("DELETE", `/api/groups/${group.id}`);
+    }
+  });
+
+  it("still saves a room brief and responder through the setup route before the first message", async () => {
     const bot = (await api("GET", "/api/bots")).body.bots[0];
     const created = await api("POST", "/api/groups", { name: "Setup probe", memberIds: [bot.id] });
     expect(created.status).toBe(201);
     const group = created.body.group;
     try {
-      expect(group).toMatchObject({ setupCompletedAt: null, setupSkippedAt: null, messages: [] });
-      const blocked = await api("POST", `/api/groups/${group.id}/messages`, { text: "before setup" });
-      expect(blocked.status).toBe(409);
-      expect((await api("GET", "/api/bots")).body.groups.find((candidate: { id: string }) => candidate.id === group.id).messages).toHaveLength(0);
-
       const invalid = await api("PATCH", `/api/groups/${group.id}/setup`, {
         action: "complete",
         cwd: null,
