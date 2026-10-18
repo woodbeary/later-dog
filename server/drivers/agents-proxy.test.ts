@@ -679,6 +679,24 @@ describe("agents-proxy MCP surface", () => {
     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
   });
 
+  it("list_bots lists the group chats the dog is in so manage_room has a room_id", async () => {
+    agentsResponse = { ...DEFAULT_AGENTS, rooms: [{ id: "room-launch", name: "Launch" }, { id: 7, name: "Broken" }] };
+    try {
+      const text = (await callTool("list_bots", {})).result.content[0].text;
+      expect(text).toContain("Group chats you are in:\n- Launch [id: room-launch]");
+      expect(text).toContain("manage_room");
+      expect(text).not.toContain("Broken");
+      agentsResponse = { bots: [], rooms: [{ id: "room-launch", name: "Launch" }] };
+      const alone = (await callTool("list_bots", {})).result.content[0].text;
+      expect(alone).toContain("No other reachable bots yet.");
+      expect(alone).toContain("- Launch [id: room-launch]");
+      agentsResponse = DEFAULT_AGENTS;
+      expect((await callTool("list_bots", {})).result.content[0].text).not.toContain("Group chats");
+    } finally {
+      agentsResponse = DEFAULT_AGENTS;
+    }
+  });
+
   it("list_bots says what each teammate is doing, not just busy", async () => {
     agentsResponse = {
       bots: [

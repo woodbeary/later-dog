@@ -110,7 +110,7 @@
     },
     {
       "name": "list_bots",
-      "description": "List the other bots (agents) you may contact across packs in this workspace, with their pack, model and current status. Visibility and explicit peer restrictions still apply; this does not grant access to other workspaces or accounts. Call this to discover exact teammate IDs before assigning work or requesting advice through your available coordination tools.",
+      "description": "List the other bots (agents) you may contact across packs in this workspace, with their pack, model and current status, and the group chats you are in with their ids. Visibility and explicit peer restrictions still apply; this does not grant access to other workspaces or accounts. Call this to discover exact teammate IDs before assigning work or requesting advice through your available coordination tools.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -340,7 +340,7 @@
     },
     {
       "name": "manage_room",
-      "description": "Rename a group chat you are in, or add, remove or set its members. Get room_id from list_room_targets. Keep yourself as a member. A busy group chat, a pending approval and a dog whose routine runs in that chat are protected. If the change is refused, say what blocked it and ask the person to make the change instead, without trying another route.",
+      "description": "Rename a group chat you are in, or add, remove or set its members. Get room_id from list_bots, which lists the group chats you are in. Keep yourself as a member. A busy group chat, a pending approval and a dog whose routine runs in that chat are protected. If the change is refused, say what blocked it and ask the person to make the change instead, without trying another route.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

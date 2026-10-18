@@ -14,7 +14,7 @@ type Mounted = { command: string; args: string[]; env: Record<string, string> };
 
 const REMOVED_TEAM_TOOLS = ["list_team_setup", "propose_team_setup", "propose_bot_deletion", "retry_thread"];
 
-it("creates and manages an own-section room through the mounted MCP proxy, for the main dog and for any dog", async () => {
+it("creates and manages an own-section room through the mounted MCP proxy, for the main dog and for any dog, finding group chats from a 1:1 chat with list_bots", async () => {
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_MODE: "hang" });
   const evidence: unknown[] = [{ fixture: fixture.info }];
   const proxies: ChildProcess[] = [];
@@ -91,6 +91,25 @@ it("creates and manages an own-section room through the mounted MCP proxy, for t
     const peerRooms = (await api<{ groups: Room[] }>("GET", "/api/bots?messages=0")).groups;
     expect(peerRooms.find((candidate) => candidate.name === "Peer chat")).toMatchObject({ section: "Room verification", memberIds: [peer.id, second.id] });
     expect(peerRooms.some((candidate) => candidate.name === "Peer foreign")).toBe(false);
+    const { group: launch } = await api<{ group: Room }>("POST", "/api/groups", {
+      name: "Launch", memberIds: [peer.id, chief.id], section: "Room verification",
+    });
+    const roster = await peerRpc("tools/call", { name: "list_bots", arguments: {} });
+    evidence.push({ tool: "list_bots", by: "peer", result: roster });
+    const rosterText = roster.content.map((item) => item.text).join("\n");
+    expect(rosterText).toContain("Group chats you are in:");
+    const launchId = /- Launch \[id: ([^\]]+)\]/.exec(rosterText)?.[1];
+    expect(launchId).toBe(launch.id);
+    for (const args of [
+      { room_id: launchId, action: "rename", name: "Launch plans" },
+      { room_id: launchId, action: "add_members", member_bot_ids: [second.id] },
+    ]) {
+      const managed = await peerRpc("tools/call", { name: "manage_room", arguments: args });
+      evidence.push({ tool: "manage_room", by: "peer", args, result: managed });
+      expect(Boolean(managed.isError), JSON.stringify(managed)).toBe(false);
+    }
+    expect((await api<{ groups: Room[] }>("GET", "/api/bots?messages=0")).groups.find((candidate) => candidate.id === launch.id))
+      .toMatchObject({ name: "Launch plans", memberIds: [peer.id, chief.id, second.id] });
     await control(["interrupt", "--bot", peer.id]);
 
     const mounted = await mount(chief, "Set up a small room for the team.");

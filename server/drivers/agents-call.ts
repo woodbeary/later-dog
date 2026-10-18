@@ -9,7 +9,7 @@ import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { boundedAgentResult } from "./agents-result.ts";
 import { parseTakeoverInput, takeoverRequestedText } from "../laterdog/takeover.ts";
-import { groupChatMadeText } from "../laterdog/group-chats.ts";
+import { groupChatMadeText, groupChatsText } from "../laterdog/group-chats.ts";
 
 export interface ToolCallContext {
   botId: string;
@@ -440,7 +440,8 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   if (name === "list_bots") {
     const r = await api(`/api/internal/agents?self=${encodeURIComponent(BOT_ID)}`);
     const bots = (r.bots as Array<Json>) ?? [];
-    if (!bots.length) return { text: "No other reachable bots yet." };
+    const rooms = EXTERNAL_RUNTIME ? "" : groupChatsText(r.rooms);
+    if (!bots.length) return { text: rooms ? `No other reachable bots yet.\n\n${rooms}` : "No other reachable bots yet." };
     const lines = bots.map((b) => {
       const role = b.title ? ` — ${b.title}` : "";
       const about = b.description ? ` (${String(b.description).slice(0, 120)})` : "";
@@ -451,7 +452,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       return `- ${b.name}${role}${about} [id: ${b.id}, model: ${b.model}${team}${state ? `, ${state}` : ""}]`;
     });
     return {
-      text: `Reachable teammates:\n${lines.join("\n")}\n\n${COORDINATING ? "Use coordinate_bots for advice or concrete work, then end your turn. Busy teammates queue and results resume you automatically." : "Assign work with delegate_bot. Use ask_bot only for a short answer you need inline."}`,
+      text: `Reachable teammates:\n${lines.join("\n")}\n\n${COORDINATING ? "Use coordinate_bots for advice or concrete work, then end your turn. Busy teammates queue and results resume you automatically." : "Assign work with delegate_bot. Use ask_bot only for a short answer you need inline."}${rooms ? `\n\n${rooms}` : ""}`,
     };
   }
   if (name === "ask_bot") {
