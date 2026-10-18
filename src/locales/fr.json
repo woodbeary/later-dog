@@ -512,7 +512,6 @@
   "model.localModels": "Modèles locaux",
   "model.localHint": "Faites tourner cet agent avec un modèle déjà présent sur votre machine.",
   "model.chooseHint": "Choisissez un modèle pour ce chien.",
-  "model.chooseThreadHint": "Choisissez un modèle pour ce fil.",
   "model.localSoon": "Les modèles locaux apparaîtront dès que l'agent sera installé.",
   "model.results": "{count} résultats",
   "model.allModels": "Tous les modèles · {count}",

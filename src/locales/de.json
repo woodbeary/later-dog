@@ -519,7 +519,6 @@
   "model.localModels": "Lokale Modelle",
   "model.localHint": "Betreib diesen Agenten mit einem Modell, das schon auf deinem Rechner liegt.",
   "model.chooseHint": "Wähle ein Modell für diesen Hund.",
-  "model.chooseThreadHint": "Wähle ein Modell für diesen Thread.",
   "model.localSoon": "Lokale Modelle erscheinen, sobald der Agent installiert ist.",
   "model.results": "{count} Treffer",
   "model.allModels": "Alle Modelle · {count}",

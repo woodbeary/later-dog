@@ -514,7 +514,6 @@
   "model.localModels": "ローカルモデル",
   "model.localHint": "このエージェントを、すでに手元にあるモデルで動かします。",
   "model.chooseHint": "この犬のモデルを選んでください。",
-  "model.chooseThreadHint": "このスレッドのモデルを選んでください。",
   "model.localSoon": "エージェントをインストールすれば、ローカルモデルが表示されます。",
   "model.results": "{count} 件の結果",
   "model.allModels": "すべてのモデル · {count}",

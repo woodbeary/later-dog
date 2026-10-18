@@ -80,6 +80,7 @@ import { CloudTaskCard, CloudTaskUpdateRow } from "./CloudTaskCard";
 import { cloudWakeupOf } from "@/lib/cloud-tasks";
 import { ToolActivity } from "./ToolActivity";
 import { MentionText } from "./MentionText";
+import { plainThreadLinks } from "@/lib/thread-refs";
 import { OptionCard, shouldHideOnboardingCard } from "./OptionCard";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
@@ -589,7 +590,7 @@ const Bubble = memo(function Bubble({
                   data-citation-owner={botId}
                   data-citation-thread={threadId}
                 >
-                  <MentionText text={visibleText} peers={mentionPeers} faces />
+                  <MentionText text={plainThreadLinks(visibleText)} peers={mentionPeers} faces />
                 </div>
               )}
               {cited && <SentCitations
@@ -1490,7 +1491,6 @@ function usageSummary(bot: Bot, instances: AppState["instances"]): { short: stri
     usageDetail(usage),
     lastTurnDetail(usage),
     contextDetail(usage),
-    share?.tone === "danger" ? t("chat.usage.contextNudge") : null,
     hasFiniteCost(usage.costUsd) ? `${formatUsd(usage.costUsd)} ${costCaption(billing)}` : null,
   ]
     .filter(Boolean)

@@ -512,7 +512,6 @@
   "model.localModels": "Modelos locales",
   "model.localHint": "Ejecuta este agente con un modelo que ya tienes en el equipo.",
   "model.chooseHint": "Elige un modelo para este perro.",
-  "model.chooseThreadHint": "Elige un modelo para este hilo.",
   "model.localSoon": "Los modelos locales aparecerán en cuanto se instale el agente.",
   "model.results": "{count} resultados",
   "model.allModels": "Todos los modelos · {count}",

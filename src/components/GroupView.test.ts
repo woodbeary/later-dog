@@ -111,3 +111,23 @@ describe("old opened-thread rows in room transcripts", () => {
   });
 });
 
+
+describe("old stored thread links in a room", () => {
+  const messages: Message[] = [{
+    id: "sent", role: "user", kind: "text", at: 1000,
+    text: "@Scout please finish [Fix login](laterdog://thread/abc?bot=b1) first",
+  }];
+  const group: Group = {
+    id: "room", threadId: "room-thread", name: "Standup", memberIds: [],
+    defaultResponder: { kind: "member", botId: "scout" }, bulletin: "", unread: false,
+    createdAt: 1, messages,
+  };
+  it("shows a sent message saved with a thread link as plain #Title text", () => {
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(Transcript, {
+      group, members: [], locale: "en", messages, transcript: messages, onReply: () => {},
+    })));
+    expect(markup).toContain("please finish #Fix login first");
+    expect(markup).not.toContain("laterdog://");
+    expect(markup).not.toContain("bot=b1");
+  });
+});

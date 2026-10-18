@@ -246,13 +246,11 @@ function ModelRow({
   option,
   current,
   defaultId,
-  botModel = false,
   onPick,
 }: {
   option: ModelOption;
   current: boolean;
   defaultId: string;
-  botModel?: boolean;
   onPick: () => void;
 }) {
   return (
@@ -280,30 +278,8 @@ function ModelRow({
         {option.loaded && (
           <span className="shrink-0 rounded bg-accent/10 px-1.5 py-px text-[10px] text-accent">Loaded</span>
         )}
-        {botModel && <span data-bot-model className="shrink-0 text-[11px] text-ink-secondary">{t("model.botModelTag")}</span>}
       </span>
       {current && <Check size={14} className="shrink-0 text-accent" />}
-    </button>
-  );
-}
-
-export function FollowBotModelRow({ name, model, follows, onPick }: { name: string; model: string; follows: boolean; onPick: () => void }) {
-  return (
-    <button
-      type="button"
-      data-follow-bot-model
-      aria-pressed={follows}
-      onClick={onPick}
-      className={cn(
-        "flex w-full shrink-0 items-center justify-between gap-2 border-b border-hairline/40 px-4 py-2.5 text-left text-[13px] text-ink hover:bg-control/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-        follows && "bg-control/40",
-      )}
-    >
-      <span className="flex min-w-0 items-baseline gap-2">
-        <span className="shrink-0 font-medium">{t("model.useBotModel", { name })}</span>
-        <span className="truncate text-[12px] text-ink-secondary">{model}</span>
-      </span>
-      {follows && <Check size={14} className="shrink-0 text-accent" aria-hidden="true" />}
     </button>
   );
 }
@@ -629,25 +605,6 @@ export function ModelPicker({
   };
 
   const profile = state.bots.find((candidate) => candidate.id === bot.id) ?? bot;
-  const follows = threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.followsBotModel : undefined;
-  const botModelInstance = state.instances.find((instance) => instance.instanceId === profile.modelSelection.instanceId);
-  const botModelName = botModelInstance
-    ? `${botModelInstance.displayName} · ${modelLabel(botModelInstance, profile.modelSelection.model)}`
-    : profile.modelSelection.model;
-
-  const pickBotModel = () => {
-    setOpen(false);
-    if (follows !== false) return;
-    const target = currentTaskBot(profile, threadId ?? bot.threadId);
-    if (modelSwitchNeedsAsk(approvalModeFor(target),
-      state.instances.find((candidate) => candidate.instanceId === target.modelSelection.instanceId)?.driverKind,
-      botModelInstance?.driverKind)) {
-      setPendingSwitch({ botId: bot.id, threadId: threadId ?? bot.threadId, selection: profile.modelSelection, updateBotDefault: false, name: botModelName });
-      return;
-    }
-    dispatch({ type: "setModel", botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: false, selection: profile.modelSelection });
-  };
-
   const pick = (instance: InstanceInfo, model: string, keepOpen = false) => {
     if (instance.policy) return;
     const nextSelection = modelSelectionForPick(selection, instance, model);
@@ -801,15 +758,12 @@ export function ModelPicker({
       ...(threadId && simpleUpdatesBotDefault ? { updateBotDefault: true } : {}), selection: { ...selection, effort: level } }),
   } : null;
 
-  const botModelId = follows !== undefined && profile.modelSelection.instanceId === railInstance?.instanceId
-    ? profile.modelSelection.model : undefined;
   const renderRow = (option: ModelOption) => (
     <ModelRow
       key={option.id}
       option={option}
       current={selection.instanceId === railInstance?.instanceId && selection.model === option.id}
       defaultId={railInstance?.models.default ?? ""}
-      botModel={option.id === botModelId}
       onPick={() => railInstance && pick(railInstance, option.id)}
     />
   );
@@ -821,7 +775,6 @@ export function ModelPicker({
       }${selectedVariantLabel ? ` · ${selectedVariantLabel}` : shownEffortName ? ` · ${shownEffortName} effort` : ""}`
     : shownModel;
   const chosenDepth = selectedVariantLabel ?? shownEffortName;
-  const followLine = follows === true ? `\n${t("model.followsBot", { name: profile.name })}` : follows === false ? `\n${t("model.ownModel")}` : "";
   const activeProvider = usage.report?.providers.find((provider) => provider.id === inUse?.instanceId);
   const activeRestNow = inUse ? activeRest(battery?.resting, inUse.instanceId, usage.now) : undefined;
   const ring = inUse && switcherAccounts.some((account) => account.instanceId === inUse.instanceId)
@@ -856,7 +809,7 @@ export function ModelPicker({
         !contained && active && (!showActiveAccount || part === "account") && COMPACT_SQUARE,
         part === "model" && "border-transparent bg-transparent pl-2",
       )}
-      title={[routed && inUse ? t("accounts.runningOn", { name: inUse.displayName }) : `${summary}${followLine}`, ...activeUsage].join("\n")}
+      title={[routed && inUse ? t("accounts.runningOn", { name: inUse.displayName }) : summary, ...activeUsage].join("\n")}
     >
       {inUse && part === "account" && (namedAccount || routed) ? <AccountBadge instance={inUse} ring={ring} />
         : active && part !== "model" && (ring ? (
@@ -972,9 +925,6 @@ export function ModelPicker({
               {t("accounts.title")}
             </button>
           )}
-          {follows !== undefined && part !== "model" && (
-            <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} onPick={pickBotModel} />
-          )}
           <div className="flex min-h-0 min-w-0 flex-1">
           {simpleView ? (
             <SimpleModelPane
@@ -1018,7 +968,6 @@ export function ModelPicker({
                 />
               ) : undefined}
               currentModelId={currentModel}
-              botModelId={part === "model" ? undefined : botModelId}
               onPick={(model) => railInstance && pick(railInstance, model)}
               variantsRow={active?.capabilities?.modelVariants ? (
                 <ModelVariantRow compact wide bot={bot} threadId={threadId} updateBotDefault={Boolean(threadId) && simpleUpdatesBotDefault}

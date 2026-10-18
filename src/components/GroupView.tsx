@@ -18,6 +18,7 @@ import { CloudTaskCard, CloudTaskUpdateRow } from "./CloudTaskCard";
 import { cloudWakeupOf } from "@/lib/cloud-tasks";
 import { ToolActivity } from "./ToolActivity";
 import { MentionText } from "./MentionText";
+import { plainThreadLinks } from "@/lib/thread-refs";
 import { freshenDogName } from "@/lib/dog-refs";
 import { singleExchange } from "@/lib/quiet-lines";
 import { ExchangeLine, PlainNoteLine } from "./QuietLines";
@@ -346,7 +347,7 @@ export const Transcript = memo(function Transcript({
                         data-citation-owner={group.id}
                         data-citation-thread={group.threadId}
                       >
-                        <MentionText text={attachments?.display ?? m.text ?? ""} peers={members} everyone={!group.dm} faces />
+                        <MentionText text={plainThreadLinks(attachments?.display ?? m.text ?? "")} peers={members} everyone={!group.dm} faces />
                       </div>
                       {cited && <SentCitations
                         citations={cited.citations}
