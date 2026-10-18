@@ -65,6 +65,7 @@ import { readSecureCredentials } from "./secure-credentials.mjs";
 import capabilitiesModule from "./capabilities.cjs";
 import environmentsModule from "./environments.cjs";
 import localOriginModule from "./local-origin.cjs";
+import { speechSender } from "./speech-sender.mjs";
 import { buildApplicationMenu } from "./menu.mjs";
 import { computerName as sharedComputerName, createComputerSharing, validateSharedFolders } from "./computer-sharing.mjs";
 import { primeHomeFolders } from "./shared-computer-access.mjs";
@@ -2118,7 +2119,8 @@ ipcMain.handle("desktop:relaunch", localOnly("desktop:relaunch", (event) => {
   return true;
 }));
 
-ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
+const speechPage = (channel, handler) => speechSender(channel, handler, { isLocal: senderIsLocal, isCloudPage: (event) => cloudPageAsking(event) === "cloud" });
+ipcMain.handle("speech:start", speechPage("speech:start", (event, options) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
   if (!nativeActions.appleSpeech) {
@@ -2129,9 +2131,9 @@ ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
     ? { endpointMs: options.endpointMs, ...(typeof options.file === "string" ? { file: options.file } : {}) }
     : undefined);
 }));
-ipcMain.handle("speech:stop", localOnly("speech:stop", () => (nativeActions.appleSpeech ? stopSpeech() : {})));
-ipcMain.handle("speech:audio", localOnly("speech:audio", (_event, file) => (nativeActions.appleSpeech ? voiceNoteAudio(file) : null)));
-ipcMain.handle("speech:finish", localOnly("speech:finish", () => {
+ipcMain.handle("speech:stop", speechPage("speech:stop", () => (nativeActions.appleSpeech ? stopSpeech() : {})));
+ipcMain.handle("speech:audio", speechPage("speech:audio", (_event, file) => (nativeActions.appleSpeech ? voiceNoteAudio(file) : null)));
+ipcMain.handle("speech:finish", speechPage("speech:finish", () => {
   if (nativeActions.appleSpeech) finishSpeech();
 }));
 
@@ -2646,6 +2648,7 @@ ipcMain.handle("desktop:capabilities", async (event) => {
     localConnection: await cuaReady,
     credentialStore: credentialStoreCapability(),
     computerName: await macNameFor(event),
+    remoteSpeech: cloudPageAsking(event) === "cloud",
   });
 });
 
