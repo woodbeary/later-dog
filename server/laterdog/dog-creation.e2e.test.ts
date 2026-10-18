@@ -21,7 +21,7 @@ const dumpSchema = z.object({
   }) }),
 });
 
-it("lets an ordinary dog create a dog that greets the person, within the per-turn cap; an archived dog cannot", async () => {
+it("lets an ordinary dog create a dog that greets the person, with no per-turn cap in the owner workspace; an archived dog cannot", async () => {
   const temp = mkdtempSync(join(tmpdir(), "laterdog-dog-creation-"));
   const gate = join(temp, "finish");
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate });

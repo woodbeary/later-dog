@@ -25,7 +25,8 @@ function exactly(allowed: Readonly<Record<string, Shape>>): Shape {
 
 const modelSelection = exactly({ instanceId: text, model: text, effort: text, variant: text, fast: flag });
 const responder = exactly({ kind: text, botId: text });
-const roomSetup = exactly({ defaultResponder: responder });
+const ignoredLegacyBulletin = text;
+const roomSetup = exactly({ bulletin: ignoredLegacyBulletin, defaultResponder: responder });
 
 const SEND = { text, threadId: text } as const;
 const NO_BODY = {} as const;

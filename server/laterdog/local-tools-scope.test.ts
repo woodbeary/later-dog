@@ -98,6 +98,12 @@ describe("every request the later.dog scripts make is on the allow-list", () => 
     }
   });
 
+  it("still lets an older local tool send an empty group chat bulletin, which the server ignores", () => {
+    const older = { name: "R", memberIds: ["b1"], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } };
+    expect(localToolsBodyRefusal("POST", "/api/groups", older)).toBeNull();
+    expect(localToolsBodyRefusal("POST", "/api/groups", { ...older, setup: { ...older.setup, bulletin: 5 } })).toBe(LOCAL_TOOLS_REFUSAL);
+  });
+
   it("refuses the one thing a tool can ask for that it may not, putting a dog or a room in a pack, or moving one", async () => {
     for (const [tool, args, method] of REFUSED_ON_PURPOSE) {
       const { seen, fetcher } = recorder();
