@@ -46,10 +46,11 @@ it("runs every routine in the dog's one conversation, waits behind the person's 
     expect(cards).toHaveLength(2);
     for (const run of completed) {
       const card = cards.find((message) => message.routineRun.runId === run.id)?.routineRun;
-      expect(card).toMatchObject({ status: "completed", scheduledFor: run.scheduledFor, summary: "hello from fake claude" });
+      expect(card).toMatchObject({ status: "completed", scheduledFor: run.scheduledFor });
       expect(card).not.toHaveProperty("executionThreadId");
+      expect(card).not.toHaveProperty("summary");
     }
-    for (const card of cards) expect(card.text).toBe("Routine “Persistent report” completed\n\nhello from fake claude");
+    for (const card of cards) expect(card.text).toBe("Routine “Persistent report” completed");
     expect(main.filter((message) => message.role === "user" && message.text?.includes("Report this run's state."))).toHaveLength(2);
     expect(main.filter((message) => message.role === "bot" && message.kind === "text" && message.text === "hello from fake claude").length).toBeGreaterThanOrEqual(2);
     const savedBot = await currentBot();
@@ -170,6 +171,10 @@ it("runs a routine made in another chat in the dog's one conversation, not that 
     const saved = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === bot.id);
     expect(saved.tasks.map((candidate: any) => candidate.threadId).sort()).toEqual([mainThread, chat].sort());
     expect(saved.tasks.find((candidate: any) => candidate.threadId === mainThread).unread).toBe(true);
+    const mainBefore = await messages(mainThread);
+    await api("DELETE", `/api/bots/${bot.id}/tasks/${chat}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await messages(mainThread)).toEqual(mainBefore);
     evidence.push({ run: finished, bot: saved, main: await messages(mainThread) });
   } finally {
     const evidencePath = `${fixture.info.logPath}.chat-results.json`;
@@ -178,3 +183,76 @@ it("runs a routine made in another chat in the dog's one conversation, not that 
     await fixture.close();
   }
 }, 90_000);
+
+it("lets only a routine's own turns move its run while the person chats, delegates and fails a reply in the same conversation", async () => {
+  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+  const evidence: unknown[] = [{ fixture: fixture.info }];
+  const planPath = join(fixture.info.dataDir, "room-plan.json");
+  const api = async (method: string, path: string, body?: unknown, status = 200) => {
+    const response = await fetch(`${fixture.info.url}${path}`, {
+      method, headers: { "content-type": "application/json", origin: fixture.info.url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const value = await response.json() as any;
+    expect(response.status, `${method} ${path}: ${JSON.stringify(value)}`).toBe(status);
+    if (method !== "GET") evidence.push({ method, path, body, status: response.status, result: value });
+    return value;
+  };
+  const cli = (...args: string[]) => runControlLaterDog([...args, "--url", fixture.info.url]) as Promise<any>;
+  const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages?limit=200`)).messages as any[];
+  const turns = () => existsSync(`${planPath}.evidence.jsonl`)
+    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  try {
+    const ops = (await cli("new-bot", "--name", "Ops", "--section", "Operations")).bot;
+    const lead = (await cli("new-bot", "--name", "Lead", "--section", "Operations")).bot;
+    const helper = (await cli("new-bot", "--name", "Helper", "--section", "Operations")).bot;
+    const main = ops.activeTaskId as string;
+    const leadGate = join(fixture.info.dataDir, "lead-report.gate");
+    writeFileSync(planPath, JSON.stringify({
+      [ops.id]: { turns: [
+        { steps: [{ tool: "delegate_bot", arguments: { bot_id: lead.id, message: "Write the weekly report." } }], reply: "ROUTINE asked Lead" },
+        { steps: [{ arguments: { bot_ids: [helper.id], message: "Check the invoice total." } }], reply: "PERSON asked Helper" },
+        { reply: "PERSON got Helper's answer" },
+        { fail: true },
+        { reply: "ROUTINE has Lead's report" },
+      ] },
+      [helper.id]: { turns: [{ reply: "The invoice total is 42" }] },
+    }));
+    writeFileSync(`${planPath}.gates.json`, JSON.stringify([{ promptIncludes: "Write the weekly report.", gateFile: leadGate }]));
+    const { routine } = await api("POST", "/api/routines", {
+      name: "Weekly report", prompt: "Get the weekly report from Lead.", botId: ops.id, enabled: false,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
+    }, 201);
+    const runState = async () => (await api("GET", "/api/routines")).runs.find((candidate: any) => candidate.routineId === routine.id);
+    await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
+    await expect.poll(async () => (await runState())?.status, { timeout: 20_000 }).toBe("waiting");
+    expect(await runState()).toMatchObject({ threadId: main, output: "ROUTINE asked Lead" });
+
+    await cli("send", "--bot", ops.id, "--task", main, "--text", "Ask Helper to check the invoice total.");
+    await expect.poll(async () => (await messages(main)).some((message) => message.text === "PERSON got Helper's answer"), { timeout: 25_000 }).toBe(true);
+    expect(await runState()).toMatchObject({ status: "waiting", output: "ROUTINE asked Lead" });
+
+    await cli("send", "--bot", ops.id, "--task", main, "--text", "Try the step that fails.");
+    await expect.poll(() => turns().filter((turn) => turn.botId === ops.id).length, { timeout: 20_000 }).toBe(4);
+    await cli("wait", "--bot", ops.id, "--task", main, "--timeout", "20");
+    expect(await runState()).toMatchObject({ status: "waiting", output: "ROUTINE asked Lead" });
+
+    writeFileSync(leadGate, "release the isolated teammate");
+    await expect.poll(async () => (await runState())?.status, { timeout: 30_000 }).toBe("completed");
+    expect((await runState()).output).toBe("ROUTINE has Lead's report");
+    const opsTurns = turns().filter((turn) => turn.botId === ops.id);
+    expect(opsTurns).toHaveLength(5);
+    expect(opsTurns.every((turn) => turn.threadId === main)).toBe(true);
+    const saved = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === ops.id);
+    expect(saved.tasks).toHaveLength(1);
+    evidence.push({ run: await runState(), main: await messages(main), turns: turns().map(({ botId, turnIndex, threadId }) => ({ botId, turnIndex, threadId })) });
+  } finally {
+    const bots = await fetch(`${fixture.info.url}/api/bots`).then((response) => response.json()).catch(() => null) as any;
+    for (const bot of bots?.bots ?? []) evidence.push({ bot: bot.name, lines: await messages(bot.threadId).catch(() => []) });
+    evidence.push({ turns: turns().map(({ botId, turnIndex, threadId, prompt }) => ({ botId, turnIndex, threadId, prompt })) });
+    const evidencePath = `${fixture.info.logPath}.shared-conversation.json`;
+    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
+    console.info(JSON.stringify({ logPath: fixture.info.logPath, evidencePath }));
+    await fixture.close();
+  }
+}, 120_000);

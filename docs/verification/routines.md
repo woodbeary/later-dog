@@ -112,6 +112,17 @@ run in the owner's dog conversation: the run fails with "Someone else wrote
 this routine, so it can't run in your dog's conversation. Open it and save it
 to run it." No existing user conversation is silently deleted or filed.
 
+A webhook that runs a task works in that webhook's own "Updates"
+conversation, the same one its posted messages use, never the dog's one
+conversation.
+
+While a run waits for delegated work, the person can keep chatting in the same
+conversation. Only the run's own turns, and the turns that pick it up when its
+delegated results arrive, move the run: the person's replies, stops, failures
+and teammate requests never change its status or result, and its card stays in
+the conversation where it was first posted. A completed run's card shows its
+status only; the dog's reply right after it holds the report.
+
 An unconfirmed proposal is not an active routine. A run marked **Waiting** is
 not necessarily asking the user for approval: its attention text can explain
 that delegated work is still running. Status, result and scheduled/manual

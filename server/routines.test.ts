@@ -1312,6 +1312,41 @@ describe("RoutineManager", () => {
     expect(h.manager.runForThread("thread-1")).toMatchObject({ status: "completed", output: "Reviewed the teammate's result.", cost: 0.05 });
   });
 
+  it("lets only the run's own turns move a waiting run in the shared conversation", async () => {
+    const h = harness();
+    let ownTurn = true;
+    const pendingFor: string[] = [];
+    h.options.turnBelongsToRun = () => ownTurn;
+    h.options.hasPendingDelegations = (_threadId, runId) => { pendingFor.push(runId); return ownTurn; };
+    let startedRunId: string | undefined;
+    h.options.startTurn = async (_botId, _threadId, _prompt, _runOn, _triggerSource, _onDispatchError, runId) => { startedRunId = runId; };
+    const routine = h.manager.create({
+      name: "Team report", prompt: "Ask a teammate", botId: "dog-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const queued = h.manager.runNow(routine.id)!;
+    await h.manager.tick();
+    expect(startedRunId).toBe(queued.id);
+    const base = { eventId: "turn", provider: "fake", threadId: "thread-1", createdAt: new Date().toISOString() };
+    h.manager.handleRuntimeEvent({ ...base, type: "item.completed", itemType: "assistant_text", text: "Asked the teammate." });
+    h.manager.handleRuntimeEvent({ ...base, type: "turn.completed", ok: true });
+    expect(pendingFor).toEqual([queued.id]);
+    expect(h.manager.runForThread("thread-1")).toMatchObject({ status: "waiting", output: "Asked the teammate." });
+    ownTurn = false;
+    expect(h.manager.handleRuntimeEvent({ ...base, type: "turn.started" })).toBeNull();
+    expect(h.manager.handleRuntimeEvent({ ...base, type: "item.completed", itemType: "assistant_text", text: "The person's own reply." })).toBeNull();
+    expect(h.manager.handleRuntimeEvent({ ...base, type: "turn.completed", ok: false, stopReason: "interrupted" })).toBeNull();
+    h.manager.failThread("thread-1", "The person stopped their reply");
+    expect(h.manager.runForThread("thread-1")).toMatchObject({ status: "waiting", output: "Asked the teammate." });
+    expect(h.failed).toHaveLength(0);
+    ownTurn = true;
+    h.options.hasPendingDelegations = () => false;
+    h.manager.handleRuntimeEvent({ ...base, type: "turn.started" });
+    h.manager.handleRuntimeEvent({ ...base, type: "item.completed", itemType: "assistant_text", text: "The teammate's result is in." });
+    h.manager.handleRuntimeEvent({ ...base, type: "turn.completed", ok: true });
+    expect(h.manager.runForThread("thread-1")).toMatchObject({ status: "completed", output: "The teammate's result is in." });
+  });
+
   it("catches up at most the latest interval occurrence without a backlog", async () => {
     const h = harness();
     const anchorAt = new Date(2026, 7, 17, 8, 5).getTime();

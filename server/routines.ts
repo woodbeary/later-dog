@@ -223,7 +223,7 @@ export interface RoutineManagerOptions {
   file?: string;
   now?: () => number;
   emit?: (payload: Record<string, unknown>) => void;
-  botState: (botId: string) => "ready" | "busy" | "missing";
+  botState: (botId: string, run?: Pick<RoutineRun, "webhookId">) => "ready" | "busy" | "missing";
   goalState?: (groupId: string, coordinatorBotId: string) => "ready" | "busy" | "missing";
   conversationFor: (run: RoutineRun) => string | { refusal: string } | null;
   startTurn: (
@@ -233,6 +233,7 @@ export interface RoutineManagerOptions {
     runOn: RoutineRunOn,
     triggerSource: RoutineRunTrigger,
     onDispatchError: (message: string) => void,
+    runId: string,
   ) => Promise<void>;
   startGoal?: (
     groupId: string,
@@ -251,7 +252,8 @@ export interface RoutineManagerOptions {
   onRunChanged?: (run: RoutineRun) => void;
   onRunFailed?: (run: RoutineRun) => void;
   onRunDeferred?: (run: RoutineRun) => void;
-  hasPendingDelegations?: (threadId: string) => boolean;
+  hasPendingDelegations?: (threadId: string, runId: string) => boolean;
+  turnBelongsToRun?: (run: RoutineRun) => boolean;
 }
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -1448,13 +1450,13 @@ export class RoutineManager {
         try {
           const prompt = run.prompt ?? this.routines.find((r) => r.id === run.routineId)?.prompt;
           if (!prompt) {
-            this.failThread(threadId, "The routine was deleted before it could start");
+            this.failStartedRun(run.id, "The routine was deleted before it could start");
             continue;
           }
           const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
           if (run.target === "room-goal") {
             if (!run.groupId || !this.options.startGoal) {
-              this.failThread(threadId, "Room goal routines are unavailable");
+              this.failStartedRun(run.id, "Room goal routines are unavailable");
               continue;
             }
             await this.options.startGoal(
@@ -1463,7 +1465,7 @@ export class RoutineManager {
               prompt,
               run.botId,
               run.id,
-              (message) => this.failThread(threadId, message),
+              (message) => this.failStartedRun(run.id, message),
             );
           } else {
             await this.options.startTurn(
@@ -1472,11 +1474,12 @@ export class RoutineManager {
               composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run)),
               run.runOn ?? "dog",
               triggerSource,
-              (message) => this.failThread(threadId, message),
+              (message) => this.failStartedRun(run.id, message),
+              run.id,
             );
           }
         } catch (error) {
-          this.failThread(threadId, error instanceof Error ? error.message : String(error));
+          this.failStartedRun(run.id, error instanceof Error ? error.message : String(error));
         }
       }
     } finally {
@@ -1484,8 +1487,14 @@ export class RoutineManager {
     }
   }
 
+  private activeRunForTurn(threadId: string): RoutineRun | undefined {
+    const run = this.runs.find((r) => r.threadId === threadId && ["running", "waiting"].includes(r.status));
+    if (!run || run.target === "room-goal" || !this.options.turnBelongsToRun) return run;
+    return this.options.turnBelongsToRun(cloneRun(run)) ? run : undefined;
+  }
+
   handleRuntimeEvent(event: RuntimeEvent): RoutineRun | null {
-    const run = this.runs.find((r) => r.threadId === event.threadId && ["running", "waiting"].includes(r.status));
+    const run = this.activeRunForTurn(event.threadId);
     if (!run) return null;
     if (
       run.target === "room-goal" &&
@@ -1524,7 +1533,7 @@ export class RoutineManager {
         queueMicrotask(() => void this.tick());
         return cloneRun(run);
       }
-      const pending = this.options.hasPendingDelegations?.(event.threadId) === true;
+      const pending = this.options.hasPendingDelegations?.(event.threadId, run.id) === true;
       run.status = pending ? "waiting" : "completed";
       run.attention = pending ? "Waiting for delegated work to finish" : undefined;
       if (!pending) run.finishedAt = this.now();
@@ -1539,7 +1548,14 @@ export class RoutineManager {
   }
 
   failThread(threadId: string, message: string) {
-    const run = this.runs.find((r) => r.threadId === threadId && ["running", "waiting"].includes(r.status));
+    const run = this.activeRunForTurn(threadId);
+    if (!run) return;
+    this.failRun(run, message);
+    queueMicrotask(() => void this.tick());
+  }
+
+  private failStartedRun(runId: string, message: string) {
+    const run = this.runs.find((r) => r.id === runId && ["running", "waiting"].includes(r.status));
     if (!run) return;
     this.failRun(run, message);
     queueMicrotask(() => void this.tick());
@@ -1599,12 +1615,12 @@ export class RoutineManager {
     this.options.onRunFailed?.(cloneRun(run));
   }
 
-  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
+  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId" | "webhookId">): "ready" | "busy" | "missing" {
     if (target.target === "room-goal") {
       if (!target.groupId || !this.options.goalState) return "missing";
       return this.options.goalState(target.groupId, target.botId);
     }
-    return this.options.botState(target.botId);
+    return this.options.botState(target.botId, target);
   }
 
   private missingTargetMessage(target: RoutineTarget): string {

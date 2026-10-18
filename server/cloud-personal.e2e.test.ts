@@ -549,7 +549,7 @@ it("a routine of the owner's not yet cleared for the Mac can't clear itself: its
   await idle(before.full, owner);
 }, 120_000);
 
-it("a follow-up from the same conversation continues the teammate's thread instead of opening a second one", async () => {
+it("work and its follow-up from the same conversation land in the teammate's one conversation", async () => {
   const owner = await adminPairing();
   await settleAll(owner);
   const chat = (await api("POST", `/api/bots/${before.lead.id}/tasks`, { token: owner, body: { title: "Ship it" } })).body.task.threadId;
@@ -565,7 +565,7 @@ it("a follow-up from the same conversation continues the teammate's thread inste
     return JSON.parse(result.content[0].text).receipts[0];
   };
   const first = await send("Get the writer drafting.", "Draft the launch post.");
-  expect(first).toMatchObject({ outcome: "queued", threadId: expect.any(String) });
+  expect(first).toMatchObject({ outcome: "queued", threadId: writer.threadId });
   await until(async () => (await writerTasks()).find((task) => task.threadId === first.threadId)?.busy === true, "the writer to start");
   const engine = () => { try { return JSON.parse(readFileSync(held(), "utf8")); } catch { return undefined; } };
   await until(() => JSON.stringify(engine()?.prompt ?? "").includes("Draft the launch post"), "the writer's engine to start");
@@ -576,8 +576,8 @@ it("a follow-up from the same conversation continues the teammate's thread inste
   await until(async () => ((await api("GET", "/api/bots", { token: owner })).body.bots as any[]).find((bot) => bot.id === before.lead.id)?.busy === false, "the lead to stop");
   const followUp = await send("Change of plan: keep it short.", "Keep the launch post under 100 words.");
   expect(followUp).toMatchObject({ outcome: "queued", threadId: first.threadId });
-  expect(followUp.detail).toContain('sent to "@');
-  expect(await writerTasks()).toHaveLength(opened + 1);
+  expect(followUp.detail).toContain("sent to Writer's conversation");
+  expect(await writerTasks()).toHaveLength(opened);
   await settleAll(owner);
 }, 60_000);
 

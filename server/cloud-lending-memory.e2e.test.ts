@@ -586,6 +586,31 @@ it("a routine a guest left behind never runs in the dog's one conversation; once
   expect((await tasks()).map((task) => task.threadId)).toEqual([main]);
 }, 90_000);
 
+it("a webhook run works in the webhook's own Updates conversation, never the dog's one conversation, and the owner keeps the Mac there", async () => {
+  const bot = await newBot("Webhook runner", "done");
+  const main = bot.threadId;
+  const hook = await api("POST", "/api/webhooks", { token: owner, body: { name: "Order feed", botId: bot.id, prompt: "Read the order event." } });
+  expect(hook.status, JSON.stringify(hook.body)).toBe(201);
+  expect((await api("POST", `/api/webhooks/${hook.body.webhook.id}/test`, { token: owner, body: { text: "WEBHOOK-ORDER-EVENT" } })).status).toBe(202);
+  const webhookRun = async () => ((await api("GET", "/api/routines", { token: owner })).body.runs as any[]).find((run) => run.webhookId === hook.body.webhook.id);
+  await expect.poll(async () => (await webhookRun())?.status, { timeout: 20_000 }).toBe("completed");
+  const updates = (await webhookRun()).threadId as string;
+  expect(updates).not.toBe(main);
+  const tasks = ((await api("GET", "/api/bots", { token: owner })).body.bots as any[]).find((candidate) => candidate.id === bot.id).tasks as any[];
+  expect(tasks.find((task) => task.threadId === updates)?.title).toBe("Updates");
+  const lines = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages`, { token: owner })).body.messages as any[];
+  expect((await lines(updates)).some((message) => message.role === "user" && message.text?.includes("WEBHOOK-ORDER-EVENT"))).toBe(true);
+  expect((await lines(main)).some((message) => message.role === "user" || message.kind === "routine.run")).toBe(false);
+  expect((await api("POST", `/api/webhooks/${hook.body.webhook.id}/test`, { token: owner, body: { text: "WEBHOOK-SECOND-EVENT" } })).status).toBe(202);
+  await expect.poll(async () => ((await api("GET", "/api/routines", { token: owner })).body.runs as any[])
+    .filter((run) => run.webhookId === hook.body.webhook.id && run.status === "completed").map((run) => run.threadId), { timeout: 20_000 }).toEqual([updates, updates]);
+  const switched = await api("PATCH", `/api/bots/${bot.id}/tasks/${main}`, { token: owner, body: { modelSelection: { instanceId: "held", model: "claude-sonnet-5" } } });
+  expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+  const ownerTools = await toolsFor(() => say(owner, bot, "Read plan.md from my Mac.", main));
+  expect((await sees(ownerTools)).computers).toHaveLength(1);
+  await stop(bot, main);
+}, 60_000);
+
 it("a conversation a guest left behind works in its own folder: what is written there flags nothing, even in the bot's project", async () => {
   const bot = await newBot("Private folders", "held");
   const project = join(home, "projects", "site");

@@ -1007,7 +1007,7 @@ function cloudLendingTurn(capability: Pick<InternalCapability, "botId" | "thread
     ownersOwnDogs: ownersOwnDogs(capability.threadId),
     cardAnswerer: cloudCardAnswerer,
     routineRun: () => {
-      const run = activeRoutineRunForThread(capability.threadId);
+      const run = routineRunForTurn(capability.threadId);
       if (!run || run.threadId !== capability.threadId) return null;
       return {
         triggerSource: run.triggerSource ?? (run.manual ? "manual" : "schedule"),
@@ -1122,7 +1122,7 @@ function cloudReportFromOthers(line: Message): boolean {
 const ownerOnlyCache = new Map<string, { length: number; last?: string; owner: boolean }>();
 function ownersOwnDogs(threadId: string): boolean {
   const bot = store.botByThread(threadId);
-  const routineThread = Boolean(activeRoutineRunForThread(threadId) || (bot && store.taskByThread(bot.id, threadId)?.routineRunId));
+  const routineThread = Boolean(routineRunForTurn(threadId) || (bot && store.taskByThread(bot.id, threadId)?.routineRunId));
   return !routineThread && !cloudGuestDriven(threadId) && !workspaceShared({ hosted: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), signIn: signInAllowList() }) &&
     sessions.list().every((session) => session.scopes.includes("admin") || session.localTools === true);
 }
@@ -1269,7 +1269,7 @@ function guestWorkThread(from: BotRecord, target: BotRecord, fromThreadId: strin
 const ROUTINE_FROM_BEFORE = "This routine was made before this update. Open it and save it once to run it with full access.";
 const CONVERSATION_FROM_BEFORE = "This conversation is from before My Cloud was only yours, so this bot works in it without a shell. Start a new conversation to use it fully.";
 function confinedWhy(threadId: string): string {
-  const run = activeRoutineRunForThread(threadId);
+  const run = routineRunForTurn(threadId);
   const writer = run ? cloudRoutineAuthors?.writer(run.routineId) : undefined;
   return run && writer && !cloudOwnerPerson(writer) ? ROUTINE_FROM_BEFORE : CONVERSATION_FROM_BEFORE;
 }
@@ -1282,7 +1282,7 @@ function guestEngineRefusal(threadId: string): string {
 function cloudGuestDriven(threadId: string): boolean {
   if (!CLOUD_HOME) return false;
   if (guestDrivenTurns.has(threadId) || cloudGuestOpened(threadId)) return true;
-  const run = activeRoutineRunForThread(threadId);
+  const run = routineRunForTurn(threadId);
   const writer = run ? cloudRoutineAuthors?.writer(run.routineId) : undefined;
   if (writer && !cloudOwnerPerson(writer)) return true;
   if (!store.groupByThread(threadId)) return false;
@@ -2358,6 +2358,8 @@ function boatNotConfigured(bot: { name: string }, source: PlaceSource): PlaceUna
 }
 const directTurnDispatchClaims = new Map<string, DirectTurnDispatchClaim>();
 const directTurnGenerationByThread = new Map<string, string>();
+const routineTurnOwners = new Map<string, { runId: string; messageId?: string; generation: string }>();
+
 const directRequestOwners = new Map<string, {
   generation: string; messageId?: string; generations: Set<string>; turnId: string | null; stopped?: boolean;
   automation?: RoutineRunTrigger;
@@ -2594,7 +2596,7 @@ async function interruptDirectThread(botId: string, threadId: string, options?: 
 
 async function stopThreadTurn(botId: string, threadId: string, by: "person" | "api" = "person"): Promise<void> {
   const routine = routines!.activeBotRunForBot(botId);
-  if (routine?.threadId === threadId) {
+  if (routine?.threadId === threadId && routineTurnBelongsToRun(routine)) {
     await routines!.cancelRun(routine.id);
     return;
   }
@@ -4440,12 +4442,6 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       const source = store.bot(parent.botId);
       if (source) markTaskContextExternallyUpdated(source, parent.threadId);
     }
-    const childTask = store.taskByThread(child.botId, child.threadId);
-    if (!child.groupId && child.status === "completed" && !problem && !childTask?.closedBy && !roomHandoffs.activeDirect(child.threadId)
-      && childTask?.openedBy?.kind === "work" && childTask.openedBy.botId === parent.botId) {
-      store.setTaskClosedBy(child.botId, child.threadId,
-        { botId: parent.botId, name: store.bot(parent.botId)?.name ?? childTask.openedBy.name, at: Date.now() });
-    }
   },
   run: async (node, resumed, signal) => {
     const group = node.groupId ? store.group(node.groupId) : undefined;
@@ -4869,12 +4865,8 @@ store.onChange((change) => {
       break;
     case "thread.deleted":
       directRequestOwners.delete(change.threadId);
+      routineTurnOwners.delete(change.threadId);
       routines?.forgetRoutineRequestReceiptsForThread(change.threadId);
-      for (const run of routines?.listRuns() ?? []) {
-        if (run.sourceThreadId === change.threadId) {
-          syncRoutineRunToSource(run);
-        }
-      }
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
     case "bot": {
@@ -5342,7 +5334,7 @@ const watchdog = new TurnWatchdog({
     revokeInternalCapabilitiesForThread(turn.threadId);
     repeats.settle(turn.threadId);
     const bot = botForThread(turn.botId, turn.threadId);
-    const routineRun = activeRoutineRunForThread(turn.threadId);
+    const routineRun = routineRunForTurn(turn.threadId);
     void runningTurnInstance(bot, turn.threadId)?.adapter.interruptTurn(turn.threadId).catch(() => {});
     const detail = turnStallDetail(turn, TURN_STALL_MS, watchdog.toolOverran(turn));
     if (routineRun?.target === "bot") {
@@ -5468,7 +5460,7 @@ const promiseNudges = createPromiseNudges({
   },
   ownerAutoDog: (threadId) => {
     const owner = store.botByThread(threadId);
-    if (!owner || store.groupByThread(threadId) || !personAskAt.has(threadId) || isUnattended(owner.id, threadId) || activeRoutineRunForThread(threadId)) return null;
+    if (!owner || store.groupByThread(threadId) || !personAskAt.has(threadId) || isUnattended(owner.id, threadId) || routineRunForTurn(threadId)) return null;
     if (CLOUD_HOME && (!cloudOwnerOnlyThread(threadId) || cloudGuestDriven(threadId))) return null;
     return ["auto", "full", "custom"].includes(approvalModeForTurn(botForThread(owner.id, threadId) ?? owner, false, threadId)) ? owner.id : null;
   },
@@ -6710,7 +6702,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
     broadcast({ kind: "runtime", event: publicEvent });
   }
   const carryingOn = automaticallyCarriesOn(event);
-  const routineRun = privateImageEvent ? null : carryingOn ? activeRoutineRunForThread(event.threadId) : (routines?.handleRuntimeEvent(event) ?? null);
+  const routineRun = privateImageEvent ? null : carryingOn ? routineRunForTurn(event.threadId) : (routines?.handleRuntimeEvent(event) ?? null);
   const ownerBot = store.botByThread(event.threadId);
   const bot = ownerBot ? botForThread(ownerBot.id, event.threadId) ?? undefined : undefined;
   const group = bot ? undefined : store.groupByThread(event.threadId);
@@ -7343,6 +7335,24 @@ function activeRoutineRunForThread(threadId: string): RoutineRun | null {
   return run && ["running", "waiting"].includes(run.status) ? run : null;
 }
 
+function routineTurnBelongsToRun(run: Pick<RoutineRun, "id" | "threadId">): boolean {
+  const owner = run.threadId ? routineTurnOwners.get(run.threadId) : undefined;
+  return owner?.runId === run.id && owner.generation === directTurnGenerationByThread.get(run.threadId!);
+}
+
+function routineRunForTurn(threadId: string): RoutineRun | null {
+  const run = activeRoutineRunForThread(threadId);
+  return run && (run.target === "room-goal" || routineTurnBelongsToRun(run)) ? run : null;
+}
+
+function routineRunContinuedBy(threadId: string, routineRunId: string | undefined, requestMessageId: string | undefined): RoutineRun | null {
+  const run = activeRoutineRunForThread(threadId);
+  if (!run || run.target === "room-goal") return null;
+  if (routineRunId) return routineRunId === run.id ? run : null;
+  const owner = routineTurnOwners.get(threadId);
+  return requestMessageId && owner?.runId === run.id && owner.messageId === requestMessageId ? run : null;
+}
+
 function routineDelegationCanResume(threadId: string, routineRunId?: string): boolean {
   return !routineRunId || activeRoutineRunForThread(threadId)?.id === routineRunId;
 }
@@ -7367,6 +7377,7 @@ function dispatchDelegationWake(botId: string, threadId: string, targetName: str
     threadId,
     cardContinuation: true,
     unattended: isUnattended(botId, threadId),
+    ...(routineRunId ? { routineRunId } : {}),
   })
     .then(() => undefined)
     .catch((error) => {
@@ -7761,7 +7772,7 @@ const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawTe
         taskId,
         sourceThreadId,
         sourceBotId,
-        routineRunId: activeRoutineRunForThread(sourceThreadId)?.id,
+        routineRunId: routineRunForTurn(sourceThreadId)?.id,
         startedAtMs: Date.now(),
         ...(oneWay ? { oneWay: true } : {}),
         ...(completionOwner ? { completionOwner } : {}),
@@ -7802,7 +7813,7 @@ const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawTe
 };
 
 function drainThreadDelegations(threadId: string): void {
-  const routineRunId = activeRoutineRunForThread(threadId)?.id;
+  const routineRunId = routineRunForTurn(threadId)?.id;
   drainDelegations(commsBus, approvalBus, threadId, runDelegatedTurn,
     (receipt) => wakeUndispatchedDelegation(receipt, routineRunId));
 }
@@ -7810,7 +7821,7 @@ function drainThreadDelegations(threadId: string): void {
 const DELEGATION_SWEEP_MS = 60 * 60 * 1000;
 function expireDelegationsNow(): void {
   expireStaleDelegations(commsBus, Date.now(), (receipt) =>
-    wakeUndispatchedDelegation(receipt, activeRoutineRunForThread(receipt.sourceThreadId)?.id));
+    wakeUndispatchedDelegation(receipt, routineRunForTurn(receipt.sourceThreadId)?.id));
 }
 
 const delegationRetryBots = new Set<string>();
@@ -8355,6 +8366,7 @@ async function startTurn(
     threadId?: string;
     runOn?: RoutineRunOn;
     automationSource?: RoutineRunTrigger;
+    routineRunId?: string;
     ownersRoutine?: boolean;
     unattended?: boolean;
     peerAsk?: Message["peerAsk"];
@@ -8381,7 +8393,7 @@ async function startTurn(
   const profile = store.bot(botId);
   if (!profile) throw Object.assign(new Error("no such bot"), { status: 404 });
   const threadId = opts?.threadId ?? profile.threadId;
-  const continuingRoutine = opts?.cardContinuation ? activeRoutineRunForThread(threadId) : null;
+  const continuingRoutine = opts?.cardContinuation ? routineRunContinuedBy(threadId, opts.routineRunId, opts.requestMessageId) : null;
   if (continuingRoutine) {
     const onDispatchError = opts?.onDispatchError;
     opts = {
@@ -8535,6 +8547,11 @@ async function startTurn(
   requestGenerations.add(dispatchClaimId);
   directRequestOwners.set(threadId, { generation: dispatchClaimId, messageId: requestMessageId,
     generations: requestGenerations, turnId: null, ...(opts?.automationSource ? { automation: opts.automationSource } : {}) });
+  const routineRunId = opts?.routineRunId ?? continuingRoutine?.id;
+  if (routineRunId) {
+    routineTurnOwners.set(threadId, { runId: routineRunId, generation: dispatchClaimId,
+      messageId: (opts?.cardContinuation ? undefined : requestMessageId) ?? routineTurnOwners.get(threadId)?.messageId });
+  }
   if (CLOUD_HOME && cloudHomeLendingRefusal(cloudLendingTurn({ botId, threadId, generation: dispatchClaimId })) !== null) noteForeignTurn(botId, threadId, dispatchClaimId);
   const pendingSource = requestMessageId ?? store.activePath(threadId).findLast(message => message.role === "user")?.id;
   if (pendingSource) store.patchMessage(threadId, pendingSource, { requestPending: true });
@@ -9417,7 +9434,7 @@ async function startTurn(
   return userMessage;
 }
 
-function routineSourceOwner(run: Pick<RoutineRun, "routineId" | "webhookId" | "botId" | "target" | "groupId">) {
+function routineSourceOwner(run: Pick<RoutineRun, "routineId" | "webhookId" | "botId" | "target" | "groupId" | "threadId">) {
   const bot = store.bot(run.botId);
   if (!bot || run.webhookId) return null;
   if (run.target === "room-goal") {
@@ -9425,26 +9442,40 @@ function routineSourceOwner(run: Pick<RoutineRun, "routineId" | "webhookId" | "b
     return group?.memberIds.includes(bot.id) ? { bot, group, threadId: group.threadId } : null;
   }
   if (cloudRoutineWrittenByOthers(run.routineId)) return null;
-  return { bot, group: undefined, threadId: bot.threadId };
+  const ranIn = run.threadId && store.taskByThread(bot.id, run.threadId) ? run.threadId : undefined;
+  return { bot, group: undefined, threadId: ranIn ?? bot.threadId };
+}
+
+const routineCardThreads = new Map<string, string>();
+
+function routineCardIn(botId: string, runId: string, threadIds: (string | undefined)[]): { threadId: string; message: Message } | null {
+  for (const threadId of new Set(threadIds)) {
+    if (!threadId || !store.taskByThread(botId, threadId)) continue;
+    const message = store.messagesFor(threadId).find((line) => line.kind === "routine.run" && line.routineRun?.runId === runId);
+    if (message) return { threadId, message };
+  }
+  return null;
 }
 
 const ROUTINE_WRITTEN_BY_OTHERS = "Someone else wrote this routine, so it can't run in your dog's conversation. Open it and save it to run it.";
 
 function routineConversation(run: RoutineRun): string | { refusal: string } | null {
   if (run.target === "room-goal") return (run.groupId && store.group(run.groupId)?.threadId) || null;
-  if (!run.webhookId && cloudRoutineWrittenByOthers(run.routineId)) return { refusal: ROUTINE_WRITTEN_BY_OTHERS };
+  if (run.webhookId) return webhooks.updatesThread(run.webhookId) ?? null;
+  if (cloudRoutineWrittenByOthers(run.routineId)) return { refusal: ROUTINE_WRITTEN_BY_OTHERS };
   return store.bot(run.botId)?.threadId ?? null;
 }
 
-function routineTargetState(botId: string): "ready" | "busy" | "missing" {
+function routineTargetState(botId: string, run?: Pick<RoutineRun, "webhookId">): "ready" | "busy" | "missing" {
   const state = unattendedDispatchState(botId);
   const bot = store.bot(botId);
   if (state !== "ready" || !bot) return state;
-  return threadBusy(botId, bot.threadId) || activeRoutineRunForThread(bot.threadId) ? "busy" : "ready";
+  const threadId = run?.webhookId ? webhooks.list().find((trigger) => trigger.id === run.webhookId)?.resultsThreadId : bot.threadId;
+  return threadId && (threadBusy(botId, threadId) || activeRoutineRunForThread(threadId)) ? "busy" : "ready";
 }
 
 function routineTurn(threadId: string): boolean {
-  return Boolean(activeRoutineRunForThread(threadId) || directRequestOwners.get(threadId)?.automation);
+  return Boolean(routineRunForTurn(threadId) || directRequestOwners.get(threadId)?.automation);
 }
 
 function routineSourceThread(run: RoutineRun): string | null {
@@ -9504,36 +9535,24 @@ function routineRunFallbackText(card: NonNullable<Message["routineRun"]>): strin
 function syncRoutineRunToSource(run: RoutineRun): string | null {
   const source = routineSourceOwner(run);
   if (!source) return null;
-  const sourceThreadId = source.threadId;
-  if (run.target === "room-goal" && source.group?.id === run.groupId) return sourceThreadId;
+  if (run.target === "room-goal") return source.threadId;
+  const placed = routineCardIn(source.bot.id, run.id, [routineCardThreads.get(run.id), source.threadId, run.sourceThreadId, source.bot.threadId]);
+  const threadId = placed?.threadId ?? source.threadId;
   const card = routineRunCard(run);
-  if (card.executionThreadId === sourceThreadId) delete card.executionThreadId;
+  if (card.executionThreadId === threadId) {
+    delete card.executionThreadId;
+    if (run.status === "completed") delete card.summary;
+  }
   const text = routineRunFallbackText(card);
-  const existing = store.messagesFor(sourceThreadId).find(
-    (message) => message.kind === "routine.run" && message.routineRun?.runId === run.id,
-  );
-  const statusChanged = existing?.routineRun?.status !== run.status;
-  if (existing) {
-    store.patchMessage(sourceThreadId, existing.id, { text, routineRun: card });
-  } else {
-    const message: Omit<Message, "id" | "at"> = {
-      role: "bot",
-      kind: "routine.run",
-      text,
-      routineRun: card,
-    };
-    if (source.group) {
-      message.from = { botId: source.bot.id, name: source.bot.name, color: source.bot.color };
-    }
-    store.appendMessage(sourceThreadId, message);
-  }
-
-
+  const statusChanged = placed?.message.routineRun?.status !== run.status;
+  if (placed) store.patchMessage(threadId, placed.message.id, { text, routineRun: card });
+  else store.appendMessage(threadId, { role: "bot", kind: "routine.run", text, routineRun: card });
+  if (["completed", "failed", "cancelled", "missed"].includes(run.status)) routineCardThreads.delete(run.id);
+  else routineCardThreads.set(run.id, threadId);
   if (statusChanged && ["waiting", "completed", "failed", "missed"].includes(run.status)) {
-    if (source.group) store.patchGroup(source.group.id, { unread: true });
-    else store.patchTask(source.bot.id, sourceThreadId, { unread: true });
+    store.patchTask(source.bot.id, threadId, { unread: true });
   }
-  return sourceThreadId;
+  return threadId;
 }
 
 async function interruptRoutineGroupGoal(
@@ -9598,9 +9617,10 @@ _loadPending();
 
 routines = new RoutineManager({
   emit: broadcast,
-  hasPendingDelegations: (threadId) => pendingThreads().includes(threadId) ||
-    [...delegationWatch.values()].some((watch) => watch.sourceThreadId === threadId) ||
-    pendingDelegationWakes.has(threadId),
+  hasPendingDelegations: (threadId, runId) => pendingThreads().includes(threadId) ||
+    [...delegationWatch.values()].some((watch) => watch.sourceThreadId === threadId && watch.routineRunId === runId) ||
+    pendingDelegationWakes.get(threadId)?.routineRunId === runId,
+  turnBelongsToRun: routineTurnBelongsToRun,
   botState: routineTargetState,
   goalState: (groupId, coordinatorBotId) => {
     const group = store.group(groupId);
@@ -9618,9 +9638,9 @@ routines = new RoutineManager({
     return groupIsWorking(group) || coordinator.busy ? "busy" : "ready";
   },
   conversationFor: routineConversation,
-  startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError) => {
+  startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError, runId) => {
     const ownersRoutine = cloudOwnersRoutinePrompt(activeRoutineRunForThread(threadId), botId, threadId);
-    await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, onDispatchError, ...(ownersRoutine ? { ownersRoutine } : {}) });
+    await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, routineRunId: runId, onDispatchError, ...(ownersRoutine ? { ownersRoutine } : {}) });
   },
   startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, _onDispatchError) => {
     startGroupTurn(groupId, prompt, undefined, undefined, "goal", undefined, {
@@ -10478,7 +10498,7 @@ const webhooks = new WebhookManager({
     store.appendMessage(threadId, { role: "bot", kind: "text", text, webhookPost: true });
   },
   resolvePostThread: (trigger, forceNew) => {
-    if (!forceNew && trigger.resultsThreadId) return trigger.resultsThreadId;
+    if (!forceNew && trigger.resultsThreadId && store.taskByThread(trigger.botId, trigger.resultsThreadId)) return trigger.resultsThreadId;
     return store.createTask(trigger.botId, "Updates", false)?.threadId;
   },
 });
@@ -14915,7 +14935,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             ? { action: body.action, routineId: body.routineId, changes: body.changes, forBot }
             : { action: body.action, routineId: body.routineId, forBot };
         const wasOwners = proposedInput.action !== "create" && typeof proposedInput.routineId === "string" ? cloudRoutineIsOwners(proposedInput.routineId) : false;
-        const run = activeRoutineRunForThread(fromThreadId);
+        const run = routineRunForTurn(fromThreadId);
         const ownersTurn = cloudOwnerOnlyThread(fromThreadId) || cloudRoutineRunIsOwners(run, from.id, fromThreadId);
         const proposed = await routineRequests.submit({
           botId: from.id,
@@ -15473,7 +15493,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             taskId,
             sourceThreadId: fromThreadId,
             sourceBotId: currentFrom.id,
-            routineRunId: activeRoutineRunForThread(fromThreadId)?.id,
+            routineRunId: routineRunForTurn(fromThreadId)?.id,
             ...externalCompletion(internalCapability),
           });
           store.appendMessage(fromThreadId, {
@@ -15773,22 +15793,20 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             let createdThread: string | undefined;
             try {
               requireActiveInternalCapability();
-              const continued = destination ? undefined : store.workThread(target.botId, internalSender.id, address.threadId);
               if (!destination) {
-                const task = continued ?? store.createTask(target.botId, `@${internalSender.name} · work`, false, undefined,
-                  { botId: internalSender.id, name: internalSender.name, kind: "work", threadId: address.threadId, at: Date.now() });
-                if (!task) throw new Error("The recipient no longer exists");
-                target.threadId = task.threadId;
-                if (!continued) createdThread = task.threadId;
-                applyDelegatedLevel(internalSender, internalCapability.threadId, store.bot(target.botId)!, target.threadId);
+                const recipient = store.bot(target.botId);
+                if (!recipient) throw new Error("The recipient no longer exists");
+                const guestThread = guestWorkThread(internalSender, recipient, address.threadId, parsed.data.message);
+                if (guestThread === null) throw new Error("Couldn't open a conversation for that work");
+                target.threadId = guestThread ?? recipient.threadId;
+                createdThread = guestThread;
               }
               const { node, duplicate } = roomHandoffs.enqueue(address, internalCapability.generation, internalCapability.roomHandoffId,
                 target, target.botId, parsed.data.message, approvalGranted, parsed.data.rework, [...store.messagesFor(address.threadId)].reverse().find(m => m.role === "user" && m.kind === "text")?.text ?? "",
                 requestBatchKey);
               if (duplicate && createdThread) store.deleteTask(target.botId, createdThread);
-              else if (createdThread) threadStarters.set(createdThread, openerFrom(address.threadId));
               createdThread = undefined;
-              const title = destination ? undefined : store.taskByThread(node.botId, node.threadId)?.title;
+              const recipientName = destination ? undefined : store.bot(node.botId)?.name;
               const finished: Partial<Record<RoomHandoff["status"], string>> = {
                 completed: "it already finished and its result stands; send it with rework=true to run it again",
                 failed: "it failed; send it with rework=true to retry", cancelled: "it was cancelled; send it with rework=true to retry",
@@ -15801,8 +15819,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 outcome: notSent ? "failed" : !duplicate || node.status === "queued" ? "queued" : "injected",
                 detail: notSent ?? (duplicate
                   ? `already sent: it is ${node.status === "queued" ? "queued" : "under way"} and its result will resume you`
-                  : title
-                    ? `sent to "${title}"; it runs after anything still running there`
+                  : recipientName
+                    ? `sent to ${recipientName}'s conversation; it runs after anything still running there`
                     : "handed to the coordinator; the teammate's turn has not started yet"),
                 requestId: node.id,
                 ...(destination ? {} : { threadId: node.threadId }),
