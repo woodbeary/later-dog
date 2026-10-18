@@ -705,7 +705,7 @@
   "memory.gauge.label": "メインメモリーの使用量",
   "memory.gauge.near": "もうすぐ上限です。詳細を別のメモに移すと空きを作れます。",
   "memory.upkeep.title": "メモリーの整理",
-  "memory.upkeep.hint": "会話から事実を保存し、毎晩整理します。あなたについての情報は、すべての犬が読む「自分について」に保存します。",
+  "memory.upkeep.hint": "会話から事実を保存し、毎晩整理します。",
   "memory.upkeep.basic": "このエンジンでは、期限切れのメモのアーカイブと、完全に同じメモの統合のみ行えます。",
   "memory.upkeep.tidy": "今すぐ整理",
   "memory.upkeep.tidying": "整理中…",

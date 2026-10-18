@@ -1767,7 +1767,7 @@
   "memory.gauge.label": "How full main memory is",
   "memory.gauge.near": "Almost full. Move details into a note to keep room.",
   "memory.upkeep.title": "Memory upkeep",
-  "memory.upkeep.hint": "Saves facts from your chats and tidies up each night. Facts about you go to About me, which every dog reads.",
+  "memory.upkeep.hint": "Saves facts from your chats and tidies up each night.",
   "memory.upkeep.basic": "This engine can only archive expired notes and merge exact duplicates.",
   "memory.upkeep.tidy": "Tidy up now",
   "memory.upkeep.tidying": "Tidying…",

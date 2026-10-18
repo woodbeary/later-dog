@@ -703,7 +703,7 @@
   "memory.gauge.label": "Cuánto espacio ocupa la memoria principal",
   "memory.gauge.near": "Casi llena. Mueve los detalles a una nota para dejar espacio.",
   "memory.upkeep.title": "Mantenimiento de la memoria",
-  "memory.upkeep.hint": "Guarda hechos de tus chats y los organiza cada noche. Los hechos sobre ti van a Sobre mí, que leen todos los perros.",
+  "memory.upkeep.hint": "Guarda hechos de tus chats y los organiza cada noche.",
   "memory.upkeep.basic": "Este motor solo puede archivar notas caducadas y combinar duplicados exactos.",
   "memory.upkeep.tidy": "Organizar ahora",
   "memory.upkeep.tidying": "Organizando…",

@@ -716,7 +716,7 @@
   "memory.gauge.label": "Uso da memória principal",
   "memory.gauge.near": "Quase cheia. Mova os detalhes para uma nota para liberar espaço.",
   "memory.upkeep.title": "Manutenção da memória",
-  "memory.upkeep.hint": "Salva fatos das suas conversas e organiza tudo a cada noite. Os fatos sobre você vão para Sobre mim, que todos os cães leem.",
+  "memory.upkeep.hint": "Salva fatos das suas conversas e organiza tudo a cada noite.",
   "memory.upkeep.basic": "Este mecanismo só pode arquivar notas expiradas e mesclar duplicatas exatas.",
   "memory.upkeep.tidy": "Organizar agora",
   "memory.upkeep.tidying": "Organizando…",

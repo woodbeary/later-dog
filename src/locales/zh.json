@@ -908,7 +908,7 @@
   "memory.gauge.label": "主要记忆的使用量",
   "memory.gauge.near": "即将存满。把详细内容移到笔记中，可以腾出空间。",
   "memory.upkeep.title": "记忆维护",
-  "memory.upkeep.hint": "保存聊天中的事实，并在每晚整理。关于你的信息会放入“关于我”，供每只狗狗读取。",
+  "memory.upkeep.hint": "保存聊天中的事实，并在每晚整理。",
   "memory.upkeep.basic": "此引擎只能归档过期笔记，并合并完全相同的重复内容。",
   "memory.upkeep.tidy": "立即整理",
   "memory.upkeep.tidying": "正在整理…",

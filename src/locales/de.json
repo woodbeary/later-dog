@@ -710,7 +710,7 @@
   "memory.gauge.label": "Füllstand des Hauptgedächtnisses",
   "memory.gauge.near": "Fast voll. Verschiebe Details in eine Notiz, um Platz zu behalten.",
   "memory.upkeep.title": "Gedächtnispflege",
-  "memory.upkeep.hint": "Speichert Fakten aus deinen Chats und räumt jede Nacht auf. Fakten über dich kommen in Über mich, das jeder Hund liest.",
+  "memory.upkeep.hint": "Speichert Fakten aus deinen Chats und räumt jede Nacht auf.",
   "memory.upkeep.basic": "Diese Engine kann nur abgelaufene Notizen archivieren und exakte Duplikate zusammenführen.",
   "memory.upkeep.tidy": "Jetzt aufräumen",
   "memory.upkeep.tidying": "Wird aufgeräumt…",

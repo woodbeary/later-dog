@@ -29,7 +29,7 @@ Evidence covers:
 - A rejected settings update does not discard a queued capture or change the upkeep switch.
 - Upkeep on: core facts are appended as dated, `(noticed)` entries with their until date; detail is filed into a topic file created with a title and aliases; all journaled as upkeep.
 - `Balance is -10` captured twice is kept once; `Balance is 10` is a different fact.
-- Nothing is written to the profile's About me text, and the old learned-facts route is gone.
+- Nothing is written to the profile's About me text, `/api/config` no longer returns it, saved About me text never reaches a dog's prompt (`server/saved-about-me.e2e.test.ts`), and the old learned-facts route is gone.
 - The tidy-up archives the expired entry and strikes the contradicted one, reports it, and Undo restores the file.
 - A routine run is not captured as a person's conversation.
 - Background calls book their actual helper model, tokens and cost to the bot's usage. Capture, organization and contradiction checks each respect the configured monthly cap; free deterministic cleanup still runs at the cap.

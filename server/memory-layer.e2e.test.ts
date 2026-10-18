@@ -125,7 +125,7 @@ it("recalls, captures, suggests, forgets and tidies a bot's memory", async () =>
     await expect.poll(async () => (await memoryFile(bot.id)).text, { timeout: 20_000 }).toContain("The account balance is 10\n");
     expect((await memoryFile(bot.id)).text.match(/The account balance is -10/g)).toHaveLength(1);
 
-    expect((await api("/api/config")).profile.aboutMe).not.toContain("vegetarian");
+    expect((await api("/api/config")).profile).not.toHaveProperty("aboutMe");
     expect(JSON.stringify(await api(`/api/bots/${bot.id}/system-prompt`))).not.toContain("learned by Memo");
     await api("/api/profile/learned", "GET", undefined, 404);
 

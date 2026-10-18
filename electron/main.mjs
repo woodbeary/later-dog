@@ -1523,7 +1523,7 @@ const organizationEntry = createOrganizationEntry({
     if (!win.webContents.isLoadingMainFrame() && senderIsLocal({ sender: win.webContents })) {
       win.webContents.send("app:open-settings", "organization");
     } else {
-        await win.loadURL(`${rendererOrigin()}/?desktop-settings=organization`);
+      await win.loadURL(`${rendererOrigin()}/?desktop-settings=organization`);
     }
   },
 });

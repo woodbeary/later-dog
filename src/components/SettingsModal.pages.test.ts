@@ -122,7 +122,7 @@ describe("General", () => {
   });
 
   it("has none of the extra rows: no About me, Voice mode, Step-by-step updates, Show every update, Typing suggestions or Sharper dictation", () => {
-    fixture.config = { ...fixture.config, features: { browser: false, stepUpdates: true, cloudDictation: true, typingSuggestions: true } };
+    fixture.config = { ...fixture.config, features: { browser: false, showToolCalls: true, cloudDictation: true, typingSuggestions: true } };
     const html = render();
     for (const gone of ["About me", "Voice mode", "Step-by-step updates", "Show every update", "Typing suggestions", "Smarter suggestions", "Sharper dictation", "Learned"]) expect(html).not.toContain(gone);
     expect(html).not.toContain('data-settings-group="typing-suggestions"');

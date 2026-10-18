@@ -185,7 +185,8 @@ describe("MemoryUpkeepRows", () => {
   it("says in one line what upkeep does and hides the tidy button while off", () => {
     const markup = render(createElement(MemoryUpkeepRows, { enabled: false, status: null, tidying: false, onToggle: noop, onTidy: noop }));
     expect(markup).toContain("Memory upkeep");
-    expect(markup).toContain("About me");
+    expect(markup).toContain("tidies up each night");
+    expect(markup).not.toContain("About me");
     expect(markup).toContain('role="switch"');
     expect(markup).not.toContain("Tidy up now");
   });
