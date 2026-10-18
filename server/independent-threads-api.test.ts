@@ -381,7 +381,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(final.tasks.find((task: any) => task.taskId === taskB).modelSelection.model).toBe(models[1]);
   }, 45_000);
 
-  it("cancels a detached routine on its captured provider after an idle sibling changes the default", async () => {
+  it("cancels a routine running in the dog's one conversation on its captured provider", async () => {
     const created = await tool("create_bot", { name: "Routine provider fixture", instance_id: "claude", model: models[0] });
     const botId = created.bot.id;
     const selectedThread = created.bot.activeTaskId;
@@ -394,17 +394,18 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(launched.status).toBe(201);
     await dump(models[0]);
     const run = (await api("GET", "/api/routines")).body.runs.find((item: any) => item.id === launched.body.run.id);
-    expect(run.threadId).not.toBe(selectedThread);
-    expect((await botState(botId)).tasks.find((task: any) => task.taskId === run.threadId)?.busy).toBe(true);
+    expect(run.threadId).toBe(selectedThread);
+    expect((await botState(botId)).tasks).toHaveLength(1);
+    expect((await botState(botId)).tasks[0]).toMatchObject({ taskId: selectedThread, busy: true });
+    expect((await api("POST", `/api/routine-runs/${run.id}/cancel`)).status).toBe(200);
+    await expect.poll(async () => (await botState(botId)).tasks.find((task: any) => task.taskId === selectedThread)?.busy,
+      { timeout: 10_000 }).toBe(false);
+    expect((await api("GET", "/api/routines")).body.runs.find((item: any) => item.id === run.id).status).toBe("cancelled");
+    expect((await botState(botId)).tasks.find((task: any) => task.taskId === selectedThread)?.modelSelection.model).toBe(models[0]);
     expect((await api("PATCH", `/api/bots/${botId}`, {
       modelSelection: { instanceId: "offline-fixture", model: "offline-model" },
     })).status).toBe(200);
-    expect((await api("POST", `/api/routine-runs/${run.id}/cancel`)).status).toBe(200);
-    await expect.poll(async () => (await botState(botId)).tasks.find((task: any) => task.taskId === run.threadId)?.busy,
-      { timeout: 10_000 }).toBe(false);
-    const final = await botState(botId);
-    expect(final.tasks.find((task: any) => task.taskId === run.threadId)?.modelSelection.instanceId).toBe("offline-fixture");
-    expect(final.tasks.find((task: any) => task.taskId === selectedThread)?.modelSelection.instanceId).toBe("offline-fixture");
+    expect((await botState(botId)).tasks.find((task: any) => task.taskId === selectedThread)?.modelSelection.instanceId).toBe("offline-fixture");
     evidence.push({ routineCancelledOnOriginalProvider: true, runId: run.id, taskId: run.threadId });
   }, 30_000);
 

@@ -367,7 +367,7 @@ it("a friend unpaired before the upgrade: their conversation keeps its level, bu
   await idle(before.bot, owner);
 }, 60_000);
 
-it("routines fail closed: one from before with no proof runs confined; one the owner writes here, or one made from their bot template, reports into a conversation that stays theirs", async () => {
+it("routines fail closed: one from before with no proof does not run in the dog's conversation; one the owner writes here, or one made from their bot template, runs in the dog's one conversation, which stays theirs", async () => {
   const owner = await adminPairing();
   await settleAll(owner);
   const routineRun = async (id: string) => {
@@ -375,7 +375,8 @@ it("routines fail closed: one from before with no proof runs confined; one the o
     const routine = (await api("GET", "/api/routines", { token: owner })).body.routines.find((candidate: any) => candidate.id === id);
     for (const active of (await api("GET", "/api/routines", { token: owner })).body.runs ?? []) await api("POST", `/api/routine-runs/${active.id}/cancel`, { token: owner });
     await idle(before.bot, owner);
-    return { run, results: routine.resultsThreadId as string };
+    const conversation = (await api("GET", "/api/bots", { token: owner })).body.bots.find((candidate: any) => candidate.id === routine.botId).threadId as string;
+    return { run, results: conversation };
   };
   const followUp = async (bot: { id: string }, threadId: string) => {
     const again = await turn(async () => { const sent = await api("POST", `/api/bots/${bot.id}/messages`, { token: owner, body: { text: "Now with the shell.", threadId } }); expect(sent.status, JSON.stringify(sent.body)).toBe(202); });
@@ -383,9 +384,13 @@ it("routines fail closed: one from before with no proof runs confined; one the o
     await idle(bot, owner);
     return again;
   };
-  const old = await routineRun(before.routine);
-  expect(old.run).toMatchObject({ mode: "default", restricted: true });
-  expect(old.run.cwd).not.toBe(realpathSync(project()));
+  const refused = (await api("POST", `/api/routines/${before.routine}/run`, { token: owner })).body.run;
+  const refusedRun = async () => ((await api("GET", "/api/routines", { token: owner })).body.runs ?? []).find((candidate: any) => candidate.id === refused.id);
+  await until(async () => (await refusedRun())?.status === "failed", "the routine from before to be refused");
+  expect((await refusedRun()).error).toBe("Someone else wrote this routine, so it can't run in your dog's conversation. Open it and save it to run it.");
+  const liveThread = (await api("GET", "/api/bots", { token: owner })).body.bots.find((candidate: any) => candidate.id === before.bot.id).threadId;
+  expect(((await api("GET", `/api/threads/${liveThread}/messages`, { token: owner })).body.messages as any[])
+    .some((message) => message.routineRun?.runId === refused.id)).toBe(false);
   expect((await routineRun(before.approved)).run).toMatchObject({ mode: "auto", restricted: false });
   const mine = (await api("POST", "/api/routines", { token: owner, body: { name: "Mine", prompt: "Run the build script.", botId: before.bot.id,
     enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } } })).body.routine.id;
@@ -402,7 +407,7 @@ it("routines fail closed: one from before with no proof runs confined; one the o
   expect(made).toMatchObject({ mode: "auto", restricted: false });
   for (const active of (await api("GET", "/api/routines", { token: owner })).body.runs ?? []) await api("POST", `/api/routine-runs/${active.id}/cancel`, { token: owner });
   await idle(templated, owner);
-  const results = (await api("GET", "/api/routines", { token: owner })).body.routines.find((candidate: any) => candidate.id === routineId).resultsThreadId;
+  const results = (await api("GET", "/api/bots", { token: owner })).body.bots.find((candidate: any) => candidate.id === templated.id).threadId;
   expect(await followUp(templated, results)).toMatchObject({ restricted: false });
   expect((await api("PATCH", `/api/routines/${routineId}`, { token: owner, body: { enabled: true } })).status).toBe(200);
   expect((await api("PATCH", `/api/routines/${routineId}`, { token: owner, body: { enabled: false } })).status).toBe(200);

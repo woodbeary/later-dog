@@ -704,6 +704,11 @@ export class Store {
         b.tasks.unshift(active);
         botsMigrated = true;
       }
+      if (active.modelSelection !== undefined) {
+        b.modelSelection = active.modelSelection;
+        delete active.modelSelection;
+        botsMigrated = true;
+      }
       for (const task of b.tasks) {
         if (clearModelCopies && task.modelSelection !== undefined && sameModelSelection(task.modelSelection, b.modelSelection)) {
           delete task.modelSelection;

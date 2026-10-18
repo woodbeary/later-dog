@@ -182,7 +182,6 @@ import {
   saveConfig,
   showToolCallsEnabled,
   stepUpdatesEnabled,
-  routinesInConversationEnabled,
   claudeUserMcpEnabled,
   skillAuthoringEnabled,
   autoRecallEnabled,
@@ -357,7 +356,6 @@ import {
   roomResponders,
   sectionKey,
   Store,
-  threadTitleFrom,
   titleFromLlm,
   type BotRecord,
   type GroupDefaultResponder,
@@ -1010,7 +1008,7 @@ function cloudLendingTurn(capability: Pick<InternalCapability, "botId" | "thread
     cardAnswerer: cloudCardAnswerer,
     routineRun: () => {
       const run = activeRoutineRunForThread(capability.threadId);
-      if (!run || run.threadId !== capability.threadId || store.taskByThread(capability.botId, capability.threadId)?.routineRunId !== run.id) return null;
+      if (!run || run.threadId !== capability.threadId) return null;
       return {
         triggerSource: run.triggerSource ?? (run.manual ? "manual" : "schedule"),
         ownerStarted: ownerStartedRoutineRuns.has(run.id),
@@ -1124,7 +1122,7 @@ function cloudReportFromOthers(line: Message): boolean {
 const ownerOnlyCache = new Map<string, { length: number; last?: string; owner: boolean }>();
 function ownersOwnDogs(threadId: string): boolean {
   const bot = store.botByThread(threadId);
-  const routineThread = Boolean(routines?.runForThread(threadId) || (bot && store.taskByThread(bot.id, threadId)?.routineRunId));
+  const routineThread = Boolean(activeRoutineRunForThread(threadId) || (bot && store.taskByThread(bot.id, threadId)?.routineRunId));
   return !routineThread && !cloudGuestDriven(threadId) && !workspaceShared({ hosted: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), signIn: signInAllowList() }) &&
     sessions.list().every((session) => session.scopes.includes("admin") || session.localTools === true);
 }
@@ -1179,12 +1177,6 @@ function actorKey(auth: RequestAuth & { kind: "session" }): string {
   return CLOUD_OWNER_KEY && auth.scopes.includes("admin") ? CLOUD_OWNER_KEY : personKey(auth.session);
 }
 
-let routineWriterInFlight: string | undefined;
-function withRoutineWriter<T>(writer: string, work: () => T): T {
-  const previous = routineWriterInFlight;
-  routineWriterInFlight = writer;
-  try { return work(); } finally { routineWriterInFlight = previous; }
-}
 function cloudOwnersRoutine(routineId: string | undefined): void {
   const routine = routineId ? routines?.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
   if (!routine || !cloudRoutineAuthors || !CLOUD_OWNER_KEY) return;
@@ -1199,8 +1191,22 @@ function cloudRoutineIsOwners(routineId: string | undefined): boolean {
     (cloudRoutineAuthors.writer(routine.id) === CLOUD_OWNER_KEY && !cloudRoutineAuthors.recorded(routine.id));
 }
 
+function cloudRoutineWrittenByOthers(routineId: string): boolean {
+  if (!CLOUD_HOME || !CLOUD_OWNER_KEY) return false;
+  const routine = routines?.listRoutines().find((candidate) => candidate.id === routineId);
+  if (routine && cloudRoutineAuthors?.authored(routineId, routine)) return false;
+  return cloudRoutineAuthors?.writer(routineId) !== CLOUD_OWNER_KEY;
+}
+
+function cloudOwnersRoutinePrompt(run: RoutineRun | null, botId: string, threadId: string): boolean {
+  if (!CLOUD_HOME || !run) return false;
+  const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
+  return triggerSource !== "webhook" && cloudRoutineRunIsOwners(run, botId, threadId) &&
+    (triggerSource !== "manual" || ownerStartedRoutineRuns.has(run.id));
+}
+
 function cloudRoutineRunIsOwners(run: RoutineRun | null | undefined, botId: string, threadId: string): boolean {
-  if (!run || run.threadId !== threadId || store.taskByThread(botId, threadId)?.routineRunId !== run.id || !cloudRoutineAuthors) return false;
+  if (!run || run.threadId !== threadId || run.botId !== botId || !cloudRoutineAuthors) return false;
   const routine = routines?.listRoutines().find((candidate) => candidate.id === run.routineId);
   return Boolean(routine) && cloudRoutineAuthors.authored(run.routineId, {
     ...routine!, prompt: run.prompt, target: run.target, botId: run.botId, groupId: run.groupId, attachments: run.attachments, runOn: run.runOn,
@@ -1216,15 +1222,6 @@ function approvalShape(shape: { prompt?: string; botId?: string; runOn?: string;
   if (schedule) delete schedule.anchorAt;
   return JSON.stringify([shape.prompt ?? "", shape.botId ?? "", shape.runOn ?? "dog", schedule, shape.target ?? "bot", shape.groupId ?? null,
     (shape.attachments ?? []).map((attachment) => [attachment.id, attachment.path])]);
-}
-
-function routineOpener(routineId: string): string {
-  if (routineWriterInFlight) return routineWriterInFlight;
-  const routine = routines?.listRoutines().find((candidate) => candidate.id === routineId);
-  if (routine && CLOUD_OWNER_KEY && cloudRoutineAuthors?.authored(routineId, routine)) return CLOUD_OWNER_KEY;
-  const writer = cloudRoutineAuthors?.writer(routineId);
-  if (writer && CLOUD_OWNER_KEY && writer === CLOUD_OWNER_KEY) return CLOUD_OWNER_KEY;
-  return writer && !cloudOwnerPerson(writer) ? writer : CLOUD_NOBODY_KEY;
 }
 
 function cloudGuestOpened(threadId: string): boolean {
@@ -4874,7 +4871,7 @@ store.onChange((change) => {
       directRequestOwners.delete(change.threadId);
       routines?.forgetRoutineRequestReceiptsForThread(change.threadId);
       for (const run of routines?.listRuns() ?? []) {
-        if (run.resultsThreadId === change.threadId || run.sourceThreadId === change.threadId) {
+        if (run.sourceThreadId === change.threadId) {
           syncRoutineRunToSource(run);
         }
       }
@@ -5490,10 +5487,7 @@ const restartPickupHost: RestartPickupHost = {
   owner: (threadId) => !CLOUD_HOME || cloudOwnerOnlyThread(threadId),
   queued: (botId, threadId) => hasQueuedSteeredMessages(botId, threadId) || limitHold.holds(threadId),
   busy: (botId, threadId) => threadBusy(botId, threadId),
-  routine: (threadId, at) => {
-    const run = routines?.runForThread(threadId);
-    return Boolean(run && (run.finishedAt === undefined || at <= run.finishedAt));
-  },
+  routine: (threadId, at) => Boolean(routines?.runDuring(threadId, at)),
   carriesOnAfterLimit: () => accountBattery.enabled,
   append: (threadId, message) => store.appendMessage(threadId, message),
   patch: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch),
@@ -5596,7 +5590,7 @@ bus.subscribe((event: RuntimeEvent) => {
   try {
     const bot = store.botByThread(event.threadId);
     if (!bot || !upkeepEnabled(bot) || store.groupByThread(event.threadId) || isInternalTurn(event.threadId)
-      || isUnattended(bot.id, event.threadId) || routines?.runForThread(event.threadId)) return;
+      || isUnattended(bot.id, event.threadId) || routineTurn(event.threadId)) return;
     if (CLOUD_HOME && !cloudOwnerOnlyThread(event.threadId)) return;
     const path = store.activePath(event.threadId);
     const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
@@ -7111,7 +7105,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         console.info(`token battery: ${event.threadId} ${nextAccount ? "switch scheduled" : "waiting for an account to recharge"}`);
       }
       if (bot && event.stopReason === "usage_limit" && !nextAccount) limitHold.hold(event.threadId);
-      if (!event.ok && event.stopReason !== "interrupted" && !lazyClaimAlreadyReported && !computerParked && !carryingOn && !routines?.runForThread(event.threadId)) {
+      if (!event.ok && event.stopReason !== "interrupted" && !lazyClaimAlreadyReported && !computerParked && !carryingOn && !routineTurn(event.threadId)) {
         const broken = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
         if (broken) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: event.stopReason?.trim() || "the run ended without a result" });
       }
@@ -8361,6 +8355,7 @@ async function startTurn(
     threadId?: string;
     runOn?: RoutineRunOn;
     automationSource?: RoutineRunTrigger;
+    ownersRoutine?: boolean;
     unattended?: boolean;
     peerAsk?: Message["peerAsk"];
     cardContinuation?: boolean;
@@ -8454,7 +8449,7 @@ async function startTurn(
   const commsDepth = opts?.commsDepth ?? 0;
   if (commsDepth > 0) markInternalTurn(threadId);
   else clearInternalTurn(threadId);
-  if (resolvedImages.text.trim() && !opts?.cardContinuation) {
+  if (resolvedImages.text.trim() && !opts?.cardContinuation && !opts?.automationSource) {
     const titled = store.titleTaskFromFirstMessage(bot.id, resolvedImages.text, threadId);
     const snippet = titled?.title;
     if (titled && snippet && !titled.openedBy?.botId && llmThreadTitlesEnabled(cfg) && instance.generateText) {
@@ -8509,6 +8504,7 @@ async function startTurn(
           sender: opts?.sender,
           ...(opts?.via ? { via: opts.via } : {}),
           ...(opts?.relayed ? { relayed: true } : {}),
+          ...(opts?.ownersRoutine ? { ownersRoutine: true } : {}),
         });
   }
   const recoveryUserMessageId = opts?.coordination
@@ -9421,37 +9417,34 @@ async function startTurn(
   return userMessage;
 }
 
-function routineSourceOwner(run: Pick<RoutineRun, "botId" | "sourceThreadId" | "resultsThreadId">) {
-  if (run.resultsThreadId) {
-    const bot = store.bot(run.botId);
-    const task = bot && store.taskByThread(bot.id, run.resultsThreadId);
-    return bot && !bot.hidden && task && !task.routineRunId
-      ? { bot, group: undefined, threadId: task.threadId }
-      : null;
-  }
-  const threadId = run.sourceThreadId?.trim();
-  if (!threadId) return null;
+function routineSourceOwner(run: Pick<RoutineRun, "routineId" | "webhookId" | "botId" | "target" | "groupId">) {
   const bot = store.bot(run.botId);
-  if (!bot) return null;
-  const sourceBot = store.botByThread(threadId);
-  if (sourceBot && !sourceBot.hidden && !store.taskByThread(sourceBot.id, threadId)?.routineRunId &&
-    (sourceBot.id === bot.id || (canAccessTeam(sourceBot, bot.section) && canReachPeer(sourceBot, bot)))) {
-    return { bot: sourceBot, group: undefined, threadId };
+  if (!bot || run.webhookId) return null;
+  if (run.target === "room-goal") {
+    const group = run.groupId ? store.group(run.groupId) : undefined;
+    return group?.memberIds.includes(bot.id) ? { bot, group, threadId: group.threadId } : null;
   }
-  const group = store.groupByThread(threadId);
-  return group?.memberIds.includes(bot.id) ? { bot, group, threadId } : null;
+  if (cloudRoutineWrittenByOthers(run.routineId)) return null;
+  return { bot, group: undefined, threadId: bot.threadId };
 }
 
-function botMainThread(botId: string): string | undefined {
-  const visible = store.tasks(botId).filter((task) => !task.routineRunId);
-  const open = visible.filter((task) => task.archivedAt === undefined);
-  return (open.length ? open : visible).reduce<TaskRecord | undefined>(
-    (oldest, task) => (!oldest || task.createdAt < oldest.createdAt ? task : oldest), undefined,
-  )?.threadId;
+const ROUTINE_WRITTEN_BY_OTHERS = "Someone else wrote this routine, so it can't run in your dog's conversation. Open it and save it to run it.";
+
+function routineConversation(run: RoutineRun): string | { refusal: string } | null {
+  if (run.target === "room-goal") return (run.groupId && store.group(run.groupId)?.threadId) || null;
+  if (!run.webhookId && cloudRoutineWrittenByOthers(run.routineId)) return { refusal: ROUTINE_WRITTEN_BY_OTHERS };
+  return store.bot(run.botId)?.threadId ?? null;
 }
 
-function legacyResultsThread(routineName: string, task: TaskRecord): boolean {
-  return task.title.endsWith(" · Results") || task.title === threadTitleFrom(`${routineName} · Results`);
+function routineTargetState(botId: string): "ready" | "busy" | "missing" {
+  const state = unattendedDispatchState(botId);
+  const bot = store.bot(botId);
+  if (state !== "ready" || !bot) return state;
+  return threadBusy(botId, bot.threadId) || activeRoutineRunForThread(bot.threadId) ? "busy" : "ready";
+}
+
+function routineTurn(threadId: string): boolean {
+  return Boolean(activeRoutineRunForThread(threadId) || directRequestOwners.get(threadId)?.automation);
 }
 
 function routineSourceThread(run: RoutineRun): string | null {
@@ -9510,18 +9503,11 @@ function routineRunFallbackText(card: NonNullable<Message["routineRun"]>): strin
 
 function syncRoutineRunToSource(run: RoutineRun): string | null {
   const source = routineSourceOwner(run);
-  if (!source) {
-    const execution = run.threadId ? store.taskByThread(run.botId, run.threadId) : null;
-    if (execution?.routineRunId === run.id) {
-      store.patchTask(run.botId, execution.threadId, {
-        routineRunId: undefined,
-        ...(["waiting", "completed", "failed", "missed"].includes(run.status) ? { unread: true } : {}),
-      });
-    }
-    return null;
-  }
+  if (!source) return null;
   const sourceThreadId = source.threadId;
+  if (run.target === "room-goal" && source.group?.id === run.groupId) return sourceThreadId;
   const card = routineRunCard(run);
+  if (card.executionThreadId === sourceThreadId) delete card.executionThreadId;
   const text = routineRunFallbackText(card);
   const existing = store.messagesFor(sourceThreadId).find(
     (message) => message.kind === "routine.run" && message.routineRun?.runId === run.id,
@@ -9542,16 +9528,6 @@ function syncRoutineRunToSource(run: RoutineRun): string | null {
     store.appendMessage(sourceThreadId, message);
   }
 
-  if (run.target === "bot" && run.triggerSource !== "webhook" && run.threadId && run.threadId !== sourceThreadId) {
-    const execution = store.taskByThread(run.botId, run.threadId);
-    const freshExecution = execution && run.status === "running" && !execution.routineRunId &&
-      store.messagesFor(run.threadId).length === 0;
-    if (execution && freshExecution) {
-      store.patchTask(run.botId, run.threadId, { routineRunId: run.id, unread: false });
-    } else if (execution?.routineRunId === run.id && execution.unread) {
-      store.patchTask(run.botId, run.threadId, { unread: false });
-    }
-  }
 
   if (statusChanged && ["waiting", "completed", "failed", "missed"].includes(run.status)) {
     if (source.group) store.patchGroup(source.group.id, { unread: true });
@@ -9625,7 +9601,7 @@ routines = new RoutineManager({
   hasPendingDelegations: (threadId) => pendingThreads().includes(threadId) ||
     [...delegationWatch.values()].some((watch) => watch.sourceThreadId === threadId) ||
     pendingDelegationWakes.has(threadId),
-  botState: unattendedDispatchState,
+  botState: routineTargetState,
   goalState: (groupId, coordinatorBotId) => {
     const group = store.group(groupId);
     const coordinator = store.bot(coordinatorBotId);
@@ -9641,48 +9617,10 @@ routines = new RoutineManager({
     }
     return groupIsWorking(group) || coordinator.busy ? "busy" : "ready";
   },
-  createTask: (botId, title, activate = false, run) => {
-    const task = store.createTask(botId, title, activate);
-    if (task && CLOUD_HOME && run) {
-      threadStarters.set(task.threadId, run.triggerSource === "webhook" ? CLOUD_OWNER_KEY! : routineOpener(run.routineId));
-    }
-    return task;
-  },
-  joinConversation: (run) => {
-    if (!routinesInConversationEnabled(cfg) || run.target !== "bot") return null;
-    const source = routineSourceOwner(run);
-    if (!source || source.group || source.bot.id !== run.botId) return null;
-    return source.threadId;
-  },
-  createGoalTask: (groupId, title) => store.createGroupTask(groupId, title, false),
-  isResultsThread: (botId, threadId) => {
-    const bot = store.bot(botId);
-    const task = store.taskByThread(botId, threadId);
-    return Boolean(bot && !bot.hidden && task && !task.routineRunId);
-  },
-  resolveResultsThread: (routine, forceNew) => {
-    const bot = store.bot(routine.botId);
-    const chosen = !forceNew && routine.resultsThreadId && bot && !bot.hidden
-      ? store.taskByThread(bot.id, routine.resultsThreadId) : undefined;
-    const opener = CLOUD_HOME ? routineOpener(routine.id) : undefined;
-    const main = bot && !bot.hidden ? botMainThread(bot.id) : undefined;
-    const mainAllowed = main && (!CLOUD_HOME || (opener === CLOUD_OWNER_KEY && !cloudGuestOpened(main)));
-    const keepChosen = chosen && !chosen.routineRunId && !(mainAllowed && legacyResultsThread(routine.name, chosen));
-    if (keepChosen) return chosen.threadId;
-    if (mainAllowed || !CLOUD_HOME) return main;
-    const threadId = store.createTask(routine.botId, `${routine.name} · Results`, false)?.threadId;
-    if (threadId) threadStarters.set(threadId, opener!);
-    return threadId;
-  },
-  discardResultsThread: (botId, threadId) => {
-    const task = store.taskByThread(botId, threadId);
-    if (task && threadId !== botMainThread(botId) && !task.busy && !task.routineRunId && store.messagesFor(threadId).length === 0) {
-      store.deleteTask(botId, threadId);
-      handoffs.forget(threadId);
-    }
-  },
+  conversationFor: routineConversation,
   startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError) => {
-    await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, onDispatchError });
+    const ownersRoutine = cloudOwnersRoutinePrompt(activeRoutineRunForThread(threadId), botId, threadId);
+    await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, onDispatchError, ...(ownersRoutine ? { ownersRoutine } : {}) });
   },
   startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, _onDispatchError) => {
     startGroupTurn(groupId, prompt, undefined, undefined, "goal", undefined, {
@@ -9744,7 +9682,7 @@ if (CLOUD_HOME && CLOUD_OWNER_KEY && cloudRoutineAuthors) {
       ids: () => (routines?.listRoutines() ?? []).map((routine) => routine.id),
       writer: (id) => authors.writer(id),
       fingerprinted: (id) => { const routine = routineById(id); return Boolean(routine) && authors.authored(id, routine!); },
-      resultsOpener: (id) => { const results = routineById(id)?.resultsThreadId; return results ? threadStarters.get(results) : undefined; },
+      resultsOpener: (id) => { const results = routines?.legacyResultsThreadId(id); return results ? threadStarters.get(results) : undefined; },
       shape: (id) => { const routine = routineById(id); return routine ? approvalShape(routine) : undefined; },
       name: (id, person) => authors.wrote(id, person),
       pause: (ids) => { for (const id of ids) routines?.update(id, { enabled: false }); },
@@ -13449,7 +13387,6 @@ function configStatus() {
       skillsLibrary: skillsLibraryEnabled(cfg),
       showToolCalls: showToolCallsEnabled(cfg),
       stepUpdates: stepUpdatesEnabled(cfg),
-      routinesInConversation: routinesInConversationEnabled(cfg),
       browser: builtInBrowserEnabled(cfg),
       sharedComputers: sharedComputersEnabled(cfg),
       claudeUserMcp: claudeUserMcpEnabled(cfg),
@@ -16786,17 +16723,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           .filter((run) => routineVisible(run, visible)),
       });
     }
-    const routineResultsRefusal = (body: unknown): string | null =>
-      body && typeof body === "object" && typeof (body as { resultsThreadId?: unknown }).resultsThreadId === "string"
-        ? cloudThreadRefusal(auth, (body as { resultsThreadId: string }).resultsThreadId) : null;
     if (path === "/api/routines" && method === "POST") {
       const body = await readBody(req);
       const hidden = hiddenRoutineTarget(body, visible);
       if (hidden) return json(res, 404, { error: hidden });
-      const notYours = routineResultsRefusal(body);
-      if (notYours) return json(res, 403, { error: notYours });
       const writer = auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY;
-      const routine = withRoutineWriter(writer, () => routines!.create(body));
+      const routine = routines!.create(body);
       if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
       cloudRoutineAuthors?.wrote(routine.id, writer);
       return json(res, 201, { routine });
@@ -16815,8 +16747,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const body = await readBody(req);
       const hidden = hiddenRoutineTarget(body, visible);
       if (hidden) return json(res, 404, { error: hidden });
-      const notYours = routineResultsRefusal(body);
-      if (notYours) return json(res, 403, { error: notYours });
       const before = cloudRoutineAuthors ? routines!.listRoutines().find((candidate) => candidate.id === routineMatch![1]) : undefined;
       const wasOwners = Boolean(before && cloudRoutineAuthors?.authored(before.id, before));
       const previous = cloudRoutineAuthors?.writer(routineMatch[1]);
@@ -16826,7 +16756,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const writer = ownerAuthors && CLOUD_OWNER_KEY ? CLOUD_OWNER_KEY
         : auth.kind === "session" && !cloudOwnerSession(auth) ? actorKey(auth)
           : previous && !cloudOwnerPerson(previous) ? previous : CLOUD_NOBODY_KEY;
-      const routine = withRoutineWriter(writer, () => routines!.update(routineMatch![1], body));
+      const routine = routines!.update(routineMatch![1], body);
       if (routine && cloudRoutineAuthors) {
         if (!cloudOwnerSession(auth)) cloudRoutineAuthors.forget(routine.id);
         else if (ownerAuthors) cloudRoutineAuthors.record(routine.id, routine);

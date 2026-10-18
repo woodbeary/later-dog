@@ -132,10 +132,10 @@ describe("threads follow their bot's model", () => {
     const bot = store.createBot();
     const first = bot.threadId;
     store.patchBot(bot.id, { modelSelection: codex });
-    const full = store.createTask(bot.id, "Full on Claude")!;
-    const asks = store.createTask(bot.id, "Ask on Claude")!;
-    const same = store.createTask(bot.id, "Full on the same engine")!;
-    const untouched = store.createTask(bot.id, "Not listed")!;
+    const full = store.createTask(bot.id, "Full on Claude", false)!;
+    const asks = store.createTask(bot.id, "Ask on Claude", false)!;
+    const same = store.createTask(bot.id, "Full on the same engine", false)!;
+    const untouched = store.createTask(bot.id, "Not listed", false)!;
     store.switchTaskModel(bot.id, full.threadId, sonnet, false, false, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
     store.switchTaskModel(bot.id, asks.threadId, sonnet, false, false, { approvalMode: "ask" });
     store.switchTaskModel(bot.id, same.threadId, { ...codex, effort: "high" }, false, false, { approvalMode: "full" });
