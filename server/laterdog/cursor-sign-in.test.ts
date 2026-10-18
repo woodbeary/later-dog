@@ -18,6 +18,7 @@ describe("Cursor sign-in link", () => {
     expect(cursorSignInPrompt(`Open the following URL to log in:\n${PAGE}\n`)).toEqual({ authorizationUrl: PAGE });
     expect(cursorSignInPrompt(`Open this link: ${PAGE}\nWaiting...\n`)).toEqual({ authorizationUrl: PAGE });
     expect(cursorSignInPrompt(`Open the following URL to log in:\n${PAGE}`)).toBeNull();
+    expect(cursorSignInPrompt(`Docs: https://cursor.com/docs/cli/installation\n${PAGE}\n`)).toEqual({ authorizationUrl: PAGE });
   });
 
   it.each([
@@ -27,6 +28,8 @@ describe("Cursor sign-in link", () => {
     "https://user@cursor.com/loginDeepControl",
     "https://cursor.com:8443/loginDeepControl",
     "https://cursor.com/loginDeepControl#token",
+    "https://cursor.com/docs/cli/installation",
+    "https://docs.cursor.com/loginDeepControl",
     "https://accounts.x.ai/device",
   ])("never turns another page into a sign-in link: %s", (page) => {
     expect(cursorSignInLink(page)).toBeNull();

@@ -298,7 +298,7 @@ const support = (run: typeof execCli): AcpSupport => ({
   models: STATIC_CURSOR_MODELS,
   defaultCli: "cursor-agent",
   nativeSource: "cursor.acp",
-  loginNote: "Cursor is not signed in to your Cursor account — choose Sign in to Cursor in engine setup, or set CURSOR_API_KEY",
+  loginNote: "Cursor CLI is not signed in — run `cursor-agent login` in a terminal, or set CURSOR_API_KEY",
 
   install: {
     command: {

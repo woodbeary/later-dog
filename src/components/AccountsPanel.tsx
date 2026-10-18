@@ -9,6 +9,7 @@ import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { Switch } from "./SettingsPrimitives";
 import { ClaudeMark, CodexMark, GrokMark } from "./ProviderIcons";
 import { ClaudeSignIn } from "./ClaudeSignIn";
+import { EngineSetup } from "./EngineSetup";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { usageLines, usageReading, usePlanUsage, type PlanProvider, resetDistance } from "./PlanUsage";
 import { backAt, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
@@ -485,12 +486,14 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
               <InstallFirst instance={instance} onCancel={onClose} />
             ) : instance.driverKind === "claudeAgent" ? (
               <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} autoStart compact onSignedIn={() => onSignedIn(instance.instanceId)} onCancelled={onClose} />
+            ) : instance.authentication?.method === "device-code" && !deviceSignInProvider(instance.driverKind) ? (
+              <EngineSetup instance={instance} unframed />
             ) : (
               <DeviceSignIn
                 key={instance.instanceId}
                 instanceId={instance.instanceId}
                 browserPkce={instance.authentication?.method !== "device-code"}
-                provider={deviceSignInProvider(instance.driverKind)}
+                provider={deviceSignInProvider(instance.driverKind) ?? "codex"}
                 autoStart
                 compact
                 onSignedIn={() => onSignedIn(instance.instanceId)}

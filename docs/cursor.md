@@ -19,12 +19,14 @@ key.
 
    Windows (native): `irm 'https://cursor.com/install?win32=true' | iex`
 
-2. Choose **Sign in to Cursor** in later.dog. The server runs
-   `cursor-agent login` with `NO_OPEN_BROWSER=1`, shows the cursor.com link
-   the CLI prints, and confirms with `cursor-agent status` when you finish in
-   your browser; **Sign out** runs `cursor-agent logout`. A terminal
-   `cursor-agent login`, or `CURSOR_API_KEY` / `CURSOR_AUTH_TOKEN` in the
-   environment of the Cursor instance, also works.
+2. Sign in with `cursor-agent login`, or set `CURSOR_API_KEY` / `CURSOR_AUTH_TOKEN`
+   in the environment of the Cursor instance. The desktop's setup card shows that
+   command. The server also offers the instance auth routes
+   (`/api/instances/:id/auth/start`, `/auth/status`, `/auth/sign-out`): they run
+   `cursor-agent login` with `NO_OPEN_BROWSER=1`, return the cursor.com
+   `/loginDeepControl` link the CLI prints, confirm with `cursor-agent status`,
+   and sign out with `cursor-agent logout`. No desktop or phone button uses
+   those routes for Cursor yet.
 
 3. Confirm `cursor-agent --version` works. Cursor's docs call the command `agent`;
    the installer adds `cursor-agent` beside it, and later.dog runs that name,

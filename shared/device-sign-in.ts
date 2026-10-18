@@ -39,11 +39,14 @@ export function deviceSignInPrompt(provider: DeviceSignInProvider, text: string)
   return authorizationUrl && userCode ? { authorizationUrl, userCode } : null;
 }
 
+const CURSOR_HOSTS = new Set(["cursor.com", "www.cursor.com"]);
+const CURSOR_LOGIN_PATH = "/loginDeepControl";
+
 export function cursorSignInLink(value: string | null | undefined): string | null {
   if (!value || !/^https:\/\/[^\s#]+$/.test(value)) return null;
   let url: URL;
   try { url = new URL(value); } catch { return null; }
-  if (url.username || url.password || url.port || !/(^|\.)cursor\.com$/.test(url.hostname)) return null;
+  if (url.username || url.password || url.port || !CURSOR_HOSTS.has(url.hostname) || url.pathname !== CURSOR_LOGIN_PATH) return null;
   return url.href;
 }
 
