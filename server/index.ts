@@ -636,6 +636,7 @@ import { DOG_CREATION_REFUSAL, dogMadeDogAccess, greetNewDog, mayCreateDogs } fr
 import { dogLimitRefusal, turnCreationRefusal } from "./laterdog/workspace-limits.ts";
 import { roomIdentityPrompt } from "./laterdog/room-prompt.ts";
 import { GROUP_CHAT_REFUSAL, groupChatsOf, mayMakeGroupChats } from "./laterdog/group-chats.ts";
+import { groupRoutineReply, SILENT_GROUP_ROUTINE } from "./laterdog/group-routine-reply.ts";
 import { botNames, dogActivityWords, teammateResultLabel } from "./laterdog/activity-words.ts";
 import { INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
@@ -4405,13 +4406,6 @@ function routineDispatchFailure(run: GroupRoutineRun): (message: string) => void
     run.failure = message;
     run.onDispatchError?.(message);
   };
-}
-
-function latestGroupReply(threadId: string, afterMessageId: string, botId: string): string {
-  const messages = store.messagesFor(threadId);
-  const start = messages.findIndex((message) => message.id === afterMessageId);
-  return messages.slice(start + 1).findLast((message) =>
-    message.role === "bot" && message.kind === "text" && message.from?.botId === botId && message.text)?.text ?? "";
 }
 
 function finishGroupRoutineRun(
@@ -11197,9 +11191,9 @@ function startGroupTurn(
     }
     const routineRun = operation.routineRun;
     if (routineRun && !routineRun.finished && !operation.cancelled) {
-      const reply = routineRun.failure ? "" : latestGroupReply(threadId, message.id, routineRun.botId);
+      const reply = routineRun.failure ? null : groupRoutineReply(store.messagesFor(threadId), message.id, routineRun.botId);
       if (routineRun.failure) finishGroupRoutineRun(operation, "failed", routineRun.failure);
-      else if (!reply.trim()) finishGroupRoutineRun(operation, "failed", "The dog finished without replying in the group chat.");
+      else if (reply === null) finishGroupRoutineRun(operation, "failed", SILENT_GROUP_ROUTINE);
       else finishGroupRoutineRun(operation, "completed", reply);
     }
   });
