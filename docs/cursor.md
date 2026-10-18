@@ -19,8 +19,12 @@ key.
 
    Windows (native): `irm 'https://cursor.com/install?win32=true' | iex`
 
-2. Sign in with `cursor-agent login`, or set `CURSOR_API_KEY` / `CURSOR_AUTH_TOKEN`
-   in the environment of the Cursor instance.
+2. Choose **Sign in to Cursor** in later.dog. The server runs
+   `cursor-agent login` with `NO_OPEN_BROWSER=1`, shows the cursor.com link
+   the CLI prints, and confirms with `cursor-agent status` when you finish in
+   your browser; **Sign out** runs `cursor-agent logout`. A terminal
+   `cursor-agent login`, or `CURSOR_API_KEY` / `CURSOR_AUTH_TOKEN` in the
+   environment of the Cursor instance, also works.
 
 3. Confirm `cursor-agent --version` works. Cursor's docs call the command `agent`;
    the installer adds `cursor-agent` beside it, and later.dog runs that name,
@@ -63,7 +67,9 @@ bot's current level.
   project or user `.cursor/mcp.json` where needed.
 - Live smoke (`cursor-agent login`, `cursor-agent models`, one real turn) should be run on
   a machine with the CLI installed and signed in before relying on this in
-  production.
+  production. The in-app sign-in is proven only against the offline fake
+  (`server/testing/fake-cursor-login-cli.ts`); the real CLI's printed link and
+  `status` wording have not been checked.
 
 ## Testing
 
