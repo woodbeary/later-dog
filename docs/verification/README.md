@@ -66,11 +66,8 @@ Use only mapped, tested commands:
 - [Codex helper event isolation](codex-helpers.md)
 - [Team backups](team-backups.md)
 - [Sharing one dog](team-sharing.md)
-- [The organization library](org-library.md)
-- [Preset bots](presets.md)
-- [Sections](teams.md)
+- [Sections](sections.md)
 - [Full workspace backups](workspace-backups.md)
-- [Organization library: the desktop channel](desktop-library.md)
 - [Fleet: many workspaces on one server](fleet.md)
 - [Workspaces screen and the fleet agent](workspaces.md)
 - [Shared-workspace trust: loopback, card answerers, decision log](shared-workspace-trust.md)
@@ -147,6 +144,9 @@ service, and the `laterdog access` command. The app has no People page.
 The [sidebar fixture](sidebar.md) checks Hide from sidebar, Show in sidebar and
 the delete confirmation against two disposable bots, and lists the Grok Bot
 sidebar parity checks (pins, sections, search, More unreads, footer, shortcuts).
+
+The [app links check](app-links.md) opens dog, chat and Settings links in the
+source Dev desktop, cold and warm, including Not found and ignored links.
 
 The [mobile generated-image checks](mobile-generated-images.md) cover native image
 attachments and message-scoped download authorization using isolated fixtures.
