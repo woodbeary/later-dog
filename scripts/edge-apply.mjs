@@ -326,7 +326,7 @@ function gatewayStep(desired, state, accountPath) {
 const recordBody = (record) => omit(pick(record, RECORD_FIELDS), ["id"]);
 const recordText = (record) => `${record.name} ${record.type} ${record.content}${record.proxied ? " (proxied)" : ""}`;
 
-function dnsStep(wanted, records, zonePath) {
+function dnsStep(wanted, records, zonePath, { prune }) {
   const result = step("dns", "Apex and www point at the site Worker, not Namecheap parking");
   for (const name of new Set(wanted.map((record) => record.name))) {
     const remaining = records.filter((record) => record.name === name && PROXY_TYPES.has(record.type));
@@ -348,7 +348,10 @@ function dnsStep(wanted, records, zonePath) {
       result.calls.push({ method: "DELETE", path: `${zonePath}/dns_records/${extra.id}` });
     }
   }
-  if (result.calls.length) result.status = "change";
+  if (!result.calls.length) return result;
+  const deletes = result.calls.some((call) => call.method === "DELETE");
+  result.status = deletes && !prune ? "blocked" : "change";
+  if (result.status === "blocked") result.notes.push("records made outside these files would be deleted; re-run with --prune to delete them");
   return result;
 }
 
@@ -427,7 +430,7 @@ export function plan(desired, state, { origins = [], prune = false } = {}) {
     managed,
     botsStep(desired.bots, state.bots, zonePath),
     gatewayStep(desired, state, accountPath),
-    dnsStep(desired.dns, state.dns, zonePath),
+    dnsStep(desired.dns, state.dns, zonePath, { prune }),
     settingsStep(desired.settings, state.settings, zonePath),
     sslStep(desired.ssl, state.settings.ssl, origins, zonePath),
     workersDevStep(desired.workersDev, state.subdomains),
@@ -486,10 +489,13 @@ export async function execute(api, steps, { only, log }) {
   }
 }
 
+const BOOLEAN_FLAGS = new Set(["--apply", "--prune"]);
+
 export function parseArgs(argv) {
   const options = { apply: false, prune: false };
   for (const argument of argv) {
     const [flag, value] = argument.split(/=(.*)/s, 2);
+    if (BOOLEAN_FLAGS.has(flag) && value !== undefined) throw new Error(`${flag} takes no value; leave it out to skip it`);
     if (flag === "--apply") options.apply = true;
     else if (flag === "--prune") options.prune = true;
     else if (flag === "--only" && value) options.only = value.split(",").map((id) => id.trim()).filter(Boolean);

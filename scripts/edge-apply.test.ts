@@ -103,6 +103,82 @@ function appliedState(desired: ReturnType<typeof loadDesired>, state: Awaited<Re
   };
 }
 
+type Request = { host: string; method: string; path: string };
+
+function ruleMatches(expression: string, request: Request): boolean {
+  const tokens = expression.match(/"[^"]*"|[(){},]|[A-Za-z_][\w.]*/g) ?? [];
+  let at = 0;
+  const next = () => tokens[at++];
+  const expect_ = (token: string) => {
+    if (next() !== token) throw new Error(`expected ${token} in ${expression}`);
+  };
+  const text = () => {
+    const token = next();
+    if (!token?.startsWith('"')) throw new Error(`expected a string in ${expression}`);
+    return token.slice(1, -1);
+  };
+  const fields: Record<string, string> = { "http.host": request.host, "http.request.method": request.method, "http.request.uri.path": request.path };
+  const field = () => {
+    const name = next();
+    if (!(name in fields)) throw new Error(`unknown field ${name}`);
+    return fields[name];
+  };
+  const glob = (pattern: string) => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i");
+  const primary = (): boolean => {
+    const token = tokens[at];
+    if (token === "(") {
+      next();
+      const value = either();
+      expect_(")");
+      return value;
+    }
+    if (token === "not") {
+      next();
+      return !primary();
+    }
+    if (token === "starts_with") {
+      next();
+      expect_("(");
+      const value = field();
+      expect_(",");
+      const prefix = text();
+      expect_(")");
+      return value.startsWith(prefix);
+    }
+    const value = field();
+    const operator = next();
+    if (operator === "eq") return value === text();
+    if (operator === "wildcard") return glob(text()).test(value);
+    if (operator === "in") {
+      expect_("{");
+      const set: string[] = [];
+      while (tokens[at] !== "}") set.push(text());
+      next();
+      return set.includes(value);
+    }
+    throw new Error(`unknown operator ${operator}`);
+  };
+  const both = (): boolean => {
+    let value = primary();
+    while (tokens[at] === "and") {
+      next();
+      value = primary() && value;
+    }
+    return value;
+  };
+  const either = (): boolean => {
+    let value = both();
+    while (tokens[at] === "or") {
+      next();
+      value = both() || value;
+    }
+    return value;
+  };
+  const value = either();
+  if (at !== tokens.length) throw new Error(`unparsed ${tokens.slice(at).join(" ")} in ${expression}`);
+  return value;
+}
+
 const byId = (steps: { id: string }[], id: string) => steps.find((step) => step.id === id) as { status: string; lines: string[]; calls: { method: string; path: string; body?: any }[]; notes: string[] };
 
 describe("the edge files", () => {
@@ -131,6 +207,40 @@ describe("the edge files", () => {
       expect(routes).toContain(`pathname === "${path}"`);
       expect(r3.expression).toContain(`"${path}"`);
     }
+  });
+
+  it("send every Better Auth route that emails a code through R1", () => {
+    const [r1] = loadDesired(EDGE_DIR, {}).rulesets.http_ratelimit;
+    for (const path of ["/api/auth/email-otp/send-verification-otp", "/api/auth/email-otp/request-password-reset", "/api/auth/forget-password/email-otp"]) {
+      expect(ruleMatches(r1.expression, { host: "accounts.later.dog", method: "POST", path })).toBe(true);
+    }
+    expect(ruleMatches(r1.expression, { host: "accounts.later.dog", method: "POST", path: "/api/auth/sign-in/email-otp" })).toBe(false);
+  });
+
+  it("leave the routes Cloud homes call from shared egress out of the per-address R4", () => {
+    const rules = loadDesired(EDGE_DIR, {}).rulesets.http_ratelimit;
+    const r4 = rules.find((rule: { ref: string }) => rule.ref === "r4-cloud-api");
+    const r5 = rules.find((rule: { ref: string }) => rule.ref === "r5-homes");
+    expect(r4.action).toBe("block");
+    const routes = readFileSync(new URL("../deploy/laterdog/computers/src/routes.ts", import.meta.url), "utf8");
+    const home = readFileSync(new URL("../deploy/laterdog/home/wrangler.jsonc", import.meta.url), "utf8");
+    const includedAi = readFileSync(new URL("../server/laterdog/included-ai.ts", import.meta.url), "utf8");
+    const jev = readFileSync(new URL("../server/decider/jev.ts", import.meta.url), "utf8");
+    expect(home).toContain('"INCLUDED_API": "https://cloud.later.dog/v1"');
+    expect(includedAi).toContain('"https://cloud.later.dog/v1/ai"');
+    expect(jev).toContain("/v1/systemone");
+    expect(routes).toContain("/^\\/v1\\/voice\\/text-to-speech\\/");
+    const included = ["/v1/ai/chat/completions", "/v1/complete", "/v1/systemone", "/v1/voice/speech-to-text", "/v1/voice/voices"];
+    for (const path of included) expect(routes).toContain(`pathname === "${path}"`);
+    for (const path of [...included, "/v1/voice/text-to-speech/abc123"]) {
+      expect(ruleMatches(r4.expression, { host: "cloud.later.dog", method: "POST", path }), path).toBe(false);
+    }
+    for (const path of ["/mcp", "/trial", "/v1/trials/start", "/v1/computers", "/v1/plan/checkout", "/desktop/a/b"]) {
+      expect(ruleMatches(r4.expression, { host: "cloud.later.dog", method: "POST", path }), path).toBe(true);
+    }
+    expect(ruleMatches(r4.expression, { host: "accounts.later.dog", method: "POST", path: "/mcp" })).toBe(false);
+    expect(ruleMatches(r5.expression, { host: "jacob-home.later.dog", method: "GET", path: "/" })).toBe(true);
+    expect(ruleMatches(r5.expression, { host: "cloud.later.dog", method: "GET", path: "/" })).toBe(false);
   });
 
   it("run the Cloudflare Managed Ruleset blocking on the site and only logging on the app hosts", () => {
@@ -190,6 +300,15 @@ describe("planning against the zone", () => {
     const pruned = byId(plan(desired, crowded, { prune: true }), "rate-limits");
     expect(pruned.status).toBe("change");
     expect(pruned.calls[0].body.rules.map((rule: { ref: string }) => rule.ref)).not.toContain("hand-made");
+  });
+
+  it("refuses to delete extra apex or www records unless told to prune", async () => {
+    const { desired, state } = await liveState();
+    const applied = appliedState(desired, state);
+    const extra = { id: "extra", type: "CNAME", name: "www.later.dog", content: "elsewhere.example.com", proxied: true, ttl: 1, comment: null };
+    const crowded = { ...applied, dns: [...applied.dns, extra] };
+    expect(byId(plan(desired, crowded), "dns")).toMatchObject({ status: "blocked", lines: ["- www.later.dog CNAME elsewhere.example.com (proxied)"] });
+    expect(byId(plan(desired, crowded, { prune: true }), "dns")).toMatchObject({ status: "change", calls: [{ method: "DELETE", path: `/zones/${ZONE}/dns_records/extra` }] });
   });
 
   it("holds Full (strict) back while a proxied origin has no valid certificate", async () => {
@@ -296,6 +415,9 @@ describe("running edge-apply", () => {
   it("keeps a replay read-only and rejects unknown steps", async () => {
     expect(() => parseArgs(["--apply", "--replay=reads.json"])).toThrow("read-only");
     expect(() => parseArgs(["--only=dns,firewall"])).toThrow("unknown step firewall");
+    expect(() => parseArgs(["--apply=false"])).toThrow("--apply takes no value");
+    expect(() => parseArgs(["--prune="])).toThrow("--prune takes no value");
+    expect(parseArgs(["--apply", "--prune"])).toMatchObject({ apply: true, prune: true });
     await expect(createReplayApi({}).request("PUT", "/zones/x", { body: {} })).rejects.toThrow("read-only");
   });
 });

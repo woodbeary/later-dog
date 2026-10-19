@@ -21,7 +21,7 @@ node scripts/edge-apply.mjs --apply      # every step marked "change", in order
 | --- | --- |
 | `--apply` | Writes. Before the first write it saves what it read to `~/.laterdog/edge-snapshots/<time>.json` |
 | `--only=a,b` | Limits the run to these steps (names below) |
-| `--prune` | Lets a ruleset step remove rules someone added in the dashboard. Without it, such a step is `blocked` |
+| `--prune` | Lets a ruleset step remove rules someone added in the dashboard, and the `dns` step delete extra apex or `www` records. Without it, such a step is `blocked` |
 | `--rollback=<snapshot>` | Plans the way back to a saved snapshot. Add `--apply` to do it |
 | `--save-state=<file>` | Writes what was read (no secrets) to a file |
 | `--replay=<file>` | Reads recorded GET answers instead of the API. Read-only, refuses `--apply` |
@@ -43,8 +43,9 @@ If a call answers 403, the error names the missing area.
 
 ## The order, and why
 
-Rate limits and log-mode rules go first because they cannot break a working client: a rate limit only touches a client
-already over a generous limit, and log mode only records. Steps that can change what every request sees come later.
+Rate limits and log-mode rules go first because they are the cheapest to undo: a rate limit only touches one address
+that is over its limit, and log mode only records. They can still hurt real people who share one address (see the shared
+address section below), so watch Security, Events after applying. Steps that can change what every request sees come later.
 
 | # | Step | What it sets | File |
 | --- | --- | --- | --- |
@@ -65,10 +66,10 @@ rule answers `429` with JSON in the shape the app already reads, for the rule's 
 
 | Rule | Matches | Limit | Blocked for |
 | --- | --- | --- | --- |
-| R1 | `POST accounts.later.dog/api/auth/email-otp/send-verification-otp` | 3 per 10 min | 10 min |
+| R1 | `POST accounts.later.dog/api/auth/email-otp/send-verification-otp`, `/api/auth/email-otp/request-password-reset` and `/api/auth/forget-password/email-otp` (every Better Auth route that emails a code) | 3 per 10 min | 10 min |
 | R2 | `POST accounts.later.dog/api/auth/sign-in/email-otp` | 10 per 10 min | 10 min |
 | R3 | `POST cloud.later.dog/v1/trials/start` and `POST /trial` | 3 per 10 min | 10 min |
-| R4 | everything on `cloud.later.dog` | 300 per min | 1 min |
+| R4 | everything on `cloud.later.dog` except `/v1/ai/*`, `/v1/voice/*`, `/v1/complete` and `/v1/systemone` | 300 per min | 1 min |
 | R5 | every `*-home.later.dog` | 600 per min | 1 min |
 
 R1 and R2 sit in front of Better Auth's own per-IP limits (5 and 10 a minute, kept in D1), so a flood stops before it costs
@@ -78,11 +79,22 @@ Changes from the launch plan, on purpose:
 
 - R1 blocks instead of a managed challenge. The desktop and phone apps call these endpoints with `fetch` and can never
   solve a challenge, so a challenge would just look like an outage to them.
-- R4 covers the whole `cloud.later.dog` host (including `/mcp` and `/trial`), not only `/v1/*`, so nothing on that host is
-  unmetered.
+- R4 covers the whole `cloud.later.dog` host (including `/mcp` and `/trial`), not only `/v1/*`, except the included
+  AI, voice and decision routes. Those are what every Cloud home's dog calls (`INCLUDED_API=https://cloud.later.dog/v1`
+  in `deploy/laterdog/home/wrangler*.json`), and the Worker already limits each of them per key (`INCLUDED_LIMIT`), not per
+  address.
 
-People behind one shared address (an office, or a phone carrier's CGNAT) share these counters. If real users hit R1,
-raise `requests_per_period` and apply again.
+#### Shared addresses
+
+Every rule counts per address, so everyone behind one address shares a counter. The biggest case is Cloud homes: their
+containers reach `cloud.later.dog` over the public internet through Cloudflare's container egress, and many homes in one
+data centre may share an egress address (Cloudflare does not document this). Counted per address, a few busy homes would
+lock every home in that data centre out of the free AI for a minute at a time. That is why R4 leaves the included routes
+alone. If a new route on `cloud.later.dog` is called from homes, leave it out of R4 too, and keep it limited per key in
+the Worker. A test fails if R4 ever matches the included routes again.
+
+People behind an office network or a phone carrier's CGNAT share the counters too. R1 is the one they would hit first
+(three code emails from one network in 10 minutes). If real users hit it, raise `requests_per_period` and apply again.
 
 A test (`scripts/edge-apply.test.ts`) fails if the sign-in or trial paths in the Workers change and these rules no longer
 match them.
@@ -105,8 +117,10 @@ custom rule scoped to `later.dog` and `www` only.
 A new gateway, `laterdog`, so later.dog's budgets are not shared with other projects on `default`. Settings: authenticated,
 no gateway logs (each request also sends `collectLog: false`), no cache, no rate limit, Workers AI billed as today.
 
-Spend limits answer `429` once a provider's spend in the last 24 hours passes the limit. The Cloud Worker already falls back
-on any non-OK answer: Grok to Kimi, ElevenLabs to Aura-2, Claude to the next provider.
+Spend limits answer `429` once a provider's spend in the last 24 hours passes the limit. For the per-provider rules the
+Cloud Worker already falls back on any non-OK answer: Grok to Kimi, ElevenLabs to Aura-2, Claude to the next provider.
+`all-daily` has no provider filter, so it is the hard stop: once it trips, every call through the gateway gets `429`,
+Kimi included once Kimi goes through `laterdog`, and the free AI and voice go dark until the 24 hours roll over.
 
 | Rule | Provider | Limit per 24 h |
 | --- | --- | --- |
@@ -119,14 +133,21 @@ on any non-OK answer: Grok to Kimi, ElevenLabs to Aura-2, Claude to the next pro
 gateway; the dry run after that turns it on.
 
 Creating the gateway changes nothing by itself: the Cloud Worker keeps calling `AI_GATEWAY_ID=default` until that var in
-`deploy/laterdog/computers/wrangler.jsonc` says `laterdog` and the Worker is deployed. Store the provider keys first, then
-switch the var.
+`deploy/laterdog/computers/wrangler.jsonc` says `laterdog` and the Worker is deployed. Before switching it:
+
+1. Open the `laterdog` gateway's spend limits in the dashboard and check each rule reads as one day. The API only says
+   `window` is a whole number; this file sends `86400` on the guess that it means seconds. If the dashboard shows
+   anything else, fix `window` in `ai-gateway.json`, apply `--only=ai-gateway`, and check again. Do not switch the var
+   until it reads one day, because a wrong unit either lets spend through or blocks for weeks.
+2. Store the provider keys on the gateway.
+3. Then switch the var.
 
 ### 5. DNS
 
 The apex `A 162.255.119.236` and `www CNAME parkingpage.namecheap.com` are Namecheap parking leftovers. Worker routes
 already serve both hosts, so visitors never see them, but they keep a real third-party origin behind the zone. The step
 overwrites each record in place (same record id) with `AAAA 100::`, proxied, the usual placeholder for Worker-only hosts.
+Any further A, AAAA or CNAME on the apex or `www` would be deleted, so the step is `blocked` until you pass `--prune`.
 The MX and TXT records for Namecheap mail forwarding stay.
 
 ### 6. Zone hygiene
@@ -200,8 +221,11 @@ to `--replay`.
 
 ## Not verified yet
 
-- The spend-limit `window` is taken to be seconds (86400 = one day), like the gateway's other intervals. Check the
-  dashboard shows one day after the first apply.
+- The spend-limit `window` is taken to be seconds (86400 = one day), like the gateway's other intervals. The check in
+  section 4 must pass before `AI_GATEWAY_ID` is switched.
+- Which address Cloud home traffic to `cloud.later.dog` carries, and how many homes share it. R4 leaves the included
+  routes out for that reason; R4 and R5 still count whatever else homes send.
+- Whether this zone's rate-limit expressions accept `starts_with` (R4). The API names the problem if not.
 - Whether spend limits count requests sent with `collectLog: false`, and whether they price BYOK ElevenLabs. The
   ElevenLabs key's own credit quota stays the real cap there.
 - Whether `byok_only` affects Workers AI (Kimi) calls through the gateway. Try it on a test gateway before the keys go in.

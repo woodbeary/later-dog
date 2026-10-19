@@ -6,8 +6,8 @@
   "rules": [
     {
       "ref": "r1-otp-send",
-      "description": "R1: email code sends on accounts.later.dog, 3 per 10 min per IP",
-      "expression": "(http.host eq \"accounts.later.dog\" and http.request.method eq \"POST\" and http.request.uri.path eq \"/api/auth/email-otp/send-verification-otp\")",
+      "description": "R1: every email code send on accounts.later.dog (sign-in and password reset), 3 per 10 min per IP",
+      "expression": "(http.host eq \"accounts.later.dog\" and http.request.method eq \"POST\" and http.request.uri.path in {\"/api/auth/email-otp/send-verification-otp\" \"/api/auth/email-otp/request-password-reset\" \"/api/auth/forget-password/email-otp\"})",
       "action": "block",
       "action_parameters": {
         "response": {
@@ -66,8 +66,8 @@
     },
     {
       "ref": "r4-cloud-api",
-      "description": "R4: everything on cloud.later.dog, 300 per minute per IP",
-      "expression": "(http.host eq \"cloud.later.dog\")",
+      "description": "R4: cloud.later.dog except the included AI, voice and decision routes (Cloud homes share egress addresses; the Worker limits those per key), 300 per minute per IP",
+      "expression": "(http.host eq \"cloud.later.dog\" and not starts_with(http.request.uri.path, \"/v1/ai/\") and not starts_with(http.request.uri.path, \"/v1/voice/\") and not http.request.uri.path in {\"/v1/complete\" \"/v1/systemone\"})",
       "action": "block",
       "action_parameters": {
         "response": {
