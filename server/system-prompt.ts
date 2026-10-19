@@ -2,7 +2,6 @@ import { soulSystemPrompt } from "./bot-folder.ts";
 import { DOG_CREATION_PROMPT } from "./laterdog/dog-creation.ts";
 import { SECURE_FORM_PROMPT } from "./laterdog/secure-form.ts";
 import { TAKEOVER_PROMPT } from "./laterdog/takeover.ts";
-import { teammateAvailabilityPrompt, type RosterMember } from "./peer-roster.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 
 export type PromptPart = { id: string; label: string; text: string };
@@ -16,10 +15,6 @@ export const VOICE_PROMPT =
 export function voicePrompt(personName?: string): string {
   const name = personName?.trim();
   return name ? `${VOICE_PROMPT} Their name is ${JSON.stringify(name)}; use it when it helps.` : VOICE_PROMPT;
-}
-
-export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart {
-  return { id: "availability", label: "Team availability", text: teammateAvailabilityPrompt(team) };
 }
 
 export function buildSystemPrompt(

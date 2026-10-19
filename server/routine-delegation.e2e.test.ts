@@ -111,6 +111,7 @@ describe("a routine asking another dog through the isolated harness", () => {
     expect(exchangeLines.at(-1)?.from?.botId).toBe(peer.id);
     const peerTranscript = await messages(peerThread);
     expect(peerTranscript.some((message) => message.roomRequest?.id === receipt.requestId && message.roomRequest.phase === "request" && message.from?.botId === source.id)).toBe(true);
+    expect(peerTranscript.find((message) => message.comm?.direction === "from")?.comm).toMatchObject({ groupId: exchange.id, threadId: exchange.threadId, withBotId: source.id });
     evidence.push({ waitedForBusyPeer: true, resumedRoutine: run.id, threadId: run.threadId, transcript, exchange: exchangeLines, peerTranscript });
   }, 60_000);
 
