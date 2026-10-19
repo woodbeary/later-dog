@@ -128,9 +128,13 @@ rules executing one ruleset stops with an error.
 
 Log mode started on 2026-10-19 (`logModeSince`), for 48 hours (`logModeHours`). From 2026-10-21, look at Security, Events,
 filtered to the Managed Ruleset. If nothing real was caught, delete the `overrides` block from `managed-all-log` in
-`managed-rules.json` so the ruleset's own actions (block) apply on every host, and apply `--only=managed-rules`. The dry run
-reminds you, with the date, while log mode is on. If something real was caught on an app host, add a skip or a narrower
-override for that rule instead, still inside this one rule.
+`managed-rules.json` so the ruleset's own actions (block) apply on every host, drop "in log mode" from its `description`
+and remove `logModeSince` and `logModeHours`, then apply `--only=managed-rules`. The dry run compares `overrides` both ways,
+so a live rule that still logs while the file has none shows as `~ managed-all-log.action_parameters` and is put back with
+the ruleset's own actions; the step's title says "in log mode" or "with its own actions" from the file. The dry run reminds
+you, with the date, while log mode is on. `logModeSince` may be a date (counted from 00:00Z) or a full ISO timestamp for
+the exact 48 h. If something real was caught on an app host, add a skip or a narrower override for that rule instead,
+still inside this one rule.
 
 ### 3. Bots
 
@@ -254,7 +258,8 @@ to `--replay`.
 What the live account holds after the 2026-10-19 apply, as reported by the person who applied it (this record was not
 re-read from the API when written):
 
-- `http_ratelimit`: R1 to R5, exactly as `rate-limits.json`.
+- `http_ratelimit`: R1 to R5, exactly as `rate-limits.json`. That the zone took R4's `starts_with` and R5's `wildcard`
+  rests on this same report.
 - `http_request_firewall_managed`: one rule, `managed-all-log`, expression
   `(http.host eq "later.dog" or ends_with(http.host, ".later.dog"))`, executing `efb7b8c949ac4650a09736fc376e9aee` with
   `overrides: { action: "log" }`. The first version of this file had two rules (block on the site, log on the apps);
@@ -265,8 +270,10 @@ re-read from the API when written):
 Follow-ups:
 
 1. From 2026-10-21 (48 hours of log mode): check Security, Events for the Managed Ruleset. With no false positives, delete
-   the `overrides` block from `managed-all-log`, run the dry run (it should show one `~ managed-all-log.action_parameters`
-   line), then apply `--only=managed-rules`.
+   the `overrides` block from `managed-all-log` (and the log-mode words and fields, as in section 2), run the dry run (it
+   should show `~ managed-all-log.action_parameters` with the `log` override going away, plus the `description` line), then
+   apply `--only=managed-rules` and run the dry run again until `managed-rules` reads `ok`. A test in
+   `scripts/edge-apply.test.ts` plans exactly this switch against a live rule that still logs.
 2. The gateway caps only count once the computers Worker is deployed with `AI_GATEWAY_ID=laterdog`. Do the window check
    in section 4 first, then switch the var and deploy.
 3. Run the dry run with a read token: `rate-limits`, `managed-rules` and `ai-gateway` should read `ok`. Anything else means

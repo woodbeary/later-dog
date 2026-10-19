@@ -274,6 +274,9 @@ describe("the edge files", () => {
     }
     expect(desired.logModeSince).toBe("2026-10-19");
     expect(logModeDue(desired.logModeSince, desired.logModeHours)).toBe("2026-10-21");
+    expect(logModeDue("2026-10-19T17:40:00Z", 48)).toBe("2026-10-21 17:40Z");
+    expect(logModeDue("2026-10-19", undefined)).toBeNull();
+    expect(logModeDue(undefined, 48)).toBeNull();
   });
 
   it("refuse two rules that execute the same managed ruleset, which Cloudflare rejects", () => {
@@ -286,7 +289,10 @@ describe("the edge files", () => {
     ]);
     expect(validateManagedRules({ ...file, rules: [rule, { ...rule }] })).toContain("ref managed-all-log is used twice");
     expect(validateManagedRules({ ...file, rules: [{ ...rule, action_parameters: {} }] })).toEqual(["managed-all-log: execute needs action_parameters.id"]);
-    expect(validateManagedRules({ ...file, logModeSince: "soon" })).toEqual(["logModeSince soon is not a YYYY-MM-DD date"]);
+    expect(validateManagedRules({ ...file, logModeSince: "soon" })).toEqual(["logModeSince soon is not a YYYY-MM-DD date or an ISO timestamp"]);
+    expect(validateManagedRules({ ...file, logModeHours: undefined })).toEqual(["logModeHours must be a positive number of hours when logModeSince is set"]);
+    expect(validateManagedRules({ ...file, logModeHours: 0 })).toEqual(["logModeHours must be a positive number of hours when logModeSince is set"]);
+    expect(validateManagedRules({ ...file, logModeSince: undefined, logModeHours: undefined })).toEqual([]);
     const directory = mkdtempSync(join(tmpdir(), "edge-managed-"));
     directories.push(directory);
     for (const name of readdirSync(EDGE_DIR)) writeFileSync(join(directory, name), readFileSync(join(EDGE_DIR, name)));
@@ -335,6 +341,24 @@ describe("planning against the zone", () => {
     const { desired, state } = await liveState();
     const steps = plan(desired, appliedState(desired, state), { origins: [] });
     expect(steps.filter((step: { status: string }) => step.status !== "ok").map((step: { id: string }) => step.id)).toEqual([]);
+  });
+
+  it("notices the switch out of log mode when the file drops the overrides the live rule still has", async () => {
+    const { desired, state } = await liveState();
+    const applied = appliedState(desired, state);
+    expect(byId(plan(desired, applied), "managed-rules")).toMatchObject({ status: "ok", title: "Cloudflare Managed Ruleset in log mode on every later.dog host" });
+    const [logging] = desired.rulesets.http_request_firewall_managed;
+    const enforcing = { ...logging, action_parameters: { id: MANAGED_RULESET } };
+    const switched = { ...desired, rulesets: { ...desired.rulesets, http_request_firewall_managed: [enforcing] } };
+    const step = byId(plan(switched, applied), "managed-rules");
+    expect(step.title).toBe("Cloudflare Managed Ruleset with its own actions on every later.dog host");
+    expect(step.status).toBe("change");
+    expect(step.lines).toEqual([`~ managed-all-log.action_parameters: ${JSON.stringify({ id: MANAGED_RULESET, overrides: { action: "log" } })} -> ${JSON.stringify({ id: MANAGED_RULESET })}`]);
+    expect(step.calls).toEqual([{ method: "PUT", path: `/zones/${ZONE}/rulesets/phases/http_request_firewall_managed/entrypoint`, body: { rules: [enforcing] } }]);
+    expect(step.notes.join("\n")).not.toContain("only log");
+    const versioned = { ...applied, rulesets: { ...applied.rulesets, http_request_firewall_managed: [{ ...applied.rulesets.http_request_firewall_managed[0], action_parameters: { id: MANAGED_RULESET, version: "latest" } }] } };
+    expect(byId(plan(switched, versioned), "managed-rules").status).toBe("ok");
+    expect(byId(plan(desired, versioned), "managed-rules").lines).toEqual([`~ managed-all-log.action_parameters: ${JSON.stringify({ id: MANAGED_RULESET, version: "latest" })} -> ${JSON.stringify({ id: MANAGED_RULESET, overrides: { action: "log" } })}`]);
   });
 
   it("refuses to drop rules someone added in the dashboard unless told to prune", async () => {
