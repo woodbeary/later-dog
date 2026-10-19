@@ -3,7 +3,7 @@ export const CARRY_MAX_BYTES = 1024 * 1024 * 1024;
 export const CARRY_TIMEOUT_MS = 10 * 60_000;
 export const CARRY_HOME = "/home/dog";
 
-export const PACK_SCRIPT = `tar -C ${CARRY_HOME} --exclude=./.cache --warning=no-file-changed --ignore-failed-read -czf - .; code=$?; [ "$code" -le 1 ] || exit "$code"`;
+export const PACK_SCRIPT = `tar -C ${CARRY_HOME} --exclude=./.cache --exclude='./.config/chromium/Singleton*' --warning=no-file-changed --ignore-failed-read -czf - .; code=$?; [ "$code" -le 1 ] || exit "$code"`;
 export const UNPACK_SCRIPT = `tar -C ${CARRY_HOME} -xzpf -`;
 
 export interface Carry {

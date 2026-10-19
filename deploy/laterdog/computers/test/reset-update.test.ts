@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CARRY_PART_BYTES, PACK_SCRIPT, UNPACK_SCRIPT, partsStream, storeParts } from "../src/carry";
 import { MINUTE } from "../src/idle";
-import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
+import { OWNER_KEY, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -161,6 +161,93 @@ describe("updating a computer", () => {
       expect(response.status, action).toBe(409);
       expect((await body(response)).error.code, action).toBe("updating");
     }
+  });
+});
+
+describe("after an update", () => {
+  async function updated(w: World): Promise<string> {
+    const id = await running(w);
+    const container = w.containers.get(id)!;
+    container.reply = (cmd) => (isPack(cmd) ? { stdout: homeBytes(1000) } : undefined);
+    await w.fetch(apiRequest("POST", `/v1/computers/${id}/update`, OWNER_KEY));
+    await w.advance(MINUTE);
+    expect((await read(w, id)).state).toBe("running");
+    return id;
+  }
+
+  it("saves the updated computer once its files are back, so it always has a snapshot", async () => {
+    const w = await world();
+    const id = await updated(w);
+    const container = w.containers.get(id)!;
+    expect(container.snapshots).toBe(2);
+    const unpacked = container.execs.findIndex((entry) => isUnpack(entry.cmd));
+    const synced = container.execs.findIndex((entry, index) => index > unpacked && entry.cmd.includes("sync"));
+    expect(synced).toBeGreaterThan(unpacked);
+  });
+
+  it("resets to the updated computer with its files, never to the bare image", async () => {
+    const w = await world();
+    const id = await updated(w);
+    const container = w.containers.get(id)!;
+    container.reply = undefined;
+    const execs = container.execs.length;
+    const reset = await w.fetch(apiRequest("POST", `/v1/computers/${id}/reset`, OWNER_KEY));
+    expect(reset.status).toBe(200);
+    expect(container.starts.at(-1)).toMatchObject({ containerSnapshot: { id: "snapshot-2" } });
+    await w.advance(MINUTE);
+    expect(container.execs.slice(execs).some((entry) => isUnpack(entry.cmd))).toBe(false);
+    expect((await read(w, id)).state).toBe("running");
+  });
+
+  it("wakes from the updated computer after it stops unexpectedly", async () => {
+    const w = await world();
+    const id = await updated(w);
+    const container = w.containers.get(id)!;
+    await container.destroy();
+    expect((await read(w, id)).state).toBe("error");
+    const wake = await w.fetch(apiRequest("POST", `/v1/computers/${id}/wake`, OWNER_KEY));
+    expect(wake.status).toBe(200);
+    expect(container.starts.at(-1)).toMatchObject({ containerSnapshot: { id: "snapshot-2" } });
+    await w.advance(MINUTE);
+    expect((await read(w, id)).state).toBe("running");
+  });
+
+  it("goes back to the snapshot taken before the update when the updated computer cannot be saved", async () => {
+    const w = await world();
+    const id = await running(w);
+    const container = w.containers.get(id)!;
+    container.reply = (cmd) => {
+      if (isPack(cmd)) return { stdout: homeBytes(1000) };
+      if (isUnpack(cmd)) container.failSnapshot = true;
+      return undefined;
+    };
+    await w.fetch(apiRequest("POST", `/v1/computers/${id}/update`, OWNER_KEY));
+    await w.advance(MINUTE);
+    expect(container.starts.at(-1)).toMatchObject({ containerSnapshot: { id: "snapshot-1" } });
+    expect(storedKeys(w, id).some((key) => key.startsWith("carry:"))).toBe(false);
+    expect(w.errors.mock.calls.some(([line]) => String(line).includes("could not be saved"))).toBe(true);
+    container.failSnapshot = false;
+    expect((await read(w, id)).state).toBe("running");
+  });
+});
+
+describe("a trial computer whose minutes cannot be checked", () => {
+  it("is asleep after a reset, not shown running with nothing behind it", async () => {
+    const w = await world();
+    siteverify();
+    const key = trialKey("a");
+    await startTrial(w, key);
+    const created = await w.fetch(apiRequest("POST", "/v1/computers", key, { body: {} }));
+    const id = (await body(created)).computer.id as string;
+    await w.advance(MINUTE);
+    for (const trial of w.trials.instances.values()) {
+      vi.spyOn(trial as unknown as { budgetLeft(): Promise<number | null> }, "budgetLeft").mockRejectedValue(new Error("down"));
+    }
+    const reset = await w.fetch(apiRequest("POST", `/v1/computers/${id}/reset`, key));
+    expect(reset.status).toBe(503);
+    expect((await body(reset)).error.code).toBe("trial_unavailable");
+    expect(w.containers.get(id)!.running).toBe(false);
+    expect((await body(await w.fetch(apiRequest("GET", `/v1/computers/${id}`, key)))).computer.state).toBe("sleeping");
   });
 });
 

@@ -773,7 +773,18 @@ export class DogComputer extends DurableObject<Env> {
       await container.destroy().catch((error) => console.error(`laterdog computers: clearing the old container failed: ${describeError(error)}`));
     }
     const budget = await this.budget();
-    if (!budget.ok) return budget;
+    if (!budget.ok) {
+      const stopped = this.update((r) => {
+        if (r.state !== "running" && r.state !== "starting") return;
+        r.state = "sleeping";
+        delete r.awakeSince;
+      });
+      if (stopped?.state === "sleeping") {
+        await this.ctx.storage.deleteAlarm();
+        await this.publish();
+      }
+      return budget;
+    }
     const now = Date.now();
     const record = this.update((r) => {
       r.generation += 1;
@@ -872,15 +883,33 @@ export class DogComputer extends DurableObject<Env> {
       why = describeError(error);
     }
     if (why === undefined) {
+      await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
+      try {
+        const after = await this.container().snapshotContainer({ name: `${record.id}-g${record.generation}-after-update` });
+        const kept = this.update((r) => {
+          if (r.generation !== record.generation || !r.carry) return;
+          r.snapshot = { id: after.id, size: after.size, ...(after.name ? { name: after.name } : {}) };
+          r.snapshotAt = Date.now();
+          delete r.carry;
+        });
+        if (kept?.generation !== record.generation || kept.carry) return false;
+      } catch (error) {
+        why = `the updated computer could not be saved: ${describeError(error)}`;
+      }
+    }
+    if (why === undefined) {
       this.dropCarry(carry.parts);
-      this.update((r) => { delete r.carry; });
-      console.log(`laterdog computers: ${record.id} brought ${carry.bytes} bytes of files to the current image`);
+      console.log(`laterdog computers: ${record.id} brought ${carry.bytes} bytes of files to the current image and saved it`);
       return true;
     }
     console.error(`laterdog computers: ${record.id} could not bring its files to the current image, so it goes back to how it was: ${why}`);
-    await this.container().destroy().catch(() => undefined);
-    this.abandonCarry();
-    await this.boot();
+    await this.serially(async () => {
+      const current = this.load();
+      if (!current || this.deleting || current.generation !== record.generation || !current.carry) return;
+      await this.container().destroy().catch(() => undefined);
+      this.abandonCarry();
+      await this.boot();
+    });
     return false;
   }
 
