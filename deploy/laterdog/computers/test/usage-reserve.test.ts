@@ -1,0 +1,186 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { sha256Hex } from "../src/auth";
+import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_TRIAL_TOKENS_PER_DAY, GROK_TOKENS_PER_DAY, type ChatRequest, chatRequest } from "../src/ai";
+import { type UsageKind, utcDay } from "../src/decide";
+import { DAY } from "../src/trial";
+import { IMAGE_TOKENS_ESTIMATE, chatEstimate, promptTokens } from "../src/usage-reserve";
+import { ORIGIN, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+}));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const ANSWER_TOKENS = 42;
+const CHAT = "/v1/ai/chat/completions";
+
+const chat = (extra: Record<string, unknown> = {}) => ({ model: "later-dog", stream: false, messages: [{ role: "user", content: "hello" }], ...extra });
+
+async function setup(vars: Record<string, unknown> = {}) {
+  let release: () => void = () => undefined;
+  const gate = { held: false, opened: new Promise<void>((resolve) => { release = resolve; }) };
+  const answer = { choices: [{ message: { role: "assistant", content: "Hi" } }], usage: { prompt_tokens: 40, completion_tokens: 2, total_tokens: ANSWER_TOKENS } };
+  const run = vi.fn(async () => {
+    if (gate.held) await gate.opened;
+    return answer;
+  });
+  const gatewayRun = vi.fn(async () => Response.json(answer));
+  const w = await world({ AI: { run, gateway: vi.fn(() => ({ run: gatewayRun })) }, ...vars } as unknown as Record<string, string>);
+  siteverify();
+  const key = trialKey("r");
+  expect((await startTrial(w, key)).status).toBe(200);
+  const keySha256 = await sha256Hex(key);
+  return { w, key, keySha256, run, gatewayRun, gate, release: () => release() };
+}
+
+function usedToday(w: World, keySha256: string, kind: UsageKind): number {
+  const registry = w.trials.instances.get("trials") as unknown as { ctx: DurableObjectState };
+  const row = registry.ctx.storage.sql.exec<{ used: number }>("SELECT used FROM usage WHERE key_sha256 = ? AND day = ? AND kind = ?", keySha256, utcDay(w.clock.now), kind).toArray()[0];
+  return row?.used ?? 0;
+}
+
+function reserveOf(extra: Record<string, unknown> = {}): number {
+  const parsed = chatRequest(chat(extra), AI_DEFAULT_MODEL);
+  if (!parsed.ok) throw new Error("The test chat is not valid.");
+  return chatEstimate(parsed.request).reserve;
+}
+
+describe("reserving free AI tokens before the call", () => {
+  it("lets none of 60 concurrent calls through when the key is one token below its cap", async () => {
+    const { w, key, keySha256, run } = await setup();
+    await w.trials.named("trials").allowUsage({ keySha256, kind: "ai_tokens", amount: AI_TRIAL_TOKENS_PER_DAY - 1, perKey: AI_TRIAL_TOKENS_PER_DAY, total: Number.MAX_SAFE_INTEGER });
+    const answers = await Promise.all(Array.from({ length: 60 }, () => w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))));
+    expect(answers.map((answer) => answer.status)).toEqual(Array(60).fill(429));
+    expect((await body(answers[0]!)).error.code).toBe("daily_limit");
+    expect(run).not.toHaveBeenCalled();
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(AI_TRIAL_TOKENS_PER_DAY - 1);
+  });
+
+  it("holds 60 concurrent calls in flight to the cap, refuses the rest, then keeps only what was used", async () => {
+    const { w, key, keySha256, run, gate, release } = await setup();
+    gate.held = true;
+    const pending = Array.from({ length: 60 }, () => w.fetch(apiRequest("POST", CHAT, key, { body: chat() })));
+    await vi.waitFor(() => expect(usedToday(w, keySha256, "ai_tokens")).toBeGreaterThan(AI_TRIAL_TOKENS_PER_DAY - reserveOf()));
+    const fits = Math.floor(AI_TRIAL_TOKENS_PER_DAY / reserveOf());
+    expect(usedToday(w, keySha256, "ai_tokens")).toBeLessThanOrEqual(AI_TRIAL_TOKENS_PER_DAY);
+    release();
+    const answers = await Promise.all(pending);
+    const statuses = answers.map((answer) => answer.status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(fits);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(60 - fits);
+    expect(run).toHaveBeenCalledTimes(fits);
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(fits * ANSWER_TOKENS);
+  });
+
+  it("gives the whole reservation back when no model answers", async () => {
+    const { w, key, keySha256 } = await setup();
+    (w.env.AI as { run: () => Promise<unknown> }).run = async () => Promise.reject(new Error("3040: Capacity temporarily exceeded"));
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(502);
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(0);
+  });
+
+  it("keeps the whole reservation when an answer reports no usage", async () => {
+    const { w, key, keySha256 } = await setup();
+    (w.env.AI as { run: () => Promise<unknown> }).run = async () => ({ choices: [{ message: { role: "assistant", content: "Hi" } }] });
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(200);
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(reserveOf());
+  });
+
+  it("charges a call settled after midnight to the new day only for what went past its reservation", async () => {
+    const { w, key, keySha256, gate, release } = await setup();
+    gate.held = true;
+    const pending = w.fetch(apiRequest("POST", CHAT, key, { body: chat() }));
+    await vi.waitFor(() => expect(usedToday(w, keySha256, "ai_tokens")).toBe(reserveOf()));
+    w.clock.now += DAY;
+    release();
+    expect((await pending).status).toBe(200);
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(0);
+  });
+});
+
+describe("prompt size", () => {
+  it("refuses prompts estimated over 100k tokens with 413 before any model runs", async () => {
+    const { w, key, run } = await setup();
+    const long = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: "a".repeat(400_000) }] }) }));
+    expect(long.status).toBe(413);
+    expect((await body(long)).error.code).toBe("too_large");
+    const huge = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: "a".repeat(AI_MAX_BODY_BYTES) }] }) }));
+    expect(huge.status).toBe(413);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("counts an inline screenshot as one image, not as its base64 text", async () => {
+    const { w, key, run } = await setup();
+    const screenshot = `data:image/jpeg;base64,${"A".repeat(400_000)}`;
+    const content = [{ type: "text", text: "what is on screen?" }, { type: "image_url", image_url: { url: screenshot } }];
+    const request = { ...chat({ messages: [{ role: "user", content }] }), max_tokens: 1 } as ChatRequest;
+    expect(promptTokens(request)).toBeLessThan(IMAGE_TOKENS_ESTIMATE + 100);
+    expect(promptTokens({ ...chat({ messages: [{ role: "user", content: screenshot }] }), max_tokens: 1 } as ChatRequest)).toBeGreaterThan(100_000);
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content }] }) }))).status).toBe(200);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("caps output at 8k tokens", async () => {
+    const { w, key, run } = await setup();
+    await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ max_tokens: 900_000 }) }));
+    expect(run.mock.calls[0]).toBeDefined();
+    expect((run.mock.calls[0] as unknown as [string, { max_tokens: number }])[1].max_tokens).toBe(8_000);
+  });
+});
+
+describe("Grok by name", () => {
+  it("never sends a free trial's Grok pick to xAI while Workers AI answers", async () => {
+    const { w, key, keySha256, run, gatewayRun } = await setup({ XAI_API_KEY: "xai-test" });
+    for (const model of ["grok-4.3", "grok-4-1-fast-reasoning", "grok"]) {
+      expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ model }) }))).status).toBe(200);
+    }
+    expect(gatewayRun).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(usedToday(w, keySha256, "grok_tokens")).toBe(0);
+  });
+
+  it("draws a home key's Grok pick from its own Grok budget, then moves it to Workers AI when that is used up", async () => {
+    const { w, key, keySha256, run, gatewayRun } = await setup({ XAI_API_KEY: "xai-test" });
+    await w.trials.named("trials").grantHome({ keySha256, limitMs: 60_000, windowMs: DAY });
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ model: "grok-4.3" }) }))).status).toBe(200);
+    expect(gatewayRun).toHaveBeenCalledTimes(1);
+    expect(usedToday(w, keySha256, "grok_tokens")).toBe(ANSWER_TOKENS);
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(0);
+    await w.trials.named("trials").allowUsage({ keySha256, kind: "grok_tokens", amount: GROK_TOKENS_PER_DAY - ANSWER_TOKENS - 1, perKey: GROK_TOKENS_PER_DAY, total: Number.MAX_SAFE_INTEGER });
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ model: "grok-4.3" }) }))).status).toBe(200);
+    expect(gatewayRun).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(ANSWER_TOKENS);
+  });
+});
+
+describe("rate limiter outages", () => {
+  const down = { limit: async () => { throw new Error("limiter down"); } };
+
+  it("refuses chat, speech and dictation while the limiter is down, and keeps decisions working", async () => {
+    const { w, key, run } = await setup({ INCLUDED_LIMIT: down });
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(429);
+    expect((await w.fetch(apiRequest("POST", "/v1/voice/text-to-speech/JBFqnCBsd6RMkjVDRZzb", key, { body: { text: "hi" } }))).status).toBe(429);
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(44)]), "a.wav");
+    expect((await w.fetch(new Request(`${ORIGIN}/v1/voice/speech-to-text`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form }))).status).toBe(429);
+    expect(run).not.toHaveBeenCalled();
+    const decision = await w.fetch(apiRequest("POST", "/v1/systemone", key, { body: { state: { purpose: "later.dog is checking that a decision-model key works." }, questions: { answer: { type: "noul", instructions: "Is this a connection check?" } } } }));
+    expect(decision.status).toBe(200);
+  });
+});

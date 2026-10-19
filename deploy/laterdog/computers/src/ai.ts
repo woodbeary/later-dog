@@ -1,13 +1,17 @@
 import type { Refusal } from "./auth";
 
-export const AI_MAX_BODY_BYTES = 16 * 1024 * 1024;
+export const AI_MAX_BODY_BYTES = 1024 * 1024;
+export const AI_MAX_PROMPT_TOKENS = 100_000;
 export const AI_TOKENS_PER_DAY = 1_500_000;
+export const AI_TRIAL_TOKENS_PER_DAY = 300_000;
 export const AI_TOKENS_TOTAL_PER_DAY = 100_000_000;
+export const GROK_TOKENS_PER_DAY = 200_000;
+export const GROK_TOKENS_TOTAL_PER_DAY = 20_000_000;
 export const AI_DEFAULT_MODEL = "grok-4-1-fast-reasoning";
 export const AI_WORKERS_MODEL = "@cf/moonshotai/kimi-k2.6";
 export const AI_BUSY = "later.dog AI is busy right now. Try again in a minute.";
 const BUSY_ERROR = { message: AI_BUSY, type: "server_error", code: "upstream_failed" };
-export const AI_MAX_OUTPUT_TOKENS = 32_000;
+export const AI_MAX_OUTPUT_TOKENS = 8_000;
 const MAX_MESSAGES = 1_000;
 const MAX_TOOLS = 256;
 const PASSED = ["messages", "tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p", "response_format", "stop", "seed", "reasoning_effort"] as const;
