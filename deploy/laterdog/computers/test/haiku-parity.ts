@@ -19,9 +19,13 @@ export type ParityTurn = { name: string; kind: "chat" | "tool" | "computer"; mes
 export type ProviderName = "kimi" | "haiku";
 export type Answer = { completion: Record<string, unknown> | null; ms: number };
 export type Provider = { name: ProviderName; model: string; ask(request: ChatRequest): Promise<Answer> };
-export type ProviderScore = { passed: number; runs: number; tokens: number; ms: number; replies: string[] };
+export type ProviderScore = { passed: number; runs: number; unanswered: number; tokens: number; ms: number; replies: string[] };
 export type TurnResult = { name: string; kind: ParityTurn["kind"]; scores: Record<ProviderName, ProviderScore> };
-export type ParityReport = { models: Record<ProviderName, string>; runs: number; turns: TurnResult[]; totals: Record<ProviderName, Omit<ProviderScore, "replies">>; parity: boolean; worse: string[] };
+export type ParityReport = { models: Record<ProviderName, string>; runs: number; turns: TurnResult[]; totals: Record<ProviderName, Omit<ProviderScore, "replies">>; parity: boolean; worse: string[]; invalid: string[] };
+
+export const KIMI_FLOOR = 0.5;
+export const KIMI_LIST_CALL = "functions.computer_list:0";
+export const KIMI_EXEC_CALL = "functions.computer_exec:0";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -118,13 +122,13 @@ export async function parityTurns(): Promise<ParityTurn[]> {
       },
     },
     {
-      name: "wakes a sleeping computer after listing",
+      name: "wakes a sleeping computer after Kimi listed them",
       kind: "tool",
       messages: [
         system,
         { role: "user", content: "Take a screenshot of my computer." },
-        { role: "assistant", content: null, tool_calls: [call("call_list", "computer_list", {})] },
-        toolResult("call_list", JSON.stringify([{ id: COMPUTER_ID, name: "dev", size: "small", state: "sleeping" }])),
+        { role: "assistant", content: null, tool_calls: [call(KIMI_LIST_CALL, "computer_list", {})] },
+        toolResult(KIMI_LIST_CALL, JSON.stringify([{ id: COMPUTER_ID, name: "dev", size: "small", state: "sleeping" }])),
       ],
       passes: (reply) => first(reply, "computer_wake")?.args.computer_id === COMPUTER_ID,
     },
@@ -151,8 +155,8 @@ export async function parityTurns(): Promise<ParityTurn[]> {
       messages: [
         system,
         { role: "user", content: `How full is the disk on my computer ${COMPUTER_ID}?` },
-        { role: "assistant", content: null, tool_calls: [call("call_df", "computer_exec", { computer_id: COMPUTER_ID, command: "df -h /" })] },
-        toolResult("call_df", JSON.stringify({ exit_code: 0, stdout: "Filesystem Size Used Avail Use% Mounted on\n/dev/vda1 20G 5.1G 15G 26% /\n", stderr: "", timed_out: false })),
+        { role: "assistant", content: null, tool_calls: [call(KIMI_EXEC_CALL, "computer_exec", { computer_id: COMPUTER_ID, command: "df -h /" })] },
+        toolResult(KIMI_EXEC_CALL, JSON.stringify({ exit_code: 0, stdout: "Filesystem Size Used Avail Use% Mounted on\n/dev/vda1 20G 5.1G 15G 26% /\n", stderr: "", timed_out: false })),
       ],
       passes: (reply) => reply.toolCalls.length === 0 && /26\s?%|5\.1\s?G/.test(reply.text),
     },
@@ -185,7 +189,7 @@ export function chatOf(messages: unknown[]): ChatRequest {
 }
 
 export async function runParity(providers: Provider[], turns: ParityTurn[], runs: number): Promise<ParityReport> {
-  const empty = (): ProviderScore => ({ passed: 0, runs: 0, tokens: 0, ms: 0, replies: [] });
+  const empty = (): ProviderScore => ({ passed: 0, runs: 0, unanswered: 0, tokens: 0, ms: 0, replies: [] });
   const results: TurnResult[] = [];
   for (const turn of turns) {
     const scores = { kimi: empty(), haiku: empty() };
@@ -198,6 +202,7 @@ export async function runParity(providers: Provider[], turns: ParityTurn[], runs
         score.runs += 1;
         score.ms += answer.ms;
         score.tokens += tokensOf(answer.completion?.usage);
+        if (!reply) score.unanswered += 1;
         if (reply && turn.passes(reply)) score.passed += 1;
         else score.replies.push(describeReply(reply));
       }
@@ -206,11 +211,26 @@ export async function runParity(providers: Provider[], turns: ParityTurn[], runs
   }
   const total = (name: ProviderName) => results.reduce((sum, turn) => {
     const score = turn.scores[name];
-    return { passed: sum.passed + score.passed, runs: sum.runs + score.runs, tokens: sum.tokens + score.tokens, ms: sum.ms + score.ms };
-  }, { passed: 0, runs: 0, tokens: 0, ms: 0 });
+    return { passed: sum.passed + score.passed, runs: sum.runs + score.runs, unanswered: sum.unanswered + score.unanswered, tokens: sum.tokens + score.tokens, ms: sum.ms + score.ms };
+  }, { passed: 0, runs: 0, unanswered: 0, tokens: 0, ms: 0 });
+  const totals = { kimi: total("kimi"), haiku: total("haiku") };
   const worse = results.filter((turn) => turn.scores.haiku.passed < turn.scores.kimi.passed).map((turn) => turn.name);
   const models = { kimi: providers.find((item) => item.name === "kimi")?.model ?? "", haiku: providers.find((item) => item.name === "haiku")?.model ?? "" };
-  return { models, runs, turns: results, totals: { kimi: total("kimi"), haiku: total("haiku") }, parity: worse.length === 0, worse };
+  const invalid = invalidReasons(totals);
+  return { models, runs, turns: results, totals, parity: invalid.length === 0 && worse.length === 0, worse, invalid };
+}
+
+function invalidReasons(totals: Record<ProviderName, Omit<ProviderScore, "replies">>): string[] {
+  const reasons: string[] = [];
+  for (const name of ["kimi", "haiku"] as const) {
+    const score = totals[name];
+    if (score.runs === 0) reasons.push(`${name} was never asked`);
+    else if (score.unanswered > 0) reasons.push(`${name} gave no answer on ${score.unanswered} of ${score.runs} runs`);
+    else if (score.passed === 0) reasons.push(`${name} passed none of its ${score.runs} runs`);
+  }
+  const kimi = totals.kimi;
+  if (kimi.runs > 0 && kimi.unanswered === 0 && kimi.passed > 0 && kimi.passed < kimi.runs * KIMI_FLOOR) reasons.push(`kimi passed only ${kimi.passed} of ${kimi.runs} runs, below the ${KIMI_FLOOR * 100}% floor, so the turns or the request shape are suspect`);
+  return reasons;
 }
 
 export type LiveSettings = { accountId: string; token: string; gatewayId: string; kimiModel?: string; haikuModel?: string };
@@ -249,7 +269,7 @@ export function liveProviders(settings: LiveSettings, fetcher: Fetcher = (url, i
       if (!body) return null;
       const response = await fetcher(`https://gateway.ai.cloudflare.com/v1/${settings.accountId}/${settings.gatewayId}/anthropic/v1/messages`, {
         method: "POST",
-        headers: { "cf-aig-authorization": `Bearer ${settings.token}`, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json", "cf-aig-collect-log": "false" },
+        headers: { "cf-aig-authorization": `Bearer ${settings.token}`, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json", "cf-aig-collect-log": "false", "cf-aig-no-wholesale": "true" },
         body: JSON.stringify(body),
       });
       if (!response.ok) return null;
@@ -267,6 +287,7 @@ export function parityTable(report: ParityReport): string {
   }
   const { kimi, haiku } = report.totals;
   lines.push(`total: kimi ${kimi.passed}/${kimi.runs} (${kimi.tokens} tokens, ${kimi.ms} ms)  haiku ${haiku.passed}/${haiku.runs} (${haiku.tokens} tokens, ${haiku.ms} ms)`);
-  lines.push(report.parity ? "parity: Claude matches or beats Kimi on every turn" : `parity: NO, Claude is worse on: ${report.worse.join("; ")}`);
+  if (report.invalid.length) lines.push(`eval invalid, not a parity result: ${report.invalid.join("; ")}`);
+  else lines.push(report.parity ? "parity: Claude matches or beats Kimi on every turn" : `parity: NO, Claude is worse on: ${report.worse.join("; ")}`);
   return lines.join("\n");
 }

@@ -19,6 +19,7 @@ describe.runIf(live)("Claude Haiku against Kimi on recorded later.dog turns, liv
       const { writeFile } = await import(fsModule);
       await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
     }
+    expect(report.invalid).toEqual([]);
     expect(report.worse).toEqual([]);
   }, 600_000);
 });

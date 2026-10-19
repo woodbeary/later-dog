@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
 import { AI_BUSY, AI_WORKERS_MODEL, chatRequest, streamedTokens, usableStream, type ChatRequest } from "../src/ai";
-import { AI_ANTHROPIC_MODEL, chatCompletion, chatCompletionStream, messagesRequest } from "../src/anthropic";
+import { AI_ANTHROPIC_MODEL, ANTHROPIC_TOKENS_TOTAL_PER_DAY, anthropicBudget, anthropicGatewayRequest, chatCompletion, chatCompletionStream, claudeToolId, messagesRequest } from "../src/anthropic";
 import { DAY } from "../src/trial";
 import { apiRequest, body, siteverify, startTrial, trialKey, world, viaGateway } from "./fakes";
 
@@ -122,6 +122,29 @@ describe("the Claude request", () => {
     expect(translated({ tools: [ACTION_TOOL], tool_choice: "none" })).toMatchObject({ tool_choice: { type: "none" } });
     expect(translated({ tool_choice: "required" })).not.toHaveProperty("tool_choice");
     expect(translated({ response_format: { type: "text" }, reasoning_effort: "xhigh" })).not.toHaveProperty("output_config");
+    expect(translated({ reasoning_effort: "constructor" })).not.toHaveProperty("output_config");
+    expect(translated({ reasoning_effort: "__proto__" })).not.toHaveProperty("output_config");
+  });
+
+  it("gives tool-call ids Kimi wrote a form Claude accepts, the same on the call and on its result", () => {
+    const kimiCall = (id: string) => ({ id, type: "function", function: { name: "computer_list", arguments: "{}" } });
+    const history = [
+      { role: "user", content: "Which computers do I have?" },
+      { role: "assistant", content: null, tool_calls: [kimiCall("functions.computer_list:0"), kimiCall("functions:computer.list_0"), kimiCall("call_9")] },
+      { role: "tool", tool_call_id: "functions.computer_list:0", content: "[]" },
+      { role: "tool", tool_call_id: "functions:computer.list_0", content: "[]" },
+      { role: "tool", tool_call_id: "call_9", content: "[]" },
+    ];
+    const request = messagesRequest({ model: "m", stream: false, max_tokens: 10, messages: history } as ChatRequest, AI_ANTHROPIC_MODEL)!;
+    const uses = request.messages[1]!.content.map((block) => block.id);
+    const results = request.messages[2]!.content.map((block) => block.tool_use_id);
+    expect(results).toEqual(uses);
+    for (const id of uses) expect(id).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(new Set(uses).size).toBe(3);
+    expect(uses[0]).toMatch(/^functions_computer_list_0_[a-z0-9]+$/);
+    expect(uses[2]).toBe("call_9");
+    expect(claudeToolId("functions.computer_list:0")).toBe(uses[0]);
+    expect(claudeToolId("toolu_01A-b")).toBe("toolu_01A-b");
   });
 
   it("leaves to Kimi what it cannot carry over faithfully", () => {
@@ -140,6 +163,8 @@ describe("the Claude request", () => {
     expect(plain([hello], { response_format: { type: "json_object" } })).toBeNull();
     expect(plain([hello], { stop: [1] })).toBeNull();
     expect(plain([hello], { tools: [LIST_TOOL], tool_choice: "sometimes" })).toBeNull();
+    expect(plain([hello], { tools: [{ type: "function", function: { name: "mcp.files:read" } }] })).toBeNull();
+    expect(plain([hello, { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "mcp.files:read", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c", content: "x" }])).toBeNull();
   });
 });
 
@@ -176,6 +201,21 @@ describe("the Claude answer", () => {
     expect(await streamedTokens(chatCompletionStream(sseBody(HAIKU_STREAM)))).toBe(1000);
   });
 
+  it("streams a tool call Claude gave no input as empty JSON arguments", async () => {
+    const noInput = [
+      HAIKU_STREAM[0],
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_3", name: "computer_list", input: {} } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 5 } },
+      { type: "message_stop" },
+    ];
+    const sent = frames(await new Response(chatCompletionStream(sseBody(noInput))).text());
+    expect(sent.slice(0, 2).map((frame) => frame.choices[0].delta)).toEqual([
+      { role: "assistant", tool_calls: [{ index: 0, id: "toolu_3", type: "function", function: { name: "computer_list", arguments: "" } }] },
+      { tool_calls: [{ index: 0, function: { arguments: "{}" } }] },
+    ]);
+  });
+
   it("opens with an error when Claude refuses or fails before saying anything, and hides provider error text", async () => {
     const refused = [HAIKU_STREAM[0], { type: "message_delta", delta: { stop_reason: "refusal" }, usage: { output_tokens: 0 } }, { type: "message_stop" }];
     expect(await usableStream(chatCompletionStream(sseBody(refused)))).toBeNull();
@@ -210,9 +250,10 @@ async function service(vars: Record<string, string>, claude: Upstream = "ok") {
   expect((await startTrial(w, key)).status).toBe(200);
   const keySha256 = await sha256Hex(key);
   const registry = w.trials.instances.get("trials") as unknown as { ctx: DurableObjectState };
-  const used = () => registry.ctx.storage.sql.exec<{ used: number }>("SELECT used FROM usage WHERE key_sha256 = ? AND kind = 'ai_tokens'", keySha256).toArray()[0]?.used ?? 0;
+  const usedOf = (kind: string) => registry.ctx.storage.sql.exec<{ used: number }>("SELECT used FROM usage WHERE key_sha256 = ? AND kind = ?", keySha256, kind).toArray()[0]?.used ?? 0;
+  const used = () => usedOf("ai_tokens");
   const claudeCalls = () => gatewayRun.mock.calls.filter(([request]) => request.provider === "anthropic");
-  return { w, key, gatewayRun, run, used, claudeCalls };
+  return { w, key, gatewayRun, run, used, usedOf, claudeCalls };
 }
 
 const ask = (stream: boolean, extra: Record<string, unknown> = {}) => ({ model: "kimi-k2.6", stream, messages: computerTurns, tools: [ACTION_TOOL, LIST_TOOL], ...extra });
@@ -229,37 +270,43 @@ describe("Claude Haiku first", () => {
   });
 
   it("answers first through the AI Gateway's Anthropic endpoint with the gateway's stored key, and charges its tokens", async () => {
-    const { w, key, run, gatewayRun, used } = await service({ ANTHROPIC_FIRST: "1", XAI_API_KEY: "xai-test" });
+    const { w, key, run, gatewayRun, used, usedOf } = await service({ ANTHROPIC_FIRST: "1", XAI_API_KEY: "xai-test" });
     const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false, { temperature: 0 }) }));
     expect(response.status).toBe(200);
     expect((await body(response)).choices[0]).toMatchObject({ finish_reason: "tool_calls", message: { content: "Clicking it.", tool_calls: [{ function: { name: "computer_action" } }] } });
     expect(run).not.toHaveBeenCalled();
     expect(gatewayRun).toHaveBeenCalledTimes(1);
     const sent = gatewayRun.mock.calls[0]![0] as unknown as { provider: string; endpoint: string; headers: Record<string, unknown>; query: Record<string, unknown> };
-    expect(sent).toMatchObject({ provider: "anthropic", endpoint: "v1/messages", headers: { "anthropic-version": "2023-06-01", "cf-aig-collect-log": false, "cf-aig-metadata": JSON.stringify((await viaGateway(key)).gateway.metadata) } });
+    expect(sent).toMatchObject({ provider: "anthropic", endpoint: "v1/messages", headers: { "anthropic-version": "2023-06-01", "cf-aig-collect-log": false, "cf-aig-no-wholesale": true, "cf-aig-request-timeout": 120_000, "cf-aig-metadata": JSON.stringify((await viaGateway(key)).gateway.metadata) } });
     expect(Object.keys(sent.headers).map((name) => name.toLowerCase())).not.toEqual(expect.arrayContaining(["authorization"]));
     expect(Object.keys(sent.headers).map((name) => name.toLowerCase())).not.toContain("x-api-key");
     expect(sent.query).toMatchObject({ model: AI_ANTHROPIC_MODEL, stream: false, max_tokens: 8_000, thinking: { type: "disabled" } });
     expect(sent.query).not.toHaveProperty("temperature");
     expect(used()).toBe(42);
+    expect(usedOf("anthropic_tokens")).toBe(42);
   });
 
   it("streams Claude's answer as OpenAI chunks and charges what the stream reports", async () => {
-    const { w, key, run, used } = await service({ ANTHROPIC_FIRST: "1" });
+    const { w, key, run, used, usedOf, gatewayRun } = await service({ ANTHROPIC_FIRST: "1" });
     const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(true) }));
+    expect(gatewayRun.mock.calls[0]![0]).toMatchObject({ headers: { "cf-aig-request-timeout": 20_000, "cf-aig-no-wholesale": true } });
     expect(response.headers.get("content-type")).toBe("text/event-stream");
     expect(await response.text()).toContain('"content":"Clicking"');
     await Promise.all(w.background);
     expect(run).not.toHaveBeenCalled();
     expect(used()).toBe(1000);
+    expect(usedOf("anthropic_tokens")).toBe(1000);
   });
 
   it("falls back to Kimi when Claude is down, refuses, or gets a request it cannot carry", async () => {
     for (const [claude, stream] of [["down", false], ["refuses", false], ["refuses", true]] as const) {
-      const { w, key, run, claudeCalls } = await service({ ANTHROPIC_FIRST: "1" }, claude);
+      const { w, key, run, claudeCalls, used, usedOf } = await service({ ANTHROPIC_FIRST: "1" }, claude);
       const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(stream) }));
       expect(response.status).toBe(200);
       expect(await response.text()).toContain("Kimi");
+      await Promise.all(w.background);
+      expect(usedOf("anthropic_tokens")).toBe(0);
+      expect(used()).toBe(7);
       expect(claudeCalls()).toHaveLength(1);
       expect(run).toHaveBeenCalledTimes(1);
     }
@@ -268,6 +315,22 @@ describe("Claude Haiku first", () => {
     expect((await body(prefill)).choices[0].message.content).toBe("Kimi");
     expect(claudeCalls()).toHaveLength(0);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops asking Claude once its own daily token total is used up, and Kimi answers from the same allowance", async () => {
+    expect(anthropicBudget({} as Env)).toMatchObject({ kind: "anthropic_tokens", total: ANTHROPIC_TOKENS_TOTAL_PER_DAY });
+    expect(anthropicBudget({ ANTHROPIC_TOKENS_PER_DAY: "0" } as unknown as Env).total).toBe(0);
+    expect(anthropicBudget({ ANTHROPIC_TOKENS_PER_DAY: "lots" } as unknown as Env).total).toBe(ANTHROPIC_TOKENS_TOTAL_PER_DAY);
+    for (const cap of ["0", "10"]) {
+      const { w, key, run, claudeCalls, used, usedOf } = await service({ ANTHROPIC_FIRST: "1", ANTHROPIC_TOKENS_PER_DAY: cap });
+      const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false) }));
+      expect((await body(response)).choices[0].message.content).toBe("Kimi");
+      expect(claudeCalls()).toHaveLength(0);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(used()).toBe(7);
+      expect(usedOf("anthropic_tokens")).toBe(0);
+    }
+    expect(anthropicGatewayRequest(translated({ stream: false })!).headers).toMatchObject({ "cf-aig-no-wholesale": true, "cf-aig-request-timeout": 120_000 });
   });
 
   it("keeps Grok first when a home key picks a Grok model", async () => {

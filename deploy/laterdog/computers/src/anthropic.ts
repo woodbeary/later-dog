@@ -1,8 +1,14 @@
 import { AI_BUSY_ERROR, AI_MAX_OUTPUT_TOKENS, type ChatRequest } from "./ai";
+import type { TokenBudget } from "./usage-reserve";
 
 export const AI_ANTHROPIC_MODEL = "claude-haiku-5-5";
 export const ANTHROPIC_VERSION = "2023-06-01";
-const EFFORTS: Record<string, "low" | "medium" | "high"> = { none: "low", minimal: "low", low: "low", medium: "medium", high: "high" };
+export const ANTHROPIC_TOKENS_TOTAL_PER_DAY = 40_000_000;
+export const ANTHROPIC_STREAM_FIRST_BYTE_MS = 20_000;
+export const ANTHROPIC_ANSWER_MS = 120_000;
+const EFFORTS = new Map<string, "low" | "medium" | "high">([["none", "low"], ["minimal", "low"], ["low", "low"], ["medium", "medium"], ["high", "high"]]);
+const TOOL_ID = /^[A-Za-z0-9_-]+$/;
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 const DATA_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.*)$/;
 
 type Block = Record<string, unknown>;
@@ -18,6 +24,22 @@ export function anthropicFirst(env: Env): boolean {
 
 export function anthropicModel(env: Env): string {
   return env.TRIAL_AI_ANTHROPIC_MODEL?.trim() || AI_ANTHROPIC_MODEL;
+}
+
+export function anthropicBudget(env: Env): TokenBudget {
+  const set = env.ANTHROPIC_TOKENS_PER_DAY?.trim() ?? "";
+  const total = /^\d+$/.test(set) ? Number.parseInt(set, 10) : ANTHROPIC_TOKENS_TOTAL_PER_DAY;
+  return { kind: "anthropic_tokens", perKey: total, perFullKey: total, total };
+}
+
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(36);
+}
+
+export function claudeToolId(id: string): string {
+  return TOOL_ID.test(id) ? id : `${id.replace(/[^A-Za-z0-9_-]/g, "_")}_${fnv1a(id)}`;
 }
 
 function partBlock(part: unknown): Block | null | "skip" {
@@ -48,7 +70,7 @@ function systemText(content: unknown): string | null {
 }
 
 function toolUse(call: unknown): Block | null {
-  if (!isRecord(call) || call.type !== "function" || typeof call.id !== "string" || !call.id || !isRecord(call.function) || typeof call.function.name !== "string") return null;
+  if (!isRecord(call) || call.type !== "function" || typeof call.id !== "string" || !call.id || !isRecord(call.function) || typeof call.function.name !== "string" || !TOOL_NAME.test(call.function.name)) return null;
   const raw = call.function.arguments;
   let input: unknown = raw;
   if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) input = {};
@@ -59,7 +81,7 @@ function toolUse(call: unknown): Block | null {
       return null;
     }
   }
-  return isRecord(input) ? { type: "tool_use", id: call.id, name: call.function.name, input } : null;
+  return isRecord(input) ? { type: "tool_use", id: claudeToolId(call.id), name: call.function.name, input } : null;
 }
 
 function messageBlocks(message: Record<string, unknown>): { role: Turn["role"]; blocks: Block[] } | null {
@@ -83,7 +105,7 @@ function messageBlocks(message: Record<string, unknown>): { role: Turn["role"]; 
     if (typeof message.tool_call_id !== "string" || !message.tool_call_id) return null;
     const content = contentBlocks(message.content);
     if (!content) return null;
-    return { role: "user", blocks: [{ type: "tool_result", tool_use_id: message.tool_call_id, ...(content.length ? { content } : {}) }] };
+    return { role: "user", blocks: [{ type: "tool_result", tool_use_id: claudeToolId(message.tool_call_id), ...(content.length ? { content } : {}) }] };
   }
   return null;
 }
@@ -117,7 +139,7 @@ function tools(value: unknown): Block[] | null {
   if (!Array.isArray(value)) return null;
   const out: Block[] = [];
   for (const tool of value) {
-    if (!isRecord(tool) || tool.type !== "function" || !isRecord(tool.function) || typeof tool.function.name !== "string") return null;
+    if (!isRecord(tool) || tool.type !== "function" || !isRecord(tool.function) || typeof tool.function.name !== "string" || !TOOL_NAME.test(tool.function.name)) return null;
     const parameters = tool.function.parameters;
     if (parameters !== undefined && !isRecord(parameters)) return null;
     out.push({
@@ -156,7 +178,7 @@ export function messagesRequest(request: ChatRequest, model: string): MessagesRe
   const stop = stopSequences(request.stop);
   const format = outputFormat(request.response_format);
   if (!conversation || !toolList || !stop || format === null) return null;
-  const effort = typeof request.reasoning_effort === "string" ? EFFORTS[request.reasoning_effort] : undefined;
+  const effort = typeof request.reasoning_effort === "string" ? EFFORTS.get(request.reasoning_effort) : undefined;
   const body: MessagesRequest = {
     model,
     max_tokens: typeof request.max_tokens === "number" ? request.max_tokens : AI_MAX_OUTPUT_TOKENS,
@@ -185,7 +207,8 @@ export function anthropicGatewayRequest(body: MessagesRequest) {
       "anthropic-version": ANTHROPIC_VERSION,
       "Content-Type": "application/json",
       "cf-aig-collect-log": false,
-      "cf-aig-request-timeout": 120_000,
+      "cf-aig-no-wholesale": true,
+      "cf-aig-request-timeout": body.stream ? ANTHROPIC_STREAM_FIRST_BYTE_MS : ANTHROPIC_ANSWER_MS,
     },
     query: body,
   };
@@ -239,6 +262,7 @@ export function chatCompletionStream(stream: ReadableStream<Uint8Array>): Readab
   const encoder = new TextEncoder();
   const usage: Usage = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
   const toolIndexes = new Map<number, number>();
+  const toolsWithInput = new Set<number>();
   let head: Record<string, unknown> = { id: "", created: nowSeconds(), model: "" };
   let buffer = "";
   let opened = false;
@@ -293,7 +317,16 @@ export function chatCompletionStream(stream: ReadableStream<Uint8Array>): Readab
         if (change.type === "text_delta" && typeof change.text === "string" && change.text) delta(controller, { content: change.text });
         const index = typeof event.index === "number" ? toolIndexes.get(event.index) : undefined;
         if (change.type === "input_json_delta" && index !== undefined && typeof change.partial_json === "string" && change.partial_json) {
+          toolsWithInput.add(index);
           delta(controller, { tool_calls: [{ index, function: { arguments: change.partial_json } }] });
+        }
+        return;
+      }
+      case "content_block_stop": {
+        const index = typeof event.index === "number" ? toolIndexes.get(event.index) : undefined;
+        if (index !== undefined && !toolsWithInput.has(index)) {
+          toolsWithInput.add(index);
+          delta(controller, { tool_calls: [{ index, function: { arguments: "{}" } }] });
         }
         return;
       }
