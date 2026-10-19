@@ -3,7 +3,8 @@ import { AI_TOKENS_PER_DAY, AI_TOKENS_TOTAL_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, GR
 import type { UsageKind } from "./decide";
 import type { TrialRegistry } from "./trial-registry";
 
-export const BYTES_PER_TOKEN_ESTIMATE = 3;
+export const RESERVE_BYTES_PER_TOKEN = 3;
+export const SIZE_CHECK_BYTES_PER_TOKEN = 4;
 export const IMAGE_TOKENS_ESTIMATE = 2_000;
 
 export type TokenBudget = { kind: UsageKind; perKey: number; perFullKey: number; total: number };
@@ -29,16 +30,15 @@ function withoutInlineImages(value: unknown, images: { count: number }): unknown
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutInlineImages(item, images)]));
 }
 
-export function promptTokens(request: ChatRequest): number {
+export function promptTokens(request: ChatRequest, bytesPerToken = RESERVE_BYTES_PER_TOKEN): number {
   const images = { count: 0 };
   const text = JSON.stringify(withoutInlineImages(request, images));
-  return Math.ceil(new TextEncoder().encode(text).byteLength / BYTES_PER_TOKEN_ESTIMATE) + images.count * IMAGE_TOKENS_ESTIMATE;
+  return Math.ceil(new TextEncoder().encode(text).byteLength / bytesPerToken) + images.count * IMAGE_TOKENS_ESTIMATE;
 }
 
 export function chatEstimate(request: ChatRequest): { prompt: number; reserve: number } {
-  const prompt = promptTokens(request);
   const output = typeof request.max_tokens === "number" ? request.max_tokens : 0;
-  return { prompt, reserve: prompt + output };
+  return { prompt: promptTokens(request, SIZE_CHECK_BYTES_PER_TOKEN), reserve: promptTokens(request, RESERVE_BYTES_PER_TOKEN) + output };
 }
 
 export interface Reservation {

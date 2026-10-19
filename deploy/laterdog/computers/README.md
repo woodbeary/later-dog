@@ -7,8 +7,11 @@ nothing but its snapshot. Waking it restores the files.
 
 ## Live deployment
 
-- API: `https://cloud.later.dog/v1`, the Worker's custom domain. Its `workers.dev` address and preview URLs are off
-  (`workers_dev` and `preview_urls` are `false`), so every request passes the zone's rules.
+- API: `https://cloud.later.dog/v1`, the Worker's custom domain. `wrangler.jsonc` turns its `workers.dev` address and
+  preview URLs off (`workers_dev` and `preview_urls` are `false`), so every request passes the zone's rules. The live
+  Worker still had both on when read on 2026-10-19; they go off with the next `wrangler deploy` of this config. Before
+  that deploy, run `scripts/deploy.sh` (or check that `~/.laterdog/computers.json` names `https://cloud.later.dog/v1`),
+  because a file written by an older `deploy.sh` may still name the `workers.dev` address.
 - Worker `laterdog-computers`, version `2c2a5686-59f7-4f6e-88cc-77c83a6e998f` (deployed 2026-10-16).
 - Image `laterdog-computers-dogcomputer-desktop@sha256:4b84bac6db3e5c4352521c623036fa01415fcb6b0530b34243f7f1d5c4f46ff7`,
   as that version names it (read from the Workers versions API on 2026-10-19). The container application itself showed
@@ -75,7 +78,7 @@ never call it, even with a leaked key.
 Errors are JSON `{ "error": { "code": "…", "message": "…" } }` with a matching status: 400 `invalid_*`, 401
 `unauthorized`, 403 `browser_origin` / `trial_size`, 404 `not_found` / `file_not_found` / `no_trial`, 405
 `method_not_allowed`, 409 `asleep` / `updating` / `limit_reached` / `is_directory` / `trial_ended` / `trial_used_up`, 413
-`too_large`, 502 `start_failed` / `snapshot_failed` / `pack_failed` / `screenshot_failed` / `container_error`, 503 `not_configured` /
+`too_large` / `prompt_too_large`, 502 `start_failed` / `snapshot_failed` / `pack_failed` / `screenshot_failed` / `container_error`, 503 `not_configured` /
 `trials_off` / `trial_unavailable`.
 
 A computer looks like:
@@ -310,10 +313,15 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   not its base64 text) plus `max_tokens`. When the answer's usage arrives it keeps only what was used, or the whole
   reservation if no usage is reported; when no model answers, it gives the reservation back. Concurrent calls therefore
   cannot overshoot the allowance.
-- Bodies over 1 MB and prompts estimated over 100,000 tokens get 413 `too_large`. Output is capped at 8,000 tokens.
+- Bodies over 1 MB get 413 `too_large`. Prompts over 100,000 tokens get 413 `prompt_too_large`, measured as the
+  request's JSON size divided by 4 (inline images still 2,000 each): the same bytes-per-token the desktop uses before it
+  compacts a chat at 80% of the free models' 100,000-token window, so a chat compacts well before it reaches the cap. The
+  reservation keeps the stricter divide-by-3. Output is capped at 8,000 tokens.
 - Asking for a `grok…` model sends a home or plan key to Grok first, from its own allowance of 200,000 Grok tokens a day
   (20,000,000 for all keys). When that is used up, the request goes to Kimi. A free trial key's Grok pick goes to Kimi;
   it reaches Grok only when Kimi does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
+  Grok used as Kimi's fallback, or first through `TRIAL_AI_FIRST`, is charged to the chat allowance above, not to the
+  Grok allowance, so the 20,000,000 Grok total covers only Grok picked by name.
 - When the rate limiter (`INCLUDED_LIMIT`, `TRIAL_FORM_LIMIT`) cannot be reached, chat, speech, dictation and trial
   starts are refused with 429 rather than allowed. Decisions, typing suggestions and the computers API stay open.
 - Requests go through the AI Gateway named by `AI_GATEWAY_ID` (`default`), with logging off. Worker logs and traces

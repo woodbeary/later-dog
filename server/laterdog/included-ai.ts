@@ -25,12 +25,13 @@ const DAILY = `You've used today's free messages. They come back tomorrow, or si
 const BUSY = `The free model is busy right now. Try again in a minute, or sign in to ${ACCOUNTS}.`;
 const FULL_TODAY = `The free models are at today's limit for everyone. They're back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
 const TOO_LARGE = "That was too much for the free model to take in at once, most likely a large screenshot. Try again, or start a new chat.";
+const CHAT_TOO_LONG = `This chat is now too long for the free model. Start a new chat, or sign in to ${ACCOUNTS} to keep going here.`;
 
 export function includedAiError(status: number, body: string): string | undefined {
   let code = "";
   try { code = String((JSON.parse(body) as { error?: { code?: unknown } }).error?.code ?? ""); } catch { code = ""; }
   if (status === 401) return ended();
-  if (status === 413) return TOO_LARGE;
+  if (status === 413) return code === "prompt_too_large" ? CHAT_TOO_LONG : TOO_LARGE;
   if (status === 429 && code === "daily_limit") return DAILY;
   if (code === "busy_today") return FULL_TODAY;
   if (status === 429 || status === 503 || status === 502) return BUSY;

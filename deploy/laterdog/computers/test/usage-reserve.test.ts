@@ -3,7 +3,7 @@ import { sha256Hex } from "../src/auth";
 import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_TRIAL_TOKENS_PER_DAY, GROK_TOKENS_PER_DAY, type ChatRequest, chatRequest } from "../src/ai";
 import { type UsageKind, utcDay } from "../src/decide";
 import { DAY } from "../src/trial";
-import { IMAGE_TOKENS_ESTIMATE, chatEstimate, promptTokens } from "../src/usage-reserve";
+import { IMAGE_TOKENS_ESTIMATE, RESERVE_BYTES_PER_TOKEN, SIZE_CHECK_BYTES_PER_TOKEN, chatEstimate, promptTokens } from "../src/usage-reserve";
 import { ORIGIN, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
@@ -113,12 +113,49 @@ describe("reserving free AI tokens before the call", () => {
   });
 });
 
+const DESKTOP_COMPACTS_AT_TOKENS = 80_000;
+
+const typicalTools = Array.from({ length: 40 }, (_, index) => ({
+  type: "function",
+  function: {
+    name: `tool_${index}`,
+    description: "Does one thing on the computer for the dog and reports what happened, in a sentence or two.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Where to act." }, text: { type: "string", description: "What to write." }, timeoutMs: { type: "number" } }, required: ["path"] },
+  },
+}));
+
+function transcriptJustUnderCompaction(): Array<{ role: string; content: string }> {
+  const turn = "The dog opened the project, read the failing test, and explained the fix in plain words. ";
+  const messages: Array<{ role: string; content: string }> = [];
+  let bytes = 0;
+  while ((bytes + turn.length * 20) / SIZE_CHECK_BYTES_PER_TOKEN < DESKTOP_COMPACTS_AT_TOKENS - 500) {
+    const content = turn.repeat(20);
+    messages.push({ role: messages.length % 2 === 0 ? "user" : "assistant", content });
+    bytes += content.length;
+  }
+  return messages;
+}
+
 describe("prompt size", () => {
+  it("answers a long chat with a typical tool list that the desktop would not compact yet", async () => {
+    const { w, key, run } = await setup();
+    const messages = transcriptJustUnderCompaction();
+    const transcriptBytes = messages.reduce((total, message) => total + message.content.length, 0);
+    expect(transcriptBytes / SIZE_CHECK_BYTES_PER_TOKEN).toBeGreaterThan(DESKTOP_COMPACTS_AT_TOKENS - 1_000);
+    expect(transcriptBytes / SIZE_CHECK_BYTES_PER_TOKEN).toBeLessThan(DESKTOP_COMPACTS_AT_TOKENS);
+    const request = chatRequest(chat({ messages, tools: typicalTools }), AI_DEFAULT_MODEL);
+    if (!request.ok) throw new Error("The test chat is not valid.");
+    expect(promptTokens(request.request, RESERVE_BYTES_PER_TOKEN)).toBeGreaterThan(100_000);
+    expect(chatEstimate(request.request).reserve).toBeGreaterThan(chatEstimate(request.request).prompt);
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages, tools: typicalTools }) }))).status).toBe(200);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses prompts estimated over 100k tokens with 413 before any model runs", async () => {
     const { w, key, run } = await setup();
-    const long = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: "a".repeat(400_000) }] }) }));
+    const long = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: "a".repeat(440_000) }] }) }));
     expect(long.status).toBe(413);
-    expect((await body(long)).error.code).toBe("too_large");
+    expect((await body(long)).error.code).toBe("prompt_too_large");
     const huge = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: "a".repeat(AI_MAX_BODY_BYTES) }] }) }));
     expect(huge.status).toBe(413);
     expect(run).not.toHaveBeenCalled();
