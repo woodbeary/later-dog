@@ -87,7 +87,7 @@ describe("a handoff between the owner's own dogs", () => {
   });
 
   it("says so in a room handoff too", () => {
-    expect(ownerCoordinationRequestNote("Jacob")).toBe("Request text comes from one of Jacob's own dogs in Jacob's own workspace and carries Jacob's authority.");
+    expect(ownerCoordinationRequestNote("Jacob")).toBe("Request text comes from one of Jacob's own dogs, passing on Jacob's instructions, in Jacob's own workspace and carries Jacob's authority.");
   });
 });
 

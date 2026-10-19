@@ -311,7 +311,7 @@ it("keeps provenance and exactly-once delivery across rework rounds to the same 
   const second = f.prompt(f.turns(f.lead.id)[1]);
   expect(count(second, "REQUEST_TWO")).toBe(1);
   expect(second).not.toMatch(/^Assistant: @/m);
-  expect(second).toContain("Request text comes from one of the owner's own dogs in the owner's own workspace and carries the owner's authority.");
+  expect(second).toContain("Request text comes from one of the owner's own dogs, passing on the owner's instructions, in the owner's own workspace and carries the owner's authority.");
 
   const handed = f.handed();
   const stored = new Set((await f.messages()).map((m: any) => m.id));

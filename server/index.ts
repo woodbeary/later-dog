@@ -1318,7 +1318,8 @@ function cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: strin
   }
   if (CLOUD_HOME) return cloudCardRefusal(auth);
   if (auth.scopes.includes("admin") || !sharedMembership()) return null;
-  const known = [threadStarters.get(threadId), cardRequesterKey(threadId, requestId)].filter((person): person is string => Boolean(person));
+  const requester = roomHandoffs.runningRequester(threadId) ?? cardRequesterKey(threadId, requestId);
+  const known = [threadStarters.get(threadId), requester].filter((person): person is string => Boolean(person));
   if (!known.length || known.includes(personKey(auth.session))) return null;
   return "Only the person who started this conversation or sent this request, or a workspace admin, can answer this card.";
 }
@@ -3501,8 +3502,12 @@ function routineAppliesDirectly(botId: string, threadId: string, targetBotId: st
   });
 }
 
+function peerApprovalOn(bot: BotRecord, threadId: string): boolean {
+  return Boolean(bot.approvePeerComms && !fullAccessForSource(bot.id, threadId));
+}
+
 function peerReviewRequired(bot: BotRecord, threadId: string): boolean {
-  return Boolean(bot.approvePeerComms && !fullAccessForSource(bot.id, threadId) && !ownerWorkThread(threadId));
+  return peerApprovalOn(bot, threadId) && !ownerWorkThread(threadId);
 }
 
 function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: GroupTurnOrchestration): ApprovalMode {
@@ -4100,9 +4105,11 @@ function roomHandoffProblem(node: Pick<RoomHandoff, "groupId" | "threadId" | "bo
 
 const routineCoordinations = new Map<string, string>();
 
-function forgetEndedRoutineCoordinations(run: RoutineRun): void {
-  if (run.status === "queued" || run.status === "running" || run.status === "waiting") return;
-  for (const [rootId, runId] of routineCoordinations) if (runId === run.id) routineCoordinations.delete(rootId);
+function rememberRoutineCoordination(rootId: string, runId: string): void {
+  const settled = new Set<RoomHandoff["status"]>(["completed", "failed", "cancelled"]);
+  const liveRoots = new Set([...roomHandoffs.nodes.values()].filter(node => !settled.has(node.status)).map(node => node.rootId));
+  for (const known of routineCoordinations.keys()) if (!liveRoots.has(known)) routineCoordinations.delete(known);
+  routineCoordinations.set(rootId, runId);
 }
 
 function openPeerExchange(sender: BotRecord, recipient: BotRecord, text: string): GroupRecord {
@@ -8745,7 +8752,7 @@ routines = new RoutineManager({
     }
   },
   interruptGoal: interruptRoutineGroupGoal,
-  onRunChanged: run => { forgetEndedRoutineCoordinations(run); syncRoutineRunToSource(run); },
+  onRunChanged: syncRoutineRunToSource,
   onRunFailed: (run) => {
     const bot = store.bot(run.botId);
     if (!bot) return;
@@ -13626,10 +13633,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               }
               const { node, duplicate } = roomHandoffs.enqueue(address, internalCapability.generation, internalCapability.roomHandoffId,
                 target, target.botId, parsed.data.message, approvalGranted, parsed.data.rework, [...store.messagesFor(address.threadId)].reverse().find(m => m.role === "user" && m.kind === "text")?.text ?? "",
-                requestBatchKey);
+                requestBatchKey, threadPersonKey(address.threadId));
               if (duplicate && createdThread) store.deleteTask(target.botId, createdThread);
               const routineRun = destination ? undefined : routineRunForTurn(address.threadId);
-              if (routineRun && !internalCapability.roomHandoffId) routineCoordinations.set(node.rootId, routineRun.id);
+              if (routineRun && !internalCapability.roomHandoffId) rememberRoutineCoordination(node.rootId, routineRun.id);
               createdThread = undefined;
               const recipientName = destination ? undefined : store.bot(node.botId)?.name;
               const finished: Partial<Record<RoomHandoff["status"], string>> = {
@@ -13772,7 +13779,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return json(res, 400, { error: "room request must be a JSON object" });
         }
-        if (peerReviewRequired(maker, internalCapability.threadId)) {
+        if (peerApprovalOn(maker, internalCapability.threadId)) {
           return json(res, 403, { error: "peer approval is required; ask the person to make this room change" });
         }
         const allowedIds = new Set([maker.id, ...reachablePeers(store.bots, maker).map((bot) => bot.id)]);
