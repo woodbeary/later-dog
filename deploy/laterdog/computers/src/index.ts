@@ -3,7 +3,8 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_TOKENS_PER_DAY, AI_TOKENS_TOTAL_PER_DAY, AI_WORKERS_MODEL, chatRequest, grokRequest, openAiStream, plainErrors, streamedTokens, tokensOf, usableStream, workersInput, type ChatRequest } from "./ai";
+import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_WORKERS_MODEL, chatRequest, grokRequest, openAiStream, plainErrors, streamedTokens, tokensOf, usableStream, workersInput, type ChatRequest } from "./ai";
+import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
 import { FILE_MAX_BYTES, JSON_MAX_BYTES, parseCreate, parseExec, parseIdempotencyKey, parsePath, parseRename } from "./inputs";
@@ -15,6 +16,7 @@ import {
   TRIAL_CLAIM,
   TRIAL_FORM_MAX_BYTES,
   TRIAL_TOKEN,
+  TURNSTILE_TOKEN_MAX_CHARS,
   type TrialRecord,
   allowedCountry,
   networkDigest,
@@ -30,8 +32,10 @@ import { trialPage, trialPageHeaders } from "./trial-page";
 import { type PlanRow, planPolicy, trials } from "./trial-registry";
 import { cancelSubscription, createPlanLink, customerPlan, orderCustomer, paidThrough, squareConfigured, subscription } from "./square";
 import { messagePage, newNonce } from "./viewer";
-import { VOICE_CHARS_PER_DAY, VOICE_MODEL, audioBytes, elevenLabsRequest, includedVoices, speechRequest, voiceInput } from "./voice";
-import { TRANSCRIBE_MAX_BYTES, TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY, TRANSCRIBE_SECONDS_TOTAL_PER_DAY, transcribeInput, transcriptFrom, transcriptionRequest } from "./transcribe";
+import { AURA_FORMAT, ELEVENLABS_ENGINE, type ElevenLabsVoice, type SpeechRequest, VOICE_CHARS_PER_DAY, VOICE_MODEL, audioBytes, auraSpeaker, elevenLabsRequest, elevenLabsVoice, includedVoices, speechRequest, voiceInput } from "./voice";
+import { TRANSCRIBE_MAX_BYTES, TRANSCRIBE_SECONDS_PER_DAY, TRANSCRIBE_SECONDS_TOTAL_PER_DAY, takesGateway, transcribeInput, transcribeModel, transcriptFrom, transcriptionRequest } from "./transcribe";
+import { type GatewayMetadata, gatewayId, gatewayMetadata, gatewayOptions, withMetadata } from "./gateway";
+import { type Audio, SpeechCache, type SpeechKey, edgeSpeechStore } from "./speech-cache";
 
 export { DogComputer } from "./computer";
 export { ComputerRegistry } from "./registry";
@@ -45,6 +49,10 @@ declare global {
     TRIAL_NETWORK_KEY?: string;
     AI_GATEWAY_ID?: string;
     ELEVENLABS_API_KEY?: string;
+    ELEVENLABS_MODE?: string;
+    ELEVENLABS_CHARS_PER_DAY?: string;
+    ELEVENLABS_TIERS?: string;
+    TRANSCRIBE_AI_MODEL?: string;
     SQUARE_ACCESS_TOKEN?: string;
     SQUARE_ENVIRONMENT?: string;
     XAI_API_KEY?: string;
@@ -68,12 +76,14 @@ const NO_COMPUTER: Refusal = { status: 404, code: "not_found", message: "No comp
 const NO_TRIAL: Refusal = { status: 401, code: "unauthorized", message: "This free trial has ended or has not started yet." };
 const TOO_MANY: Refusal = { status: 429, code: "rate_limited", message: "Too many requests from this network. Wait a minute, then try again." };
 
-async function allowed(limiter: RateLimit | undefined, key: string): Promise<boolean> {
+type LimiterDown = "allow" | "refuse";
+
+async function allowed(limiter: RateLimit | undefined, key: string, whenDown: LimiterDown = "allow"): Promise<boolean> {
   if (!limiter) return true;
   try {
     return (await limiter.limit({ key })).success;
   } catch {
-    return true;
+    return whenDown === "allow";
   }
 }
 
@@ -369,6 +379,8 @@ async function planDonePage(env: Env, url: URL): Promise<Response> {
   return page(202, "Almost there", "Square hasn't confirmed the payment yet. Refresh this page in a moment.");
 }
 
+const CHECK_NEEDED: Refusal = { status: 403, code: "check_needed", message: "Start the free trial from the page later.dog opens, which runs a quick browser check." };
+
 async function startTrialFromApp(request: Request, env: Env): Promise<Response> {
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   const policy = trialPolicy(env);
@@ -376,11 +388,18 @@ async function startTrialFromApp(request: Request, env: Env): Promise<Response> 
   if (!allowedCountry(policy, countryOf(request))) return apiError({ status: 403, code: "trials_not_here", message: "Free trials are not offered in your country yet." });
   const network = networkOf(request.headers.get("cf-connecting-ip") ?? undefined);
   if (!network) return apiError({ status: 400, code: "no_network", message: "Your network could not be identified." });
-  if (!(await allowed(env.TRIAL_FORM_LIMIT, network))) return apiError(TOO_MANY);
+  if (!(await allowed(env.TRIAL_FORM_LIMIT, network, "refuse"))) return apiError(TOO_MANY);
   const body = await readJson(request);
   if (!body.ok) return body.response;
-  const claim = (body.value as { claim?: unknown } | undefined)?.claim;
+  const fields = (body.value ?? {}) as { claim?: unknown; turnstile?: unknown };
+  const claim = fields.claim;
   if (typeof claim !== "string" || !TRIAL_CLAIM.test(claim)) return apiError({ status: 400, code: "invalid_claim", message: "Send { \"claim\": \"<64-character claim>\" }." });
+  const token = fields.turnstile;
+  if (typeof token !== "string" || token.length === 0 || token.length > TURNSTILE_TOKEN_MAX_CHARS) return apiError(CHECK_NEEDED);
+  const ip = request.headers.get("cf-connecting-ip") ?? undefined;
+  const verdict = await verifyTurnstile({ secret: env.TURNSTILE_SECRET_KEY?.trim() ?? "", token, ...(ip === undefined ? {} : { ip }), hostname: new URL(request.url).hostname, cdata: claim });
+  if (verdict === "unavailable") return apiError({ status: 502, code: "check_unavailable", message: "The browser check could not be confirmed. Try again in a minute." });
+  if (verdict === "failed") return apiError({ status: 403, code: "check_failed", message: "The browser check did not pass. Start the free trial from the page later.dog opens." });
   const activation = await trials(env).activate({
     keySha256: claim,
     network: await networkDigest(env.TRIAL_NETWORK_KEY?.trim() ?? "", network),
@@ -452,7 +471,7 @@ async function trialPageRequest(request: Request, env: Env, url: URL): Promise<R
   const ip = request.headers.get("cf-connecting-ip") ?? undefined;
   const network = networkOf(ip);
   if (!network) return page(400, "Your network could not be identified", "Try again from another network.");
-  if (!(await allowed(env.TRIAL_FORM_LIMIT, network))) return page(429, "Too many tries", "Wait a minute, then try again.");
+  if (!(await allowed(env.TRIAL_FORM_LIMIT, network, "refuse"))) return page(429, "Too many tries", "Wait a minute, then try again.");
   const verdict = await verifyTurnstile({
     secret: env.TURNSTILE_SECRET_KEY?.trim() ?? "",
     token: form.token,
@@ -486,8 +505,6 @@ function includedKey(request: Request): string | null {
   const token = request.headers.get("xi-api-key")?.trim() || bearerToken(request.headers.get("authorization"));
   return token && TRIAL_TOKEN.test(token) ? token : null;
 }
-
-const aiGateway = (env: Env) => ({ gateway: { id: env.AI_GATEWAY_ID?.trim() || "default", collectLog: false } });
 
 async function readBody(request: Request, limit: number): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
   let bytes: Uint8Array;
@@ -551,7 +568,7 @@ async function runDecision(env: Env, keySha256: string, decision: Decision, budg
     return apiError(allowance.refusal, allowance.refusal.status === 401 ? CHALLENGE : {});
   }
   try {
-    return json(await env.AI.run(clefModelId(decision), clefInput(decision), aiGateway(env)));
+    return json(await env.AI.run(clefModelId(decision), clefInput(decision), gatewayOptions(env, gatewayMetadata(keySha256, allowance.tier))));
   } catch (error) {
     console.error(`laterdog computers: decision failed: ${error instanceof Error ? error.message : String(error)}`);
     return apiError(INCLUDED_FAILED);
@@ -609,7 +626,7 @@ async function completeHandler(request: Request, env: Env): Promise<Response> {
   if (!allowance.ok) return apiError(allowance.refusal, allowance.refusal.status === 401 ? CHALLENGE : {});
   try {
     const model = env.TYPING_AI_MODEL?.trim() || COMPLETE_DEFAULT_MODEL;
-    const raw = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, completeInput(parsed.request), aiGateway(env));
+    const raw = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, completeInput(parsed.request), gatewayOptions(env, gatewayMetadata(keySha256, allowance.tier)));
     const completion = completionFrom(parsed.request.prefix, raw);
     return completion === null ? apiError(INCLUDED_FAILED) : json({ completion, model });
   } catch (error) {
@@ -621,15 +638,51 @@ async function completeHandler(request: Request, env: Env): Promise<Response> {
 async function voicesRequest(request: Request, env: Env): Promise<Response> {
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   if (!includedKey(request)) return apiError(NO_TRIAL, CHALLENGE);
-  return json({ voices: includedVoices(Boolean(env.ELEVENLABS_API_KEY?.trim())) });
+  return json({ voices: includedVoices(Boolean(elevenLabsVoice(env))) });
 }
 
-async function speakRequest(request: Request, env: Env, url: URL, voiceId: string): Promise<Response> {
+function audioResponse(audio: Audio, engine: "elevenlabs" | "aura", cached: boolean): Response {
+  return new Response(audio, { headers: { "content-type": "audio/mpeg", "cache-control": "no-store", "x-speech-engine": engine, "x-speech-cache": cached ? "hit" : "miss" } });
+}
+
+async function elevenLabsSpeech(env: Env, voice: ElevenLabsVoice, request: SpeechRequest, keySha256: string, metadata: GatewayMetadata, cache: SpeechCache): Promise<Response | null> {
+  const key: SpeechKey = { engine: ELEVENLABS_ENGINE, voice: request.voiceId, format: request.outputFormat, text: request.text };
+  const cached = await cache.find(key);
+  if (cached) return audioResponse(cached, "elevenlabs", true);
+  const budget = { kind: "elevenlabs_chars" as const, perKey: voice.charsPerDay, perFullKey: voice.charsPerDay, total: voice.charsPerDay };
+  const held = await reserveTokens(trials(env), keySha256, budget, request.text.length);
+  if (!held.ok) return null;
+  const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(elevenLabsRequest(request, voice.key), metadata)).catch((error: unknown) => {
+    console.error(`laterdog computers: speech failed: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  });
+  if (upstream?.ok && upstream.body) {
+    const [toClient, toCache] = upstream.body.tee();
+    cache.keep(key, toCache);
+    return audioResponse(toClient, "elevenlabs", false);
+  }
+  if (upstream) console.error(`laterdog computers: speech failed: ElevenLabs answered ${upstream.status}`);
+  await upstream?.body?.cancel().catch(() => {});
+  await held.reservation.refund();
+  return null;
+}
+
+async function auraSpeech(env: Env, request: SpeechRequest, metadata: GatewayMetadata, cache: SpeechCache): Promise<Response> {
+  const key: SpeechKey = { engine: VOICE_MODEL, voice: auraSpeaker(request), format: AURA_FORMAT, text: request.text };
+  const cached = await cache.find(key);
+  if (cached) return audioResponse(cached, "aura", true);
+  const bytes = await audioBytes(await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(VOICE_MODEL, voiceInput(request), gatewayOptions(env, metadata)));
+  if (!bytes || bytes.byteLength === 0) return apiError(INCLUDED_FAILED);
+  cache.keep(key, bytes);
+  return audioResponse(bytes, "aura", false);
+}
+
+async function speakRequest(request: Request, env: Env, url: URL, voiceId: string, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return apiError(TOO_MANY);
+  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
   const body = await readBody(request, 32 * 1024);
   if (!body.ok) return body.response;
   const parsed = speechRequest(voiceId, url.searchParams, body.value);
@@ -637,20 +690,15 @@ async function speakRequest(request: Request, env: Env, url: URL, voiceId: strin
   if (!env.AI) return apiError(NOT_INCLUDED);
   const allowance = await trials(env).allowUsage({ keySha256, kind: "voice_chars", amount: parsed.request.text.length, perKey: VOICE_CHARS_PER_DAY, total: VOICE_CHARS_TOTAL_PER_DAY });
   if (!allowance.ok) return apiError(allowance.refusal, allowance.refusal.status === 401 ? CHALLENGE : {});
+  const metadata = gatewayMetadata(keySha256, allowance.tier);
+  const cache = new SpeechCache(edgeSpeechStore(), url.origin, waitUntil);
   try {
-    const key = env.ELEVENLABS_API_KEY?.trim();
-    if (key) {
-      const upstream = await env.AI.gateway(aiGateway(env).gateway.id).run(elevenLabsRequest(parsed.request, key)).catch((error: unknown) => {
-        console.error(`laterdog computers: speech failed: ${error instanceof Error ? error.message : String(error)}`);
-        return null;
-      });
-      if (upstream?.ok && upstream.body) return new Response(upstream.body, { headers: { "content-type": "audio/mpeg", "cache-control": "no-store" } });
-      if (upstream) console.error(`laterdog computers: speech failed: ElevenLabs answered ${upstream.status}`);
-      await upstream?.body?.cancel().catch(() => {});
+    const voice = elevenLabsVoice(env);
+    if (voice?.tiers.includes(allowance.tier)) {
+      const spoken = await elevenLabsSpeech(env, voice, parsed.request, keySha256, metadata, cache);
+      if (spoken) return spoken;
     }
-    const bytes = await audioBytes(await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(VOICE_MODEL, voiceInput(parsed.request), aiGateway(env)));
-    if (!bytes || bytes.byteLength === 0) return apiError(INCLUDED_FAILED);
-    return new Response(bytes, { headers: { "content-type": "audio/mpeg", "cache-control": "no-store" } });
+    return await auraSpeech(env, parsed.request, metadata, cache);
   } catch (error) {
     console.error(`laterdog computers: speech failed: ${error instanceof Error ? error.message : String(error)}`);
     return apiError(INCLUDED_FAILED);
@@ -662,7 +710,7 @@ async function transcribeRequest(request: Request, env: Env): Promise<Response> 
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return apiError(TOO_MANY);
+  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
   const form = await readForm(request, TRANSCRIBE_MAX_BYTES + 64 * 1024);
   if (!form.ok) return form.response;
   const parsed = await transcriptionRequest(form.value);
@@ -671,7 +719,11 @@ async function transcribeRequest(request: Request, env: Env): Promise<Response> 
   const allowance = await trials(env).allowUsage({ keySha256, kind: "transcribe_seconds", amount: parsed.request.seconds, perKey: TRANSCRIBE_SECONDS_PER_DAY, total: TRANSCRIBE_SECONDS_TOTAL_PER_DAY });
   if (!allowance.ok) return apiError(allowance.refusal, allowance.refusal.status === 401 ? CHALLENGE : {});
   try {
-    const transcript = transcriptFrom(await (env.AI.run as (model: string, input: Record<string, unknown>) => Promise<unknown>)(TRANSCRIBE_MODEL, transcribeInput(parsed.request)));
+    const model = transcribeModel(env);
+    const run = env.AI.run.bind(env.AI) as (model: string, input: Record<string, unknown>, options?: unknown) => Promise<unknown>;
+    const input = transcribeInput(parsed.request, model);
+    const raw = takesGateway(model) ? await run(model, input, gatewayOptions(env, gatewayMetadata(keySha256, allowance.tier))) : await run(model, input);
+    const transcript = transcriptFrom(raw);
     return transcript ? json(transcript) : apiError(INCLUDED_FAILED);
   } catch (error) {
     console.error(`laterdog computers: transcription failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -683,9 +735,9 @@ type ChatAnswer = { stream: ReadableStream<Uint8Array> } | { answer: Record<stri
 
 const isAnswer = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value) && !(value instanceof ReadableStream);
 
-async function grokAnswer(env: Env, request: ChatRequest, key: string): Promise<ChatAnswer | null> {
+async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
   try {
-    const upstream = await env.AI.gateway(aiGateway(env).gateway.id).run(grokRequest(request, key));
+    const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(grokRequest(request, key), metadata));
     if (upstream.ok && upstream.body) {
       if (request.stream) {
         const stream = await usableStream(plainErrors(upstream.body));
@@ -706,10 +758,10 @@ async function grokAnswer(env: Env, request: ChatRequest, key: string): Promise<
   return null;
 }
 
-async function workersAnswer(env: Env, request: ChatRequest): Promise<ChatAnswer | null> {
+async function workersAnswer(env: Env, request: ChatRequest, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
   try {
     const model = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
-    const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), aiGateway(env));
+    const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), gatewayOptions(env, metadata));
     if (result instanceof ReadableStream) {
       const stream = await usableStream(openAiStream(result as ReadableStream<Uint8Array>));
       if (stream) return { stream };
@@ -724,40 +776,59 @@ async function workersAnswer(env: Env, request: ChatRequest): Promise<ChatAnswer
   return null;
 }
 
+const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", message: `The free model takes prompts of up to about ${AI_MAX_PROMPT_TOKENS / 1000}k tokens. Start a new chat or send less.` };
+
+type ChatAttempt = { provider: "grok" | "workers"; budget: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatAnswer | null> };
+
+function chatAttempts(env: Env, request: ChatRequest, asked: string): ChatAttempt[] {
+  const workers: ChatAttempt = { provider: "workers", budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, metadata) };
+  const key = env.XAI_API_KEY?.trim();
+  if (!key) return [workers];
+  const grok = (budget: TokenBudget): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata) });
+  if (asked.startsWith("grok")) return [grok(GROK_BUDGET), workers, grok(AI_BUDGET)];
+  if (!asked.startsWith("kimi") && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET), workers];
+  return [workers, grok(AI_BUDGET)];
+}
+
+function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: (work: Promise<unknown>) => void): Promise<Response> | Response {
+  if ("answer" in result) return reservation.settle(tokensOf(result.answer.usage)).then(() => json(result.answer));
+  const [toClient, toCount] = result.stream.tee();
+  waitUntil(streamedTokens(toCount).then((tokens) => reservation.settle(tokens)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
+  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+}
+
 async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return apiError(TOO_MANY);
+  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
   if (!env.AI) return apiError(NOT_INCLUDED);
   const body = await readBody(request, AI_MAX_BODY_BYTES);
   if (!body.ok) return body.response;
   const parsed = chatRequest(body.value, env.TRIAL_AI_MODEL?.trim() || AI_DEFAULT_MODEL);
   if (!parsed.ok) return apiError(parsed.refusal);
+  const estimate = chatEstimate(parsed.request);
+  if (estimate.prompt > AI_MAX_PROMPT_TOKENS) return apiError(PROMPT_TOO_LARGE);
   const registry = trials(env);
-  const left = await registry.usageLeft({ keySha256, kind: "ai_tokens", perKey: AI_TOKENS_PER_DAY, total: AI_TOKENS_TOTAL_PER_DAY });
-  if (!left.ok) return apiError(left.refusal, left.refusal.status === 401 ? CHALLENGE : {});
-  const charge = (amount: number) => registry.chargeUsage({ keySha256, kind: "ai_tokens", amount });
-  const key = env.XAI_API_KEY?.trim();
-  const workers = () => workersAnswer(env, parsed.request);
-  const grok = key ? () => grokAnswer(env, parsed.request, key) : null;
   const asked = body.value && typeof body.value === "object" ? String((body.value as { model?: unknown }).model ?? "") : "";
-  const grokFirst = asked.startsWith("grok") || (!asked.startsWith("kimi") && env.TRIAL_AI_FIRST?.trim() === "xai");
-  const order = !grok ? [workers] : grokFirst ? [grok, workers] : [workers, grok];
-  let result: ChatAnswer | null = null;
-  for (const answer of order) {
-    result = await answer();
-    if (result) break;
+  const tried = new Set<ChatAttempt["provider"]>();
+  let refusal: Refusal | null = null;
+  for (const attempt of chatAttempts(env, parsed.request, asked)) {
+    if (tried.has(attempt.provider)) continue;
+    const held = await reserveTokens(registry, keySha256, attempt.budget, estimate.reserve);
+    if (!held.ok) {
+      if (held.refusal.status === 401) return apiError(held.refusal, CHALLENGE);
+      if (attempt.budget === AI_BUDGET || !refusal) refusal = held.refusal;
+      continue;
+    }
+    tried.add(attempt.provider);
+    const result = await attempt.answer(gatewayMetadata(keySha256, held.reservation.tier));
+    if (result) return await deliverChat(result, held.reservation, waitUntil);
+    await held.reservation.refund();
   }
-  if (!result) return apiError({ status: 502, code: "upstream_failed", message: "The model did not answer. Try again." });
-  if ("answer" in result) {
-    await charge(tokensOf(result.answer.usage));
-    return json(result.answer);
-  }
-  const [toClient, toCount] = result.stream.tee();
-  waitUntil(streamedTokens(toCount).then((tokens) => charge(tokens)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
-  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  if (tried.size === 0 && refusal) return apiError(refusal);
+  return apiError({ status: 502, code: "upstream_failed", message: "The model did not answer. Try again." });
 }
 
 async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContext): Promise<Response> {
@@ -796,7 +867,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       case "complete":
         return await completeHandler(request, env);
       case "speak":
-        return await speakRequest(request, env, url, target.voiceId);
+        return await speakRequest(request, env, url, target.voiceId, (work) => (ctx ? ctx.waitUntil(work) : void work));
       case "transcribe":
         return await transcribeRequest(request, env);
       case "trial_start":
