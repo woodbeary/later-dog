@@ -214,16 +214,11 @@ const toolDefinitions = (externalRuntime: boolean) => [
     }, required: ["subject", "body"] },
   },
   {
-    name: "list_room_targets",
-    description: "Discover reachable later.dog teammates and rooms across packs in this workspace. Visibility and explicit peer restrictions still apply. Works in a normal bot conversation too; no room is required. Returns bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
     name: "coordinate_bots",
-    description: "Ask existing later.dog teammates for advice or assign concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, everything you send a teammate from this conversation goes to one thread with them and runs after anything still running there. Give 1-4 bot_ids — teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them and use their own model, tools and permissions. They can consult their specialists; all results return here and resume you automatically. Include exact file paths, constraints and what must be verified. After sending all assignments, END your turn; do not poll or wait. On return, resolve tradeoffs, verify the requested outcome and request concrete corrections if necessary before giving one final answer. Do not send acknowledgements as new work.",
+    description: "Ask other dogs for advice or hand them work. Give 1-4 bot_ids, as list_bots prints them; a unique name also resolves. In a group chat the request goes to that chat; group_id sends it to another group chat you are in. Outside a group chat it goes to each dog's own conversation and runs after anything still running there, and both conversations show the exchange. They see only what you send and use their own model, tools and permissions, so include exact file paths, constraints and what must be checked. Their results come back here and resume you: after sending, end your turn and do not poll or wait. When they return, check the outcome and ask for concrete corrections if needed before giving one final answer. Do not send acknowledgements as new work.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      group_id: { type: "string", description: "Optional destination room; omit for this room or, outside a room, your thread with each teammate." },
-      bot_ids: { type: "array", items: { type: "string", description: "A teammate's id exactly as list_bots or your roster prints it ([id: …]). A teammate's unique display name also resolves; a name shared by two reachable teammates is refused." }, minItems: 1, maxItems: 4, uniqueItems: true },
+      group_id: { type: "string", description: "Optional group chat id from list_bots; omit for this group chat or, outside one, each dog's own conversation." },
+      bot_ids: { type: "array", items: { type: "string", description: "A dog's id exactly as list_bots prints it ([id: …]). A unique name also resolves; a name two dogs share is refused." }, minItems: 1, maxItems: 4, uniqueItems: true },
       message: { type: "string", minLength: 1, maxLength: 4000, description: "Question or task for these teammates; later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ." },
       rework: { type: "boolean", description: "True only to send concrete work again to someone whose request already finished or failed: a correction, a re-check or a retry." },
     }, required: ["bot_ids", "message"] },
@@ -232,7 +227,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
     name: "send_to_bot",
     description: "Send work one way to another bot. The recipient owns the new thread; its results, failures and questions stay there and never resume you. Use coordinate_bots when you need the result returned here.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      bot_id: { type: "string", description: "One reachable teammate id from list_bots or list_room_targets." },
+      bot_id: { type: "string", description: "One reachable teammate id from list_bots." },
       title: { type: "string", description: "A short one-line title, at most 80 characters." },
       message: { type: "string", description: "Complete instructions; the recipient does not inherit this conversation." },
     }, required: ["bot_id", "title", "message"] },
@@ -729,7 +724,7 @@ const SKILL_TOOL_NAMES = new Set(["skills_list", "skill_manage"]);
 export const SHARED_COMPUTER_TOOL_NAMES = new Set(["list_shared_computers", "shared_computer"]);
 const EMAIL_TOOL_NAMES = new Set(["email_me"]);
 const VOICE_TOOL_NAMES = new Set(["send_voice_note"]);
-const ROOM_ONLY_TOOLS = new Set(["list_room_targets", "coordinate_bots", "send_to_bot"]);
+const ROOM_ONLY_TOOLS = new Set(["coordinate_bots", "send_to_bot"]);
 const ROOM_REPLACED_TOOLS = new Set(["ask_bot", "delegate_bot", "check_delegation", "wait_delegation"]);
 const EXTERNAL_TOOL_NAMES = new Set(["list_bots", "ask_bot", "delegate_bot", "check_delegation", "wait_delegation"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);

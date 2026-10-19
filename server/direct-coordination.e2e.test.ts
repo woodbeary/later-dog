@@ -143,13 +143,23 @@ it("coordinates a lead and its specialist from ordinary chat in each dog's one c
   expect((await f.wait()).status).toBe("settled");
   expect(f.evidence().map((turn: any) => turn.botId)).toEqual([f.chief.id, f.lead.id, f.specialist.id, f.lead.id, f.chief.id]);
   expect(f.nodes().every((node: any) => !node.groupId && node.status === "completed")).toBe(true);
-  expect((await f.api("/api/bots")).groups).toEqual([]);
+  const exchanges = (await f.api("/api/bots")).groups;
+  expect(exchanges.every((group: any) => group.dm === true)).toBe(true);
+  expect(exchanges.map((group: any) => group.memberIds)).toEqual(expect.arrayContaining([[f.chief.id, f.lead.id], [f.lead.id, f.specialist.id]]));
+  const leadExchange = exchanges.find((group: any) => group.memberIds.includes(f.chief.id));
   expect(f.nodes().find((node: any) => node.botId === f.lead.id).threadId).toBe(f.lead.activeTaskId);
   expect(f.nodes().find((node: any) => node.botId === f.specialist.id).threadId).toBe(f.specialist.activeTaskId);
   expect((await f.messages(f.lead.activeTaskId)).some((message: any) => message.text?.includes("Implement and independently verify the CSV export"))).toBe(true);
   expect((await f.messages(f.specialist.activeTaskId)).some((message: any) => message.text === "CSV boundary cases verified")).toBe(true);
   const receipt = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.tool?.name === "Sent to Engineering lead");
-  expect(receipt.threadRef).toMatchObject({ botId: f.lead.id, threadId: f.lead.activeTaskId });
+  expect(receipt.threadRef).toBeUndefined();
+  expect(receipt.comm).toMatchObject({ groupId: leadExchange.id, threadId: leadExchange.threadId, withBotId: f.lead.id, direction: "to" });
+  const report = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.roomRequest?.phase === "result");
+  expect(report.comm).toMatchObject({ groupId: leadExchange.id, withBotId: f.lead.id, direction: "from" });
+  const exchangeLines = await f.messages(leadExchange.threadId);
+  expect(exchangeLines[0]).toMatchObject({ from: { botId: f.chief.id } });
+  expect(exchangeLines[0].text).toContain("Implement and independently verify the CSV export");
+  expect(exchangeLines.at(-1)).toMatchObject({ from: { botId: f.lead.id } });
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(true);
   const bots = (await f.api("/api/bots")).bots;
   expect(bots.find((bot: any) => bot.id === f.lead.id).managedSections).toBeUndefined();
@@ -407,7 +417,7 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
   const receipts = sendReceipts(f, f.chief.id);
   expect(receipts.map((receipt: any) => receipt.threadId)).toEqual([main, main, main]);
   for (const receipt of receipts) expect(receipt.detail).toBe("sent to Engineering lead's conversation; it runs after anything still running there");
-  const chips = (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.threadRef?.threadId === main);
+  const chips = (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.comm?.withBotId === f.lead.id && message.comm.direction === "to");
   expect(chips.filter((message: any) => message.tool?.name === "Sent to Engineering lead")).toHaveLength(3);
 }, { FAKE_CLAUDE_VERSION: "2.1.270" }), 90_000);
 
@@ -635,7 +645,7 @@ it("does not cancel a live coordination when an automation turn lands in the con
     { reply: "Nothing further" },
   ] };
   f.plan[ops.id] = { turns: [
-    { steps: [{ tool: "delegate_bot", arguments: { bot_id: f.chief.id, message: "Nightly note: confirm the export owner." } }], reply: "Delegated the nightly note" },
+    { steps: [{ arguments: { bot_ids: [f.chief.id], message: "Nightly note: confirm the export owner." } }], reply: "Sent the nightly note" },
     { reply: "Recorded the outcome of the nightly note" },
   ] };
   await f.start();
@@ -645,7 +655,7 @@ it("does not cancel a live coordination when an automation turn lands in the con
   const { routine } = await f.api("/api/routines", { name: "Nightly note", prompt: "Send the nightly note.", botId: ops.id,
     enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
   await f.api(`/api/routines/${routine.id}/run`, {});
-  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((message: any) => message.peerAsk?.botId === ops.id), { timeout: 25_000 }).toBe(true);
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((message: any) => message.roomRequest?.phase === "request" && message.from?.botId === ops.id), { timeout: 25_000 }).toBe(true);
   expect(f.nodes().find((node: any) => node.id === assignment.id).status).not.toBe("cancelled");
 
   await expect.poll(() => f.nodes().find((node: any) => node.id === assignment.id)?.status, { timeout: 25_000 }).toBe("completed");

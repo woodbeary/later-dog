@@ -389,10 +389,6 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       ? `Read more with tool_result_read id "${args.id}" and offset ${r.nextOffset}.`
       : `End of retained result.${r.truncated ? " The original tail exceeded the storage limit and was omitted." : ""}`}]` };
   }
-  if (name === "list_room_targets") {
-    const r = await api("/api/internal/room-targets");
-    return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
-  }
   if (name === "coordinate_bots") {
     const canonical: Json = { ...args };
     delete canonical.botIds;

@@ -25,10 +25,14 @@ In an ordinary bot chat or group conversation, ask the lead to consult named
 teammates or have them build and review a concrete artifact. No new dashboard,
 incoming-route panel or mandatory discussion.
 
-The tools are `list_room_targets` and `coordinate_bots`. Discovery includes
-reachable bots as well as rooms. The latter addresses 1–4 existing bots in this
-room (default), or — in ordinary direct chat without a room — the sender's one
-thread with each recipient for that conversation.
+`coordinate_bots` is the one way dogs work with each other, in direct chats,
+routine runs and group chats alike; `list_bots` gives the ids of reachable dogs
+and the group chats the sender is in. It addresses 1–4 existing dogs in this
+group chat (default), or, in a direct chat or routine run, each recipient's one
+conversation. A direct request also writes the brief and the reply into the
+pair's read-only exchange (a dm group), and the sender's conversation links to
+it with "Sent to …" and "… replied" lines. A routine run that asks another dog
+waits ("Waiting on another dog") and resumes the same run with the result.
 A multi-recipient room request posts its brief once, addressed to all accepted
 recipients. Each recipient still has a separate execution and result. An
 identical retry does not post again; different briefs remain separate. Requests

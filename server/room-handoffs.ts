@@ -302,10 +302,10 @@ export class RoomHandoffs {
       return Boolean(parent && !parent.groupId && parent.threadId === threadId);
     });
   }
-  stopAwaitingDirect(threadId: string, by: HandoffEnd = "person"): RoomHandoff[] {
+  stopAwaitingDirect(threadId: string, by: HandoffEnd = "person", only: (node: RoomHandoff) => boolean = () => true): RoomHandoff[] {
     const left: RoomHandoff[] = [];
     for (const node of this.nodes.values()) {
-      if (node.groupId || node.threadId !== threadId || terminal(node)) continue;
+      if (node.groupId || node.threadId !== threadId || terminal(node) || !only(node)) continue;
       for (const child of this.children(node.id)) {
         if (terminal(child)) continue;
         if (child.status === "queued") this.cancelTree(child, endWords(by, this.limits, true), "cancelled", by);

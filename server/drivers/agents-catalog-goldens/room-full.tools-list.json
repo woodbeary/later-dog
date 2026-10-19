@@ -109,30 +109,21 @@
       }
     },
     {
-      "name": "list_room_targets",
-      "description": "Discover reachable later.dog teammates and rooms across packs in this workspace. Visibility and explicit peer restrictions still apply. Works in a normal bot conversation too; no room is required. Returns bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "coordinate_bots",
-      "description": "Ask existing later.dog teammates for advice or assign concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, everything you send a teammate from this conversation goes to one thread with them and runs after anything still running there. Give 1-4 bot_ids — teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them and use their own model, tools and permissions. They can consult their specialists; all results return here and resume you automatically. Include exact file paths, constraints and what must be verified. After sending all assignments, END your turn; do not poll or wait. On return, resolve tradeoffs, verify the requested outcome and request concrete corrections if necessary before giving one final answer. Do not send acknowledgements as new work.",
+      "description": "Ask other dogs for advice or hand them work. Give 1-4 bot_ids, as list_bots prints them; a unique name also resolves. In a group chat the request goes to that chat; group_id sends it to another group chat you are in. Outside a group chat it goes to each dog's own conversation and runs after anything still running there, and both conversations show the exchange. They see only what you send and use their own model, tools and permissions, so include exact file paths, constraints and what must be checked. Their results come back here and resume you: after sending, end your turn and do not poll or wait. When they return, check the outcome and ask for concrete corrections if needed before giving one final answer. Do not send acknowledgements as new work.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "group_id": {
             "type": "string",
-            "description": "Optional destination room; omit for this room or, outside a room, your thread with each teammate."
+            "description": "Optional group chat id from list_bots; omit for this group chat or, outside one, each dog's own conversation."
           },
           "bot_ids": {
             "type": "array",
             "items": {
               "type": "string",
-              "description": "A teammate's id exactly as list_bots or your roster prints it ([id: …]). A teammate's unique display name also resolves; a name shared by two reachable teammates is refused."
+              "description": "A dog's id exactly as list_bots prints it ([id: …]). A unique name also resolves; a name two dogs share is refused."
             },
             "minItems": 1,
             "maxItems": 4,
@@ -164,7 +155,7 @@
         "properties": {
           "bot_id": {
             "type": "string",
-            "description": "One reachable teammate id from list_bots or list_room_targets."
+            "description": "One reachable teammate id from list_bots."
           },
           "title": {
             "type": "string",
