@@ -166,9 +166,13 @@ describe("remembering exact command approvals", () => {
 describe("a card about the owner's Mac", () => {
   const mac = { tool: "mac_run_command", allowKey: "mac", approvalScope: "local-computer" as const, commandAllowlist: undefined, allowSession: undefined };
 
-  it("offers Allow once, Don't allow, Always allow and Never", () => {
-    expect(view(mac).buttons.map((button) => button.props.children)).toEqual(["Allow once", "Don't allow", "Always allow", "Never"]);
-    expect(view({ ...mac, allowKey: undefined }).buttons.map((button) => button.props.children)).toEqual(["Allow once", "Don't allow", "Never"]);
+  it("offers the three choices Allow once, Always allow and Never, with Never as its only refusal", () => {
+    expect(view(mac).buttons.map((button) => button.props.children)).toEqual(["Allow once", "Always allow", "Never"]);
+    expect(view({ ...mac, allowKey: undefined }).buttons.map((button) => button.props.children)).toEqual(["Allow once", "Never"]);
+  });
+
+  it("keeps Don't allow on every other card", () => {
+    expect(view().buttons.map((button) => button.props.children)).toContain("Don't allow");
   });
 
   it("sends Never as a refusal that sets that Mac to Never, and Always allow as that Mac's lasting yes", () => {

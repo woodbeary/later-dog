@@ -70,7 +70,7 @@ Computer → **Your Macs**:
 | Choice | What happens when a dog wants to use that Mac |
 | --- | --- |
 | **Always allow** (the default) | It goes ahead with no card. |
-| **Ask every time** | A card names the Mac and what the dog wants (the folder, file, command or app). **Allow once** covers that kind of action for the rest of the same request, **Always allow** switches that Mac to Always allow, **Never** switches it to Never, and **Don't allow** refuses this one. In a group chat the card offers Allow once, Don't allow and Never. |
+| **Ask every time** | A card names the Mac and what the dog wants (the folder, file, command or app). **Allow once** covers that kind of action for the rest of the same request, **Always allow** switches that Mac to Always allow, and **Never** switches it to Never and refuses this one. These are the only three choices. In a group chat the card offers Allow once and Never. |
 | **Never** | The call is refused with no card, and the dog says so in one line. |
 
 The choice is saved in `mac-access.json` (`{ version: 2, mode, computers }`,

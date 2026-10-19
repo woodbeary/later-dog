@@ -247,12 +247,14 @@ export function PendingApprovalActions({
               ? t("approval.action.confirm")
               : t("approval.action.allowOnce")}
         </button>
-        <button
-          onClick={() => decide("deny")}
-          className={cn(base, quiet)}
-        >
-          {isRoutineRequest || isProfileRequest ? t("approval.action.cancel") : t("approval.action.deny")}
-        </button>
+        {!macRequest && (
+          <button
+            onClick={() => decide("deny")}
+            className={cn(base, quiet)}
+          >
+            {isRoutineRequest || isProfileRequest ? t("approval.action.cancel") : t("approval.action.deny")}
+          </button>
+        )}
         {!durableRequest && bot && pending.allowKey && (
           <button
             onClick={() => decide("allow", true)}
