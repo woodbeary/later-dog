@@ -7,9 +7,9 @@ AI teammates you can give real work to, on your Mac and iPhone.<br>
 Start free, or use the Claude, ChatGPT, Grok or Cursor plan you already have.</p>
 
 <p align="center">
-  <a href="https://github.com/woodbeary/later-dog/releases/latest"><img src="https://img.shields.io/github/v/release/woodbeary/later-dog?label=Mac&color=111111" alt="Latest Mac release"></a>
-  <a href="https://testflight.apple.com/join/UH46TVvC"><img src="https://img.shields.io/badge/iPhone-free%20beta-111111" alt="iPhone beta on TestFlight"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-111111" alt="Apache-2.0 license"></a>
+  <a href="https://github.com/woodbeary/later-dog/releases/latest"><img src="https://img.shields.io/github/v/release/woodbeary/later-dog?label=Mac&color=57606a" alt="Latest Mac release"></a>
+  <a href="https://testflight.apple.com/join/UH46TVvC"><img src="https://img.shields.io/badge/iPhone-free%20beta-57606a" alt="iPhone beta on TestFlight"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-57606a" alt="Apache-2.0 license"></a>
 </p>
 
 <p align="center">
@@ -84,7 +84,7 @@ Start free, or use the Claude, ChatGPT, Grok or Cursor plan you already have.</p
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.svg">
-    <img src="docs/assets/readme/how-it-works-light.svg" width="900" alt="The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or the free AI that comes with later.dog. Voice lets you talk to a dog and hear it answer.">
+    <img src="docs/assets/readme/how-it-works-light.svg" width="484" alt="The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or the free AI that comes with later.dog. Voice lets you talk to a dog and hear it answer.">
   </picture>
 </p>
 
@@ -143,6 +143,7 @@ Coding agents: start with [`AGENTS.md`](AGENTS.md), the
 | `skills/laterdog/` | Canonical agent skills, exported by `pnpm laterdog:skills` |
 | `docs/` | [User guide](docs/laterdog/README.md), [Cloud home contract](docs/cloud-pro.md), [verification](docs/verification/README.md) |
 | `docs/assets/readme/` | The animations and diagram on this page, recorded from the [later.dog](https://later.dog) site's own scenes |
+| `scripts/readme-media/` | Records those scenes from a local build of the site and encodes them (`render.mjs`), and draws the diagram (`how-it-works.mjs`) |
 
 Current screenshots of the app live in [`docs/assets/screenshots/`](docs/assets/screenshots/README.md), taken from an
 isolated fixture, never from someone's real data.
