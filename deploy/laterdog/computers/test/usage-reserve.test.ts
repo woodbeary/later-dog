@@ -172,6 +172,47 @@ describe("prompt size", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses image links and other non-text parts with 400 before any model runs", async () => {
+    const { w, key, keySha256, run } = await setup();
+    const remote = Array.from({ length: 50 }, (_, index) => ({ type: "image_url", image_url: { url: `https://x.example/${index}.png` } }));
+    const refused = [
+      [{ type: "text", text: "describe these" }, ...remote],
+      [{ type: "image_url", image_url: { url: "http://x.example/1.png" } }],
+      [{ type: "image_url", image_url: { url: "data:image/svg+xml;base64,PHN2Zz4=" } }],
+      [{ type: "image_url", image_url: "https://x.example/1.png" }],
+      [{ type: "input_audio", input_audio: { data: "AAAA", format: "wav" } }],
+      [{ type: "file", file: { file_id: "file-1" } }],
+      ["plain string part"],
+    ];
+    for (const content of refused) {
+      const response = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content }] }) }));
+      expect(response.status, JSON.stringify(content).slice(0, 80)).toBe(400);
+      expect((await body(response)).error.code).toBe("invalid_request");
+    }
+    const toolImage = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: "look" }, { role: "tool", tool_call_id: "c", content: remote }] }) }));
+    expect(toolImage.status).toBe(400);
+    expect(run).not.toHaveBeenCalled();
+    expect(usedToday(w, keySha256, "ai_tokens")).toBe(0);
+  });
+
+  it("counts every image part at the image estimate whatever its url, so many small images reach 413", async () => {
+    const { w, key, run } = await setup();
+    const tiny = { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } };
+    const remote = { type: "image_url", image_url: { url: "https://x.example/1.png" } };
+    const audio = { type: "input_audio", input_audio: { data: "AAAA", format: "wav" } };
+    const one = (part: unknown) => promptTokens({ ...chat({ messages: [{ role: "user", content: [part] }] }), max_tokens: 1 } as ChatRequest);
+    expect(one(remote)).toBeGreaterThanOrEqual(IMAGE_TOKENS_ESTIMATE);
+    expect(one(audio)).toBeGreaterThanOrEqual(IMAGE_TOKENS_ESTIMATE);
+    expect(one(tiny)).toBeGreaterThanOrEqual(IMAGE_TOKENS_ESTIMATE);
+    const images = Math.floor(100_000 / IMAGE_TOKENS_ESTIMATE) + 1;
+    const many = await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: Array(images).fill(tiny) }] }) }));
+    expect(many.status).toBe(413);
+    expect((await body(many)).error.code).toBe("prompt_too_large");
+    expect(run).not.toHaveBeenCalled();
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ messages: [{ role: "user", content: [{ type: "text", text: "hi" }, tiny] }] }) }))).status).toBe(200);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("caps output at 8k tokens", async () => {
     const { w, key, run } = await setup();
     await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ max_tokens: 900_000 }) }));

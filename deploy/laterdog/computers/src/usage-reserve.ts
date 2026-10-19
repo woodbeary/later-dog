@@ -12,28 +12,24 @@ export type TokenBudget = { kind: UsageKind; perKey: number; perFullKey: number;
 export const AI_BUDGET: TokenBudget = { kind: "ai_tokens", perKey: AI_TRIAL_TOKENS_PER_DAY, perFullKey: AI_TOKENS_PER_DAY, total: AI_TOKENS_TOTAL_PER_DAY };
 export const GROK_BUDGET: TokenBudget = { kind: "grok_tokens", perKey: 0, perFullKey: GROK_TOKENS_PER_DAY, total: GROK_TOKENS_TOTAL_PER_DAY };
 
-const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]*={0,2}$/;
-
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-function isInlineImage(part: Record<string, unknown>): boolean {
-  return part.type === "image_url" && isRecord(part.image_url) && typeof part.image_url.url === "string" && IMAGE_DATA_URL.test(part.image_url.url);
+function countedPart(part: unknown, media: { count: number }): unknown {
+  if (!isRecord(part) || part.type === "text") return part;
+  media.count += 1;
+  return part.type === "image_url" ? { type: "image_url" } : part;
 }
 
-function withoutInlineImages(value: unknown, images: { count: number }): unknown {
-  if (Array.isArray(value)) return value.map((item) => withoutInlineImages(item, images));
-  if (!isRecord(value)) return value;
-  if (isInlineImage(value)) {
-    images.count += 1;
-    return { type: "image_url" };
-  }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutInlineImages(item, images)]));
+function countedMessage(message: unknown, media: { count: number }): unknown {
+  if (!isRecord(message) || !Array.isArray(message.content)) return message;
+  return { ...message, content: message.content.map((part) => countedPart(part, media)) };
 }
 
 export function promptTokens(request: ChatRequest, bytesPerToken = RESERVE_BYTES_PER_TOKEN): number {
-  const images = { count: 0 };
-  const text = JSON.stringify(withoutInlineImages(request, images));
-  return Math.ceil(new TextEncoder().encode(text).byteLength / bytesPerToken) + images.count * IMAGE_TOKENS_ESTIMATE;
+  const media = { count: 0 };
+  const messages = Array.isArray(request.messages) ? request.messages.map((message) => countedMessage(message, media)) : request.messages;
+  const text = JSON.stringify({ ...request, messages });
+  return Math.ceil(new TextEncoder().encode(text).byteLength / bytesPerToken) + media.count * IMAGE_TOKENS_ESTIMATE;
 }
 
 export function chatEstimate(request: ChatRequest): { prompt: number; reserve: number } {

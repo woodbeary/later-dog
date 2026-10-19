@@ -317,6 +317,10 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   request's JSON size divided by 4 (inline images still 2,000 each): the same bytes-per-token the desktop uses before it
   compacts a chat at 80% of the free models' 100,000-token window, so a chat compacts well before it reaches the cap. The
   reservation keeps the stricter divide-by-3. Output is capped at 8,000 tokens.
+- Message content is text or inline images: `image_url` parts whose URL is a base64 `data:` URL of a PNG, JPEG, WebP
+  or GIF, which is all the desktop sends. Image links (`https://…`), audio, files and other part types get 400
+  `invalid_request`, so no model fetches anything the estimate did not count. Every image counts as 2,000 tokens, so
+  more than 50 images in one request get 413 `prompt_too_large`.
 - Asking for a `grok…` model sends a home or plan key to Grok first, from its own allowance of 200,000 Grok tokens a day
   (20,000,000 for all keys). When that is used up, the request goes to Kimi. A free trial key's Grok pick goes to Kimi;
   it reaches Grok only when Kimi does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
