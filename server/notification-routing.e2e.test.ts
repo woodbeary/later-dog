@@ -252,6 +252,46 @@ describe("a room turn belongs to the room", () => {
 });
 
 describe("a dog asking another dog", () => {
+  it("records the coordinate_bots exchange with no badge and no banner for the exchange or the teammate", async () => {
+    const asker = await createBot("Pen", "quick");
+    const peer = await createBot("Ink", "quick");
+    let channelId: string | undefined;
+    const stream = await openSse(`${base}/api/events`);
+    try {
+      const asked = await api(
+        "POST",
+        "/api/internal/coordinate-bots",
+        { botIds: [peer.id], message: "Ink, can you take the deploy?" },
+        await capability(asker.id, asker.threadId),
+      );
+      expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+      const exchange = async () => (await state(40)).groups.find(
+        (group: { dm?: boolean; memberIds: string[] }) =>
+          group.dm === true && group.memberIds.includes(asker.id) && group.memberIds.includes(peer.id),
+      );
+      await expect.poll(async () => ((await exchange())?.messages ?? []).some(
+        (message: { from?: { botId?: string }; text?: string }) =>
+          message.from?.botId === peer.id && (message.text ?? "").includes("hello from fake claude"),
+      ), { timeout: 20_000 }).toBe(true);
+      const channel = await exchange();
+      channelId = channel.id;
+      expect(channel.messages.some((message: { from?: { botId?: string }; text?: string }) =>
+        message.from?.botId === asker.id && message.text === "Ink, can you take the deploy?")).toBe(true);
+      expect(channel.unread).toBeFalsy();
+      expect((await botState(peer.id))?.unread).toBeFalsy();
+
+      expect((await api("PATCH", `/api/bots/${peer.id}`, { name: "Ink observed" })).status).toBe(200);
+      await stream.until(
+        (candidate) => candidate.kind === "bot" && candidate.bot?.id === peer.id && candidate.bot?.name === "Ink observed",
+      );
+      expect(stream.frames.filter((candidate) => candidate.kind === "notify" &&
+        (candidate.notification?.botId === peer.id || candidate.notification?.threadId === channel.threadId))).toEqual([]);
+    } finally {
+      stream.close();
+      await cleanup([channelId], [asker.id, peer.id]);
+    }
+  }, 45_000);
+
   it("still buzzes when the other dog's turn stops to ask the person a question", async () => {
     const asker = await createBot("Quill", "quick");
     const peer = await createBot("Sage", "curious", "fake-model");

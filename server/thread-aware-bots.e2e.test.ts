@@ -68,7 +68,13 @@ const bots = async () => (await api("GET", "/api/bots?messages=0")).body.bots as
 const botState = async (botId: string) => (await bots()).find((bot) => bot.id === botId);
 const taskOf = async (botId: string, threadId: string) => (await botState(botId))?.tasks.find((task: any) => task.threadId === threadId);
 const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages as any[];
-const handoffs = (): any[] => JSON.parse(readFileSync(join(home, ".laterdog", "room-handoffs.json"), "utf8"));
+const handoffs = (): any[] => {
+  try {
+    return JSON.parse(readFileSync(join(home, ".laterdog", "room-handoffs.json"), "utf8"));
+  } catch {
+    return [];
+  }
+};
 const coordinated = async (headers: Record<string, string>, botId: string, message: string) => {
   const response = await api("POST", "/api/internal/coordinate-bots", { botIds: [botId], message }, headers);
   expect(response.status, JSON.stringify(response.body)).toBe(200);
@@ -281,6 +287,39 @@ describe("coordinate_bots on a teammate", () => {
       release(pm.threadId);
       await expect.poll(async () => (await botState(pm.id)).busy, { timeout: 15_000 }).toBe(false);
     } finally {
+      await cleanup([pm.id, qa.id]);
+    }
+  }, 60_000);
+
+  it.each(["deny", "allow"])("waits for the person's approval card in a shared sign-in workspace and honors %s", async (behavior) => {
+    const pm = await createBot("Pam", "gated");
+    const qa = await createBot("Quinn", "gated");
+    try {
+      expect((await api("PUT", "/api/config", { signIn: { admins: ["owner@fixture.test", "partner@fixture.test"], members: [] } })).status).toBe(200);
+      const originalConversation = await messages(qa.threadId);
+      expect((await api("PATCH", `/api/bots/${pm.id}`, { approvePeerComms: true })).status).toBe(200);
+      const token = await heldTurn(pm, "Hand it to QA.");
+      const pending = api("POST", "/api/internal/coordinate-bots", { botIds: [qa.id], message: "Test it." }, token);
+      await expect.poll(async () => (await messages(pm.threadId)).some((message) => message.card?.tool === "delegate_bot"), { timeout: 15_000 }).toBe(true);
+      const card = (await messages(pm.threadId)).find((message) => message.card?.tool === "delegate_bot");
+      expect(handoffs().filter(n => n.botId === qa.id)).toEqual([]);
+      expect(await messages(qa.threadId)).toEqual(originalConversation);
+      expect((await api("POST", `/api/bots/${pm.id}/respond`, { threadId: pm.threadId, requestId: card.card.requestId, behavior })).status).toBe(200);
+      if (behavior === "deny") {
+        expect(await pending).toMatchObject({ status: 403, body: { error: "The person said no; no work sent.", approvals: [expect.objectContaining({ botId: qa.id, approvalOutcome: "deny" })] } });
+        expect(handoffs().filter(n => n.botId === qa.id)).toEqual([]);
+        expect((await botState(qa.id)).tasks).toHaveLength(1);
+        expect(await messages(qa.threadId)).toEqual(originalConversation);
+      } else {
+        const sent = await pending;
+        expect(sent.status).toBe(200);
+        expect(sent.body.receipts).toEqual([expect.objectContaining({ botId: qa.id, outcome: "queued" })]);
+        expect(handoffs().find(n => n.botId === qa.id)).toMatchObject({ approvalGranted: true });
+      }
+      release(pm.threadId);
+      await expect.poll(async () => (await botState(pm.id)).busy, { timeout: 15_000 }).toBe(false);
+    } finally {
+      expect((await api("PUT", "/api/config", { signIn: { admins: [], members: [] } })).status).toBe(200);
       await cleanup([pm.id, qa.id]);
     }
   }, 60_000);

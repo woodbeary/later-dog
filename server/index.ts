@@ -3413,6 +3413,7 @@ async function botOverview(bot: BotRecord): Promise<BotOverview> {
     engine,
     browserEnabled: builtInBrowserEnabled(cfg),
     cloudHome: Boolean(CLOUD_HOME),
+    sharedWorkspace: ownerWorkspaceShared(),
     connectedApps,
     sectionPeers,
     timeZone,
@@ -4096,6 +4097,11 @@ function roomHandoffProblem(node: Pick<RoomHandoff, "groupId" | "threadId" | "bo
 }
 
 const routineCoordinations = new Map<string, string>();
+
+function forgetEndedRoutineCoordinations(run: RoutineRun): void {
+  if (run.status === "queued" || run.status === "running" || run.status === "waiting") return;
+  for (const [rootId, runId] of routineCoordinations) if (runId === run.id) routineCoordinations.delete(rootId);
+}
 
 function openPeerExchange(sender: BotRecord, recipient: BotRecord, text: string): GroupRecord {
   const exchange = getOrCreateChannel(store, sender, recipient);
@@ -8737,7 +8743,7 @@ routines = new RoutineManager({
     }
   },
   interruptGoal: interruptRoutineGroupGoal,
-  onRunChanged: syncRoutineRunToSource,
+  onRunChanged: run => { forgetEndedRoutineCoordinations(run); syncRoutineRunToSource(run); },
   onRunFailed: (run) => {
     const bot = store.bot(run.botId);
     if (!bot) return;
