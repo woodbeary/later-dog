@@ -43,7 +43,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
       await landOnSearchHit(hit, state, dispatch);
       onLanded();
     } catch (e) {
-      dispatch({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      dispatch({ type: "reportError", error: e, pane: "sidebar" });
     }
   };
 

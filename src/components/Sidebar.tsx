@@ -36,6 +36,7 @@ import { peerLine } from "@/lib/peer-message";
 import { BotAvatar, InitialsAvatar } from "./Avatar";
 import { stateForBot } from "@/lib/mascot";
 import { cn } from "@/lib/cn";
+import { PaneErrorLine } from "./PaneErrorLine";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
 import { UpdatePill } from "./UpdateButton";
 import { lastNonReceipt } from "@/lib/receipts";
@@ -1715,6 +1716,12 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
           />
         </div>
       </div>
+      <PaneErrorLine
+        panes={["sidebar"]}
+        look="icon"
+        quietLine={density === "icons"}
+        className={density === "icons" ? "justify-center px-2 pb-2" : "pb-2 pl-4 pr-2"}
+      />
 
       {universalPins && pinnedBots.length > 0 && (
         <div

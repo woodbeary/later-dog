@@ -85,7 +85,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
       try {
         await landOnSearchHit(hit, state, dispatch);
       } catch (error) {
-        dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+        dispatch({ type: "reportError", error });
       }
     } else {
       dispatch({ type: "select", id: entry.kind === "bot" ? entry.bot.id : entry.group.id });
