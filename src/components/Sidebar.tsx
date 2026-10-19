@@ -791,13 +791,14 @@ export interface BotRowProps {
   onMenu: (menu: MenuState) => void;
   draggableToSection?: boolean;
   renameRequest?: number;
+  onRenameHandled?: () => void;
 }
 
 export function botRowProps(
   state: AppState,
   dispatch: Dispatch<Action>,
   bot: Bot,
-  layout: Pick<BotRowProps, "density" | "onMenu"> & { renameRequest?: { botId: string; at: number } | null },
+  layout: Pick<BotRowProps, "density" | "onMenu" | "onRenameHandled"> & { renameRequest?: { botId: string; at: number } | null },
 ): BotRowProps {
   const selected = state.selectedId === bot.id;
   const { renameRequest, ...rest } = layout;
@@ -912,7 +913,7 @@ function PinnedBotRoster({
 }
 
 export const BotListItem = memo(function BotListItem(props: BotRowProps) {
-  const { bot, selected, deleting, mascotMotion, pendingQueued, instances, liveCall, density, dispatch, onMenu, draggableToSection = false, renameRequest = 0 } = props;
+  const { bot, selected, deleting, mascotMotion, pendingQueued, instances, liveCall, density, dispatch, onMenu, draggableToSection = false, renameRequest = 0, onRenameHandled } = props;
   const liveMedia = useLiveMedia();
   const [renaming, setRenaming] = useState(false);
   const iconOnly = density === "icons";
@@ -964,7 +965,10 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               key={iconOnly ? "icons" : "expanded"}
               value={bot.name}
               onCommit={(name) => dispatch({ type: "updateBot", botId: bot.id, patch: { name } })}
-              onEditingChange={setRenaming}
+              onEditingChange={(editing) => {
+                setRenaming(editing);
+                if (editing && renameRequest > 0) onRenameHandled?.();
+              }}
               editRequest={iconOnly ? 0 : renameRequest}
               className="truncate"
               inputClassName="w-full rounded bg-inset px-1 py-0.5 text-[14px] font-semibold"
@@ -1097,6 +1101,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
   const [sectionPicker, setSectionPicker] = useState<MenuState | null>(null);
   const [mainDogReplacing, setMainDogReplacing] = useState<Bot | null>(null);
   const [renameRequest, setRenameRequest] = useState<{ botId: string; at: number } | null>(null);
+  const clearRenameRequest = useCallback(() => setRenameRequest(null), []);
   const [sectionMenu, setSectionMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const sectionMotion = useHeldMenuMotion(sectionMenu);
   const sectionMenuReturn = useRef<HTMLElement | null>(null);
@@ -1203,7 +1208,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
   };
 
   const renameBot = (bot: Bot) => {
-    if (bot.pinned && !bot.hidden && density !== "icons") {
+    if ((bot.pinned && !bot.hidden) || density === "icons") {
       dispatch({ type: "select", id: bot.id });
       dispatch({ type: "toggleSettings", open: true, section: "identity" });
       return;
@@ -1225,7 +1230,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
   const { pinnedBots: pinnedUnordered, sectionedBots, unsectionedBots, hiddenBots } = partitionSidebarBots(state.bots);
   const pinnedBots = orderPinnedBots(pinnedUnordered, pinOrder);
   const { sectionedRooms, unsectionedRooms } = partitionSidebarGroups(state.groups);
-  const sectionNames = sidebarSectionNames(state.sections ?? [], [...state.bots, ...state.groups.filter((group) => !group.dm)]);
+  const sectionNames = sidebarSectionNames(state.sections ?? [], [...sectionedBots, ...sectionedRooms]);
   const sectionIds = [
     ...sectionNames.map(userSectionId),
     ...(sectionNames.length > 0 || unsectionedBots.length > 0 || unsectionedRooms.length > 0 ? [UNASSIGNED_SECTION_ID] : []),
@@ -1304,7 +1309,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
     savePinOrder(next);
   };
 
-  const botRow = (bot: Bot) => botRowProps(state, dispatch, bot, { density, onMenu: setMenu, renameRequest });
+  const botRow = (bot: Bot) => botRowProps(state, dispatch, bot, { density, onMenu: setMenu, renameRequest, onRenameHandled: clearRenameRequest });
   const iconRail = density === "icons";
   const searchButton = (
     <button
