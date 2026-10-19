@@ -72,6 +72,32 @@ export function validateRateLimits(file) {
   return problems;
 }
 
+export function validateManagedRules(file) {
+  const problems = [];
+  const refs = new Set();
+  const executed = new Map();
+  for (const rule of file.rules) {
+    if (!rule.ref) problems.push(`a rule has no ref: ${rule.description}`);
+    if (refs.has(rule.ref)) problems.push(`ref ${rule.ref} is used twice`);
+    refs.add(rule.ref);
+    if (rule.action !== "execute") continue;
+    const ruleset = rule.action_parameters?.id;
+    if (!ruleset) {
+      problems.push(`${rule.ref}: execute needs action_parameters.id`);
+      continue;
+    }
+    if (executed.has(ruleset)) problems.push(`${rule.ref} and ${executed.get(ruleset)} both execute ${ruleset}; Cloudflare refuses a second rule for the same managed ruleset, so cover every host in one rule`);
+    else executed.set(ruleset, rule.ref);
+  }
+  if (file.logModeSince !== undefined && Number.isNaN(Date.parse(`${file.logModeSince}T00:00:00Z`))) problems.push(`logModeSince ${file.logModeSince} is not a YYYY-MM-DD date`);
+  return problems;
+}
+
+export function logModeDue(since, hours) {
+  if (!since) return null;
+  return new Date(Date.parse(`${since}T00:00:00Z`) + hours * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 export function resolveSpendRules(rules, env) {
   const notes = [];
   const resolved = [];
@@ -102,12 +128,15 @@ export function loadDesired(dir = EDGE_DIR, env = process.env) {
   const workersDev = readJson(dir, "workers-dev.json");
   const problems = validateRateLimits(rateLimits);
   if (problems.length) throw new Error(`rate-limits.json: ${problems.join("; ")}`);
+  const managedProblems = validateManagedRules(managed);
+  if (managedProblems.length) throw new Error(`managed-rules.json: ${managedProblems.join("; ")}`);
   const spend = resolveSpendRules(gateway.spendLimits.rules, env);
   return {
     zoneName: zone.name,
     workerOrigins: zone.workerOrigins,
     rulesets: { [rateLimits.phase]: rateLimits.rules, [managed.phase]: managed.rules },
     logModeHours: managed.logModeHours,
+    logModeSince: managed.logModeSince,
     bots: bots.settings,
     gateway: {
       id: gateway.id,
@@ -422,9 +451,11 @@ export function plan(desired, state, { origins = [], prune = false } = {}) {
   const zonePath = `/zones/${state.zone.id}`;
   const accountPath = `/accounts/${state.zone.accountId}`;
   const [rateLimitPhase, managedPhase] = Object.keys(desired.rulesets);
-  const managed = rulesetStep("managed-rules", "Cloudflare Managed Ruleset (block on the site, log on the apps)", managedPhase, desired.rulesets[managedPhase], state.rulesets[managedPhase], { zonePath, prune });
+  const managed = rulesetStep("managed-rules", "Cloudflare Managed Ruleset in log mode on every later.dog host", managedPhase, desired.rulesets[managedPhase], state.rulesets[managedPhase], { zonePath, prune });
   const logged = desired.rulesets[managedPhase].filter((rule) => rule.action_parameters?.overrides?.action === "log").map((rule) => rule.ref);
-  if (logged.length && !desired.rollback) managed.notes.push(`${logged.join(", ")} only log; after ${desired.logModeHours} h with no false positives in Security > Events, delete the overrides in managed-rules.json and apply again`);
+  const due = logModeDue(desired.logModeSince, desired.logModeHours);
+  const when = due ? `logging since ${desired.logModeSince}; from ${due}` : `after ${desired.logModeHours} h`;
+  if (logged.length && !desired.rollback) managed.notes.push(`${logged.join(", ")} only log, ${when}, if Security > Events shows no false positives, delete the overrides in managed-rules.json so the ruleset's own actions apply, and apply again`);
   return [
     rulesetStep("rate-limits", "Zone rate limiting R1-R5", rateLimitPhase, desired.rulesets[rateLimitPhase], state.rulesets[rateLimitPhase], { zonePath, prune }),
     managed,
