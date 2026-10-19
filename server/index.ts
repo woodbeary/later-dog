@@ -3356,7 +3356,7 @@ else enginesRead = defaultSelection().then(
   (error) => console.warn(`[engines] reading the engines at start failed: ${error instanceof Error ? error.message : String(error)}`),
 ).finally(() => { enginesRead = null; });
 if (cfg.features?.autoReview === undefined) {
-  const autoReview = autoReviewFromDogs(store.bots);
+  const autoReview = autoReviewFromDogs(store.bots, Boolean(CLOUD_HOME));
   saveConfig({ features: { autoReview } });
   cfg.features = { ...cfg.features, autoReview };
 }

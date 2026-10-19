@@ -7351,6 +7351,70 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("starts a Mac install with Off-leash dogs on Auto-review once, keeping the engine's reviewer and its cards", async () => {
+    const isolatedHome = mkdtempSync(join(tmpdir(), "laterdog-auto-review-start-"));
+    const isolatedData = join(isolatedHome, ".laterdog");
+    const isolatedStatic = join(isolatedHome, "static");
+    const isolatedPort = await freePortBlock([0, 1]);
+    mkdirSync(join(isolatedStatic, "assets"), { recursive: true });
+    mkdirSync(isolatedData, { recursive: true });
+    writeFileSync(join(isolatedStatic, "index.html"), "<!doctype html><title>Auto-review start test</title>");
+    writeFileSync(join(isolatedStatic, "assets", "smoke.css"), "body{}");
+    writeFileSync(join(isolatedData, "config.json"), JSON.stringify({
+      instances: {
+        claude: { driver: "claudeAgent", displayName: "Fixture Claude", config: { cli: FAKE_CLAUDE_CLI } },
+      },
+    }));
+    writeFileSync(join(isolatedData, "bots.json"), JSON.stringify([{
+      id: "off-leash-bot",
+      threadId: "off-leash-thread",
+      name: "Off-leash bot",
+      title: "",
+      description: "",
+      notifications: true,
+      color: "blue",
+      unread: false,
+      modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+      resumeCursors: {},
+      createdAt: 1,
+      approvalMode: "auto",
+      autoApprove: true,
+    }]));
+    let isolatedStderr = "";
+    const isolatedChild = spawn(
+      process.execPath,
+      [join(SERVER_DIR, "index.ts")],
+      {
+        cwd: ROOT,
+        env: {
+          ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          HOME: isolatedHome,
+          USERPROFILE: isolatedHome,
+          LATERDOG_SERVER_PORT: String(isolatedPort),
+          LATERDOG_WEBHOOK_PORT: String(isolatedPort + 1),
+          LATERDOG_STATIC_DIR: isolatedStatic,
+          LATERDOG_AGENT_BROWSER_PATH: join(isolatedHome, "missing-agent-browser"),
+          FAKE_CLAUDE_MODE: "hang",
+          FAKE_CLAUDE_DUMP: join(isolatedHome, "fake-claude-dump.json"),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    isolatedChild.stderr!.on("data", (chunk) => (isolatedStderr += chunk));
+    try {
+      await waitForIsolatedServer(isolatedChild, isolatedPort, () => isolatedStderr);
+      const config = await (await fetch(`http://127.0.0.1:${isolatedPort}/api/config`)).json() as { features: { autoReview: boolean } };
+      expect(config.features.autoReview).toBe(true);
+      const saved = JSON.parse(readFileSync(join(isolatedData, "config.json"), "utf8")) as { features?: { autoReview?: boolean } };
+      expect(saved.features?.autoReview).toBe(true);
+    } finally {
+      await waitForExit(isolatedChild, { signal: "SIGTERM" });
+      await removeTempDir(isolatedHome);
+    }
+    expectStoppedTestServerCleanly(isolatedChild, isolatedStderr);
+  }, 30_000);
+
   it("mounts the verification skill into a real turn when its trigger appears", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {

@@ -10,12 +10,18 @@ describe("the Auto-review switch", () => {
     expect(autoReviewOn({ autoReview: false })).toBe(false);
   });
 
-  it("starts off once for an account whose dogs already worked Off-leash, and on otherwise", () => {
-    expect(autoReviewFromDogs([])).toBe(true);
-    expect(autoReviewFromDogs([{ approvalMode: "ask" }, { approvalMode: "full" }])).toBe(true);
-    expect(autoReviewFromDogs([{ approvalMode: "ask" }, { approvalMode: "auto" }])).toBe(false);
-    expect(autoReviewFromDogs([{ autoApprove: true }])).toBe(false);
-    expect(autoReviewFromDogs([{ approvalMode: "ask", autoApprove: true }])).toBe(true);
+  it("starts off once on a Cloud home whose dogs already worked Off-leash, and on otherwise", () => {
+    expect(autoReviewFromDogs([], true)).toBe(true);
+    expect(autoReviewFromDogs([{ approvalMode: "ask" }, { approvalMode: "full" }], true)).toBe(true);
+    expect(autoReviewFromDogs([{ approvalMode: "ask" }, { approvalMode: "auto" }], true)).toBe(false);
+    expect(autoReviewFromDogs([{ autoApprove: true }], true)).toBe(false);
+    expect(autoReviewFromDogs([{ approvalMode: "ask", autoApprove: true }], true)).toBe(true);
+  });
+
+  it("starts on for a Mac install, where Off-leash dogs already had the engine's reviewer and cards", () => {
+    expect(autoReviewFromDogs([], false)).toBe(true);
+    expect(autoReviewFromDogs([{ approvalMode: "auto" }], false)).toBe(true);
+    expect(autoReviewFromDogs([{ autoApprove: true }, { approvalMode: "ask" }], false)).toBe(true);
   });
 
   it("puts every owner's dog under the engine's reviewer, keeping Full access and Custom", () => {
