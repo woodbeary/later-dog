@@ -208,7 +208,7 @@ async function listOwn(owners: ManagedBoatOwner[], client?: ComputersClient): Pr
       ownerName: owner?.name ?? null, orphaned: owner === null, inUse: owner?.inUse ?? false });
   }
   instances.sort((a, b) => a.orphaned !== b.orphaned ? (a.orphaned ? 1 : -1) : (a.ownerName ?? a.name).localeCompare(b.ownerName ?? b.name));
-  return { configured: true, available: true, problem: null, instances };
+  return { configured: true, available: true, problem: null, changeable: true, instances };
 }
 
 async function releaseOrphanedTrialComputers(client: ComputersClient, owners: ManagedBoatOwner[] = ownerSource?.() ?? []): Promise<number> {

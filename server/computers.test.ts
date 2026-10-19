@@ -424,7 +424,7 @@ describe("the cloud computer facade", () => {
     add("", "running", "dog-ffffffffffff-other-123456");
     add("", "running", "my-production-box");
     const inventory = await computers.listManagedBoats(noBoat, [owner("owned-bot", "Research", true)]);
-    expect(inventory).toEqual({ configured: true, available: true, problem: null, instances: [
+    expect(inventory).toEqual({ configured: true, available: true, problem: null, changeable: true, instances: [
       { boxId: owned.id, name: nameFor("owned-bot"), state: "running", ownerBotId: "owned-bot", ownerName: "Research", orphaned: false, inUse: true },
       { boxId: orphan.id, name: nameFor("deleted-dog"), state: "archived", ownerBotId: null, ownerName: null, orphaned: true, inUse: false },
     ] });

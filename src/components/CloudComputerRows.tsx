@@ -20,6 +20,7 @@ export interface CloudComputerList {
   configured: boolean;
   available: boolean;
   problem: string | null;
+  changeable?: boolean;
   instances: CloudComputer[];
 }
 
@@ -59,6 +60,7 @@ export function CloudComputerRows() {
   const [computers, setComputers] = useState<CloudComputer[]>([]);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
+  const [changeable, setChangeable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ boxId: string; action: Action } | null>(null);
   const latest = useRef<CloudComputer[]>([]);
@@ -73,6 +75,7 @@ export function CloudComputerRows() {
     for (const boxId of deleting.current) if (!next.some((computer) => computer.boxId === boxId)) deleting.current.delete(boxId);
     latest.current = next;
     setComputers(next);
+    if (list.configured === true && list.available === true) setChangeable(list.changeable === true);
     setProblem(list.configured === true && list.available !== true ? list.problem ?? t("vm.err.cloudUnavailable") : null);
   }, []);
 
@@ -181,7 +184,7 @@ export function CloudComputerRows() {
                   {spinning(computer, "delete")}
                   {t("common.delete")}
                 </button>
-              ) : (
+              ) : changeable && (
                 <>
                   <button
                     type="button"

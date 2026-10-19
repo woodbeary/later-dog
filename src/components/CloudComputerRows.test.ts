@@ -22,7 +22,7 @@ const computer = (patch: Partial<CloudComputer> = {}): CloudComputer => ({
   boxId: "box-1", name: "laterdog-scout", state: "archived", ownerBotId: "scout", ownerName: "Scout", orphaned: false, inUse: false, ...patch,
 });
 const list = (instances: CloudComputer[], patch: Partial<CloudComputerList> = {}): CloudComputerList => ({
-  configured: true, available: true, problem: null, instances, ...patch,
+  configured: true, available: true, problem: null, changeable: true, instances, ...patch,
 });
 
 let root: Root | null = null;
@@ -126,6 +126,15 @@ describe("Settings → Computer → Cloud computers", () => {
     expect(resetButton("box-2")).toBeNull();
     expect(updateButton("box-3")!.disabled).toBe(true);
     expect(resetButton("box-3")!.disabled).toBe(true);
+  });
+
+  it("offers no Update or Reset for a dog's computer that later.dog's computers service does not run", async () => {
+    fixture.lists = [list([computer(), computer({ boxId: "box-2", ownerBotId: null, ownerName: null, orphaned: true })], { changeable: false })];
+    await mount();
+    expect(text()).toContain("ScoutSleeping");
+    expect(updateButton("box-1")).toBeNull();
+    expect(resetButton("box-1")).toBeNull();
+    expect(deleteButton("box-2")!.disabled).toBe(false);
   });
 
   it("says when there are none, and when Boat can't list them", async () => {
