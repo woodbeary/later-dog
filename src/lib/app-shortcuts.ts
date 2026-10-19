@@ -17,6 +17,7 @@ export type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ct
 };
 
 function keyName(event: ShortcutEvent): string {
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
   if (event.code?.startsWith("Key")) return event.code.slice(3).toLowerCase();
   if (event.code?.startsWith("Digit")) return event.code.slice(5);
   if (event.code === "Comma") return ",";
@@ -45,7 +46,7 @@ export function appShortcut(event: ShortcutEvent, isMac: boolean): AppShortcut |
   if (event.shiftKey) {
     if (key === "f") return { kind: "search" };
     if (key === "," || key === "i") return { kind: "dogPanel" };
-    if (key === "m" || key === "w") return { kind: "connectApps" };
+    if (key === "m") return { kind: "connectApps" };
     return null;
   }
   if (key === "k") return { kind: "search" };

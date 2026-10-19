@@ -22,13 +22,20 @@ describe("Grok Bot's desktop shortcuts", () => {
     expect(cmd("[")).toBe("back");
     expect(cmd("]")).toBe("forward");
     expect(cmd("m", { shiftKey: true })).toBe("connectApps");
-    expect(cmd("w", { shiftKey: true })).toBe("connectApps");
+    expect(cmd("w", { shiftKey: true })).toBeUndefined();
     expect(cmd(",", { shiftKey: true })).toBe("dogPanel");
     expect(cmd("i", { shiftKey: true })).toBe("dogPanel");
     expect(appShortcut(press("∫", { code: "KeyB", metaKey: true, altKey: true }), true)?.kind).toBe("dogPanel");
     expect(appShortcut(press("3", { metaKey: true }), true)).toEqual({ kind: "dogAt", index: 2 });
     expect(appShortcut(press("ArrowUp", { altKey: true }), true)?.kind).toBe("previousDog");
     expect(appShortcut(press("ArrowDown", { altKey: true }), true)?.kind).toBe("nextDog");
+  });
+
+  it("follows the printed letter on Dvorak and AZERTY layouts, and the physical key when Option changes the letter", () => {
+    expect(appShortcut(press("k", { code: "KeyV", metaKey: true }), true)?.kind).toBe("search");
+    expect(appShortcut(press("b", { code: "KeyN", metaKey: true }), true)?.kind).toBe("toggleSidebar");
+    expect(appShortcut(press("q", { code: "KeyA", metaKey: true }), true)).toBeNull();
+    expect(appShortcut(press("∫", { code: "KeyB", metaKey: true, altKey: true }), true)?.kind).toBe("dogPanel");
   });
 
   it("uses Ctrl instead of Command on Windows and Linux, and ignores the other modifier", () => {

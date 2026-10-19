@@ -47,7 +47,9 @@ C-LIVE-16, C-LIVE-29):
   Rename Dog, Copy conversation ID, Hide from sidebar, then Delete (Replace with
   different dog… for the main dog). A group chat's menu has Move to, Mark as
   Read or Unread, Rename, Copy conversation ID and Delete. A waiting dog's line
-  says what it waits for, on the icon rail too.
+  says what it waits for, on the icon rail too. Rename Dog edits the name in
+  the row once; for a pinned dog or on the icon rail it opens the dog's name
+  settings. A section order the server refuses snaps back to the saved one.
 - **Hidden dogs:** a collapsed **Hidden dogs N** group at the bottom. Hiding
   only filters the list.
 - **More unreads:** when unread rows are scrolled out of view, a pill above or
@@ -55,15 +57,17 @@ C-LIVE-16, C-LIVE-29):
 - **Footer:** your avatar (its menu has your plan usage, Get later.dog for
   iPhone, **Support** › Help Center, Send Feedback, Report a bug, Settings, and
   your AI accounts), the **Connect apps** pill, and the update button.
-- **Shortcuts:** ⌘K and ⌘⇧F search, ⌘N new dog, ⌘, Settings, ⌘⇧M and ⌘⇧W
+- **Shortcuts:** ⌘K and ⌘⇧F search, ⌘N new dog, ⌘, Settings, ⌘⇧M
   Connect apps (⌘⇧M mutes instead during a voice call), ⌘I message box,
   ⌘L quotes the selected text, ⌘B collapses the sidebar to the icon rail,
   ⌘⌥B, ⌘⇧I and ⌘⇧, show or hide the dog's details, ⌥↑/⌥↓ and ⌘1–9 follow the
   sidebar's visible order, ⌘[ and ⌘] go back and forward through the chats you
-  opened, ⌘/ lists them all. Ctrl replaces ⌘ on Windows and Linux.
+  opened, ⌘/ lists them all. Ctrl replaces ⌘ on Windows and Linux, where
+  F12 opens DevTools so Ctrl+Shift+I stays the dog's details. Letters follow
+  the printed key on any keyboard layout.
 
 ```sh
-pnpm exec vitest run src/components/Sidebar.parity.test.ts src/components/CommandPalette.test.ts src/lib/app-shortcuts.test.ts src/components/MoreUnreadsPills.test.ts src/components/Sidebar.one-row.test.ts src/components/SidebarProfileMenu.test.ts server/routes/sidebar-section-order.test.ts
+pnpm exec vitest run src/components/Sidebar.parity.test.ts src/components/CommandPalette.test.ts src/lib/app-shortcuts.test.ts src/components/MoreUnreadsPills.test.ts src/components/Sidebar.one-row.test.ts src/components/SidebarProfileMenu.test.ts server/routes/sidebar-section-order.test.ts src/components/Sidebar.rename.test.ts electron/menu.test.mjs
 ```
 
 Hidden dogs still answer their own chat, but the server still leaves hidden

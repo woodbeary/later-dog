@@ -2637,7 +2637,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "orderSections":
           api("/api/sidebar-sections/order", { method: "PUT", body: JSON.stringify({ sections: action.sections }) })
             .then(({ sections }) => rawDispatch({ type: "sections", sections }))
-            .catch(showError);
+            .catch((error) => {
+              showError(error);
+              api("/api/sidebar-sections")
+                .then(({ sections }) => rawDispatch({ type: "sections", sections }))
+                .catch(() => {});
+            });
           break;
         case "select": {
           const bot = stateRef.current.bots.find((b) => b.id === action.id);
