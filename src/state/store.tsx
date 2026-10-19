@@ -845,8 +845,9 @@ export type Action =
   | {
       type: "patchGroup";
       groupId: string;
-      patch: Partial<Pick<Group, "name" | "memberIds" | "defaultResponder" | "pinnedMessageId" | "section">>;
+      patch: GroupPatch;
     }
+  | { type: "groupPatchFailed"; groupId: string; patch: GroupPatch; previous: GroupPatch }
   | { type: "deleteGroup"; groupId: string }
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
   | { type: "instances"; instances: InstanceInfo[] }
@@ -1115,15 +1116,38 @@ const PERIPHERAL_PANES: Partial<Record<"instances" | "config" | "routines" | "he
   routines: { pane: "routines", line: "pane.routinesFailed" },
 };
 
+type GroupPatch = Partial<Pick<Group, "name" | "memberIds" | "defaultResponder" | "pinnedMessageId" | "section">>;
+
+function groupPatchOf(group: Group, patch: GroupPatch): GroupPatch {
+  return Object.fromEntries((Object.keys(patch) as (keyof GroupPatch)[]).map((key) => [key, group[key]]));
+}
+
+export function revertGroupPatch(group: Group, patch: GroupPatch, previous: GroupPatch): Group {
+  const unchanged = (Object.keys(patch) as (keyof GroupPatch)[]).filter((key) => Object.is(group[key], patch[key]));
+  if (!unchanged.length) return group;
+  return { ...group, ...Object.fromEntries(unchanged.map((key) => [key, previous[key]])) };
+}
+
+function shownOwner(state: Pick<AppState, "bots" | "groups" | "selectedId">): { id: string; threadId?: string } | undefined {
+  return state.groups.find((group) => group.id === state.selectedId)
+    ?? state.bots.find((bot) => bot.id === state.selectedId)
+    ?? state.bots[0];
+}
+
 export function selectedPane(state: Pick<AppState, "bots" | "groups" | "selectedId">): PaneKey {
-  const owner = state.bots.find((bot) => bot.id === state.selectedId) ?? state.groups.find((group) => group.id === state.selectedId);
+  const owner = shownOwner(state);
   return owner?.threadId ? chatPane(owner.threadId) : "sidebar";
 }
 
 export function dogChangePane(state: Pick<AppState, "bots" | "groups" | "selectedId" | "settingsOpen" | "pluginsOpen">, botId: string): PaneKey {
   if (state.pluginsOpen) return "plugins";
-  if (state.settingsOpen && state.selectedId === botId) return dogPanelPane(botId);
+  if (state.settingsOpen && shownOwner(state)?.id === botId) return dogPanelPane(botId);
   return selectedPane(state);
+}
+
+export function shownPaneOr(state: Pick<AppState, "bots" | "groups" | "selectedId">, pane: PaneKey | undefined): PaneKey {
+  const shown = selectedPane(state);
+  return pane === shown ? pane : shown;
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -1740,6 +1764,11 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         groups: state.groups.map((g) => (g.id === action.groupId ? { ...g, ...action.patch } : g)),
       };
+    case "groupPatchFailed":
+      return {
+        ...state,
+        groups: state.groups.map((g) => (g.id === action.groupId ? revertGroupPatch(g, action.patch, action.previous) : g)),
+      };
     case "pendingQueued": {
       if (state.consumedQueueIds[action.queueId]) {
         const consumedQueueIds = { ...state.consumedQueueIds };
@@ -2343,7 +2372,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         taskWrites.delete(threadId);
         if (bot) rawDispatch({ type: "botPatched", bot: withTaskWrites(bot) });
       }).catch((error) => {
-        reportError(error, chatPane(threadId));
+        reportError(error, shownPaneOr(stateRef.current, chatPane(threadId)));
         if (taskWrites.get(threadId) === pending) {
           pending.patch = {};
           void api(`/api/bots?messages=${MESSAGE_PAGE_SIZE}`).then(({ bots }) => {
@@ -2399,6 +2428,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         action.type === "send"
           ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
           : undefined;
+      const groupBeforePatch = action.type === "patchGroup"
+        ? stateRef.current.groups.find((candidate) => candidate.id === action.groupId)
+        : undefined;
       const executionBotsBeforeAction = (() => {
         if (action.type === "answerCard") {
           const bot = stateRef.current.bots.find((candidate) => candidate.id === action.botId);
@@ -2728,12 +2760,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
           break;
         }
-        case "patchGroup":
-          api(`/api/groups/${action.groupId}`, {
+        case "patchGroup": {
+          const { groupId, patch } = action;
+          api(`/api/groups/${groupId}`, {
             method: "PATCH",
-            body: JSON.stringify(action.patch),
-          }).catch(failIn(groupChat(action.groupId)));
+            body: JSON.stringify(patch),
+          }).catch((error: unknown) => {
+            if (groupBeforePatch) rawDispatch({ type: "groupPatchFailed", groupId, patch, previous: groupPatchOf(groupBeforePatch, patch) });
+            failIn(shownPaneOr(stateRef.current, groupChat(groupId)))(error);
+          });
           break;
+        }
         case "deleteGroup":
           api(`/api/groups/${action.groupId}`, { method: "DELETE" }).catch(failIn("sidebar"));
           break;

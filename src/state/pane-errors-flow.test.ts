@@ -150,12 +150,33 @@ describe("errors stay in the pane that failed", () => {
     await settle();
   });
 
-  it("files a room's failed change under the room's conversation", async () => {
+  it("shows a room change made from the sidebar in the open conversation and puts the old name back", async () => {
+    expect(seen.selectedId).toBe("bot");
     failing.add("PATCH /api/groups/room");
     dispatch({ type: "patchGroup", groupId: "room", patch: { name: "Renamed" } });
     await settle();
-    expect(Object.keys(seen.paneErrors)).toEqual(["chat:room-thread"]);
+    expect(Object.keys(seen.paneErrors)).toEqual(["chat:thread"]);
+    expect(seen.groups.find((group) => group.id === "room")?.name).toBe("Room");
     failing.clear();
+    dispatch({ type: "retryPane", pane: "chat:thread" });
+    await settle();
+    expect(seen.paneErrors).toEqual({});
+    expect(seen.groups.find((group) => group.id === "room")?.name).toBe("Renamed");
+    expect(calls.filter((call) => call === "PATCH /api/groups/room")).toHaveLength(2);
+  });
+
+  it("shows a change to the open room in that room", async () => {
+    dispatch({ type: "select", id: "room" });
+    await settle();
+    failing.add("PATCH /api/groups/room");
+    dispatch({ type: "patchGroup", groupId: "room", patch: { name: "Renamed twice" } });
+    await settle();
+    expect(Object.keys(seen.paneErrors)).toEqual(["chat:room-thread"]);
+    expect(seen.groups.find((group) => group.id === "room")?.name).toBe("Renamed");
+    failing.clear();
+    dispatch({ type: "paneErrorCleared", pane: "chat:room-thread" });
+    dispatch({ type: "select", id: "bot" });
+    await settle();
   });
 
   it("clears the conversation lines once the snapshot after a reconnect succeeds", async () => {

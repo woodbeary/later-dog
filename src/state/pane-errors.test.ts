@@ -12,7 +12,7 @@ import {
   type PaneErrorAction,
   type PaneErrors,
 } from "./pane-errors";
-import { dogChangePane, initialState, reducer, selectedPane, type AppState, type Bot } from "./store";
+import { dogChangePane, initialState, reducer, revertGroupPatch, selectedPane, shownPaneOr, type AppState, type Bot, type Group } from "./store";
 
 const line = (id: number, retryable = true) => ({ id, line: `problem ${id}`, retryable });
 
@@ -137,7 +137,9 @@ describe("the store keeps pane errors", () => {
 
   it("names the open chat as the pane for errors that do not say where they belong", () => {
     expect(selectedPane(withErrors)).toBe("chat:thread-scout");
-    expect(selectedPane({ ...withErrors, selectedId: "" })).toBe("sidebar");
+    expect(selectedPane({ ...withErrors, selectedId: "" })).toBe("chat:thread-scout");
+    expect(selectedPane({ ...withErrors, selectedId: "gone" })).toBe("chat:thread-scout");
+    expect(selectedPane({ ...withErrors, bots: [], selectedId: "" })).toBe("sidebar");
   });
 
   it("files a failed dog change where it is on screen", () => {
@@ -145,7 +147,25 @@ describe("the store keeps pane errors", () => {
     expect(dogChangePane({ ...withErrors, settingsOpen: true }, "scout")).toBe("dogPanel:scout");
     expect(dogChangePane({ ...withErrors, settingsOpen: true }, "other")).toBe("chat:thread-scout");
     expect(dogChangePane({ ...withErrors, pluginsOpen: true }, "scout")).toBe("plugins");
-    expect(dogChangePane({ ...withErrors, selectedId: "" }, "scout")).toBe("sidebar");
+    expect(dogChangePane({ ...withErrors, selectedId: "" }, "scout")).toBe("chat:thread-scout");
+    expect(dogChangePane({ ...withErrors, selectedId: "", settingsOpen: true }, "scout")).toBe("dogPanel:scout");
+    expect(dogChangePane({ ...withErrors, bots: [], selectedId: "" }, "scout")).toBe("sidebar");
+  });
+
+  it("files a failed change to a conversation that is not open in the one that is", () => {
+    const room = { id: "room", threadId: "thread-room", memberIds: ["scout"], messages: [] } as unknown as Group;
+    const both = { ...withErrors, groups: [room] };
+    expect(shownPaneOr(both, "chat:thread-room")).toBe("chat:thread-scout");
+    expect(shownPaneOr({ ...both, selectedId: "room" }, "chat:thread-room")).toBe("chat:thread-room");
+    expect(shownPaneOr(both, undefined)).toBe("chat:thread-scout");
+  });
+
+  it("puts a room's old values back when its change fails, but keeps a newer change", () => {
+    const room = { id: "room", threadId: "thread-room", name: "Renamed", section: "Work", memberIds: [], messages: [] } as unknown as Group;
+    expect(revertGroupPatch(room, { name: "Renamed" }, { name: "Room" }).name).toBe("Room");
+    expect(revertGroupPatch(room, { name: "Older" }, { name: "Room" })).toBe(room);
+    const failed = reducer({ ...withErrors, groups: [room] }, { type: "groupPatchFailed", groupId: "room", patch: { name: "Renamed", section: "Later" }, previous: { name: "Room", section: "Home" } });
+    expect(failed.groups[0]).toMatchObject({ name: "Room", section: "Work" });
   });
 
   it("alerts the mascot only for a line in the open chat", () => {
