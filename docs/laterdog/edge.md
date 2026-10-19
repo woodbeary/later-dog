@@ -1,0 +1,212 @@
+# later.dog edge setup
+
+Everything Cloudflare does in front of later.dog's Workers is written down in `deploy/laterdog/edge/`, and
+`scripts/edge-apply.mjs` compares it with the live zone and account. Without `--apply` it only reads: it prints what
+differs and the exact API calls it would make. With `--apply` it makes those calls, in the order below, and nothing else.
+
+The point is to stop sign-up spam, trial farming and request floods at the edge, and to cap provider spend, without
+touching any Worker's code or settings.
+
+## Run it
+
+```sh
+source ~/.nvm/nvm.sh && nvm use 24
+export CLOUDFLARE_API_TOKEN=…           # see "Token" below; the script never prints it
+node scripts/edge-apply.mjs              # dry run: reads only
+node scripts/edge-apply.mjs --only=rate-limits,managed-rules --apply
+node scripts/edge-apply.mjs --apply      # every step marked "change", in order
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--apply` | Writes. Before the first write it saves what it read to `~/.laterdog/edge-snapshots/<time>.json` |
+| `--only=a,b` | Limits the run to these steps (names below) |
+| `--prune` | Lets a ruleset step remove rules someone added in the dashboard. Without it, such a step is `blocked` |
+| `--rollback=<snapshot>` | Plans the way back to a saved snapshot. Add `--apply` to do it |
+| `--save-state=<file>` | Writes what was read (no secrets) to a file |
+| `--replay=<file>` | Reads recorded GET answers instead of the API. Read-only, refuses `--apply` |
+
+Each step prints one status: `ok` (already matches), `change` (will be written), `blocked` (a safety check failed, the
+reason is printed), `waiting` (depends on something not done yet) or `report` (only a person or a deploy can fix it).
+Run the dry run again after an apply: every applied step should read `ok`.
+
+### Token
+
+Make the token yourself in the dashboard (My Profile, API Tokens, Create Token, Custom token). For a dry run give it
+read access; for `--apply` the same list with Edit. Scope it to the later.dog zone and to this account only.
+
+- Zone: Zone Read, Zone Settings, Zone WAF, DNS, Bot Management
+- Account: AI Gateway, Workers Scripts, Turnstile
+
+The permission names are the ones the dashboard used when this was written; they are not verified against a real token.
+If a call answers 403, the error names the missing area.
+
+## The order, and why
+
+Rate limits and log-mode rules go first because they cannot break a working client: a rate limit only touches a client
+already over a generous limit, and log mode only records. Steps that can change what every request sees come later.
+
+| # | Step | What it sets | File |
+| --- | --- | --- | --- |
+| 1 | `rate-limits` | R1 to R5 below | `rate-limits.json` |
+| 2 | `managed-rules` | Cloudflare Managed Ruleset: its own actions (block) on `later.dog` and `www`, log only on `accounts.`, `cloud.` and `*-home.` | `managed-rules.json` |
+| 3 | `bots` | Bot classes stay at allow, no JavaScript detections | `bots.json` |
+| 4 | `ai-gateway` | Gateway `laterdog` with spend limits (the money kill switch) | `ai-gateway.json` |
+| 5 | `dns` | Apex and `www` become `AAAA 100::` (proxied) instead of the Namecheap parking records | `zone.json` |
+| 6 | `zone-settings` | Always Use HTTPS, minimum TLS 1.2, HSTS for 1 day, Brotli, HTTP/3 | `zone.json` |
+| 7 | `ssl-strict` | SSL mode Full (strict), only after the certificate check passes | `zone.json` |
+| 8 | `workers-dev` | Reports workers.dev and preview URLs that bypass the zone rules | `workers-dev.json` |
+| 9 | `turnstile` | Drops the workers.dev hostname from the trial widget, once that URL is off | `workers-dev.json` |
+
+### 1. Rate limits
+
+The zone allows 5 rules, counting periods of 10, 60 or 600 seconds, counted per IP and per Cloudflare data centre. Each
+rule answers `429` with JSON in the shape the app already reads, for the rule's block time.
+
+| Rule | Matches | Limit | Blocked for |
+| --- | --- | --- | --- |
+| R1 | `POST accounts.later.dog/api/auth/email-otp/send-verification-otp` | 3 per 10 min | 10 min |
+| R2 | `POST accounts.later.dog/api/auth/sign-in/email-otp` | 10 per 10 min | 10 min |
+| R3 | `POST cloud.later.dog/v1/trials/start` and `POST /trial` | 3 per 10 min | 10 min |
+| R4 | everything on `cloud.later.dog` | 300 per min | 1 min |
+| R5 | every `*-home.later.dog` | 600 per min | 1 min |
+
+R1 and R2 sit in front of Better Auth's own per-IP limits (5 and 10 a minute, kept in D1), so a flood stops before it costs
+an email or a database write. R3 caps trial farming from one network. R4 and R5 blunt floods and home wake-up storms.
+
+Changes from the launch plan, on purpose:
+
+- R1 blocks instead of a managed challenge. The desktop and phone apps call these endpoints with `fetch` and can never
+  solve a challenge, so a challenge would just look like an outage to them.
+- R4 covers the whole `cloud.later.dog` host (including `/mcp` and `/trial`), not only `/v1/*`, so nothing on that host is
+  unmetered.
+
+People behind one shared address (an office, or a phone carrier's CGNAT) share these counters. If real users hit R1,
+raise `requests_per_period` and apply again.
+
+A test (`scripts/edge-apply.test.ts`) fails if the sign-in or trial paths in the Workers change and these rules no longer
+match them.
+
+### 2. Managed Ruleset
+
+The site gets the Cloudflare Managed Ruleset with its default actions, which block. The app hosts get the same ruleset
+with every action overridden to `log`. After 48 hours, look at Security, Events, filtered to the Managed Ruleset and the
+three app hosts. If nothing real was caught, delete the `overrides` block from the `managed-apps` rule in
+`managed-rules.json` and apply again; the dry run reminds you while log mode is on.
+
+### 3. Bots
+
+Bot Fight Mode can challenge API and mobile-app traffic, and the apps cannot answer a challenge. All bot classes stay at
+allow. DDoS protection is automatic and needs nothing here. If the marketing site ever needs a bot challenge, add it as a
+custom rule scoped to `later.dog` and `www` only.
+
+### 4. AI Gateway and spend limits
+
+A new gateway, `laterdog`, so later.dog's budgets are not shared with other projects on `default`. Settings: authenticated,
+no gateway logs (each request also sends `collectLog: false`), no cache, no rate limit, Workers AI billed as today.
+
+Spend limits answer `429` once a provider's spend in the last 24 hours passes the limit. The Cloud Worker already falls back
+on any non-OK answer: Grok to Kimi, ElevenLabs to Aura-2, Claude to the next provider.
+
+| Rule | Provider | Limit per 24 h |
+| --- | --- | --- |
+| `grok-daily` | grok | $40 |
+| `anthropic-daily` | anthropic | $16 |
+| `elevenlabs-daily` | elevenlabs | `LATERDOG_EDGE_ELEVENLABS_USD_PER_DAY` (left out while unset) |
+| `all-daily` | every provider | $250 |
+
+`byok_only` ("Require provider credentials") stays off until provider keys for grok and anthropic are stored on the
+gateway; the dry run after that turns it on.
+
+Creating the gateway changes nothing by itself: the Cloud Worker keeps calling `AI_GATEWAY_ID=default` until that var in
+`deploy/laterdog/computers/wrangler.jsonc` says `laterdog` and the Worker is deployed. Store the provider keys first, then
+switch the var.
+
+### 5. DNS
+
+The apex `A 162.255.119.236` and `www CNAME parkingpage.namecheap.com` are Namecheap parking leftovers. Worker routes
+already serve both hosts, so visitors never see them, but they keep a real third-party origin behind the zone. The step
+overwrites each record in place (same record id) with `AAAA 100::`, proxied, the usual placeholder for Worker-only hosts.
+The MX and TXT records for Namecheap mail forwarding stay.
+
+### 6. Zone hygiene
+
+Always Use HTTPS redirects plain HTTP. TLS 1.0 and 1.1 are refused. HSTS starts at one day without subdomains or preload, so
+a mistake heals in a day. After a week with no HTTPS trouble raise `max_age` to `31536000` in `zone.json` and apply again;
+add `include_subdomains` only when every subdomain is HTTPS-only. Brotli and HTTP/3 make the site lighter and faster.
+
+### 7. Full (strict)
+
+Before proposing Full (strict) the script opens a TLS connection to every proxied origin that is not a Worker and checks
+its certificate for that hostname. Any failure blocks this step, because strict mode would turn those hosts into `526`
+errors. When the `dns` step is part of the run, the check uses the records as they will be after it. Run alone today,
+`--only=ssl-strict` is blocked by the two parking origins, which do not answer TLS for later.dog.
+
+### 8 and 9. workers.dev and Turnstile
+
+`laterdog-computers.lopez731.workers.dev` reaches the Cloud Worker without passing any zone rule. `workers_dev` and
+`preview_urls` are already `false` in the computers `wrangler.jsonc`; a full `wrangler deploy` applies them. Never PATCH a
+container Worker's settings: that once dropped its image. The supervisor keeps its workers.dev URL (desktops reach it
+there) and only turns preview URLs off at its next deploy. The script reads these and reports; it never writes them.
+
+The trial widget still lists the workers.dev hostname. The `turnstile` step drops it, but waits until the computers
+Worker's workers.dev URL is really off.
+
+## Roll back
+
+Every `--apply` saves what it read first and prints the path:
+
+```sh
+node scripts/edge-apply.mjs --rollback="$HOME/.laterdog/edge-snapshots/<time>.json"          # see the way back
+node scripts/edge-apply.mjs --rollback="$HOME/.laterdog/edge-snapshots/<time>.json" --apply
+```
+
+It puts back the rulesets (an entrypoint that did not exist becomes empty), bot settings, DNS records, zone settings, SSL
+mode and widget hostnames. It never deletes the `laterdog` gateway, because a deployed Worker may name it: delete it in the
+dashboard once `AI_GATEWAY_ID` no longer does. `--only` works with `--rollback` too.
+
+Quicker, narrower ways out:
+
+- One rate limit misfires: set its `enabled` to `false` in `rate-limits.json` and apply `--only=rate-limits`.
+- A spend limit is too tight: raise `limit` in `ai-gateway.json` and apply `--only=ai-gateway`, or edit it in AI Gateway,
+  laterdog, Settings, Spend limits.
+- Under attack and a rule is in the way: Security, WAF in the dashboard; then copy the change back into these files, or the
+  next dry run will offer to undo it.
+
+## Check it worked
+
+1. The dry run reads `ok` for every applied step.
+2. The rulesets exist: the dry run's reads include `GET /zones/<zone>/rulesets/phases/http_ratelimit/entrypoint` and
+   `.../http_request_firewall_managed/entrypoint`, which answered `10003 could not find entrypoint` before.
+3. A burst of wrong codes gets `429` and sends no email (a wrong code never sends one). It blocks your own address for
+   10 minutes, so run it from a network you can spare:
+
+   ```sh
+   for i in $(seq 1 12); do curl -s -w ' %{http_code}\n' -X POST https://accounts.later.dog/api/auth/sign-in/email-otp \
+     -H 'content-type: application/json' -d '{"email":"edge-check@example.invalid","otp":"000000"}'; done
+   ```
+
+   Better Auth also answers `429` after 10 tries a minute, so look at the body: from the 11th request on it should be
+   R2's own message, "Too many sign-in tries from this network. Wait 10 minutes, then try again."
+4. The desktop and phone fixtures sign in on a test account (see [verification](verification.md)).
+
+## Recorded live dry run
+
+On 2026-10-19 the dry run was replayed against GET answers recorded from the live account through read-only calls (no
+token on this Mac). It planned 6 changes, 1 ok (bots), 1 report (workers.dev) and 1 waiting (Turnstile), and the real TLS
+check blocked `--only=ssl-strict` on both parking origins. To record your own, save each GET answer as
+`{"GET <path>?<sorted query>": {"result": …, "result_info": …}}` (or `{"error": {"status", "errors"}}`) and pass the file
+to `--replay`.
+
+## Not verified yet
+
+- The spend-limit `window` is taken to be seconds (86400 = one day), like the gateway's other intervals. Check the
+  dashboard shows one day after the first apply.
+- Whether spend limits count requests sent with `collectLog: false`, and whether they price BYOK ElevenLabs. The
+  ElevenLabs key's own credit quota stays the real cap there.
+- Whether `byok_only` affects Workers AI (Kimi) calls through the gateway. Try it on a test gateway before the keys go in.
+- Whether `PUT` may change a DNS record's type (A or CNAME to AAAA). If Cloudflare refuses, the step stops at its first
+  call with nothing changed; then delete the record and add the AAAA in the dashboard.
+- Whether this zone's entitlement accepts the `wildcard` operator in rate-limit expressions. The API names the problem if
+  not.
+- Rate-limit counters are kept per data centre, so a flood spread across many locations is counted in parts.
