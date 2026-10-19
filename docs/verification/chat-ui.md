@@ -187,6 +187,31 @@ Runtime mounting, direct/channel turns, busy-state rejection and revoked-session
 imports are exercised by `server/mcp-selection.e2e.test.ts` against disposable
 fake-engine servers.
 
+## First paint from the saved copy
+
+After a real hydrate the renderer keeps a copy of the sidebar and the newest
+50 messages of each conversation in `localStorage` (`laterdog-first-paint`,
+`src/lib/first-paint.ts`, at most about 2 MB). It belongs to the page origin
+plus the server's environment id and the signed-in account from
+`/api/auth/session`; a copy for anyone else is dropped. The next load paints
+it before any request answers, so the launch splash never shows, and the
+hydrate then replaces it.
+
+Recipe: send Pepper a message, wait for `wait-settle`, then
+`ui eval --js "localStorage.getItem('laterdog-first-paint').length"` is
+non-zero. `kill -STOP` the fixture's server PID (the process listening on the
+handle's `url` port, not the launcher), reload with
+`ui eval --js "setTimeout(() => location.reload(), 0); true"`, and within two
+seconds the sidebar, the selected chat and the composer show with no
+`[data-launch-splash]`. Remove the key and reload while still stopped: the
+splash stays. Add a made-up dog to the saved copy, reload, `kill -CONT`: it
+disappears once the hydrate lands. A message sent while stopped lands once
+after `kill -CONT`.
+
+On a real Cloud home this helps only once the page itself loads; while the
+home's container sleeps the page does not load at all, because the home Worker
+does not serve the renderer's files yet.
+
 ## Cleanup
 
 Interrupt `ui launch` with Ctrl-C. It closes the browser session (waiting
