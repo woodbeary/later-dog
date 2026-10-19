@@ -33,7 +33,9 @@ Run the dry run again after an apply: every applied step should read `ok`.
 ### Token
 
 Make the token yourself in the dashboard (My Profile, API Tokens, Create Token, Custom token). For a dry run give it
-read access; for `--apply` the same list with Edit. Scope it to the later.dog zone and to this account only.
+read access; for `--apply` the same list with Edit, except Workers Scripts, which stays Read (the script only reads
+Workers settings, and a Workers Scripts Edit token is what can PATCH a container Worker's settings, as on 10-15). Scope
+it to the later.dog zone and to this account only.
 
 - Zone: Zone Read, Zone Settings, Zone WAF, DNS, Bot Management
 - Account: AI Gateway, Workers Scripts, Turnstile
@@ -69,7 +71,7 @@ rule answers `429` with JSON in the shape the app already reads, for the rule's 
 | R1 | `POST accounts.later.dog/api/auth/email-otp/send-verification-otp`, `/api/auth/email-otp/request-password-reset` and `/api/auth/forget-password/email-otp` (every Better Auth route that emails a code) | 3 per 10 min | 10 min |
 | R2 | `POST accounts.later.dog/api/auth/sign-in/email-otp` | 10 per 10 min | 10 min |
 | R3 | `POST cloud.later.dog/v1/trials/start` and `POST /trial` | 3 per 10 min | 10 min |
-| R4 | everything on `cloud.later.dog` except `/v1/ai/*`, `/v1/voice/*`, `/v1/complete` and `/v1/systemone` | 300 per min | 1 min |
+| R4 | everything on `cloud.later.dog` except `/v1/ai/*`, `/v1/voice/*`, `/v1/computers` and `/v1/computers/*`, `/v1/complete`, `/v1/systemone`, `/v1/trial` and `/v1/plan` | 300 per min | 1 min |
 | R5 | every `*-home.later.dog` | 600 per min | 1 min |
 
 R1 and R2 sit in front of Better Auth's own per-IP limits (5 and 10 a minute, kept in D1), so a flood stops before it costs
@@ -79,22 +81,39 @@ Changes from the launch plan, on purpose:
 
 - R1 blocks instead of a managed challenge. The desktop and phone apps call these endpoints with `fetch` and can never
   solve a challenge, so a challenge would just look like an outage to them.
-- R4 covers the whole `cloud.later.dog` host (including `/mcp` and `/trial`), not only `/v1/*`, except the included
-  AI, voice and decision routes. Those are what every Cloud home's dog calls (`INCLUDED_API=https://cloud.later.dog/v1`
-  in `deploy/laterdog/home/wrangler*.json`), and the Worker already limits each of them per key (`INCLUDED_LIMIT`), not per
-  address.
+- R4 covers the whole `cloud.later.dog` host (including `/mcp` and `/trial`), not only `/v1/*`, except the keyed routes
+  Cloud homes call. Those are:
+  - the included AI, voice and decision routes (`INCLUDED_API=https://cloud.later.dog/v1` in
+    `deploy/laterdog/home/wrangler*.json`), which the Worker limits per key (`INCLUDED_LIMIT`);
+  - the cloud computer routes, `/v1/computers` and everything under it (create, wake, exec, screenshot, files). A home
+    has no `LATERDOG_COMPUTERS_API`, so `server/laterdog/cloud-computers.ts` uses the trial connection the home was
+    seeded with (`api=https://cloud.later.dog/v1`), and every dog's computer-use step makes an exec or screenshot call
+    there. Every one of these needs a valid key, and the Worker caps what a key can use (computer count and minutes
+    from the plan, one computer on a trial). It does not count these calls per minute; a home's own computer-use
+    loop is the only thing driving them;
+  - `/v1/trial` and `/v1/plan` (status and cancel), which the same connection reads.
+
+  `/v1/plan/checkout`, `/v1/trials` and `/v1/trials/start` stay in R4 (`/v1/trials/start` is in R3 as well): people start those, not dogs.
 
 #### Shared addresses
 
 Every rule counts per address, so everyone behind one address shares a counter. The biggest case is Cloud homes: their
 containers reach `cloud.later.dog` over the public internet through Cloudflare's container egress, and many homes in one
 data centre may share an egress address (Cloudflare does not document this). Counted per address, a few busy homes would
-lock every home in that data centre out of the free AI for a minute at a time. That is why R4 leaves the included routes
-alone. If a new route on `cloud.later.dog` is called from homes, leave it out of R4 too, and keep it limited per key in
-the Worker. A test fails if R4 ever matches the included routes again.
+lock every home in that data centre out of the free AI and their cloud computers for a minute at a time. That is why R4
+leaves the included, computer, trial and plan routes alone. If a new route on `cloud.later.dog` is called from homes,
+leave it out of R4 too, and keep it limited per key in the Worker. A test fails if R4 ever matches those routes again.
+
+Leaving them out of R4 means a flood of requests with made-up keys to those paths reaches the Worker uncounted at the
+edge; each one costs an invocation and a key lookup, then a 401. If that shows up in Security, Events, the next step is
+a rate limit keyed on the `Authorization` header rather than the address (Advanced Rate Limiting), not putting these
+routes back under R4.
 
 People behind an office network or a phone carrier's CGNAT share the counters too. R1 is the one they would hit first
 (three code emails from one network in 10 minutes). If real users hit it, raise `requests_per_period` and apply again.
+
+Webhooks into homes (GitHub, Telegram and the like) arrive from a few provider addresses and share one R5 counter across
+every home. At launch scale that is far below 600 a minute; it is not checked live.
 
 A test (`scripts/edge-apply.test.ts`) fails if the sign-in or trial paths in the Workers change and these rules no longer
 match them.
@@ -160,7 +179,10 @@ add `include_subdomains` only when every subdomain is HTTPS-only. Brotli and HTT
 
 Before proposing Full (strict) the script opens a TLS connection to every proxied origin that is not a Worker and checks
 its certificate for that hostname. Any failure blocks this step, because strict mode would turn those hosts into `526`
-errors. When the `dns` step is part of the run, the check uses the records as they will be after it. Run alone today,
+errors. When the `dns` step is part of the run and will apply (not `blocked` for want of `--prune`), the check uses the
+records as they will be after it; otherwise it checks the records as they are. The check trusts only Node's public CA
+list, so an origin with a Cloudflare Origin CA certificate (valid under Full strict) is blocked by mistake; check that
+one by hand and set Full (strict) in the dashboard once you are sure; the script will keep refusing. Run alone today,
 `--only=ssl-strict` is blocked by the two parking origins, which do not answer TLS for later.dog.
 
 ### 8 and 9. workers.dev and Turnstile
@@ -223,8 +245,8 @@ to `--replay`.
 
 - The spend-limit `window` is taken to be seconds (86400 = one day), like the gateway's other intervals. The check in
   section 4 must pass before `AI_GATEWAY_ID` is switched.
-- Which address Cloud home traffic to `cloud.later.dog` carries, and how many homes share it. R4 leaves the included
-  routes out for that reason; R4 and R5 still count whatever else homes send.
+- Which address Cloud home traffic to `cloud.later.dog` carries, and how many homes share it. R4 leaves the included,
+  computer, trial and plan routes out for that reason; R4 and R5 still count whatever else homes send.
 - Whether this zone's rate-limit expressions accept `starts_with` (R4). The API names the problem if not.
 - Whether spend limits count requests sent with `collectLog: false`, and whether they price BYOK ElevenLabs. The
   ElevenLabs key's own credit quota stays the real cap there.

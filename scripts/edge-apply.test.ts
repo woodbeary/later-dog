@@ -7,6 +7,7 @@ import {
   STEP_ORDER,
   byokOnly,
   createReplayApi,
+  effectiveRecords,
   loadDesired,
   main,
   matches,
@@ -235,7 +236,19 @@ describe("the edge files", () => {
     for (const path of [...included, "/v1/voice/text-to-speech/abc123"]) {
       expect(ruleMatches(r4.expression, { host: "cloud.later.dog", method: "POST", path }), path).toBe(false);
     }
-    for (const path of ["/mcp", "/trial", "/v1/trials/start", "/v1/computers", "/v1/plan/checkout", "/desktop/a/b"]) {
+    const computers = readFileSync(new URL("../server/laterdog/cloud-computers.ts", import.meta.url), "utf8");
+    for (const call of ['this.#send("/computers"', "/computers/${computerPath(id)}/exec", "/computers/${computerPath(id)}/screenshot", 'this.#send("/trial"', 'this.#send("/plan"']) {
+      expect(computers).toContain(call);
+    }
+    expect(routes).toContain("const API_PATH = /^\\/v1\\/computers(?:\\/");
+    for (const path of ["/v1/trial", "/v1/plan"]) expect(routes).toContain(`pathname === "${path}"`);
+    const homeKeyed = ["/v1/computers", "/v1/computers/c_123", "/v1/computers/c_123/exec", "/v1/computers/c_123/screenshot", "/v1/computers/c_123/files", "/v1/computers/c_123/wake", "/v1/trial", "/v1/plan"];
+    for (const path of homeKeyed) {
+      for (const method of ["GET", "POST"]) {
+        expect(ruleMatches(r4.expression, { host: "cloud.later.dog", method, path }), `${method} ${path}`).toBe(false);
+      }
+    }
+    for (const path of ["/mcp", "/trial", "/v1/trials", "/v1/trials/start", "/v1/plan/checkout", "/plan/done", "/desktop/a/b", "/v1/nope"]) {
       expect(ruleMatches(r4.expression, { host: "cloud.later.dog", method: "POST", path }), path).toBe(true);
     }
     expect(ruleMatches(r4.expression, { host: "accounts.later.dog", method: "POST", path: "/mcp" })).toBe(false);
@@ -309,6 +322,8 @@ describe("planning against the zone", () => {
     const crowded = { ...applied, dns: [...applied.dns, extra] };
     expect(byId(plan(desired, crowded), "dns")).toMatchObject({ status: "blocked", lines: ["- www.later.dog CNAME elsewhere.example.com (proxied)"] });
     expect(byId(plan(desired, crowded, { prune: true }), "dns")).toMatchObject({ status: "change", calls: [{ method: "DELETE", path: `/zones/${ZONE}/dns_records/extra` }] });
+    expect(effectiveRecords(desired, crowded, true)).toEqual(crowded.dns);
+    expect(effectiveRecords(desired, crowded, true, { prune: true }).map((record: { name: string; content: string }) => `${record.name} ${record.content}`)).not.toContain("www.later.dog elsewhere.example.com");
   });
 
   it("holds Full (strict) back while a proxied origin has no valid certificate", async () => {

@@ -66,8 +66,8 @@
     },
     {
       "ref": "r4-cloud-api",
-      "description": "R4: cloud.later.dog except the included AI, voice and decision routes (Cloud homes share egress addresses; the Worker limits those per key), 300 per minute per IP",
-      "expression": "(http.host eq \"cloud.later.dog\" and not starts_with(http.request.uri.path, \"/v1/ai/\") and not starts_with(http.request.uri.path, \"/v1/voice/\") and not http.request.uri.path in {\"/v1/complete\" \"/v1/systemone\"})",
+      "description": "R4: cloud.later.dog except the keyed routes Cloud homes call (included AI, voice, decision, computers, trial and plan status; homes share egress addresses and the Worker limits those per key), 300 per minute per IP",
+      "expression": "(http.host eq \"cloud.later.dog\" and not starts_with(http.request.uri.path, \"/v1/ai/\") and not starts_with(http.request.uri.path, \"/v1/voice/\") and not starts_with(http.request.uri.path, \"/v1/computers/\") and not http.request.uri.path in {\"/v1/complete\" \"/v1/systemone\" \"/v1/computers\" \"/v1/trial\" \"/v1/plan\"})",
       "action": "block",
       "action_parameters": {
         "response": {

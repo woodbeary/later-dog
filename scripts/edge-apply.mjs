@@ -221,8 +221,8 @@ export async function readState(api, desired) {
   };
 }
 
-export function effectiveRecords(desired, state, includeDns) {
-  if (!includeDns) return state.dns;
+export function effectiveRecords(desired, state, includeDns, { prune = false } = {}) {
+  if (!includeDns || dnsStep(desired.dns, state.dns, "", { prune }).status === "blocked") return state.dns;
   const managed = new Set(desired.dns.map((record) => record.name));
   return [...state.dns.filter((record) => !(managed.has(record.name) && PROXY_TYPES.has(record.type))), ...desired.dns];
 }
@@ -528,9 +528,10 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, write =
     const state = await readState(api, configured);
     const desired = options.rollback ? rollbackDesired(configured, JSON.parse(readFileSync(options.rollback, "utf8"))) : configured;
     const includeDns = !options.only || options.only.includes("dns");
-    const targets = desired.ssl === "strict" ? originTargets(desired, effectiveRecords(desired, state, includeDns), state.customDomains) : [];
+    const prune = options.prune || Boolean(options.rollback);
+    const targets = desired.ssl === "strict" ? originTargets(desired, effectiveRecords(desired, state, includeDns, { prune }), state.customDomains) : [];
     const origins = await Promise.all(targets.map(async (record) => ({ name: record.name, content: record.content, ...(await origin(record)) })));
-    const steps = plan(desired, state, { origins, prune: options.prune || Boolean(options.rollback) });
+    const steps = plan(desired, state, { origins, prune });
     say(render(steps, { state, apply: options.apply, only: options.only }));
     if (options.saveState) writeJson(options.saveState, state);
     if (!options.apply) return 0;
