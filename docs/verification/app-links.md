@@ -18,8 +18,13 @@ C-LIVE-22).
 
 Main keeps one link at a time (the latest wins) in `electron/app-links.mjs`
 until the main window's page subscribes through `window.laterdog.onAppLink`,
-which sends `app-links:ready` once per page. A page that navigates or crashes
-stops being ready, so a link that arrives then waits for the next page. Every
+which sends `app-links:ready` once per page. While a page is navigating away,
+links wait. If the navigation is blocked or never commits, the page stays ready
+and gets the waiting link when loading stops (`did-stop-loading`). If it commits
+(`did-navigate`), fails into an error page (`did-fail-load`) or the page crashes,
+the link waits for the next page to say it is ready. One gap remains: a link the
+page has received but not yet opened (it waits for the store to load) is lost
+if that page navigates away first; the next link works as usual. Every
 outcome goes to `server.log` with the scheme and host only:
 `app link held|opened|ignored: laterdog://dog [reason]`. Failed external opens
 are logged the same way: `external open failed: https://example.com not opened`.

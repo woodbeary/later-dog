@@ -1813,6 +1813,7 @@ function createWindow({ deferNavigation = false } = {}) {
   });
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
+    appLinks.notReady(win.webContents);
     const remote = activeEnvironment(environmentsState);
     if (!remote) return;
     let origin = null;
@@ -1825,12 +1826,14 @@ function createWindow({ deferNavigation = false } = {}) {
     slog(`${home ? "cloud home" : "remote server"} unreachable (${errorDescription}); staying on it, trying again in ${Math.round(wait / 1000)} s`);
   });
   win.webContents.on("did-navigate", (_event, url) => {
+    appLinks.notReady(win.webContents);
     if (/^https?:/.test(url)) homeRetry?.loaded();
   });
   win.webContents.on("did-finish-load", () => deliverPackageInstall(win));
   win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) appLinks.notReady(win.webContents);
+    if (isMainFrame && !isInPlace) appLinks.navigating(win.webContents);
   });
+  win.webContents.on("did-stop-loading", () => appLinks.stayed(win.webContents));
   win.webContents.on("render-process-gone", () => appLinks.notReady(win.webContents));
   win.webContents.on("did-finish-load", () => void offerComputerSharing(win));
 

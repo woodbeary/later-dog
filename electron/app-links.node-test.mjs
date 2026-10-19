@@ -62,6 +62,49 @@ test("a navigating or destroyed page holds links until the next page is ready", 
   assert.deepEqual(third.sent, [[APP_LINK_CHANNEL, "laterdog://dog/kite"]]);
 });
 
+test("a navigation that is blocked or never commits leaves the page ready, and links held meanwhile arrive when it stays", () => {
+  const { links } = slot();
+  const page = contents();
+  links.ready(page);
+  links.navigating(page);
+  links.accept("laterdog://dog/boat");
+  assert.deepEqual(page.sent, []);
+  assert.equal(links.stayed(page), true);
+  assert.deepEqual(page.sent, [[APP_LINK_CHANNEL, "laterdog://dog/boat"]]);
+  links.accept("laterdog://dog/kite");
+  assert.deepEqual(page.sent.at(-1), [APP_LINK_CHANNEL, "laterdog://dog/kite"]);
+  assert.equal(links.stayed(page), false);
+});
+
+test("a navigation that commits or fails into an error page holds links for the next ready page", () => {
+  const { links } = slot();
+  const page = contents();
+  links.ready(page);
+  links.navigating(page);
+  links.notReady(page);
+  assert.equal(links.stayed(page), false);
+  links.accept("laterdog://dog/boat");
+  assert.deepEqual(page.sent, []);
+  assert.equal(links.pending(), "laterdog://dog/boat");
+  links.ready(page);
+  assert.deepEqual(page.sent, [[APP_LINK_CHANNEL, "laterdog://dog/boat"]]);
+  links.navigating(page);
+  links.ready(page);
+  links.accept("laterdog://dog/kite");
+  assert.deepEqual(page.sent.at(-1), [APP_LINK_CHANNEL, "laterdog://dog/kite"]);
+});
+
+test("navigation events from an older page do not touch the current one", () => {
+  const { links } = slot();
+  const old = contents();
+  const current = contents();
+  links.ready(current);
+  links.navigating(old);
+  links.stayed(old);
+  links.accept("laterdog://dog/boat");
+  assert.deepEqual(current.sent, [[APP_LINK_CHANNEL, "laterdog://dog/boat"]]);
+});
+
 test("notReady from an older page does not unready the current one", () => {
   const { links } = slot();
   const old = contents();
@@ -130,6 +173,10 @@ test("main hands app links to the slot from open-url, launch and a second instan
   assert.match(ready, /event\.senderFrame !== event\.sender\.mainFrame/);
   assert.match(ready, /appLinks\.ready\(event\.sender\)/);
   assert.match(main, /otherHosts: \["organization", "cloud", "install", "trial", "plan"\]/);
-  assert.match(main, /if \(isMainFrame && !isInPlace\) appLinks\.notReady\(win\.webContents\);/);
+  assert.match(main, /if \(isMainFrame && !isInPlace\) appLinks\.navigating\(win\.webContents\);/);
+  assert.match(between('win.webContents.on("did-navigate"', "\n  });"), /"did-navigate", \(_event, url\) => \{\n\s+appLinks\.notReady\(win\.webContents\);/);
+  assert.match(between('win.webContents.on("did-fail-load"', "\n  });"), /if \(!isMainFrame \|\| errorCode === -3\) return;\n\s+appLinks\.notReady\(win\.webContents\);/);
+  assert.match(main, /"did-stop-loading", \(\) => appLinks\.stayed\(win\.webContents\)/);
   assert.match(main, /"render-process-gone", \(\) => appLinks\.notReady\(win\.webContents\)/);
+  assert.doesNotMatch(main, /did-start-navigation[^\n]*\n[^\n]*appLinks\.notReady/);
 });

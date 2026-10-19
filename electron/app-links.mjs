@@ -10,9 +10,10 @@ export function createAppLinks({ reveal = () => {}, log = () => {}, otherHosts =
   };
   let pending = null;
   let receiver = null;
+  let navigatingAway = false;
 
   function live() {
-    if (!receiver) return null;
+    if (!receiver || navigatingAway) return null;
     try {
       if (receiver.isDestroyed()) receiver = null;
     } catch {
@@ -64,10 +65,22 @@ export function createAppLinks({ reveal = () => {}, log = () => {}, otherHosts =
     },
     ready(contents) {
       receiver = contents ?? null;
+      navigatingAway = false;
+      return flush();
+    },
+    navigating(contents) {
+      if (receiver && receiver === contents) navigatingAway = true;
+    },
+    stayed(contents) {
+      if (!receiver || receiver !== contents || !navigatingAway) return false;
+      navigatingAway = false;
       return flush();
     },
     notReady(contents) {
-      if (receiver && receiver === contents) receiver = null;
+      if (receiver && receiver === contents) {
+        receiver = null;
+        navigatingAway = false;
+      }
     },
     pending: () => pending?.canonical ?? null,
   };
