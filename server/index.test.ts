@@ -3806,7 +3806,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("rejects malformed or unavailable sidebar section targets without partially filing bots", async () => {
+  it("rejects malformed or missing sidebar section targets without partially filing bots, and files hidden dogs like any other", async () => {
     const visible = (await api("POST", "/api/bots")).body.bot;
     const hidden = (await api("POST", "/api/bots")).body.bot;
     try {
@@ -3825,102 +3825,107 @@ describe("harness HTTP API", () => {
         name: "Work",
         botIds: [visible.id, "missing"],
       })).status).toBe(404);
+      const bots = (await api("GET", "/api/bots")).body.bots;
+      expect(bots.find((bot: { id: string }) => bot.id === visible.id)?.section).toBe("Original");
+
       expect((await api("POST", "/api/sidebar-sections", {
         name: "Work",
         botIds: [visible.id, hidden.id],
-      })).status).toBe(404);
-
-      const bots = (await api("GET", "/api/bots")).body.bots;
-      expect(bots.find((bot: { id: string }) => bot.id === visible.id)?.section).toBe("Original");
+      })).status).toBe(200);
+      const filed = (await api("GET", "/api/bots")).body.bots;
+      expect(filed.find((bot: { id: string }) => bot.id === hidden.id)).toMatchObject({ section: "Work", hidden: true });
     } finally {
       await api("DELETE", `/api/bots/${visible.id}`);
       await api("DELETE", `/api/bots/${hidden.id}`);
     }
   });
 
-  it("explains when archived room members cannot respond", async () => {
-    const archived = (await api("POST", "/api/bots")).body.bot;
+  it("lets hidden room members answer @mentions and the default responder", async () => {
+    const quiet = (await api("POST", "/api/bots")).body.bot;
     const active = (await api("POST", "/api/bots")).body.bot;
     const room = (await api("POST", "/api/groups", {
-      name: "Archived member feedback",
-      memberIds: [archived.id, active.id],
+      name: "Hidden member answers",
+      memberIds: [quiet.id, active.id],
     })).body.group;
+    const ghost = { instanceId: "ghost", model: "ghost-1" };
+    const roomMessages = async () => (await api("GET", "/api/bots?messages=40")).body.groups
+      .find((group: { id: string }) => group.id === room.id).messages as Array<{ kind?: string; role?: string; text?: string; tool?: { name?: string } }>;
+    const dispatched = async (name: string) => (await roomMessages())
+      .filter((message) => message.tool?.name === `error: ${name}'s model is unavailable`).length;
 
     try {
       expect((await api("PATCH", `/api/groups/${room.id}/setup`, { action: "skip" })).status).toBe(200);
-      const archivedBot = await api("PATCH", `/api/bots/${archived.id}`, {
-        name: "Quill",
-        hidden: true,
-        chiefOfStaff: false,
-      });
-      expect(archivedBot.status).toBe(200);
-      await api("PATCH", `/api/bots/${active.id}`, {
-        name: "Atlas",
-        modelSelection: { instanceId: "ghost", model: "ghost-1" },
-      });
+      expect((await api("PATCH", `/api/bots/${quiet.id}`, { name: "Quill", hidden: true, chiefOfStaff: false, modelSelection: ghost })).status).toBe(200);
+      await api("PATCH", `/api/bots/${active.id}`, { name: "Atlas", modelSelection: ghost });
       await api("PATCH", `/api/groups/${room.id}`, { defaultResponder: { kind: "mentions" } });
 
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "@Quill take this" })).status).toBe(202);
-      let state = (await api("GET", "/api/bots?messages=20")).body;
-      let messages = state.groups.find((group: { id: string }) => group.id === room.id).messages;
-      expect(messages.at(-1)).toMatchObject({
-        kind: "activity",
-        tool: {
-          name: "Quill is archived and can't respond — restore it or mention an active room member.",
-          ok: false,
-        },
-      });
+      await expect.poll(() => dispatched("Quill")).toBe(1);
+      expect((await roomMessages()).some((message) => /archived|restore/i.test(message.tool?.name ?? ""))).toBe(false);
 
-      const archivedError = "Quill is archived and can't respond — restore it or mention an active room member.";
-      const beforeMixedMention = messages.filter((message: { tool?: { name?: string } }) =>
-        message.tool?.name === archivedError
-      ).length;
       await api("POST", `/api/groups/${room.id}/messages`, { text: "@Quill and @Atlas take this" });
-      await expect.poll(async () => {
-        state = (await api("GET", "/api/bots?messages=20")).body;
-        messages = state.groups.find((group: { id: string }) => group.id === room.id).messages;
-        return {
-          archivedErrors: messages.filter((message: { tool?: { name?: string } }) =>
-            message.tool?.name === archivedError
-          ).length,
-          activeDispatched: messages.some((message: { tool?: { name?: string } }) =>
-            message.tool?.name === "error: Atlas's model is unavailable"
-          ),
-        };
-      }).toEqual({ archivedErrors: beforeMixedMention + 1, activeDispatched: true });
+      await expect.poll(async () => ({ quill: await dispatched("Quill"), atlas: await dispatched("Atlas") }))
+        .toEqual({ quill: 2, atlas: 1 });
 
-      await api("PATCH", `/api/groups/${room.id}`, {
-        defaultResponder: { kind: "member", botId: archived.id },
-      });
+      await api("PATCH", `/api/groups/${room.id}`, { defaultResponder: { kind: "member", botId: quiet.id } });
       await api("POST", `/api/groups/${room.id}/messages`, { text: "use the default responder" });
-      state = (await api("GET", "/api/bots?messages=20")).body;
-      messages = state.groups.find((group: { id: string }) => group.id === room.id).messages;
-      expect(messages.at(-1)?.tool).toEqual({ name: archivedError, ok: false });
+      await expect.poll(() => dispatched("Quill")).toBe(3);
 
       await api("PATCH", `/api/groups/${room.id}`, { defaultResponder: { kind: "mentions" } });
-
-      const beforeUnmentioned = messages.length;
-      await api("POST", `/api/groups/${room.id}/messages`, { text: "no mention" });
-      state = (await api("GET", "/api/bots?messages=20")).body;
-      messages = state.groups.find((group: { id: string }) => group.id === room.id).messages;
-      expect(messages).toHaveLength(beforeUnmentioned + 1);
-      expect(messages.at(-1)).toMatchObject({ kind: "text", role: "user", text: "no mention" });
-
       await api("PATCH", `/api/bots/${active.id}`, { hidden: true });
-      await api("POST", `/api/groups/${room.id}/messages`, { text: "hello everyone" });
-      state = (await api("GET", "/api/bots?messages=20")).body;
-      messages = state.groups.find((group: { id: string }) => group.id === room.id).messages;
-      expect(messages.at(-1)).toMatchObject({
-        kind: "activity",
-        tool: {
-          name: "No active room members can respond — restore an archived dog or add an active member.",
-          ok: false,
-        },
-      });
+      await api("POST", `/api/groups/${room.id}/messages`, { text: "@everyone hello" });
+      await expect.poll(async () => ({ quill: await dispatched("Quill"), atlas: await dispatched("Atlas") }))
+        .toEqual({ quill: 4, atlas: 2 });
     } finally {
       await api("DELETE", `/api/groups/${room.id}`);
-      await api("DELETE", `/api/bots/${archived.id}`);
+      await api("DELETE", `/api/bots/${quiet.id}`);
       await api("DELETE", `/api/bots/${active.id}`);
+    }
+  });
+
+  it("runs a hidden dog's routines, in its own conversation and as a group chat goal", async () => {
+    const bot = (await api("POST", "/api/bots", {
+      modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+      requireAvailableModel: true,
+    })).body.bot;
+    const room = (await api("POST", "/api/groups", {
+      name: "Hidden goal room",
+      memberIds: [bot.id],
+      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+    })).body.group;
+    const routineIds: string[] = [];
+    const runIds: string[] = [];
+    const runStatus = async (runId: string) =>
+      (await api("GET", "/api/routines")).body.runs.find((run: { id: string }) => run.id === runId)?.status;
+    try {
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { hidden: true, chiefOfStaff: false })).status).toBe(200);
+      for (const body of [
+        { name: "Hidden dog check-in", prompt: "Say how the week is going.", target: "bot" },
+        { name: "Hidden dog goal", prompt: "Agree on one goal for the week.", target: "room-goal", groupId: room.id },
+      ]) {
+        const created = await api("POST", "/api/routines", {
+          ...body,
+          botId: bot.id,
+          runOn: "dog",
+          enabled: false,
+          schedule: { type: "daily", time: "10:00", weekdays: [1] },
+        });
+        expect(created.status, JSON.stringify(created.body)).toBe(201);
+        routineIds.push(created.body.routine.id);
+        const queued = await api("POST", `/api/routines/${created.body.routine.id}/run`);
+        expect(queued.status, JSON.stringify(queued.body)).toBe(201);
+        runIds.push(queued.body.run.id);
+        await expect.poll(() => runStatus(queued.body.run.id), { timeout: 10_000 }).toMatch(/^(running|completed)$/);
+        await api("POST", `/api/routine-runs/${queued.body.run.id}/cancel`).catch(() => undefined);
+        await expect.poll(() => runStatus(queued.body.run.id), { timeout: 10_000 }).not.toBe("running");
+      }
+      expect((await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id))
+        .toMatchObject({ hidden: true });
+    } finally {
+      for (const runId of runIds) await api("POST", `/api/routine-runs/${runId}/cancel`).catch(() => undefined);
+      for (const routineId of routineIds) await api("DELETE", `/api/routines/${routineId}`).catch(() => undefined);
+      await api("DELETE", `/api/groups/${room.id}`).catch(() => undefined);
+      await api("DELETE", `/api/bots/${bot.id}`).catch(() => undefined);
     }
   });
 
