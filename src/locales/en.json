@@ -2507,5 +2507,7 @@
   "credentialStore.retry": "Try unlocking again",
   "credentialStore.retryFailed": "Saved sign-ins still cannot be read. Try again, or quit and reopen {app}.",
   "credentialStore.saveFailed": "The key could not be saved securely. It is still in this field. Try saving again.",
-  "composer.suggestion.announce": "Suggestion: {text}. Press Tab to accept, Escape to dismiss."
+  "composer.suggestion.announce": "Suggestion: {text}. Press Tab to accept, Escape to dismiss.",
+  "appLink.notFound.title": "Not found",
+  "appLink.notFound.body": "This dog was removed or isn't shared with you."
 }
