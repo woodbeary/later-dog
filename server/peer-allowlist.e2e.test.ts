@@ -136,9 +136,9 @@ const mintCapability = async (botId: string, threadId: string): Promise<string> 
   return String(minted.body.token);
 };
 
-const hideSeededBot = async () => {
+const keepSeededBotOutOfReach = async () => {
   const seeded = (await api("GET", "/api/bots?messages=0")).body.bots[0];
-  await api("PATCH", `/api/bots/${seeded.id}`, { hidden: true });
+  expect((await api("PATCH", `/api/bots/${seeded.id}`, { visibility: "admins" })).status).toBe(200);
 };
 
 const peerNames = async (selfId: string, token: string) => {
@@ -154,7 +154,7 @@ const peerNames = async (selfId: string, token: string) => {
 
 describe("peer allow-list", () => {
   it("tells an ordinary bot about its peers in one sentence, then narrows list_bots and coordinate_bots", async () => {
-    await hideSeededBot();
+    await keepSeededBotOutOfReach();
     const asker = await createBot("Ada", "asker");
     const quill = await createBot("Quill", "plain");
     const patch = await createBot("Patch", "plain");
@@ -208,7 +208,7 @@ describe("peer allow-list", () => {
   }, 40_000);
 
   it("lists only the allow-listed peers to the bot", async () => {
-    await hideSeededBot();
+    await keepSeededBotOutOfReach();
     const bound = await createBot("Dot", "bound");
     const near = await createBot("Near", "plain");
     const far = await createBot("Farside", "plain");
@@ -225,7 +225,7 @@ describe("peer allow-list", () => {
   }, 40_000);
 
   it("refuses to loosen a bot from a bare loopback call while any bot is working", async () => {
-    await hideSeededBot();
+    await keepSeededBotOutOfReach();
     const held = await createBot("Held", "stuck");
     const bound = await createBot("Ivy", "plain");
     const peer = await createBot("Ash", "plain");
@@ -270,7 +270,7 @@ describe("peer allow-list", () => {
   }, 60_000);
 
   it("lets the loopback API narrow a bot's peers but never widen them unacknowledged", async () => {
-    await hideSeededBot();
+    await keepSeededBotOutOfReach();
     const bound = await createBot("Ivy", "plain");
     const peer = await createBot("Ash", "plain");
     const other = await createBot("Elm", "plain");

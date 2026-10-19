@@ -36,6 +36,9 @@ The checks cover:
 - The owner-workspace counterparts in both e2e files, "sends an owner's dog's
   ... request without ... card": with `approvePeerComms` on, the owner's dog
   sends at once with `approvalGranted: false` and no card.
+- Hiding a peer does not stop it: hidden is a list filter only.
+  `server/peer-roster.test.ts` keeps a hidden teammate reachable and
+  resolvable by name; no approval test hides the recipient.
 
 This proves server behavior, not native UI rendering or real-model reasoning.
 A guest-driven Cloud conversation takes the same `peerReviewRequired` branch as
