@@ -95,11 +95,9 @@ Nothing in the file can change a dog, group chat or section you already have.
   the rest of the team is added. Finish connections in **Plugins → MCP
   servers**.
 - Starter notes are written once, through the normal memory writer.
-- Preset bots in a file appear in **New bot** under **Imported presets**; a
-  bot made from one gets the preset's skills switched off.
-- A preset file (skills and presets, no bots) adds its presets to New bot and
-  nothing else. A file with only skills has nothing to add here and is
-  refused.
+- Preset bots in a file are saved with the import, but no screen shows them
+  yet, so a preset file (skills and presets, no bots) adds nothing you can
+  see. A file with only skills has nothing to add here and is refused.
 
 If any step fails, everything the import created is removed again.
 

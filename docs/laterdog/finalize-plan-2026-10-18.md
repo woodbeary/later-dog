@@ -41,7 +41,7 @@ Where the analyst and the checker disagreed, the checker's final status, size an
 | L6b-exchange | partial | D, H done; P missing | M | medium | The phone shows one line per dog-to-dog message and you cannot open the exchange. |
 | R12 | partial | D, H, P | M | medium | Failure meaning is guessed from strings. The phone has no Sign in, Update or Retry on a failed turn. Bare "waking" can show. |
 | L6-scoped | partial | D, P | L | medium | Errors share one global red line, and some never clear. If the home cannot be reached, the window switches to the Mac's own dogs. |
-| R14 | partial | H plaintext; D ok; P none | L | medium | Cloud home keys sit in plain text in config.json, which is backed up to R2, while the card says "Saved securely". MCP servers inherit the whole env. |
+| R14 | partial | H not sealed; D ok; P none | L | medium | Saved keys on a Cloud home are not sealed at rest yet, and MCP servers get more of the environment than they need. Lane 9 fixes both. |
 | L6b-forms | partial | H, D, P | M | medium | You cannot decline a form or do it on the screen. The copy does not say what the dog can see. |
 | R15 | partial | D, H, P | L | medium | A failed install says nothing. No version guard. The restart warning is wrong on Cloud. The running home image cannot be seen. |
 | L6-ask | partial | D installs on quit; P ok | M | high | Clicking Later and then Cmd-Q installs the update anyway. |
