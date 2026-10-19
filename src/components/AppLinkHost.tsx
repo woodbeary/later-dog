@@ -48,12 +48,13 @@ export function NotFoundDialog({ open, onClose }: { open: boolean; onClose: () =
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" && event.key !== "Tab") return;
       event.preventDefault();
+      event.stopPropagation();
       if (event.key === "Escape") close.current();
       else closeRef.current?.focus();
     };
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       if (opener?.isConnected && opener !== document.body) opener.focus();
     };
   }, [open]);

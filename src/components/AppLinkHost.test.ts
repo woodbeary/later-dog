@@ -113,12 +113,19 @@ describe("app links in the window", () => {
     expect(dialog()).toBeNull();
   });
 
-  it("Escape closes Not found", async () => {
+  it("Escape closes Not found and nothing else hears it", async () => {
+    const appKeys: string[] = [];
+    const appListener = (event: KeyboardEvent) => appKeys.push(event.key);
+    window.addEventListener("keydown", appListener);
     store.state = roster({});
     await render();
     await send("laterdog://dog/gone");
-    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(dialog()).toBeNull();
+    expect(appKeys).toEqual([]);
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(appKeys).toEqual(["Escape"]);
+    window.removeEventListener("keydown", appListener);
   });
 
   it("ignores malformed links", async () => {
