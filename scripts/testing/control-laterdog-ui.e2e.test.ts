@@ -37,6 +37,8 @@ interface Launched {
   stderr: () => string;
 }
 
+const launches: Launched[] = [];
+
 function launch(args: string[]): Promise<Launched> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, ["--experimental-strip-types", CLI, "ui", "launch", ...args], {
@@ -68,7 +70,9 @@ function launch(args: string[]): Promise<Launched> {
         const info = JSON.parse(stdout.slice(start));
         settled = true;
         clearTimeout(timer);
-        done({ child, info, stderr: () => stderr });
+        const launched = { child, info, stderr: () => stderr };
+        launches.push(launched);
+        done(launched);
       } catch {}
     });
     child.once("close", (code) => {
@@ -92,8 +96,8 @@ describe("control-laterdog ui drives the real renderer", () => {
   let launched: Launched | undefined;
 
   afterAll(async () => {
-    if (launched && launched.child.exitCode === null && launched.child.signalCode === null) {
-      await waitForExit(launched.child, { signal: "SIGINT", graceMs: 30_000 });
+    for (const { child } of launches) {
+      if (child.exitCode === null && child.signalCode === null) await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
     }
     if (ownsEvidenceDir) await removeTempDir(evidenceDir);
   });
