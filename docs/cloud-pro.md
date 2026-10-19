@@ -2,9 +2,25 @@
 
 later.dog Cloud gives one person an always-on later.dog server of their own:
 their Cloud home. It holds the account's one workspace (dogs, chats, routines,
-memory), and the Mac app, the iPhone app and the web are screens onto it. It is
-one plan, $10 a month, billed on the web. Using the Mac app without an account
+memory), and the Mac app, the iPhone app and the web are screens onto it.
+Every account that signs in gets one. Using the Mac app without an account
 stays free.
+
+`cloud.later.dog` knows three tiers (`Tier` in
+`deploy/laterdog/computers/src/gateway.ts`):
+
+- **trial**: no account. The included AI with a small daily allowance and one
+  short cloud-computer trial.
+- **home**: a signed-in account's Cloud home. The full allowance: every dog
+  gets its own computer (`PLAN_HOURS` of computer time, granted for 90 days at
+  a time) and the included AI at the full daily limits.
+- **plan**: the $10-a-month later.dog Cloud plan through Square
+  (`PLAN_PRICE_CENTS`). The same allowance as a home, for a key that has none:
+  the app offers it when a trial's one computer is taken. Whether the website
+  shows the price is an open launch decision.
+
+ElevenLabs voice is switched on per tier by `ELEVENLABS_TIERS`, which is empty
+(off for every tier) by default.
 
 ## Today, on Cloudflare
 
@@ -21,7 +37,7 @@ The home runs on Cloudflare, not Fly. The pieces:
 - **cloud.later.dog** (`deploy/laterdog/computers/`): each dog's own cloud
   computer, the included AI (Kimi K2.6 on Workers AI, with Grok as backup,
   through AI Gateway), voice (Aura-2, or ElevenLabs when it is switched on)
-  and the $10 plan. The home holds an included key for these, so every dog on
+  and the plan. The home holds an included key for these, so every dog on
   a home gets its own computer and the free AI works with no sign-in. The
   person can also sign in to Claude, ChatGPT, Grok or Cursor on the home.
 

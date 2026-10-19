@@ -18,11 +18,12 @@
   Or start on the included free AI: Kimi K2.6, with Grok as backup.
 - **Voice.** Talk to a dog and hear it answer, with Aura-2 voices (and ElevenLabs where it is switched on).
 - **Runs while you're away.** Ask a dog for a routine ("every morning at 8, plan my day") and it runs on time.
-- **Free, with one plan.** The app is free. later.dog Cloud is one plan, $10 a month, billed on the web.
+- **Free to start.** The app is free, and signing in gives you a Cloud home with an included allowance of computer
+  time, AI and voice. Without an account, the app can offer the same allowance as a $10-a-month plan.
 
 ## How it works
 
-<p align="center"><img src="docs/assets/architecture.svg" width="900" alt="The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Each dog has its own cloud computer and can use the signed-in Mac. AI comes from your own sign-ins or the included Kimi K2.6 with Grok backup through AI Gateway; voice is Aura-2 or ElevenLabs."></p>
+<p align="center"><a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" width="900" alt="The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider. cloud.later.dog gives each dog its own computer, the included Kimi K2.6 with Grok backup through AI Gateway, and voice (Aura-2 or ElevenLabs). The signed-in Mac is a second computer."></a></p>
 
 Every hosted part runs on Cloudflare. Without an account, the Mac runs dogs on its own.
 

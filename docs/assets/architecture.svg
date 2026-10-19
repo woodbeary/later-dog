@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="title desc">
   <title id="title">How later.dog fits together</title>
-  <desc id="desc">The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Each dog gets its own cloud computer, and the signed-in Mac is a second computer. Dogs think with your own Claude, ChatGPT, Grok or Cursor sign-in, or the included Kimi K2.6 with Grok as backup through AI Gateway. Voice is Aura-2, or ElevenLabs when it is switched on.</desc>
+  <desc id="desc">The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run inside that Container and talk straight to the provider. cloud.later.dog gives each dog its own cloud computer, the included AI (Kimi K2.6 on Workers AI with Grok as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs when it is switched on). The signed-in Mac is a second computer.</desc>
   <style>
     .bg { fill: #ffffff; }
     .box { fill: #ffffff; stroke: #111111; stroke-width: 1.5; }
@@ -44,25 +44,28 @@
   <text class="mono" x="320" y="54">accounts.later.dog</text>
   <text class="text" x="320" y="76">Sign in with a code sent to your email</text>
 
-  <rect class="box" x="300" y="140" width="340" height="320" rx="12"/>
+  <rect class="box" x="300" y="140" width="340" height="356" rx="12"/>
   <text class="title" x="320" y="170">Your Cloud home</text>
   <text class="mono" x="320" y="190">&lt;id&gt;-home.later.dog</text>
 
-  <rect class="inner" x="320" y="206" width="300" height="56" rx="8"/>
-  <text class="title" x="336" y="230">Worker</text>
-  <text class="text" x="336" y="250">Checks who is asking, wakes the home</text>
+  <rect class="inner" x="320" y="202" width="300" height="50" rx="8"/>
+  <text class="title" x="336" y="223">Worker</text>
+  <text class="text" x="336" y="242">Checks who is asking, wakes the home</text>
 
-  <rect class="inner" x="320" y="272" width="300" height="56" rx="8"/>
-  <text class="title" x="336" y="296">Durable Object</text>
-  <text class="text" x="336" y="316">One home per account, asleep when idle</text>
+  <rect class="inner" x="320" y="262" width="300" height="50" rx="8"/>
+  <text class="title" x="336" y="283">Durable Object</text>
+  <text class="text" x="336" y="302">One home per account, asleep when idle</text>
 
-  <rect class="inner" x="320" y="338" width="300" height="104" rx="8"/>
-  <text class="title" x="336" y="362">Container: the later.dog server</text>
-  <text class="text" x="336" y="384">Your dogs, chats, routines and memory.</text>
-  <text class="text" x="336" y="402">One workspace for every screen,</text>
-  <text class="text" x="336" y="420">backed up to R2 storage</text>
+  <rect class="inner" x="320" y="322" width="300" height="160" rx="8"/>
+  <text class="title" x="336" y="345">Container: the later.dog server</text>
+  <text class="text" x="336" y="366">Your dogs, chats, routines and memory.</text>
+  <text class="text" x="336" y="384">One workspace for every screen,</text>
+  <text class="text" x="336" y="402">backed up to R2 storage.</text>
+  <text class="text" x="336" y="426">Your own Claude, ChatGPT, Grok or</text>
+  <text class="text" x="336" y="444">Cursor sign-ins run here and talk</text>
+  <text class="text" x="336" y="462">straight to that provider.</text>
 
-  <rect class="group" x="688" y="112" width="252" height="380" rx="12"/>
+  <rect class="group" x="688" y="112" width="252" height="384" rx="12"/>
   <text class="mono" x="704" y="134">cloud.later.dog</text>
 
   <rect class="box" x="704" y="148" width="220" height="96" rx="10"/>
@@ -71,17 +74,17 @@
   <text class="text" x="720" y="216">you can watch or take over,</text>
   <text class="text" x="720" y="234">asleep when idle</text>
 
-  <rect class="box" x="704" y="258" width="220" height="132" rx="10"/>
-  <text class="title" x="720" y="286">AI</text>
-  <text class="text" x="720" y="308">Your Claude, ChatGPT, Grok</text>
-  <text class="text" x="720" y="326">or Cursor sign-in, or the</text>
-  <text class="text" x="720" y="344">included Kimi K2.6 with Grok</text>
-  <text class="text" x="720" y="362">as backup, through AI Gateway</text>
+  <rect class="box" x="704" y="258" width="220" height="114" rx="10"/>
+  <text class="title" x="720" y="286">Included AI</text>
+  <text class="text" x="720" y="308">Kimi K2.6 on Workers AI,</text>
+  <text class="text" x="720" y="326">with Grok as backup,</text>
+  <text class="text" x="720" y="344">through AI Gateway.</text>
+  <text class="text" x="720" y="362">No AI sign-in needed.</text>
 
-  <rect class="box" x="704" y="400" width="220" height="82" rx="10"/>
-  <text class="title" x="720" y="428">Voice</text>
-  <text class="text" x="720" y="450">Aura-2, or ElevenLabs</text>
-  <text class="text" x="720" y="468">when it is switched on</text>
+  <rect class="box" x="704" y="386" width="220" height="96" rx="10"/>
+  <text class="title" x="720" y="414">Voice</text>
+  <text class="text" x="720" y="436">Aura-2, or ElevenLabs</text>
+  <text class="text" x="720" y="454">when it is switched on</text>
 
   <path class="line" d="M124 150 V60 H296" marker-end="url(#arrow)"/>
   <path class="line" d="M24 350 H12 V60 H124"/>
@@ -98,8 +101,8 @@
   <text class="label" x="232" y="342">screen</text>
 
   <path class="line" d="M640 196 H700" marker-end="url(#arrow)"/>
-  <path class="line" d="M640 324 H700" marker-end="url(#arrow)"/>
-  <path class="line" d="M640 442 H700" marker-end="url(#arrow)"/>
+  <path class="line" d="M640 315 H700" marker-end="url(#arrow)"/>
+  <path class="line" d="M640 434 H700" marker-end="url(#arrow)"/>
 
   <text class="label" x="24" y="524">Every hosted part runs on Cloudflare: Workers, Durable Objects, Containers, AI Gateway and Workers AI.</text>
   <text class="label" x="24" y="544">Without an account, the Mac runs dogs on its own.</text>

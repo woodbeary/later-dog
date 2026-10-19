@@ -4,7 +4,8 @@
 > the account's one workspace lives in its Cloud home on Cloudflare; the Mac and the iPhone are screens onto it. Every
 > dog has its own cloud computer, and the signed-in Mac is a second computer. Dogs think with the person's own Claude,
 > ChatGPT, Grok or Cursor sign-in, or the included Kimi K2.6 with Grok as backup. Voice is Aura-2, or ElevenLabs when
-> it is switched on. later.dog Cloud is one $10 plan. Website: https://later.dog. Apache-2.0.
+> it is switched on. Signing in gives every account a Cloud home with an
+> included allowance; without an account, the app can offer the same allowance as a $10-a-month plan. Website: https://later.dog. Apache-2.0.
 
 Repository: https://github.com/woodbeary/later-dog
 
