@@ -93,7 +93,13 @@ async function route(
       return gate.response;
     }
     const auth = createAuth(env, ctx, config, requestId, request);
-    const response = await auth.handler(withoutAmbientCookie(request, url.pathname));
+    let response: Response;
+    try {
+      response = await auth.handler(withoutAmbientCookie(request, url.pathname));
+    } catch (error) {
+      release(gate.counted);
+      throw error;
+    }
     if (!response.ok) release(gate.counted);
     const signedIn = request.method === "POST" && url.pathname === SIGN_IN_OTP_PATH;
     const accountId = homes && signedIn ? await accountFromSignIn(response) : null;

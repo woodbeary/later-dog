@@ -65,7 +65,7 @@ async function sendCode(event) {
   const captcha = await captchaToken();
   const { response, body } = await call("/api/auth/email-otp/send-verification-otp", { method: "POST", body: JSON.stringify({ email: state.email, type: "sign-in" }), headers: captcha ? { "x-captcha-response": captcha } : {} });
   $("send").disabled = false;
-  if (!response.ok) return fail(response.status === 429 ? "Too many tries. Wait a minute and try again." : body.error === "captcha_failed" ? "We couldn't check that you're a person. Try again." : "That email didn't work. Check it and try again.");
+  if (!response.ok) return fail(response.status === 429 ? (Number(response.headers.get("retry-after")) > 300 ? "New sign-ups are full for now. Try again later." : "Too many tries. Wait a minute and try again.") : body.error === "captcha_failed" ? "We couldn't check that you're a person. Try again." : "That email didn't work. Check it and try again.");
   $("sent-to").textContent = state.email;
   show("code-step");
   $("otp").focus();

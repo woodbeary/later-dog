@@ -47,7 +47,7 @@ export function createAuth(
       },
     },
     plugins: [
-      ...(request ? captchaPlugins(env, request) : []),
+      ...(request ? captchaPlugins(env, request, config.authBaseURL) : []),
       emailOTP({
         otpLength: 8,
         expiresIn: 10 * 60,

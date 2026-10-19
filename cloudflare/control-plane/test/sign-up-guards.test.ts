@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { isDisposableEmail } from "../src/disposable-email";
 import { noteEmailFailure } from "../src/email-health";
@@ -13,8 +14,8 @@ const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const TEST_TURNSTILE_SECRET = "1x0000000000000000000000000000000AA";
 const TEST_TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
 
-function withVars(vars: Record<string, string>): Env {
-  return { ...env, ...vars } as unknown as Env;
+function withVars(vars: Record<string, string>, mail?: { send: (message: unknown) => Promise<unknown> }): Env {
+  return { ...env, ...vars, ...(mail ? { EMAIL: mail } : {}) } as unknown as Env;
 }
 
 let ipCounter = 0;
@@ -24,17 +25,27 @@ function nextIP() {
   return `192.0.2.${(ipCounter % 250) + 1}`;
 }
 
-async function askForCode(email: string, options: { vars?: Record<string, string>; captcha?: string } = {}) {
+interface CodeRequestOptions {
+  vars?: Record<string, string>;
+  captcha?: string;
+  mail?: { send: (message: unknown) => Promise<unknown> };
+}
+
+async function postCode(body: string, options: CodeRequestOptions = {}) {
   const headers = new Headers({ "content-type": "application/json", "cf-connecting-ip": nextIP() });
   if (options.captcha) headers.set("x-captcha-response", options.captcha);
   const ctx = createExecutionContext();
   const response = await worker.fetch(new Request(`${BASE_URL}${SEND_PATH}`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ email, type: "sign-in" }),
-  }), withVars(options.vars ?? {}), ctx);
+    body,
+  }), withVars(options.vars ?? {}, options.mail), ctx);
   await waitOnExecutionContext(ctx);
   return response;
+}
+
+async function askForCode(email: string, options: CodeRequestOptions & { type?: string } = {}) {
+  return postCode(JSON.stringify({ email, type: options.type ?? "sign-in" }), options);
 }
 
 async function person(email: string): Promise<void> {
@@ -86,6 +97,9 @@ describe("a daily cap on codes to addresses with no account", () => {
     const capped = await askForCode("third@example.com", { vars });
     expect(capped.status).toBe(429);
     await expect(capped.json()).resolves.toEqual({ error: "rate_limited" });
+    const retryAfter = Number(capped.headers.get("retry-after"));
+    expect(retryAfter).toBeGreaterThan(0);
+    expect(retryAfter).toBeLessThanOrEqual(24 * 60 * 60);
     expect(await codeExists("third@example.com")).toBe(false);
     expect((await askForCode("member@example.com", { vars })).status).toBe(200);
     expect(await codeExists("member@example.com")).toBe(true);
@@ -105,6 +119,45 @@ describe("a daily cap on codes to addresses with no account", () => {
       expect((await askForCode("repeat@example.com")).status).toBe(200);
     }
     expect(await today()).toEqual({ sent: 3, unverified: 0 });
+  });
+});
+
+describe("code requests the guards cannot read", () => {
+  it("are refused before Better Auth can send anything", async () => {
+    const label = (letter: string) => letter.repeat(60);
+    const long = `${label("a")}@${[label("b"), label("c"), label("d"), label("e")].join(".")}.com`;
+    expect(long.length).toBeGreaterThan(300);
+    expect(z.email().safeParse(long).success).toBe(true);
+    const mail = { send: vi.fn(async () => ({ messageId: "never" })) };
+
+    const tooLong = await askForCode(long, { mail });
+    expect(tooLong.status).toBe(400);
+    await expect(tooLong.json()).resolves.toEqual({ error: "invalid_email" });
+    const notJSON = await postCode("email=bot@example.com", { mail });
+    expect(notJSON.status).toBe(400);
+    await expect(notJSON.json()).resolves.toEqual({ error: "invalid_email" });
+    const noEmail = await postCode(JSON.stringify({ type: "sign-in" }), { mail });
+    expect(noEmail.status).toBe(400);
+
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(await codeExists(long)).toBe(false);
+    expect(await today()).toBeNull();
+  });
+
+  it("still sends a normal code through the same mail binding", async () => {
+    const mail = { send: vi.fn(async () => ({ messageId: "sent" })) };
+    expect((await askForCode("Normal@Example.com", { mail })).status).toBe(200);
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect(await codeExists("normal@example.com")).toBe(true);
+    expect(await today()).toEqual({ sent: 1, unverified: 0 });
+  });
+
+  it("only counts sign-in codes, the one type Better Auth sends to an address with no account", async () => {
+    const mail = { send: vi.fn(async () => ({ messageId: "never" })) };
+    expect((await askForCode("stranger@example.com", { mail, type: "forget-password" })).status).toBe(200);
+    expect((await askForCode("stranger-two@example.com", { mail, type: "email-verification" })).status).toBe(200);
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(await today()).toBeNull();
   });
 });
 
@@ -153,6 +206,24 @@ describe("Turnstile on the sign-up code", () => {
     await expect(refused.json()).resolves.toEqual({ error: "captcha_failed" });
     expect(failing.calls).toHaveLength(1);
     expect(await codeExists("bot@example.com")).toBe(false);
+    expect(await today()).toEqual({ sent: 1, unverified: 0 });
+  });
+
+  it("accepts a production token only from the accounts page hostname", async () => {
+    const vars = { TURNSTILE_SECRET_KEY: "0x4AAAAAAAproductionlookingsecret" };
+    const real = globalThis.fetch;
+    let hostname = "evil.example";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url !== SITEVERIFY) return real(input, init);
+      return Response.json({ success: true, hostname });
+    });
+    const elsewhere = await askForCode("borrowed-widget@example.com", { vars, captcha: "token-elsewhere" });
+    expect(elsewhere.status).toBe(403);
+    await expect(elsewhere.json()).resolves.toEqual({ error: "captcha_failed" });
+    expect(await today()).toEqual({ sent: 0, unverified: 0 });
+    hostname = "accounts.later.dog";
+    expect((await askForCode("accounts-page@example.com", { vars, captcha: "token-here" })).status).toBe(200);
     expect(await today()).toEqual({ sent: 1, unverified: 0 });
   });
 

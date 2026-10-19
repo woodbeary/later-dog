@@ -231,7 +231,9 @@ async function revokeDevice(request: Request, env: Env): Promise<Response> {
 async function pairingResponse(env: Env, homes: HomesService, accountId: string, label: string, ttlSeconds: number): Promise<Response> {
   const outcome = await homes.pair(accountId, { label, ttlSeconds });
   if (!outcome.ok) return json({ error: "not_ready", cloud: cloudField(outcome.summary) }, 409);
-  await markHomeUsed(env, accountId);
+  await markHomeUsed(env, accountId).catch(() => {
+    console.error(JSON.stringify({ message: "home used mark failed" }));
+  });
   return json({ cloudContractVersion: CLOUD_CONTRACT_VERSION, origin: outcome.origin, code: outcome.code, expiresAt: outcome.expiresAt });
 }
 

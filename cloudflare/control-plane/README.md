@@ -212,10 +212,15 @@ can trail D1 by that long; allocation gating always reads D1.
 
 ### Sign-up abuse and Cloud home slots
 
-- **Codes to new addresses have a daily cap.** A code request for an email with
-  no account counts against `NEW_EMAIL_CODES_PER_DAY` (UTC day, default 200,
-  `otp_new_email_days`). Past the cap the answer is `429 rate_limited` and no
-  email is sent. People who already have an account and App Review are never
+- **Unreadable code requests are refused.** A code request whose body is not
+  JSON, or whose email is not an address of at most 254 characters, answers
+  `400 invalid_email` before Better Auth sees it, so no guard below can be
+  skipped by an address only Better Auth would accept.
+- **Codes to new addresses have a daily cap.** A sign-in code request for an
+  email with no account counts against `NEW_EMAIL_CODES_PER_DAY` (UTC day,
+  default 200, `otp_new_email_days`); other code types send nothing to such an
+  address and are not counted. Past the cap the answer is `429 rate_limited`
+  with `Retry-After` set to the next UTC day, and no email is sent. People who already have an account and App Review are never
   capped, so a flood of fake sign-ups cannot trip the Email Service limit and
   lock everyone out (`email_health`). A request that fails afterwards gives its
   count back.
@@ -224,7 +229,10 @@ can trail D1 by that long; allocation gating always reads D1.
   account on such a domain still signs in.
 - **Turnstile** is off until the `TURNSTILE_SECRET_KEY` secret exists. Then a
   code request carrying `x-captcha-response` is checked by Better Auth's
-  captcha plugin (`cloudflare-turnstile`; a bad token is `403 captcha_failed`).
+  captcha plugin (`cloudflare-turnstile`; a bad token, or one solved on a
+  hostname other than `BETTER_AUTH_URL`'s, is `403 captcha_failed`; Cloudflare's
+  public test secrets report `example.com`, so the hostname is not checked for
+  them).
   The web pages at `/cloud` and `/cloud/desktop` render an interaction-only
   widget and send the token once `TURNSTILE_SITE_KEY` is also set. The desktop
   and phone apps send no token: their new-address codes come from a smaller
@@ -242,6 +250,21 @@ can trail D1 by that long; allocation gating always reads D1.
   data stay, the owner gets a slot again on their next visit if there is room
   (or joins the waitlist), and deleting the account still removes the home.
   Migration `0012` marks every home that existed before it as used.
+
+Known limits, until the S2 edge rate limits and an S7 signal from the home land:
+
+- A pairing code handed out stands in for real use. Nothing checks that a
+  device redeemed it, so a scripted sign-up that asks for one keeps its slot.
+- The daily cap can itself be used up on purpose. Without Turnstile, bots on
+  many IPs can spend it and new sign-ups wait for the next UTC day; with
+  Turnstile on, tokenless bots can still spend the desktop and phone share.
+- The answers show whether an address has an account: past the cap, or on a
+  throwaway domain, a new address is refused while an existing one gets
+  `200`.
+- While Turnstile's siteverify is unreachable, web code requests that carry a
+  token fail with `500`; the apps, which send no token, are unaffected.
+- The 200 a day default is sized against an Email Service quota that has not
+  been confirmed. Raise `NEW_EMAIL_CODES_PER_DAY` before a launch day.
 
 ## Local checks
 
