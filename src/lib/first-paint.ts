@@ -62,9 +62,8 @@ export function ownsFirstPaint(snapshot: FirstPaintSnapshot, owner: FirstPaintOw
 }
 
 function stillMessage(message: Message): Message {
-  if (message.png === undefined) return message;
   const { png: _png, ...rest } = message;
-  return rest;
+  return rest.tool?.statusLine === "live" ? { ...rest, tool: { ...rest.tool, statusLine: "folded" } } : rest;
 }
 
 function newest<T extends { messages: Message[]; hasMore?: boolean }>(owner: T): T {
@@ -111,17 +110,25 @@ export function firstPaintSnapshot(source: FirstPaintSource, owner: FirstPaintOw
   let serialized = JSON.stringify(snapshot);
   if (serialized.length <= FIRST_PAINT_MAX_CHARS) return serialized;
 
+  const emptied = <T extends { messages: Message[]; hasMore?: boolean }>(owner: T): T => ({ ...owner, messages: [], hasMore: true });
+  const saving = (owner: object, cleared: object) => JSON.stringify(owner).length - JSON.stringify(cleared).length;
   const threads = [
-    ...bots.map((bot, index) => ({ id: bot.id, at: lastAt(bot.messages, 0), clear: () => { bots[index] = { ...bot, messages: [], hasMore: true }; }, size: JSON.stringify(bot.messages).length })),
-    ...groups.map((group, index) => ({ id: group.id, at: lastAt(group.messages, group.createdAt), clear: () => { groups[index] = { ...group, messages: [], hasMore: true }; }, size: JSON.stringify(group.messages).length })),
+    ...bots.map((bot, index) => {
+      const cleared = emptied(bot);
+      return { id: bot.id, at: lastAt(bot.messages, 0), clear: () => { bots[index] = cleared; }, saves: saving(bot, cleared) };
+    }),
+    ...groups.map((group, index) => {
+      const cleared = emptied(group);
+      return { id: group.id, at: lastAt(group.messages, group.createdAt), clear: () => { groups[index] = cleared; }, saves: saving(group, cleared) };
+    }),
   ]
-    .filter((thread) => thread.id !== source.selectedId)
+    .filter((thread) => thread.id !== source.selectedId && thread.saves > 0)
     .sort((left, right) => left.at - right.at);
   let excess = serialized.length - FIRST_PAINT_MAX_CHARS;
   for (const thread of threads) {
     if (excess <= 0) break;
     thread.clear();
-    excess -= thread.size - 2;
+    excess -= thread.saves;
   }
   serialized = JSON.stringify({ ...snapshot, bots, groups });
   return serialized.length <= FIRST_PAINT_MAX_CHARS ? serialized : null;
@@ -159,6 +166,8 @@ export function parseFirstPaint(raw: string | null, origin: string): FirstPaintS
   }
 }
 
+let lastRead: { raw: string; origin: string; snapshot: FirstPaintSnapshot } | null = null;
+
 export function readFirstPaint(origin: string | null, explicit?: Storage): FirstPaintSnapshot | null {
   if (!origin) return null;
   const store = storage(explicit);
@@ -168,8 +177,10 @@ export function readFirstPaint(origin: string | null, explicit?: Storage): First
   } catch {
     return null;
   }
+  if (raw && lastRead && lastRead.raw === raw && lastRead.origin === origin) return lastRead.snapshot;
   const snapshot = parseFirstPaint(raw, origin);
   if (raw && !snapshot) forgetFirstPaint(explicit);
+  lastRead = raw && snapshot ? { raw, origin, snapshot } : null;
   return snapshot;
 }
 
@@ -186,6 +197,7 @@ export function saveFirstPaint(serialized: string, explicit?: Storage): boolean 
 }
 
 export function forgetFirstPaint(explicit?: Storage): void {
+  lastRead = null;
   try {
     storage(explicit)?.removeItem(FIRST_PAINT_KEY);
   } catch {}

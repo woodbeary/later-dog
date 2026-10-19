@@ -101,6 +101,23 @@ describe("first paint snapshot", () => {
     expect(snapshot.bots.map((entry) => entry.id)).toEqual(["oldest", "recent", "selected", "extra"]);
   });
 
+  it("folds a live tool status line so nothing paints as still running", () => {
+    const live = { ...message("t", 1), tool: { name: "shell", statusLine: "live" as const } };
+    const snapshot = parseFirstPaint(firstPaintSnapshot({ bots: [bot("ada", [live])], groups: [], sections: [], selectedId: "ada" }, OWNER, 1), ORIGIN)!;
+    expect(snapshot.bots[0].messages[0].tool).toEqual({ name: "shell", statusLine: "folded" });
+  });
+
+  it("always fits once enough conversations are emptied, right at the edge of the cap", () => {
+    const selected = bot("selected", [message("s", 10)]);
+    const base = firstPaintSnapshot({ bots: [selected, bot("other", [])], groups: [group("room", [])], sections: [], selectedId: "selected" }, OWNER, 1)!.length;
+    for (const slack of [-40, -12, -3, -1, 0, 1, 2, 3, 12, 40]) {
+      const text = "x".repeat(FIRST_PAINT_MAX_CHARS - base - 60 + slack);
+      const serialized = firstPaintSnapshot({ bots: [selected, bot("other", [message("o", 1, text)])], groups: [group("room", [message("r", 2, "y".repeat(80))])], sections: [], selectedId: "selected" }, OWNER, 1);
+      expect(serialized, `slack ${slack}`).not.toBeNull();
+      expect(serialized!.length).toBeLessThanOrEqual(FIRST_PAINT_MAX_CHARS);
+    }
+  });
+
   it("refuses to save when even the selected conversation alone is over the cap", () => {
     const huge = bot("huge", [message("m", 1, "x".repeat(FIRST_PAINT_MAX_CHARS))]);
     expect(firstPaintSnapshot({ bots: [huge], groups: [], sections: [], selectedId: "huge" }, OWNER, 1)).toBeNull();
@@ -145,6 +162,15 @@ describe("first paint storage", () => {
     expect(readFirstPaint(ORIGIN, store)?.bots[0].messages[0].id).toBe("m");
     forgetFirstPaint(store);
     expect(readFirstPaint(ORIGIN, store)).toBeNull();
+  });
+
+  it("reads the newest saved copy, not one remembered from an earlier read", () => {
+    const store = memoryStorage();
+    saveFirstPaint(firstPaintSnapshot({ bots: [bot("ada", [])], groups: [], sections: [], selectedId: "ada" }, OWNER, 1)!, store);
+    expect(readFirstPaint(ORIGIN, store)?.selectedId).toBe("ada");
+    saveFirstPaint(firstPaintSnapshot({ bots: [bot("bea", [])], groups: [], sections: [], selectedId: "bea" }, OWNER, 2)!, store);
+    expect(readFirstPaint(ORIGIN, store)?.selectedId).toBe("bea");
+    expect(readFirstPaint(ORIGIN, store)).toBe(readFirstPaint(ORIGIN, store));
   });
 
   it("drops the old copy when the browser refuses the write", () => {
