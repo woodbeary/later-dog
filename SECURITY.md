@@ -42,7 +42,8 @@ Every hosted service runs on Cloudflare Workers, Durable Objects and Containers.
   each model call and settled after it, so parallel calls cannot overshoot a key's allowance;
   bodies, outputs and prompt sizes are capped; starting a free trial needs a passing Turnstile
   check. When the rate limiter is unreachable, the trial form and the chat, speech and transcription routes
-  refuse; the other routes still hold to the daily usage reservation.
+  refuse; the other model routes still hold to the daily usage reservation, and the computers API
+  falls back to its trial-hours allowance.
   Model calls go through Cloudflare AI Gateway with prompt logging off.
 - **In Cloud homes:** a sleeping home starts only for a request carrying something the home Worker
   can check without starting it (a session, a webhook secret, or an open pairing it handed out).

@@ -16,11 +16,14 @@ stays free.
   a time) and the included AI at the full daily limits.
 - **plan**: the $10-a-month later.dog Cloud plan through Square
   (`PLAN_PRICE_CENTS`). The same allowance as a home, for a key that has none:
-  the app offers it when a trial's one computer is taken. Whether the website
-  shows the price is an open launch decision.
+  the app offers it when a trial runs low or ends. Whether the website shows
+  the price is an open launch decision.
 
-ElevenLabs voice is switched on per tier by `ELEVENLABS_TIERS`, which is empty
-(off for every tier) by default.
+Speech runs on Aura-2 for every tier. ElevenLabs voice is used only when
+`ELEVENLABS_MODE` is `byok` or `secret` and `ELEVENLABS_CHARS_PER_DAY` is above
+0; the defaults (`off`, `0`) keep every tier on Aura-2. `ELEVENLABS_TIERS`
+narrows it to the tiers it names, and empty means all tiers, so it is not an off
+switch. See `deploy/laterdog/computers/README.md` for the budget.
 
 ## Today, on Cloudflare
 
