@@ -17,7 +17,7 @@ class FixtureEventSource {
 
 const bot: BotAnnouncement = {
   id: "bot", threadId: "thread", name: "Fixture", title: "", description: "",
-  notifications: true, unread: false, color: "green",
+  notifications: true, unread: false, color: "green", messages: [],
   modelSelection: { instanceId: "fake", model: "m" },
 };
 const room = { id: "room", threadId: "room-thread", name: "Room", memberIds: ["bot"], messages: [] } as unknown as Group;
@@ -123,6 +123,31 @@ describe("errors stay in the pane that failed", () => {
     await settle();
     expect(seen.paneErrors).toEqual({});
     expect(calls.filter((call) => call === "POST /api/bots/bot/interrupt")).toHaveLength(2);
+  });
+
+  it("shows a dog change that fails outside its settings in the open conversation", async () => {
+    failing.add("PATCH /api/bots/bot");
+    expect(seen.settingsOpen).toBe(false);
+    dispatch({ type: "updateBot", botId: "bot", patch: { name: "Renamed" } });
+    for (let waited = 0; waited < 40 && !seen.paneErrors["chat:thread"]; waited++) await settle();
+    expect(Object.keys(seen.paneErrors)).toEqual(["chat:thread"]);
+    expect(seen.paneErrors["chat:thread"]?.line).toBeTruthy();
+    failing.clear();
+    dispatch({ type: "paneErrorCleared", pane: "chat:thread" });
+    await settle();
+  });
+
+  it("shows a dog change that fails while its settings are open in the dog panel", async () => {
+    failing.add("PATCH /api/bots/bot");
+    dispatch({ type: "toggleSettings", botId: "bot", open: true });
+    await settle();
+    dispatch({ type: "updateBot", botId: "bot", patch: { name: "Renamed again" } });
+    for (let waited = 0; waited < 40 && !seen.paneErrors["dogPanel:bot"]; waited++) await settle();
+    expect(Object.keys(seen.paneErrors)).toEqual(["dogPanel:bot"]);
+    failing.clear();
+    dispatch({ type: "paneErrorCleared", pane: "dogPanel:bot" });
+    dispatch({ type: "toggleSettings", open: false });
+    await settle();
   });
 
   it("files a room's failed change under the room's conversation", async () => {

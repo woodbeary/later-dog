@@ -12,7 +12,7 @@ import {
   type PaneErrorAction,
   type PaneErrors,
 } from "./pane-errors";
-import { initialState, reducer, selectedPane, type AppState, type Bot } from "./store";
+import { dogChangePane, initialState, reducer, selectedPane, type AppState, type Bot } from "./store";
 
 const line = (id: number, retryable = true) => ({ id, line: `problem ${id}`, retryable });
 
@@ -22,6 +22,7 @@ const everyPane: PaneErrors = {
   dogPanel: line(3),
   [chatPane("thread-a")]: line(4),
   [dogPanelPane("scout")]: line(5),
+  plugins: line(6),
 };
 
 describe("pane errors", () => {
@@ -35,8 +36,8 @@ describe("pane errors", () => {
 
   it("clear after the refresh that owns each pane succeeds", () => {
     expect(Object.keys(afterPaneRefresh(everyPane, "chat")).sort()).toEqual(["dogPanel", "routines"]);
-    expect(Object.keys(afterPaneRefresh(everyPane, "routines")).sort()).toEqual(["chat:thread-a", "dogPanel", "dogPanel:scout", "sidebar"]);
-    expect(Object.keys(afterPaneRefresh(everyPane, "models")).sort()).toEqual(["chat:thread-a", "dogPanel:scout", "routines", "sidebar"]);
+    expect(Object.keys(afterPaneRefresh(everyPane, "routines")).sort()).toEqual(["chat:thread-a", "dogPanel", "dogPanel:scout", "plugins", "sidebar"]);
+    expect(Object.keys(afterPaneRefresh(everyPane, "models")).sort()).toEqual(["chat:thread-a", "dogPanel:scout", "plugins", "routines", "sidebar"]);
     const routinesOnly: PaneErrors = { routines: line(2) };
     expect(afterPaneRefresh(routinesOnly, "chat")).toBe(routinesOnly);
   });
@@ -137,5 +138,21 @@ describe("the store keeps pane errors", () => {
   it("names the open chat as the pane for errors that do not say where they belong", () => {
     expect(selectedPane(withErrors)).toBe("chat:thread-scout");
     expect(selectedPane({ ...withErrors, selectedId: "" })).toBe("sidebar");
+  });
+
+  it("files a failed dog change where it is on screen", () => {
+    expect(dogChangePane(withErrors, "scout")).toBe("chat:thread-scout");
+    expect(dogChangePane({ ...withErrors, settingsOpen: true }, "scout")).toBe("dogPanel:scout");
+    expect(dogChangePane({ ...withErrors, settingsOpen: true }, "other")).toBe("chat:thread-scout");
+    expect(dogChangePane({ ...withErrors, pluginsOpen: true }, "scout")).toBe("plugins");
+    expect(dogChangePane({ ...withErrors, selectedId: "" }, "scout")).toBe("sidebar");
+  });
+
+  it("alerts the mascot only for a line in the open chat", () => {
+    const open = reducer(withErrors, { type: "paneError", pane: chatPane("thread-scout"), error: line(8) });
+    expect(open.mascotMotion?.botId).toBe("scout");
+    const elsewhere = reducer(withErrors, { type: "paneError", pane: chatPane("thread-other"), error: line(9) });
+    expect(elsewhere.mascotMotion).toBe(withErrors.mascotMotion);
+    expect(elsewhere.paneErrors["chat:thread-other"]).toEqual(line(9));
   });
 });

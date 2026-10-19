@@ -1120,6 +1120,12 @@ export function selectedPane(state: Pick<AppState, "bots" | "groups" | "selected
   return owner?.threadId ? chatPane(owner.threadId) : "sidebar";
 }
 
+export function dogChangePane(state: Pick<AppState, "bots" | "groups" | "selectedId" | "settingsOpen" | "pluginsOpen">, botId: string): PaneKey {
+  if (state.pluginsOpen) return "plugins";
+  if (state.settingsOpen && state.selectedId === botId) return dogPanelPane(botId);
+  return selectedPane(state);
+}
+
 export function reducer(state: AppState, action: Action): AppState {
   if (action.type === "messageAdded" || action.type === "messagePatched" || action.type === "threadActive" || action.type === "optimisticMessageRemoved") {
     const owner = state.bots.find((bot) => (bot.threadId !== action.threadId || bot.awaitingThreadSnapshot) && bot.tasks?.some((task) => task.threadId === action.threadId));
@@ -1586,7 +1592,9 @@ export function reducer(state: AppState, action: Action): AppState {
         : { ...state, restored: false, bots: [], groups: [], sections: [], selectedId: "" };
     case "paneError": {
       const next = { ...state, paneErrors: withPaneError(state.paneErrors, action.pane, action.error) };
-      return action.pane.startsWith("chat:") && state.selectedId ? withMascotMotion(next, state.selectedId, "alert") : next;
+      return action.pane.startsWith("chat:") && state.selectedId && action.pane === selectedPane(state)
+        ? withMascotMotion(next, state.selectedId, "alert")
+        : next;
     }
     case "paneErrorCleared": {
       const paneErrors = withoutPaneError(state.paneErrors, action.pane, action.id);
@@ -2234,7 +2242,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         onAuthoritative: (bot, optimisticOverlay) => {
           rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...optimisticOverlay }) });
         },
-        onError: (error, botId) => paneErrors.report(error, dogPanelPane(botId)),
+        onError: (error, botId) => paneErrors.report(error, dogChangePane(stateRef.current, botId)),
       }),
     [paneErrors],
   );
@@ -2555,8 +2563,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
             })
             .catch((error) => {
-              failIn(chatPane(action.threadId))(error);
-              action.onError?.(error instanceof Error ? error.message : String(error));
+              if (action.onError) {
+                reportError(error, chatPane(action.threadId));
+                action.onError(error instanceof Error ? error.message : String(error));
+              } else {
+                failIn(chatPane(action.threadId))(error);
+              }
             });
           break;
         }
@@ -2586,7 +2598,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 body: JSON.stringify({ text: action.answer, threadId: action.threadId }),
               });
             })
-            .catch(failIn(action.groupId ? groupChat(action.groupId, action.threadId) : botChat(action.botId, action.threadId ?? host?.threadId)));
+            .catch((error) => {
+              const pane = action.groupId ? groupChat(action.groupId, action.threadId) : botChat(action.botId, action.threadId ?? host?.threadId);
+              if (card?.requestId) failIn(pane)(error);
+              else reportError(error, pane);
+            });
           break;
         }
         case "dismissCard": {

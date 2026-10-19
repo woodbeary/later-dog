@@ -2,7 +2,7 @@ import { plainClientError } from "@/lib/plain-client-error";
 
 export type ChatPane = `chat:${string}`;
 export type DogPanelPane = `dogPanel:${string}`;
-export type PaneKey = "sidebar" | "routines" | "dogPanel" | ChatPane | DogPanelPane;
+export type PaneKey = "sidebar" | "routines" | "dogPanel" | "plugins" | ChatPane | DogPanelPane;
 
 export interface PaneError {
   id: number;
@@ -49,7 +49,7 @@ export function withoutPaneError(errors: PaneErrors, pane: PaneKey, id?: number)
 function refreshedBy(refresh: PaneRefresh, pane: PaneKey): boolean {
   if (refresh === "routines") return pane === "routines";
   if (refresh === "models") return pane === "dogPanel";
-  return pane === "sidebar" || pane.startsWith("chat:") || pane.startsWith("dogPanel:");
+  return pane === "sidebar" || pane === "plugins" || pane.startsWith("chat:") || pane.startsWith("dogPanel:");
 }
 
 export function afterPaneRefresh(errors: PaneErrors, refresh: PaneRefresh): PaneErrors {
