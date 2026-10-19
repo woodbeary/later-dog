@@ -149,8 +149,11 @@ describe("resolveTeammate", () => {
     expect(resolveTeammate(fleet, self, "Scout")).toEqual({ id: "elsewhere", byName: true });
   });
 
-  it("never resolves a name to a bot the id could not reach", () => {
+  it("resolves a hidden teammate's name like any other", () => {
     expect(resolveTeammate(fleet, self, "Secret")).toEqual({ id: "hidden", byName: true });
+  });
+
+  it("never resolves a name to a bot the id could not reach", () => {
     for (const raw of ["Ada", "Nobody"]) {
       expect(resolveTeammate(fleet, self, raw)).toEqual({
         error: `No bot with id or name "${raw}" — call list_bots and copy the exact id from the result. ${PEER_ACCESS_HELP}`,

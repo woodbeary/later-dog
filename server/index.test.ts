@@ -1737,24 +1737,31 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("refuses a room whose every member is archived", async () => {
-    const [archived, active] = await Promise.all([api("POST", "/api/bots"), api("POST", "/api/bots")]).then(
-      (created) => created.map((response) => response.body.bot),
-    );
-    await api("PATCH", `/api/bots/${archived.id}`, { hidden: true });
+  it("makes a group chat whose only member is hidden, and that dog answers in it", async () => {
+    const hidden = (await api("POST", "/api/bots")).body.bot;
+    let roomId: string | undefined;
     try {
-      const refused = await api("POST", "/api/groups", { name: "All archived", memberIds: [archived.id] });
-      expect(refused.status).toBe(400);
-      expect(refused.body.error).toMatch(/at least one active dog/i);
-
+      expect((await api("PATCH", `/api/bots/${hidden.id}`, {
+        name: "Hush",
+        hidden: true,
+        chiefOfStaff: false,
+        modelSelection: { instanceId: "ghost", model: "ghost-1" },
+      })).status).toBe(200);
       const created = await api("POST", "/api/groups", {
-        name: "Mixed roster",
-        memberIds: [archived.id, active.id],
+        name: "Only hidden",
+        memberIds: [hidden.id],
+        setup: { bulletin: "", defaultResponder: { kind: "member", botId: hidden.id } },
       });
-      expect(created.status).toBe(201);
-      await api("DELETE", `/api/groups/${created.body.group.id}`);
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      roomId = String(created.body.group.id);
+      expect(created.body.group.memberIds).toEqual([hidden.id]);
+      expect((await api("POST", `/api/groups/${roomId}/messages`, { text: "anyone there?" })).status).toBe(202);
+      await expect.poll(async () => ((await api("GET", "/api/bots?messages=20")).body.groups
+        .find((group: { id: string }) => group.id === roomId).messages as Array<{ tool?: { name?: string } }>)
+        .some((message) => message.tool?.name === "error: Hush's model is unavailable")).toBe(true);
     } finally {
-      for (const bot of [archived, active]) await api("DELETE", `/api/bots/${bot.id}`);
+      if (roomId) await api("DELETE", `/api/groups/${roomId}`);
+      await api("DELETE", `/api/bots/${hidden.id}`);
     }
   });
 
@@ -2426,8 +2433,12 @@ describe("harness HTTP API", () => {
       }
       expect(await readRoom()).toMatchObject({ name: "Renamed room", bulletin: "", memberIds: [chief.id, peer.id] });
       expect((await api("PATCH", `/api/bots/${second.id}`, { hidden: true })).status).toBe(200);
-      expect((await create({ name: "Archived member", memberIds: [second.id] })).status).toBe(403);
-      expect((await manage({ action: "add_members", memberIds: [second.id] })).status).toBe(403);
+      const withHidden = await create({ name: "Hidden member", memberIds: [second.id] });
+      expect(withHidden.status).toBe(201);
+      roomIds.push(String(withHidden.body.id));
+      expect(withHidden.body.memberIds).toEqual([chief.id, second.id]);
+      expect((await manage({ action: "add_members", memberIds: [second.id] })).body.memberIds).toEqual([chief.id, peer.id, second.id]);
+      expect((await manage({ action: "remove_members", memberIds: [second.id] })).body.memberIds).toEqual([chief.id, peer.id]);
       expect((await api("PATCH", `/api/bots/${chief.id}`, { approvePeerComms: true })).status).toBe(200);
       expect((await manage({ action: "rename", name: "No review" })).body.error).toMatch(/peer approval is required/);
       expect((await create({ name: "No review", memberIds: [peer.id] })).status).toBe(403);
@@ -2493,13 +2504,22 @@ describe("harness HTTP API", () => {
       }
       const token = await mintTestCapability(BASE, maker.id, maker.threadId);
       expect((await fetch(`${BASE}/api/internal/move-bot`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ targetBotId: peer.id, section: "Elsewhere" }) })).status).toBe(404);
-      held = await delayedJsonBody("POST", "/api/internal/manage-room", { roomId: room.id, action: "rename", name: "Archived" }, { authorization: `Bearer ${token}` });
+      held = await delayedJsonBody("POST", "/api/internal/manage-room", { roomId: room.id, action: "rename", name: "Must not change" }, { authorization: `Bearer ${token}` });
+      expect((await api("PATCH", `/api/bots/${maker.id}`, { approvePeerComms: true })).status).toBe(200);
+      const reviewed = await held.finish();
+      expect(reviewed.status).toBe(403);
+      expect(reviewed.body.error).toMatch(/peer approval is required/);
+      held.close();
+      held = undefined;
+      expect((await api("GET", "/api/bots?messages=0")).body.groups.find((group: { id: string }) => group.id === room.id).name).toBe("Guarded room");
+      expect((await api("PATCH", `/api/bots/${maker.id}`, { approvePeerComms: false })).status).toBe(200);
+      const hiddenToken = await mintTestCapability(BASE, maker.id, maker.threadId);
+      held = await delayedJsonBody("POST", "/api/internal/manage-room", { roomId: room.id, action: "rename", name: "Hidden maker's room" }, { authorization: `Bearer ${hiddenToken}` });
       expect((await api("PATCH", `/api/bots/${maker.id}`, { hidden: true })).status).toBe(200);
-      const archived = await held.finish();
-      expect(archived.status).toBe(403);
-      expect(archived.body.error).toMatch(/archived/);
+      const hiddenRename = await held.finish();
+      expect(hiddenRename.status, JSON.stringify(hiddenRename.body)).toBe(200);
       const groups = (await api("GET", "/api/bots?messages=0")).body.groups;
-      expect(groups.find((group: { id: string }) => group.id === room.id).name).toBe("Guarded room");
+      expect(groups.find((group: { id: string }) => group.id === room.id).name).toBe("Hidden maker's room");
       expect(groups.some((group: { name: string }) => group.name === "Must not exist")).toBe(false);
     } finally {
       held?.close();
@@ -3916,6 +3936,8 @@ describe("harness HTTP API", () => {
         expect(queued.status, JSON.stringify(queued.body)).toBe(201);
         runIds.push(queued.body.run.id);
         await expect.poll(() => runStatus(queued.body.run.id), { timeout: 10_000 }).toMatch(/^(running|completed)$/);
+        const run = (await api("GET", "/api/routines")).body.runs.find((candidate: { id: string }) => candidate.id === queued.body.run.id);
+        expect(run).toMatchObject(body.target === "bot" ? { botId: bot.id, threadId: bot.threadId } : { botId: bot.id, groupId: room.id, threadId: expect.any(String) });
         await api("POST", `/api/routine-runs/${queued.body.run.id}/cancel`).catch(() => undefined);
         await expect.poll(() => runStatus(queued.body.run.id), { timeout: 10_000 }).not.toBe("running");
       }
@@ -10032,6 +10054,18 @@ describe("section context API", () => {
     } finally {
       await api("DELETE", `/api/bots/${work.id}`);
       await api("DELETE", `/api/bots/${personal.id}`);
+    }
+  });
+
+  it("serves the brief of a section whose only dog is hidden", async () => {
+    const quiet = (await api("POST", "/api/bots")).body.bot;
+    try {
+      expect((await api("PATCH", `/api/bots/${quiet.id}`, { section: "Hidden pack", hidden: true })).status).toBe(200);
+      expect((await api("PUT", "/api/section-context?section=Hidden%20pack", { text: "Keep going." })).status).toBe(200);
+      expect((await api("GET", "/api/section-context?section=Hidden%20pack")).body.text).toBe("Keep going.");
+      expect((await api("PUT", "/api/section-context?section=Hidden%20pack", { text: "" })).status).toBe(200);
+    } finally {
+      await api("DELETE", `/api/bots/${quiet.id}`);
     }
   });
 

@@ -17661,7 +17661,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const exists =
         section === "" ||
         store.sections.includes(section) ||
-        store.bots.some((bot) => !bot.hidden && sectionKey(bot.section) === section) ||
+        store.bots.some((bot) => sectionKey(bot.section) === section) ||
         store.groups.some((group) => sectionKey(group.section) === section);
       if (!exists) return json(res, 404, { error: "no such team" });
 
