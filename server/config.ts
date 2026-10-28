@@ -1347,7 +1347,7 @@ export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
     }
   }
   if (cloudHomeConfigured() && !map[MAC_RELAY_INSTANCE_ID]) {
-    map[MAC_RELAY_INSTANCE_ID] = { driver: MAC_RELAY_INSTANCE_ID, displayName: "This Mac (relayed)" };
+    map[MAC_RELAY_INSTANCE_ID] = { driver: MAC_RELAY_INSTANCE_ID, displayName: "Your Mac" };
   }
   return map;
 }
