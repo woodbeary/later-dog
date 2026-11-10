@@ -12970,10 +12970,10 @@ ROUTES.push(createHandoffContinueRoutes({
 ROUTES.push(createContinueOnRoutes({
   task: requestedTaskBot,
   refusal: cloudThreadRefusal,
-  continueOn: ({ id, threadId, modelSelection }, instanceId) => continueOnAccount({
+  continueOn: ({ id, threadId, modelSelection }, instanceId, byHand) => continueOnAccount({
     battery: accountBattery, accounts: batteryAccounts(), threadId, selection: modelSelection,
     busy: threadBusy(id, threadId), generation: directTurnGenerationByThread.get(threadId), path: store.activePath(threadId),
-    instanceId,
+    instanceId, byHand,
     write: (tool, replaceId) => {
       if (!store.botByThread(threadId)) return;
       if (replaceId) store.patchMessage(threadId, replaceId, { tool });

@@ -166,6 +166,7 @@ interface PickInput {
   usage?: PlanReading;
   preferred?: readonly ModelSelection[];
   roomiest?: boolean;
+  sameEngine?: boolean;
 }
 
 export function percentLeft(row: PlanProviderRow | undefined, now: number): number | undefined {
@@ -314,7 +315,7 @@ export function pickAccount(input: PickInput): BatteryAccount | undefined {
   const sequence = batterySequence(input).filter((id) => id !== own.instanceId);
   const ranked = input.roomiest ? rankOrder({ all: [own.instanceId, ...sequence] }, input).all! : [own.instanceId, ...sequence.filter((id) => !nearlyEmpty(id)), ...sequence.filter(nearlyEmpty)];
   const sameEngine = (id: string) => accounts.find((account) => account.instanceId === id)?.driverKind === own.driverKind;
-  const order = [...ranked.filter(sameEngine), ...ranked.filter((id) => !sameEngine(id))];
+  const order = input.sameEngine ? ranked.filter(sameEngine) : [...ranked.filter(sameEngine), ...ranked.filter((id) => !sameEngine(id))];
   const listed = own.models.includes(selection.model);
   for (const id of order) {
     const account = accounts.find((candidate) => candidate.instanceId === id);
@@ -517,7 +518,11 @@ export class AccountBattery {
     const spread = threadId ? this.spreadTo(threadId, own, input) : undefined;
     if (spread && spread.instanceId !== own.instanceId) return selectionOnAccount(selection, spread, accounts, preferred);
     if (spread || canTake(own, input, false)) return selection;
-    return routeSelection({ config: this.options.config(), ...input });
+    return routeSelection({ config: this.options.config(), ...input, ...(this.keepsEngine(threadId) ? { sameEngine: true } : {}) });
+  }
+
+  keepsEngine(threadId: string | undefined): boolean {
+    return Boolean(threadId && this.options.pinnedThread?.(threadId) === true);
   }
 
   private pinned(own: BatteryAccount, accounts: readonly BatteryAccount[]): boolean {
@@ -651,9 +656,11 @@ export class AccountBattery {
     if (!own) return undefined;
     const away = threadId ? this.state.away[threadId] : undefined;
     const listed = own.models.includes(selection.model);
+    const keepsEngine = this.keepsEngine(threadId);
+    const sequence = this.enabled && own.eligible ? batterySequence({ config: this.options.config(), accounts, resting: this.resting(accounts), now: this.now() }) : [];
     const others = [
       ...(away?.to && (away.pick === undefined || away.pick === own.instanceId) ? [away.to] : []),
-      ...(this.enabled && own.eligible ? batterySequence({ config: this.options.config(), accounts, resting: this.resting(accounts), now: this.now() }) : []),
+      ...(keepsEngine ? sequence.filter((id) => find(id)?.driverKind === own.driverKind) : sequence),
     ].map(find).filter((account): account is BatteryAccount => Boolean(account && account !== own && account.eligible && account.enabled &&
       account.signedIn === true && (account.driverKind !== own.driverKind ? Boolean(account.defaultModel || account.models.length) : !listed || account.models.includes(selection.model))));
     let soonest = Infinity;
@@ -755,7 +762,7 @@ export class AccountBattery {
     if (!turn?.rerun || turn.generation !== input.generation) return null;
     const to = pickAccount({
       config: this.options.config(), selection: input.selection, accounts: input.accounts, resting: this.resting(input.accounts), now: this.now(), usage: this.options.usage, roomiest: true,
-      ...(preferred ? { preferred } : {}),
+      ...(preferred ? { preferred } : {}), ...(this.keepsEngine(input.threadId) ? { sameEngine: true } : {}),
     });
     if (!from || !to || to.instanceId === from.instanceId) return null;
     return { turn, from, to, rest: this.restOf(from, input.accounts, input.selection.model), reason: setup ? SETUP_STOP : "usage_limit" };

@@ -44,7 +44,7 @@ describe("continue on another account", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ continued: true });
     expect(deps.task).toHaveBeenCalledWith("scout", "t-2");
-    expect(deps.continueOn).toHaveBeenCalledWith(task, "claude-two");
+    expect(deps.continueOn).toHaveBeenCalledWith(task, "claude-two", false);
   });
 
   it("answers with the refusal the account check gives", async () => {
