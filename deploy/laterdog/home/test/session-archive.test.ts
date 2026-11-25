@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { archivable, createArchiver, serveArchive } from "../runtime/archive.mjs";
-import { LogArchiveCoordinator, SESSION_AGE_MS, claudeSessionIds, findSessionFiles, logArchiveBridge, outsideSessionOwners, type CursorOwner } from "../../../../server/laterdog/log-archive.ts";
+import { archivable, createArchiver, serveArchive, sessionOf } from "../runtime/archive.mjs";
+import { LogArchiveCoordinator, SESSION_AGE_MS, archivedSessionOf, claudeSessionIds, findSessionFiles, logArchiveBridge, outsideSessionOwners, type CursorOwner } from "../../../../server/laterdog/log-archive.ts";
 import { claudeProjectSlug, planClaudeRemote } from "../../../../server/laterdog/engine-placement.ts";
 import { engineInventory } from "../../../../server/laterdog/engine-files.ts";
 
@@ -485,4 +485,73 @@ it("keeps a session past a thread's 200-session restore cap, busy or idle", asyn
   f.busy.delete(THREAD);
   await f.coordinator(owners(f)).scan();
   expect(readFileSync(join(f.root, transcriptOf(beyond)), "utf8")).toBe("past the cap\n");
+});
+
+it("archives and restores Codex rollout sessions across default, provider and nested homes while keeping config, auth and sqlite untouched", async () => {
+  const f = await fixture();
+  const codexDefault = `.codex/sessions/2026/11/20/rollout-2026-11-20T10-00-00-${SESSION}.jsonl`;
+  const codexProvider = `.laterdog/providers/codex/sessions/2026/11/20/rollout-2026-11-20T11-00-00-${SECOND}.jsonl`;
+  const codexArchived = `.laterdog/providers/codex-work/archived_sessions/rollout-2026-11-20T12-00-00-${ORPHAN}.jsonl`;
+  const codexHosted = `.laterdog/providers/hosted/codex/sessions/2026/11/20/rollout-2026-11-20T13-00-00-${LATER}.jsonl`;
+  const codexPlan = `.laterdog/providers/chatgpt-plan/acct123/codex/sessions/2026/11/20/rollout-2026-11-20T14-00-00-${GROUPED}.jsonl`;
+  const codexBusy = `.laterdog/providers/codex/sessions/2026/11/20/rollout-2026-11-20T15-00-00-${BUSY}.jsonl`;
+  for (const path of [codexDefault, codexProvider, codexArchived, codexHosted, codexPlan, codexBusy]) {
+    expect(archivable(path), path).toBe(true);
+    expect(sessionOf(path), path).toBe(archivedSessionOf(path));
+  }
+  for (const unsafe of [
+    ".codex/auth.json",
+    ".codex/config.toml",
+    ".codex/history.jsonl",
+    ".codex/state_5.sqlite",
+    ".laterdog/providers/codex/auth.json",
+    ".laterdog/providers/codex/config.toml",
+    ".laterdog/providers/codex/state_5.sqlite",
+    `.laterdog/providers/codex/sessions/2026/11/20/not-a-rollout-${SESSION}.jsonl`,
+    `.laterdog/providers/codex/sessions/2026/11/20/rollout-2026-11-20T10-00-00-${SESSION.toUpperCase()}.jsonl`,
+    `.laterdog/providers/codex/sessions/2026/11/../../auth.json`,
+    `.laterdog/providers/codex/sessions/2026/11/20/rollout-auth-${SESSION}.json`,
+  ]) {
+    expect(archivable(unsafe), unsafe).toBe(false);
+    expect(sessionOf(unsafe), unsafe).toBeNull();
+  }
+  put(f.root, codexDefault, "default codex\n");
+  put(f.root, codexProvider, "provider codex\n");
+  put(f.root, codexArchived, "archived orphan codex\n");
+  put(f.root, codexHosted, "hosted orphan codex\n");
+  put(f.root, codexPlan, "plan codex\n");
+  put(f.root, codexBusy, "busy codex\n");
+  put(f.root, ".laterdog/providers/codex/auth.json", "{\"tokens\":{}}");
+  put(f.root, ".laterdog/providers/codex/config.toml", "model = \"o3\"\n");
+  put(f.root, ".laterdog/providers/codex/state_5.sqlite", "sqlite");
+  put(f.root, ".laterdog/providers/codex/history.jsonl", "history\n");
+  put(f.root, "outside-rollout.jsonl", "outside\n");
+  mkdirSync(join(f.root, ".laterdog/providers/codex/sessions/2026/11/21"), { recursive: true });
+  symlinkSync(join(f.root, "outside-rollout.jsonl"), join(f.root, `.laterdog/providers/codex/sessions/2026/11/21/rollout-2026-11-21T00-00-00-${LINKED}.jsonl`));
+
+  f.cursors[THREAD] = { codex: SESSION, "codex-2": SECOND };
+  f.cursors[OTHER] = { codex: BUSY };
+  f.busy.add(OTHER);
+  const coordinator = f.coordinator(owners(f, [GROUPED]));
+  await coordinator.scan();
+
+  for (const archived of [codexDefault, codexProvider, codexArchived, codexHosted]) {
+    expect(existsSync(join(f.root, archived)), archived).toBe(false);
+  }
+  for (const kept of [
+    codexPlan,
+    codexBusy,
+    ".laterdog/providers/codex/auth.json",
+    ".laterdog/providers/codex/config.toml",
+    ".laterdog/providers/codex/state_5.sqlite",
+    ".laterdog/providers/codex/history.jsonl",
+    "outside-rollout.jsonl",
+  ]) {
+    expect(existsSync(join(f.root, kept)), kept).toBe(true);
+  }
+  f.busy.add(THREAD);
+  expect(await coordinator.beforeTurn(THREAD, () => true)).toBe(true);
+  expect(readFileSync(join(f.root, codexDefault), "utf8")).toBe("default codex\n");
+  expect(readFileSync(join(f.root, codexProvider), "utf8")).toBe("provider codex\n");
+  expect(existsSync(join(f.root, codexArchived))).toBe(false);
 });
