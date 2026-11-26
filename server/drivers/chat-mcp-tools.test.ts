@@ -448,6 +448,16 @@ describe("Chat MCP schema validation", () => {
     expect(result).toEqual({ ok: true, text: "Screenshot captured.", images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }] });
   });
 
+  it("reads consecutive multibyte responses within their separate byte limits", async () => {
+    const f = fixture('if (message.method === "tools/call") { reply(message, { content: [{ type: "text", text: message.params.arguments.value.repeat(400000) }] }); continue; }');
+    const session = await f.mount();
+    for (const value of ["雪", "山"]) {
+      const result = await session.execute("audit_write", { value }, f.controller.signal);
+      const visible = value.repeat(Math.floor(50 * 1024 / Buffer.byteLength(value)));
+      expect(result).toEqual({ ok: true, text: visible + "\n[MCP result truncated at 50KB; request less output.]" });
+    }
+  });
+
   it("keeps a bounded frame limit for image-enabled custom servers", async () => {
     const f = fixture('if(message.method === "tools/call") { process.stdout.write("x".repeat(32*1024*1024+1)); continue; }');
     const session = await f.mount(true);
