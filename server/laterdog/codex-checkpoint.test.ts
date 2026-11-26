@@ -3,8 +3,23 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { codexComputerWorkspace } from "./codex-placement.ts";
+import { codexComputerWorkspace, planCodexRemote } from "./codex-placement.ts";
 import { codexCheckpoint, codexPendingDispatch } from "./codex-checkpoint.ts";
+
+it("forks with the selected home account and keeps the binding for the forked native cursor", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "codex-fork-placement-"));
+  onTestFinished(() => rmSync(scratch, { recursive: true, force: true }));
+  const account = join(scratch, "account");
+  mkdirSync(account);
+  writeFileSync(join(account, "auth.json"), JSON.stringify({ tokens: { account_id: "owner" } }));
+  const choice = await planCodexRemote({
+    dataDir: scratch, botId: "dog", threadId: "chat", instanceId: "provider", cli: "codex", cwd: scratch,
+    env: { CODEX_HOME: account }, fork: true, guardShell: false, refresh: async () => {},
+    opener: { proxyPath: "", open: async () => { throw new Error("unexpected remote launch"); } },
+  });
+  expect(choice.plan).toBeUndefined();
+  expect(choice.binding?.key).toBe(codexCheckpoint(scratch, account, "dog", "chat", "provider", "owner").key);
+});
 
 it("binds a resumed cursor to the dog's native account, chat and exact saved checkpoint", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "codex-checkpoint-"));
