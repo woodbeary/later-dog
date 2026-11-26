@@ -28,7 +28,7 @@ export function codexComputerWorkspace(dataDir: string, bot: string, thread: str
 
 export interface CodexPlacement {
   dataDir: string; botId: string; threadId: string; instanceId: string; cli: string; cwd: string;
-  env: NodeJS.ProcessEnv; cursor?: string; opener: EngineOpener; guardShell: boolean;
+  env: NodeJS.ProcessEnv; cursor?: string; fork?: boolean; opener: EngineOpener; guardShell: boolean;
   refresh(): Promise<unknown>;
 }
 
@@ -40,6 +40,7 @@ export async function planCodexRemote(input: CodexPlacement) {
   try { accountId = readAuth().tokens.account_id; } catch { return { stay: "no native Codex sign-in to lend" } as const; }
   if (typeof accountId !== "string" || !accountId) return { stay: "no selected native account" } as const;
   const binding = codexCheckpoint(input.dataDir, home, input.botId, input.threadId, input.instanceId, accountId);
+  if (input.fork) return { stay: "forking the original native conversation on the home", binding } as const;
   let bound: Awaited<ReturnType<typeof binding.lookup>> = null;
   if (input.cursor) {
     try { bound = await binding.lookup(input.cursor); }

@@ -113,6 +113,13 @@ export class CodexRpcError extends Error {
   }
 }
 
+export function codexForkEndsAt(forked: unknown, lastTurnId: string): forked is { thread: { id: string; turns: Array<{ id: string }> }; model?: unknown } {
+  const thread = (forked as { thread?: { id?: unknown; turns?: unknown } } | null)?.thread;
+  if (!thread || typeof thread.id !== "string" || !thread.id || !Array.isArray(thread.turns) || thread.turns.length === 0) return false;
+  const last = thread.turns.at(-1) as { id?: unknown } | undefined;
+  return last?.id === lastTurnId;
+}
+
 export function missingNativeCodexThread(error: unknown, cursor: string): boolean {
   if (!(error instanceof CodexRpcError) || error.code !== -32600) return false;
   const message = error.message.trim();
@@ -779,7 +786,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const chosen = turn.botId && remoteEngineChoice(DATA_DIR, turn.botId).computer;
         const remoteChoice = !homeOnly && chosen && opener && chatgptTurn && !turn.guestConfined && approvalMode !== "custom" && turn.cwd && !turn.images?.length && !codexConfigMcpServerNames(env).size
           ? await planCodexRemote({ dataDir: DATA_DIR, botId: turn.botId!, threadId, instanceId, cli: config.cli, cwd: turn.cwd, env,
-            cursor: typeof turn.resumeCursor === "string" ? turn.resumeCursor : undefined, opener, guardShell: turn.integrations?.hooks?.guardShell === true,
+            cursor: typeof turn.resumeCursor === "string" ? turn.resumeCursor : undefined, fork: Boolean(turn.fork), opener, guardShell: turn.integrations?.hooks?.guardShell === true,
             refresh: async () => { if (!await codexAccountEmail(config.cli, env, 30_000, true)) throw new Error("The home could not refresh the selected account."); } }) : undefined;
         if (remoteChoice?.binding) binding = remoteChoice.binding;
         const remote = remoteChoice?.plan ? remoteChoice : undefined;
@@ -937,7 +944,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           rpcPending.set(id, {
             resolve: (v) => {
               clearTimeout(timer);
-              if (method === "thread/start" || method === "thread/resume") {
+              if (method === "thread/start" || method === "thread/resume" || method === "thread/fork") {
                 const returnedId = v?.thread?.id;
                 if (typeof v?.thread?.path === "string") nativePath = v.thread.path;
                 const requestedId = method === "thread/resume"
@@ -1041,7 +1048,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           nativeActivity.finish(ok);
           const stoppedLine = helpersStoppedLine({ helpers: helpers.stop(), commands: 0 });
           if (stoppedLine) emit({ ...base(threadId, turnId), type: "runtime.error", message: stoppedLine });
-          emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}) });
+          const forkPoint = ok && codexThreadId && codexTurnId ? { session: codexThreadId, at: codexTurnId } : undefined;
+          emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...(forkPoint ? { forkPoint } : {}) });
         };
         completeStoppedTurn = complete;
         if (!(await stop()) && !rootExited()) {
@@ -1723,6 +1731,31 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             promptText = rebuild.text;
           }
         }
+        if (!cursor && !codexThreadId && turn.fork) {
+          try {
+            const forked = await request("thread/fork", {
+              ...selectionConfig,
+              threadId: turn.fork.session,
+              lastTurnId: turn.fork.at,
+              developerInstructions,
+              model: selection.model,
+              ...(selection.modelProvider ? { modelProvider: selection.modelProvider } : {}),
+              ...approvalParams.thread,
+            });
+            if (!codexForkEndsAt(forked, turn.fork.at)) throw new Error("Codex did not fork the conversation at the kept point");
+            approvalParams = withResolvedSandbox(approvalParams, forked);
+            codexThreadId = forked.thread.id;
+            startedModel = typeof forked.model === "string" ? forked.model : null;
+            resumedNativeThread = true;
+          } catch (error) {
+            if (stopRequested || state.settled) throw error;
+            codexThreadId = null;
+            if (turn.recoveryText?.trim()) {
+              promptText = turn.recoveryText;
+              rebuiltFromReplay = true;
+            }
+          }
+        }
         if (!codexThreadId) {
           const startThread = () => request("thread/start", {
               ...selectionConfig,
@@ -1949,6 +1982,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       hasSession: (threadId) => active.has(threadId),
       compactionSigns: async () => ({ managed: Boolean(config.managed), switchedOff: false }),
+      forksAtPoint: async () => true,
       stopAll: async () => {
         await Promise.all([...active.values()].map(({ stop }) => stop()));
       },
