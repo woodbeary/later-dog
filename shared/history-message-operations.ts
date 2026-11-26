@@ -1,3 +1,4 @@
+import { historyAttentionTail } from "./history-attention.ts";
 import { historyStartupFacts } from "./history-startup.ts";
 import { historyUnansweredCardSql } from "./history-card-filter.ts";
 import { historyNavigation } from "./history-navigation.ts";
@@ -231,6 +232,7 @@ export function executeHistoryOperation(
           ),
         )?.at ?? null
       );
+    case "messages.attentionTail":return historyAttentionTail(sql,thread);
     case "messages.startupFacts":return historyStartupFacts(sql,thread);
     case "messages.hasCards":{
       for(const row of sql.exec<{rid:string;json:string}>("SELECT CAST(rowid AS TEXT) rid,json FROM messages WHERE thread_id=? AND "+historyUnansweredCardSql,thread)){
