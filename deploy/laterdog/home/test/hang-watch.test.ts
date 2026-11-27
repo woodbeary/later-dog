@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { afterCheck, NOT_ANSWERED_YET, stuckLine, within } from "../src/hang-watch.ts";
+import { afterCheck, NOT_ANSWERED_YET, startedAt, stuckLine, within } from "../src/hang-watch.ts";
 
 const MIN = 60_000;
 
 describe("counting checks a home did not answer", () => {
   it("never restarts a home that has not answered since it started", () => {
     expect(afterCheck(NOT_ANSWERED_YET, false, 60 * MIN)).toEqual({ record: NOT_ANSWERED_YET, restart: false });
+  });
+
+  it("restarts a home that has not answered within fifteen minutes of starting, after two misses", () => {
+    let record = startedAt(0);
+    record = afterCheck(record, false, 5 * MIN).record;
+    expect(afterCheck(record, false, 14 * MIN)).toEqual({ record: { answeredAt: null, missed: 2, startedAt: 0 }, restart: false });
+    expect(afterCheck({ answeredAt: null, missed: 2, startedAt: 0 }, false, 15 * MIN)).toEqual({ record: NOT_ANSWERED_YET, restart: true });
   });
 
   it("restarts once the home has been silent four minutes and missed two checks in a row", () => {
@@ -31,5 +38,6 @@ describe("counting checks a home did not answer", () => {
 
   it("says why it restarted", () => {
     expect(stuckLine("he6e", { answeredAt: 0, missed: 2 }, 5 * MIN)).toBe("laterdog home he6e: stopped answering (no answer for 5 min, 2 checks missed in a row); restarting it from its last save");
+    expect(stuckLine("he6e", { answeredAt: null, missed: 3, startedAt: 0 }, 16 * MIN)).toBe("laterdog home he6e: stopped answering (no answer since it started 16 min ago, 3 checks missed in a row); restarting it from its last save");
   });
 });

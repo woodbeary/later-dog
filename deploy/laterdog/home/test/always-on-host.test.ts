@@ -111,6 +111,67 @@ describe("an always-on home that stops answering", () => {
   });
 });
 
+describe("a home that is not always on and stops answering", () => {
+  it("is restarted from its last save once it has been silent four minutes", async () => {
+    const clock = vi.spyOn(Date, "now");
+    let now = Date.parse("2026-11-27T17:45:00Z");
+    clock.mockImplementation(() => now);
+    const h = await home("");
+    expect(h.machine.running).toBe(true);
+    expect(h.host.schedules.get("keepUp") ?? 0).toBeGreaterThan(0);
+    await h.host.keepUp();
+    const starts = h.machine.starts;
+    h.machine.serving = false;
+    for (let check = 0; check < 4; check += 1) {
+      now += 60_000;
+      await h.host.keepUp();
+    }
+    await h.settle();
+    expect(h.machine.running).toBe(true);
+    expect(h.machine.starts).toBe(starts + 1);
+    clock.mockRestore();
+  });
+
+  it("checks without counting as use, and stops checking once the home sleeps", async () => {
+    const h = await home("");
+    const used = vi.spyOn(h.host as unknown as { containerFetch(request: Request): Promise<Response> }, "containerFetch");
+    await h.host.keepUp();
+    expect(used).not.toHaveBeenCalled();
+    h.machine.running = false;
+    const starts = h.machine.starts;
+    await h.host.keepUp();
+    await h.settle();
+    expect(h.machine.running).toBe(false);
+    expect(h.machine.starts).toBe(starts);
+    expect(h.host.schedules.has("keepUp")).toBe(false);
+    used.mockRestore();
+  });
+});
+
+describe("a home that never answers after it starts", () => {
+  it("is restarted fifteen minutes after the start", async () => {
+    const clock = vi.spyOn(Date, "now");
+    let now = Date.parse("2026-11-27T17:45:00Z");
+    clock.mockImplementation(() => now);
+    const h = await home(OWNER);
+    h.machine.running = false;
+    h.machine.serving = false;
+    await h.host.keepUp();
+    await h.settle();
+    const starts = h.machine.starts;
+    for (let check = 0; check < 14; check += 1) {
+      now += 60_000;
+      await h.host.keepUp();
+    }
+    expect(h.machine.starts).toBe(starts);
+    now += 60_000;
+    await h.host.keepUp();
+    await h.settle();
+    expect(h.machine.starts).toBe(starts + 1);
+    clock.mockRestore();
+  });
+});
+
 describe("the minute check of an always-on home", () => {
   it("is not pushed back by people using the home more often than once a minute", async () => {
     const h = await home(OWNER);

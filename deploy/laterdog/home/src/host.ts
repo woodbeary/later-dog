@@ -17,7 +17,7 @@ import { homeNamespace, largeHomeAccounts, otherSize, type HomeSize } from "./si
 import { authorizedState, EMAIL_HOST, forgetHomeState, handleState, STATE_HOST, stateOwner } from "./state.ts";
 import { devCodeOn, handleDevCode } from "./dev-code.ts";
 import { alwaysOn, KEEP_UP_EVERY_S, personSleepAfter, RESTART_AFTER_STOP_S } from "./always-on.ts";
-import { afterCheck, ANSWER_CHECK_TIMEOUT_MS, NOT_ANSWERED_YET, stuckLine, within, type AnswerRecord } from "./hang-watch.ts";
+import { afterCheck, ANSWER_CHECK_TIMEOUT_MS, NOT_ANSWERED_YET, startedAt, stuckLine, within, type AnswerRecord } from "./hang-watch.ts";
 import {
   answerHeldQueueAsk, DESK_KEPT_MS, DESK_SAVE_EVERY_MS, deliveryOutcome, deskAnswerWithQueue, deskKey, deskKind, deskLimit, deskPrefix, deskSend, droppedStillKept, forgetScope, heldAnswersAnswer, heldAnswersAsk, heldForSameCard, heldQueueAsk, sameCardReceipt, heldSendsAnswer, heldSendsAsk, queuedReceipt, queuedSend, sendIdOf, withoutDropped,
   refusedSend, saveAnswer, savable, savedAnswer, withDropped, withQueued, type DeskBucket, type DeskKind, type DroppedSend, type QueuedSend,
@@ -362,7 +362,7 @@ export class CloudHomeHost extends Container<Env> {
   async keepUp(): Promise<void> {
     if (this.cutover.closed()) return;
     const record = this.record;
-    if (!record || this.removed || !alwaysOn(this.env.ALWAYS_ON_ACCOUNTS, record.accountId)) {
+    if (!record || this.removed || !(alwaysOn(this.env.ALWAYS_ON_ACCOUNTS, record.accountId) || this.ctx.container?.running)) {
       this.deleteSchedules("keepUp");
       return;
     }
@@ -378,7 +378,7 @@ export class CloudHomeHost extends Container<Env> {
 
   private async checkAnswering(record: HomeRecord): Promise<void> {
     const previous = (await this.ctx.storage.get<AnswerRecord>(ANSWER_KEY)) ?? NOT_ANSWERED_YET;
-    const answered = await within(this.healthy(record), ANSWER_CHECK_TIMEOUT_MS, false);
+    const answered = await within(this.answers(record), ANSWER_CHECK_TIMEOUT_MS, false);
     const now = Date.now();
     const { record: next, restart } = afterCheck(previous, answered, now);
     await this.ctx.storage.put(ANSWER_KEY, next);
@@ -523,7 +523,11 @@ export class CloudHomeHost extends Container<Env> {
     this.boot(this.record, false);
   }
 
-  private async activity(record: HomeRecord): Promise<HomeActivity | null> {
+  private activity(record: HomeRecord): Promise<HomeActivity | null> {
+    return within(this.askActivity(record), ANSWER_CHECK_TIMEOUT_MS, null);
+  }
+
+  private async askActivity(record: HomeRecord): Promise<HomeActivity | null> {
     if (!this.ctx.container?.running) return null;
     const secret = await bootstrapSecret(this.env.HOME_SECRET, record.machineId);
     const response = await this.containerFetch(await signedActivityRequest(record.origin, secret), HOME_PORT);
@@ -1049,7 +1053,7 @@ export class CloudHomeHost extends Container<Env> {
       start: async () => {
         this.signalled = false;
         this.serverUp = false;
-        await this.ctx.storage.put(ANSWER_KEY, NOT_ANSWERED_YET);
+        await this.ctx.storage.put(ANSWER_KEY, startedAt(Date.now()));
         await this.startAndWaitForPorts(HOME_PORT, { portReadyTimeoutMS: BOOT_PORT_TIMEOUT_MS });
       },
       stop: () => this.quiet(),
@@ -1058,6 +1062,7 @@ export class CloudHomeHost extends Container<Env> {
         if (!started) return;
         this.lastStart = null;
         await this.ctx.storage.put(STARTED_KEY, record.includedKey ?? "");
+        await this.armKeepUp();
         if (await this.serves(record)) await this.markReady(record);
       })
       .catch((error: unknown) => {
@@ -1068,6 +1073,19 @@ export class CloudHomeHost extends Container<Env> {
         this.booting = null;
       });
     this.ctx.waitUntil(this.booting);
+  }
+
+  private async answers(record: HomeRecord): Promise<boolean> {
+    const port = this.ctx.container?.getTcpPort(HOME_PORT);
+    if (!port) return false;
+    try {
+      const response = await port.fetch(`${record.origin.replace("https:", "http:")}/api/health`, new Request(`${record.origin}/api/health`, { signal: AbortSignal.timeout(ANSWER_CHECK_TIMEOUT_MS) }));
+      if (!response.ok) return false;
+      const body = (await response.json().catch(() => null)) as { app?: unknown } | null;
+      return body?.app === "laterdog";
+    } catch {
+      return false;
+    }
   }
 
   private async healthy(record: HomeRecord): Promise<boolean> {
