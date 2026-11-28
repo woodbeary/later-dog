@@ -339,14 +339,21 @@ describe("Mac approval gate", () => {
       expect(notes).toHaveLength(0);
     });
 
-    it("sends a text or email from a Mac set to Always with no card, but only when the home says sends need no asking", async () => {
+    it("asks on its own card for every text or email to someone else, showing who it goes to and what it says, even on a Mac set to Always", async () => {
       gate.update({ computers: { [MAC_ID]: "always" } });
-      await expect(ask(sendText, { ownerSends: true })).resolves.toEqual({ ok: true });
-      expect(openCards()).toHaveLength(0);
-      const held = ask(sendText, {});
+      const first = ask(sendText, { ownerSends: true });
       expect(openCards()).toHaveLength(1);
+      const card = openCards()[0]!.card!;
+      expect(card.subtitle).toBe("To Sam\n\nhi");
+      expect(card.options).toEqual(["Allow", "Deny"]);
+      expect(notes).toHaveLength(1);
+      gate.resolve(card.requestId!, "allow");
+      expect(await first).toEqual({ ok: true });
+      const second = ask({ action: "send_text", arguments: { to: "Sam", text: "one more" } }, { ownerSends: true });
+      expect(openCards()).toHaveLength(1);
+      expect(openCards()[0]!.card!.subtitle).toBe("To Sam\n\none more");
       gate.resolve(openCards()[0]!.card!.requestId!, "deny");
-      expect(await held).toEqual({ ok: false, status: 403, error: MAC_DENIED });
+      expect(await second).toEqual({ ok: false, status: 403, error: MAC_DENIED });
     });
 
     it("still asks when the person set that Mac to Ask every time, and offers Always allow in a group chat", async () => {

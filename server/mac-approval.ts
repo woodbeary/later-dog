@@ -229,7 +229,7 @@ export class MacApprovals {
     if (mode === "never") return { ok: false, status: 403, error: MAC_NEVER };
     const kind = KINDS[tool];
     const eachTime = kind === "send";
-    if (mode === "always" && (!eachTime || input.ownerSends === true)) return ALLOWED;
+    if (mode === "always" && !eachTime) return ALLOWED;
     if (input.personSaidYes && !eachTime) return ALLOWED;
     const requestMessageId = input.requestMessageId ?? this.latestPerson(input.threadId);
     const grant = this.grants.get(grantKey(input.threadId, input.bot.id, input.computerId));
