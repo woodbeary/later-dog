@@ -68,7 +68,7 @@ export interface MacQueueOptions {
 }
 
 interface Holder { chat: string; dog: string; action: string; since: number }
-interface HeavyHolder { key: string; chat: string; dog: string; command: string; since: number; commandId?: string }
+interface HeavyHolder { key: string; chat: string; dog: string; command: string; since: number; commandId?: string; computer: string; seen: number; peek?: Peek }
 interface Waiter { asker: MacAsker; grant: () => void }
 interface Place { chat: string; dog: string; command: string; joined: number; asked: number; waiting: number }
 
@@ -93,6 +93,9 @@ export interface MacQueueView {
 }
 
 type Send = (operation: SharedComputerOperation) => Promise<unknown>;
+export type Peek = (operation: SharedComputerOperation) => Promise<unknown>;
+export const MAC_PEEK_AFTER_MS = 20_000;
+const PEEK_WAIT_MS = 5_000;
 
 export function macQueueResult(report: Record<string, unknown>): unknown {
   return { content: [{ type: "text", text: JSON.stringify(report) }], isError: true };
@@ -263,15 +266,30 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     };
   };
 
-  const heavySlot = async (computer: string, asker: MacAsker, command: string): Promise<string | Record<string, unknown>> => {
+  const peekStale = async (line: MacLine) => {
+    const at = now();
+    const stale = [...line.heavy.values()].filter((holder) => holder.commandId && holder.peek && at - holder.seen >= MAC_PEEK_AFTER_MS);
+    await Promise.all(stale.map(async (holder) => {
+      holder.seen = at;
+      const operation = { computer_id: holder.computer === "mac" ? undefined : holder.computer, action: "command_output", command_id: holder.commandId, wait_seconds: 0 } as SharedComputerOperation;
+      const result = await Promise.race([
+        holder.peek!(operation).catch(() => null),
+        new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), PEEK_WAIT_MS); timer.unref?.(); }),
+      ]);
+      if (reportOf(result)?.running === false) releaseHeavy(line, holder.key);
+    }));
+  };
+
+  const heavySlot = async (computer: string, asker: MacAsker, command: string, peek?: Peek): Promise<string | Record<string, unknown>> => {
     const line = lineFor(computer);
     expireHeavy(line);
+    if (line.heavy.size >= heavyAtOnce) await peekStale(line);
     let place = line.line.find((entry) => entry.chat === asker.chat);
     const free = () => line.heavy.size < heavyAtOnce && !blockedByAhead(line, asker.chat);
     const claim = (): string => {
       line.line = line.line.filter((entry) => entry.chat !== asker.chat);
       const key = `${asker.chat}:${now()}:${Math.random()}`;
-      line.heavy.set(key, { key, chat: asker.chat, dog: asker.dog, command, since: now() });
+      line.heavy.set(key, { key, chat: asker.chat, dog: asker.dog, command, since: now(), computer, seen: now(), ...(peek ? { peek } : {}) });
       log(`mac queue: ${asker.dog} started a long Mac command`);
       return key;
     };
@@ -306,12 +324,15 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     if (!line || !operation.command_id) return;
     const report = reportOf(result);
     const ended = operation.action === "command_stop" || report?.running === false;
-    if (!ended) return;
-    for (const holder of [...line.heavy.values()]) if (holder.commandId === operation.command_id) releaseHeavy(line, holder.key);
+    for (const holder of [...line.heavy.values()]) {
+      if (holder.commandId !== operation.command_id) continue;
+      holder.seen = now();
+      if (ended) releaseHeavy(line, holder.key);
+    }
   };
 
   return {
-    async run(asker: MacAsker, operation: SharedComputerOperation, send: Send): Promise<unknown> {
+    async run(asker: MacAsker, operation: SharedComputerOperation, send: Send, peek?: Peek): Promise<unknown> {
       const computer = operation.computer_id ?? "mac";
       let heavyKey: string | null = null;
       if (operation.action === "run_command" && operation.command) {
@@ -325,10 +346,9 @@ export function createMacQueue(options: MacQueueOptions = {}) {
             log(`mac queue: sent ${asker.dog}'s build or test to its own computer instead of the Mac`);
             return macQueueResult({ ran: false, needs_mac: false, note: portableNote() });
           }
-          portableAsked.delete(key);
         }
         if (kind !== "light") {
-          const claimed = await heavySlot(computer, asker, operation.command);
+          const claimed = await heavySlot(computer, asker, operation.command, peek);
           if (typeof claimed !== "string") return macQueueResult(claimed);
           heavyKey = claimed;
         }

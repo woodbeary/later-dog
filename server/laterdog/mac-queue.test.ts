@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedComputerOperation } from "../shared-computers.ts";
-import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
+import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_PEEK_AFTER_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
 
 const MAC = "5b0f2c4e-7d1a-4e3b-9c8d-2a1b3c4d5e6f";
 const op = (fields: Partial<SharedComputerOperation>): SharedComputerOperation => ({ computer_id: MAC, action: "run_command", ...fields } as SharedComputerOperation);
@@ -40,6 +40,8 @@ describe("the Mac queue", () => {
     const second = await queue.run({ chat: "c1", dog: "Drawer" }, op({ command: "pnpm test" }), send);
     expect(read(second)).toMatchObject({ output: "ok" });
     expect(sent).toEqual(["pnpm test"]);
+    const third = await queue.run({ chat: "c1", dog: "Drawer" }, op({ command: "pnpm test" }), send);
+    expect(read(third)).toMatchObject({ output: "ok" });
     const other = await queue.run({ chat: "c2", dog: "Speed" }, op({ command: "pnpm test" }), send);
     expect(read(other)).toMatchObject({ ran: false });
   });
@@ -128,6 +130,24 @@ describe("the Mac queue", () => {
     await expect(queue.run({ chat: "b", dog: "B" }, op({ command: "xcodebuild" }), async () => { throw new Error("offline"); })).rejects.toThrow("offline");
     const after = await queue.run({ chat: "c", dog: "C" }, op({ command: "xcodebuild" }), async () => report({ running: false, done: true }));
     expect(read(after)).toMatchObject({ done: true });
+  });
+
+  it("frees a long command's slot once it has ended on the Mac even when its dog never checks", async () => {
+    let clock = 5_000_000;
+    const queue = createMacQueue({ log: quiet, heavyAtOnce: 1, heavyWaitMs: 20, now: () => clock });
+    const peeked: SharedComputerOperation[] = [];
+    let ended = false;
+    const peek = async (operation: SharedComputerOperation) => { peeked.push(operation); return report({ command_id: "c9", running: !ended }); };
+    await queue.run({ chat: "a", dog: "Drawer" }, op({ command: "xcodebuild test" }), async () => report({ running: true, command_id: "c9" }), peek);
+    clock += 5_000;
+    expect(read(await queue.run({ chat: "b", dog: "Desk" }, op({ command: "xcodebuild build" }), async () => report({ running: false })))).toMatchObject({ busy: true });
+    expect(peeked).toEqual([]);
+    clock += MAC_PEEK_AFTER_MS;
+    expect(read(await queue.run({ chat: "b", dog: "Desk" }, op({ command: "xcodebuild build" }), async () => report({ running: false })))).toMatchObject({ busy: true });
+    expect(peeked).toEqual([{ computer_id: MAC, action: "command_output", command_id: "c9", wait_seconds: 0 }]);
+    ended = true;
+    clock += MAC_PEEK_AFTER_MS;
+    expect(read(await queue.run({ chat: "b", dog: "Desk" }, op({ command: "xcodebuild build" }), async () => report({ running: false, built: true })))).toMatchObject({ built: true });
   });
 
   it("waits longer for a Mac that was connected minutes ago, so a dropped link reconnects instead of failing the job", () => {

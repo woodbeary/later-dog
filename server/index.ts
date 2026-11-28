@@ -491,6 +491,7 @@ import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, syncMemo
 import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive } from "./laterdog/mounted-folder-gate.ts";
 import { MountDown } from "./laterdog/mount-guard.ts";
 import { dogFiles, dogFoldersMounted, guardMountedFolders, mountGuard } from "./laterdog/dog-mounts.ts";
+import { wakeDogFolderAhead } from "./laterdog/folder-wake.ts";
 import { armSyncTripwire, onMountedSyncCall } from "./laterdog/sync-tripwire.ts";
 import { skillsCall, skillsPromptReady } from "./skills-thread.ts";
 import type { SkillPackageStamp } from "./skills.ts";
@@ -666,6 +667,7 @@ import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, startRetryingPassingFailures, stillStarting } from "./laterdog/cloud-start.ts";
 import { SCREEN_DID_NOT_START_TEXT, START_RAN_OUT, carryingOnRow, cloudDidNotStart, startRanOutOfTime } from "./laterdog/computer-start.ts";
 import { createIdleReload } from "./laterdog/idle-reload.ts";
+import { switchDrain } from "./laterdog/switch-drain.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
@@ -1646,6 +1648,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
   const active = () => lendingEnabled() && internalCapabilityIsActive(capability);
   const by = store.bot(capability.botId)?.name;
+  const peek = (operation: SharedComputerOperation) => macWaits.peek(operation, (probe) => sharedComputers.request(probe, principal, lendingEnabled, by));
   const send = (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
     const result = await sharedComputers.request(operation, principal, active, by);
     if (operation.action === "computer_call") {
@@ -1655,7 +1658,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
       } catch {}
     }
     return result;
-  });
+  }, peek);
   if (!CLOUD_HOME) return flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, send));
   const target = await pickMac(principal, requested.computer_id);
   const operation = completeSharedOperation(target, requested);
@@ -3356,6 +3359,7 @@ function parksBehindCoordination(botId: string, threadId: string): boolean {
 }
 
 function botAtThreadCapacity(botId: string): boolean {
+  if (switchDrain.holds(drainQueuedSends)) return true;
   return store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length >= maxConcurrentBotThreads(cfg);
 }
 
@@ -8983,6 +8987,7 @@ async function startOrQueueDirectMessage(botId: string, threadId: string, text: 
     parksBehindCoordination: parksBehindCoordination(botId, threadId),
   });
   if (decision.action === "queue") {
+    void wakeDogFolderAhead(botId);
     const queued = queueSteeredMessage(botId, threadId, text, {
       replyToId: replyTo?.id,
       sendId,
