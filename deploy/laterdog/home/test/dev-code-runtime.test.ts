@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEV_CODE_MAX_WAIT_MS, devCodeWatcher, homeIdle, unpackDevCode } from "../runtime/dev-code.mjs";
+import { DEV_CODE_DRAIN_LEASE_MS, DEV_CODE_HAND_OVER_MS, devCodeWatcher, holdNewTurns, homeIdle, letNewTurnsStart, unpackDevCode } from "../runtime/dev-code.mjs";
 
 function bundle(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "dev-code-src-"));
@@ -71,87 +71,138 @@ describe("server code pushed to a test home", () => {
     expect(logs).toEqual([]);
   });
 
-  it("waits until no dog is working, then switches once to the newest push", async () => {
-    const pushes = [bundle({ "cloud-home-start.js": "one" }), bundle({ "cloud-home-start.js": "two" }), bundle({ "cloud-home-start.js": "three" })];
-    let at = 0;
-    let quiet = false;
-    const store = {
-      devCode: async () => ({ hash: pushes[at]!.hash, label: `push ${at + 1}` }),
-      devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes,
-    };
-    const logs: string[] = [];
-    const switched: string[] = [];
+  function pushedHome(count: number) {
+    const pushes = Array.from({ length: count }, (_, i) => bundle({ "cloud-home-start.js": `code ${i + 1}` }));
+    const state = { pointer: pushes[0]!.hash as string | null, quiet: false, clock: 1_000, logs: [] as string[], switched: [] as string[], held: [] as string[], accept: true };
     const watcher = devCodeWatcher({
-      store, base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: (line: string) => logs.push(line),
-      onCode: async (next: { launcher: string }) => { switched.push(readFileSync(next.launcher, "utf8")); },
-      idle: async () => quiet,
+      store: { devCode: async () => state.pointer ? { hash: state.pointer } : null, devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
+      base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: (line: string) => state.logs.push(line),
+      onCode: async (next: { launcher: string }) => { state.switched.push(readFileSync(next.launcher, "utf8")); return state.accept; },
+      idle: async () => state.quiet,
+      drain: async (ms: number) => { state.held.push(`hold ${ms}`); },
+      undrain: async () => { state.held.push("release"); },
+      now: () => state.clock,
     });
+    return { pushes, state, watcher, short: (i: number) => pushes[i]!.hash.slice(0, 12) };
+  }
+
+  it("switches at once, holding nothing, when no turn is running", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
     await watcher.first();
-    at = 1;
-    expect(await watcher.tick()).toBe(false);
-    at = 2;
-    expect(await watcher.tick()).toBe(false);
-    expect(await watcher.tick()).toBe(false);
-    expect(switched).toEqual([]);
-    expect(logs).toEqual([`pushed server code ${pushes[1]!.hash.slice(0, 12)} waits until no dog is working`, `pushed server code ${pushes[2]!.hash.slice(0, 12)} waits until no dog is working`]);
-    quiet = true;
+    state.pointer = pushes[1]!.hash;
+    state.quiet = true;
     expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+    expect(state.held).toEqual([]);
     expect(await watcher.tick()).toBe(false);
-    expect(switched).toEqual(["three"]);
   });
 
-  it("counts a home that cannot answer as busy, and switches anyway after waiting too long", async () => {
-    const pushes = [bundle({ "cloud-home-start.js": "one" }), bundle({ "cloud-home-start.js": "two" })];
-    let at = 0;
-    let clock = 1_000;
-    const store = {
-      devCode: async () => ({ hash: pushes[at]!.hash }),
-      devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes,
-    };
-    const logs: string[] = [];
-    const switched: string[] = [];
-    const watcher = devCodeWatcher({
-      store, base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: (line: string) => logs.push(line),
-      onCode: async (next: { launcher: string }) => { switched.push(readFileSync(next.launcher, "utf8")); },
+  it("holds new turns while running ones finish, renewing the hold, then switches once to the newest push", async () => {
+    const { pushes, state, watcher, short } = pushedHome(3);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    state.pointer = pushes[2]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
+    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`, `hold ${DEV_CODE_DRAIN_LEASE_MS}`, `hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
+    expect(state.logs).toEqual([
+      `pushed server code ${short(1)} waits for the turns already running to finish; new turns wait for the new server`,
+      `pushed server code ${short(2)} replaces ${short(1)}, which had not switched yet`,
+    ]);
+    state.quiet = true;
+    expect(await watcher.tick()).toBe(true);
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual(["code 3"]);
+  });
+
+  it("hands turns still running over to the new server once the hold has lasted the hand-over wait", async () => {
+    const { pushes, state, watcher, short } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS - 1;
+    expect(await watcher.tick()).toBe(false);
+    state.clock += 1;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+    expect(state.logs.at(-1)).toBe(`pushed server code ${short(1)}: turns still running after 5 min are handed over, and the new server picks them up again`);
+  });
+
+  it("never cuts running turns before the hand-over wait, which is far shorter than the old 15 minutes of starting new turns", () => {
+    expect(DEV_CODE_HAND_OVER_MS).toBe(5 * 60_000);
+    expect(DEV_CODE_DRAIN_LEASE_MS).toBeLessThan(DEV_CODE_HAND_OVER_MS);
+  });
+
+  it("counts a home that cannot answer as busy", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    const failing = devCodeWatcher({
+      store: { devCode: async () => ({ hash: state.pointer! }), devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
+      base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: () => {}, onCode: async () => { state.switched.push("switched"); },
       idle: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:8799"); },
-      now: () => clock, maxWaitMs: 60_000,
     });
-    await watcher.first();
-    at = 1;
-    expect(await watcher.tick()).toBe(false);
-    clock += 59_999;
-    expect(await watcher.tick()).toBe(false);
-    clock += 1;
-    expect(await watcher.tick()).toBe(true);
-    expect(switched).toEqual(["two"]);
-    expect(logs.at(-1)).toBe("pushed server code waited 1 min for the dogs to stop; switching now, and dogs still working pick their turns up again after the restart");
+    state.pointer = pushes[0]!.hash;
+    await failing.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await failing.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
   });
 
-  it("never waits more than 15 minutes for every dog to stop, since interrupted turns resume after the restart", () => {
-    expect(DEV_CODE_MAX_WAIT_MS).toBe(15 * 60_000);
+  it("drops a waiting push and lets held turns start when the pointer goes back to the running code", async () => {
+    const { pushes, state, watcher, short } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    state.pointer = pushes[0]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    state.quiet = true;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
+    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`, "release"]);
+    expect(state.logs.at(-1)).toBe(`pushed server code ${short(1)} is no longer the pushed code, so nothing switches and held turns start`);
+    expect(watcher.waiting()).toBeNull();
   });
 
   it("drops a waiting push once pushed code is turned off", async () => {
-    const pushes = [bundle({ "cloud-home-start.js": "one" }), bundle({ "cloud-home-start.js": "two" })];
-    let pointer: { hash: string } | null = { hash: pushes[0]!.hash };
-    let quiet = false;
-    const store = {
-      devCode: async () => pointer,
-      devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes,
-    };
-    const switched: string[] = [];
-    const watcher = devCodeWatcher({
-      store, base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: () => {},
-      onCode: async (next: { launcher: string }) => { switched.push(readFileSync(next.launcher, "utf8")); },
-      idle: async () => quiet,
-    });
+    const { pushes, state, watcher } = pushedHome(2);
     await watcher.first();
-    pointer = { hash: pushes[1]!.hash };
+    state.pointer = pushes[1]!.hash;
     expect(await watcher.tick()).toBe(false);
-    pointer = null;
-    quiet = true;
+    state.pointer = null;
+    state.quiet = true;
     expect(await watcher.tick()).toBe(false);
-    expect(switched).toEqual([]);
+    expect(state.switched).toEqual([]);
+    expect(state.held.at(-1)).toBe("release");
+  });
+
+  it("lets held turns start when the runtime refuses the new code", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.accept = false;
+    expect(await watcher.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual(["code 2"]);
+    expect(state.held.at(-1)).toBe("release");
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual(["code 2"]);
+  });
+
+  it("tells the server until when to hold new turns in a file others can read but only it can write, and removes it to let them start", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drain-"));
+    const path = join(dir, "laterdog-switch-drain.json");
+    await holdNewTurns(path, 16_000);
+    await holdNewTurns(path, 31_000);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ until: 31_000 });
+    expect(statSync(path).mode & 0o777).toBe(0o644);
+    expect(readdirSync(dir)).toEqual(["laterdog-switch-drain.json"]);
+    letNewTurnsStart(path);
+    letNewTurnsStart(path);
+    expect(existsSync(path)).toBe(false);
   });
 
   it("asks the server it runs whether any dog is working, signed with the home's secret", async () => {
