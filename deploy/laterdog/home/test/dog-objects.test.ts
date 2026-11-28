@@ -147,6 +147,24 @@ describe("dog object routes", () => {
     dogFor,
   );
 
+  it("answers busy with a typed reason when one sender or the whole inbox is full", async () => {
+    for (let index = 0; index < 500; index++) {
+      expect((await call(INBOX_ROUTE, claims("dog-a", "chat-a"), { op: "put", dog: "dog-full", letter: letter(`a${index}`) })).status).toBe(200);
+    }
+    const refused = await call(INBOX_ROUTE, claims("dog-a", "chat-a"), { op: "put", dog: "dog-full", letter: letter("a500") });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({ error: "busy", why: "sender_full", waiting: 500, limit: 500, retryAfterSec: 60 });
+    expect((await call(INBOX_ROUTE, claims("dog-a", "chat-a"), { op: "put", dog: "dog-full", letter: letter("a0") })).status).toBe(200);
+    for (const sender of ["dog-c", "dog-d", "dog-e"]) {
+      for (let index = 0; index < 500; index++) {
+        expect((await call(INBOX_ROUTE, claims(sender, "chat-a"), { op: "put", dog: "dog-full", letter: letter(`${sender}-${index}`, sender) })).status).toBe(200);
+      }
+    }
+    const full = await call(INBOX_ROUTE, claims("dog-f", "chat-a"), { op: "put", dog: "dog-full", letter: letter("f0", "dog-f") });
+    expect(full.status).toBe(429);
+    expect(await full.json()).toMatchObject({ error: "busy", why: "inbox_full", waiting: 2000, limit: 2000 });
+    expect((await call(INBOX_ROUTE, claims("dog-a", "chat-a"), { op: "put", dog: "dog-full", letter: { ...letter("bad"), text: "" } })).status).toBe(400);
+  });
   it("refuses a letter that claims another sender and lets only the owner pull its inbox", async () => {
     expect((await call(INBOX_ROUTE, claims("dog-a", "chat-a"), { op: "put", dog: "dog-b", letter: letter("x1", "dog-c") })).status).toBe(400);
     expect((await call(INBOX_ROUTE, claims("dog-a", "chat-a"), { op: "put", dog: "dog-b", letter: letter("x1") })).status).toBe(200);

@@ -52,6 +52,7 @@ describe("addressed room request tree", () => {
     hooks.run = vi.fn(() => new Promise<HandoffRunResult>(resolve => { release = () => resolve({ ok: true, text: "done" }); }));
     const target = { botId: "builder", threadId: "builder-chat" };
     const first = engine.enqueue({ botId: "chief", threadId: "chief-chat" }, "turn-1", undefined, target, "one", "First").node;
+    engine.tick(); await flush();
     const second = engine.enqueue({ botId: "scout", threadId: "scout-chat" }, "turn-2", undefined, target, "two", "Second").node;
     engine.tick(); await flush();
     expect(hooks.run).toHaveBeenCalledTimes(1);
@@ -59,6 +60,35 @@ describe("addressed room request tree", () => {
     release(); await flush(); engine.tick(); await flush();
     expect(hooks.run).toHaveBeenCalledTimes(2);
     expect(second.status).toBe("running");
+  }));
+  it("reads every message already waiting for a chat in one digest turn and gives each sender the outcome", () => fixture(async (engine, hooks) => {
+    let release: () => void = () => {};
+    hooks.run = vi.fn(() => new Promise<HandoffRunResult>(resolve => { release = () => resolve({ ok: true, text: "all three handled" }); }));
+    const lead = { botId: "lead", threadId: "lead-chat" };
+    const senders = ["drawer", "speed", "cushion"].map(name => ({ botId: name, threadId: `${name}-chat` }));
+    const letters = senders.map((sender, index) => engine.enqueue(sender, `turn-${index}`, undefined, lead, `r${index}`, `Report ${index}`, false, false, "", undefined, undefined, undefined, undefined, false, index === 1 ? "none" : "result").node);
+    engine.tick(); await flush();
+    expect(hooks.run).toHaveBeenCalledTimes(1);
+    expect(hooks.run).toHaveBeenCalledWith(letters[0], false, expect.anything());
+    expect(letters.map(letter => letter.status)).toEqual(["running", "running", "running"]);
+    expect(engine.folded(letters[0]!.id).map(letter => letter.id)).toEqual([letters[1]!.id, letters[2]!.id]);
+    expect(engine.delivery(letters[2]!.id)).toBe("started");
+    release(); await flush(); engine.tick(); await flush(); engine.tick();
+    expect(hooks.run).toHaveBeenCalledTimes(1);
+    expect(letters.map(letter => [letter.status, letter.result])).toEqual(Array(3).fill(["completed", "all three handled"]));
+    for (const [index, letter] of letters.entries()) expect(hooks.report).toHaveBeenCalledWith(letter, engine.nodes.get(`turn-${index}`));
+  }));
+  it("ends every message read in a digest with that turn when the turn fails", () => fixture(async (engine, hooks) => {
+    let finish: (result: HandoffRunResult) => void = () => {};
+    hooks.run = vi.fn(() => new Promise<HandoffRunResult>(resolve => { finish = resolve; }));
+    const lead = { botId: "lead", threadId: "lead-chat" };
+    const a = engine.enqueue({ botId: "a", threadId: "a-chat" }, "turn-a", undefined, lead, "a", "From a").node;
+    const b = engine.enqueue({ botId: "b", threadId: "b-chat" }, "turn-b", undefined, lead, "b", "From b").node;
+    engine.tick(); await flush();
+    expect(b.foldedInto).toBe(a.id);
+    finish({ ok: false, text: "engine broke" }); await flush(); engine.tick(); await flush(); engine.tick();
+    expect([a.status, b.status]).toEqual(["failed", "failed"]);
+    expect(b.result).toBe(a.result);
   }));
   it("starts independent work before its author settles, but resumes only after settlement", () => fixture(async (engine, hooks) => {
     const source = { botId: "chief", threadId: "chief-chat" };
@@ -1023,7 +1053,7 @@ describe("managing a dog's queue for the owner", () => {
     hooks.run = vi.fn(async (n) => { ran.push(n.text); busy.on = true; return { ok: true, text: "done" }; });
     engine.tick(); await flush();
     expect(ran).toEqual(["New scope"]);
-    expect(later.status).toBe("queued");
+    expect(later.foldedInto).toBe(fresh.id);
     expect(hooks.report).not.toHaveBeenCalledWith(expect.objectContaining({ id: old.id }), expect.anything());
   }, now));
 

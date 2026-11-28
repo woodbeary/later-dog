@@ -775,3 +775,76 @@ it("keeps the person's answer out of the exchange when the sender asked for no r
     writeFileSync(gate, "go");
   }
 }), 60_000);
+
+it("reads teammates' messages that queued behind the person's turn in one digest turn after it", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_ONE the CSV export shipped", reply: "none" } }], reply: "Told Engineering" };
+  f.plan[f.specialist.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_TWO review lane is done", reply: "none" } }], reply: "Told the lead" };
+  f.plan[f.lead.id] = { turns: [{ readyFile: ready, gateFile: gate, reply: "PERSON_FIRST here is the status" }, { reply: "DIGEST_READ both noted" }] };
+  f.save();
+  try {
+    await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "What's the status?");
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Tell Engineering the export shipped.");
+    await f.cli("send", "--bot", f.specialist.id, "--task", f.specialist.activeTaskId, "--text", "Tell the lead the review is done.");
+    await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id && n.status === "queued").length, { timeout: 20_000 }).toBe(2);
+    writeFileSync(gate, "go");
+    await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id).map((n: any) => n.status).join(), { timeout: 30_000 }).toBe("completed,completed");
+    const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
+    expect(leadTurns).toHaveLength(2);
+    const digest = told(leadTurns[1]);
+    expect(digest).toContain("2 teammate messages");
+    expect(digest).toContain("DIGEST_ONE");
+    expect(digest).toContain("DIGEST_TWO");
+    const lead = await f.messages(f.lead.activeTaskId);
+    expect(lead.filter((m: any) => m.roomRequest?.phase === "request").map((m: any) => m.from?.botId).sort()).toEqual([f.chief.id, f.specialist.id].sort());
+    expect(lead.some((m: any) => m.tool?.name === "Read 2 messages together from Clive, Reviewer")).toBe(true);
+    const personReply = lead.findIndex((m: any) => m.text === "PERSON_FIRST here is the status");
+    const firstRequest = lead.findIndex((m: any) => m.roomRequest?.phase === "request");
+    expect(personReply).toBeGreaterThanOrEqual(0);
+    expect(firstRequest).toBeGreaterThan(personReply);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 90_000);
+
+it("answers busy with a reason when a teammate's inbox is full", () => fixture(async f => {
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: "busy lead" };
+  f.plan[f.chief.id] = { steps: Array.from({ length: 21 }, (_, index) => ({ ...(index === 20 ? { expectError: true } : {}), arguments: { bot_ids: [f.lead.id], message: `FYI number ${index}`, reply: "none" } })), reply: "Sent" };
+  f.save();
+  try {
+    await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "Hold on.");
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.start();
+    expect((await f.wait()).status).toBe("settled");
+    const steps = f.evidence().find((turn: any) => turn.botId === f.chief.id).evidence.filter((entry: any) => entry.step);
+    const refused = steps.at(-1).response.result;
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/busy: you already have 20 messages waiting for Engineering lead/);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 90_000);
+
+it("clears a forwarded Needs you once the request behind it is gone, even with the card left open", () => fixture(async f => {
+  f.plan[f.lead.id] = { turns: [
+    { steps: [{ tool: "request_credential", arguments: { credential_id: "openaiImageApiKey", reason: "Fixture credential" } }], reply: "Waiting for the credential" },
+    { reply: "Continued" },
+  ] };
+  await f.start();
+  await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 20_000 }).toBe("needs-you");
+  const chiefTask = async () => (await f.api("/api/bots?messages=0")).bots.find((b: any) => b.id === f.chief.id).tasks.find((t: any) => t.threadId === f.chief.activeTaskId);
+  await expect.poll(async () => (await chiefTask()).activity, { timeout: 10_000 }).toBe("waiting-on-you");
+  const proxy = (await f.messages(f.chief.activeTaskId)).find((m: any) => m.needsYou);
+  await f.api(`/api/bots/${f.lead.id}`, {}, "DELETE");
+  await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status ?? "gone", { timeout: 20_000 }).not.toBe("needs-you");
+  await expect.poll(async () => {
+    const task = await chiefTask();
+    return [task.activity, task.work?.kind];
+  }, { timeout: 15_000 }).not.toContain("waiting-on-you");
+  expect((await chiefTask()).work?.kind).not.toBe("needs-you");
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).find((m: any) => m.id === proxy.id)?.needsYou?.status, { timeout: 10_000 }).not.toBe("waiting");
+}), 90_000);
