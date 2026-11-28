@@ -24,7 +24,7 @@ import { createMacScreenPoller } from "./mac-screen-poller.ts";
 import { completeSharedOperation, provenRequestPerson, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerRegistration, sharedComputerScopeRefusal, type SharedComputerOperation, type SharedComputerRegistration } from "./shared-computers.ts";
 import { MAC_ALLOW_KEY, MacApprovals, type MacLasting } from "./mac-approval.ts";
 import { createOwnerRunNowScope, legacyCancelledStatusIsNeutral } from "./laterdog/routine-provenance.ts";
-import { cloudHomeLendingRefusal, createCloudRoutineAuthors, ownerOnlyConversation, reportFromOthers, routineReportMark, type CloudLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
+import { cloudHomeMacLendingRefusal, cloudHomeLendingRefusal, createCloudRoutineAuthors, ownerOnlyConversation, reportFromOthers, routineReportMark, type CloudLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
 import { RoomHandoffs, awaitsReply, type RoomHandoff } from "./room-handoffs.ts";
 import { allResultsIn, resultsTurn, sessionHolds, settledNames } from "./laterdog/handoff-results.ts";
@@ -667,6 +667,7 @@ import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, startRetryingPassingFailures, stillStarting } from "./laterdog/cloud-start.ts";
 import { SCREEN_DID_NOT_START_TEXT, START_RAN_OUT, carryingOnRow, cloudDidNotStart, startRanOutOfTime } from "./laterdog/computer-start.ts";
 import { createIdleReload } from "./laterdog/idle-reload.ts";
+import { switchDrain } from "./laterdog/switch-drain.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
@@ -854,6 +855,7 @@ import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
+import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
 import { pushWorthy } from "./laterdog/push-gate.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
@@ -1106,6 +1108,7 @@ const TIME_ZONE_FILE = join(DATA_DIR, "time-zone.json");
 restoreTimeZone(TIME_ZONE_FILE);
 const sharedComputers = new SharedComputers(id => sessions.isLive(id), CLOUD_HOME ? { file: join(DATA_DIR, "known-macs.json") } : {});
 const macWaits = createMacWaits();
+const macQueue = createMacQueue({ redirectPortable: CLOUD_HOME !== null });
 const phoneDesk = new PhoneDesk(id => sessions.isLive(id), { file: join(DATA_DIR, "known-phones.json") });
 const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
@@ -1516,10 +1519,10 @@ function threadPersonKey(threadId: string): string | undefined {
   return linePersonKey(request) ?? threadStarters.get(threadId);
 }
 
-function sharedComputerPrincipal(capability: Pick<InternalCapability, "botId" | "threadId" | "generation">): string | null {
-  if (CLOUD_HOME) return cloudLendingRefusal(capability) === null ? CLOUD_HOME_LENDER : null;
+function sharedComputerPrincipal(capability: Pick<InternalCapability, "botId" | "threadId" | "generation">, mac = false): string | null {
+  if (CLOUD_HOME) return (mac ? cloudHomeMacLendingRefusal : cloudHomeLendingRefusal)(cloudLendingTurn(capability)) === null ? CLOUD_HOME_LENDER : null;
   const request = directRequestOwners.get(capability.threadId);
-  if (request?.handoff) return !request.stopped && request.generations.has(capability.generation) ? request.handoff.lender ?? null : null;
+  if (request?.handoff) return !request.stopped && request.generations.has(capability.generation) ? (mac && request.handoff.macLender !== undefined ? request.handoff.macLender : request.handoff.lender ?? null) : null;
   return provenRequestPerson(request, capability.generation,
     (messageId) => linePersonKey(store.messagesFor(capability.threadId).find((message) => message.id === messageId)));
 }
@@ -1528,8 +1531,9 @@ function cloudLendingTurn(capability: Pick<InternalCapability, "botId" | "thread
   const request = directRequestOwners.get(capability.threadId);
   const directHandoff = request?.generations.has(capability.generation) ? request.handoff : undefined;
   const roomHandoff = roomTurnHandoffs.get(capability.threadId);
-  const handoff = directHandoff ? { ownerSent: directHandoff.lender === CLOUD_HOME_LENDER }
-    : roomHandoff?.generation === capability.generation ? { ownerSent: roomHandoff.ownerSent } : undefined;
+  const handoff = directHandoff ? { ownerSent: directHandoff.lender === CLOUD_HOME_LENDER,
+    macOwnerSent: (directHandoff.macLender === undefined ? directHandoff.lender : directHandoff.macLender) === CLOUD_HOME_LENDER }
+    : roomHandoff?.generation === capability.generation ? { ownerSent: roomHandoff.ownerSent, macOwnerSent: roomHandoff.macOwnerSent } : undefined;
   return {
     request,
     ...(handoff ? { handoff } : {}),
@@ -1585,12 +1589,12 @@ function macRequestMessageId(capability: Pick<InternalCapability, "threadId" | "
 
 function macLendingNotice(capability: Pick<InternalCapability, "botId" | "threadId" | "generation">, principal: string | null): string | null {
   if (!CLOUD_HOME || principal) return null;
-  const why = cloudLendingRefusal(capability);
+  const why = cloudHomeMacLendingRefusal(cloudLendingTurn(capability));
   return why === "someone-else" ? LENDING_SOMEONE_ELSE : null;
 }
 
 function ownerMacs(capability: InternalCapability): KnownMac[] {
-  const principal = sharedComputerPrincipal(capability);
+  const principal = sharedComputerPrincipal(capability, true);
   if (!principal || macLendingNotice(capability, principal)) return [];
   return sharedComputers.known(principal).map((computer) => ({ name: computer.name, online: computer.online }));
 }
@@ -1600,7 +1604,7 @@ function macKnown(): boolean {
 }
 
 async function macListing(capability: InternalCapability): Promise<Record<string, unknown>> {
-  const principal = sharedComputerPrincipal(capability);
+  const principal = sharedComputerPrincipal(capability, true);
   const unavailable = macKnown() ? macLendingNotice(capability, principal) : null;
   if (unavailable) return { computers: [], unavailable };
   if (CLOUD_HOME && principal && sharedComputers.list(principal).length === 0 && sharedComputers.known(principal).length > 0) {
@@ -1639,12 +1643,13 @@ function vaultItemsFor(capability: InternalCapability): VaultItems {
 }
 
 async function useMac(requested: SharedComputerOperation, capability: InternalCapability, personSaidYes = false): Promise<unknown> {
-  const principal = sharedComputerPrincipal(capability);
+  const principal = sharedComputerPrincipal(capability, true);
   const unavailable = macLendingNotice(capability, principal);
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
   const active = () => lendingEnabled() && internalCapabilityIsActive(capability);
   const by = store.bot(capability.botId)?.name;
-  const send = async (operation: SharedComputerOperation) => {
+  const peek = (operation: SharedComputerOperation) => macWaits.peek(operation, (probe) => sharedComputers.request(probe, principal, lendingEnabled, by));
+  const send = (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
     const result = await sharedComputers.request(operation, principal, active, by);
     if (operation.action === "computer_call") {
       try {
@@ -1653,7 +1658,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
       } catch {}
     }
     return result;
-  };
+  }, peek);
   if (!CLOUD_HOME) return flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, send));
   const target = await pickMac(principal, requested.computer_id);
   const operation = completeSharedOperation(target, requested);
@@ -1702,7 +1707,7 @@ async function pickMac(principal: string | null, computerId: string | undefined)
   if (target) return target;
   const known = sharedComputers.known(principal);
   if (known.length === 0) throw Object.assign(new Error(CONNECT_MAC), { status: 409 });
-  await sharedComputers.waitOnline(principal, MAC_WAIT_MS);
+  await sharedComputers.waitOnline(principal, macReconnectWaitMs(known));
   const online = sharedComputers.pick(principal, computerId);
   if (!online) throw Object.assign(new Error(macOffline(known)), { status: 409, macOffline: true });
   return online;
@@ -1722,7 +1727,7 @@ async function approveMac(capability: InternalCapability, target: SharedComputer
 }
 
 async function messagesMac(capability: InternalCapability, computerId: string | undefined): Promise<MessagesMac> {
-  const principal = sharedComputerPrincipal(capability);
+  const principal = sharedComputerPrincipal(capability, true);
   const unavailable = macLendingNotice(capability, principal);
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
   const active = () => lendingEnabled() && internalCapabilityIsActive(capability);
@@ -1879,7 +1884,7 @@ function cloudGuestOpened(threadId: string): boolean {
 }
 
 const guestDrivenTurns = new Map<string, string>();
-const roomTurnHandoffs = new Map<string, { generation: string; ownerSent: boolean }>();
+const roomTurnHandoffs = new Map<string, { generation: string; ownerSent: boolean; macOwnerSent: boolean }>();
 
 function cloudGuestDrivenHandoff(nodeId: string | undefined): boolean {
   if (!CLOUD_HOME || !nodeId) return false;
@@ -3095,7 +3100,7 @@ const routineTurnOwners = new Map<string, { runId: string; messageId?: string; g
 
 const directRequestOwners = new Map<string, {
   generation: string; messageId?: string; generations: Set<string>; turnId: string | null; stopped?: boolean;
-  automation?: RoutineRunTrigger; handoff?: { lender?: string; messageId?: string };
+  automation?: RoutineRunTrigger; handoff?: { lender?: string; macLender?: string | null; messageId?: string };
 }>();
 function provenRequestMessageId(threadId: string, turnId: string | undefined): string | undefined {
   const owner = directRequestOwners.get(threadId);
@@ -3355,6 +3360,7 @@ function parksBehindCoordination(botId: string, threadId: string): boolean {
 }
 
 function botAtThreadCapacity(botId: string): boolean {
+  if (switchDrain.holds(drainQueuedSends)) return true;
   return store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length >= maxConcurrentBotThreads(cfg);
 }
 
@@ -5441,9 +5447,9 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       if (signal.aborted) { abort(); return; }
       const routineRunId = node.id === node.rootId ? node.routineRunId : undefined;
       const sameRequest = directRequestOwners.get(node.threadId)?.generations.has(node.rootId) === true;
-      const handoff = node.parentId ? { lender: node.lender, messageId: store.messagesFor(node.threadId)
+      const handoff = node.parentId ? { lender: node.lender, macLender: node.macLender, messageId: store.messagesFor(node.threadId)
         .findLast(m => m.roomRequest?.id === request.id && m.roomRequest.phase === "request")?.id }
-        : CLOUD_HOME && resumed && !sameRequest && node.lender ? { lender: node.lender } : undefined;
+        : CLOUD_HOME && resumed && !sameRequest && (node.lender || node.macLender !== undefined) ? { lender: node.lender, macLender: node.macLender } : undefined;
       void startTurn(bot.id, turnText, {
         threadId: node.threadId, cardContinuation: true, commsDepth: MAX_COMMS_DEPTH,
         ...(routineRunId ? { routineRunId } : {}),
@@ -9424,7 +9430,7 @@ async function startTurn(
     continuationSourceGenerations?: string[];
     automaticRecoveryIndex?: number;
     onTurnSettled?: () => void;
-    coordination?: { id: string; resumed: boolean; named?: string[]; settle: (outcome: DirectTurnOutcome) => void; handoff?: { lender?: string; messageId?: string } };
+    coordination?: { id: string; resumed: boolean; named?: string[]; settle: (outcome: DirectTurnOutcome) => void; handoff?: { lender?: string; macLender?: string | null; messageId?: string } };
     lentBy?: string;
   },
 ) {
@@ -11755,7 +11761,8 @@ async function runGroupMemberTurn(
   const internalGeneration = beginInternalCapabilityGeneration(threadId);
   if (roomGuestConfined) guestDrivenTurns.set(threadId, internalGeneration);
   const handedIn = orchestration?.roomHandoffId ? roomHandoffs.nodes.get(orchestration.roomHandoffId) : undefined;
-  if (handedIn?.parentId) roomTurnHandoffs.set(threadId, { generation: internalGeneration, ownerSent: handedIn.lender === CLOUD_HOME_LENDER });
+  if (handedIn?.parentId) roomTurnHandoffs.set(threadId, { generation: internalGeneration, ownerSent: handedIn.lender === CLOUD_HOME_LENDER,
+    macOwnerSent: (handedIn.macLender === undefined ? handedIn.lender : handedIn.macLender) === CLOUD_HOME_LENDER });
   const roomForeign = Boolean(CLOUD_HOME) && cloudHomeLendingRefusal(cloudLendingTurn({ botId, threadId, generation: internalGeneration })) !== null;
   const resourceOwner: TurnOwner = { threadId, generation: internalGeneration };
   turnResourceOwners.set(threadId, resourceOwner);
@@ -15639,7 +15646,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 200, { ok: true });
     }
     if (method === "GET" && path === "/api/shared-computers" && lendingEnabled()) {
-      return json(res, 200, { computers: sharedComputers.status(sessionLendingPrincipal(auth)) });
+      return json(res, 200, { computers: sharedComputers.status(sessionLendingPrincipal(auth)), queue: macQueue.view() });
     }
     if (method === "POST" && path.startsWith("/api/shared-computers/") && lendingEnabled()) {
       if (auth.kind !== "session") return json(res, 403, { error: "Pair this desktop first" });
@@ -16583,6 +16590,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           }
           const requestBatchKey = destination ? randomUUID() : undefined;
           const lender = sharedComputerPrincipal(internalCapability) ?? undefined;
+          const macLender = sharedComputerPrincipal(internalCapability, true);
           const receipts: PeerDeliveryReceipt[] = [];
           const refused: string[] = [];
           for (const target of targets) {
@@ -16600,7 +16608,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               const routineRun = destination || internalCapability.roomHandoffId ? undefined : routineRunForTurn(address.threadId);
               const { node, duplicate } = roomHandoffs.enqueue(address, internalCapability.generation, internalCapability.roomHandoffId,
                 target, target.botId, parsed.data.message, approvalGranted, parsed.data.rework, [...store.messagesFor(address.threadId)].reverse().find(m => m.role === "user" && m.kind === "text")?.text ?? "",
-                requestBatchKey, threadPersonKey(address.threadId), routineRun?.id, lender, parsed.data.urgent, parsed.data.reply);
+                requestBatchKey, threadPersonKey(address.threadId), routineRun?.id, lender, parsed.data.urgent, parsed.data.reply, macLender);
               if (duplicate && createdThread) store.deleteTask(target.botId, createdThread);
               createdThread = undefined;
               const recipientName = destination ? undefined : store.bot(node.botId)?.name;
