@@ -40,6 +40,8 @@ describe("the Mac queue", () => {
     const second = await queue.run({ chat: "c1", dog: "Drawer" }, op({ command: "pnpm test" }), send);
     expect(read(second)).toMatchObject({ output: "ok" });
     expect(sent).toEqual(["pnpm test"]);
+    const third = await queue.run({ chat: "c1", dog: "Drawer" }, op({ command: "pnpm test" }), send);
+    expect(read(third)).toMatchObject({ output: "ok" });
     const other = await queue.run({ chat: "c2", dog: "Speed" }, op({ command: "pnpm test" }), send);
     expect(read(other)).toMatchObject({ ran: false });
   });

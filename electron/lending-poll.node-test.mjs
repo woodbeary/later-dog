@@ -116,6 +116,7 @@ test("only a dropped link or a restarting home counts as a blip; a refusal or a 
   assert.equal(linkBlip(Object.assign(new Error("waking"), { status: 503, home: "waking" })), true);
   assert.equal(linkBlip(Object.assign(new Error("Server request failed (502)."), { status: 502 })), true);
   assert.equal(linkBlip(Object.assign(new Error("expired"), { status: 409 })), false);
+  assert.equal(linkBlip(Object.assign(new Error("Too many requests"), { status: 429 })), true);
   assert.equal(linkBlip(Object.assign(new Error("Pair again"), { status: 403 })), false);
   assert.equal(linkBlip(Object.assign(new Error("stopped"), { name: "AbortError" })), false);
   let tries = 0;
