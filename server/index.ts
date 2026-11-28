@@ -2996,7 +2996,6 @@ function agentsIntegration(
       LATERDOG_BOT_ID: botId,
       LATERDOG_THREAD_ID: threadId,
       LATERDOG_COMMS_TOKEN: token,
-      LATERDOG_TURN_DEPTH: String(depth),
       LATERDOG_SKILL_AUTHORING_ENABLED: skillAuthoring ? "1" : "0",
       LATERDOG_MEMORY_ENABLED: store.bot(botId)?.memoryEnabled === false ? "0" : "1",
       LATERDOG_SHARED_COMPUTERS_ENABLED: lendingEnabled() ? "1" : "0",

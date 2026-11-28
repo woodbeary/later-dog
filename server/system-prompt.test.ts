@@ -94,6 +94,18 @@ describe("buildSystemPrompt", () => {
     expect(built.stable).not.toContain("Prefer short answers.");
     expect(built.volatileSections.map((section) => section.id)).toEqual(["user-profile", "memory"]);
   });
+  it("sends a teammate's task in the changing part, so a chat that answers its person and its teammates keeps one engine", () => {
+    const parts = (assignment: string) => [
+      { id: "coordination", label: "Team", text: " Teammates can ask you for help." },
+      { id: "assignment", label: "Teammate task", text: assignment },
+      { id: "memory", label: "Memory", text: " Volatile memory" },
+    ];
+    const owner = buildSystemPrompt("Identity", "", parts(""));
+    const teammate = buildSystemPrompt("Identity", "", parts("\nThis turn is a teammate's request."));
+    expect(teammate.stable).toBe(owner.stable);
+    expect(teammate.volatileSections.map((section) => section.id)).toEqual(["assignment", "memory"]);
+    expect(teammate.volatile).toContain("This turn is a teammate's request.");
+  });
   it("keeps the person's ask-first rules in the fixed text, as data that only adds questions, apart from the changing profile", () => {
     expect(askFirstSystemPrompt([])).toBe("");
     expect(userProfileSystemPrompt({ askFirst: ["Buying anything"] } as never)).toBe("");
