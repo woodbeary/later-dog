@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODE_SWITCH_HOLDER, SWITCH_DRAIN_MAX_LEASE_MS, createSwitchDrain, followSwitchFile, startProfileLine, summarizeProfile, switchFileUntil, type CpuProfile } from "./switch-drain.ts";
+import { CODE_SWITCH_HOLDER, SWITCH_DRAIN_MAX_LEASE_MS, createSwitchDrain, followSwitchFile, longestStretch, startProfileLine, summarizeProfile, switchFileUntil, type CpuProfile } from "./switch-drain.ts";
 
 function clock() {
   const state = { at: 1_000, timers: [] as { at: number; run: () => void; live: boolean }[] };
@@ -149,5 +149,14 @@ describe("what kept the server busy right after it started", () => {
 
   it("says it in one home log line", () => {
     expect(startProfileLine(summarizeProfile(profile, 1), 30_000)).toBe("start profile: first 30 s after start, main thread busy 1400 ms, garbage collection 50 ms; most time in: parse native 1200 ms via indexRuns cloud-home-start.js:100 < startRoutines cloud-home-start.js:10");
+  });
+
+  it("finds the longest stretch the main thread never went idle, garbage collection included, and what ran inside it", () => {
+    const stretch = longestStretch(profile);
+    expect(stretch).toEqual({ atMs: 1, ms: 1_450, within: [
+      { frame: "indexRuns cloud-home-start.js:100", ms: 1_400 },
+      { frame: "startRoutines cloud-home-start.js:10", ms: 1_400 },
+    ] });
+    expect(startProfileLine(summarizeProfile(profile, 1), 30_000, stretch)).toContain("longest hold 1450 ms at 0.0 s, inside: indexRuns cloud-home-start.js:100 1400 ms, startRoutines cloud-home-start.js:10 1400 ms");
   });
 });

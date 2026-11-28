@@ -67,6 +67,7 @@ function open(): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
     CREATE INDEX IF NOT EXISTS messages_cards ON messages(thread_id) WHERE kind = 'options';
+    CREATE INDEX IF NOT EXISTS messages_waiting_ask ON messages(thread_id) WHERE json_extract(json, '$.needsYou.status') = 'waiting';
     CREATE TABLE IF NOT EXISTS thread_state (
       thread_id TEXT PRIMARY KEY,
       active_leaf_id TEXT
