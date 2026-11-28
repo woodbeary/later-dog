@@ -13,7 +13,8 @@ import { acceptedEnginePlacement, botFolderPresent, engineOpener, lendableClaude
 import { dogFiles } from "../laterdog/dog-mounts.ts";
 import { claudeSignInRefresh, plainEnvironment } from "../laterdog/claude-sign-in-refresh.ts";
 import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
-import { RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts";
+import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts";
+import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
 import { claudeResumeRefusal, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
@@ -1503,7 +1504,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           const changed = Object.keys(argsParts).filter((key) => live.argsParts[key] !== argsParts[key]);
           if (live.turn || live.helpers.running()) throw new Error("The previous engine is still working.");
           appendNative(threadId, { dir: "out", source: "claude.session", msg: turn.sessionReset ? { close: "context reset" } : { changed } });
-          notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} restarts: ${turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}`}`);
+          const servers = changed.includes("mcpServers") ? toolServerChanges(live.argsParts.mcpServers, argsParts.mcpServers) : "";
+          const groups = changed.includes("system") ? promptChanges(live.argsParts.system, argsParts.system) : "";
+          notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} restarts: ${turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}${groups ? ` (instructions: ${groups})` : ""}${servers ? ` (tools: ${servers})` : ""}`}`);
           await warmEngines.retire(ownershipKey(threadId), live);
           checkStart();
         }
@@ -1757,6 +1760,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.sessionId) recordCostState(session.sessionId, state);
       };
 
+      const startTimeline = () => session.child instanceof EngineProcess ? session.child.startTimeline : null;
       const handleLine = (line: string) => {
         if (session.closing) return;
         let o: any;
@@ -1823,6 +1827,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 break;
               }
               session.sawInit = true;
+              startTimeline()?.mark("ready");
               if (session.turn) session.turn.awaitingInit = false;
               if (session.turn && typeof o.model === "string") session.turn.usageModel = o.model;
               session.nativePermissionMode = typeof o.permissionMode === "string" ? o.permissionMode : null;
@@ -1866,9 +1871,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           case "stream_event": {
             if (o.parent_tool_use_id) break;
             const ev = o.event ?? {};
+            if (ev.type === "message_start") startTimeline()?.mark("model answered");
             if (ev.type !== "content_block_delta") break;
             const d = ev.delta ?? {};
             if (d.type === "text_delta" && typeof d.text === "string" && d.text) {
+              const firstWords = startTimeline()?.firstWords();
+              if (firstWords) notePlacement(DATA_DIR, `[engine] ${botId?.slice(0, 8) ?? "-"} ${threadId.slice(0, 8)} ${firstWords}`);
               if (session.turn) session.turn.sawStreamDelta = true;
               emit({ ...base(threadId, currentTurnId()), type: "content.delta", streamKind: "assistant_text", delta: d.text });
             } else if (d.type === "thinking_delta" && typeof d.thinking === "string" && d.thinking) {

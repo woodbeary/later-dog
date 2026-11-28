@@ -10,7 +10,7 @@ import { mergeTopicText } from "./memory-topics.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
-import { appendMemoryArchive, ARCHIVE_TOPIC, dogFiles, ensureWorkspaceReady, listMemoryTopicsReady, memoryDate, memoryEntry, memoryTopicIndex, readMemoryFiles, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { appendMemoryArchive, ARCHIVE_TOPIC, dogFiles, ensureWorkspaceReady, listMemoryTopicsReady, memoryDate, memoryEntry, memoryTopicIndex, mountGuard, readMemoryFiles, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 
 export const CAPTURE_MAX_TURNS = 6;
 export const MODEL_TIMEOUT_MS = 60_000;
@@ -18,6 +18,8 @@ export const TIDY_CHECK_MS = 10 * 60_000;
 export const MIN_ENTRIES_FOR_CONTRADICTIONS = 5;
 const ARCHIVE_PATH = `memory/${ARCHIVE_TOPIC}`;
 export const TOPIC_MAX_BYTES = 64 * 1024;
+export const CAPTURE_RETRY_MS = [30_000, 120_000, 480_000] as const;
+export const MAX_DEFERRED_BATCHES = 200;
 
 export interface UpkeepEngine {
   generateText?: (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>;
@@ -45,6 +47,7 @@ export interface UpkeepDeps {
   tidyHour: () => number;
   now?: () => Date;
   log?: (line: string) => void;
+  captureRetryMs?: readonly number[];
 }
 
 export interface TidyReport {
@@ -141,6 +144,32 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   let timer: ReturnType<typeof setInterval> | null = null;
   let paused = false;
   const deferred: CaptureBatch[] = [];
+  const retries = new Map<CaptureBatch, ReturnType<typeof setTimeout>>();
+  const tries = new WeakMap<CaptureBatch, number>();
+  const defer = (batch: CaptureBatch) => {
+    deferred.push(batch);
+    if (deferred.length > MAX_DEFERRED_BATCHES) {
+      const dropped = deferred.splice(0, deferred.length - MAX_DEFERRED_BATCHES);
+      log(`memory upkeep: kept the newest ${MAX_DEFERRED_BATCHES} waiting captures and let ${dropped.length} older one(s) go`);
+    }
+  };
+  const captureFailed = (batch: CaptureBatch, error: unknown) => {
+    const attempt = tries.get(batch) ?? 0;
+    const delay = (deps.captureRetryMs ?? CAPTURE_RETRY_MS)[attempt];
+    if (!(error instanceof MountDown) || delay === undefined) {
+      log(`memory upkeep: capture failed for ${batch.botId}: ${(error as Error).message}`);
+      return;
+    }
+    tries.set(batch, attempt + 1);
+    if (attempt === 0) log(`memory upkeep: ${batch.botId}'s folder is ${error.reason === "waking" ? "waking" : error.reason === "busy" ? "busy" : "not answering"}; capture tries again in ${Math.round(delay / 1000)} s`);
+    const timer = setTimeout(() => {
+      retries.delete(batch);
+      if (paused) { defer(batch); return; }
+      void track(capture(batch)).catch((retryError: unknown) => captureFailed(batch, retryError));
+    }, delay);
+    timer.unref?.();
+    retries.set(batch, timer);
+  };
 
   const record = (botId: string, patch: { lastTidy?: TidyReport; lastCapture?: CaptureReport }) => {
     const state = loadState();
@@ -180,7 +209,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return report;
     }
     if (paused) {
-      deferred.push(batch);
+      defer(batch);
       return { at, added: 0, topics: 0, aboutMe: 0, note: "deferred until the backup finishes" };
     }
     if (!upkeepEnabled(deps.bot(bot.id))) return off;
@@ -237,10 +266,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     maxTurns: CAPTURE_MAX_TURNS,
     onFlush: (batch) => {
       if (paused) {
-        deferred.push(batch);
+        defer(batch);
         return;
       }
-      void track(capture(batch)).catch((error: unknown) => log(`memory upkeep: capture failed for ${batch.botId}: ${(error as Error).message}`));
+      void track(capture(batch)).catch((error: unknown) => captureFailed(batch, error));
     },
   });
 
@@ -387,14 +416,26 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     return !last || memoryDate(new Date(last)) < memoryDate(current);
   }
 
+  function forgetGoneBots(present: ReadonlySet<string>): void {
+    const state = loadState();
+    const gone = Object.keys(state.bots).filter((id) => !present.has(id));
+    if (!gone.length) return;
+    for (const id of gone) delete state.bots[id];
+    saveState(state);
+  }
+
   async function tick(): Promise<void> {
     if (paused) return;
-    for (const bot of deps.bots()) {
+    const bots = deps.bots();
+    if (bots.length) forgetGoneBots(new Set(bots.map((bot) => bot.id)));
+    for (const bot of bots) {
       if (paused) return;
       if (!upkeepEnabled(bot) || deps.busy(bot.id) || !due(bot.id)) continue;
+      if (mountGuard.trouble(workspaceDir(bot.id))) continue;
       try {
         await tidy(bot.id);
       } catch (error) {
+        if (error instanceof MountDown) continue;
         log(`memory upkeep: tidy failed for ${bot.id}: ${(error as Error).message}`);
       }
     }
@@ -425,6 +466,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      for (const pending of retries.values()) clearTimeout(pending);
+      retries.clear();
     },
     pause() {
       paused = true;
@@ -432,7 +475,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     resume() {
       paused = false;
       for (const batch of deferred.splice(0)) {
-        void track(capture(batch)).catch((error: unknown) => log(`memory upkeep: capture failed for ${batch.botId}: ${(error as Error).message}`));
+        void track(capture(batch)).catch((error: unknown) => captureFailed(batch, error));
       }
     },
     async idle() {

@@ -16,7 +16,6 @@ import { WAIT_IN_ONE_CALL_MS } from "../laterdog/computer-runs.ts";
 export interface ToolCallContext {
   botId: string;
   threadId: string;
-  depth: number;
   sharedComputers: boolean;
   client: HarnessClient;
   toolUseId?: string;
@@ -34,7 +33,6 @@ export function toolCallContextFromEnv(env: NodeJS.ProcessEnv): ToolCallContext 
   return {
     botId: profile.botId,
     threadId: env.LATERDOG_THREAD_ID ?? "",
-    depth: Number(env.LATERDOG_TURN_DEPTH ?? "0") || 0,
     sharedComputers: profile.sharedComputers,
     client: harnessClientFromEnv(env),
   };

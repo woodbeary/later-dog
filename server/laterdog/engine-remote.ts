@@ -3,10 +3,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, workspaceRecovery, decodeEngineChunk, engineFileChunks, engineFileKey, inventoryWork, runFileWork, transcriptPrefixWork, fileHash, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
+import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, workspaceRecovery, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, inventoryWork, runFileWork, transcriptPrefixWork, fileHash, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
 import { createHash } from "node:crypto";
 import { inProcessProxy, type ProxyHandle } from "./in-process-proxies.ts";
 import { answerHook, hookBudget, laterdogHookTarget } from "../hooks/hook-answer.ts";
+import { EngineStartTimeline } from "./engine-start-timeline.ts";
 
 export interface EngineLink extends EventEmitter {
   opening?: boolean;
@@ -77,6 +78,7 @@ export class RemoteSession extends EventEmitter {
   #written: Promise<void> = Promise.resolve();
   #fileAbort = new AbortController();
   #relayHearsWork = false;
+  #deflate = false;
   #workSaidAt = 0;
   #onFileProgress = () => {
     const now = Date.now();
@@ -162,7 +164,7 @@ export class RemoteSession extends EventEmitter {
     for (let offset = 0; offset < bytes.length; offset += ENGINE_FRAME_BYTES) this.#send({ type: "file_chunk", data: bytes.subarray(offset, offset + ENGINE_FRAME_BYTES).toString("base64") });
     this.#send({ type: "file_end" });
   }
-  readonly sent = { files: 0, bytes: 0 };
+  readonly sent = { files: 0, bytes: 0, wire: 0 };
 
   async #sendWorkingFile(root: EngineFileRoot, file: EngineFile, before?: EngineFile): Promise<void> {
     const prefix = await runFileWork(transcriptPrefixWork(root, file, before), this.#fileAbort.signal);
@@ -175,8 +177,10 @@ export class RemoteSession extends EventEmitter {
       if (!reply?.accepted) throw new Error(reply?.error ?? "The computer could not accept its native transcript");
     } else this.#send(begin);
     for (const bytes of engineFileChunks(root, file.path, ENGINE_FRAME_BYTES, prefix?.size, file.size)) {
-      this.#send({ type: "file_chunk", data: bytes.toString("base64") });
-      this.#pendingFileBytes += bytes.length;
+      const chunk = encodeEngineChunk(bytes, this.#deflate);
+      this.#send({ type: "file_chunk", ...chunk });
+      this.sent.wire += wireBytes(chunk);
+      this.#pendingFileBytes += wireBytes(chunk);
       if (this.#pendingFileBytes >= ENGINE_WINDOW_BYTES) {
         await this.#request({ type: "file_window" }, HANDSHAKE_MS);
         this.#pendingFileBytes = 0;
@@ -202,6 +206,7 @@ export class RemoteSession extends EventEmitter {
   }
 
   readonly startSteps: Array<[string, number]> = [];
+  readonly timeline = new EngineStartTimeline();
 
   #step(name: string, since: number): number {
     const now = performance.now();
@@ -229,7 +234,7 @@ export class RemoteSession extends EventEmitter {
     mark = this.#step("files listed", mark);
     try {
       this.#inventory = { resident: [], previous: [] };
-      configured = await this.#request({ type: "configure", stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
+      configured = await this.#request({ type: "configure", deflate: this.#deflate, stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
     } catch (error) { throw new NotDispatched((error as Error).message); }
     if (configured.refused && configured.refused !== "busy") throw new NotDispatched(configured.refused);
     if (configured.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
@@ -285,7 +290,7 @@ export class RemoteSession extends EventEmitter {
       await this.#request({ type: "prepared" }, SYNC_REPLY_MS);
     } catch (error) { throw new NotDispatched((error as Error).message); }
     if (this.#closed) throw new NotDispatched("The cloud computer's connection closed before launch.");
-    mark = this.#step(`${this.sent.files} files (${(this.sent.bytes / 1e6).toFixed(1)} MB) sent`, mark);
+    mark = this.#step(`${this.sent.files} files (${(this.sent.bytes / 1e6).toFixed(1)} MB${this.sent.wire < this.sent.bytes ? ` as ${(this.sent.wire / 1e6).toFixed(1)} MB` : ""}) sent`, mark);
     this.#launchSent = true;
     let body: any;
     try {
@@ -298,6 +303,7 @@ export class RemoteSession extends EventEmitter {
     if (body?.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
     if (!body?.started) throw new Error("The cloud computer gave an unexpected answer to the engine launch.");
     this.#step("launched", mark);
+    this.timeline.launched();
     if (this.#exited) return;
     if (this.#closed || this.#fileAbort.signal.aborted) throw new Error("The connection to the cloud computer ended before the engine could be used.");
     this.#started = true;
@@ -351,9 +357,9 @@ export class RemoteSession extends EventEmitter {
         this.#onFileProgress();
         return;
       }
-      case "ready": this.#relayHearsWork = frame.working === true; this.emit("relay-ready"); return;
+      case "ready": this.#relayHearsWork = frame.working === true; this.#deflate = frame.deflate === true; this.emit("relay-ready"); return;
       case "reply": { const pending = this.#pending.get(frame.id); this.#pending.delete(frame.id); pending?.resolve(frame.body); return; }
-      case "stdout": this.emit("stdout", Buffer.from(frame.data, "base64")); return;
+      case "stdout": this.timeline.mark("first output"); this.emit("stdout", Buffer.from(frame.data, "base64")); return;
       case "stderr": this.emit("stderr", Buffer.from(frame.data, "base64")); return;
       case "native_error": this.emit("stderr", Buffer.from("The engine reported a process error on the cloud computer.\n")); return;
       case "native_exit": this.#exit(Number.isInteger(frame.code) ? frame.code : null, typeof frame.signal === "string" ? frame.signal : null); return;
@@ -362,7 +368,7 @@ export class RemoteSession extends EventEmitter {
         try { await runFileWork(this.#receiver!.beginWork(frame.file, frame.prefix), this.#fileAbort.signal, this.#onFileProgress); this.#skipping = false; }
         catch (error) { this.#skipping = true; this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${this.#fileError}`); this.emit("conflict", frame.file?.path, this.#fileError); }
         return;
-      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } return;
+      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data, frame.z)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } return;
       case "file_end": if (!this.#skipping) try { await runFileWork(this.#receiver!.endWork(), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } this.#skipping = false; return;
       case "file_window": this.#send({ type: "ack", id: frame.id, ...(this.#fileError && frame.required ? { error: this.#fileError } : {}) }); return;
       case "file_remove": this.#fileError = null; try { await runFileWork(this.#receiver!.removeWork(frame.file), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${(error as Error).message}`); } return;
@@ -377,7 +383,7 @@ export class RemoteSession extends EventEmitter {
         this.emit("checkpoint", frame.id);
         this.#send({ type: "ack", id: frame.id });
         return;
-      case "proxy_open": this.#openProxy(String(frame.id), String(frame.name)); return;
+      case "proxy_open": this.timeline.toolServerOpened(); this.#openProxy(String(frame.id), String(frame.name)); return;
       case "proxy_stdin": this.#proxies.get(String(frame.id))?.write(Buffer.from(frame.data, "base64")); return;
       case "proxy_end": this.#proxies.get(String(frame.id))?.end(); return;
       case "proxy_close": { const proxy = this.#proxies.get(String(frame.id)); this.#proxies.delete(String(frame.id)); proxy?.kill(); return; }
@@ -411,7 +417,9 @@ export class RemoteSession extends EventEmitter {
     const target = laterdogHookTarget(command);
     if (target) {
       const env = this.#launch.hookEnv;
+      const asked = performance.now();
       const answer = await answerHook({ ...target, payload, budgetMs: hookBudget(env), requireReply: env.LATERDOG_REQUIRE_HOOK_REPLY === "1" });
+      this.timeline.hookAnswered(performance.now() - asked);
       if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: answer.stdout, stderr: "", code: answer.code } });
       return;
     }
@@ -480,6 +488,7 @@ export class EngineProcess extends EventEmitter {
   #markClosed!: () => void;
 
   get preparationProgressAt(): number { return this.#remote?.checkpointProgressAt ?? 0; }
+  get startTimeline(): EngineStartTimeline | null { return this.#remote?.timeline ?? null; }
 
   constructor(remote: RemoteSession, fallback?: () => ChildProcess, onPlaced?: (where: "computer" | "home", why?: string) => void) {
     super();

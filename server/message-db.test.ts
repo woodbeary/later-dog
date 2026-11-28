@@ -20,6 +20,7 @@ import { closeMessageDb,
   recallMessages,
   searchMessages,
   setActiveLeaf,
+  threadHasWaitingAsk,
   updateMessage, describeMissingFts5 } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
 import type { ModelSelection } from "./contracts.ts";
@@ -33,6 +34,30 @@ const msg = (id: string, text: string, extra: Partial<Message> = {}): Message =>
   text,
   at: Date.now(),
   ...extra,
+});
+
+describe("finding a chat's helper ask that waits on the person", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(join(DATA_DIR, "messages.db"), { force: true });
+  });
+
+  it("answers from a small index of waiting asks instead of reading every message of the chat", () => {
+    insertMessage("t-ask", msg("m1", "hello"));
+    insertMessage("t-ask", msg("m2", "may I?", { needsYou: { status: "waiting" } } as Partial<Message>));
+    insertMessage("t-quiet", msg("m3", "hi"));
+    expect(threadHasWaitingAsk("t-ask")).toBe(true);
+    expect(threadHasWaitingAsk("t-quiet")).toBe(false);
+    expect(threadHasWaitingAsk("t-none")).toBeNull();
+    const raw = new DatabaseSync(join(DATA_DIR, "messages.db"));
+    try {
+      const plan = raw.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM messages WHERE thread_id = ? AND json_extract(json, '$.needsYou.status') = 'waiting' LIMIT 1").all("t-ask")
+        .map((row) => String((row as { detail: unknown }).detail)).join(" | ");
+      expect(plan).toContain("USING INDEX messages_waiting_ask");
+    } finally {
+      raw.close();
+    }
+  });
 });
 
 describe("message-db", () => {
