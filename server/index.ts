@@ -5354,7 +5354,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
     if (n.groupId) return Boolean(store.bot(n.botId)?.busy || (store.group(n.groupId) && groupIsWorking(store.group(n.groupId)!)));
     const slot = threadBusy(n.botId, n.threadId) || botAtThreadCapacity(n.botId) || Boolean(activeGroupTurnForBot(n.botId)) ||
       batteryContinuationPending(n.threadId) || limitHold.holds(n.threadId);
-    return n.status === "resume" ? slot : slot || recipientAwaitingPerson(n.botId, n.threadId) || hasQueuedSteeredMessages(n.botId, n.threadId);
+    return n.status === "resume" ? slot : slot || recipientAwaitingPerson(n.botId, n.threadId) || (hasQueuedSteeredMessages(n.botId, n.threadId) && !parksBehindCoordination(n.botId, n.threadId));
   },
   changed: (groupIds, directThreadIds) => {
     resendExchanges(groupIds, directThreadIds);
