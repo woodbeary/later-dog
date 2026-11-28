@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backoffMs, coolFor, createMountGuard, MountBusy, MountDown, MountWaking, untilFolderAnswers, type ComputerState } from "./mount-guard.ts";
+import { join } from "node:path";
+import { backoffMs, coolFor, createMountGuard, mountFiles, MountBusy, MountDown, MountWaking, untilFolderAnswers, type ComputerState } from "./mount-guard.ts";
 
 const ROOT = "/mnt/dogs";
 const never = () => new Promise<never>(() => {});
@@ -300,6 +301,23 @@ describe("writing to a dog's folder while its computer sleeps", () => {
     expect(error).toBeInstanceOf(MountWaking);
     expect(op).not.toHaveBeenCalled();
     expect(Date.now() - began).toBeLessThan(2_000);
+  });
+
+  it("wakes the computer to make a folder inside a dog's folder, but not to make the dog's or a chat's own folder", async () => {
+    const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const root = mkdtempSync(join(tmpdir(), "guard-mkdir-"));
+    const woken: string[] = [];
+    const guard = createMountGuard({ roots: () => [root], computerState: async () => "asleep", wakeComputer: async (folder) => { woken.push(folder); } });
+    const files = mountFiles(guard);
+    await files.mkdir(join(root, "dog-a"));
+    expect(woken).toEqual([]);
+    await files.mkdir(join(root, "dog-a", "memory", "log"));
+    expect(woken).toEqual([join(root, "dog-a")]);
+    await files.mkdir(join(root, "dog-a", "memory"));
+    expect(woken).toHaveLength(1);
+    expect(existsSync(join(root, "dog-a", "memory", "log"))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("reads a sleeping dog's folder without waking its computer", async () => {

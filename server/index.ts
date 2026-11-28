@@ -818,7 +818,7 @@ import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
   AccountBattery, BATTERY_DRIVERS, SETUP_STOP, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, signedInReading, switchNotice, withoutAccount,
-  type BatteryAccount, type BatteryRerun,
+  type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput } from "./laterdog/carry-on.ts";
 import { accountNeedsYou, switchedOff, waitsOnPerson } from "./laterdog/account-needs-you.ts";
@@ -853,6 +853,8 @@ import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
+import { RateBackoff, backoffNotice, type Backoff } from "./laterdog/rate-backoff.ts";
+import { signInNeeded } from "./laterdog/sign-in-needed.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
@@ -1388,14 +1390,22 @@ function customDomainStatus() {
 const HELD_ACCOUNTS_FILE = join(DATA_DIR, "providers", "held-accounts.json");
 const registry = new ProviderRegistry(BUILT_IN_DRIVERS, { held: (instanceId) => heldAccountReason(HELD_ACCOUNTS_FILE, instanceId), snapshotFile: join(DATA_DIR, "account-snapshots.json") });
 const supportsApprovalMode = createApprovalModeSupport(registry);
-claudeSignInRefresh.onChange((instanceId) => registry.forgetSnapshot(instanceId));
+claudeSignInRefresh.keepIn(join(DATA_DIR, "providers", "claude-signed-out.json"));
+claudeSignInRefresh.onChange((instanceId) => {
+  registry.forgetSnapshot(instanceId);
+  if (!claudeSignInRefresh.signedOut(instanceId)) accountBattery.signedInAgain(instanceId);
+});
 const BOX_SCREENS_FILE = join(DATA_DIR, "laterdog", "box-screens.json");
 const ACCOUNT_KEEPER_FILE = join(DATA_DIR, "providers", "account-keeper.json");
 const accountKeeper = createAccountKeeper({
   renewing: () => keeperRenewing(ACCOUNT_KEEPER_FILE),
   accounts: () => hostedModels ? [] : keptAccounts(instanceConfigs(cfg), (instanceId) => Boolean(heldAccountReason(HELD_ACCOUNTS_FILE, instanceId)), DATA_DIR),
 });
-accountKeeper.onChange((instanceId) => registry.forgetSnapshot(instanceId));
+accountKeeper.onChange((instanceId) => {
+  registry.forgetSnapshot(instanceId);
+  const state = accountKeeper.status().find((status) => status.instanceId === instanceId)?.state;
+  if (state === "fresh" || state === "renewed") accountBattery.signedInAgain(instanceId);
+});
 if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
 registerNativeBinDir();
@@ -7483,6 +7493,50 @@ function continueComputerSelection(threadId: string, generation: string | undefi
   return true;
 }
 
+const rateBackoff = new RateBackoff();
+
+function backsOff(event: RuntimeEvent): Backoff | undefined {
+  if (event.type !== "turn.completed") return undefined;
+  if (event.ok || event.stopReason === "interrupted" || event.stopReason === "usage_limit" || setupFailedTurns.has(event.threadId) ||
+    directRequestOwners.get(event.threadId)?.stopped || !accountBattery.keptTurn(event.threadId, directTurnGenerationByThread.get(event.threadId))?.rerun) {
+    rateBackoff.ended(event.threadId, true);
+    return undefined;
+  }
+  return rateBackoff.ended(event.threadId, false);
+}
+
+function retryAfterBackoff(threadId: string, turnId: string | undefined, generation: string | undefined, backoff: Backoff): void {
+  const turn = accountBattery.keptTurn(threadId, generation);
+  if (!turn?.rerun) return;
+  const notice = { name: `recovery: ${backoffNotice(backoff.busy, backoff.delayMs)}`, ok: true };
+  const row = limitRowToReplace(store.activePath(threadId), turn.requestMessageId);
+  if (row) store.patchMessage(threadId, row.id, { tool: notice });
+  else store.appendMessage(threadId, { role: "bot", kind: "activity", tool: notice });
+  console.info(`rate backoff: ${threadId} ${backoff.busy}, trying again in ${Math.round(backoff.delayMs / 1000)} s`);
+  setTimeout(() => {
+    const owner = store.botByThread(threadId);
+    if (!owner || directTurnGenerationByThread.get(threadId) !== generation || directRequestOwners.get(threadId)?.stopped || threadBusy(owner.id, threadId)) return;
+    const kept = accountBattery.takeTurn(threadId, generation);
+    if (!kept?.rerun) return;
+    const path = store.activePath(threadId);
+    const at = path.findIndex((message) => message.id === kept.requestMessageId);
+    if (at !== -1 && path.slice(at + 1).some((message) => message.role === "user")) return;
+    const toolRan = path.some((message) => message.kind === "activity" && message.turnId === turnId && Boolean(message.tool?.itemId));
+    void kept.rerun(toolRan ? CONTINUE_AFTER_RESET : null).catch((error) => {
+      if (store.botByThread(threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(`Could not try again: ${error instanceof Error ? error.message : String(error)}`) });
+    });
+  }, backoff.delayMs).unref();
+}
+
+function signInFailover(error: unknown, threadId: string, generation: string, reruns: number): BatteryTurn | undefined {
+  const needed = signInNeeded(error);
+  const turn = accountBattery.keptTurn(threadId, generation);
+  if (!needed || !turn?.rerun || !accountBattery.enabled || reruns >= 3 || directRequestOwners.get(threadId)?.stopped) return undefined;
+  if (!setupFallbackFor(threadId, needed.instanceId)) return undefined;
+  console.info(`token battery: ${threadId} ${needed.instanceId} needs signing in again; starting on the next account`);
+  return accountBattery.takeTurn(threadId, generation);
+}
+
 function setupFallbackFor(threadId: string, ranOn: string | undefined): boolean {
   const selection = store.botByThread(threadId) ? chatSelection(threadId) : undefined;
   const accounts = batteryAccounts();
@@ -7977,7 +8031,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
   if (!privateImageEvent && !privateTapbackText) broadcast({ kind: "runtime", event: publicEvent });
   executionEvidence.observe(event);
   if (workSignals.observe(event)) announceHelpersChanged(event.threadId);
-  const carryingOn = automaticallyCarriesOn(event);
+  const backoff = backsOff(event);
+  const carryingOn = automaticallyCarriesOn(event) || backoff !== undefined;
   const routineRun = privateImageEvent ? null : carryingOn ? routineRunForTurn(event.threadId) : (routines?.handleRuntimeEvent(event) ?? null);
   const ownerBot = store.botByThread(event.threadId);
   const bot = ownerBot ? botForThread(ownerBot.id, event.threadId) ?? undefined : undefined;
@@ -8382,6 +8437,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         store.setTaskActivity(bot.id, event.threadId, "dead");
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
       }
+      if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
       break;
     case "thread.token-usage.updated":
       turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput, cachedWrite: event.cachedWrite });
@@ -8467,7 +8523,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         threadId: event.threadId, generation: directTurnGenerationByThread.get(event.threadId), stopReason: batteryStop,
         ranOn: event.providerInstanceId ?? setupRanOn, selection: chatSelection(event.threadId), accounts: batteryAccounts(),
       }) : null;
-      if (carryingOn) {
+      if (carryingOn && !backoff) {
         const room = groupBatteryTurns.get(event.threadId);
         if (room) room.pending = true;
         accountBattery.pauseTurn(event.threadId, directTurnGenerationByThread.get(event.threadId));
@@ -8507,6 +8563,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           directTurnBots.delete(event.threadId);
           if (!carryingOn && continueComputerSelection(event.threadId, generation, event.ok)) return;
           if (nextAccount) continueOnNextAccount(event.threadId, completedTurnId, generation, nextAccount);
+          else if (backoff) retryAfterBackoff(event.threadId, completedTurnId, generation, backoff);
           if (resumeQueued) {
             drainQueuedSends();
             drainConnectorResumes();
@@ -10463,6 +10520,17 @@ async function startTurn(
         return;
       }
       if (e instanceof PlaceUnavailableError) clearFailedAutoPin(bot.id, threadId, e.place);
+      const failover = signInFailover(e, threadId, dispatchClaimId, opts?.accountBatteryReruns ?? 0);
+      if (failover?.rerun) {
+        store.setTaskActivity(bot.id, threadId, "idle");
+        directTurnBots.delete(threadId);
+        try {
+          await failover.rerun(null);
+          return;
+        } catch (failure) {
+          e = failure;
+        }
+      }
       let message = e instanceof Error ? e.message : String(e);
       const current = store.projectBotForTask(bot.id, threadId);
       const backups = cfg.automaticRecovery?.enabled
