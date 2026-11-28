@@ -1647,6 +1647,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
   const active = () => lendingEnabled() && internalCapabilityIsActive(capability);
   const by = store.bot(capability.botId)?.name;
+  const peek = (operation: SharedComputerOperation) => macWaits.peek(operation, (probe) => sharedComputers.request(probe, principal, lendingEnabled, by));
   const send = (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
     const result = await sharedComputers.request(operation, principal, active, by);
     if (operation.action === "computer_call") {
@@ -1656,7 +1657,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
       } catch {}
     }
     return result;
-  });
+  }, peek);
   if (!CLOUD_HOME) return flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, send));
   const target = await pickMac(principal, requested.computer_id);
   const operation = completeSharedOperation(target, requested);
