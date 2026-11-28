@@ -153,7 +153,7 @@ afterAll(async () => {
 it("offers lending on a Cloud home with the maintainer flag still off", async () => {
   expect((await api("GET", "/.well-known/laterdog/environment")).body.capabilities).toMatchObject({ sharedComputers: true });
   expect((await api("GET", "/api/config", { token: owner })).body.features.sharedComputers).toBe(false);
-  expect(await api("GET", "/api/shared-computers", { token: owner })).toEqual({ status: 200, body: { computers: [] } });
+  expect(await api("GET", "/api/shared-computers", { token: owner })).toEqual({ status: 200, body: { computers: [], queue: [] } });
 });
 
 it("the person's Mac connects by itself through the real connector, asks before it is used, and is usable by the owner's conversations and routines, never by what a guest left behind or a webhook", async () => {

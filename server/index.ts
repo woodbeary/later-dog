@@ -853,6 +853,7 @@ import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
+import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
 import { pushWorthy } from "./laterdog/push-gate.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
@@ -1105,6 +1106,7 @@ const TIME_ZONE_FILE = join(DATA_DIR, "time-zone.json");
 restoreTimeZone(TIME_ZONE_FILE);
 const sharedComputers = new SharedComputers(id => sessions.isLive(id), CLOUD_HOME ? { file: join(DATA_DIR, "known-macs.json") } : {});
 const macWaits = createMacWaits();
+const macQueue = createMacQueue({ redirectPortable: CLOUD_HOME !== null });
 const phoneDesk = new PhoneDesk(id => sessions.isLive(id), { file: join(DATA_DIR, "known-phones.json") });
 const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
@@ -1644,7 +1646,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
   const active = () => lendingEnabled() && internalCapabilityIsActive(capability);
   const by = store.bot(capability.botId)?.name;
-  const send = async (operation: SharedComputerOperation) => {
+  const send = (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
     const result = await sharedComputers.request(operation, principal, active, by);
     if (operation.action === "computer_call") {
       try {
@@ -1653,7 +1655,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
       } catch {}
     }
     return result;
-  };
+  });
   if (!CLOUD_HOME) return flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, send));
   const target = await pickMac(principal, requested.computer_id);
   const operation = completeSharedOperation(target, requested);
@@ -1702,7 +1704,7 @@ async function pickMac(principal: string | null, computerId: string | undefined)
   if (target) return target;
   const known = sharedComputers.known(principal);
   if (known.length === 0) throw Object.assign(new Error(CONNECT_MAC), { status: 409 });
-  await sharedComputers.waitOnline(principal, MAC_WAIT_MS);
+  await sharedComputers.waitOnline(principal, macReconnectWaitMs(known));
   const online = sharedComputers.pick(principal, computerId);
   if (!online) throw Object.assign(new Error(macOffline(known)), { status: 409, macOffline: true });
   return online;
@@ -15639,7 +15641,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 200, { ok: true });
     }
     if (method === "GET" && path === "/api/shared-computers" && lendingEnabled()) {
-      return json(res, 200, { computers: sharedComputers.status(sessionLendingPrincipal(auth)) });
+      return json(res, 200, { computers: sharedComputers.status(sessionLendingPrincipal(auth)), queue: macQueue.view() });
     }
     if (method === "POST" && path.startsWith("/api/shared-computers/") && lendingEnabled()) {
       if (auth.kind !== "session") return json(res, 403, { error: "Pair this desktop first" });
