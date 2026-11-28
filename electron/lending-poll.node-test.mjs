@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createComputerSharing } from "./computer-sharing.mjs";
-import { DROPPED_POLL_RETRY_MS, droppedPollRetryMs } from "./lending-poll.mjs";
+import { DROPPED_POLL_RETRY_MS, deliverResult, droppedPollRetryMs, linkBlip } from "./lending-poll.mjs";
 
 const ORIGIN = "https://laterdog-u-fixture.fly.dev";
 const env = { id: "my-cloud", name: "My Cloud", origin: ORIGIN };
@@ -17,7 +17,7 @@ const reply = (value, status = 200, headers = {}) => ({
 });
 
 function myCloud() {
-  const state = { environmentId: randomUUID(), sessionId: randomUUID(), connects: 0, polls: 0, results: [], queue: [], drop: [] };
+  const state = { environmentId: randomUUID(), sessionId: randomUUID(), connects: 0, polls: 0, results: [], queue: [], drop: [], leaseDrops: 0, resultDrops: 0 };
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
     const body = init?.body ? JSON.parse(init.body) : {};
@@ -33,8 +33,14 @@ function myCloud() {
       init?.signal?.throwIfAborted();
       return reply({ job: state.queue.shift() ?? null });
     }
-    if (route.endsWith("/lease")) return reply({ active: true });
-    if (route.endsWith("/result")) { state.results.push(body.result); return reply({ ok: true }); }
+    if (route.endsWith("/lease")) {
+      if (state.leaseDrops > 0) { state.leaseDrops--; throw new TypeError("fetch failed"); }
+      return reply({ active: true });
+    }
+    if (route.endsWith("/result")) {
+      if (state.resultDrops > 0) { state.resultDrops--; return reply({ error: "waking" }, 503, { "x-laterdog-home": "waking" }); }
+      state.results.push(body.result); return reply({ ok: true });
+    }
     if (route.endsWith("/disconnect")) return reply({ ok: true });
     throw new Error(`no route ${route}`);
   };
@@ -91,4 +97,32 @@ test("only a dropped or failed poll is retried quickly, a few times, and never a
   assert.equal(droppedPollRetryMs(Object.assign(new Error("Pair this desktop again"), { status: 403 }), 0), null);
   assert.equal(droppedPollRetryMs(Object.assign(new Error("My Cloud is resting."), { status: 503, home: "asleep" }), 0), null);
   assert.ok(DROPPED_POLL_RETRY_MS.reduce((sum, ms) => sum + ms, 0) <= 5000);
+});
+
+test("a running Mac job survives a dropped link: its lease rides out the gap and its result is delivered once My Cloud answers again", async t => {
+  const { server, sharing } = await lending(t);
+  await until(() => sharing.cloudState(env).connected && server.polls > 0, "the first poll");
+  server.leaseDrops = 3;
+  server.resultDrops = 2;
+  server.queue.push({ id: randomUUID(), operation: { computer_id: server.computerId, action: "run_command", command: "sleep 2; cat plan.md", wait_seconds: 10 } });
+  await until(() => server.results.length === 1, "the command's result after the link came back", 30_000);
+  const ran = JSON.parse(server.results[0].content[0].text);
+  assert.deepEqual([ran.exitCode, ran.output, ran.running], [0, "from the Mac", false]);
+  assert.equal(server.resultDrops, 0);
+});
+
+test("only a dropped link or a restarting home counts as a blip; a refusal or a stop does not", async () => {
+  assert.equal(linkBlip(new TypeError("fetch failed")), true);
+  assert.equal(linkBlip(Object.assign(new Error("waking"), { status: 503, home: "waking" })), true);
+  assert.equal(linkBlip(Object.assign(new Error("Server request failed (502)."), { status: 502 })), true);
+  assert.equal(linkBlip(Object.assign(new Error("expired"), { status: 409 })), false);
+  assert.equal(linkBlip(Object.assign(new Error("Pair again"), { status: 403 })), false);
+  assert.equal(linkBlip(Object.assign(new Error("stopped"), { name: "AbortError" })), false);
+  let tries = 0;
+  const waits = [];
+  const sent = await deliverResult(async () => { if (++tries < 3) throw new TypeError("fetch failed"); return "ok"; }, undefined, async ms => { waits.push(ms); });
+  assert.deepEqual([sent, tries, waits], ["ok", 3, [1000, 3000]]);
+  tries = 0;
+  await deliverResult(async () => { tries++; throw Object.assign(new Error("expired"), { status: 409 }); }, undefined, async () => {});
+  assert.equal(tries, 1);
 });
