@@ -53,10 +53,9 @@ describe("lead inbox digest", () => {
   });
 
   it("clears a forwarded card once its source is handled, gone, or its request ended", () => {
-    const need = { botId: "drawer", threadId: "drawer-chat", messageId: "m1" };
-    expect(proxyStatus(need, "waiting", true)).toBe("waiting");
-    expect(proxyStatus(need, "waiting", false)).toBe("dismissed");
-    expect(proxyStatus(need, "answered", true)).toBe("answered");
-    expect(proxyStatus(need, undefined, true)).toBe("dismissed");
+    expect(proxyStatus("waiting", true)).toBe("waiting");
+    expect(proxyStatus("waiting", false)).toBe("dismissed");
+    expect(proxyStatus("answered", true)).toBe("answered");
+    expect(proxyStatus(undefined, true)).toBe("dismissed");
   });
 });

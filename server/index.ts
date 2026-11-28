@@ -4294,7 +4294,7 @@ function liveDelegatedAsk(threadId: string): boolean {
     proxyHolders.set(need.threadId, holders.add(threadId));
     const source = store.messagesFor(need.threadId).find(message => message.id === need.messageId);
     const open = [...roomHandoffs.nodes.values()].some(node => node.botId === need.botId && node.threadId === need.threadId && !["completed", "failed", "cancelled"].includes(node.status));
-    const status = proxyStatus(need, source ? cardNeed(source)?.status : undefined, open);
+    const status = proxyStatus(source ? cardNeed(source)?.status : undefined, open);
     if (status === "waiting") { live = true; continue; }
     queueMicrotask(() => store.patchMessage(threadId, row.id, { needsYou: { ...need, status }, text: `${need.botName}: ${need.label}. Card ${status}.` }));
   }

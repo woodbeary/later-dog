@@ -25,7 +25,7 @@ export function joinsDigest(lead: DigestNode, other: DigestNode, parentHolds: (n
 export function digestBatch<T extends DigestNode>(lead: T, nodes: Iterable<T>, parentHolds: (node: T) => boolean, max = DIGEST_MAX_LETTERS): T[] {
   if (lead.groupId || !lead.parentId || lead.status !== "queued") return [];
   const order = (node: T) => node.orderAt ?? node.createdAt;
-  const asked = new Set([lead.parentId]);
+  const asked = new Set<string | undefined>([lead.parentId]);
   return [...nodes].filter((node) => joinsDigest(lead, node, (held) => parentHolds(held as T)))
     .sort((a, b) => order(a) - order(b))
     .filter((node) => !asked.has(node.parentId) && Boolean(asked.add(node.parentId)))
@@ -81,15 +81,9 @@ export function inboxBusy(name: string, waiting: number, fromSender: number, lim
   return null;
 }
 
-export interface ProxyNeed {
-  botId: string;
-  threadId: string;
-  messageId: string;
-}
-
 export type NeedStatus = "waiting" | "answered" | "dismissed";
 
-export function proxyStatus(need: ProxyNeed, source: NeedStatus | undefined, requestOpen: boolean): NeedStatus {
+export function proxyStatus(source: NeedStatus | undefined, requestOpen: boolean): NeedStatus {
   if (!source) return "dismissed";
   if (source === "waiting" && !requestOpen) return "dismissed";
   return source;
