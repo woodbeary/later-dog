@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { appLending, DEV_ENV_ID, DEV_SHARING_NAME, devProtectedPaths, devRecord, shouldLend, startDevMac } from "./dev-mac.mjs";
+import { appLending, DEV_ENV_ID, DEV_RETRY_MS, DEV_SHARING_NAME, devProtectedPaths, devRecord, linkWords, shouldLend, startDevMac } from "./dev-mac.mjs";
 
 const ORIGIN = "https://he6e3bd4d404f3dfb6be1a40b-home.later.dog";
 const ACCOUNT = "7eaec07f-4e74-4682-81c2-d3bf10549606";
@@ -168,5 +168,19 @@ describe("later.dog Dev connecting this Mac to the person's Cloud", () => {
     await mac.stop();
     expect(registered[0]).toMatchObject({ computer: false, terminal: true });
     expect(kept.computer).toBe(true);
+  });
+  it("says how long the link was down when this Mac reconnects", () => {
+    expect(linkWords("home.later.dog", false, null)).toBe("this Mac lost its connection to home.later.dog; trying again");
+    expect(linkWords("home.later.dog", true, null)).toBe("this Mac is connected to home.later.dog");
+    expect(linkWords("home.later.dog", true, 1_000, 13_400)).toBe("this Mac is connected to home.later.dog again after 12 s");
+  });
+
+  it("retries a dropped link within seconds", async () => {
+    const { dir, sessionFile, appFile, made, create } = setup();
+    const mac = startDevMac({ sessionFile, dataDir: dir, appFile, appRunning: async () => false, create: create as never, log: () => {}, checkMs: 60_000, home: "/Users/jacob" });
+    await mac.check();
+    expect(made[0]!.options.retryMs).toBe(DEV_RETRY_MS);
+    expect(DEV_RETRY_MS).toBeLessThanOrEqual(1_000);
+    await mac.stop();
   });
 });

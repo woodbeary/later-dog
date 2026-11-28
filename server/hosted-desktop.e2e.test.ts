@@ -128,7 +128,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
     expect(sent.systemPrompt).toContain("You control the assigned cloud computer");
     const computer = sent.mcpConfig.mcpServers.computer;
     expect(computer.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);
-    expect(computer.env.LATERDOG_MCP_TOKEN).toEqual(expect.any(String));
+    expect(computer.env.LATERDOG_MCP_TOKEN ?? computer.env.LATERDOG_MCP_TOKEN_FILE).toEqual(expect.any(String));
     expect(computer.env.LATERDOG_HARNESS_URL).toBe(fixture.info.url);
     expect(JSON.stringify(sent)).not.toContain(BOAT_TOKEN);
     expect(Object.keys(sent.env).filter(key => /BOAT|BOX_TOKEN|LATERDOG_CLOUD/.test(key))).toEqual([]);
