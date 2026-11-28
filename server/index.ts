@@ -666,6 +666,7 @@ import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, startRetryingPassingFailures, stillStarting } from "./laterdog/cloud-start.ts";
 import { SCREEN_DID_NOT_START_TEXT, START_RAN_OUT, carryingOnRow, cloudDidNotStart, startRanOutOfTime } from "./laterdog/computer-start.ts";
 import { createIdleReload } from "./laterdog/idle-reload.ts";
+import { switchDrain } from "./laterdog/switch-drain.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
@@ -3358,6 +3359,7 @@ function parksBehindCoordination(botId: string, threadId: string): boolean {
 }
 
 function botAtThreadCapacity(botId: string): boolean {
+  if (switchDrain.holds(drainQueuedSends)) return true;
   return store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length >= maxConcurrentBotThreads(cfg);
 }
 
