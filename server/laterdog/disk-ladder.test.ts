@@ -40,6 +40,8 @@ describe("the disk ladder's rungs", () => {
     expect(diskRung({ totalBytes: 19.2 * GB, freeBytes: 0.99 * GB })).toBe(6);
     expect(diskRung({ totalBytes: 19.2 * GB, freeBytes: 1.5 * GB })).toBe(4);
     expect(diskRung(null)).toBe(0);
+    expect(diskRung({ totalBytes: 19.2 * GB, freeBytes: 4.9 * GB })).toBe(2);
+    expect(diskRung({ totalBytes: 19.2 * GB, freeBytes: 1.95 * GB })).toBe(4);
   });
 });
 
