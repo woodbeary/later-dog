@@ -6,7 +6,6 @@ function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   return {
     botId: "bot-voice",
     threadId: "thread-voice",
-    depth: 0,
     sharedComputers: false,
     client: {
       api: async () => ({}),

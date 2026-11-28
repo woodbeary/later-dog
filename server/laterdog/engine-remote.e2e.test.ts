@@ -16,7 +16,7 @@ import { claudeProjectSlug, planClaudeRemote, spawnPlacedEngine, type ClaudeRemo
 import type { EngineWait } from "./engine-waiting.ts";
 import { placedThreads, preToolGuardDecision } from "./placed-threads.ts";
 import { createClaudeRefreshGate } from "./claude-refresh-lock.ts";
-import { ENGINE_WINDOW_BYTES, engineFileChunks, engineInventory } from "./engine-files.ts";
+import { ENGINE_WINDOW_BYTES, decodeEngineChunk, engineFileChunks, engineInventory } from "./engine-files.ts";
 import { commandLink, EngineProcess, RELAY_SELF_STOP_MS, RemoteSession, type EngineLink } from "./engine-remote.ts";
 import { createClaudeRenewer, type ClaudeRenewer } from "./engine-renewal.ts";
 
@@ -390,7 +390,7 @@ it("resumes a large Claude transcript on the computer and checkpoints its exact 
       transcript = frame.file.root === "session";
       if (transcript && frame.prefix) prefixes.push(frame.prefix.size);
     }
-    if (transcript && frame.type === "file_chunk") received += Buffer.byteLength(frame.data, "base64");
+    if (transcript && frame.type === "file_chunk") received += decodeEngineChunk(frame.data, frame.z).length;
     if (frame.type === "file_end") transcript = false;
   });
   const { engine, placed } = w.start(plan, async () => link, true);

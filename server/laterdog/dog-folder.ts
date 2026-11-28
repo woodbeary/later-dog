@@ -14,6 +14,16 @@ export const FOLDER_SEARCH_MS = 20_000;
 const SKIPPED = new Set([".git", "node_modules"]);
 const CHANGES = new Set(["write", "edit", "delete"]);
 export const FOLDER_NOT_SAVED = "Not saved: your folder is not answering, so nothing was written to it. A file in your scratch folder is not saved to your folder. Tell the person it was not saved, and try again in a minute.";
+const UNREAD: Record<string, string> = {
+  EMOUNTDOWN: "Your folder is not answering right now, so it could not be read. Try again in a minute.",
+  EMOUNTBUSY: "Your folder is busy right now, so it could not be read. Try again in a moment.",
+  EMOUNTWAKING: "Your computer is waking up, so your folder could not be read yet. Try again in a moment.",
+};
+const UNSAVED: Record<string, string> = {
+  EMOUNTDOWN: FOLDER_NOT_SAVED,
+  EMOUNTBUSY: "Not saved: your folder is busy, so nothing was written to it. Try again in a moment.",
+  EMOUNTWAKING: "Not saved: your computer is waking up, so nothing was written to your folder yet. Try again in a moment.",
+};
 
 export type FolderRun = <T>(path: string, op: () => Promise<T>) => Promise<T>;
 
@@ -62,7 +72,7 @@ export async function folderAction(request: FolderRequest, roots: readonly strin
   } catch (error) {
     if (error instanceof FolderRefusal) return { status: error.status, error: `${CHANGES.has(String(request.action)) ? "Not saved: " : ""}${error.message}` };
     const code = (error as NodeJS.ErrnoException | null)?.code;
-    if (code === "EMOUNTDOWN") return { status: 503, error: CHANGES.has(String(request.action)) ? FOLDER_NOT_SAVED : "Your folder is not answering right now, so it could not be read. Try again in a minute." };
+    if (code && code in UNREAD) return { status: 503, error: (CHANGES.has(String(request.action)) ? UNSAVED : UNREAD)[code]! };
     if (code === "ENOENT") return { status: 404, error: "Nothing is at that path in your folder." };
     if (code === "EISDIR") return { status: 400, error: "That path is a folder; use action list." };
     if (code === "ENOTDIR") return { status: 400, error: "That path is a file, not a folder." };

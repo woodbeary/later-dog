@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { constants } from "node:fs";
-import { chmod, lchown, link, lstat, mkdir, open, rm, unlink, utimes } from "node:fs/promises";
+import { chmod, lchown, link, lstat, mkdir, open, rm, statfs, unlink, utimes } from "node:fs/promises";
 import { dirname, join, normalize, relative } from "node:path";
 import { previousBackupHandler } from "./previous-backup.mjs";
 import { CHUNK_BYTES } from "./sync.mjs";
@@ -22,6 +22,9 @@ const LEGACY_SESSION_ROOT = ".claude/projects/";
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_PATHS = 2000;
 export const MAX_NEEDLES = 50;
+export const MAX_HISTORY = 3;
+export const RESTORE_KEEP_FREE_BYTES = 512 * 1024 * 1024;
+export const NO_ROOM_TO_RESTORE = "The home's disk is too full to bring these files back now; they stay safe in storage and come back once there is room.";
 const RESTORING_PREFIX = ".laterdog-restoring-";
 const HASH = /^[a-f0-9]{64}$/;
 const NEEDLE = /^[A-Za-z0-9_.-]{8,200}$/;
@@ -102,7 +105,12 @@ async function writeAll(handle, bytes, position) {
   return position + written;
 }
 
-export function createArchiver({ root, store, owner = null, log = () => {}, now = Date.now, canRemove = async () => true, archiveCodexSessions = false, previousBackupSecret=process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET }) {
+async function diskFree(root) {
+  const disk = await statfs(root);
+  return Number(disk.bavail) * Number(disk.bsize);
+}
+
+export function createArchiver({ root, store, owner = null, log = () => {}, now = Date.now, canRemove = async () => true, archiveCodexSessions = false, previousBackupSecret=process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, freeBytes = () => diskFree(root) }) {
   let index = null;
   const highQueue = [];
   const lowQueue = [];
@@ -193,7 +201,7 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
       for (const { path, entry } of ready) {
         const prior = current.entries[path];
         const { history = [], ...version } = prior ?? {};
-        next.entries[path] = prior ? { ...entry, history: [...history, version] } : entry;
+        next.entries[path] = prior ? { ...entry, history: [...history, version].slice(-MAX_HISTORY) } : entry;
       }
       await store.putArchiveIndex(next);
       const saved = parseIndex(await store.archiveIndex());
@@ -297,6 +305,7 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     let restored = 0;
     let bytes = 0;
     let failed = 0;
+    let refused = 0;
     if (!matches.length) return { restored, bytes, failed, paths: [] };
     const next = { version: ARCHIVE_VERSION, entries: { ...current.entries } };
     const paths = [];
@@ -305,6 +314,11 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
         const existing = await lstat(join(root, path)).catch(() => null);
         if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("unsafe restore target");
         if (!existing) {
+          const free = await freeBytes().catch(() => Number.POSITIVE_INFINITY);
+          if (free - entry.size < RESTORE_KEEP_FREE_BYTES) {
+            refused += 1;
+            continue;
+          }
           await bringBack(path, entry);
           restored += 1;
           bytes += entry.size;
@@ -324,7 +338,8 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     } catch (error) {
       log(`could not record restored files: ${error.message}`);
     }
-    return { restored, bytes, failed, paths };
+    if (refused) log(`kept ${refused} archived file(s) in storage: the disk is too full to bring them back now`);
+    return { restored, bytes, failed: failed + refused, paths, ...(refused ? { refused, reason: NO_ROOM_TO_RESTORE } : {}) };
   }, "high");
 
 

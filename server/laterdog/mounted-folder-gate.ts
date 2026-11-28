@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { mountGuard } from "./dog-mounts.ts";
 
 export const MOUNTED_FOLDER_ANSWER_MS = 5_000;
 export const MOUNTED_FOLDER_STALL_RECHECK_MS = 15_000;
@@ -21,6 +22,7 @@ export interface MountedFolderGateOptions {
   recheckMs?: number;
   now?: () => number;
   active?: () => boolean;
+  unavailable?: (path: string) => boolean;
 }
 
 export function mountedFoldersActive(): boolean {
@@ -33,6 +35,7 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
   const recheckMs = options.recheckMs ?? MOUNTED_FOLDER_STALL_RECHECK_MS;
   const now = options.now ?? Date.now;
   const active = options.active ?? mountedFoldersActive;
+  const unavailable = options.unavailable ?? (() => false);
   const inFlight = new Map<string, Promise<void>>();
   const stalledAt = new Map<string, number>();
 
@@ -49,6 +52,7 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
 
   async function answers(path: string): Promise<boolean> {
     if (!active()) return true;
+    if (unavailable(path)) return false;
     const stalled = stalledAt.get(path);
     if (stalled !== undefined && inFlight.has(path) && now() - stalled < recheckMs) return false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -83,4 +87,6 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
   return { answers, require, wait, stalledPaths: () => [...stalledAt.keys()] };
 }
 
-export const mountedFolderGate = createMountedFolderGate();
+export const mountedFolderGate = createMountedFolderGate({
+  unavailable: (path) => { const trouble = mountGuard.trouble(path); return trouble === "down" || trouble === "busy"; },
+});
