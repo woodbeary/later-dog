@@ -13,7 +13,7 @@ export const RESULT_RETRY_MS = Object.freeze([1000, 3000, 10_000, 20_000]);
 export function linkBlip(error) {
   if (error?.problem) return false;
   if (error?.home) return true;
-  if (typeof error?.status === "number") return error.status >= 500;
+  if (typeof error?.status === "number") return error.status >= 500 || error.status === 429;
   return error?.name !== "AbortError";
 }
 
