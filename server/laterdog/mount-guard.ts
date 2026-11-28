@@ -72,6 +72,7 @@ interface FolderState {
 
 export interface RunOptions {
   patienceMs?: number;
+  op?: string;
 }
 
 export interface MountGuard {
@@ -267,7 +268,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     const late = new Promise<ComputerState>((resolve) => { const timer = setTimeout(() => resolve("unknown"), MOUNT_STATE_ASK_MS); timer.unref?.(); });
     return troubleOf(await Promise.race([asked, late]));
   };
-  const guarded = async <T>(folder: string, state: FolderState, op: () => Promise<T>): Promise<T> => {
+  const guarded = async <T>(folder: string, state: FolderState, op: () => Promise<T>, label = "call"): Promise<T> => {
     const slot = await acquire(folder, state);
     const began = now();
     const work = Promise.resolve().then(op);
@@ -284,30 +285,30 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       }
       const code = String((error as NodeJS.ErrnoException).code);
       const trouble = await classify(folder, state);
-      trip(folder, state, trouble, `${code} after ${Math.round((now() - began) / 100) / 10} s`);
+      trip(folder, state, trouble, `${label} ${code} after ${Math.round((now() - began) / 100) / 10} s`);
       throw unavailable(folder, trouble);
     }
   };
   const recovered = (folder: string, state: FolderState): Promise<boolean> => {
     if (state.trouble === "down" && state.running > 0) return Promise.resolve(false);
-    state.probing ??= guarded(folder, state, () => probe(folder)).then(() => true, (error: unknown) => !(error instanceof MountDown)).finally(() => { state.probing = null; });
+    state.probing ??= guarded(folder, state, () => probe(folder), "probe").then(() => true, (error: unknown) => !(error instanceof MountDown)).finally(() => { state.probing = null; });
     return state.probing;
   };
-  const once = async <T>(path: string, op: () => Promise<T>): Promise<T> => {
+  const once = async <T>(path: string, op: () => Promise<T>, label?: string): Promise<T> => {
     const folder = folderOf(path);
     if (!folder) return op();
     const state = stateOf(folder);
     if (state.downUntil > now()) throw unavailable(folder, state.trouble ?? "down");
     if (state.trouble !== null && !(await recovered(folder, state))) throw unavailable(folder, state.trouble ?? "down");
-    return guarded(folder, state, op);
+    return guarded(folder, state, op, label);
   };
   const run = async <T>(path: string, op: () => Promise<T>, runOptions: RunOptions = {}): Promise<T> => {
     const patienceMs = runOptions.patienceMs ?? 0;
-    if (patienceMs <= 0) return once(path, op);
+    if (patienceMs <= 0) return once(path, op, runOptions.op);
     const deadline = Date.now() + patienceMs;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await once(path, op);
+        return await once(path, op, runOptions.op);
       } catch (error) {
         if (!(error instanceof MountDown)) throw error;
         const left = deadline - Date.now();
@@ -353,7 +354,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
         await wakeTurn();
         try {
           if (warm) await untilFolderAnswers(warm, MOUNT_WAKE_PATIENCE_MS);
-          else await run(folder, () => probe(folder), { patienceMs: MOUNT_WAKE_PATIENCE_MS });
+          else await run(folder, () => probe(folder), { patienceMs: MOUNT_WAKE_PATIENCE_MS, op: "wake" });
           return true;
         } catch {
           return false;
@@ -394,21 +395,21 @@ export function mountFiles(guard: MountGuard): MountFiles {
         const found = await lstat(path).catch((error: unknown) => { if (missing(error)) return null; throw error; });
         if (found?.isDirectory()) return;
         await mkdir(path, { recursive: true, mode: 0o700 });
-      });
+      }, { op: "mkdir" });
     },
-    readText: (path) => guard.run(path, () => readFile(path, "utf8").catch((error: unknown) => { if (missing(error)) return null; throw error; })),
-    lstat: (path) => guard.run(path, (): Promise<Stats | null> => lstat(path).catch((error: unknown) => { if (missing(error)) return null; throw error; })),
-    realpath: (path) => guard.run(path, () => realpath(path)),
+    readText: (path) => guard.run(path, () => readFile(path, "utf8").catch((error: unknown) => { if (missing(error)) return null; throw error; }), { op: "read" }),
+    lstat: (path) => guard.run(path, (): Promise<Stats | null> => lstat(path).catch((error: unknown) => { if (missing(error)) return null; throw error; }), { op: "lstat" }),
+    realpath: (path) => guard.run(path, () => realpath(path), { op: "realpath" }),
     async writeAtomic(path, data) {
       await guard.run(path, async () => {
         const temporary = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
         await writeFile(temporary, data, { mode: 0o600 });
         await rename(temporary, path).catch(async (error: unknown) => { await unlink(temporary).catch(() => {}); throw error; });
-      });
+      }, { op: "write" });
     },
-    async unlink(path) { await guard.run(path, () => unlink(path).catch((error: unknown) => { if (!missing(error)) throw error; })); },
-    statOf: (path) => guard.run(path, (): Promise<Stats> => stat(path)),
-    list: (path) => guard.run(path, () => readdir(path).catch((error: unknown) => { if (missing(error)) return [] as string[]; throw error; })),
-    async remove(path) { await guard.run(path, () => rm(path, { recursive: true, force: true })); },
+    async unlink(path) { await guard.run(path, () => unlink(path).catch((error: unknown) => { if (!missing(error)) throw error; }), { op: "unlink" }); },
+    statOf: (path) => guard.run(path, (): Promise<Stats> => stat(path), { op: "stat" }),
+    list: (path) => guard.run(path, () => readdir(path).catch((error: unknown) => { if (missing(error)) return [] as string[]; throw error; }), { op: "list" }),
+    async remove(path) { await guard.run(path, () => rm(path, { recursive: true, force: true }), { op: "remove" }); },
   };
 }
