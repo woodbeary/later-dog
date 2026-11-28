@@ -55,6 +55,8 @@ export interface MountGuardOptions {
   now?: () => number;
   probe?: (folder: string) => Promise<unknown>;
   computerState?: (folder: string) => Promise<ComputerState>;
+  wakeComputer?: (folder: string, budgetMs: number) => Promise<unknown>;
+  firstOpenMs?: number;
   log?: (line: string) => void;
 }
 
@@ -68,11 +70,14 @@ interface FolderState {
   downSince: number;
   probing: Promise<boolean> | null;
   waking: Promise<boolean> | null;
+  computer: Promise<void> | null;
+  openedFirst: boolean;
 }
 
 export interface RunOptions {
   patienceMs?: number;
   op?: string;
+  needsComputer?: boolean;
 }
 
 export interface MountGuard {
@@ -94,6 +99,9 @@ export const MOUNT_WAKES_IN_ALL = 4;
 export const MOUNT_OP_SLOW_MS = 1_000;
 export const MOUNT_WAKE_PATIENCE_MS = 90_000;
 export const MOUNT_STATE_ASK_MS = 3_000;
+export const MOUNT_WRITE_PATIENCE_MS = 60_000;
+export const MOUNT_FIRST_OPEN_MS = 45_000;
+export const MOUNT_COMPUTER_WAKE_MS = 240_000;
 export const BACKOFF_FIRST_MS = 250;
 export const BACKOFF_MAX_MS = 8_000;
 const TROUBLE_COOL_SHARE: Record<FolderTrouble, number> = { busy: 0.4, waking: 1, down: 1 };
@@ -172,13 +180,13 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const stateOf = (folder: string): FolderState => {
     let found = folders.get(folder);
     if (!found) {
-      found = { running: 0, waiting: 0, ops: new Set(), downUntil: 0, trouble: null, streak: 0, downSince: 0, probing: null, waking: null };
+      found = { running: 0, waiting: 0, ops: new Set(), downUntil: 0, trouble: null, streak: 0, downSince: 0, probing: null, waking: null, computer: null, openedFirst: true };
       folders.set(folder, found);
     }
     return found;
   };
   const forgetIfQuiet = (folder: string, state: FolderState) => {
-    if (state.running || state.waiting || state.ops.size || state.trouble || state.probing || state.waking) return;
+    if (state.running || state.waiting || state.ops.size || state.trouble || state.probing || state.waking || state.computer || !state.openedFirst) return;
     if (folders.get(folder) === state) folders.delete(folder);
   };
   const waiters = new Set<{ folder: string; take: () => boolean }>();
@@ -215,8 +223,8 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     state.downUntil = 0;
     forgetIfQuiet(folder, state);
   };
-  const timed = <T>(work: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(Object.assign(new Error("The folder did not answer in time."), { code: "ETIMEDOUT" })), timeoutMs);
+  const timed = <T>(work: Promise<T>, limitMs = timeoutMs): Promise<T> => new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Object.assign(new Error("The folder did not answer in time."), { code: "ETIMEDOUT" })), limitMs);
     timer.unref?.();
     work.then((value) => { clearTimeout(timer); resolve(value); }, (error: unknown) => { clearTimeout(timer); reject(error); });
   });
@@ -262,7 +270,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   };
   const tripping = (error: unknown) => TRIPPING.has(String((error as NodeJS.ErrnoException | null)?.code));
   const classify = async (folder: string, state: FolderState): Promise<FolderTrouble> => {
-    if (state.waking) return "waking";
+    if (state.waking || state.computer || !state.openedFirst) return "waking";
     if (!options.computerState) return "down";
     const asked = options.computerState(folder).catch((): ComputerState => "unknown");
     const late = new Promise<ComputerState>((resolve) => { const timer = setTimeout(() => resolve("unknown"), MOUNT_STATE_ASK_MS); timer.unref?.(); });
@@ -271,10 +279,12 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const guarded = async <T>(folder: string, state: FolderState, op: () => Promise<T>, label = "call"): Promise<T> => {
     const slot = await acquire(folder, state);
     const began = now();
+    const first = !state.openedFirst;
     const work = Promise.resolve().then(op);
     work.then(() => release(folder, state, slot), () => release(folder, state, slot));
+    if (first) void work.then(() => { state.openedFirst = true; }, () => { state.openedFirst = true; });
     try {
-      const value = await timed(work);
+      const value = await timed(work, first ? options.firstOpenMs ?? MOUNT_FIRST_OPEN_MS : timeoutMs);
       answered(folder, state);
       return value;
     } catch (error) {
@@ -294,21 +304,48 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     state.probing ??= guarded(folder, state, () => probe(folder), "probe").then(() => true, (error: unknown) => !(error instanceof MountDown)).finally(() => { state.probing = null; });
     return state.probing;
   };
-  const once = async <T>(path: string, op: () => Promise<T>, label?: string): Promise<T> => {
+  const computerUp = async (folder: string, state: FolderState, patienceMs: number): Promise<void> => {
+    if (!options.wakeComputer || !options.computerState) return;
+    if (!state.computer) {
+      const began = now();
+      state.computer = (async () => {
+        const current = await options.computerState!(folder).catch((): ComputerState => "unknown");
+        if (current === "running" || current === "unknown") return;
+        log(`mount guard: waking ${folder}'s computer (${current}) before writing to it`);
+        await wakeTurn();
+        try { await options.wakeComputer!(folder, MOUNT_COMPUTER_WAKE_MS); } finally { wakeDone(); }
+        state.openedFirst = false;
+        log(`mount guard: ${folder}'s computer is up after ${Math.round((now() - began) / 1000)} s`);
+      })().finally(() => { state.computer = null; });
+      void state.computer.catch(() => undefined);
+    }
+    const waited = state.computer;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), Math.max(0, patienceMs)); timer.unref?.(); });
+    try {
+      const outcome = await Promise.race([waited.then(() => "up" as const, () => "failed" as const), late]);
+      if (outcome !== "up") throw new MountWaking(folder);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const once = async <T>(path: string, op: () => Promise<T>, label?: string, needsComputer = false, patienceMs = 0): Promise<T> => {
     const folder = folderOf(path);
     if (!folder) return op();
     const state = stateOf(folder);
+    if (needsComputer) await computerUp(folder, state, patienceMs > 0 ? patienceMs : MOUNT_WRITE_PATIENCE_MS);
     if (state.downUntil > now()) throw unavailable(folder, state.trouble ?? "down");
     if (state.trouble !== null && !(await recovered(folder, state))) throw unavailable(folder, state.trouble ?? "down");
     return guarded(folder, state, op, label);
   };
   const run = async <T>(path: string, op: () => Promise<T>, runOptions: RunOptions = {}): Promise<T> => {
     const patienceMs = runOptions.patienceMs ?? 0;
-    if (patienceMs <= 0) return once(path, op, runOptions.op);
+    const needsComputer = runOptions.needsComputer === true;
+    if (patienceMs <= 0) return once(path, op, runOptions.op, needsComputer);
     const deadline = Date.now() + patienceMs;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await once(path, op, runOptions.op);
+        return await once(path, op, runOptions.op, needsComputer, Math.max(0, deadline - Date.now()));
       } catch (error) {
         if (!(error instanceof MountDown)) throw error;
         const left = deadline - Date.now();
@@ -341,7 +378,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       const folder = folderOf(path);
       const state = folder === null ? undefined : folders.get(folder);
       if (!state) return null;
-      if (state.waking) return "waking";
+      if (state.waking || state.computer) return "waking";
       return state.downUntil > now() ? state.trouble : null;
     },
     run,
@@ -405,9 +442,9 @@ export function mountFiles(guard: MountGuard): MountFiles {
         const temporary = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
         await writeFile(temporary, data, { mode: 0o600 });
         await rename(temporary, path).catch(async (error: unknown) => { await unlink(temporary).catch(() => {}); throw error; });
-      }, { op: "write" });
+      }, { op: "write", needsComputer: true });
     },
-    async unlink(path) { await guard.run(path, () => unlink(path).catch((error: unknown) => { if (!missing(error)) throw error; }), { op: "unlink" }); },
+    async unlink(path) { await guard.run(path, () => unlink(path).catch((error: unknown) => { if (!missing(error)) throw error; }), { op: "unlink", needsComputer: true }); },
     statOf: (path) => guard.run(path, (): Promise<Stats> => stat(path), { op: "stat" }),
     list: (path) => guard.run(path, () => readdir(path).catch((error: unknown) => { if (missing(error)) return [] as string[]; throw error; }), { op: "list" }),
     async remove(path) { await guard.run(path, () => rm(path, { recursive: true, force: true }), { op: "remove" }); },

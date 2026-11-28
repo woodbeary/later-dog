@@ -27,12 +27,24 @@ export function folderOwner(folder: string): string | null {
 async function ownerComputer(folder: string): Promise<ComputerState> {
   const owner = folderOwner(folder);
   if (!owner) return "unknown";
-  const { jobComputer } = await import("../computers.ts");
+  const [{ computersSelected }, { jobComputer }] = await Promise.all([import("./cloud-computers.ts"), import("../computers.ts")]);
+  if (!computersSelected()) return "unknown";
   const found = await jobComputer(owner);
   return found.state === "unsure" ? "starting" : found.state;
 }
 
-export const mountGuard = createMountGuard({ roots: () => [WORKSPACES_DIR], chatRoots: () => [TASK_WORKSPACES_DIR], folders: () => mountedFolders, computerState: ownerComputer });
+async function wakeOwnerComputer(folder: string, budgetMs: number): Promise<void> {
+  const owner = folderOwner(folder);
+  if (!owner) return;
+  const { engineComputer } = await import("../computers.ts");
+  await engineComputer(owner, AbortSignal.timeout(budgetMs));
+}
+
+export const mountGuard = createMountGuard({
+  roots: () => [WORKSPACES_DIR], chatRoots: () => [TASK_WORKSPACES_DIR], folders: () => mountedFolders,
+  computerState: (folder) => dogFoldersMounted() ? ownerComputer(folder) : Promise.resolve("unknown"),
+  wakeComputer: wakeOwnerComputer,
+});
 export const dogFiles = mountFiles(mountGuard);
 
 export function dogFoldersMounted(): boolean {

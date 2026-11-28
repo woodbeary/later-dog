@@ -252,6 +252,47 @@ describe("many dogs' folders answering at once", () => {
   });
 });
 
+describe("writing to a dog's folder while its computer sleeps", () => {
+  it("wakes the computer once, outside the file system, then gives the first call time to open the folder", async () => {
+    let state: ComputerState = "asleep";
+    let wakes = 0;
+    const lines: string[] = [];
+    const guard = createMountGuard({
+      roots: () => [ROOT], timeoutMs: 30, firstOpenMs: 1_000,
+      computerState: async () => state,
+      wakeComputer: async () => { wakes += 1; await new Promise((resolve) => setTimeout(resolve, 80)); state = "running"; },
+      log: (line) => lines.push(line),
+    });
+    const write = (name: string) => guard.run(`${ROOT}/sleeper/${name}`, () => new Promise<string>((resolve) => setTimeout(() => resolve(name), 120)), { op: "write", needsComputer: true });
+    expect(guard.trouble(`${ROOT}/sleeper`)).toBeNull();
+    const writes = Promise.all([write("a"), write("b")]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(guard.trouble(`${ROOT}/sleeper`)).toBe("waking");
+    expect(await writes).toEqual(["a", "b"]);
+    expect(wakes).toBe(1);
+    expect(lines.some((line) => line.includes("computer is up"))).toBe(true);
+    expect(await guard.run(`${ROOT}/sleeper/c`, () => fast("c"), { op: "write", needsComputer: true })).toBe("c");
+    expect(wakes).toBe(1);
+  });
+
+  it("says waking when the computer does not come up within the caller's patience, and never touches the folder", async () => {
+    const op = vi.fn(fast);
+    const guard = createMountGuard({ roots: () => [ROOT], computerState: async () => "asleep", wakeComputer: () => new Promise(() => {}) });
+    const began = Date.now();
+    const error = await guard.run(`${ROOT}/deep/x`, op, { op: "write", needsComputer: true, patienceMs: 100 }).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(MountWaking);
+    expect(op).not.toHaveBeenCalled();
+    expect(Date.now() - began).toBeLessThan(2_000);
+  });
+
+  it("reads a sleeping dog's folder without waking its computer", async () => {
+    let wakes = 0;
+    const guard = createMountGuard({ roots: () => [ROOT], computerState: async () => "asleep", wakeComputer: async () => { wakes += 1; } });
+    expect(await guard.run(`${ROOT}/cold/MEMORY.md`, () => fast("notes"), { op: "read" })).toBe("notes");
+    expect(wakes).toBe(0);
+  });
+});
+
 describe("Claude's working-folder lookup on mounted dog folders", () => {
   it("does not resolve links on a mounted dog folder, so a stuck folder cannot hold the home", async () => {
     const { onMountedDogFolder } = await import("./claude-project.ts");
