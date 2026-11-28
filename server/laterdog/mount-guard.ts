@@ -265,7 +265,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     timer = setTimeout(() => { finish(); reject(new MountBusy(folder)); forgetIfQuiet(folder, state); }, queueMs);
     timer.unref?.();
   });
-  const release = (folder: string, state: FolderState, slot: Slot) => {
+  const release = (state: FolderState, slot: Slot) => {
     clearTimeout(slot.slow);
     if (slot.slowed) state.slow -= 1;
     state.running -= 1;
@@ -290,7 +290,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     const began = now();
     const first = !state.openedFirst;
     const work = Promise.resolve().then(op);
-    work.then(() => release(folder, state, slot), () => release(folder, state, slot));
+    work.then(() => release(state, slot), () => release(state, slot));
     if (first) void work.then(() => { state.openedFirst = true; }, () => { state.openedFirst = true; });
     try {
       const value = await timed(work, first ? options.firstOpenMs ?? MOUNT_FIRST_OPEN_MS : timeoutMs);
