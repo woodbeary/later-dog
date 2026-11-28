@@ -5,7 +5,7 @@ const node = (id: string, extra: Partial<DigestNode> = {}): DigestNode =>
   ({ id, botId: "lead", threadId: "lead-chat", parentId: `p-${id}`, status: "queued", createdAt: Number(id.replace(/\D/g, "")) || 0, ...extra });
 
 describe("lead inbox digest", () => {
-  it("folds only queued direct messages for the same chat, oldest first, up to the cap", () => {
+  it("folds only queued direct messages for the same chat, one per sending turn, oldest first, up to the cap", () => {
     const lead = node("n1");
     const others = [node("n5"), node("n3"), node("n4", { threadId: "other" }), node("n6", { groupId: "room" }), node("n7", { status: "running" }),
       node("n8", { retried: true }), node("n9", { parentId: undefined }), node("n2", { botId: "someone" }), node("n10")];
@@ -14,6 +14,8 @@ describe("lead inbox digest", () => {
     expect(digestBatch(lead, others, (n) => n.id === "n5").map(n => n.id)).toEqual(["n3", "n10"]);
     expect(digestBatch(node("g", { groupId: "room" }), others, () => false)).toEqual([]);
     expect(digestBatch(node("r", { status: "resume" }), others, () => false)).toEqual([]);
+    const sameTurn = [node("s2", { parentId: "p-s1" }), node("s3", { parentId: "p-other" }), node("s4", { parentId: "p-other" })];
+    expect(digestBatch(node("s1"), sameTurn, () => false).map(n => n.id)).toEqual(["s3"]);
   });
 
   it("writes one turn that lists every message with its sender and whether a reply is wanted", () => {

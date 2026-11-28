@@ -25,8 +25,11 @@ export function joinsDigest(lead: DigestNode, other: DigestNode, parentHolds: (n
 export function digestBatch<T extends DigestNode>(lead: T, nodes: Iterable<T>, parentHolds: (node: T) => boolean, max = DIGEST_MAX_LETTERS): T[] {
   if (lead.groupId || !lead.parentId || lead.status !== "queued") return [];
   const order = (node: T) => node.orderAt ?? node.createdAt;
+  const asked = new Set([lead.parentId]);
   return [...nodes].filter((node) => joinsDigest(lead, node, (held) => parentHolds(held as T)))
-    .sort((a, b) => order(a) - order(b)).slice(0, Math.max(0, max - 1));
+    .sort((a, b) => order(a) - order(b))
+    .filter((node) => !asked.has(node.parentId) && Boolean(asked.add(node.parentId)))
+    .slice(0, Math.max(0, max - 1));
 }
 
 export interface DigestLetter {
