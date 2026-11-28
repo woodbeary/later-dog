@@ -7,6 +7,7 @@ import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngine
 import { createHash } from "node:crypto";
 import { inProcessProxy, type ProxyHandle } from "./in-process-proxies.ts";
 import { answerHook, hookBudget, laterdogHookTarget } from "../hooks/hook-answer.ts";
+import { EngineStartTimeline } from "./engine-start-timeline.ts";
 
 export interface EngineLink extends EventEmitter {
   opening?: boolean;
@@ -202,6 +203,7 @@ export class RemoteSession extends EventEmitter {
   }
 
   readonly startSteps: Array<[string, number]> = [];
+  readonly timeline = new EngineStartTimeline();
 
   #step(name: string, since: number): number {
     const now = performance.now();
@@ -298,6 +300,7 @@ export class RemoteSession extends EventEmitter {
     if (body?.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
     if (!body?.started) throw new Error("The cloud computer gave an unexpected answer to the engine launch.");
     this.#step("launched", mark);
+    this.timeline.launched();
     if (this.#exited) return;
     if (this.#closed || this.#fileAbort.signal.aborted) throw new Error("The connection to the cloud computer ended before the engine could be used.");
     this.#started = true;
@@ -353,7 +356,7 @@ export class RemoteSession extends EventEmitter {
       }
       case "ready": this.#relayHearsWork = frame.working === true; this.emit("relay-ready"); return;
       case "reply": { const pending = this.#pending.get(frame.id); this.#pending.delete(frame.id); pending?.resolve(frame.body); return; }
-      case "stdout": this.emit("stdout", Buffer.from(frame.data, "base64")); return;
+      case "stdout": this.timeline.mark("first output"); this.emit("stdout", Buffer.from(frame.data, "base64")); return;
       case "stderr": this.emit("stderr", Buffer.from(frame.data, "base64")); return;
       case "native_error": this.emit("stderr", Buffer.from("The engine reported a process error on the cloud computer.\n")); return;
       case "native_exit": this.#exit(Number.isInteger(frame.code) ? frame.code : null, typeof frame.signal === "string" ? frame.signal : null); return;
@@ -377,7 +380,7 @@ export class RemoteSession extends EventEmitter {
         this.emit("checkpoint", frame.id);
         this.#send({ type: "ack", id: frame.id });
         return;
-      case "proxy_open": this.#openProxy(String(frame.id), String(frame.name)); return;
+      case "proxy_open": this.timeline.toolServerOpened(); this.#openProxy(String(frame.id), String(frame.name)); return;
       case "proxy_stdin": this.#proxies.get(String(frame.id))?.write(Buffer.from(frame.data, "base64")); return;
       case "proxy_end": this.#proxies.get(String(frame.id))?.end(); return;
       case "proxy_close": { const proxy = this.#proxies.get(String(frame.id)); this.#proxies.delete(String(frame.id)); proxy?.kill(); return; }
@@ -411,7 +414,9 @@ export class RemoteSession extends EventEmitter {
     const target = laterdogHookTarget(command);
     if (target) {
       const env = this.#launch.hookEnv;
+      const asked = performance.now();
       const answer = await answerHook({ ...target, payload, budgetMs: hookBudget(env), requireReply: env.LATERDOG_REQUIRE_HOOK_REPLY === "1" });
+      this.timeline.hookAnswered(performance.now() - asked);
       if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: answer.stdout, stderr: "", code: answer.code } });
       return;
     }
@@ -480,6 +485,7 @@ export class EngineProcess extends EventEmitter {
   #markClosed!: () => void;
 
   get preparationProgressAt(): number { return this.#remote?.checkpointProgressAt ?? 0; }
+  get startTimeline(): EngineStartTimeline | null { return this.#remote?.timeline ?? null; }
 
   constructor(remote: RemoteSession, fallback?: () => ChildProcess, onPlaced?: (where: "computer" | "home", why?: string) => void) {
     super();
