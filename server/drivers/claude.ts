@@ -14,7 +14,7 @@ import { dogFiles } from "../laterdog/dog-mounts.ts";
 import { claudeSignInRefresh, plainEnvironment } from "../laterdog/claude-sign-in-refresh.ts";
 import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
 import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts";
-import { toolServerChanges } from "../laterdog/engine-restart-reason.ts";
+import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
 import { claudeResumeRefusal, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
@@ -1505,7 +1505,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           if (live.turn || live.helpers.running()) throw new Error("The previous engine is still working.");
           appendNative(threadId, { dir: "out", source: "claude.session", msg: turn.sessionReset ? { close: "context reset" } : { changed } });
           const servers = changed.includes("mcpServers") ? toolServerChanges(live.argsParts.mcpServers, argsParts.mcpServers) : "";
-          notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} restarts: ${turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}${servers ? ` (${servers})` : ""}`}`);
+          const groups = changed.includes("system") ? promptChanges(live.argsParts.system, argsParts.system) : "";
+          notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} restarts: ${turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}${groups ? ` (instructions: ${groups})` : ""}${servers ? ` (tools: ${servers})` : ""}`}`);
           await warmEngines.retire(ownershipKey(threadId), live);
           checkStart();
         }

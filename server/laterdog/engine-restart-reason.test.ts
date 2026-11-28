@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toolServerChanges } from "./engine-restart-reason.ts";
+import { promptChanges, toolServerChanges } from "./engine-restart-reason.ts";
 
 const key = (servers: unknown) => JSON.stringify(servers);
 
@@ -14,5 +14,13 @@ describe("tool server changes", () => {
     const same = key({ agents: { command: "node", env: { BOT: "b" } } });
     expect(toolServerChanges(same, same)).toBe("");
     expect(toolServerChanges(undefined, "not json")).toBe("");
+  });
+});
+
+describe("prompt changes", () => {
+  it("names the instruction groups that differ between two launches, never their text", () => {
+    const prompt = (team: string) => JSON.stringify(`Identity\n\n<work>\nDo good work.\n</work>\n\n<team>\n${team}\n</team>`);
+    expect(promptChanges(prompt("Ask teammates."), prompt("Ask teammates. A teammate asked this turn."))).toBe("team");
+    expect(promptChanges(prompt("same"), prompt("same"))).toBe("");
   });
 });

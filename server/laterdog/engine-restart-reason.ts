@@ -28,3 +28,19 @@ export function toolServerChanges(before: string | undefined, after: string | un
   }
   return changes.join("; ");
 }
+
+const promptGroups = (value: string | undefined): Map<string, string> => {
+  let text = "";
+  try { text = String(JSON.parse(value ?? "null") ?? ""); } catch {}
+  const groups = new Map<string, string>();
+  const first = text.search(/\n\n<[a-z][\w-]*>\n/);
+  groups.set("opening", first < 0 ? text : text.slice(0, first));
+  for (const match of text.matchAll(/\n\n<([a-z][\w-]*)>\n([\s\S]*?)\n<\/\1>/g)) groups.set(match[1], (groups.get(match[1]) ?? "") + match[2]);
+  return groups;
+};
+
+export function promptChanges(before: string | undefined, after: string | undefined): string {
+  const was = promptGroups(before);
+  const now = promptGroups(after);
+  return [...new Set([...was.keys(), ...now.keys()])].filter((name) => was.get(name) !== now.get(name)).join(" ");
+}
