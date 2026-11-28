@@ -346,7 +346,6 @@ export function createMacQueue(options: MacQueueOptions = {}) {
             log(`mac queue: sent ${asker.dog}'s build or test to its own computer instead of the Mac`);
             return macQueueResult({ ran: false, needs_mac: false, note: portableNote() });
           }
-          portableAsked.delete(key);
         }
         if (kind !== "light") {
           const claimed = await heavySlot(computer, asker, operation.command, peek);
