@@ -123,3 +123,31 @@ it("asks the account's own CLI for a model the service refuses, from the account
   await runClaudeSignInCheck(a.renewal);
   expect(readSavedClaudeSignIn(a.file)).toEqual({ kind: "token", expiresAt: expect.any(Number), refreshable: true });
 });
+
+it("remembers a signed-out account across a restart until a new sign-in is saved", async () => {
+  const a = account(Date.now() - 60_000, "");
+  const kept = join(a.base, "signed-out.json");
+  const before = createClaudeSignInRefresh({ run: async () => {} });
+  before.keepIn(kept);
+  expect(await before.ensure("jacob", a.renewal)).toBe("signed-out");
+  const after = createClaudeSignInRefresh({ run: async () => {} });
+  after.keepIn(kept);
+  expect(after.signedOut("jacob")).toBe(true);
+  a.save(Date.now() + 8 * HOUR);
+  expect(after.signedOut("jacob")).toBe(false);
+});
+
+it("marks an account with no saved sign-in as signed out on its first check, without running the CLI", async () => {
+  const a = account(Date.now() + HOUR);
+  rmSync(a.file);
+  let runs = 0;
+  const changed: string[] = [];
+  const refresh = createClaudeSignInRefresh({ run: async () => { runs += 1; }, everyMs: 3_600_000, firstCheckAfterMs: 10 });
+  refresh.onChange((instanceId) => changed.push(instanceId));
+  const stop = refresh.watch("jacob", () => a.renewal);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(refresh.signedOut("jacob")).toBe(true);
+  expect(changed).toEqual(["jacob"]);
+  expect(runs).toBe(0);
+  stop();
+});
