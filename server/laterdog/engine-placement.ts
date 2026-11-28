@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { EventEmitter } from "node:events";
 import type { EngineFileRoot } from "./engine-files.ts";
 import { claudeRenewer, type ClaudeRenewal } from "./engine-renewal.ts";
+import { SignInNeededError } from "./sign-in-needed.ts";
 import { CLAUDE_LEND_MIN_LEFT_MS, claudeSignInRefresh, plainEnvironment } from "./claude-sign-in-refresh.ts";
 import { claudeSignInAgainMessage } from "./claude-refresh-lock.ts";
 import { EngineProcess, RemoteSession, type EngineLink, type PushedFile, type RemoteLaunch, type StdioSpec } from "./engine-remote.ts";
@@ -145,7 +146,7 @@ export function engineCliPackage(resolvedCommand: string, path: string | undefin
 
 export async function lendableClaudeSignIn(instanceId: string, cliCommand: string, env: NodeJS.ProcessEnv, account?: string): Promise<void> {
   const outcome = await claudeSignInRefresh.ensure(instanceId, { command: cliCommand, env: plainEnvironment(env) });
-  if (outcome === "signed-out") throw new Error(`${claudeSignInAgainMessage(account)} No prompt was sent.`);
+  if (outcome === "signed-out") throw new SignInNeededError(instanceId, `${claudeSignInAgainMessage(account)} No prompt was sent.`);
 }
 
 export function scopedClaudeCredential(text: string, now = Date.now(), minLeftMs = CLAUDE_LEND_MIN_LEFT_MS): Buffer | null {
