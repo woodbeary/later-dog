@@ -48,6 +48,7 @@ export interface MountGuardOptions {
   queueMs?: number;
   perFolder?: number;
   inAll?: number;
+  threadsInAll?: number;
   wakesInAll?: number;
   slowMs?: number;
   folders?: () => readonly string[];
@@ -62,6 +63,7 @@ export interface MountGuardOptions {
 
 interface FolderState {
   running: number;
+  slow: number;
   waiting: number;
   ops: Set<Slot>;
   downUntil: number;
@@ -95,6 +97,7 @@ export const MOUNT_COOL_MAX_MS = 120_000;
 export const MOUNT_QUEUE_MS = 60_000;
 export const MOUNT_OPS_PER_FOLDER = 4;
 export const MOUNT_OPS_IN_ALL = 8;
+export const MOUNT_THREADS_IN_ALL = 12;
 export const MOUNT_WAKES_IN_ALL = 4;
 export const MOUNT_OP_SLOW_MS = 1_000;
 export const MOUNT_WAKE_PATIENCE_MS = 90_000;
@@ -108,6 +111,7 @@ const TROUBLE_COOL_SHARE: Record<FolderTrouble, number> = { busy: 0.4, waking: 1
 
 interface Slot {
   counted: boolean;
+  slowed: boolean;
   slow?: ReturnType<typeof setTimeout>;
 }
 
@@ -149,6 +153,8 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const queueMs = options.queueMs ?? MOUNT_QUEUE_MS;
   const perFolder = options.perFolder ?? MOUNT_OPS_PER_FOLDER;
   const inAll = options.inAll ?? MOUNT_OPS_IN_ALL;
+  const threadsInAll = options.threadsInAll ?? MOUNT_THREADS_IN_ALL;
+  let threadsRunning = 0;
   const wakesInAll = options.wakesInAll ?? MOUNT_WAKES_IN_ALL;
   const slowMs = options.slowMs ?? MOUNT_OP_SLOW_MS;
   const log = options.log ?? ((line: string) => console.error(line));
@@ -180,13 +186,13 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const stateOf = (folder: string): FolderState => {
     let found = folders.get(folder);
     if (!found) {
-      found = { running: 0, waiting: 0, ops: new Set(), downUntil: 0, trouble: null, streak: 0, downSince: 0, probing: null, waking: null, computer: null, openedFirst: true };
+      found = { running: 0, slow: 0, waiting: 0, ops: new Set(), downUntil: 0, trouble: null, streak: 0, downSince: 0, probing: null, waking: null, computer: null, openedFirst: true };
       folders.set(folder, found);
     }
     return found;
   };
   const forgetIfQuiet = (folder: string, state: FolderState) => {
-    if (state.running || state.waiting || state.ops.size || state.trouble || state.probing || state.waking || state.computer || !state.openedFirst) return;
+    if (state.running || state.slow || state.waiting || state.ops.size || state.trouble || state.probing || state.waking || state.computer || !state.openedFirst) return;
     if (folders.get(folder) === state) folders.delete(folder);
   };
   const waiters = new Set<{ folder: string; take: () => boolean }>();
@@ -235,13 +241,14 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       folder,
       take: () => {
         if (state.downUntil > now()) { finish(); reject(unavailable(folder, state.trouble ?? "down")); return true; }
-        if (state.running >= perFolder || runningInAll >= inAll) return false;
-        const slot: Slot = { counted: true };
+        if (state.running >= (state.slow > 0 ? 1 : perFolder) || runningInAll >= inAll || threadsRunning >= threadsInAll) return false;
+        const slot: Slot = { counted: true, slowed: false };
         state.running += 1;
+        threadsRunning += 1;
         state.ops.add(slot);
         runningInAll += 1;
         finish();
-        slot.slow = setTimeout(() => uncount(slot), slowMs);
+        slot.slow = setTimeout(() => { slot.slowed = true; state.slow += 1; uncount(slot); }, slowMs);
         slot.slow.unref?.();
         resolve(slot);
         return true;
@@ -260,7 +267,9 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   });
   const release = (folder: string, state: FolderState, slot: Slot) => {
     clearTimeout(slot.slow);
+    if (slot.slowed) state.slow -= 1;
     state.running -= 1;
+    threadsRunning -= 1;
     state.ops.delete(slot);
     if (slot.counted) {
       slot.counted = false;

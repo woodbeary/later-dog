@@ -174,6 +174,23 @@ describe("many dogs' folders answering at once", () => {
     expect(guard.state()).toEqual([]);
   });
 
+  it("never ties up more than twelve file threads in folders, and lets a slow folder run one call at a time", async () => {
+    const guard = createMountGuard({ roots: () => [ROOT], timeoutMs: 60_000, slowMs: 20 });
+    let started = 0;
+    const hung = () => { started += 1; return never(); };
+    const calls = Array.from({ length: 10 }, (_, dog) => Array.from({ length: 4 }, () => guard.run(`${ROOT}/hung-${dog}/f`, hung).catch(() => "down"))).flat();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(started).toBe(12);
+    const slowOne = createMountGuard({ roots: () => [ROOT], timeoutMs: 60_000, slowMs: 20 });
+    let inSlow = 0;
+    void slowOne.run(`${ROOT}/slow/a`, () => { inSlow += 1; return never(); });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    void slowOne.run(`${ROOT}/slow/b`, () => { inSlow += 1; return never(); });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inSlow).toBe(1);
+    void calls;
+  });
+
   it("says busy, without calling the folder down, when a call waits too long for its turn", async () => {
     const lines: string[] = [];
     const guard = createMountGuard({ roots: () => [ROOT], timeoutMs: 5_000, perFolder: 1, queueMs: 60, log: (line) => lines.push(line) });
