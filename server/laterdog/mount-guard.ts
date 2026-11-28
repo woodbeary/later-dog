@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type FolderTrouble = "down" | "busy" | "waking";
 
@@ -437,11 +437,10 @@ const missing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.cod
 export function mountFiles(guard: MountGuard): MountFiles {
   return {
     async mkdir(path) {
-      await guard.run(path, async () => {
-        const found = await lstat(path).catch((error: unknown) => { if (missing(error)) return null; throw error; });
-        if (found?.isDirectory()) return;
-        await mkdir(path, { recursive: true, mode: 0o700 });
-      }, { op: "mkdir" });
+      const found = await guard.run(path, () => lstat(path).catch((error: unknown) => { if (missing(error)) return null; throw error; }), { op: "lstat" });
+      if (found?.isDirectory()) return;
+      const folder = guard.folderOf(resolve(path));
+      await guard.run(path, () => mkdir(path, { recursive: true, mode: 0o700 }), { op: "mkdir", needsComputer: folder !== null && folder !== resolve(path) });
     },
     readText: (path) => guard.run(path, () => readFile(path, "utf8").catch((error: unknown) => { if (missing(error)) return null; throw error; }), { op: "read" }),
     lstat: (path) => guard.run(path, (): Promise<Stats | null> => lstat(path).catch((error: unknown) => { if (missing(error)) return null; throw error; }), { op: "lstat" }),
