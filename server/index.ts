@@ -878,7 +878,7 @@ import { fileEngineSummaries } from "./laterdog/engine-summaries.ts";
 import { createEngineSummaryWindows } from "./laterdog/engine-summary-window.ts";
 import { recallsThisTurn } from "./laterdog/session-start-recall.ts";
 import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
-import { createStallWatch, handoffWorking, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
+import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import type { TakeoverRequestCardData } from "../shared/takeover.ts";
@@ -6356,7 +6356,7 @@ const watchdog = new TurnWatchdog({
     const bot = botForThread(turn.botId, turn.threadId);
     const routineRun = routineRunForTurn(turn.threadId);
     void runningTurnInstance(bot, turn.threadId)?.adapter.interruptTurn(turn.threadId).catch(() => {});
-    const detail = turnStallDetail(turn, TURN_STALL_MS, watchdog.toolOverran(turn));
+    const detail = turn.reason ?? turnStallDetail(turn, TURN_STALL_MS, watchdog.toolOverran(turn));
     if (workSignals.stalled(turn.threadId)) announceHelpersChanged(turn.threadId);
     if (routineRun?.target === "bot") {
       routines?.failThread(turn.threadId, detail);
@@ -6605,6 +6605,7 @@ const stallWatch = createStallWatch({
     return {
       name: bot.name, path: store.messagesTail(threadId, 160).messages, now,
       busy: threadBusy(botId, threadId) || watchdog.watching(threadId) || directTurnDispatchClaims.has(threadId),
+      stuck: stuckTurn(botId, threadId),
       requestOpen: watchdog.snapshot(threadId)?.waitingOnHuman === true || delegatedNeedsYou(threadId),
       helpers: helpersWorkingIn(threadId) + computerJobs.count(threadId),
       usageWait: threadId in limitHold.waiting() || limitHold.waitsOnPerson(threadId) || batteryContinuationPending(threadId),
@@ -6623,10 +6624,33 @@ const stallWatch = createStallWatch({
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: startContinuation,
   changed: announceHelpersChanged,
+  unstick: endStuckTurn,
 }, { everyMs: Math.max(1_000, Number(process.env.LATERDOG_STALL_WATCH_MS) || 60_000), quietMs: Math.max(1_000, Number(process.env.LATERDOG_STALL_QUIET_MS) || 3 * 60_000),
   mode: stallWatchMode(process.env.LATERDOG_STALL_WATCH), ready: restartPickupDone });
 stallFacts = (threadId) => stallWatch.facts(threadId);
 stallWatch.start();
+function stuckTurn(botId: string, threadId: string): string | undefined {
+  if (!threadBusy(botId, threadId) || helpersWorkingIn(threadId) || computerJobs.count(threadId) || waitingOnPerson(threadId)) return undefined;
+  const watched = watchdog.snapshot(threadId);
+  if (!watched) return directTurnDispatchClaims.has(threadId) || store.taskByThread(botId, threadId)?.activity !== "working" ? undefined : "the chat stayed busy with no turn running";
+  if (!turnStartedAt.has(threadId) || watched.waitingOnComputer || watched.waitingOnHelpers || watched.toolsRunning?.size) return undefined;
+  if (Date.now() - watched.lastEventAt < NO_PROGRESS_MS) return undefined;
+  const instance = runningTurnInstance(botForThread(botId, threadId), threadId);
+  return instance?.adapter.hasSession(threadId) ? undefined : "its engine was gone";
+}
+function endStuckTurn(botId: string, threadId: string, why: string): void {
+  if (watchdog.stallNow(threadId, `The turn ended because ${why}`)) return;
+  if (!threadBusy(botId, threadId) || directTurnDispatchClaims.has(threadId)) return;
+  store.appendMessage(threadId, { role: "bot", kind: "activity", turnSucceeded: false, tool: failedTurnTool(`The turn ended because ${why}`, { who: store.bot(botId)?.name }) });
+  store.setTaskActivity(botId, threadId, "idle");
+  directTurnBots.delete(threadId);
+  drainQueuedSends();
+}
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type !== "turn.completed" || event.ok || event.stopReason === "interrupted") return;
+  const owner = store.botByThread(event.threadId);
+  if (owner) stallWatch.nudge(owner.id, event.threadId);
+});
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   if (event.type === "turn.started") statusLines.begin(event.threadId);
@@ -10588,6 +10612,7 @@ async function startTurn(
       store.setTaskActivity(bot.id, threadId, "idle");
       directTurnBots.delete(threadId);
       opts?.onDispatchError?.(message);
+      stallWatch.nudge(bot.id, threadId);
       drainQueuedSends();
       drainConnectorResumes();
       drainComputerResumes();

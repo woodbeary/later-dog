@@ -236,6 +236,20 @@ describe("thread engine ownership across adapters", () => {
     await expect(warm.vacated("thread", 10)).resolves.toBeUndefined();
   });
 
+  it("gives up on an engine whose stop stays unconfirmed after two tries, so the chat's next start gets a new engine", async () => {
+    const warm = createWarmEngines({ memory: null });
+    const drain = vi.fn(async () => { throw new Error("stop unconfirmed"); });
+    const abandon = vi.fn();
+    warm.own("thread", {}, { adapter: {}, idle: () => true, drain, abandon });
+    const launch = vi.fn(async () => {});
+    await expect(warm.launch("thread", {}, new AbortController().signal, launch)).rejects.toThrow("stop unconfirmed");
+    expect(abandon).not.toHaveBeenCalled();
+    await expect(warm.launch("thread", {}, new AbortController().signal, launch)).resolves.toBeUndefined();
+    expect(abandon).toHaveBeenCalledTimes(1);
+    expect(launch).toHaveBeenCalledTimes(1);
+    await expect(warm.vacated("thread", 10)).resolves.toBeUndefined();
+  });
+
   it("rechecks a completed drain that left its owner behind", async () => {
     const warm = createWarmEngines({ memory: null });
     const old = {};
