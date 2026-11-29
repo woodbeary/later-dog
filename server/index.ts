@@ -992,6 +992,12 @@ const projectAccess = mountedFolderLayout ? new ProjectAccessController(mountedF
 const changingProjectMembers = new Set<string>();
 const projectSelectionLocks = new Set<string>();
 if (projectAccess?.layout.projects.length) await projectAccess.refresh();
+function prepareNewFolders(botId: string, threadId: string): void {
+  if (!mountedFolderLayout) return;
+  void prepareTurnFolders({ workspace: workspaceDir(botId), task: taskWorkspacePath(botId, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
+    gate: mountedFolderGate, active: mountedFoldersActive(), seedDirect: () => seedNewDogFolder(newDogFolderSeed, botId, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+    report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${botId.slice(0, 8)} ${threadId.slice(0, 8)} new folders: ${steps}`) }).catch(() => {});
+}
 const newDogFolderSeed: NewDogFolderSeed = { origin: process.env.LATERDOG_PUBLIC_URL ?? "", bootstrap: folderBootstrap ?? "",
   computerRunning: async (botId) => (await boat.jobComputer(botId)).state === "running", report: (line) => notePlacement(DATA_DIR, line) };
 const engineFolderOptions: { workFolders?: EngineWorkFolders } = mountedFolderLayout ? {
@@ -19117,9 +19123,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) });
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
-      if (mountedFolderLayout) void prepareTurnFolders({ workspace: workspaceDir(bot.id), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS, gate: mountedFolderGate, active: mountedFoldersActive(),
-        seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
-        report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${bot.id.slice(0, 8)} new dog's folder: ${steps}`) }).catch(() => {});
+      prepareNewFolders(bot.id, bot.threadId);
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
@@ -20727,6 +20731,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, false, body.projectId, undefined, body.approvalMode);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      prepareNewFolders(bot.id, task.threadId);
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) });
     }
