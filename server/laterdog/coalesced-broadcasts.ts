@@ -3,6 +3,7 @@ export const BROADCAST_SLICE_MS = 20;
 
 export interface CoalescedBroadcasts {
   soon(id: string): void;
+  now(id: string): void;
   flush(): void;
 }
 
@@ -29,7 +30,7 @@ export function coalescedBroadcasts(
   const flush = () => {
     if (timer) clearTimeout(timer);
     timer = null;
-    for (const id of [...waiting]) sendOne(id);
+    for (const id of Array.from(waiting)) sendOne(id);
   };
   const slice = () => {
     timer = null;
@@ -51,6 +52,9 @@ export function coalescedBroadcasts(
       if (timer || resuming) return;
       timer = setTimeout(slice, delayMs);
       timer.unref?.();
+    },
+    now(id) {
+      sendOne(id);
     },
     flush() {
       resuming = false;

@@ -17,8 +17,10 @@ const ownAccount = (instance: InstanceInfo, kind: AccountKind) =>
   instance.driverKind === kind && (instance.access ?? "subscription") === "subscription"
   && !instance.readOnly && !instance.managed && !instance.policy;
 
+const SIGN_IN_CHOICES: readonly AccountKind[] = ["claudeAgent", "codex", "grokAgent", "cursorAgent"];
+
 export function aiChoices(instances: readonly InstanceInfo[]): AiChoice[] {
-  return ACCOUNT_ENGINES.map(({ kind, name, defaultId }): AiChoice => {
+  return ACCOUNT_ENGINES.filter(({ kind }) => SIGN_IN_CHOICES.includes(kind)).map(({ kind, name, defaultId }): AiChoice => {
     const own = instances.filter((instance) => ownAccount(instance, kind));
     if (own.some(engineReady)) return { kind, name, status: "ready" };
     const target = own.find((instance) => instance.instanceId === defaultId) ?? own[0];
