@@ -373,9 +373,10 @@ export function historyMirrorReads(): { count: number; from: Array<[string, numb
 
 function noteMirrorRead(): void {
   mirrorThreadReads += 1;
-  const frames = (new Error().stack ?? "").split("\n").slice(2).map((line) => line.trim());
-  const caller = frames.find((line) => !/message-db|store\.|Store\./.test(line)) ?? frames[0] ?? "unknown";
-  const key = caller.replace(/^at /, "").replace(/\(.*[\/]/, "(").slice(0, 120);
+  const names = (new Error().stack ?? "").split("\n").slice(3, 9)
+    .map((line) => /^\s*at (?:async )?([^\s(]+)/.exec(line)?.[1] ?? "?")
+    .filter((name) => !/^(?:Store\.)?(?:thread|cacheThread|messagesTail|messagesFor|messagesWithoutCaching|activePath|activeLeaf|readThread|readThreadTail|Object\.<anonymous>)$/.test(name));
+  const key = names.slice(0, 3).join(" < ").slice(0, 160) || "unknown";
   if (mirrorReadCallers.size < 200 || mirrorReadCallers.has(key)) mirrorReadCallers.set(key, (mirrorReadCallers.get(key) ?? 0) + 1);
 }
 
