@@ -332,8 +332,9 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
+import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { coveredHistory } from "./laterdog/history-outbox-db.ts";
 import { ChatIndex } from "./laterdog/chat-index.ts";
@@ -1213,6 +1214,12 @@ const historyAudit = historyWriter ? new HistoryAudit({
   log: (line) => console.log(line),
 }) : null;
 if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
+const objectsHoldEveryChat = () => coordinatorSetting.history === "object-writer" && historyCovers(coordinatorSetting, null);
+const carryNote = CLOUD_HOME ? messagesCarryNoter(join(DATA_DIR, MESSAGES_CARRY_FILE)) : null;
+if (carryNote) {
+  carryNote.start(objectsHoldEveryChat());
+  watchUnsendableWrites(() => carryNote.unsendable());
+}
 const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
   localChat: (threadId) => historyWriter.localChat(threadId),
@@ -14942,6 +14949,7 @@ ROUTES.push(createCoordinatorRoutes({
     saveCoordinatorSetting(DATA_DIR, coordinatorSetting);
     if (change.historyDogs && historyWriter?.mode === coordinatorSetting.history) historyWriter.rescope();
     historyWriter?.setMode(coordinatorSetting.history);
+    carryNote?.objectsHold(objectsHoldEveryChat());
     historyReads?.setMode(historyReadMode());
     applyHomeIndexMode();
     edgeArrivals?.refresh();

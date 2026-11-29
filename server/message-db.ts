@@ -10,7 +10,7 @@ import type { UsageTrigger } from "./usage-ledger.ts";
 import { ReplyDiskReserve } from "./laterdog/reply-disk-reserve.ts";
 import { rollbackQuietly } from "./laterdog/safe-rollback.ts";
 import { ensureNativeRuns, deleteNativeRuns } from "./laterdog/native-run-store.ts";
-import { ensureHistoryOutbox, noteHistoryChat, noteHistoryMessage } from "./laterdog/history-outbox-db.ts";
+import { ensureHistoryOutbox, noteHistoryChat, noteHistoryMessage, objectSendable } from "./laterdog/history-outbox-db.ts";
 import { HOME_STATE_FILE, MESSAGES_WINDOW_FILE, ensureStateMeta, mergeWindow, messagesComeLater, moveStateBack, moveStateIn, noteWindowDrop, type MirrorPlace, type MovedRows, type WindowMerge } from "./laterdog/home-state-db.ts";
 import type { IndexReads } from "./laterdog/chat-index-reads.ts";
 import type { ChatIndex } from "./laterdog/chat-index.ts";
@@ -49,6 +49,15 @@ export function watchMessageRows(next: MessageRows | null): void {
 }
 
 let indexReads: IndexReads | null = null;
+let unsendableWrite: (() => void) | null = null;
+
+export function watchUnsendableWrites(next: (() => void) | null): void {
+  unsendableWrite = next;
+}
+
+function noteSendable(id: string, json: string): void {
+  if (unsendableWrite && !objectSendable({ id, json })) unsendableWrite();
+}
 
 export function answerFromHomeIndex(next: IndexReads | null): void {
   indexReads = next;
@@ -652,6 +661,7 @@ export function insertMessage(threadId: string, message: Message): void {
   statement(database, UPSERT_MESSAGE)
     .run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, json);
   if (historyOutbox) noteHistoryMessage(database, threadId, message.id, json, message.at);
+  noteSendable(message.id, json);
   rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);
 }
@@ -691,6 +701,7 @@ export function updateMessage(threadId: string, message: Message): void {
       : Number(statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
         .run(message.at, message.role, message.kind, message.text ?? null, json, threadId, message.id).changes) > 0;
     if (historyOutbox && changed) noteHistoryMessage(database, threadId, message.id, json, message.at);
+    if (changed) noteSendable(message.id, json);
   });
   if (changed) rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);

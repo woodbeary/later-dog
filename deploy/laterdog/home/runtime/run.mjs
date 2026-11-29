@@ -19,6 +19,7 @@ import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
 import { holdStopsWhileRestoring } from "./restore-signals.mjs";
+import { excludingAlso, mayCarryMessages, readCarryNote } from "./messages-carry.mjs";
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
 
 const DATA = process.env.HOME || "/data";
@@ -157,13 +158,25 @@ async function main() {
   const restorePoints = upgradeKeeper(store, upgraded, { app: APP, limit: KEPT_RESTORE_POINTS, log });
   const saveStatus = saveRecorder({ write: (status) => writeSaveStatus(SAVE_STATUS_PATH, status) });
   let restoredAll = !restoring;
+  let messagesSavedFrom = null;
   const save = ({ final = false } = {}) => {
     if (!store || (!final && !restoredAll) || !existsSync(join(DATA, CLOUD_HOME_MARKER))) return Promise.resolve();
     if (running) return running;
+    const saveStarted = Date.now();
+    let carriedMessages = false;
     running = restorePoints.keep()
-      .then(() => {
+      .then(async () => {
         void saveStatus.started({ final });
-        const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude, exactScope, carry: restoring && new Map(restoring.pending()), app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
+        const carry = new Map(restoring ? restoring.pending() : []);
+        let saveExclude = exclude;
+        const entry = manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB);
+        if (final && !carry.has(MESSAGES_DB) && mayCarryMessages({ note: await readCarryNote(HEALTH_DIR), savedFrom: messagesSavedFrom, entry, serverTakesMessagesLater: await takesMessagesLater(launcher) })) {
+          carry.set(MESSAGES_DB, entry);
+          saveExclude = excludingAlso(exclude, MESSAGES_DB);
+          carriedMessages = true;
+          log("the last save keeps messages.db as last saved: every chat's object holds what was written since, and the next start brings it back from them");
+        }
+        const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude: saveExclude, exactScope, carry: carry.size ? carry : null, app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
         return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
           if (!(error instanceof SaveEngineFailed)) throw error;
           log(`${error.message}; this save runs in the home's own process`);
@@ -175,6 +188,7 @@ async function main() {
         for (const line of slowCopies(result.copies)) log(line);
         manifest = result.manifest;
         resumeAfter = result.resumeAfter;
+        if (!carriedMessages && !result.deferred && !result.unsaved.includes(MESSAGES_DB) && manifest?.entries.some((candidate) => candidate.path === MESSAGES_DB)) messagesSavedFrom = saveStarted;
         if (result.written) log(`saved (${result.uploaded} changed files)`);
         if (result.unsaved.length) log(`could not save ${result.unsaved.length} file(s) this time, first ${result.unsaved[0]} (${result.unsavedReason}); the next save tries again`);
         if (result.deferred) log(`${result.deferred} changed file(s) wait for the next save, which carries on where this one stopped`);
