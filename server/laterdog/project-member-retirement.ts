@@ -3,10 +3,10 @@ import { workFolderAuthority, workFolderBaseUrl } from "../../shared/work-folder
 import { type ProjectAccessLoss } from "./project-access.ts";
 import { ENGINE_FOLDER_STATE } from "./engine-folder-sync.ts";
 import { prepareEngineFolderTools } from "./engine-computer.ts";
-import { GUEST_FOLDER_HELPER } from "./engine-folder-process.ts";
+import { folderToolShell } from "./engine-folder-process.ts";
+import { nativeFolderToolOn } from "./folder-tool.ts";
 import { projectFolderId } from "./work-folder-locations.ts";
 
-const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
 
 export async function retireMemberProjects(loss: ProjectAccessLoss[], origin: string, bootstrap: string) {
   for (const { member, owner, path } of loss) {
@@ -27,9 +27,7 @@ export async function retireMemberProjects(loss: ProjectAccessLoss[], origin: st
         if (box) {
           await prepareEngineFolderTools(box);
           const identity = Buffer.from(JSON.stringify({ uri: url, guest })).toString("base64url");
-          const command = ["node", GUEST_FOLDER_HELPER, "release-member", path, ENGINE_FOLDER_STATE, identity]
-            .map(quote)
-            .join(" ");
+          const command = folderToolShell(["release-member", path, ENGINE_FOLDER_STATE, identity], nativeFolderToolOn());
           const result = await box.exec(command, 10 * 60_000);
           if (result.exitCode !== 0 || !result.stdout.trim().endsWith('{"released":true}'))
             throw Object.assign(

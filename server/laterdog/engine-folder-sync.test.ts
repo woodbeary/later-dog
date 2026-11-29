@@ -1,4 +1,4 @@
-import { releaseGuestProject } from "./engine-folder-release.ts";
+import { releaseGuestProject as releaseOnNode } from "./engine-folder-release.ts";
 import {
   existsSync,
   readdirSync,
@@ -21,7 +21,13 @@ import { handleWorkFolder, type WorkFolderBucket } from "../../deploy/laterdog/h
 import { workFolderAuthority, type WorkFolderGrant } from "../../shared/work-folder-store.ts";
 import { folderHash, FolderStore } from "./engine-folder-store.ts";
 import { publishInitialWorkFolder } from "./engine-folder-files.ts";
-import { retireEmptyGuestFolder, syncFolder } from "./engine-folder-sync.ts";
+import { retireEmptyGuestFolder as retireOnNode, syncFolder as syncOnNode } from "./engine-folder-sync.ts";
+import { nativeFolderTool } from "../testing/folder-tool-native.ts";
+
+const native = nativeFolderTool();
+const syncFolder = native?.syncFolder ?? syncOnNode;
+const retireEmptyGuestFolder = native?.retireEmptyGuestFolder ?? retireOnNode;
+const releaseGuestProject = native?.releaseGuestProject ?? releaseOnNode;
 
 const garbage: string[] = [];
 afterEach(() => {
