@@ -357,7 +357,7 @@ mod tests {
     use std::sync::Mutex;
     use tungstenite::client::IntoClientRequest;
 
-    const SCRIPT: &str = "while read word; do i=0; while [ $i -lt 300 ]; do echo \"$word $i\"; i=$((i+1)); done; done";
+    const SCRIPT: &str = "while read word; do i=0; while [ $i -lt 300 ]; do echo \"$word $i\"; i=$((i+1)); [ $((i % 30)) -eq 0 ] && sleep 0.02; done; done";
 
     fn key() -> String {
         "5e".repeat(32)
