@@ -228,6 +228,11 @@ port 7171 and keeps one engine per chat warm:
 - **One user per engine.** Each engine runs as its own user (uid 20001 and up, no sudo) in its own scratch folder,
   `/pool/slot-N` (`home`, `work`, `tmp`), wiped when the engine closes. `/proc` is remounted with `hidepid=invisible`,
   so an engine sees only its own processes, never another's command line or environment.
+- **One network per engine.** Each slot has its own network namespace (`ldpoolN`) joined to the host by its own
+  link (`ldpN`, a `/30` in `10.202.0.0/16`), and the engine enters it before it drops to its user. Its `127.0.0.1` is
+  its own, so a dev server or database an engine starts is reachable only by that engine's own processes; an nftables
+  table (`laterdog_pool_net`) drops traffic between slots and from a slot to the host itself, and lets a slot out to the
+  internet through the host. An engine starts only once the host's rules are loaded (`chatNetworks` in `/status`).
 - **Only the home's link.** Each start of a host gets a fresh 32-byte key from its `PoolHost` object
   (`LATERDOG_POOL_KEY`, removed from the agent's environment once read); the agent answers every call, the stream
   included, only with that key in `x-laterdog-pool-key` (401 otherwise), and closes any connection whose source is an
@@ -274,12 +279,29 @@ engines, folder helpers and desktops, so it keeps them apart:
   table drops every non-root connection to 7070, to the screens' VNC and viewer ports (5900 to 6199), and to the
   browsers' debugging ports (9300 to 9399) except a dog's own (added when its desktop opens, removed when it closes).
   Each display has its own X cookie, given only to its dog.
+- **One network per dog.** Each dog has its own network namespace (`ldboxUID`, a `/30` in `10.201.0.0/16`) that
+  `enter-dog` joins before anything of the dog runs, its desktop's browser and window manager included. A port a dog's
+  own program opens (a dev server, a database) answers only that dog. The `laterdog_dognet` table drops traffic
+  between dogs and from a dog to the box itself, so the box program, the screens' VNC and viewer ports and other dogs'
+  browsers are out of reach, and lets each dog out to the internet. The box program reaches a dog's own browser port by
+  entering that dog's network. Screens reach a dog's network through `/run/laterdog/x11`, each still behind its own X
+  cookie.
+- **Installing packages.** `sudo apt-get install`, `apt install` and `apt-get install` run `dog-apt` as the dog: it
+  plans the install against the box's package lists (refreshed by the box program at start and daily), downloads only
+  what the box does not already have, and unpacks it into the dog's own home (`~/.local/apt`), with a small launcher
+  per command in `~/.local/apt/bin`, which is on every dog's `PATH`. Nothing is installed as root, nothing lands outside
+  the dog's home, so another dog cannot see, run or change it; it is saved and restored with the dog's home (the
+  download cache is left out). `apt list --installed` and `apt-get remove` cover the dog's own packages. `npm -g`
+  installs into `~/.local` and `pip install --user` is allowed. Packages that need their install scripts to run, or a
+  service started as root, are not supported.
 - **Moving to a new box program.** A box started by an earlier version (no key) or on an older image restarts on its
   next use, after saving every dog on it.
 
 `node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
 box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,
-`enter-dog`, `dog-sudo` and nftables, unpacked from Debian packages checked against pinned sha256 sums.
+`enter-dog`, `dog-start`, `dog-sudo`, `dog-apt` with its `apt`/`apt-get` launchers, `dog-env.sh`, and nftables and
+iproute2, unpacked from Debian packages checked against pinned sha256 sums. `scripts/pool-image.mjs` adds the same
+network packages to the pool image.
 
 ### MCP
 
@@ -868,8 +890,8 @@ charges the trial back while it waits, and what the snapshots of trial computers
 - On a dog's own computer and a task machine the `dog` user is not a security boundary: it has sudo, and the boundary
   is the VM each computer runs in, which holds one dog's (or one thread's) work only. The pool and the personal box,
   which hold many dogs, separate them by user instead (see the pool agent and the personal box).
-- On the personal box a dog has no root: `sudo` runs the command as the dog itself, so installing system packages
-  there fails; ports a dog's own programs open on the box are reachable by the other dogs on that box.
+- On the personal box a dog has no root: `sudo` runs the command as the dog itself. Packages a dog installs with apt
+  go into its own home and run without their install scripts; a package that needs a root service does not work there.
 - Chromium keeps its own sandbox on Cloudflare (user namespaces work there). Where they are refused, it runs without it
   (`container/chromium-flags`).
 - A desktop link gives full control until it expires or the computer sleeps. An open viewer keeps the computer awake,
