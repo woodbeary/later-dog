@@ -8,13 +8,15 @@ RUN mkdir -p /out && ./build.sh /out/laterdog-work-folder-mount
 FROM --platform=$BUILDPLATFORM rust:1.97.0-bookworm AS restore-builder
 ARG TARGETARCH
 WORKDIR /src
-COPY deploy/laterdog/home-restore/ ./
+COPY deploy/laterdog/home-restore/ ./restore/
+COPY deploy/laterdog/home-save/ ./save/
 RUN case "$TARGETARCH" in amd64) rustup target add x86_64-unknown-linux-musl ;; arm64) rustup target add aarch64-unknown-linux-musl ;; esac \
- && mkdir -p /out && ./build.sh /out/laterdog-restore
+ && mkdir -p /out && ./restore/build.sh /out/laterdog-restore && ./save/build.sh /out/laterdog-save
 
 FROM ${BASE_IMAGE}
 COPY --from=work-folder-builder /out/laterdog-work-folder-mount /app/cloud/bin/laterdog-work-folder-mount
 COPY --from=restore-builder /out/laterdog-restore /app/cloud/bin/laterdog-restore
+COPY --from=restore-builder /out/laterdog-save /app/cloud/bin/laterdog-save
 COPY deploy/laterdog/work-folder-mount/LICENSE.dependencies /app/cloud/bin/LICENSE.work-folder-mount
 USER root
 COPY deploy/laterdog/home/Caddyfile /app/cloud/Caddyfile
@@ -41,6 +43,8 @@ RUN if [ -n "$LATERDOG_BUILD" ]; then printf '%s\n' "$LATERDOG_BUILD" > /app/clo
  && node --check /app/cloud/runtime/archive-ownership.mjs \
  && node --check /app/cloud/runtime/work-folder-mounts.mjs \
  && node --check /app/cloud/runtime/sync.mjs \
+ && node --check /app/cloud/runtime/save-engine.mjs \
+ && /app/cloud/bin/laterdog-save 2>&1 | grep -q 'usage: laterdog-save' \
  && node --check /app/cloud/runtime/save-status.mjs \
  && node --check /app/cloud/runtime/restore-points.mjs \
  && node --check /app/cloud/runtime/included.mjs \
