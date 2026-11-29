@@ -192,7 +192,7 @@ import { connectorCallFromFrame, connectorRefusalText, connectorUnrecognizedText
 import { connectorCardText } from "./connector-card-text.ts";
 import { withMainDogRouting } from "./laterdog/main-dog-prompt.ts";
 import { MAIN_DOG_DELETE_REFUSAL, MAIN_DOG_REQUIRED } from "../shared/main-dog.ts";
-import { buildRecall, buildRecallInBackground, type RecallLookups } from "./recall.ts";
+import { buildRecallInBackground, type RecallLookups } from "./recall.ts";
 import { createMemoryUpkeep, upkeepEnabled } from "./memory-upkeep.ts";
 import { appendAboutMe, commitLearned, holdLearned, listPendingLearned, planLearned } from "./profile-learned.ts";
 import { canAccessTeam, canReachPeer, livePeerRoster, livePeerRosterBlock, peerAllowed, peerName, PEERS_PROMPT, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomRosterLine } from "./peer-roster.ts";
@@ -2432,42 +2432,6 @@ function recentWorkSources(bot: BotRecord) {
     groups: store.groups.filter((group) => !group.memberIds.includes(bot.id) || roomFeedsBot(group, bot)),
     taskByThread: (botId: string, threadId: string) => store.taskByThread(botId, threadId),
   };
-}
-
-function autoRecallPrompt(bot: BotRecord, threadId: string, message: string, opts: { conversations: boolean; userName: string }): string {
-  if (bot.memoryEnabled === false || !autoRecallEnabled(cfg)) return "";
-  const roomByThread = new Map<string, GroupRecord>();
-  if (opts.conversations) {
-    for (const group of store.groups) {
-      if (!group.memberIds.includes(bot.id) || !roomFeedsBot(group, bot)) continue;
-      roomByThread.set(group.threadId, group);
-      for (const task of group.tasks ?? []) roomByThread.set(task.threadId, group);
-    }
-  }
-  const threadIds = opts.conversations
-    ? [...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId), ...roomByThread.keys()])]
-      .filter((id) => id !== threadId && (!CLOUD_HOME || cloudOwnerOnlyThread(id)))
-    : [];
-  try {
-    const recalled = buildRecall({
-      botId: bot.id,
-      message,
-      threadIds,
-      label: (id) => {
-        const room = roomByThread.get(id);
-        if (room) return `room ${JSON.stringify(room.name)}`;
-        const task = store.taskByThread(bot.id, id);
-        if (task) return `chat ${JSON.stringify(task.title)}`;
-        return id === bot.threadId ? "your main chat" : "an earlier chat";
-      },
-      author: (hit) => (hit.role === "user" ? hit.peer ?? opts.userName : hit.from ?? bot.name),
-    });
-    if (recalled) console.log(`auto-recall: ${bot.name} (${bot.id}) got ${recalled.notes} note and ${recalled.conversations} conversation passage(s) in ${threadId}`);
-    return recalled?.text ?? "";
-  } catch (err) {
-    console.warn(`auto-recall failed for ${bot.id}: ${(err as Error).message}`);
-    return "";
-  }
 }
 
 async function autoRecallInBackground(bot: BotRecord, threadId: string, message: string, opts: { conversations: boolean; userName: string; docs: ReadonlyMap<string, string> | null }): Promise<string> {
@@ -12625,6 +12589,7 @@ async function runGroupMemberTurn(
       : store.groupTaskByThread(liveGroup.id, threadId)?.turnTimeoutMinutes,
     longWork: ownerWorkThread(threadId) && runsUnattended(roomTurnApprovalMode(readyBot, threadId, orchestration), autoReviewOn(cfg.features)),
   });
+  const roomRecall = cardContinuation || (!roomDocs && mountedFoldersActive()) ? "" : await autoRecallInBackground(bot, threadId, resolvedLatestImages.text, { conversations: false, userName, docs: roomDocs });
   const outcome = await new Promise<GroupMemberTurnOutcome>((resolve) => {
     let done = false;
     let unsub = () => {};
@@ -12684,7 +12649,7 @@ async function runGroupMemberTurn(
     executionEvidence.dispatch(threadId, selectedBot.modelSelection, { instanceId: instance.instanceId, ...(instance.instanceId === readyBot.modelSelection.instanceId ? memberTurnSelection(readyBot.modelSelection) : { model: instance.models.default }) });
     runningTurnEngines.set(threadId, instance);
     if (roomDocs) readMemoryFromSnapshot(bot.id, roomDocs);
-    const roomRecalled = cardContinuation || (!roomDocs && mountedFoldersActive()) ? "" : autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName });
+    const roomRecalled = roomRecall;
     guardTurnDispatch(instance.adapter.sendTurn({
         threadId,
         botId: readyBot.id,
