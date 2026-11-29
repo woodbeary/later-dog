@@ -399,7 +399,7 @@ describe("a chat busy with no engine progress", () => {
     const timers: Array<() => void> = [];
     const watch = createStallWatch({
       chats: () => [{ botId: "clover", threadId: "main" }],
-      look: () => ({ ...chat(rows, { now, busy: true }), stuck: "its engine was gone" }),
+      look: () => ({ ...chat(rows, { now, busy: true }), noProgress: "its engine was gone" }),
       append: (_threadId, message) => ({ ...message, id: "x", at: now } as WireMessage),
       start: async () => {}, unstick, log: () => undefined,
     }, { later: (run) => { timers.push(run); } });
@@ -418,7 +418,7 @@ describe("a chat busy with no engine progress", () => {
     const unstick = vi.fn();
     const watch = createStallWatch({
       chats: () => [{ botId: "clover", threadId: "main" }],
-      look: () => ({ ...chat([ask(T0)], { now, busy: true }), stuck }),
+      look: () => ({ ...chat([ask(T0)], { now, busy: true }), noProgress: stuck }),
       append: (_threadId, message) => ({ ...message, id: "x", at: now } as WireMessage),
       start: async () => {}, unstick, log: () => undefined,
     });

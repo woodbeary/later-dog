@@ -243,7 +243,7 @@ export interface StallFacts {
 
 export interface StallWatchHost {
   chats(): Iterable<{ botId: string; threadId: string }>;
-  look(botId: string, threadId: string): (Omit<ChatNow, "stuck"> & { stuck?: string }) | null;
+  look(botId: string, threadId: string): (ChatNow & { noProgress?: string }) | null;
   unstick?(botId: string, threadId: string, why: string): void;
   append(threadId: string, message: NewMessage): Message;
   start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
@@ -328,11 +328,11 @@ export function createStallWatch(host: StallWatchHost, options: { everyMs?: numb
     try {
       const seen = host.look(botId, threadId);
       if (!seen) return;
-      const { stuck: why, ...rest } = seen;
+      const { noProgress: why, ...rest } = seen;
       if (why && rest.busy && !stuckSince.has(threadId)) stuckSince.set(threadId, rest.now);
       if (!why || !rest.busy) stuckSince.delete(threadId);
       const since = stuckSince.get(threadId);
-      const chat: ChatNow = since !== undefined && why ? { ...rest, stuck: { since, why } } : rest;
+      const chat: ChatNow = { ...rest, stuck: since !== undefined && why ? { since, why } : undefined };
       const verdict = judgeChat(chat, options);
       act(botId, threadId, verdict);
       verdicts.push(verdict);
