@@ -1,5 +1,7 @@
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
@@ -127,6 +129,28 @@ describe("the home's small chat index", () => {
     expect(index.lastSender("r")).toBe("guest-a");
     note("4", { sender: { id: "owner" } });
     expect(index.lastSender("r")).toBe("owner");
+  });
+
+  it("starts its kept tails again, and fills every chat again, when the kept size changes", () => {
+    const folder = mkdtempSync(join(tmpdir(), "chat-index-"));
+    try {
+      const file = join(folder, "chat-index.db");
+      const first = new ChatIndex(file);
+      const message = { id: "m1", at: 1, role: "user", kind: "text", text: "hi" };
+      first.note("c", message, JSON.stringify(message));
+      first.setLeaf("c", "m1");
+      first.markFed("c");
+      first.close();
+      const raw = new DatabaseSync(file);
+      raw.exec("UPDATE meta SET value = 'tail:200:1000000' WHERE key = 'shape'");
+      raw.close();
+      const again = new ChatIndex(file);
+      expect(again.isFed("c")).toBe(false);
+      expect(again.tail("c", 5)).toBeNull();
+      again.close();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("answers from the home's database for chats it has not been fed yet, and counts it", () => {

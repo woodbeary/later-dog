@@ -98,6 +98,10 @@ export class ChatIndex {
         PRIMARY KEY (thread_id, id)
       );
       CREATE INDEX IF NOT EXISTS tails_order ON tails (thread_id, seq);
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS senders (
         thread_id TEXT PRIMARY KEY,
         sender TEXT NOT NULL
@@ -138,6 +142,14 @@ export class ChatIndex {
         PRIMARY KEY (thread_id, from_bot)
       );
     `);
+    const shape = `tail:${TAIL_ROWS}:${TAIL_BYTES}`;
+    const kept = (this.database.prepare("SELECT value FROM meta WHERE key = 'shape'").get() as { value: string } | undefined)?.value;
+    if (kept !== shape) {
+      const held = this.database.prepare("SELECT 1 FROM tails LIMIT 1").get() !== undefined;
+      this.database.exec("DELETE FROM tails; DELETE FROM leaves; UPDATE chats SET fed = 0");
+      this.database.prepare("INSERT INTO meta (key, value) VALUES ('shape', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(shape);
+      if (held) this.database.exec("VACUUM");
+    }
   }
 
   private static open(file: string): DatabaseSync {
