@@ -17,7 +17,7 @@ import {
   takeOutbox,
   type OutboxChat,
 } from "./history-outbox-db.ts";
-import { HISTORY_BATCH_BYTES, HISTORY_PAGE_MAX, HISTORY_ROUTE, MAX_HISTORY_MESSAGE_BYTES, historyIdOk, jsonBytes, type HistoryChange, type HistoryPage, type HistoryStats } from "../../shared/history-object.ts";
+import { HISTORY_BATCH_BYTES, HISTORY_PAGE_MAX, HISTORY_ROUTE, MAX_HISTORY_ROW_BYTES, historyIdOk, jsonBytes, type HistoryChange, type HistoryPage, type HistoryStats } from "../../shared/history-object.ts";
 
 export const HISTORY_MODES = ["off", "shadow", "object-writer"] as const;
 export type HistoryMode = (typeof HISTORY_MODES)[number];
@@ -287,7 +287,7 @@ export class HistoryWriter {
     for (const message of chat.messages) {
       if (!historyIdOk(message.id)) continue;
       if (message.json === null) this.counts.missing += 1;
-      else if (jsonBytes(message.json) > MAX_HISTORY_MESSAGE_BYTES) this.counts.oversized += 1;
+      else if (jsonBytes(message.json) > MAX_HISTORY_ROW_BYTES) this.counts.oversized += 1;
       else changes.push({ op: "put", id: message.id, at: message.at, json: message.json });
     }
     const leaf = chat.chat && !chat.chat.cleared ? { id: chat.chat.leaf } : undefined;
@@ -481,6 +481,6 @@ export class HistoryWriter {
 }
 
 function sendable(row: { id: string; json: string }): boolean {
-  return historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES;
+  return historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_ROW_BYTES;
 }
 

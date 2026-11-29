@@ -8,7 +8,7 @@ import { dogRoutines, type DogRoutinesPort } from "./dog-routines.ts";
 import { dogInbox, type DogInboxPort } from "./dog-inbox.ts";
 import { serveInbox, serveRoutines, type DogObjectPort } from "./dog-routes.ts";
 import { INBOX_ROUTE, ROUTINES_ROUTE, type InboxLetter, type ObjectRoutine, type OccurrenceState } from "../../../../shared/dog-object-protocol.ts";
-import { serveHistory } from "./chat-history.ts";
+import { serveHistory, type HistoryBlobs } from "./chat-history.ts";
 import { ADMISSION_DOG, ADMISSION_PATH, ADMIT_PATH, homeAdmission, validConfig, type AdmissionConfig, type AdmissionPort } from "./edge-admission.ts";
 
 export { serveHistory };
@@ -23,6 +23,7 @@ export interface CoordinatorEnv {
   PERSON_INDEX: DurableObjectNamespace<PersonIndex>;
   DOG_INDEX: DurableObjectNamespace<DogIndex>;
   CHATS: DurableObjectNamespace<ChatQueue>;
+  HISTORY_BLOBS?: R2Bucket;
 }
 
 interface TurnRecord {
@@ -166,6 +167,7 @@ function presentedClaims(request: Request): SignedCapabilityClaims | null {
 export interface QueuePorts {
   dog(home: string, dog: string): DogSlotsPort;
   chat(home: string, chat: string): ChatQueuePort & ChatHistoryPort;
+  blobs?: HistoryBlobs;
 }
 
 export async function serveQueue(body: Record<string, unknown>, claims: SignedCapabilityClaims, ports: QueuePorts): Promise<Response> {
@@ -243,7 +245,7 @@ export async function coordinate(request: Request, dogFor: (home: string, dog: s
     if (!queues) return answer(404, { error: "not_found" });
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object") return answer(400, { error: "bad_body" });
-    return path.endsWith("/queue") ? serveQueue(body, claims, queues) : serveHistory(body, claims, queues);
+    return path.endsWith("/queue") ? serveQueue(body, claims, queues) : serveHistory(body, claims, queues, queues.blobs);
   }
   if ((path === ROUTINES_ROUTE || path === INBOX_ROUTE) && request.method === "POST") {
     if (claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
@@ -276,6 +278,13 @@ export async function coordinate(request: Request, dogFor: (home: string, dog: s
   return answer(404, { error: "not_found" });
 }
 
+function r2Blobs(bucket: R2Bucket): HistoryBlobs {
+  return {
+    put: async (key, json) => void (await bucket.put(key, json, { httpMetadata: { contentType: "application/json" } })),
+    get: async (key) => (await bucket.get(key))?.text() ?? null,
+  };
+}
+
 export class CoordinatorApi extends WorkerEntrypoint<CoordinatorEnv> {
   override fetch(request: Request): Promise<Response> {
     return coordinate(
@@ -288,6 +297,7 @@ export class CoordinatorApi extends WorkerEntrypoint<CoordinatorEnv> {
       {
         dog: (home, dog) => this.env.DOGS.get(this.env.DOGS.idFromName(`${home}/${dog}`)),
         chat: (home, chat) => this.env.CHATS.get(this.env.CHATS.idFromName(`${home}/${chat}`)),
+        ...(this.env.HISTORY_BLOBS ? { blobs: r2Blobs(this.env.HISTORY_BLOBS) } : {}),
       },
       (home, dog) => this.env.DOGS.get(this.env.DOGS.idFromName(`${home}/${dog}`)) as unknown as DogObjectPort,
       (home) => {
