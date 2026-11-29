@@ -20,7 +20,7 @@ describe("telling the home's saver whether messages.db may stay as last saved", 
     appendMessage("small", { id: "s1", role: "user", kind: "text", text: "hi", at: 1 });
     expect(read().unsendableAt).toBe(10);
     clock = 30;
-    appendMessage("big", { id: "b1", role: "bot", kind: "text", text: "x".repeat(1_900_000), at: 2 });
+    appendMessage("big", { id: "b1", role: "bot", kind: "text", text: "x".repeat(24_100_000), at: 2 });
     expect(read().unsendableAt).toBe(30);
     noter.objectsHold(false);
     expect(read()).toEqual({ objectsHoldEveryChat: false, unsendableAt: 30, unsendableSince: 30 });
