@@ -348,6 +348,20 @@ describe("history writer after a crash", () => {
     expect((await remote.chatFor(HOME, "chat-t").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m2", "m9"]);
   });
 
+  it("counts a chat as matching its object while the turn is still writing to it", async () => {
+    const remote = objects();
+    const live = localDatabase();
+    const { instance } = writer(live, remote, ["chat-v"]);
+    write(live, "chat-v", "m1", "one", 101);
+    instance.setMode("object-writer");
+    await instance.idle();
+    await instance.reconcileAll("record");
+    write(live, "chat-v", "m1", "one, still streaming", 101);
+    write(live, "chat-v", "m2", "two, not sent yet", 102);
+    expect(await instance.reconcile("chat-v", "record")).toBe(true);
+    expect(instance.state().mismatched).toEqual([]);
+  });
+
   it("sends a new write to the chat object within a few tens of milliseconds once the object is the record", async () => {
     const remote = objects();
     const database = localDatabase();

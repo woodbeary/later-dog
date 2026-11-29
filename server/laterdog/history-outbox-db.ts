@@ -68,6 +68,10 @@ export function outboxSize(database: DatabaseSync): number {
   return Number(row.n);
 }
 
+export function pendingIds(database: DatabaseSync, threadId: string): Set<string> {
+  return new Set((database.prepare("SELECT id FROM history_outbox WHERE thread_id = ?").all(threadId) as Array<{ id: string }>).map((row) => row.id));
+}
+
 export function outboxHolds(database: DatabaseSync, threadId: string): boolean {
   return database.prepare("SELECT 1 FROM history_outbox WHERE thread_id = ? UNION ALL SELECT 1 FROM history_outbox_chats WHERE thread_id = ? LIMIT 1").get(threadId, threadId) !== undefined;
 }

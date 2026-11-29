@@ -12,6 +12,7 @@ import {
   mirrorObject,
   outboxHolds,
   outboxSize,
+  pendingIds,
   settleOutbox,
   takeOutbox,
   type OutboxChat,
@@ -425,12 +426,17 @@ export class HistoryWriter {
   private matches(threadId: string, rows: ReadonlyArray<{ id: string; json: string }>): boolean {
     let index = 0;
     let after = Number.MIN_SAFE_INTEGER;
+    const pending = this.options.database.read((database) => pendingIds(database, threadId));
     for (;;) {
       const page = this.options.database.read((database) => localHistoryPage(database, threadId, after, RECONCILE_PAGE));
       if (!page.length) return index === rows.length;
       after = page.at(-1)!.rowid;
       for (const row of page) {
         if (!sendable(row)) continue;
+        if (pending.has(row.id)) {
+          if (rows[index]?.id === row.id) index += 1;
+          continue;
+        }
         const remote = rows[index++];
         if (!remote || remote.id !== row.id || remote.json !== row.json) return false;
       }

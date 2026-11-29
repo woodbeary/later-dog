@@ -1137,7 +1137,7 @@ const phoneDesk = new PhoneDesk(id => sessions.isLive(id), { file: join(DATA_DIR
 const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
 const CHAT_INDEX_FILE = "chat-index.db";
-const CHAT_INDEX_FEED_MS = 2 * 60_000;
+const CHAT_INDEX_FEED_MS = 20_000;
 const CHAT_INDEX_PAGE = 100;
 if (CLOUD_HOME) sessions.requireAdmin(CLOUD_PERSONAL_REFUSAL);
 const lendingEnabled = () => sharedComputersEnabled(cfg) || CLOUD_HOME !== null;
