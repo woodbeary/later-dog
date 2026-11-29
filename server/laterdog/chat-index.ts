@@ -36,7 +36,7 @@ export interface ThreadLatestRow {
 const ATTACHMENT_URL = /\/api\/attachments\/([^"'\\\s?#)<>]+)/g;
 const HEAD_CHARS = 400;
 const TAIL_ROWS = 200;
-const TAIL_BYTES = 1_000_000;
+const TAIL_BYTES = 200_000;
 
 function attachmentNames(message: IndexedMessage, json: string): Set<string> {
   const names = new Set<string>();
