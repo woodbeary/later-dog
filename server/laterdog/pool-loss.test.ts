@@ -6,7 +6,7 @@ import type WebSocket from "ws";
 import { afterEach, expect, it } from "vitest";
 import { REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
-import { notePoolLoss, onPool, poolChosen, poolSetting, savePoolSetting, POOL_AVOID_MS, POOL_NOTE, poolAvoided, poolEngineOpener, poolLaunch, poolLink, takePoolLoss, type PoolService } from "./pool-opener.ts";
+import { notePoolLoss, onPool, poolChosen, poolSetting, savePoolSetting, POOL_AVOID_MS, POOL_NOTE, poolAvoided, poolEngineOpener, poolLaunch, poolLink, POOL_REATTACH_TRIES, takePoolLoss, type PoolService } from "./pool-opener.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -81,14 +81,16 @@ it("tells a pool engine where its own files are", () => {
   expect(readFileSync(prompt, "utf8")).toBe(`You are a dog.${POOL_NOTE}`);
 });
 
-it("marks a chat as on the pool while its pool engine is open, and records a loss when the host drops it", async () => {
+it("marks a chat as on the pool while its pool engine is open, and records a loss when the host drops it and its stream cannot be reattached", async () => {
   const data = mkdtempSync(join(tmpdir(), "ldpool-on-"));
   dirs.push(data);
   writeFileSync(join(data, REMOTE_ENGINES_FILE), JSON.stringify({ pool: { enabled: true } }));
   const staging = join(data, "launch");
   mkdirSync(staging);
   const socket = fakeSocket();
-  const service: PoolService = { open: async () => ({ status: 201, slot: 4, state: "warm" }), close: async () => true, stream: async () => socket };
+  let streams = 0;
+  const service: PoolService = { open: async () => ({ status: 201, slot: 4, state: "warm" }), close: async () => true,
+    stream: async () => { if (streams++ === 0) return socket; throw new Error("the host is gone"); } };
   const computer: EngineOpener = { proxyPath: "/p", openBudgetMs: 1, async open() { throw new Error("the computer was asked"); } };
   const plan = { threadId: "thread-on", stagingDir: staging, cli: { name: "@anthropic-ai/claude-code", version: "9" },
     launch: { cli: "/home/dog/.laterdog-engine/cli/claude-code-9/node_modules/.bin/claude", args: [], cwd: "/w", env: {}, roots: [], outputIds: [], socketPath: "/home/dog/.laterdog-engine/run/x.sock", stateFile: "/s", lockFile: "/l", mcp: {}, hooks: [], hookEnv: {} } } as unknown as ClaudeRemotePlan;
@@ -101,8 +103,9 @@ it("marks a chat as on the pool while its pool engine is open, and records a los
   expect(poolAvoided("bot-on", "thread-on")).toBe(false);
   expect(takePoolLoss("bot-on", "thread-on")).toBe(true);
   expect(poolAvoided("bot-on", "thread-on")).toBe(true);
+  expect(streams).toBe(1 + POOL_REATTACH_TRIES);
   expect(readFileSync(join(data, "engine-placement.log"), "utf8")).toContain("lost its pool engine (pool stream closed)");
-});
+}, 20_000);
 
 it("puts every dog on the pool except the ones it skips, so new dogs are included", () => {
   const data = mkdtempSync(join(tmpdir(), "ldpool-skip-"));

@@ -152,7 +152,7 @@ import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-w
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createJobWake } from "./laterdog/job-wake.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
-import { HelperTurnBudget } from "./laterdog/turn-budget.ts";
+import { ContextCarryOn, afterCompaction } from "./laterdog/compaction-continue.ts";
 import { DECIDE_YOURSELF, REPLY_FIRST_HELD, TurnShape } from "./laterdog/turn-shape.ts";
 import { DOG_PURGE_AFTER_MS, DogRestStore, findRest, purgeDue, REST_REFUSALS, restRefusal } from "./laterdog/dog-rest.ts";
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
@@ -856,6 +856,7 @@ import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
+import { QueuedStarts } from "./laterdog/queued-starts.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
 import { RateBackoff, backoffNotice, type Backoff } from "./laterdog/rate-backoff.ts";
 import { signInNeeded } from "./laterdog/sign-in-needed.ts";
@@ -5875,7 +5876,8 @@ store.onChange((change) => {
       break;
     case "bot": {
       const bot = store.bot(change.botId);
-      if (bot) botBroadcasts.soon(bot.id);
+      if (bot && sentThreads.get(bot.id) !== bot.threadId) botBroadcasts.now(bot.id);
+      else if (bot) botBroadcasts.soon(bot.id);
       if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
       break;
     }
@@ -6003,6 +6005,7 @@ const sseClients = new Set<SseClient>();
 
 let audienceChangedAt = 0;
 function audienceChanged(): void {
+  botBroadcasts.flush();
   audienceChangedAt = lastSeq;
   for (const client of sseClients) {
     if (client.viewer.kind === "member") client.close();
@@ -6315,7 +6318,7 @@ const routedRoomReplies = new Map<string, { botId: string; routedBy: RoutedBy }>
 const turnUsage = new Map<string, { input: number; output: number; cachedInput?: number; cachedWrite?: number }>();
 const turnContext = new Map<string, { tokens?: number; window?: number }>();
 const liveContext = new LiveContext();
-const helperTurns = new HelperTurnBudget();
+const contextCarry = new ContextCarryOn();
 const turnShape = new TurnShape();
 const DOG_SETUP_QUESTIONS_MS = 30 * 60_000;
 const dogRests = new DogRestStore(join(DATA_DIR, "dog-rests.json"));
@@ -6900,9 +6903,8 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
     const digests = store.activePath(threadId).filter((m) => m.kind === "digest" && m.digest).slice(-DIGESTS_AFTER_COMPACTION);
     compactionLive.finished(threadId, { ok: true, digests: digests.length, turnId: liveTurnByThread.get(threadId) });
     const carried = compactionCarry.context(capability.botId, threadId);
-    if (!digests.length && !carried) return { ok: true };
     const context = [digests.map((m) => digestPromptLine(m.digest!, m.from?.name ?? store.bot(m.digest!.botId)?.name ?? bot?.name ?? "the bot")).join("\n"), carried].filter(Boolean).join("\n\n");
-    return { ok: true, context };
+    return { ok: true, context: afterCompaction(context) };
   }
   if (name === "Stop") return { ok: true };
   if (name === "PreToolUse") {
@@ -7682,6 +7684,7 @@ const usageWatch = createUsageWatch({
 usageWatch.start();
 
 function automaticallyCarriesOn(event: RuntimeEvent): boolean {
+  if (event.type === "turn.completed" && contextCarry.carries(event, accountBattery.keptTurn(event.threadId, directTurnGenerationByThread.get(event.threadId)), directRequestOwners.get(event.threadId)?.stopped)) return true;
   if (event.type !== "turn.completed" || !accountBattery.enabled || directRequestOwners.get(event.threadId)?.stopped) return false;
   const setup = setupFailedTurns.has(event.threadId) && !event.ok && event.stopReason !== "interrupted";
   if (event.stopReason !== "usage_limit" && !setup) return false;
@@ -8499,6 +8502,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
       }
       if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
+      if (bot) contextCarry.note(event.threadId, event.message);
       break;
     case "thread.token-usage.updated":
       turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput, cachedWrite: event.cachedWrite });
@@ -8601,7 +8605,6 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       const lastContext = turnContext.get(event.threadId);
       turnContext.delete(event.threadId);
       liveContext.forget(event.threadId);
-      helperTurns.end(event.threadId);
       if (bot) {
         const resourceOwner = turnResourceOwners.get(event.threadId);
         const generation = directTurnGenerationByThread.get(event.threadId);
@@ -8626,6 +8629,12 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           if (!carryingOn && continueComputerSelection(event.threadId, generation, event.ok)) return;
           if (nextAccount) continueOnNextAccount(event.threadId, completedTurnId, generation, nextAccount);
           else if (backoff) retryAfterBackoff(event.threadId, completedTurnId, generation, backoff);
+          else if (carryingOn) contextCarry.resume(event, { take: () => accountBattery.takeTurn(event.threadId, generation), rewind: () => markRewound(bot.id, event.threadId),
+            notice: (name) => {
+              const failed = store.activePath(event.threadId).slice(-6).findLast((m) => m.kind === "activity" && m.tool?.ok === false);
+              if (failed) store.patchMessage(event.threadId, failed.id, { tool: { name, ok: true } });
+              else store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name, ok: true } });
+            }, failed: (error) => console.warn(`[context-carry] ${event.threadId} ${String(error)}`) });
           if (resumeQueued) {
             drainQueuedSends();
             drainConnectorResumes();
@@ -9074,14 +9083,16 @@ bus.subscribe((event: RuntimeEvent) => {
   drainQueuedSends();
 });
 
+const queuedStarts = new QueuedStarts();
 function drainQueuedSends() {
   if (!followupsReady) return;
   drainSteeredMessages(store, (botId, threadId, prompt, userMessage, excludeIds, unattended, head) =>
     new Promise<void>((resolve, reject) => {
+      queuedStarts.begin(botId, threadId);
       void startTurn(botId, prompt, {
         threadId, userMessage, excludeMessageIds: excludeIds, unattended, onTurnSettled: resolve,
         trigger: queuedTurnTrigger(head),
-      }).catch((err) => {
+      }).finally(() => queuedStarts.end(botId, threadId)).catch((err) => {
         store.appendMessage(threadId, {
           role: "bot", kind: "activity",
           tool: failedTurnTool(`queued message could not start — ${saidBy(err) || "it did not say why"}`),
@@ -9091,6 +9102,7 @@ function drainQueuedSends() {
       }).catch(reject);
     }),
     (botId, threadId) => threadBusy(botId, threadId) || botAtThreadCapacity(botId) || Boolean(activeGroupTurnForBot(botId))
+      || queuedStarts.blocks(botId, threadId, () => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).map((task) => task.threadId), maxConcurrentBotThreads(cfg))
       || parksBehindCoordination(botId, threadId) || chatWaitsForAccount(threadId) || heldForSwitchedOff(threadId) || awaitingPickup.has(threadId),
   );
 }
@@ -10353,7 +10365,6 @@ async function startTurn(
       }
       const computerPromptKind = resolveComputerPromptKind(computerKind);
       const coordinationNode = opts?.coordination ? roomHandoffs.nodes.get(opts.coordination.id) : undefined;
-      if (coordinationNode?.parentId) helperTurns.begin(threadId); else helperTurns.end(threadId);
       if (opts?.coordination && (!coordinationNode || coordinationNode.status !== "running" || roomHandoffProblem(coordinationNode,
         coordinationNode.parentId ? roomHandoffs.nodes.get(coordinationNode.parentId) : undefined))) {
         throw new DirectTurnSetupCancelled("Coordination access changed before dispatch");
@@ -10540,7 +10551,6 @@ async function startTurn(
         watchdog.settle(threadId);
         turnUsage.delete(threadId);
         turnContext.delete(threadId);
-        helperTurns.end(threadId);
       }
       if (e instanceof DirectTurnSetupCancelled) {
         settleDirectFollowup(dispatchClaimId, { ok: false, text: e.message });
@@ -15996,8 +16006,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         if (hookName === "PostToolUse") turnShape.afterTool(internalCapability.threadId, body);
         const answer = guarded ?? ingestEngineHook(internalCapability, body);
-        const notice = answer.hookSpecificOutput ? null : helperTurns.fromHook(internalCapability.threadId, body, turnContext.get(internalCapability.threadId)?.tokens);
-        return json(res, 200, notice ? { ...answer, hookSpecificOutput: notice } : answer);
+        return json(res, 200, answer);
       }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();

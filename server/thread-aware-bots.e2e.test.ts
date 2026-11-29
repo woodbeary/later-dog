@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { openSse } from "./testing/sse.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -52,8 +53,8 @@ const promptsOf = (threadId: string): any[] => {
   }
 };
 const liveToken = async (threadId: string): Promise<Record<string, string>> => {
-  await expect.poll(() => dumpOf(threadId)?.mcpConfig?.mcpServers?.agents?.env?.LATERDOG_COMMS_TOKEN, { timeout: 15_000 }).toBeTruthy();
-  return { authorization: `Bearer ${dumpOf(threadId)!.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN}` };
+  await expect.poll(() => agentsToken(dumpOf(threadId)?.mcpConfig?.mcpServers?.agents), { timeout: 15_000 }).toBeTruthy();
+  return { authorization: `Bearer ${agentsToken(dumpOf(threadId)!.mcpConfig.mcpServers.agents)}` };
 };
 const heldTurn = async (bot: { id: string; threadId: string }, text: string): Promise<Record<string, string>> => {
   await expect.poll(async () => Boolean((await botState(bot.id))?.busy), { timeout: 15_000 }).toBe(false);
@@ -122,18 +123,20 @@ beforeAll(async () => {
     "let decided = false;",
     'let held = "";',
     'real.on("data", (chunk) => {',
-    "  if (decided) { relay.write(chunk); return; }",
     "  held += chunk;",
-    '  const nl = held.indexOf("\\n");',
-    "  if (nl === -1) return;",
-    "  const marker = /\\[\\[gate:([\\w-]+)\\]\\]/.exec(held.slice(0, nl).replace(/<system-reminder>.*?<\\/system-reminder>/, \"\"));",
-    '  const key = marker?.[1] ?? thread ?? "peer";',
-    `  process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(gates)}, key + ".gate");`,
-    `  process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(gates)}, key + ".json");`,
-    `  process.env.FAKE_CLAUDE_PROMPTS = join(${JSON.stringify(gates)}, key + ".prompts.jsonl");`,
-    "  decided = true;",
-    "  relay.write(held);",
-    '  held = "";',
+    "  for (let nl = held.indexOf(\"\\n\"); nl !== -1; nl = held.indexOf(\"\\n\")) {",
+    "    const line = held.slice(0, nl + 1);",
+    "    held = held.slice(nl + 1);",
+    "    if (!decided || line.includes('\"type\":\"user\"')) {",
+    "      const marker = /\\[\\[gate:([\\w-]+)\\]\\]/.exec(line.replace(/<system-reminder>.*?<\\/system-reminder>/, \"\"));",
+    '      const key = marker?.[1] ?? thread ?? "peer";',
+    `      process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(gates)}, key + ".gate");`,
+    `      process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(gates)}, key + ".json");`,
+    `      process.env.FAKE_CLAUDE_PROMPTS = join(${JSON.stringify(gates)}, key + ".prompts.jsonl");`,
+    "      decided = true;",
+    "    }",
+    "    relay.write(line);",
+    "  }",
     "});",
     'real.on("end", () => relay.end());',
     'process.env.FAKE_CLAUDE_MODE = "slow";',
