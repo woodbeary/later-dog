@@ -56,6 +56,13 @@ describe("a dog's machine on the personal box", () => {
     expect(shards).toEqual([0, 0, 1, 1, 2]);
     expect(placeIn(placement, "c", 2).shard).toBe(1);
     expect(placeIn({ dogs: { a: 0, b: 1 } }, "z", 1).shard).toBe(2);
+    const day = 24 * 60 * 60_000;
+    const now = 100 * day;
+    const quiet = { dogs: { gone: 0, live: 0 }, used: { gone: now - 15 * day, live: now - day } };
+    expect(placeIn(quiet, "new", 2, now).shard).toBe(0);
+    expect(placeIn({ dogs: { gone: 0, live: 0 }, used: { gone: now - day, live: now - day } }, "new", 2, now).shard).toBe(1);
+    expect(placeIn(quiet, "live", 2, now)).toMatchObject({ shard: 0, changed: true });
+    expect(placeIn({ dogs: { live: 0 }, used: { live: now - 60_000 } }, "live", 2, now).changed).toBe(false);
     expect(shardName("registry", 0)).toBe("box:registry");
     expect(shardName("registry", 3)).toBe("box:registry#3");
   });

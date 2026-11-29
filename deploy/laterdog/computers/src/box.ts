@@ -239,7 +239,7 @@ export class PersonalBox extends DurableObject<Env> {
 
   place(dog: string, perBox: number): number {
     const placed = placeIn(this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} }, dog, perBox);
-    this.ctx.storage.kv.put(PLACEMENT, placed.placement);
+    if (placed.changed) this.ctx.storage.kv.put(PLACEMENT, placed.placement);
     return placed.shard;
   }
 
