@@ -19,6 +19,7 @@ export const PART_TIMEOUT_MS = 3 * 60 * 60_000;
 export const RESULTS_FILE = "results.json";
 export const UNREAD_LIMIT = 20;
 export const UI_TESTS_ON = "LATERDOG_UI_E2E";
+export const MACHINE_PACKAGES = { edge: ["cargo"] };
 
 const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "control-plane": 90, computers: 150 };
 const SUITE_SECONDS = 900;
@@ -72,6 +73,8 @@ export function checkoutLines({ repository, head, main, mergedAt }) {
 
 export function partScript({ repository, head, main, mergedAt, names, run, part, noBrowser, unavailable }) {
   const steps = gateSteps().filter((step) => names.includes(step.name));
+  const packages = [...new Set(steps.flatMap((step) => MACHINE_PACKAGES[step.name] ?? []))];
+  const tools = packages.length ? [`sudo -n apt-get update -qq > ../logs/00-packages.log 2>&1 && sudo -n apt-get install -y -qq --no-install-recommends ${packages.join(" ")} >> ../logs/00-packages.log 2>&1 || { tail -20 ../logs/00-packages.log; exit 27; }`] : [];
   const installs = steps.filter((step) => step.install).map((step) => `(cd ${shellQuote(step.cwd)} && ${step.install}) >> ../logs/00-install-more.log 2>&1 || { tail -20 ../logs/00-install-more.log; exit 22; }`);
   const env = [
     `LATERDOG_GATE_LOGS="$PWD/../logs"`,
@@ -87,6 +90,7 @@ export function partScript({ repository, head, main, mergedAt, names, run, part,
     `command -v pnpm > /dev/null || npm install -g --prefix "$HOME/.local" pnpm@10 > /dev/null 2>&1 || exit 21`,
     ...checkoutLines({ repository, head, main, mergedAt }),
     `pnpm install --frozen-lockfile > ../logs/00-install.log 2>&1 || { tail -20 ../logs/00-install.log; exit 22; }`,
+    ...tools,
     ...installs,
     `say "installed in $(( $(date +%s) - started ))s"`,
     `${env.join(" ")} node scripts/merge-gate.mjs --only ${shellQuote(names.join(","))}`,
@@ -393,4 +397,4 @@ export function resultsFromVerdict(text, names, logs = {}) {
   return { results, ...(commits ? { commits: { head: commits[1], base: commits[2], offline: false } } : {}) };
 }
 
-export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}` };
+export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}`, 27: "the machine's packages could not be installed" };

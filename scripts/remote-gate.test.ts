@@ -154,6 +154,8 @@ describe("remote merge gate", () => {
     expect(script).toContain("node scripts/merge-gate.mjs --only 'suite 1/8,edge'");
     expect(script).toContain("(cd 'deploy/laterdog/home' && pnpm install --ignore-workspace --frozen-lockfile)");
     expect(script).not.toContain("deploy/laterdog/computers");
+    expect(script).toContain("apt-get install -y -qq --no-install-recommends cargo");
+    expect(partScript({ ...common, names: ["suite 1/8", "computers"], noBrowser: false })).not.toContain("apt-get");
     const without = partScript({ ...common, noBrowser: true });
     expect(without).toContain("LATERDOG_GATE_NO_BROWSER=1");
     expect(without).not.toContain(UI_TESTS_ON);
