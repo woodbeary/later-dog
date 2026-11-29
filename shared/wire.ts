@@ -316,6 +316,7 @@ export interface WireMessage {
   turnId?: string;
   requestMessageId?: string;
   turnSucceeded?: boolean;
+  turnMoved?: true;
   requestCancelled?: boolean;
   requestPending?: boolean;
   turnTerminal?: boolean;

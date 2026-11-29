@@ -619,7 +619,7 @@ import { OutboundRequestService } from "./outbound-requests.ts";
 import { connectorCallsIn } from "../shared/outbound.ts";
 import { TurnToolkits, connectorAllowKey, connectorSendDecision, toolkitOf } from "./laterdog/connector-ask.ts";
 import { bindThreadLogCapProvider } from "./thread-log-rotation.ts";
-import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, DISK_CHECK_MS, diskUse, isLowDisk, JANITOR_EVERY_MS, runJanitor, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
+import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, DISK_CHECK_MS, diskUse, isLowDisk, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
 import { TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
 import { TabKeeper } from "./laterdog/tab-keeper.ts";
 import { computerUpkeepScript } from "./laterdog/computer-upkeep.ts";
@@ -838,7 +838,7 @@ import { personInRequest } from "./laterdog/person-in-request.ts";
 import { roomWorkFor } from "./laterdog/room-work.ts";
 import { WorkSignals } from "./laterdog/work-signals.ts";
 import { turnReceipt } from "./laterdog/turn-receipt.ts";
-import { terminalTurnPatch, turnResults } from "./laterdog/turn-results.ts";
+import { terminalTurnPatch, turnOutcome, turnResults } from "./laterdog/turn-results.ts";
 import { branchVersions, isPersonText } from "./laterdog/rewind.ts";
 import { answerRewind, createRewindRoutes, type RewindRouteDeps } from "./routes/rewind.ts";
 import { TurnTouches } from "./laterdog/turn-touches.ts";
@@ -7008,6 +7008,7 @@ async function scheduleTurnDigest(input: {
   isCurrent: () => boolean;
   usage?: { input: number; output: number; cachedInput?: number; costUsd?: number | null };
   succeeded?: boolean;
+  moved?: boolean;
 }): Promise<void> {
   const at = Date.now();
   const startedAt = turnStartedAt.get(input.threadId);
@@ -7039,7 +7040,7 @@ async function scheduleTurnDigest(input: {
         digest,
         turnId: input.turnId,
         requestMessageId: activities.find(message => message.turnId === input.turnId && message.requestMessageId)?.requestMessageId,
-        turnSucceeded: input.succeeded,
+        ...(input.succeeded === undefined ? {} : turnOutcome(input.succeeded, input.moved === true)),
         ...(input.from ? { from: input.from } : {}),
       }, { kind: "digest.append", key: `${input.threadId}:${input.turnId}` });
     if (input.instanceId && !input.from) {
@@ -8628,7 +8629,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         const ran = execution ? turnReceipt(execution, (instanceId) => registry.get(instanceId)?.displayName) : undefined;
-        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId)));
+        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId), carryingOn));
       }
       const reply = lastReply.get(event.threadId) ?? "";
       lastReply.delete(event.threadId);
@@ -8744,6 +8745,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             threadId: event.threadId,
             turnId: completedTurnId,
             succeeded: event.ok,
+            moved: carryingOn || Boolean(nextAccount),
             driverKind: registry.get(ranOn)?.driverKind,
             instanceId: ranOn,
             reply,
@@ -23044,21 +23046,39 @@ let homeUpkeep: ReturnType<typeof startHomeUpkeep> | null = null;
 const diskBreakdown = createDiskBreakdown({ dataDir: DATA_DIR, remotePaths: mountedHomePaths, home: CLOUD_HOME ? homedir() : null, scratch: CLOUD_HOME ? [tmpdir()] : [], dogName: (id) => store.bot(id)?.name ?? null });
 let janitorRunning = false;
 
+function janitorDeps(workspaceTasks: () => WorkspaceTask[]): JanitorDeps {
+  return {
+    dataDir: DATA_DIR,
+    logDirs: logArchive ? [] : [EVENTS_DIR, NATIVE_DIR],
+    logMaxBytes: threadLogCap(),
+    sweepRetention: sweepThreadEventLogsNow,
+    toolResultsDir: TOOL_RESULTS_DIR,
+    workspaceTasks,
+    reap: () => mountedHomePaths.length ? 0 : reapStrays({ roots: [TASK_WORKSPACES_DIR], thread: janitorThread, orphanIdleHours: orphanIdleHours(readMemoryPressure()) }).length,
+    vacuum: () => reclaimFreePages(diskUse(DATA_DIR)?.freeBytes ?? 0),
+    makeSpace: () => makeSpace({ home: homedir(), workspacesDir: TASK_WORKSPACES_DIR, remotePaths: mountedHomePaths, busyDirs: workspaceTasks().filter((task) => task.busy).map((task) => task.dir) }).freed,
+  };
+}
+
+async function runJanitorInSlicesNow(reason: JanitorRun["reason"]): Promise<JanitorRun | null> {
+  if (janitorRunning) return null;
+  janitorRunning = true;
+  try {
+    const tasks = mountedHomePaths.length ? [] : await workspaceTasksInSlices(TASK_WORKSPACES_DIR, janitorThread);
+    const run = await runJanitorInSlices(janitorDeps(() => tasks), reason);
+    lastJanitorRun = run;
+    if (run.freedBytes > 0 || run.reaped > 0) console.log(`[janitor] ${reason}: freed ${Math.round(run.freedBytes / 1024 / 1024)} MB, stopped ${run.reaped} stray process(es)`);
+    return run;
+  } finally {
+    janitorRunning = false;
+  }
+}
+
 function runJanitorNow(reason: JanitorRun["reason"]): JanitorRun | null {
   if (janitorRunning) return null;
   janitorRunning = true;
   try {
-    const run = runJanitor({
-      dataDir: DATA_DIR,
-      logDirs: logArchive ? [] : [EVENTS_DIR, NATIVE_DIR],
-      logMaxBytes: threadLogCap(),
-      sweepRetention: sweepThreadEventLogsNow,
-      toolResultsDir: TOOL_RESULTS_DIR,
-      workspaceTasks: janitorWorkspaces,
-      reap: () => mountedHomePaths.length ? 0 : reapStrays({ roots: [TASK_WORKSPACES_DIR], thread: janitorThread, orphanIdleHours: orphanIdleHours(readMemoryPressure()) }).length,
-      vacuum: () => reclaimFreePages(diskUse(DATA_DIR)?.freeBytes ?? 0),
-      makeSpace: () => makeSpace({ home: homedir(), workspacesDir: TASK_WORKSPACES_DIR, remotePaths: mountedHomePaths, busyDirs: janitorWorkspaces().filter((task) => task.busy).map((task) => task.dir) }).freed,
-    }, reason);
+    const run = runJanitor(janitorDeps(janitorWorkspaces), reason);
     lastJanitorRun = run;
     if (run.freedBytes > 0 || run.reaped > 0) console.log(`[janitor] ${reason}: freed ${Math.round(run.freedBytes / 1024 / 1024)} MB, stopped ${run.reaped} stray process(es)`);
     return run;
@@ -23081,7 +23101,7 @@ if (logArchive) {
 if (CLOUD_HOME) {
   setTimeout(() => { runJanitorNow("startup"); if (!diskBreakdown.last()) diskBreakdown.measure(); }, 2 * 60_000).unref();
   setInterval(() => { runJanitorNow("scheduled"); diskBreakdown.measure(); }, JANITOR_EVERY_MS).unref();
-  setInterval(() => { if (isLowDisk(diskUse(DATA_DIR))) runJanitorNow("low-disk"); }, DISK_CHECK_MS).unref();
+  setInterval(() => { if (isLowDisk(diskUse(DATA_DIR))) void runJanitorInSlicesNow("low-disk"); }, DISK_CHECK_MS).unref();
   setInterval(() => {
     const pressure = readMemoryPressure();
     if (mountedHomePaths.length || !underMemoryPressure(pressure)) return;
@@ -23093,6 +23113,7 @@ if (CLOUD_HOME) {
     atWork: threadAtWork,
     remoteWorkFolders: mountedHomePaths.length > 0,
     chats: () => mountedHomePaths.length ? [] : workFolderChats({ workspacesDir: TASK_WORKSPACES_DIR, bots: store.bots, groups: store.groups, damaged: store.damaged, thread: janitorThread, atWork: threadAtWork }),
+    chatsInSlices: async () => mountedHomePaths.length ? [] : workFolderChatsInSlices({ workspacesDir: TASK_WORKSPACES_DIR, bots: store.bots, groups: store.groups, damaged: store.damaged, thread: janitorThread, atWork: threadAtWork }),
     dataDir: DATA_DIR,
     home: homedir(),
     workspacesDir: TASK_WORKSPACES_DIR,
