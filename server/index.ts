@@ -133,6 +133,7 @@ import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
 import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
+import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
 import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
 import { helperSelection, startedFromTask } from "./laterdog/dog-tasks.ts";
@@ -984,6 +985,7 @@ import { createTaskMachineRoutes } from "./routes/task-machines.ts";
 import { taskMachineLoss } from "./laterdog/task-machine-loss.ts";
 import { NEW_TASK_MS, publishNewTaskFolders } from "./laterdog/task-machine-folders.ts";
 import { seedNewDogFolder, type NewDogFolderSeed } from "./laterdog/new-folder-seed.ts";
+import { alwaysRefused } from "./laterdog/hard-refusals.ts";
 import { claudeSignInRefresh } from "./laterdog/claude-sign-in-refresh.ts";
 import { poolChosen, poolEngineOpener, poolService, poolSetting, savePoolSetting } from "./laterdog/pool-opener.ts";
 import { createEnginePoolRoutes } from "./routes/engine-pool.ts";
@@ -994,6 +996,12 @@ const projectAccess = mountedFolderLayout ? new ProjectAccessController(mountedF
 const changingProjectMembers = new Set<string>();
 const projectSelectionLocks = new Set<string>();
 if (projectAccess?.layout.projects.length) await projectAccess.refresh();
+function prepareNewFolders(botId: string, threadId: string): void {
+  if (!mountedFolderLayout) return;
+  void prepareTurnFolders({ workspace: workspaceDir(botId), task: taskWorkspacePath(botId, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
+    gate: mountedFolderGate, active: mountedFoldersActive(), seedDirect: () => seedNewDogFolder(newDogFolderSeed, botId, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+    report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${botId.slice(0, 8)} ${threadId.slice(0, 8)} new folders: ${steps}`) }).catch(() => {});
+}
 const newDogFolderSeed: NewDogFolderSeed = { origin: process.env.LATERDOG_PUBLIC_URL ?? "", bootstrap: folderBootstrap ?? "",
   computerRunning: async (botId) => (await boat.jobComputer(botId)).state === "running", report: (line) => notePlacement(DATA_DIR, line) };
 const engineFolderOptions: { workFolders?: EngineWorkFolders } = mountedFolderLayout ? {
@@ -3055,6 +3063,7 @@ function agentsIntegration(
       LATERDOG_EMAIL_ME: CLOUD_HOME && deliverOwnerEmail ? "1" : "0",
       LATERDOG_PHONE: phoneToolsEnabled() ? "1" : "0",
       LATERDOG_IN_TASK: startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "1" : "0",
+      LATERDOG_SWARM: swarmOn(DATA_DIR, botId, startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId)) ? "1" : "0",
       LATERDOG_VOICE_NOTES: (() => {
         const speaking = botForThread(botId, threadId) ?? store.bot(botId);
         return tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false ? "1" : "0";
@@ -15044,6 +15053,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
     run: (taskThreadId, instruction) => startTurn(sender.id, instruction, { threadId: taskThreadId }),
   }),
 }));
+installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg) });
 function accountUsageInputs(): AccountUsageInput[] {
   const plans = new Map(planAccountsFromInstances(instanceConfigs(cfg)).map((account) => [account.id, account]));
   const accounts = batteryAccounts();
@@ -16068,6 +16078,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (method === "POST" && path === "/api/internal/hook") {
         const body = await readInternalBody();
         const hookName = body && typeof body === "object" ? (body as { event?: unknown }).event : undefined;
+        const hookPayload = hookName === "PreToolUse" && body && typeof body === "object" && (body as { payload?: unknown }).payload && typeof (body as { payload?: unknown }).payload === "object" ? (body as { payload: Record<string, unknown> }).payload : null;
+        const refused = hookPayload ? await alwaysRefused(hookPayload, hookGuardContext(internalCapability.botId, internalCapability.threadId, typeof hookPayload.cwd === "string" ? hookPayload.cwd : undefined)) : null;
+        if (refused) return json(res, 200, { ok: true, hookSpecificOutput: refused });
         const guarded = hookName === "PreToolUse" ? ingestEngineHook(internalCapability, body) : null;
         if (guarded?.hookSpecificOutput) return json(res, 200, guarded);
         if (hookName === "PreToolUse") {
@@ -19141,9 +19154,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) });
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
-      if (mountedFolderLayout) void prepareTurnFolders({ workspace: workspaceDir(bot.id), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS, gate: mountedFolderGate, active: mountedFoldersActive(),
-        seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
-        report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${bot.id.slice(0, 8)} new dog's folder: ${steps}`) }).catch(() => {});
+      prepareNewFolders(bot.id, bot.threadId);
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
@@ -20751,6 +20762,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, false, body.projectId, undefined, body.approvalMode);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      prepareNewFolders(bot.id, task.threadId);
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) });
     }

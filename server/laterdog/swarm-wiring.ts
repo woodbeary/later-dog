@@ -1,0 +1,224 @@
+import { join } from "node:path";
+import type { ModelSelection } from "../../shared/wire.ts";
+import { latestPlanRow } from "../plan-usage.ts";
+import { INTERNAL_ROUTES } from "../routes/internal.ts";
+import { createSwarmRoute, createSwarmSettingRoutes } from "../routes/swarm.ts";
+import { ROUTES } from "../routes/table.ts";
+import type { Store } from "../store.ts";
+import type { ThreadStarters } from "../thread-starters.ts";
+import type { AccountBattery, BatteryAccount } from "./account-battery.ts";
+import { startedFromTask } from "./dog-tasks.ts";
+import type { MachineSizeBook } from "./machine-size.ts";
+import { notePlacement } from "./engine-placement.ts";
+import {
+  gatherLine, gatherText, KEPT_FOR_PERSON, nextLaunches, OPEN_SWARMS_PER_DOG, partSelection, QUIET_PART_MS, saveSwarmSetting, startedSwarmWords, SwarmBook,
+  swarmChosen, swarmSetting, SWARM_SETTLE_RETRIES_MS, SWARM_TOO_MANY, SWARM_WATCH_MS, type Limits, type SwarmRecord,
+} from "./swarm.ts";
+import { taskLineService, taskMachineSetting } from "./task-machines.ts";
+
+const CAP_FRESH_MS = 60_000;
+const RETRY_START_MS = 5_000;
+
+export interface SwarmWiring {
+  dataDir: string;
+  store: Store;
+  machineSizes: MachineSizeBook;
+  threadStarters: ThreadStarters;
+  accountBattery: AccountBattery;
+  batteryAccounts: () => BatteryAccount[];
+  openerFrom: (threadId: string) => string | undefined;
+  startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean }) => Promise<unknown>;
+  threadBusy: (botId: string, threadId: string) => boolean;
+  markInternalTurn: (threadId: string) => void;
+  capabilityActive: (capability: unknown) => boolean;
+  dogThreadLimit: () => number;
+  now?: () => number;
+}
+
+export function installSwarm(deps: SwarmWiring) {
+  const { dataDir, store } = deps;
+  const now = deps.now ?? Date.now;
+  const book = new SwarmBook(join(dataDir, "swarms.json"), now);
+  const note = (text: string) => notePlacement(dataDir, `[swarm] ${text}`);
+  let lineCap: { at: number; cap: number } | undefined;
+  let capReading = false;
+
+  const readCap = () => {
+    if (capReading || (lineCap && now() - lineCap.at < CAP_FRESH_MS)) return;
+    const line = taskLineService();
+    if (!line) return;
+    capReading = true;
+    void line.line().then(
+      (view) => {
+        const cap = (view as { settings?: { cap?: unknown } }).settings?.cap;
+        if (typeof cap === "number" && cap > 0) lineCap = { at: now(), cap };
+      },
+      (error: Error) => note(`task line cap unread: ${error.message}`),
+    ).finally(() => { capReading = false; });
+  };
+
+  const limits = (): Limits => {
+    const setting = swarmSetting(dataDir);
+    let home = setting.parallel;
+    if (taskMachineSetting(dataDir).enabled) {
+      readCap();
+      if (lineCap) home = Math.min(home, lineCap.cap);
+    }
+    return { home, perSwarm: Math.min(setting.perSwarm, home), room: dogRoom };
+  };
+
+  const dogRoom = (botId: string) => {
+    const parts = new Set(book.running().filter(({ record }) => record.botId === botId).map(({ part }) => part.threadId));
+    const busyElsewhere = store.tasks(botId).filter((task) => !parts.has(task.threadId) && deps.threadBusy(botId, task.threadId)).length;
+    return deps.dogThreadLimit() - KEPT_FOR_PERSON - busyElsewhere - parts.size;
+  };
+
+  const resting = (accounts: readonly BatteryAccount[]) => (account: BatteryAccount, model: string) =>
+    deps.accountBattery.restOf(account, accounts, model) !== undefined;
+
+  const selectionFor = (record: SwarmRecord, index: number): ModelSelection | undefined => {
+    const sender = store.bot(record.botId);
+    if (!sender) return undefined;
+    const parent = (store.projectBotForTask(sender.id, record.parentThreadId) ?? sender).modelSelection;
+    const accounts = deps.batteryAccounts();
+    const routed = deps.accountBattery.route(parent, accounts, record.parentThreadId);
+    const preferred = deps.accountBattery.preferredFor(record.parentThreadId);
+    return partSelection({ parent: routed, key: `${record.id}:${index}`, accounts, usage: latestPlanRow, resting: resting(accounts), now: now(), ...(preferred ? { preferred } : {}) });
+  };
+
+  const launch = (record: SwarmRecord, index: number) => {
+    const part = record.parts[index]!;
+    const sender = store.bot(record.botId);
+    if (!sender || !part.instruction) { book.failedToStart(record, index, "the dog or its instruction is gone"); return; }
+    let threadId = part.threadId;
+    let instanceId = part.instanceId;
+    if (!threadId || !store.taskByThread(sender.id, threadId)) {
+      const selection = selectionFor(record, index);
+      if (!selection) { book.failedToStart(record, index, "the dog is gone"); return; }
+      const sameAsDog = selection.instanceId === sender.modelSelection.instanceId && selection.model === sender.modelSelection.model;
+      const task = store.createTask(sender.id, part.title, false, undefined,
+        { botId: sender.id, name: sender.name, kind: "work", threadId: record.parentThreadId, at: now() }, undefined, sameAsDog ? undefined : selection);
+      if (!task) { book.failedToStart(record, index, "it couldn't be opened"); return; }
+      if (part.machine) deps.machineSizes.setTaskSize(sender.id, task.threadId, part.machine);
+      deps.threadStarters.set(task.threadId, deps.openerFrom(record.parentThreadId));
+      threadId = task.threadId;
+      instanceId = selection.instanceId;
+    }
+    const partThread = threadId;
+    book.launched(record, index, partThread, instanceId ?? sender.modelSelection.instanceId);
+    note(`${record.id.slice(0, 8)} part ${index + 1}/${record.parts.length} on ${instanceId} in ${partThread.slice(0, 8)}${part.tries ? ` (try ${part.tries + 1})` : ""}`);
+    void deps.startTurn(sender.id, part.instruction, { threadId: partThread, onTurnSettled: () => settledSoon(partThread) }).catch((error: Error & { status?: number }) => {
+      const began = store.activePath(partThread).some((message) => message.role === "user");
+      if (error.status === 409 && !began) {
+        const state = book.requeue(partThread, error.message);
+        note(`${record.id.slice(0, 8)} part ${index + 1} ${state === "waiting" ? "waits to start again" : "gave up"}: ${error.message}`);
+        if (state === "failed") after();
+        else setTimeout(pump, RETRY_START_MS).unref?.();
+        return;
+      }
+      book.ended(partThread, "failed", undefined, `it couldn't start: ${error.message}`);
+      after();
+    });
+  };
+
+  let pumping = false;
+  const pump = () => {
+    if (pumping) return;
+    pumping = true;
+    try {
+      if (!swarmSetting(dataDir).enabled) {
+        for (const record of book.open()) record.parts.forEach((part, index) => { if (part.state === "waiting") book.failedToStart(record, index, "swarm mode was turned off before it started"); });
+        return;
+      }
+      for (const { record, index } of nextLaunches(book.open(), limits())) launch(record, index);
+    } finally {
+      pumping = false;
+    }
+  };
+
+  const settle = (threadId: string, quietCheck: boolean): boolean => {
+    const record = book.partOf(threadId);
+    const part = record?.parts.find((entry) => entry.threadId === threadId);
+    if (!record || !part || part.state !== "running" || record.gatheredAt !== undefined) return false;
+    const busy = deps.threadBusy(record.botId, threadId);
+    if (busy) { book.quiet(threadId, false); return false; }
+    const path = store.activePath(threadId);
+    const since = part.launchedAt ?? record.startedAt;
+    const reply = path.findLast((message) => message.role === "bot" && message.kind === "text" && Boolean(message.text) && (message.at ?? 0) >= since)?.text;
+    if (reply) return Boolean(book.ended(threadId, "done", reply));
+    if (!quietCheck) return false;
+    const lastAt = path.at(-1)?.at ?? since;
+    const quietFor = Math.min(book.quiet(threadId, true) ?? 0, now() - lastAt);
+    if (quietFor < QUIET_PART_MS) return false;
+    return Boolean(book.ended(threadId, "failed", undefined, "it stopped without a reply"));
+  };
+
+  const gather = () => {
+    const due = book.due();
+    const byParent = new Map<string, SwarmRecord[]>();
+    for (const record of due) {
+      if (!store.bot(record.botId)) { book.gathered(record.id); continue; }
+      const key = `${record.botId}\0${record.parentThreadId}`;
+      byParent.set(key, [...(byParent.get(key) ?? []), record]);
+    }
+    for (const records of byParent.values()) {
+      const { botId, parentThreadId } = records[0]!;
+      if (deps.threadBusy(botId, parentThreadId)) continue;
+      const text = gatherText(records, now());
+      for (const record of records) book.gathered(record.id);
+      store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: gatherLine(records), ok: true } });
+      deps.markInternalTurn(parentThreadId);
+      note(`gathering ${records.map((record) => record.id.slice(0, 8)).join(",")} into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
+      void deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true })
+        .catch((error: Error) => note(`gather turn for ${parentThreadId.slice(0, 8)} failed: ${error.message}`));
+    }
+  };
+
+  const after = () => {
+    pump();
+    gather();
+  };
+
+  const settledSoon = (threadId: string) => {
+    for (const delay of SWARM_SETTLE_RETRIES_MS) {
+      setTimeout(() => { if (settle(threadId, false)) after(); }, delay).unref?.();
+    }
+  };
+
+  const watch = () => {
+    for (const { part } of book.running()) settle(part.threadId!, true);
+    after();
+  };
+
+  const timer = setInterval(watch, SWARM_WATCH_MS);
+  timer.unref?.();
+  setTimeout(watch, 5_000).unref?.();
+
+  const start = (sender: { id: string }, threadId: string, input: Parameters<SwarmBook["create"]>[2]) => {
+    if (book.openFor(sender.id).length >= OPEN_SWARMS_PER_DOG) return { ok: false as const, status: 409, error: SWARM_TOO_MANY };
+    const record = book.create(sender.id, threadId, input);
+    const shown = limits();
+    pump();
+    note(`${record.id.slice(0, 8)} started by ${sender.id.slice(0, 8)} in ${threadId.slice(0, 8)}: ${record.parts.length} parts, ${shown.perSwarm} at once, ${shown.home} across the home`);
+    return { ok: true as const, record, text: startedSwarmWords(record, shown) };
+  };
+
+  INTERNAL_ROUTES.push(createSwarmRoute({
+    active: deps.capabilityActive,
+    chosen: (sender) => swarmChosen(swarmSetting(dataDir), sender.id),
+    insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),
+    start,
+  }));
+  ROUTES.push(createSwarmSettingRoutes({
+    read: () => swarmSetting(dataDir),
+    save: (setting) => { const saved = saveSwarmSetting(dataDir, setting); pump(); return saved; },
+    open: () => book.open(),
+    recent: () => book.list().filter((record) => record.gatheredAt !== undefined).slice(-10),
+  }));
+
+  return { book, pump, watch, stop: () => clearInterval(timer) };
+}
+
+export function swarmOn(dataDir: string, botId: string, insideTask: boolean): boolean {
+  return !insideTask && swarmChosen(swarmSetting(dataDir), botId);
+}

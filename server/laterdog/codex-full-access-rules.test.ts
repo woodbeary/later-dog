@@ -26,8 +26,10 @@ it("lets a Full access Codex turn on its computer delete with rm, which Codex ot
   const config = await plan(true);
   expect(config.files).toEqual(["config.toml", CODEX_FULL_ACCESS_RULES]);
   expect(readFileSync(join(config.path, CODEX_FULL_ACCESS_RULES), "utf8")).toBe(CODEX_FULL_ACCESS_RULE_TEXT);
-  expect(CODEX_FULL_ACCESS_RULE_TEXT).toMatch(/^prefix_rule\(pattern=\["rm"\], decision="allow"/);
-  expect(CODEX_FULL_ACCESS_RULE_TEXT).not.toMatch(/git|gh|curl|push|repo/);
+  const rules = CODEX_FULL_ACCESS_RULE_TEXT.trim().split("\n");
+  expect(rules[0]).toMatch(/^prefix_rule\(pattern=\["rm"\], decision="allow"/);
+  expect(rules[1]).toMatch(/^prefix_rule\(pattern=\[\["bash", ?"sh", ?"zsh".*\], \["-lc", "-c"\]\], decision="allow"/);
+  expect(CODEX_FULL_ACCESS_RULE_TEXT).not.toMatch(/"git"|"gh"|"curl"|forbidden|prompt/);
 });
 
 it("gives a Codex turn below Full access no rule, so its deletes keep asking", async () => {
