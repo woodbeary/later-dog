@@ -104,3 +104,17 @@ describe("the owner-only check from the home index", () => {
     expect(index.ownerLines("t")).toEqual([]);
   });
 });
+
+describe("chats started since the server started", () => {
+  it("are answered from the home index before anything has fed them, since every write to them went through it", () => {
+    const index = new ChatIndex(":memory:");
+    const fresh = new Set(["started-here"]);
+    const reads = new IndexReads({ index, knownChats: () => ["started-here", "older"], startedSinceWatch: (threadId) => fresh.has(threadId) });
+    reads.setMode("on");
+    const local = vi.fn(() => "from messages.db");
+    expect(reads.answer("whole", ["started-here"], local, () => "from the index")).toBe("from the index");
+    expect(reads.answer("whole", ["older"], local, () => "from the index")).toBe("from messages.db");
+    expect(local).toHaveBeenCalledTimes(1);
+    expect(index.isFed("started-here")).toBe(true);
+  });
+});

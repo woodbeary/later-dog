@@ -21,6 +21,7 @@ export interface IndexReadsState {
 export interface IndexReadsOptions {
   index: ChatIndex;
   knownChats(): string[];
+  startedSinceWatch?(threadId: string): boolean;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -74,7 +75,14 @@ export class IndexReads {
   private covers(chats: readonly string[] | "all"): boolean {
     const fed = this.fed();
     const wanted = chats === "all" ? this.options.knownChats() : chats;
-    return wanted.every((threadId) => fed.has(threadId));
+    return wanted.every((threadId) => fed.has(threadId) || this.adopt(threadId, fed));
+  }
+
+  private adopt(threadId: string, fed: Set<string>): boolean {
+    if (!this.options.startedSinceWatch?.(threadId)) return false;
+    this.options.index.markFed(threadId);
+    fed.add(threadId);
+    return true;
   }
 
   answer<T>(question: IndexQuestion, chats: readonly string[] | "all", local: () => T, fromIndex: (index: ChatIndex) => T | undefined): T {

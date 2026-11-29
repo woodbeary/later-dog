@@ -1236,7 +1236,7 @@ const historyReads = historyWriter ? new HistoryReads({
   log: (line) => console.log(line),
 }) : null;
 const chatIndex = CLOUD_HOME ? new ChatIndex(join(DATA_DIR, CHAT_INDEX_FILE)) : null;
-const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), log: (line) => console.log(line) }) : null;
+const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), startedSinceWatch: (threadId) => startedSinceIndexWatch(threadId), log: (line) => console.log(line) }) : null;
 const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
   reads: homeIndexReads,
   objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, CHAT_INDEX_PAGE),
