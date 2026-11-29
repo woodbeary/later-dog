@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage } from "../src/box-machine";
+import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
@@ -63,5 +63,13 @@ describe("a dog's machine on the personal box", () => {
   it("reads the box's load, processors, disk and process count", () => {
     expect(readUsage("1.52 0.80 0.40 3/310 999\n2\n/dev/vdb 16000000000 801767424 15017639936 6% /\n87\n")).toEqual({ load1: 1.52, cpus: 2, diskTotalBytes: 16000000000, diskUsedBytes: 801767424, processes: 87 });
     expect(readUsage("")).toEqual({});
+  });
+
+  it("reaps only the dog user's processes started before this box object, outside the desktops and itself", () => {
+    const script = reapScript(1795964612.9);
+    expect(script.startsWith("python3 - 1795964612 <<'LATERDOG_REAP'")).toBe(true);
+    expect(script).toContain("uid==1000 and start<before and p not in mine and not under_agent(p)");
+    expect(script).toContain("p!=1 and b'box-agent.mjs'");
+    expect(script.trimEnd().endsWith("LATERDOG_REAP")).toBe(true);
   });
 });

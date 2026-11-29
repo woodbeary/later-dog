@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
-import { homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, USAGE_SCRIPT, type BoxUsage, type MachineAnswer } from "./box-machine";
+import { homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, type BoxUsage, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 
 export const BOX_AGENT_PORT = 7070;
@@ -54,6 +54,8 @@ const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_sta
 export class PersonalBox extends DurableObject<Env> {
   private homes = new Map<string, Promise<boolean>>();
   private streams = 0;
+  private readonly began = Date.now();
+  private reapedAt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -297,7 +299,17 @@ export class PersonalBox extends DurableObject<Env> {
       this.ctx.storage.kv.put(SAVED_AT, Date.now());
       for (const desktop of status.desktops) await this.save(desktop.dog).catch(() => undefined);
     }
+    if (Date.now() - this.reapedAt >= REAP_EVERY_MS && Date.now() - this.began >= 2 * 60_000) {
+      this.reapedAt = Date.now();
+      await this.reapOrphans().catch(() => undefined);
+    }
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+  }
+
+  private async reapOrphans(): Promise<void> {
+    const child = await this.container().exec(["/bin/bash", "-c", reapScript(this.began / 1000)], { env: ROOT_ENV });
+    const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
+    if (!/^reaped 0\b/m.test(out)) console.log(`laterdog computers: [box] ${out.trim()} processes left by an earlier start of this box`);
   }
 
   override async fetch(request: Request): Promise<Response> {
