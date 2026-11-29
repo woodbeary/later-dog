@@ -23,7 +23,7 @@ it("keeps up with two hundred busy chats: a backlog across 120 chats reaches the
       const at = Date.now() + n;
       database.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, 'user', 'text', ?, ?)").run(threadId, id, at, "hello", JSON.stringify({ id, at, role: "user", kind: "text", text: "hello" }));
       database.prepare("INSERT INTO thread_state (thread_id, active_leaf_id) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id").run(threadId, id);
-      noteHistoryMessage(database, threadId, id);
+      noteHistoryMessage(database, threadId, id, JSON.stringify({ id, at, role: "user", kind: "text", text: "hello" }), at);
     }
     noteHistoryChat(database, threadId, false);
   }

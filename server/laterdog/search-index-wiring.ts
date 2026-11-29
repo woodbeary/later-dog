@@ -27,6 +27,7 @@ export const PERSON_TARGET = "@person";
 const MEMORY_CHAT = "@memory:";
 const PAGE = 250;
 const RESCAN_MS = 30 * 60_000;
+const SCAN_SLICE = 200;
 const SAMPLES = 20;
 const TIMINGS = 500;
 export const PROMPT_SNAPSHOT_WAIT_MS = 1_500;
@@ -53,6 +54,7 @@ export interface SearchIndexWiringDeps {
   read(reads: IndexRead[]): Promise<unknown[][]>;
   coverage: CoverageStore;
   ownersOf(chat: string): readonly string[];
+  ownersByChat?(): ReadonlyMap<string, readonly string[]>;
   log(line: string): void;
   pageGapMs?: number;
   feedDelayMs?: number;
@@ -268,9 +270,9 @@ export class SearchIndexWiring {
     return held;
   }
 
-  private wanted(chat: string): string[] {
+  private wanted(chat: string, owners?: ReadonlyMap<string, readonly string[]>): string[] {
     if (chat.startsWith(MEMORY_CHAT)) return [chat.slice(MEMORY_CHAT.length), PERSON_TARGET];
-    return [PERSON_TARGET, ...this.deps.ownersOf(chat).filter((dog) => INDEX_ID.test(dog))];
+    return [PERSON_TARGET, ...(owners ? owners.get(chat) ?? [] : this.deps.ownersOf(chat)).filter((dog) => INDEX_ID.test(dog))];
   }
 
   private missing(chat: string, targets: readonly string[]): string[] {
@@ -300,7 +302,11 @@ export class SearchIndexWiring {
 
   private async scan(): Promise<void> {
     const [chats, dogs] = await this.deps.read([ALL_CHATS, MEMORY_DOGS]) as [Array<{ chat: string }>, Array<{ dog: string }>];
-    for (const { chat } of chats) if (INDEX_ID.test(chat)) this.queue(chat, this.missing(chat, this.wanted(chat)));
+    const owners = this.deps.ownersByChat?.();
+    for (let start = 0; start < chats.length; start += SCAN_SLICE) {
+      for (const { chat } of chats.slice(start, start + SCAN_SLICE)) if (INDEX_ID.test(chat)) this.queue(chat, this.missing(chat, this.wanted(chat, owners)));
+      await pause(0);
+    }
     for (const { dog } of dogs) if (INDEX_ID.test(dog)) this.queue(`${MEMORY_CHAT}${dog}`, this.missing(`${MEMORY_CHAT}${dog}`, this.wanted(`${MEMORY_CHAT}${dog}`)));
     this.lastScanAt = Date.now();
   }

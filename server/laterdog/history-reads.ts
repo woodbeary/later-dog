@@ -16,6 +16,7 @@ export interface HistoryReadsOptions {
   cached(threadId: string): boolean;
   install(threadId: string, chat: HistoryChatRows): void;
   reconcile(threadId: string): void;
+  localReady?(): boolean;
   budgetMs?: number;
   now?: () => number;
   log?: (line: string) => void;
@@ -122,7 +123,7 @@ export class HistoryReads {
       return "fallback";
     }
     this.note(this.now() - started);
-    if (this.current === "compare") {
+    if (this.current === "compare" && (this.options.localReady?.() ?? true)) {
       const local = this.options.localChat(threadId);
       if (local.unsendable) {
         this.counts.kept += 1;

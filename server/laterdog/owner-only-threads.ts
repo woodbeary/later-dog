@@ -4,6 +4,7 @@ export interface OwnerOnlyThreadsDeps {
   lastMessage(threadId: string): Message | undefined;
   wholeThread(threadId: string): readonly Message[];
   decide(threadId: string, thread: readonly Message[]): boolean;
+  answer?(threadId: string, whole: () => boolean): boolean;
 }
 
 const KEPT = 5_000;
@@ -25,10 +26,10 @@ export class OwnerOnlyThreads {
     const last = lastMessageKey(this.deps.lastMessage(threadId));
     const cached = this.known.get(threadId);
     if (cached && cached.last === last) return cached.owner;
-    const thread = this.deps.wholeThread(threadId);
-    const owner = this.deps.decide(threadId, thread);
+    const whole = () => this.deps.decide(threadId, this.deps.wholeThread(threadId));
+    const owner = this.deps.answer ? this.deps.answer(threadId, whole) : whole();
     if (this.known.size > KEPT) this.known.clear();
-    this.known.set(threadId, { last: lastMessageKey(thread.at(-1)), owner });
+    this.known.set(threadId, { last, owner });
     return owner;
   }
 

@@ -192,7 +192,7 @@ import { connectorCallFromFrame, connectorRefusalText, connectorUnrecognizedText
 import { connectorCardText } from "./connector-card-text.ts";
 import { withMainDogRouting } from "./laterdog/main-dog-prompt.ts";
 import { MAIN_DOG_DELETE_REFUSAL, MAIN_DOG_REQUIRED } from "../shared/main-dog.ts";
-import { buildRecall, buildRecallInBackground, type RecallLookups } from "./recall.ts";
+import { buildRecallInBackground, type RecallLookups } from "./recall.ts";
 import { createMemoryUpkeep, upkeepEnabled } from "./memory-upkeep.ts";
 import { appendAboutMe, commitLearned, holdLearned, listPendingLearned, planLearned } from "./profile-learned.ts";
 import { canAccessTeam, canReachPeer, livePeerRoster, livePeerRosterBlock, peerAllowed, peerName, PEERS_PROMPT, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomRosterLine } from "./peer-roster.ts";
@@ -332,7 +332,14 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { answerFromHomeIndex, historyDatabase, historyMirrorReads, indexCoverageTable, indexOutbox, keepHistoryOutbox, readForIndex, watchMessageRows, watchMessageWrites } from "./message-db.ts";
+import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { createHomeStateRoutes } from "./routes/home-state.ts";
+import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
+import { HistoryAudit } from "./laterdog/history-audit.ts";
+import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
+import { warmExecutable } from "./laterdog/warm-executable.ts";
+const ENGINE_PROGRAMS = ["claude", "codex", "gemini", "grok", "agy", "pi"];
+import { coveredHistory } from "./laterdog/history-outbox-db.ts";
 import { ChatIndex } from "./laterdog/chat-index.ts";
 import { ChatIndexFeeder, IndexReads } from "./laterdog/chat-index-reads.ts";
 import { HistoryWriter } from "./laterdog/history-writer.ts";
@@ -430,6 +437,7 @@ import {
   parseConnectorTools,
   roomResponders,
   sectionKey,
+  CLOUD_HOME_THREAD_CACHE,
   Store,
   type BotRecord,
   type GroupDefaultResponder,
@@ -952,7 +960,7 @@ import {
   type PendingGoogleAuth,
 } from "./laterdog/google.ts";
 import { DeviceApprovalWatcher, deviceApprovalOutcome, deviceApprovalResumePrompt } from "./laterdog/device-approval.ts";
-import { deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
+import { deviceApprovalAnswer, deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
 import { isOpenDeviceApproval, type DeviceApprovalCardData, type DeviceApprovalEndedBy } from "../shared/device-approval.ts";
 import { createSecureFormRoutes } from "./routes/secure-forms.ts";
 import { createVaultRoutes } from "./routes/vault.ts";
@@ -1148,6 +1156,7 @@ const ownerStartedRoutineRuns = new Set<string>();
 const ownerRunNowScope = createOwnerRunNowScope();
 const asOwnerRunNow = <T>(invoke: () => T): T => ownerRunNowScope.within(invoke);
 if (CLOUD_HOME) readMemoryOnlyFromRegularFiles();
+if (CLOUD_HOME) void Promise.all([readFolderToolAhead(), ...ENGINE_PROGRAMS.map((program) => warmExecutable(program))]).catch(() => {});
 const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootstrapSecret, sessions }) : null;
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
@@ -1190,9 +1199,31 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
     }));
   },
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
+  mirrorReady: whenMessagesMirrorReady,
+  mirrorRestoring: () => !messagesMirrorReady(),
+  log: (line) => console.log(line),
+}) : null;
+if (historyWriter) void whenMessagesMirrorReady().then(() => historyWriter.wake(true));
+const HISTORY_AUDIT_PAGE = 200;
+const historyAudit = historyWriter ? new HistoryAudit({
+  chats: () => [...historyDatabase.read(coveredHistory).keys()],
+  objectPage: (threadId, after) => historyWriter.pageAfter(threadId, after, HISTORY_AUDIT_PAGE),
+  localPage: async (threadId, after) => ((await readForIndex([
+    { sql: "SELECT rowid, id, json FROM messages WHERE thread_id = ? AND rowid > ? ORDER BY rowid LIMIT ?", params: [threadId, after, HISTORY_AUDIT_PAGE] },
+  ]))[0] ?? []) as Array<{ rowid: number; id: string; json: string }>,
+  localLeaf: async (threadId) => (((await readForIndex([{ sql: "SELECT active_leaf_id AS leaf FROM thread_state WHERE thread_id = ?", params: [threadId] }]))[0] ?? [])[0] as { leaf?: string | null } | undefined)?.leaf ?? null,
+  pending: (threadId) => historyWriter.pendingFor(threadId),
+  settle: (threadId) => historyWriter.settleChat(threadId),
+  ready: whenMessagesMirrorReady,
   log: (line) => console.log(line),
 }) : null;
 if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
+const objectsHoldEveryChat = () => coordinatorSetting.history === "object-writer" && historyCovers(coordinatorSetting, null);
+const carryNote = CLOUD_HOME ? messagesCarryNoter(join(DATA_DIR, MESSAGES_CARRY_FILE)) : null;
+if (carryNote) {
+  carryNote.start(objectsHoldEveryChat());
+  watchUnsendableWrites(() => carryNote.unsendable());
+}
 const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
   localChat: (threadId) => historyWriter.localChat(threadId),
@@ -1201,10 +1232,11 @@ const historyReads = historyWriter ? new HistoryReads({
   cached: (threadId) => store.hasCachedThread(threadId),
   install: (threadId, chat) => { store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf }); },
   reconcile: (threadId) => { void historyWriter.reconcile(threadId, "record").catch(() => false); },
+  localReady: messagesMirrorReady,
   log: (line) => console.log(line),
 }) : null;
 const chatIndex = CLOUD_HOME ? new ChatIndex(join(DATA_DIR, CHAT_INDEX_FILE)) : null;
-const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), log: (line) => console.log(line) }) : null;
+const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), startedSinceWatch: (threadId) => startedSinceIndexWatch(threadId), log: (line) => console.log(line) }) : null;
 const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
   reads: homeIndexReads,
   objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, CHAT_INDEX_PAGE),
@@ -1213,11 +1245,23 @@ const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
   knownChats: () => store.knownThreadIds(),
   log: (line) => console.log(line),
 }) : null;
+const homeIndexWatchFrom = Date.now();
+function startedSinceIndexWatch(threadId: string): boolean {
+  const bot = store.botByThread(threadId);
+  const task = bot ? store.taskByThread(bot.id, threadId) : store.groupByThread(threadId)?.tasks?.find((candidate) => candidate.threadId === threadId);
+  return typeof task?.createdAt === "number" && task.createdAt >= homeIndexWatchFrom;
+}
 if (chatIndex && homeIndexReads) {
   watchMessageRows({
     put: (threadId, message, json) => {
       try { chatIndex.note(threadId, message, json); } catch (error) { console.warn(`[home-index] could not note ${threadId}: ${(error as Error).message}`); }
       chatIndexFeeder?.touch(threadId);
+      if (!chatIndex.isFed(threadId)) {
+        if (startedSinceIndexWatch(threadId)) {
+          chatIndex.markFed(threadId);
+          homeIndexReads.fedChanged();
+        } else chatIndexFeeder?.soon(threadId);
+      }
     },
     leaf: (threadId, leafId) => {
       try { chatIndex.setLeaf(threadId, leafId); } catch {}
@@ -1244,6 +1288,40 @@ async function readChatHistory(threadId: string): Promise<void> {
   historyReads.setMode(historyReadMode());
   const read = historyReads.read(threadId);
   if (!store.hasCachedThread(threadId)) await read;
+  if (!store.hasCachedThread(threadId) && historyWriter && !messagesMirrorReady()) await installWhileRestoring(threadId);
+}
+const RESTORING_READ_MS = 30_000;
+const RESTORING_PREFETCH_CHATS = 400;
+const RESTORING_PREFETCH_PARALLEL = 8;
+async function prefetchWhileRestoring(): Promise<void> {
+  if (!historyWriter || !chatIndex || messagesMirrorReady()) return;
+  const known = store.knownThreadIds();
+  const recent = [...chatIndex.latestAts(known)].sort((left, right) => right[1] - left[1]).slice(0, RESTORING_PREFETCH_CHATS).map(([threadId]) => threadId);
+  let next = 0;
+  let installed = 0;
+  const worker = async () => {
+    while (next < recent.length && !messagesMirrorReady()) {
+      const threadId = recent[next++]!;
+      if (store.hasCachedThread(threadId)) continue;
+      await installWhileRestoring(threadId);
+      if (store.hasCachedThread(threadId)) installed += 1;
+    }
+  };
+  await Promise.all(Array.from({ length: RESTORING_PREFETCH_PARALLEL }, worker));
+  console.log(`[home-state] read ${installed} recently used chat(s) from their chat objects while messages.db came back`);
+}
+async function installWhileRestoring(threadId: string): Promise<void> {
+  if (!historyWriter) return;
+  try {
+    await historyWriter.settleChat(threadId);
+    const chat = await Promise.race([
+      historyWriter.objectChat(threadId),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`chat object took over ${RESTORING_READ_MS} ms`)), RESTORING_READ_MS).unref?.()),
+    ]);
+    if (!store.hasCachedThread(threadId) && !messagesMirrorReady()) store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf });
+  } catch (error) {
+    console.warn(`[home-state] ${threadId} could not be read from its chat object while messages.db comes back: ${(error as Error).message}`);
+  }
 }
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
@@ -1350,6 +1428,7 @@ async function reconcileQueueObjects(): Promise<void> {
       .map((slot) => ({ botId: bot.id, threadId: slot.chat, since: slot.since, planned: slot.planned })));
     const known = new Set<string>();
     for (const [threadId, rows] of Object.entries(restored.chats)) {
+      if (store.taskByThread(bot.id, threadId) && !messagesMirrorReady()) await readChatHistory(threadId);
       const messages = store.taskByThread(bot.id, threadId) ? store.messagesFor(threadId) : [];
       const view = {
         owned: Boolean(store.taskByThread(bot.id, threadId)),
@@ -1390,6 +1469,18 @@ const searchIndex = CLOUD_HOME ? new SearchIndexWiring({
     const bot = store.botByThread(chat);
     if (bot) return [bot.id];
     return store.groupByThread(chat)?.memberIds ?? [];
+  },
+  ownersByChat: () => {
+    const owners = new Map<string, readonly string[]>();
+    for (const group of store.groups) {
+      owners.set(group.threadId, group.memberIds);
+      for (const task of group.tasks ?? []) owners.set(task.threadId, group.memberIds);
+    }
+    for (const bot of store.bots) {
+      owners.set(bot.threadId, [bot.id]);
+      for (const task of bot.tasks ?? []) owners.set(task.threadId, [bot.id]);
+    }
+    return owners;
   },
   log: (line) => console.log(line),
 }) : null;
@@ -1890,10 +1981,15 @@ function attestCloudRoutineRun(run: RoutineRun): void {
   }));
 }
 
+const ownerOnlyDecision = (threadId: string, thread: readonly Message[]): boolean =>
+  ownerOnlyConversation(thread, cloudProvenOwnerPerson, cloudCardAnswerer, undefined, ownersOwnDogs(threadId)) && !thread.some((line) => cloudReportFromOthers(line, threadId));
 const ownerOnlyCache = new OwnerOnlyThreads({
   lastMessage: (threadId) => store.messagesTail(threadId, 1).messages.at(-1),
   wholeThread: (threadId) => store.messagesWithoutCaching(threadId),
-  decide: (threadId, thread) => ownerOnlyConversation(thread, cloudProvenOwnerPerson, cloudCardAnswerer, undefined, ownersOwnDogs(threadId)) && !thread.some((line) => cloudReportFromOthers(line, threadId)),
+  decide: ownerOnlyDecision,
+  answer: (threadId, whole): boolean => homeIndexReads
+    ? homeIndexReads.answer<boolean>("owner", [threadId], whole, (index) => ownerOnlyDecision(threadId, index.ownerLines(threadId).map((json) => JSON.parse(json) as Message)))
+    : whole(),
 });
 function ownersOwnDogs(threadId: string): boolean {
   const bot = store.botByThread(threadId);
@@ -2340,42 +2436,6 @@ function recentWorkSources(bot: BotRecord) {
     groups: store.groups.filter((group) => !group.memberIds.includes(bot.id) || roomFeedsBot(group, bot)),
     taskByThread: (botId: string, threadId: string) => store.taskByThread(botId, threadId),
   };
-}
-
-function autoRecallPrompt(bot: BotRecord, threadId: string, message: string, opts: { conversations: boolean; userName: string }): string {
-  if (bot.memoryEnabled === false || !autoRecallEnabled(cfg)) return "";
-  const roomByThread = new Map<string, GroupRecord>();
-  if (opts.conversations) {
-    for (const group of store.groups) {
-      if (!group.memberIds.includes(bot.id) || !roomFeedsBot(group, bot)) continue;
-      roomByThread.set(group.threadId, group);
-      for (const task of group.tasks ?? []) roomByThread.set(task.threadId, group);
-    }
-  }
-  const threadIds = opts.conversations
-    ? [...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId), ...roomByThread.keys()])]
-      .filter((id) => id !== threadId && (!CLOUD_HOME || cloudOwnerOnlyThread(id)))
-    : [];
-  try {
-    const recalled = buildRecall({
-      botId: bot.id,
-      message,
-      threadIds,
-      label: (id) => {
-        const room = roomByThread.get(id);
-        if (room) return `room ${JSON.stringify(room.name)}`;
-        const task = store.taskByThread(bot.id, id);
-        if (task) return `chat ${JSON.stringify(task.title)}`;
-        return id === bot.threadId ? "your main chat" : "an earlier chat";
-      },
-      author: (hit) => (hit.role === "user" ? hit.peer ?? opts.userName : hit.from ?? bot.name),
-    });
-    if (recalled) console.log(`auto-recall: ${bot.name} (${bot.id}) got ${recalled.notes} note and ${recalled.conversations} conversation passage(s) in ${threadId}`);
-    return recalled?.text ?? "";
-  } catch (err) {
-    console.warn(`auto-recall failed for ${bot.id}: ${(err as Error).message}`);
-    return "";
-  }
 }
 
 async function autoRecallInBackground(bot: BotRecord, threadId: string, message: string, opts: { conversations: boolean; userName: string; docs: ReadonlyMap<string, string> | null }): Promise<string> {
@@ -4291,6 +4351,7 @@ const store = new Store(
   (selection) => withNewBotEffort(selection, cfg.newBots?.effort, offeredEffortLevels(registry.get(selection.instanceId), selection.model)),
   (instanceId) => registry.cliTarget(instanceId)?.driverKind,
   () => newDogComputer(Boolean(CLOUD_HOME)),
+  CLOUD_HOME ? CLOUD_HOME_THREAD_CACHE : {},
 );
 startPhases.mark("boot", "chats loaded");
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
@@ -4429,7 +4490,13 @@ const workSignals = new WorkSignals();
 let exchangeLookup: ExchangeLookup | undefined;
 let waitingOnPerson = (_threadId: string): boolean => false;
 let stallFacts = (_threadId: string): StallFacts => ({});
-const signInAsks = chatTailMemo((threadId) => deviceApprovalNeedsYou(store.messagesTail(threadId, 60).messages));
+const SIGN_IN_TAIL = 60;
+const signInAsks = chatTailMemo((threadId) => {
+  const kept = store.keptTail(threadId, SIGN_IN_TAIL);
+  const answer = kept ? deviceApprovalAnswer(kept.messages) : null;
+  if (answer && (answer.decided || kept!.complete)) return answer.value;
+  return deviceApprovalNeedsYou(store.messagesTail(threadId, SIGN_IN_TAIL).messages);
+});
 store.onChange((change) => signInAsks.changed(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);
@@ -12532,6 +12599,7 @@ async function runGroupMemberTurn(
       : store.groupTaskByThread(liveGroup.id, threadId)?.turnTimeoutMinutes,
     longWork: ownerWorkThread(threadId) && runsUnattended(roomTurnApprovalMode(readyBot, threadId, orchestration), autoReviewOn(cfg.features)),
   });
+  const roomRecall = cardContinuation || (!roomDocs && mountedFoldersActive()) ? "" : await autoRecallInBackground(bot, threadId, resolvedLatestImages.text, { conversations: false, userName, docs: roomDocs });
   const outcome = await new Promise<GroupMemberTurnOutcome>((resolve) => {
     let done = false;
     let unsub = () => {};
@@ -12591,7 +12659,7 @@ async function runGroupMemberTurn(
     executionEvidence.dispatch(threadId, selectedBot.modelSelection, { instanceId: instance.instanceId, ...(instance.instanceId === readyBot.modelSelection.instanceId ? memberTurnSelection(readyBot.modelSelection) : { model: instance.models.default }) });
     runningTurnEngines.set(threadId, instance);
     if (roomDocs) readMemoryFromSnapshot(bot.id, roomDocs);
-    const roomRecalled = cardContinuation || (!roomDocs && mountedFoldersActive()) ? "" : autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName });
+    const roomRecalled = roomRecall;
     guardTurnDispatch(instance.adapter.sendTurn({
         threadId,
         botId: readyBot.id,
@@ -14843,9 +14911,17 @@ ROUTES.push(createSearchIndexRoutes({
   },
 }));
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
+ROUTES.push(createHomeStateRoutes({
+  status: () => ({ ...homeStateStatus(), audit: historyAudit?.state() ?? null }),
+  moveBack: () => ({ moved: moveHomeStateBack() }),
+  audit: () => {
+    if (historyAudit) void historyAudit.full();
+    return { audit: historyAudit?.state() ?? null };
+  },
+}));
 ROUTES.push(createCoordinatorRoutes({
   available: () => Boolean(CLOUD_HOME),
-  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? { ...historyReads.state(), mirrorThreadReads: historyMirrorReads() } : null, homeIndexReader: homeIndexReads ? homeIndexReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
+  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? { ...historyReads.state(), mirrorThreadReads: historyMirrorReads() } : null, homeState: homeStateStatus(), historyAudit: historyAudit?.state() ?? null, homeIndexReader: homeIndexReads ? homeIndexReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
   change: async (change) => {
     const before = coordinatorSetting;
     coordinatorSetting = mergeCoordinatorSetting(coordinatorSetting, change);
@@ -14860,6 +14936,7 @@ ROUTES.push(createCoordinatorRoutes({
     saveCoordinatorSetting(DATA_DIR, coordinatorSetting);
     if (change.historyDogs && historyWriter?.mode === coordinatorSetting.history) historyWriter.rescope();
     historyWriter?.setMode(coordinatorSetting.history);
+    carryNote?.objectsHold(objectsHoldEveryChat());
     historyReads?.setMode(historyReadMode());
     applyHomeIndexMode();
     edgeArrivals?.refresh();
@@ -23130,15 +23207,13 @@ function threadAtWork(threadId: string): boolean {
 }
 
 const OPEN_CARD_TAIL = 40;
-const openCard = (message: Message) => requestNeedsInput(message) || message.needsYou?.status === "waiting"
-  || Boolean(message.kind === "options" && message.card && !message.card.answered && !message.card.dismissed && !message.card.expired);
 
 function chatInUse(botId: string, threadId: string): boolean {
   return threadAtWork(threadId) || threadBusy(botId, threadId) || directTurnDispatchClaims.has(threadId)
     || hasQueuedSteeredMessages(botId, threadId) || limitHold.holds(threadId) || pendingComputerResumes.has(threadId)
     || store.hasPendingRequest(threadId) || roomHandoffs.activeDirect(threadId) || roomHandoffs.handedOut(threadId).length > 0
     || registry.instances().some(instance => instance.adapter.hasSession(threadId))
-    || store.messagesTail(threadId, OPEN_CARD_TAIL).messages.some(openCard);
+    || store.openInTail(threadId, OPEN_CARD_TAIL);
 }
 
 let lastJanitorRun: JanitorRun | null = null;
@@ -23333,6 +23408,8 @@ server.listen(PORT, "127.0.0.1", async () => {
   for (const turn of leftoverTurns) if (queuesInObject(turn.botId)) awaitingPickup.add(turn.threadId);
   followupsReady = true;
   historyWriter?.setMode(coordinatorSetting.history);
+  if (coordinatorSetting.history === "object-writer") historyAudit?.start();
+  void prefetchWhileRestoring().catch((error) => console.warn(`[home-state] reading recent chats from their objects failed: ${(error as Error).message}`));
   applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());

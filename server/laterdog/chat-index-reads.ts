@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ChatIndex, ChatIndexMode } from "./chat-index.ts";
 
-export type IndexQuestion = "latest" | "person" | "cards" | "waiting" | "request" | "refs" | "said" | "tail" | "sender";
+export type IndexQuestion = "latest" | "person" | "cards" | "waiting" | "request" | "refs" | "said" | "tail" | "sender" | "owner" | "whole" | "open";
 
 export interface IndexReadsState {
   mode: ChatIndexMode;
@@ -10,6 +10,7 @@ export interface IndexReadsState {
   answered: number;
   fromIndex: number;
   fellBack: number;
+  fellBackBy: Partial<Record<IndexQuestion, { notFed: number; unanswered: number }>>;
   compared: number;
   same: number;
   differed: number;
@@ -20,11 +21,13 @@ export interface IndexReadsState {
 export interface IndexReadsOptions {
   index: ChatIndex;
   knownChats(): string[];
+  startedSinceWatch?(threadId: string): boolean;
   now?: () => number;
   log?: (line: string) => void;
 }
 
 const TAIL_ROWS = 200;
+const SOON_MS = 1_000;
 
 const sameAnswer = (left: unknown, right: unknown) => isDeepStrictEqual(normal(left), normal(right));
 
@@ -40,6 +43,7 @@ export class IndexReads {
   private readonly now: () => number;
   private readonly counts = { answered: 0, fromIndex: 0, fellBack: 0, compared: 0, same: 0, differed: 0 };
   private lastDifference: IndexReadsState["lastDifference"] = null;
+  private readonly fellBackBy: IndexReadsState["fellBackBy"] = {};
   private fedCache: Set<string> | null = null;
   readonly feeding = { running: false, done: 0, left: 0, failures: 0, lastError: null as string | null };
 
@@ -71,7 +75,14 @@ export class IndexReads {
   private covers(chats: readonly string[] | "all"): boolean {
     const fed = this.fed();
     const wanted = chats === "all" ? this.options.knownChats() : chats;
-    return wanted.every((threadId) => fed.has(threadId));
+    return wanted.every((threadId) => fed.has(threadId) || this.adopt(threadId, fed));
+  }
+
+  private adopt(threadId: string, fed: Set<string>): boolean {
+    if (!this.options.startedSinceWatch?.(threadId)) return false;
+    this.options.index.markFed(threadId);
+    fed.add(threadId);
+    return true;
   }
 
   answer<T>(question: IndexQuestion, chats: readonly string[] | "all", local: () => T, fromIndex: (index: ChatIndex) => T | undefined): T {
@@ -91,6 +102,9 @@ export class IndexReads {
         }
       }
       this.counts.fellBack += 1;
+      const by = this.fellBackBy[question] ??= { notFed: 0, unanswered: 0 };
+      if (covered) by.unanswered += 1;
+      else by.notFed += 1;
       return local();
     }
     const mine = local();
@@ -120,6 +134,7 @@ export class IndexReads {
       fed: known.filter((threadId) => fed.has(threadId)).length,
       known: known.length,
       ...this.counts,
+      fellBackBy: structuredClone(this.fellBackBy),
       lastDifference: this.lastDifference,
       feeding: { ...this.feeding },
     };
@@ -152,6 +167,27 @@ export class ChatIndexFeeder {
 
   forget(threadId: string): void {
     this.touched.delete(threadId);
+    this.soonQueue.delete(threadId);
+  }
+
+  private readonly soonQueue = new Set<string>();
+  private soonTimer: ReturnType<typeof setTimeout> | null = null;
+
+  soon(threadId: string): void {
+    if (this.feedingNow.has(threadId) || this.soonQueue.has(threadId) || this.options.reads.mode === "off") return;
+    this.soonQueue.add(threadId);
+    this.soonTimer ??= setTimeout(() => {
+      this.soonTimer = null;
+      const chats = [...this.soonQueue];
+      this.soonQueue.clear();
+      void (async () => {
+        for (const threadId of chats) {
+          if (this.options.reads.index.isFed(threadId)) continue;
+          await this.feedChat(threadId).catch(() => false);
+        }
+      })();
+    }, SOON_MS);
+    this.soonTimer.unref?.();
   }
 
   run(): Promise<void> {
