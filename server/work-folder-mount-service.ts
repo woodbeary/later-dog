@@ -10,10 +10,16 @@ import { WorkFolderMountRouter } from "./laterdog/work-folder-mount-router.ts";
 import { GUEST_FOLDER_HELPER } from "./laterdog/engine-folder-process.ts";
 import { guestFolderDir } from "./laterdog/engine-folder-sync.ts";
 import { jobComputer } from "./computers.ts";
-import { coldViews } from "./laterdog/cold-views.ts";
+import { coldViews, readsFromStorage } from "./laterdog/cold-views.ts";
 import { DurableFolderRead } from "./laterdog/work-folder-durable-read.ts";
 import { syncComputerWorkFolder } from "./laterdog/engine-opener.ts";
 import { withOperationDeadline } from "./laterdog/work-folder-op-deadline.ts";
+import { FOLDER_SERVICE_LOG_PREFIX, HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
+import { join } from "node:path";
+
+export const FOLDER_SERVICE_LOG_SEGMENT_BYTES = 1024 * 1024;
+export const FOLDER_SERVICE_LOG_SEGMENTS_KEPT = 4;
+const say = (message: string) => console.error(`folder service: ${message}`);
 
 async function main() {
   process.umask(0o077);
@@ -26,6 +32,9 @@ async function main() {
   const secret = env.LATERDOG_CLOUD_BOOTSTRAP_SECRET;
   const uid = Number(env.LATERDOG_WORK_FOLDER_UID), gid = Number(env.LATERDOG_WORK_FOLDER_GID);
   if (!layout || !dataDir || !origin || !secret || !checkpoint || basename(checkpoint) !== "checkpoint.sock" || !socket || basename(socket) !== "mount.sock" || !Number.isSafeInteger(uid) || !Number.isSafeInteger(gid)) throw new Error("Incomplete work folder mount environment");
+  installHomeServerLog({ dir: join(dataDir, HOME_SERVER_LOG_DIR), prefix: FOLDER_SERVICE_LOG_PREFIX, owner: { uid, gid },
+    segmentBytes: FOLDER_SERVICE_LOG_SEGMENT_BYTES, segmentsKept: FOLDER_SERVICE_LOG_SEGMENTS_KEPT });
+  say(`started, serving ${layout.dogs.length} dog folders`);
   const permissions = layout.projects.length ? new ProjectAccessController(layout, dataDir, origin, secret, rememberProjectAccess) : null;
   await permissions?.refresh();
   delete env.LATERDOG_CLOUD_BOOTSTRAP_SECRET;
@@ -41,7 +50,7 @@ async function main() {
         ...(scope.id === "loose" ? { aliases: visibleAliases(layout, scope.owner) } : {}),
       },
     };
-  }, syncComputerWorkFolder);
+  }, syncComputerWorkFolder, say);
   const storage = async (scope: FolderScope) => {
     const base = workFolderBaseUrl(origin, scope.owner, scope.id);
     const headers = { authorization: "Bearer " + await workFolderAuthority(secret, scope.owner, scope.id), "content-type": "application/json" };
@@ -83,12 +92,13 @@ async function main() {
     if (!committed.ok) throw folderError(committed.status === 409 ? "EBUSY" : "EIO");
   };
   const coldView = coldViews(
-    async (scope: FolderScope) => { const guest = await jobComputer(scope.owner); return guest.state === "asleep" || guest.state === "gone"; },
+    async (scope: FolderScope) => readsFromStorage((await jobComputer(scope.owner)).state),
     async (scope: FolderScope) => new DurableFolderRead(workFolderBaseUrl(origin, scope.owner, scope.id), await workFolderAuthority(secret, scope.owner, scope.id), uid, gid),
   );
-  const router = new WorkFolderMountRouter(names, open, remove, uid, gid, message => console.error(message), coldView, (scope, inside, target) => projectLink(layout, dataDir, scope, inside, target), makeRoot);
+  const router = new WorkFolderMountRouter(names, open, remove, uid, gid, say, coldView, (scope, inside, target) => projectLink(layout, dataDir, scope, inside, target), makeRoot);
   const http = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/fs") { response.writeHead(404).end(); return; }
+    let operation: FsRequest | undefined;
     try {
       const parts: Buffer[] = [];
       let bytes = 0;
@@ -97,7 +107,7 @@ async function main() {
         if (bytes > 256 * 1024) { response.writeHead(413).end(); return; }
         parts.push(part);
       }
-      const operation = JSON.parse(Buffer.concat(parts).toString("utf8")) as FsRequest;
+      operation = JSON.parse(Buffer.concat(parts).toString("utf8")) as FsRequest;
       if (operation.op === "readlink") await permissions?.refresh();
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(await withOperationDeadline(operation.op, router.dispatch(operation))));
@@ -105,7 +115,7 @@ async function main() {
       const code = (error as NodeJS.ErrnoException).code;
       if (!code || code === "EIO" || code === "ETIMEDOUT" || code === "MODULE_NOT_FOUND") {
         const detail = error instanceof Error ? error.message : "unknown";
-        console.error("Working folder I/O failed", String(code ?? "unknown"), detail.replace(/Bearer [^ ]+|https?:\/\/[^ ]+/gi, "[remote]").slice(0, 240));
+        say(`Working folder I/O failed ${String(code ?? "unknown")} ${operation?.op ?? "request"} ${operation?.path ?? ""}: ${detail.replace(/Bearer [^ ]+|https?:\/\/[^ ]+/gi, "[remote]").slice(0, 240)}`);
       }
       response.end(JSON.stringify({ ok: false, errno: code && /^E[A-Z0-9]+$/.test(code) ? code : "EIO" }));
     }

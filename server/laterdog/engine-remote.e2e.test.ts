@@ -289,6 +289,44 @@ it("parks a selected rollout after loss and recovers only that file into the nex
   await done;
 }, 30_000);
 
+it("sends the home's saved rollout into the next ephemeral native home after a completed run removed the computer's copy", async () => {
+  const w = world();
+  const name = "2026/11/29/rollout-2026-11-29T01-12-40-01a224dc-718a-7262-bb95-c3b84ea6feaf.jsonl";
+  const firstDir = join(w.base, "engine-launch", "3c1d8e0a-5b7f-4c2e-9a41-0d6f2b8e7c11");
+  const nextDir = join(w.base, "engine-launch", "8f0e2d4c-1a3b-4c5d-8e6f-7a8b9c0d1e2f");
+  const start = (dir: string, files: string[]) => {
+    const plan = w.plan();
+    const sessions = { id: "sessions", path: join(dir, "sessions"), writable: true, transcript: true, files };
+    mkdirSync(sessions.path, { recursive: true });
+    writeFileSync(join(dir, "config.toml"), "");
+    plan.launch.roots.push({ id: "config", path: dir, writable: false, files: ["config.toml"] }, sessions);
+    plan.launch.outputIds.push("sessions");
+    plan.launch.ephemeralCodexHome = dir;
+    plan.launch.env.CODEX_HOME = dir;
+    return new RemoteSession(w.relay(), plan.launch);
+  };
+  const first = start(firstDir, []);
+  await first.start();
+  await expect(first.selectTranscript("sessions", name)).resolves.toBe(true);
+  const resident = w.mirror(join(firstDir, "sessions", name));
+  mkdirSync(dirname(resident), { recursive: true });
+  writeFileSync(resident, "first turn of the native session\n");
+  const exited = new Promise<void>(resolve => first.once("native-exit", () => resolve()));
+  first.end();
+  await exited;
+  await expect.poll(() => existsSync(w.mirror(firstDir)), { timeout: 12_000 }).toBe(false);
+  expect(readFileSync(join(firstDir, "sessions", name), "utf8")).toBe("first turn of the native session\n");
+  mkdirSync(dirname(join(nextDir, "sessions", name)), { recursive: true });
+  writeFileSync(join(nextDir, "sessions", name), "first turn of the native session\n");
+  const next = start(nextDir, [name]);
+  await next.start();
+  expect(readFileSync(w.mirror(join(nextDir, "sessions", name)), "utf8")).toBe("first turn of the native session\n");
+  expect(readFileSync(join(nextDir, "sessions", name), "utf8")).toBe("first turn of the native session\n");
+  const done = new Promise<void>(resolve => next.once("link-closed", resolve));
+  next.close();
+  await done;
+}, 30_000);
+
 it("recovers a later guest transcript, continues the home copy over an older restored one, takes the computer copy when it extends the home's, and keeps a diverged computer copy beside it with a note", async () => {
   const w = world();
   const first = w.start(w.plan());
