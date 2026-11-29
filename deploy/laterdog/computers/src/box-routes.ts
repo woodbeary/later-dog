@@ -4,7 +4,7 @@ import { FILE_MAX_BYTES, parseExec, parsePath } from "./inputs";
 import type { MachineAnswer } from "./box-machine";
 import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
-import { inventoryRow, moveProfile, moveRecords, retirementCheck, type MovableComputer } from "./box-migrate";
+import { inventoryRow, moveProfile, moveRecords, retirementCheck, storedPackages, type MovableComputer } from "./box-migrate";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -152,8 +152,12 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
       const computers = await owner.computers();
       return json({ computers: computers.map((view) => { const record = moved.get(view.id); return inventoryRow(view, record ? { bytes: record.bytes, sha256: record.sha256, savedAt: record.movedAt } : null); }), packaged: await box.saved().catch(() => []) });
     }
-    case "retirement":
-      return json({ computers: retirementCheck(await owner.computers(), await moveRecords(place.state, person)), deletes: "none: this only reports" });
+    case "retirement": {
+      const views = await owner.computers();
+      const present = new Set(views.map((view) => view.id));
+      const records = await moveRecords(place.state, person);
+      return json({ computers: retirementCheck(views, records, Date.now(), await storedPackages(place.state, person, records.filter((record) => present.has(record.computer)))), deletes: "none: this only reports" });
+    }
     case "move": {
       if (!COMPUTER_ID.test(route.computer)) return apiError(NOT_YOURS);
       if (!(await owner.computers()).some((view) => view.id === route.computer)) return apiError(NOT_YOURS);
