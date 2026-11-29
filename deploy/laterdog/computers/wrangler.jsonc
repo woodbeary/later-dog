@@ -3,6 +3,7 @@
   "name": "laterdog-computers",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
+  "limits": { "cpu_ms": 300000 },
   "assets": { "directory": "../../../third_party/novnc/public" },
   "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false } },
   "workers_dev": false,
