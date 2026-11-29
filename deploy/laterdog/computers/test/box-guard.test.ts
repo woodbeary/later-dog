@@ -25,7 +25,8 @@ class FakeBoxAgent {
     const url = new URL(input);
     const headers = new Headers(init?.headers);
     this.calls.push({ path: url.pathname, method: init?.method ?? "GET", key: headers.get(BOX_KEY_HEADER), uid: headers.get(BOX_UID_HEADER), ...(typeof init?.body === "string" ? { body: init.body } : {}) });
-    if (headers.get(BOX_KEY_HEADER) !== this.keyOf()) return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
+    const expected = this.keyOf();
+    if (expected !== undefined && headers.get(BOX_KEY_HEADER) !== expected) return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
     if (url.pathname === "/status") return Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: [] });
     if (url.pathname === "/profiles") return Response.json({ profiles: [{ dog: "dog-a" }, { dog: "dog-b" }] });
     if (url.pathname.startsWith("/desktops/") && init?.method === "POST") return Response.json({ desktop: { dog: "dog-a", display: 11, viewerPort: 6101, openedAt: 1, idleMs: 0, restarts: 0 } });
@@ -57,14 +58,21 @@ describe("the personal box keeps dogs apart", () => {
     expect((container.starts[1] as { env: Record<string, string> }).env.LATERDOG_BOX_KEY).not.toBe(key);
   });
 
-  it("restarts a box that an earlier version started without a key, so its dogs never run unseparated", async () => {
-    const { container, instance } = box();
+  it("restarts a box that an earlier version started without a key or on another image, saving its dogs first", async () => {
+    const { container, instance, agent } = box();
     container.running = true;
-    (instance as unknown as { ctx: DurableObjectState }).ctx.storage.kv.put("box", { person: "person-1", generation: 3, startedAt: 1 });
-    const started = await instance.ensure("person-1");
-    expect(started).toEqual({ started: true, generation: 4 });
+    const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+    storage.kv.put("box", { person: "person-1", generation: 3, startedAt: 1 });
+    const saves: string[] = [];
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { saves.push(dog); return { dog }; };
+    expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 4 });
+    expect(saves).toEqual(["dog-a", "dog-b"]);
+    expect(agent.calls[0]).toMatchObject({ path: "/profiles", key: null });
     expect((container.starts[0] as { env: Record<string, string> }).env.LATERDOG_BOX_KEY).toMatch(/^[0-9a-f]{64}$/);
     expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 4 });
+    storage.kv.put("box", { ...storage.kv.get<Record<string, unknown>>("box"), image: "laterdog-box:older" });
+    expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 5 });
+    expect(container.starts).toHaveLength(2);
   });
 
   it("runs each dog's commands as that dog's own user, and opens its desktop as that user", async () => {

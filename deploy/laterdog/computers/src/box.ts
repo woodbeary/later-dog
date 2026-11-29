@@ -36,6 +36,7 @@ interface BoxRecord {
   generation: number;
   startedAt: number;
   key?: string;
+  image?: string;
 }
 
 export interface BoxDesktop {
@@ -91,18 +92,20 @@ export class PersonalBox extends DurableObject<Env> {
   async ensure(person: string): Promise<{ started: boolean; generation: number }> {
     const container = this.container();
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
-    if (container.running && record.key) {
+    const image = container.images.box;
+    if (!image) throw new Error('No "box" image is configured for this Worker.');
+    if (container.running && record.key && record.image === image) {
       this.ctx.storage.kv.put(RECORD, record);
       return { started: false, generation: record.generation };
     }
     if (container.running) {
-      console.log("laterdog computers: [box] restarting a box an earlier version started without a key");
+      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${record.key ? "new image" : "started without a key"}); saving its dogs first`);
+      const saved = await this.saveAll();
+      console.log(`laterdog computers: [box] saved ${saved.saved} of ${saved.present} dogs before the restart`);
       await container.destroy().catch(() => undefined);
       this.homes.clear();
     }
-    const image = container.images.box;
-    if (!image) throw new Error('No "box" image is configured for this Worker.');
-    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey() };
+    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image };
     this.ctx.storage.kv.put(RECORD, next);
     container.start({
       image,
@@ -200,6 +203,14 @@ export class PersonalBox extends DurableObject<Env> {
     await this.env.BOX_STATE.put(key, sized.readable, { sha256, customMetadata: { sha256, savedAt, ...kept } });
     await piping;
     return { dog, bytes, sha256, savedAt };
+  }
+
+  private async saveAll(): Promise<{ present: number; saved: number }> {
+    const listed = await this.agent("/profiles");
+    const dogs = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.map((profile) => profile.dog) : [];
+    let saved = 0;
+    for (const dog of dogs) if (await this.save(dog).catch(() => undefined)) saved += 1;
+    return { present: dogs.length, saved };
   }
 
   async restore(dog: string): Promise<"present" | "restored" | "none" | "refused"> {
