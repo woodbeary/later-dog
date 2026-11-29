@@ -45,7 +45,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     }
   };
   const journal = () => {
-    const db = new DatabaseSync(join(dataDir, "messages.db"), { readOnly: true });
+    const db = new DatabaseSync(join(dataDir, "home-state.db"), { readOnly: true });
     try { return db.prepare("SELECT id, status FROM chat_followups ORDER BY rowid").all(); }
     finally { db.close(); }
   };
@@ -171,7 +171,8 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
 
     await waitForExit(fixture.child, { signal: "SIGKILL" });
     writeFileSync(join(dataDir, "restarted"), "allow restored fake turns to finish");
-    const crashed = new DatabaseSync(join(dataDir, "messages.db"));
+    const crashed = new DatabaseSync(join(dataDir, "home-state.db"));
+    const crashedHistory = new DatabaseSync(join(dataDir, "messages.db"));
     try {
       const claim = crashed.prepare(
         "INSERT INTO chat_followups(id, kind, owner_id, thread_id, send_id, status, payload) VALUES (?, 'bot', ?, ?, NULL, 'dispatching', ?)",
@@ -179,8 +180,8 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
       claim.run("claimed_before_append_named", unappended.id, unappended.threadId, JSON.stringify({ text: "Claimed, never appended", sender: PAIRED_ROW }));
       claim.run("claimed_before_append_legacy", unappended.id, unappended.threadId, JSON.stringify({ text: "Claimed by an older build" }));
       claim.run("claimed_before_append_call", unappended.id, unappended.threadId, JSON.stringify({ text: "Claimed from a call", via: "call" }));
-      crashed.prepare("DELETE FROM messages WHERE thread_id = ? AND id = ?").run(lost.threadId, lostTarget.message.id);
-    } finally { crashed.close(); }
+      crashedHistory.prepare("DELETE FROM messages WHERE thread_id = ? AND id = ?").run(lost.threadId, lostTarget.message.id);
+    } finally { crashed.close(); crashedHistory.close(); }
     await restart();
     expect((await messages(stoppedTask.threadId)).some((message) => message.queueId === stoppedReceipt.queueId && message.kind === "activity")).toBe(false);
     expect(prompts(stoppedTask.threadId)).toHaveLength(1);

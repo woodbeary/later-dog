@@ -3,7 +3,7 @@ import { projectPreviousCloudBackup } from "./previous-backup-compat.mjs";
 import { randomBytes } from "node:crypto";
 import { createArchiver, serveArchive } from "./archive.mjs";
 import { launcherOwnsNoFile } from "./archive-launcher.mjs";
-import { archiveCompatible } from "./archive-capability.mjs";
+import { archiveCompatible, takesMessagesLater } from "./archive-capability.mjs";
 import { fileIsUnopened } from "./archive-ownership.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import { seedIncluded } from "./included.mjs";
 import { SAVE_STATUS_PATH, saveRecorder, slowCopies, writeSaveStatus } from "./save-status.mjs";
 import { RESTORE_POINTS, appRelease, upgradeFrom, upgradeKeeper } from "./restore-points.mjs";
 import { FINAL_SAVE_MS, collectGarbageWithin, createHttpStore, settleWithin, snapshot } from "./sync.mjs";
-import { restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
+import { MESSAGES_DB, messagesCanComeLater, restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
 import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
@@ -62,6 +62,7 @@ async function main() {
   let manifest = null;
   let upgraded = null;
   let restoring = null;
+  let messagesLater = false;
   if (store) {
     const restoreStore = placement?.mode === "folders" ? { ...store, async manifest() {
       const current = await store.manifest();
@@ -71,8 +72,17 @@ async function main() {
     const held = holdStopsWhileRestoring({ log });
     const read = await restoreUntilDone(async () => ({ manifest: await restoreStore.manifest() }), { log });
     manifest = read.manifest;
-    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(), scratch: MEMORY_SCRATCH, log }) : null;
+    messagesLater = messagesCanComeLater(manifest);
+    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, log }) : null;
     const booted = restoring ? await restoring.boot : null;
+    const servingFrom = Date.now();
+    if (restoring?.pending().has(MESSAGES_DB)) {
+      void restoring.want([MESSAGES_DB]).then(() => {
+        const line = `messages.db is back ${Math.round((Date.now() - servingFrom) / 100) / 10} s after the files needed to start; the home served meanwhile`;
+        log(line);
+        noteHomeHealth(HEALTH_DIR, line, { owner, home: DATA });
+      });
+    }
     const signalled = held.release();
     upgraded = upgradeFrom(manifest, APP);
     const restoredLine = booted ? `restored ${booted.files} files needed to start in ${Math.round(booted.ms / 1000)} s after ${booted.attempts} attempt(s); ${restoring.pending().size} more come back while the home serves` : "a new home: nothing to restore";
@@ -91,6 +101,12 @@ async function main() {
   if (included === "seeded" || included === "replaced") log("included later.dog AI, voice and decisions are ready");
   if (store && !await archiveCompatible(LAUNCHER, capabilities)) throw new Error("the image cannot serve the active home storage format");
   const environment = { ...process.env };
+  if (messagesLater && restoring?.pending().has(MESSAGES_DB)) environment.LATERDOG_MESSAGES_LATER = "1";
+  const readyFor = async (next) => {
+    if (!restoring?.pending().has(MESSAGES_DB) || await takesMessagesLater(next)) return;
+    log("this server reads messages.db as it starts; starting it once messages.db is back");
+    await restoring.want([MESSAGES_DB]);
+  };
   const archiveCodexSessions = process.env.LATERDOG_ARCHIVE_CODEX_SESSIONS === "1";
   const archiver = store ? createArchiver({ root: DATA, store, owner: dogOwner(), log, archiveCodexSessions, canRemove: async (file, entry) => {
     const launcher = child;
@@ -241,6 +257,7 @@ async function main() {
       log("the pushed server cannot serve the active home storage format; keeping the current server");
       return false;
     }
+    await readyFor(next.launcher);
     if (stopping || !alive()) return false;
     reloading = true;
     const switched = await switchLauncher({
@@ -260,6 +277,7 @@ async function main() {
     return switched;
   };
   letNewTurnsStart(SWITCH_DRAIN_FILE);
+  await readyFor(launcher);
   start();
   devCode?.start();
 }
