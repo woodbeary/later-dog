@@ -44,8 +44,9 @@ export async function serveInbox(body: Record<string, unknown>, claims: SignedCa
   switch (request.op) {
     case "put": {
       if (!validObjectId(request.dog) || !request.letter || request.letter.from !== claims.dog) return answer(400, { error: "bad_letter" });
-      const letter = await dogFor(request.dog).inboxPut(request.letter);
-      return letter ? answer(200, { ok: true, letter }) : answer(409, { error: "letter_refused" });
+      const outcome = await dogFor(request.dog).inboxPut(request.letter);
+      if (outcome.ok) return answer(200, { ok: true, letter: outcome.letter });
+      return outcome.refused === "busy" ? answer(429, { ...outcome.busy }) : answer(400, { error: "bad_letter" });
     }
     case "status": {
       const wanted = ids(request.clientIds);

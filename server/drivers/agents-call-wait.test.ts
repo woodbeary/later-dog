@@ -14,7 +14,7 @@ async function home(answer: (req: IncomingMessage, res: ServerResponse) => void)
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-const context = (url: string, signal?: AbortSignal): ToolCallContext => ({ botId: "dog", threadId: "t1", depth: 0, sharedComputers: false, client: createHarnessClient(url, "token"), ...(signal ? { signal } : {}) });
+const context = (url: string, signal?: AbortSignal): ToolCallContext => ({ botId: "dog", threadId: "t1", sharedComputers: false, client: createHarnessClient(url, "token"), ...(signal ? { signal } : {}) });
 
 describe("a run_on_computer call that waits a long time", () => {
   it("still gets its answer when the home answers after more than five minutes", async () => {

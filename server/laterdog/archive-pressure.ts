@@ -37,6 +37,23 @@ export const PRESSURE_SWEEPS: ReadonlyArray<{ from: number; sweep: ArchiveSweep 
 export const PLENTY_FREE_BYTES = 8 * GB;
 export const ROOM_KEPT_FREE_BYTES = 256 * MB;
 
+export type DiskPressureLevel = "ok" | "soft" | "hard";
+
+export const SOFT_RUNG = rungOf("sweep");
+export const HARD_RUNG = rungOf("refuse");
+
+export function diskPressure(disk: DiskUse | null): DiskPressureLevel {
+  const rung = pressureRung(disk);
+  return rung >= HARD_RUNG ? "hard" : rung >= SOFT_RUNG ? "soft" : "ok";
+}
+
+export function pressureLine(level: DiskPressureLevel, disk: DiskUse | null): string {
+  const free = disk ? `${(disk.freeBytes / GB).toFixed(1)} GB free of ${(disk.totalBytes / GB).toFixed(1)} GB` : "free space unknown";
+  if (level === "hard") return `laterdog home: disk under hard pressure (${free}); heavy work on the home is refused with a reason while idle logs and engine sessions move to storage`;
+  if (level === "soft") return `laterdog home: disk under soft pressure (${free}); idle logs and engine sessions move to storage and caches are pruned`;
+  return `laterdog home: disk pressure is over (${free})`;
+}
+
 export function pressureRung(disk: DiskUse | null): number {
   return disk && disk.freeBytes >= PLENTY_FREE_BYTES ? 0 : diskRung(disk);
 }
@@ -130,8 +147,16 @@ export function startArchiveSweeps(deps: ArchiveSweepsDeps): () => void {
   const now = deps.now ?? Date.now;
   let rested = now() - CALM_SWEEP.everyMs + FIRST_SWEEP_MS;
   let running = false;
+  let level: DiskPressureLevel = "ok";
   const check = () => {
-    if (running || now() - rested < archiveSweep(deps.disk()).everyMs) return;
+    const disk = deps.disk();
+    const current = diskPressure(disk);
+    if (current !== level) {
+      level = current;
+      deps.warn?.(pressureLine(current, disk));
+      rested = Number.NEGATIVE_INFINITY;
+    }
+    if (running || now() - rested < archiveSweep(disk).everyMs) return;
     running = true;
     void deps.scan().catch(() => deps.warn?.("[log archive] scan deferred")).finally(() => {
       running = false;

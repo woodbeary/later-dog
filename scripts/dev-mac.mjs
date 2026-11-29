@@ -13,9 +13,16 @@ export const DEV_SHARING_NAME = "dev-mac-sharing.json";
 export const DEV_ENV_ID = "dev-cloud";
 const CHECK_MS = 5_000;
 const DISCONNECT_GRACE_MS = 800;
+export const DEV_RETRY_MS = 1_000;
 
 function say(line) {
-  process.stdout.write(`dev mac: ${line}\n`);
+  process.stdout.write(`dev mac: ${new Date().toISOString()} ${line}\n`);
+}
+
+export function linkWords(host, connected, downSince, at = Date.now()) {
+  if (!connected) return `this Mac lost its connection to ${host}; trying again`;
+  if (downSince === null) return `this Mac is connected to ${host}`;
+  return `this Mac is connected to ${host} again after ${Math.max(0, Math.round((at - downSince) / 1000))} s`;
 }
 
 export function readHomeSession(file) {
@@ -63,7 +70,7 @@ async function appIsRunning() {
 
 export function startDevMac({
   sessionFile, dataDir, appFile = APP_SHARING_FILE, appRunning = appIsRunning, checkMs = CHECK_MS,
-  create = createComputerSharing, fetchImpl = globalThis.fetch, log = say, home = homedir(),
+  create = createComputerSharing, fetchImpl = globalThis.fetch, log = say, home = homedir(), retryMs = DEV_RETRY_MS,
 }) {
   const session = readHomeSession(sessionFile);
   const file = join(dataDir, DEV_SHARING_NAME);
@@ -85,16 +92,18 @@ export function startDevMac({
     const current = { status: "connected", accountId, origin: session.origin };
     const host = new URL(session.origin).hostname;
     let connected = false;
+    let downSince = null;
     const created = create({
       file, fetch: authorized, environments: () => [env], cloud: () => current,
       enabled: async () => false,
       cuaConnection: async () => null,
-      protectedPaths: devProtectedPaths(home), home,
+      protectedPaths: devProtectedPaths(home), home, retryMs,
       onChange: () => {
         const now = created?.state?.(env.id)?.connected === true;
         if (now === connected || sharing !== created) return;
         connected = now;
-        log(now ? `this Mac is connected to ${host}` : `this Mac lost its connection to ${host}; trying again`);
+        log(linkWords(host, now, downSince));
+        downSince = now ? null : Date.now();
       },
     });
     sharing = created;
