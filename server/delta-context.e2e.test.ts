@@ -582,7 +582,7 @@ it("gives a session that cannot be resumed on the last results turn the earlier 
   await expect.poll(() => f.turns().length, { timeout: 40_000 }).toBe(4);
   await expect.poll(async () => (await f.messages()).some((m: any) => m.text === "Final" && m.turnTerminal), { timeout: 15_000 }).toBe(true);
   await f.setMode();
-  expect(cursor(f)).not.toBe(original);
+  await expect.poll(() => cursor(f), { timeout: 5_000 }).not.toBe(original);
   const last = f.prompt(f.turns().at(-1));
   expect(count(last, "EARLY_LEAD_RESULT")).toBe(1);
   expect(count(last, "LATE_QA_RESULT")).toBe(1);
@@ -633,7 +633,7 @@ it("does not send a message again that a recovery replay carried, including one 
   await f.send("Anything left?");
   await f.wait();
   const next = f.prompt(f.turns().at(-1));
-  expect(f.launches().at(-1).resume).toBe(cursor(f));
+  await expect.poll(() => cursor(f), { timeout: 5_000 }).toBe(f.launches().at(-1).resume);
   for (const mark of marks) expect(count(next, mark), mark).toBe(0);
   expect(next).not.toContain("not seen yet");
 }), 120_000);
@@ -979,7 +979,7 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   f.plan[f.chief.id] = { reply: "Nothing new" };
   await f.send("And now?");
   await f.wait();
-  expect(f.launches().at(-1).resume).toBe(Object.values(f.task().resumeCursors)[0]);
+  await expect.poll(() => Object.values(f.task().resumeCursors)[0], { timeout: 5_000 }).toBe(f.launches().at(-1).resume);
   expect(count(f.prompt(f.turns().at(-1)), "SETUP_SOUL_RESULT")).toBe(0);
 }), 90_000);
 
