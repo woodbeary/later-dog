@@ -5808,7 +5808,8 @@ store.onChange((change) => {
       break;
     case "bot": {
       const bot = store.bot(change.botId);
-      if (bot) botBroadcasts.soon(bot.id);
+      if (bot && sentThreads.get(bot.id) !== bot.threadId) botBroadcasts.now(bot.id);
+      else if (bot) botBroadcasts.soon(bot.id);
       if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
       break;
     }
@@ -5936,6 +5937,7 @@ const sseClients = new Set<SseClient>();
 
 let audienceChangedAt = 0;
 function audienceChanged(): void {
+  botBroadcasts.flush();
   audienceChangedAt = lastSeq;
   for (const client of sseClients) {
     if (client.viewer.kind === "member") client.close();
