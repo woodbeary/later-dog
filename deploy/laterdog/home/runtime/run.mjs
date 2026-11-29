@@ -19,7 +19,7 @@ import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
 import { holdStopsWhileRestoring } from "./restore-signals.mjs";
-import { chosenSaveEngine, SaveEngineFailed } from "./save-engine.mjs";
+import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
 
 const DATA = process.env.HOME || "/data";
 const SCRATCH = "/tmp/laterdog-sync";
@@ -143,7 +143,7 @@ async function main() {
       .then(() => {
         void saveStatus.started({ final });
         const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude, exactScope, carry: restoring && new Map(restoring.pending()), app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
-        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), work: "/run" }).catch((error) => {
+        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), work: "/run", parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
           if (!(error instanceof SaveEngineFailed)) throw error;
           log(`${error.message}; this save runs in the home's own process`);
           return snapshot(DATA, store, manifest, { ...options, engine: "node" });

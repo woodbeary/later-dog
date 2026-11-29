@@ -12,6 +12,7 @@ export const SAVE_ENGINE = "/app/cloud/bin/laterdog-save";
 export const REASON_HEADER = "laterdog-reason";
 
 export const SAVE_ENGINE_SWITCH = "save-engine";
+export const ENGINE_SAVE_PARALLEL = 32;
 
 export class SaveEngineFailed extends Error {}
 
