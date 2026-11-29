@@ -1047,6 +1047,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (ok && remote) {
           try {
             if (!codexThreadId || !codexTurnId || !nativePath) throw new Error("The native engine did not identify its completed checkpoint.");
+            await placedChild?.savedCheckpoint();
             await remote.publish(codexThreadId, nativePath, codexTurnId);
             pendingDispatch?.clear();
           } catch (error) {

@@ -570,6 +570,10 @@ export class EngineProcess extends EventEmitter {
     return this.placement === "computer" && this.#remote !== null && this.#remote.selectTranscript(id, name);
   }
 
+  async savedCheckpoint(): Promise<void> {
+    if (this.placement === "computer" && this.#remote) await this.#remote.checkpoint();
+  }
+
   #remoteGone(): boolean {
     return !this.#remote || this.#remote.exitConfirmed || !this.#remote.launchSent;
   }
