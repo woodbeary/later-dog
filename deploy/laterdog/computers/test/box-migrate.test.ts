@@ -39,12 +39,13 @@ describe("moving a dog's browser profile to the box", () => {
       { name: "dog-1/home/Downloads/report.pdf", type: "0", body: new Uint8Array(1500).fill(7) },
       { name: `dog-1/home/${"deep/".repeat(30)}note.txt`, type: "0", body: new TextEncoder().encode("hello") },
       { name: "dog-1/home/link", type: "2", body: new Uint8Array(0) },
+      { name: "dog-1/home/far-link", type: "2", body: new Uint8Array(0), linkTarget: `/opt/${"long/".repeat(30)}target` },
       { name: "dog-1/chromium/Default/Cookies", type: "0", body: new Uint8Array(0) },
     ];
     const counted = await countTar(gzip(tar(entries)), "dog-1");
-    expect(counted).toEqual({ files: 3, content: 1505, links: 1, outside: 0 });
-    expect(storedMatches({ files: 3, content: 1505, links: 1 } as never, counted)).toBe(true);
-    expect(storedMatches({ files: 3, content: 1506, links: 1 } as never, counted)).toBe(false);
+    expect(counted).toEqual({ files: 3, content: 1505, links: 2, outside: 0 });
+    expect(storedMatches({ files: 3, content: 1505, links: 2 } as never, counted)).toBe(true);
+    expect(storedMatches({ files: 3, content: 1506, links: 2 } as never, counted)).toBe(false);
     expect((await countTar(gzip(tar([{ name: "other/x", type: "0", body: new Uint8Array(1) }])), "dog-1")).outside).toBe(1);
   });
 
@@ -93,7 +94,7 @@ describe("moving a dog's browser profile to the box", () => {
   });
 });
 
-function tar(entries: Array<{ name: string; type: string; body: Uint8Array }>): Uint8Array {
+function tar(entries: Array<{ name: string; type: string; body: Uint8Array; linkTarget?: string }>): Uint8Array {
   const blocks: Uint8Array[] = [];
   const header = (name: string, type: string, size: number) => {
     const block = new Uint8Array(512);
@@ -105,6 +106,10 @@ function tar(entries: Array<{ name: string; type: string; body: Uint8Array }>): 
   };
   const padded = (body: Uint8Array) => { const out = new Uint8Array(Math.ceil(body.length / 512) * 512); out.set(body); return out; };
   for (const entry of entries) {
+    if (entry.linkTarget) {
+      const target = new TextEncoder().encode(`${entry.linkTarget}\0`);
+      blocks.push(header("././@LongLink", "K", target.length), padded(target));
+    }
     if (entry.name.length > 99) {
       const long = new TextEncoder().encode(`${entry.name}\0`);
       blocks.push(header("././@LongLink", "L", long.length), padded(long));

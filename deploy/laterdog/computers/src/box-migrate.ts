@@ -141,7 +141,7 @@ export async function countTar(stream: ReadableStream<Uint8Array>, dog: string):
       const type = String.fromCharCode(header[156]!);
       const padded = Math.ceil(size / 512) * 512;
       if (type === "L") { collectLong = size; longBytes = []; skip = padded; continue; }
-      if (type === "x" || type === "g") { skip = padded; continue; }
+      if (type === "x" || type === "g" || type === "K") { skip = padded; continue; }
       const short = new TextDecoder().decode(header.subarray(0, 100)).replace(/\0.*$/s, "");
       const ustarPrefix = new TextDecoder().decode(header.subarray(345, 500)).replace(/\0.*$/s, "");
       const name = longName ?? (ustarPrefix ? `${ustarPrefix}/${short}` : short);
@@ -230,7 +230,7 @@ export async function moveProfile(input: { computer: MovableComputer; computerId
   }
   if (!tar || !storedMatches(found, tar)) {
     await input.bucket.delete(key);
-    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files and ${tar?.content ?? "?"} bytes; the computer listed ${found.files} files and ${found.content} bytes. It was removed.`);
+    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files, ${tar?.content ?? "?"} bytes and ${tar?.links ?? "?"} links (${tar?.outside ?? "?"} outside the dog's folder); the computer listed ${found.files} files, ${found.content} bytes and ${found.links} links. It was removed.`);
   }
   const record: MoveRecord = { dog: input.dog, computer: input.computerId, movedAt, sha256: found.sha256, bytes: found.bytes, files: found.files, content: found.content, links: found.links, unreadable: found.unreadable, signins: found.signins, leftOut: found.leftOut, sites: found.sites, cliLogins: found.cli, stored: tar };
   await input.bucket.put(moveRecordKey(input.person, input.computerId), JSON.stringify(record), { httpMetadata: { contentType: "application/json" } });
