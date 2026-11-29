@@ -11,6 +11,8 @@ import {
   COMPUTER_ID, ComputersApiError, ComputersClient, computersConnection, computersKey, computersSelected, ownComputersChosen, trialInUse, type Computer,
 } from "./laterdog/cloud-computers.ts";
 import type { RunBox } from "./laterdog/computer-runs.ts";
+import { boxMachine } from "./laterdog/box-machine.ts";
+import { onBox } from "./laterdog/box-screen.ts";
 import type { JobComputer } from "./laterdog/computer-jobs.ts";
 
 export { MAX_REMOTE_COMMAND_LENGTH, boatNameMatchesBot, boatTurnLifecycleAction, isolatedRemoteCommand, verifyBoatDeletionCredential, verifyToken } from "./boat.ts";
@@ -511,6 +513,11 @@ async function workComputer(client: ComputersClient, botId: string, repository?:
 
 export async function heavyRunBox(botId: string, options: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string } = {}): Promise<{ box: RunBox }> {
   if (!computersSelected()) throw Object.assign(new Error("Cloud computers are not set up here, so run it in your own folder instead."), { status: 409 });
+  if (onBox(botId)) {
+    const machine = boxMachine(botId);
+    if (options.expectedId && options.expectedId !== machine.box.computerId) throw new Error("The computer which started this job is no longer assigned to its dog.");
+    return { box: machine.box };
+  }
   const client = ownClient();
   const computer = options.expectedId ? await findOwn(client, botId) : await workComputer(client, botId, options.repository);
   if (!computer || options.expectedId && computer.id !== options.expectedId) throw new Error("The computer which started this job is no longer assigned to its dog.");
@@ -552,6 +559,7 @@ export async function heavyRunBox(botId: string, options: { repository?: string;
 
 export async function jobComputer(botId: string): Promise<JobComputer> {
   if (!computersSelected()) return { state: "unsure" };
+  if (onBox(botId)) return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false } };
   const client = ownClient();
   let computer = await findOwn(client, botId);
   if (computer?.state === "running" && computer.durableJobs === undefined) {
@@ -585,8 +593,9 @@ export async function previousProjectComputer(botId: string, id: string): Promis
   };
 }
 
-export async function engineComputer(botId: string, signal?: AbortSignal): Promise<{ box: RunBox; stream: () => ReturnType<ComputersClient["process"]> }> {
+export async function engineComputer(botId: string, signal?: AbortSignal): Promise<{ box: RunBox; stream: () => ReturnType<ComputersClient["process"]>; home?: string }> {
   if (!computersSelected()) throw new Error("Cloud computers are not configured.");
+  if (onBox(botId)) return boxMachine(botId, signal);
   const client = ownClient();
   const computer = await workComputer(client, botId, undefined, signal);
   const ready = await waitRunning(client, computer.id, ENGINE_BOOT_BUDGET_MS, undefined, { wanted: () => !signal?.aborted }, signal);

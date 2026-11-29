@@ -925,7 +925,7 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
-import { boxScreenExec, createBoxScreenRoutes, screensOnBox } from "./laterdog/box-screen.ts";
+import { boxScreenExec, createBoxScreenRoutes, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
@@ -1434,6 +1434,7 @@ claudeSignInRefresh.onChange((instanceId) => {
   if (!claudeSignInRefresh.signedOut(instanceId)) accountBattery.signedInAgain(instanceId);
 });
 const BOX_SCREENS_FILE = join(DATA_DIR, "laterdog", "box-screens.json");
+useBoxScreens(CLOUD_HOME ? BOX_SCREENS_FILE : undefined);
 const ACCOUNT_KEEPER_FILE = join(DATA_DIR, "providers", "account-keeper.json");
 const accountKeeper = createAccountKeeper({
   renewing: () => keeperRenewing(ACCOUNT_KEEPER_FILE),
