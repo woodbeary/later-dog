@@ -12,6 +12,7 @@ import { WATCHER_OPTIONS_CARD_BOT_ID } from "../shared/options-card.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { markLeftBehind } from "./testing/cloud-left-behind.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "laterdog-t-0123456789ab.fly.dev";
@@ -444,7 +445,7 @@ it("on a Cloud home the owner's answer to an options card is recorded as the own
     expect((await api("POST", `/api/bots/${WATCHER_OPTIONS_CARD_BOT_ID}/messages`, { token: owner, body: { text: "Check the build." } })).status).toBe(202);
   }, WATCHER_OPTIONS_CARD_BOT_ID);
   const posted = await fetch(`${agents.env.LATERDOG_HARNESS_URL}/api/internal/options-card`, {
-    method: "POST", headers: { authorization: `Bearer ${agents.env.LATERDOG_COMMS_TOKEN}`, "content-type": "application/json" },
+    method: "POST", headers: { authorization: `Bearer ${agentsToken(agents)}`, "content-type": "application/json" },
     body: JSON.stringify({ title: "Deploy now?", subtitle: "The build is green.", options: ["Yes", "No"] }),
   });
   expect(posted.status, await posted.clone().text()).toBe(201);

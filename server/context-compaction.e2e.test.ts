@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { botsSaved } from "./testing/saved-bots.ts";
 
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, hang = false, fakeEnv: NodeJS.ProcessEnv = {}) {
   const f = await setup(hang, fakeEnv);
@@ -34,8 +35,11 @@ async function setup(hang: boolean, fakeEnv: NodeJS.ProcessEnv) {
     const plan = join(session.info.dataDir, "room-plan.json");
     writeFileSync(plan, JSON.stringify({ [bot.id]: { reply: "Acknowledged" } }));
     const messages = async () => (await api(`/api/threads/${thread}/messages`)).messages as any[];
-    const task = () => JSON.parse(readFileSync(join(session.info.dataDir, "bots.json"), "utf8"))
-      .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
+    const task = async () => {
+      await botsSaved(session.info.dataDir);
+      return JSON.parse(readFileSync(join(session.info.dataDir, "bots.json"), "utf8"))
+        .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
+    };
     const idle = () => expect.poll(async () => (await api("/api/bots?messages=0")).bots
       .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread).busy, { timeout: 15_000 }).toBe(false);
     const send = async (text: string) => {
@@ -94,7 +98,7 @@ it.each([1_000_000, 200_000])("persists and serves the native Fable context wind
     modelSelection: { instanceId: "claude", model: "claude-fable-5-2" },
   }, "PATCH");
   await f.send("Report the fixture context");
-  expect(f.task().usage.context).toMatchObject({ tokens: 244_210, window, windowSource: "provider" });
+  expect((await f.task()).usage.context).toMatchObject({ tokens: 244_210, window, windowSource: "provider" });
   await f.restart();
   const bots = (await f.api("/api/bots?messages=0")).bots;
   expect(bots.find((bot: any) => bot.id === f.bot.id).tasks.find((task: any) => task.threadId === f.thread).usage.context)
@@ -106,7 +110,7 @@ it("does not fold an older chat at a saved 200K window when its model holds more
   await f.send("FIRST_EXCHANGE historical request");
   await f.send("SECOND_EXCHANGE keep verbatim");
   await f.send("THIRD_EXCHANGE keep verbatim");
-  expect(f.task().lastContextModel).toBe("claude:claude-fable-5-2");
+  expect((await f.task()).lastContextModel).toBe("claude:claude-fable-5-2");
   await f.restart(() => {
     const file = join(f.session.info.dataDir, "bots.json");
     const bots = JSON.parse(readFileSync(file, "utf8"));
@@ -126,7 +130,7 @@ it("compacts durably, keeps corrections and starts a fresh native session withou
   const before = await f.messages();
   const previousRequest = before.findLast(message => message.role === "user");
   expect(previousRequest.requestPending).toBe(false);
-  const oldSession = f.task().resumeCursors.claude;
+  const oldSession = (await f.task()).resumeCursors.claude;
   const turnsBefore = f.turns().length;
   const sibling = (await f.cli("new-bot", "--name", "Separate context")).bot;
   await expect(f.api(`/api/bots/${sibling.id}/compact`, { threadId: f.thread })).rejects.toThrow(/no such task/);
@@ -151,11 +155,11 @@ it("compacts durably, keeps corrections and starts a fresh native session withou
   expect(next.resumed).toBe(false);
   expect(String(next.prompt.message.content)).toContain("Earlier conversation summary");
   expect(String(next.prompt.message.content)).toContain("CORRECTION");
-  expect(f.task().resumeCursors.claude).not.toBe(oldSession);
-  expect(f.task().appliedCompactionId).toBe(record.id);
-  const compactedSession = f.task().resumeCursors.claude;
+  expect((await f.task()).resumeCursors.claude).not.toBe(oldSession);
+  expect((await f.task()).appliedCompactionId).toBe(record.id);
+  const compactedSession = (await f.task()).resumeCursors.claude;
   await f.send("Continue with the corrected port");
-  expect(f.task().resumeCursors.claude).toBe(compactedSession);
+  expect((await f.task()).resumeCursors.claude).toBe(compactedSession);
   expect(String(f.turns().at(-1).prompt.message.content)).not.toContain("Earlier conversation summary");
   const original = before.find(m => m.text === "OLDER_REQUEST use port 9000");
   await f.cli("edit", "--bot", f.bot.id, "--task", f.thread, "--message", original.id, "--text", "NEW_BRANCH only port 9100");
@@ -199,7 +203,7 @@ it("Stop cancels a stalled summary without writing a late record or starting an 
   await f.idle();
   expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(0);
   expect((await f.messages()).slice(0, before.length)).toEqual(before.map(message =>
-    message.id === previousRequest.id ? { ...message, requestPending: true } : message));
+    message.id === previousRequest.id ? { ...message, requestPending: true, requestCancelled: true } : message));
   expect(f.turns()).toHaveLength(count);
   await f.send("Continue without a summary");
   expect(f.turns()).toHaveLength(count + 1);
@@ -225,7 +229,7 @@ it.each([
     modelSelection: { instanceId: "claude", model: "claude-sonnet-4-6[1m]" },
   }, "PATCH");
   for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction", "INCOMING follow-up"]) await f.send(text);
-  expect(f.task().usage.context).toMatchObject({ tokens, window: 1_000_000 });
+  expect((await f.task()).usage.context).toMatchObject({ tokens, window: 1_000_000 });
   expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(compactions);
   const launch = JSON.parse(readFileSync(f.session.fixtureDumpPath, "utf8"));
   if (window === undefined) expect(launch.argv).not.toContain("--autocompact");
@@ -244,7 +248,7 @@ it.each([
   await f.api("/api/config", { context: { compactAt: 1 } }, "PATCH");
   for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction"]) await f.send(text);
   expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(0);
-  const folder = f.task().cwd;
+  const folder = (await f.task()).cwd;
   expect(typeof folder).toBe("string");
   if (settings) {
     mkdirSync(join(folder, ".claude"), { recursive: true });

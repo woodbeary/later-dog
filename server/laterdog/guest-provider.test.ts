@@ -16,7 +16,7 @@ afterEach(() => { vi.unstubAllEnvs(); setEngineOpener(null); });
 
 it("runs a managed API chat and its writing task through the dog computer and refuses a failed wake", async () => {
   vi.stubEnv("LATERDOG_CLOUD_ROLE", "home");
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "ld-api-")));
+  const root = realpathSync(mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "ld-api-")));
   const remote = join(root, "box");
   mkdirSync(remote);
   writeFileSync(join(root, "remote-engines.json"), JSON.stringify({ placement: "computer", homeBots: ["dog"] }));

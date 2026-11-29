@@ -153,7 +153,7 @@ import { createJobWake } from "./laterdog/job-wake.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { HelperTurnBudget } from "./laterdog/turn-budget.ts";
 import { DECIDE_YOURSELF, REPLY_FIRST_HELD, TurnShape } from "./laterdog/turn-shape.ts";
-import { DOG_PURGE_AFTER_MS, DogRestStore, findRest, purgeDue, REST_REFUSALS, restRefusal } from "./laterdog/dog-rest.ts";
+import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.ts";
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
 import { MachineSizeBook } from "./laterdog/machine-size.ts";
@@ -336,6 +336,8 @@ import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-inde
 import { createSearchIndexRoutes } from "./routes/search-index.ts";
 import { createCoordinatorRoutes } from "./routes/coordinator.ts";
 import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broadcasts.ts";
+import { chatTailMemo } from "./laterdog/chat-tail-memo.ts";
+import { loopTurns } from "./laterdog/loop-turns.ts";
 import { EdgeArrivals } from "./laterdog/edge-arrivals.ts";
 import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting } from "./laterdog/coordinator-setting.ts";
 import { DogObjectCalls, ObjectRoutines } from "./laterdog/object-routines.ts";
@@ -604,7 +606,7 @@ import { managedDeviceApproval } from "./laterdog/managed-device-approval.ts";
 import { managedJobFolders } from "./laterdog/managed-job-folders.ts";
 
 import { homeMountPaths } from "./laterdog/work-folder-maintenance.ts";
-import { workFolderChats } from "./laterdog/work-folder-chats.ts";
+import { workFolderChat, workFolderChats, workFolderChatsInSlices, type WorkFolderChatsDeps } from "./laterdog/work-folder-chats.ts";
 import { savesForStorage } from "./laterdog/save-status.ts";
 import { readThreadEvents } from "./thread-events.ts";
 import { describeTool, readBotActivity } from "./activity.ts";
@@ -848,6 +850,7 @@ import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
+import { QueuedStarts } from "./laterdog/queued-starts.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
@@ -947,6 +950,8 @@ import { ChatContextBreakdowns } from "./laterdog/chat-context-breakdowns.ts";
 import { homeToolSizes } from "./laterdog/context-tool-sizes.ts";
 import { createDeviceRoutes } from "./routes/devices.ts";
 import { dispatchInternalRoutes, INTERNAL_ROUTES } from "./routes/internal.ts";
+import { createDogRestRoute } from "./routes/dog-rest.ts";
+import { createThreadHistoryRoutes } from "./routes/thread-history.ts";
 import { createDesktopViewer, desktopViewerUrl } from "./routes/desktop-viewer.ts";
 import { localDesktopTarget, localVmViewerStatus, viewerTargetId } from "./desktop-viewer-targets.ts";
 import { createAntigravityLeftoverRoutes } from "./routes/antigravity-leftovers.ts";
@@ -1394,6 +1399,8 @@ if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
 registerNativeBinDir();
 
+const turnDispatchTurns = loopTurns();
+const configBroadcasts = coalescedBroadcasts(BOT_BROADCAST_MS, () => broadcast({ kind: "config", ...configStatus() }));
 const accountBattery = new AccountBattery({
   config: () => cfg.accountBattery,
   accounts: batteryAccounts,
@@ -1411,7 +1418,7 @@ const accountBattery = new AccountBattery({
     if (hostedModels) return;
     await loadPlanUsage({ accounts: planAccountsFromInstances(instanceConfigs(cfg)).filter((account) => account.driver !== "grok"), refresh: true });
   },
-  onChange: () => broadcast({ kind: "config", ...configStatus() }),
+  onChange: () => configBroadcasts.soon("config"),
 });
 function batteryThreadBot(threadId: string): BotRecord | null {
   return store.botByThread(threadId) ?? store.bot(groupBatteryTurns.get(threadId)?.botId ?? "");
@@ -1773,7 +1780,7 @@ function attestCloudRoutineRun(run: RoutineRun): void {
 
 const ownerOnlyCache = new OwnerOnlyThreads({
   lastMessage: (threadId) => store.messagesTail(threadId, 1).messages.at(-1),
-  wholeThread: (threadId) => store.messagesFor(threadId),
+  wholeThread: (threadId) => store.messagesWithoutCaching(threadId),
   decide: (threadId, thread) => ownerOnlyConversation(thread, cloudProvenOwnerPerson, cloudCardAnswerer, undefined, ownersOwnDogs(threadId)) && !thread.some((line) => cloudReportFromOthers(line, threadId)),
 });
 function ownersOwnDogs(threadId: string): boolean {
@@ -1922,7 +1929,7 @@ function cloudGuestDriven(threadId: string): boolean {
   const writer = run ? cloudRoutineAuthors?.writer(run.routineId) : undefined;
   if (writer && !cloudOwnerPerson(writer)) return true;
   if (!store.groupByThread(threadId)) return false;
-  const person = store.messagesFor(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id;
+  const person = store.messagesWithoutCaching(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id;
   return person !== undefined && !cloudOwnerPerson(person);
 }
 
@@ -2373,6 +2380,13 @@ onConfigSaved((before, after) => {
   for (const row of configChangeRows(before, after)) appendAdminAction(DATA_DIR, { ...row, actor: scope.actor });
 });
 
+const ACCOUNT_ADD_PATHS: ReadonlyMap<string, string> = new Map([
+  ["/api/instances/claude-accounts", "claude"],
+  ["/api/instances/chatgpt-accounts", "chatgpt"],
+  ["/api/instances/antigravity-accounts", "antigravity"],
+  ["/api/instances/gemini-accounts", "gemini"],
+]);
+
 interface AuditPlan {
   config: boolean;
   botId?: string;
@@ -2406,10 +2420,8 @@ function adminAuditPlan(method: string, path: string): AuditPlan | null {
   if (m && method === "PATCH") plan.roomId = m[1];
   m = /^\/api\/instances\/([\w.-]+)\/(install|auth\/complete|auth\/sign-out|claude-update|leftover-files\/remove)$/.exec(path);
   if (m && method === "POST") plan.engineAction = { id: m[1]!, action: m[2]!.replace("/", "-") };
-  if (method === "POST" && path === "/api/instances/claude-accounts") plan.engineAction = { id: "claude", action: "account-add" };
-  if (method === "POST" && path === "/api/instances/chatgpt-accounts") plan.engineAction = { id: "chatgpt", action: "account-add" };
-  if (method === "POST" && path === "/api/instances/antigravity-accounts") plan.engineAction = { id: "antigravity", action: "account-add" };
-  if (method === "POST" && path === "/api/instances/gemini-accounts") plan.engineAction = { id: "gemini", action: "account-add" };
+  const addsAccountTo = method === "POST" ? ACCOUNT_ADD_PATHS.get(path) : undefined;
+  if (addsAccountTo) plan.engineAction = { id: addsAccountTo, action: "account-add" };
   return plan.config || plan.botId || plan.createsBots || plan.deletesBot || plan.createsWebhook || plan.webhookId || plan.sessionId || plan.pairing || plan.engineAction || plan.roomId ? plan : null;
 }
 
@@ -3287,7 +3299,7 @@ const logArchive = archiveBridge
     bridge: archiveBridge,
     threads: () => [
       ...new Set([
-        ...store.bots.flatMap(bot => store.tasks(bot.id).map(task => task.threadId)),
+        ...store.bots.flatMap(bot => (bot.tasks ?? []).map(task => task.threadId)),
         ...store.groups.flatMap(group => [group.threadId, ...(group.tasks ?? []).map(task => task.threadId)]),
       ]),
     ],
@@ -3295,17 +3307,16 @@ const logArchive = archiveBridge
     archiveCodexSessions: process.env.LATERDOG_ARCHIVE_CODEX_SESSIONS === "1",
     idle: id => {
       if (registry.instances().some(instance => instance.adapter.hasSession(id))) return false;
-      if (store.hasPendingRequest(id)) return false;
       if (roomHandoffs.activeDirect(id)) return false;
       if (groupSpeakers.has(id)) return false;
       const group = store.groupByThread(id);
       if (group && (Boolean(group.busyBotId) || Boolean(groupTurnOperations.get(group.id)?.size))) return false;
-      const owner = store.bots.find(bot => store.tasks(bot.id).some(task => task.threadId === id));
+      const owner = store.bots.find(bot => (bot.tasks ?? []).some(task => task.threadId === id));
       if (owner && threadBusy(owner.id, id)) return false;
-      return true;
+      return !store.hasPendingRequest(id);
     },
-    sessions: id => claudeSessionIds(store.bots.flatMap(bot => store.tasks(bot.id)).find(task => task.threadId === id)?.resumeCursors),
-    outsideSessions: () => outsideSessionOwners(store.bots.map(bot => ({ threadId: bot.threadId, resumeCursors: bot.resumeCursors, tasks: store.tasks(bot.id) })), id => Boolean(store.groupByThread(id))),
+    sessions: id => claudeSessionIds(store.taskForThread(id)?.resumeCursors),
+    outsideSessions: () => outsideSessionOwners(store.bots.map(bot => ({ threadId: bot.threadId, resumeCursors: bot.resumeCursors, tasks: bot.tasks ?? [] })), id => Boolean(store.groupByThread(id))),
     sweep: () => archiveSweep(archiveDisk()),
     room: () => roomToRestore(archiveDisk()),
     report: message => console.log(`[log archive] ${message}`),
@@ -3316,7 +3327,9 @@ const workFolders = !mountedFolderLayout && archiveBridge && logArchive
     dataDir: DATA_DIR,
     workspacesDir: TASK_WORKSPACES_DIR,
     bridge: archiveBridge,
-    chats: () => workFolderChats({ workspacesDir: TASK_WORKSPACES_DIR, bots: store.bots, groups: store.groups, damaged: store.damaged, thread: janitorThread, atWork: threadAtWork }),
+    chats: () => workFolderChats(workFolderChatSources()),
+    chatsInSlices: () => workFolderChatsInSlices(workFolderChatSources()),
+    chat: (dir) => workFolderChat(workFolderChatSources(), dir),
     inUse: (botId, threadId) => chatInUse(botId, threadId),
     limits: () => workFolderSweep(archiveDisk()),
     room: bytes => roomFor(archiveDisk(), bytes),
@@ -4270,15 +4283,17 @@ let helpersWorkingIn = (_threadId: string): number => 0;
 const computerJobs = new ComputerJobs(join(DATA_DIR, "computer-jobs.json"), { changed: (threadId) => announceHelpersChanged(threadId) });
 const delegatedWaiting = new Map<string, boolean>();
 function delegatedNeedsYou(threadId: string): boolean {
-  if (!delegatedWaiting.has(threadId)) delegatedWaiting.set(threadId, store.messagesFor(threadId).some(message => message.needsYou?.status === "waiting"));
+  if (!delegatedWaiting.has(threadId)) delegatedWaiting.set(threadId, store.hasWaitingAsk(threadId));
   return delegatedWaiting.get(threadId)!;
 }
 const workSignals = new WorkSignals();
 let exchangeLookup: ExchangeLookup | undefined;
 let waitingOnPerson = (_threadId: string): boolean => false;
 let stallFacts = (_threadId: string): StallFacts => ({});
+const signInAsks = chatTailMemo((threadId) => deviceApprovalNeedsYou(store.messagesTail(threadId, 60).messages));
+store.onChange((change) => signInAsks.changed(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
-  const signIn = busy ? undefined : deviceApprovalNeedsYou(store.messagesTail(threadId, 60).messages);
+  const signIn = busy ? undefined : signInAsks.get(threadId);
   const asking = activity === "waiting-on-you" || delegatedNeedsYou(threadId) || waitingOnPerson(threadId) || signIn !== undefined;
   const until = limitHold.heldUntil(threadId);
   const usageWait = until !== undefined || (!busy && usageStranded(threadId));
@@ -4297,7 +4312,7 @@ const planOf = (threadId: string) => {
 };
 const planChanged = (threadId: string) => {
   const bot = store.botByThread(threadId);
-  if (bot) broadcast({ kind: "bot", bot: wireBot(bot) });
+  if (bot) botBroadcasts.soon(bot.id);
 };
 forgetDeletedChats(store, dogPlans);
 const planAnchor = (threadId: string) => store.activePath(threadId).findLast(isPersonText)?.id;
@@ -4336,6 +4351,18 @@ const wireBot = (bot: BotRecord): WireBot => {
     work, step: liveSteps.step(bot.threadId), ...planOf(bot.threadId),
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map((task) => wireTask(task, bot.modelSelection)) } : {}) };
 };
+
+const sentThreads = new Map<string, string>();
+for (const record of [...store.bots, ...store.groups]) sentThreads.set(record.id, record.threadId);
+function pageIfThreadChanged(id: string, threadId: string) {
+  if (sentThreads.get(id) === threadId) return {};
+  sentThreads.set(id, threadId);
+  return messagePage(threadId, DEFAULT_PAGE);
+}
+const botBroadcasts = coalescedBroadcasts(BOT_BROADCAST_MS, (botId) => {
+  const bot = store.bot(botId);
+  if (bot) broadcast({ kind: "bot", bot: { ...wireBot(bot), ...pageIfThreadChanged(bot.id, bot.threadId) } });
+});
 
 function toolScopeForTurn(botId: string) {
   const bot = store.bot(botId);
@@ -5693,7 +5720,7 @@ async function waitForChatRoomMember(
 function newestPeerActivityAt(botId: string): number {
   let newest = 0;
   for (const task of store.tasks(botId)) {
-    const at = store.messagesTail(task.threadId, 1).messages.at(-1)?.at ?? task.createdAt;
+    const at = task.updatedAt ?? task.createdAt;
     if (at > newest) newest = at;
   }
   return newest;
@@ -5766,17 +5793,6 @@ const groupWithThread = (group: GroupRecord) => ({
   ...(group.dm ? {} : { tasks: store.groupTasks(group.id) }),
 });
 
-const sentThreads = new Map<string, string>();
-for (const record of [...store.bots, ...store.groups]) sentThreads.set(record.id, record.threadId);
-function pageIfThreadChanged(id: string, threadId: string) {
-  if (sentThreads.get(id) === threadId) return {};
-  sentThreads.set(id, threadId);
-  return messagePage(threadId, DEFAULT_PAGE);
-}
-const botBroadcasts = coalescedBroadcasts(BOT_BROADCAST_MS, (botId) => {
-  const bot = store.bot(botId);
-  if (bot) broadcast({ kind: "bot", bot: { ...wireBot(bot), ...pageIfThreadChanged(bot.id, bot.threadId) } });
-});
 store.onChange((change) => {
   if (change.type !== "message" && change.type !== "message.patch" && change.type !== "thread" && change.type !== "sections") forgetVisibility();
   switch (change.type) {
@@ -5800,7 +5816,8 @@ store.onChange((change) => {
       break;
     case "bot": {
       const bot = store.bot(change.botId);
-      if (bot) botBroadcasts.soon(bot.id);
+      if (bot && sentThreads.get(bot.id) !== bot.threadId) botBroadcasts.now(bot.id);
+      else if (bot) botBroadcasts.soon(bot.id);
       if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
       break;
     }
@@ -5928,6 +5945,7 @@ const sseClients = new Set<SseClient>();
 
 let audienceChangedAt = 0;
 function audienceChanged(): void {
+  botBroadcasts.flush();
   audienceChangedAt = lastSeq;
   for (const client of sseClients) {
     if (client.viewer.kind === "member") client.close();
@@ -6314,8 +6332,7 @@ function announceHelpersChanged(threadId: string): void {
     if (room) broadcast({ kind: "group", group: publicGroupState(room) });
     return;
   }
-  const current = store.bot(owner.id);
-  if (current) broadcast({ kind: "bot", bot: wireBot(current) });
+  botBroadcasts.soon(owner.id);
 }
 const watchdog = new TurnWatchdog({
   helpersMaxMs: Math.max(1_000, Number(process.env.LATERDOG_HELPERS_MAX_MS) || 4 * 60 * 60_000),
@@ -6466,7 +6483,7 @@ store.onChange((change) => {
   if ((change.type === "message" || change.type === "message.patch") && change.message.needsYou) {
     delegatedWaiting.delete(change.threadId);
     const owner = store.botByThread(change.threadId);
-    if (owner) broadcast({ kind: "bot", bot: wireBot(owner) });
+    if (owner) botBroadcasts.soon(owner.id);
   }
   if ((change.type === "message" || change.type === "message.patch") && !change.message.needsYou) {
     const node = [...roomHandoffs.nodes.values()].findLast(node => node.parentId && node.threadId === change.threadId && ["running", "needs-you", "waiting"].includes(node.status));
@@ -7508,8 +7525,9 @@ if (CLOUD_HOME || process.env.LATERDOG_REVIVE_DOGS === "1") {
 }
 
 function usageStranded(threadId: string): boolean {
+  if (!batteryContinuationPending(threadId)) return false;
   const owner = store.botByThread(threadId);
-  return Boolean(owner) && batteryContinuationPending(threadId) && !(threadId in limitHold.waiting()) && !limitHold.waitsOnPerson(threadId) && !threadBusy(owner!.id, threadId);
+  return Boolean(owner) && !(threadId in limitHold.waiting()) && !limitHold.waitsOnPerson(threadId) && !threadBusy(owner!.id, threadId);
 }
 function chatSelection(threadId: string): ModelSelection | undefined {
   const owner = store.botByThread(threadId);
@@ -8668,8 +8686,7 @@ function settleWaitingOnPersonChips(threadId: string, requestId?: string) {
 }
 
 function activeRoutineRunForThread(threadId: string): RoutineRun | null {
-  const run = routines?.runForThread(threadId);
-  return run && ["running", "waiting"].includes(run.status) ? run : null;
+  return routines?.activeRunForThread(threadId) ?? null;
 }
 
 function routineTurnBelongsToRun(run: Pick<RoutineRun, "id" | "threadId">): boolean {
@@ -8942,14 +8959,16 @@ bus.subscribe((event: RuntimeEvent) => {
   drainQueuedSends();
 });
 
+const queuedStarts = new QueuedStarts();
 function drainQueuedSends() {
   if (!followupsReady) return;
   drainSteeredMessages(store, (botId, threadId, prompt, userMessage, excludeIds, unattended, head) =>
     new Promise<void>((resolve, reject) => {
+      queuedStarts.begin(botId, threadId);
       void startTurn(botId, prompt, {
         threadId, userMessage, excludeMessageIds: excludeIds, unattended, onTurnSettled: resolve,
         trigger: queuedTurnTrigger(head),
-      }).catch((err) => {
+      }).finally(() => queuedStarts.end(botId, threadId)).catch((err) => {
         store.appendMessage(threadId, {
           role: "bot", kind: "activity",
           tool: failedTurnTool(`queued message could not start — ${saidBy(err) || "it did not say why"}`),
@@ -8959,6 +8978,7 @@ function drainQueuedSends() {
       }).catch(reject);
     }),
     (botId, threadId) => threadBusy(botId, threadId) || botAtThreadCapacity(botId) || Boolean(activeGroupTurnForBot(botId))
+      || queuedStarts.blocks(botId, threadId, () => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).map((task) => task.threadId), maxConcurrentBotThreads(cfg))
       || parksBehindCoordination(botId, threadId) || chatWaitsForAccount(threadId) || heldForSwitchedOff(threadId) || awaitingPickup.has(threadId),
   );
 }
@@ -10286,6 +10306,7 @@ async function startTurn(
         userName: cfg.profile?.name?.trim() || "User",
         docs: memoryDocs,
       }) : "";
+      await turnDispatchTurns();
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while recalling notes");
       turnShape.begin(threadId, {
         questions: threadId === bot.threadId && Date.now() - (bot.createdAt ?? 0) < DOG_SETUP_QUESTIONS_MS,
@@ -14554,6 +14575,13 @@ ROUTES.push(createCoordinatorRoutes({
   },
 }));
 ROUTES.push(createStreamWatchRoutes({ clients: () => sseClients }));
+ROUTES.push(createThreadHistoryRoutes({
+  known: (threadId) => Boolean(store.botByThread(threadId) || store.groupByThread(threadId)),
+  kept: () => Boolean(historyWriter && historyWriter.mode !== "off"),
+  pageBefore: (threadId, before, limit) => historyWriter!.pageBefore(threadId, before, limit),
+  message: (json) => slimMessage(JSON.parse(json) as Message),
+  defaultPage: DEFAULT_PAGE,
+}));
 ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), clean: () => runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
 ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null) }));
 ROUTES.push(createLinkPreviewRoutes());
@@ -14959,6 +14987,15 @@ INTERNAL_ROUTES.push(createExecutionAdviceRoute({
       effortLevels: model.effortLevels, restingUntil: accountBattery.restingUntil(instance.instanceId, accounts, model.id),
     })));
   },
+}));
+INTERNAL_ROUTES.push(createDogRestRoute({
+  ownsThread: (sender, threadId) => Boolean(connectorThread(sender.id, threadId)) && !cloudGuestDriven(threadId),
+  fullAccess: (sender, threadId) => approvalModeFor(store.projectBotForTask(sender.id, threadId) ?? sender) === "full",
+  rests: () => dogRests.list(),
+  restore: (botId) => restoreDog(botId),
+  dog: (id) => store.bot(id) ?? null,
+  mainBotId: () => store.mainBotId(),
+  rest: restDog,
 }));
 INTERNAL_ROUTES.push(createDogAccountsRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
@@ -16643,29 +16680,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           });
         }
       }
-      if (method === "POST" && (path === "/api/internal/delete-bot" || path === "/api/internal/restore-bot")) {
-        const body = await readInternalBody();
-        const fromThreadId = internalCapability.threadId;
-        if (!connectorThread(internalSender.id, fromThreadId) || cloudGuestDriven(fromThreadId)) {
-          return json(res, 403, { error: "source conversation does not belong to sender" });
-        }
-        if (path === "/api/internal/restore-bot") {
-          const wanted = String(body.targetId ?? "").trim();
-          if (!wanted) return json(res, 200, { deleted: dogRests.list().map((rest) => ({ id: rest.botId, name: rest.name, at: rest.at })) });
-          const rest = findRest(dogRests.list(), wanted);
-          if (!rest) return json(res, 404, { error: "no dog by that name or id is in Recently deleted" });
-          const restored = restoreDog(rest.botId);
-          return restored ? json(res, 200, { ok: true, name: restored.name }) : json(res, 404, { error: "that dog was deleted for good" });
-        }
-        if (approvalModeFor(store.projectBotForTask(internalSender.id, fromThreadId) ?? internalSender) !== "full") {
-          return json(res, 403, { error: "deleting a dog needs Full access; the person can turn it on in Settings or delete the dog from the sidebar" });
-        }
-        const target = store.bot(String(body.targetId ?? "")) ?? null;
-        const refusal = restRefusal({ target, caller: internalSender.id, main: store.mainBotId(), resting: Boolean(target && dogRests.get(target.id)) });
-        if (refusal) return json(res, refusal === "missing" ? 404 : 409, { error: REST_REFUSALS[refusal] });
-        await restDog(target!, internalSender.id);
-        return json(res, 200, { ok: true, name: target!.name, restorable: true });
-      }
       if (method === "POST" && path === "/api/internal/create-bot") {
         const body = await readInternalBody();
         const creator = internalSender;
@@ -17554,24 +17568,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const view = pageViewOf(url.searchParams);
       return json(res, 200, { ...messagePage(threadId, limit ?? DEFAULT_PAGE, before, view), activeLeafId: store.activeLeaf(threadId),
         versions: branchVersions(store.messagesFor(threadId), store.activeLeaf(threadId)) });
-    }
-
-    m = path.match(/^\/api\/threads\/([\w-]+)\/history$/);
-    if (m && method === "GET") {
-      const threadId = m[1];
-      if (!store.botByThread(threadId) && !store.groupByThread(threadId)) return json(res, 404, { error: "no such conversation" });
-      if (!historyWriter || historyWriter.mode === "off") return json(res, 409, { error: "chat history is not kept in the chat object on this home" });
-      const before = url.searchParams.get("before");
-      const cursor = before === null ? null : Number(before);
-      if (cursor !== null && !Number.isSafeInteger(cursor)) return json(res, 400, { error: "before must be a whole number" });
-      const limit = requestedPageSize(url.searchParams.get("limit")) ?? DEFAULT_PAGE;
-      try {
-        const page = await historyWriter.pageBefore(threadId, cursor, limit);
-        return json(res, 200, { source: "chat-object", more: page.more, activeLeafId: page.leaf,
-          messages: page.rows.map((row) => ({ ...slimMessage(JSON.parse(row.json) as Message), ord: row.ord })) });
-      } catch (error) {
-        return json(res, 503, { error: `chat history is unavailable right now: ${(error as Error).message}` });
-      }
     }
 
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/image$/);
@@ -20399,6 +20395,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         if (!fromLocalTools(auth)) stopJobsForPerson(askedTask.threadId);
         await stopThreadTurn(bot.id, askedTask.threadId, fromLocalTools(auth) ? "api" : "person");
+        pickupStops.settled(askedTask.threadId);
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
@@ -22743,6 +22740,10 @@ setInterval(sweepThreadEventLogsNow, THREAD_LOG_RETENTION_SWEEP_MS).unref();
 
 function threadLogCap(): number | null {
   return threadEventLogMaxBytes(cfg) ?? (CLOUD_HOME ? CLOUD_THREAD_LOG_MAX_BYTES : null);
+}
+
+function workFolderChatSources(): WorkFolderChatsDeps {
+  return { workspacesDir: TASK_WORKSPACES_DIR, bots: store.bots, groups: store.groups, damaged: store.damaged, thread: janitorThread, atWork: threadAtWork };
 }
 
 function janitorThread(botId: string, threadId: string): ReaperThreadState {

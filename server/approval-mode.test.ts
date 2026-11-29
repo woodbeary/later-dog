@@ -16,7 +16,7 @@ describe("approval modes", () => {
     for (const driver of ["codex", "claudeAgent", "grokAgent", "antigravityAgent", "piAgent", "customAcp"]) {
       expect(modelSwitchNeedsAsk("ask", "codex", driver)).toBe(false);
       expect(modelSwitchNeedsAsk("auto", "codex", driver)).toBe(false);
-      expect(modelSwitchNeedsAsk("full", "codex", driver)).toBe(driver !== "codex");
+      expect(modelSwitchNeedsAsk("full", "codex", driver)).toBe(["piAgent", "customAcp"].includes(driver));
       expect(modelSwitchNeedsAsk("custom", "codex", driver)).toBe(driver !== "codex");
     }
     expect(modelSwitchNeedsAsk("edits", "claudeAgent", "codex")).toBe(true);

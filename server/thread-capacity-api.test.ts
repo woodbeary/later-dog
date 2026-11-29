@@ -10,6 +10,7 @@ import { launchVerificationServer, type VerificationServer } from "../scripts/co
 import { removeTempDir } from "./testing/cleanup.ts";
 import { openSse } from "./testing/sse.ts";
 import type { executionAdvice } from "./laterdog/execution-advisor.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   let fixture: VerificationServer;
@@ -67,7 +68,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   };
   const capabilityStatus = async (launched: any) => {
     const response = await fetch(`${fixture.info.url}/api/internal/agents`, {
-      headers: { authorization: `Bearer ${launched.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN}` },
+      headers: { authorization: `Bearer ${agentsToken(launched.mcpConfig.mcpServers.agents)}` },
     });
     await response.arrayBuffer();
     evidence.push({ authority: "existing provider capability", path: "/api/internal/agents", status: response.status, pid: launched.pid });
@@ -127,7 +128,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
     expect(new Set(launched.map((entry) => entry.env.LATERDOG_FIXTURE_CWD)).size).toBe(20);
     const advised = await Promise.all(launched.map(async (entry) => {
       const response = await fetch(`${fixture.info.url}/api/internal/execution-advice`, {
-        method: "POST", headers: { authorization: `Bearer ${entry.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN}`, "content-type": "application/json" },
+        method: "POST", headers: { authorization: `Bearer ${agentsToken(entry.mcpConfig.mcpServers.agents)}`, "content-type": "application/json" },
         body: JSON.stringify({ task: "inspect isolated account controls" }),
       });
       expect(response.status).toBe(200);
