@@ -136,19 +136,19 @@ export function installSwarm(deps: SwarmWiring) {
     }
   };
 
-  const replySince = (threadId: string, since: number) =>
-    store.activePath(threadId).findLast((message) => message.role === "bot" && message.kind === "text" && Boolean(message.text) && (message.at ?? 0) >= since)?.text;
-
   const settle = (threadId: string, quietCheck: boolean): boolean => {
     const record = book.partOf(threadId);
     const part = record?.parts.find((entry) => entry.threadId === threadId);
     if (!record || !part || part.state !== "running" || record.gatheredAt !== undefined) return false;
     const busy = deps.threadBusy(record.botId, threadId);
     if (busy) { book.quiet(threadId, false); return false; }
-    const reply = replySince(threadId, part.launchedAt ?? record.startedAt);
+    const path = store.activePath(threadId);
+    const since = part.launchedAt ?? record.startedAt;
+    const reply = path.findLast((message) => message.role === "bot" && message.kind === "text" && Boolean(message.text) && (message.at ?? 0) >= since)?.text;
     if (reply) return Boolean(book.ended(threadId, "done", reply));
     if (!quietCheck) return false;
-    const quietFor = book.quiet(threadId, true) ?? 0;
+    const lastAt = path.at(-1)?.at ?? since;
+    const quietFor = Math.min(book.quiet(threadId, true) ?? 0, now() - lastAt);
     if (quietFor < QUIET_PART_MS) return false;
     return Boolean(book.ended(threadId, "failed", undefined, "it stopped without a reply"));
   };

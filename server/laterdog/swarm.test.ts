@@ -194,7 +194,8 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     turn.settle?.();
   };
   const busyTurns = () => turns.filter((turn) => turn.threadId !== "main" && tasks.get(turn.threadId)?.busy);
-  return { wiring, turns, finish, busyTurns, peak: () => peak, running, main: tasks.get("main")! };
+  const note = (threadId: string, text: string) => { tasks.get(threadId)!.messages.push({ role: "bot", kind: "activity", text, at: Date.now() }); };
+  return { wiring, turns, finish, note, busyTurns, peak: () => peak, running, main: tasks.get("main")! };
 }
 
 describe("installSwarm", () => {
@@ -232,6 +233,8 @@ describe("installSwarm", () => {
     const silent = home.turns[0]!;
     home.finish(silent);
     await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
     expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     expect(home.wiring.book.open()[0]!.parts[0]).toMatchObject({ state: "failed", error: "it stopped without a reply" });
@@ -283,6 +286,21 @@ describe("installSwarm", () => {
     expect(home.wiring.book.open()[0]!.parts.filter((part) => part.state === "running")).toHaveLength(8);
     await vi.advanceTimersByTimeAsync(0);
     expect(home.running()).toBe(8);
+    home.wiring.stop();
+  });
+
+  it("does not count a part as stopped while its chat keeps showing activity, such as a rate-limit retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    const waiting = home.turns[0]!;
+    home.finish(waiting);
+    for (let minute = 0; minute < 10; minute += 1) {
+      home.note(waiting.threadId, "recovery: trying again soon");
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
     home.wiring.stop();
   });
 });
