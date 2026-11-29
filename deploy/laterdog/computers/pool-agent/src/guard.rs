@@ -1,8 +1,6 @@
 use std::collections::HashSet;
-use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
-use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const KEY_HEADER: &str = "x-laterdog-pool-key";
@@ -90,52 +88,8 @@ pub fn local_addresses() -> HashSet<IpAddr> {
     found
 }
 
-pub fn default_interface(routes: &str) -> Option<String> {
-    routes.lines().skip(1).find_map(|line| {
-        let mut fields = line.split_whitespace();
-        let name = fields.next()?;
-        let destination = fields.next()?;
-        (destination == "00000000" && name != "lo").then(|| name.to_string())
-    })
-}
-
-pub fn listen(port: u16) -> io::Result<(TcpListener, Option<String>)> {
-    let device = default_interface(&fs::read_to_string("/proc/net/route").unwrap_or_default());
-    let listener = bind(port, device.as_deref())?;
-    Ok((listener, device))
-}
-
-fn check(result: libc::c_int) -> io::Result<()> {
-    if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
-fn bind(port: u16, device: Option<&str>) -> io::Result<TcpListener> {
-    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
-    check(fd)?;
-    let listener = unsafe { TcpListener::from_raw_fd(fd) };
-    let one: libc::c_int = 1;
-    check(unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, &one as *const libc::c_int as *const libc::c_void, std::mem::size_of::<libc::c_int>() as libc::socklen_t) })?;
-    if let Some(device) = device {
-        bind_to_device(fd, device)?;
-    }
-    let mut address: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-    address.sin_family = libc::AF_INET as libc::sa_family_t;
-    address.sin_port = port.to_be();
-    address.sin_addr = libc::in_addr { s_addr: u32::from(Ipv4Addr::UNSPECIFIED).to_be() };
-    check(unsafe { libc::bind(fd, &address as *const libc::sockaddr_in as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t) })?;
-    check(unsafe { libc::listen(fd, 1024) })?;
-    Ok(listener)
-}
-
-#[cfg(target_os = "linux")]
-fn bind_to_device(fd: libc::c_int, device: &str) -> io::Result<()> {
-    let name = std::ffi::CString::new(device).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad interface name"))?;
-    check(unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_BINDTODEVICE, name.as_ptr() as *const libc::c_void, name.as_bytes().len() as libc::socklen_t) })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn bind_to_device(_fd: libc::c_int, _device: &str) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "binding to one interface needs Linux"))
+pub fn listen(port: u16) -> io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
 }
 
 pub fn proc_mounts(mounts: &str) -> Vec<(String, u64)> {
@@ -170,7 +124,7 @@ pub fn proc_mounts(mounts: &str) -> Vec<(String, u64)> {
 #[cfg(target_os = "linux")]
 pub fn hide_processes() -> Vec<String> {
     let mut hidden = Vec::new();
-    for (target, flags) in proc_mounts(&fs::read_to_string("/proc/self/mounts").unwrap_or_default()) {
+    for (target, flags) in proc_mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default()) {
         let Ok(path) = std::ffi::CString::new(target.as_str()) else { continue };
         let source = std::ffi::CString::new("proc").unwrap();
         let data = std::ffi::CString::new("hidepid=invisible").unwrap();
@@ -192,7 +146,6 @@ pub fn hide_processes() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpStream;
 
     #[test]
     fn a_key_admits_only_the_exact_value() {
@@ -232,62 +185,11 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_interface_that_carries_the_default_route() {
-        let routes = "Iface\tDestination\tGateway\tFlags\nlo\t00000000\t00000000\t0001\ncfeth0\t0000000A\t00000000\t0001\ncfeth0\t00000000\t0100000A\t0003\n";
-        assert_eq!(default_interface(routes), Some("cfeth0".into()));
-        assert_eq!(default_interface("Iface\tDestination\n"), None);
-    }
-
-    #[test]
     fn reads_every_proc_mount_with_its_flags() {
         let mounts = "proc /proc proc rw,relatime 0 0\nsysfs /sys sysfs rw 0 0\nproc /run/cloudchamber/proc proc rw,nosuid,nodev,noexec,relatime 0 0\n";
         assert_eq!(
             proc_mounts(mounts),
             vec![("/proc".to_string(), mount::RELATIME), ("/run/cloudchamber/proc".to_string(), mount::NO_SUID | mount::NO_DEV | mount::NO_EXEC | mount::RELATIME)]
         );
-    }
-
-    #[test]
-    fn listens_on_every_address_when_no_interface_is_named() {
-        let listener = bind(0, None).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
-    }
-
-    #[cfg(target_os = "linux")]
-    fn connect_as(uid: u32, address: IpAddr, port: u16) -> bool {
-        let pid = unsafe { libc::fork() };
-        if pid == 0 {
-            let dropped = unsafe { libc::setgroups(0, std::ptr::null()) == 0 && libc::setgid(uid) == 0 && libc::setuid(uid) == 0 };
-            let reached = dropped && TcpStream::connect_timeout(&(address, port).into(), std::time::Duration::from_secs(2)).is_ok();
-            unsafe { libc::_exit(if !dropped { 3 } else if reached { 0 } else { 1 }) };
-        }
-        let mut status = 0;
-        unsafe { libc::waitpid(pid, &mut status, 0) };
-        assert_ne!(libc::WEXITSTATUS(status), 3, "could not become uid {uid}");
-        libc::WEXITSTATUS(status) == 0
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_chat_user_cannot_reach_a_listener_bound_to_the_outside_interface() {
-        if unsafe { libc::geteuid() } != 0 {
-            eprintln!("needs root to bind to an interface and to act as a chat user; run with sudo");
-            return;
-        }
-        let device = default_interface(&fs::read_to_string("/proc/net/route").unwrap()).expect("a default route");
-        let open = bind(0, None).unwrap();
-        let open_port = open.local_addr().unwrap().port();
-        let guarded = bind(0, Some(&device)).unwrap();
-        let port = guarded.local_addr().unwrap().port();
-        let own: Vec<IpAddr> = local_addresses().into_iter().filter(|address| address.is_ipv4() && !address.is_loopback()).collect();
-        assert!(!own.is_empty());
-        assert!(connect_as(20001, IpAddr::V4(Ipv4Addr::LOCALHOST), open_port), "the unguarded control listener is reachable");
-        assert!(!connect_as(20001, IpAddr::V4(Ipv4Addr::LOCALHOST), port), "loopback");
-        for address in own {
-            assert!(connect_as(20001, address, open_port), "control {address}");
-            assert!(!connect_as(20001, address, port), "{address}");
-        }
-        assert!(!connect_as(0, IpAddr::V4(Ipv4Addr::LOCALHOST), port), "even root inside the machine");
     }
 }

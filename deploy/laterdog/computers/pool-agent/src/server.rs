@@ -146,7 +146,6 @@ fn chat_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {
 pub struct Gate {
     pub key: Key,
     pub refusals: Refusals,
-    pub device: Option<String>,
     pub hidden: Vec<String>,
 }
 
@@ -154,7 +153,6 @@ impl Gate {
     fn view(&self) -> Value {
         json!({
             "keyed": true,
-            "interface": self.device,
             "hiddenProcesses": self.hidden,
             "refusedInside": self.refusals.inside.load(Ordering::Relaxed),
             "refusedKey": self.refusals.key.load(Ordering::Relaxed),
@@ -320,15 +318,12 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
 }
 
 pub fn listen(shared: Shared, key: Key, hidden: Vec<String>, port: u16) {
-    let (listener, device) = guard::listen(port).unwrap_or_else(|error| {
+    let listener = guard::listen(port).unwrap_or_else(|error| {
         eprintln!("laterdog pool: could not listen on {port}: {error}");
         std::process::exit(1)
     });
-    match &device {
-        Some(device) => eprintln!("laterdog pool: listening on {port}, only through {device}"),
-        None => eprintln!("laterdog pool: listening on {port} on every interface; no default route was found to bind to"),
-    }
-    let gate = Arc::new(Gate { key, refusals: Refusals::default(), device, hidden });
+    eprintln!("laterdog pool: listening on {port}; only the home's link with this host's key is served");
+    let gate = Arc::new(Gate { key, refusals: Refusals::default(), hidden });
     accept(listener, shared, gate);
 }
 
@@ -364,7 +359,7 @@ mod tests {
     }
 
     fn gate() -> Arc<Gate> {
-        Arc::new(Gate { key: Key::new(&key()).unwrap(), refusals: Refusals::default(), device: None, hidden: Vec::new() })
+        Arc::new(Gate { key: Key::new(&key()).unwrap(), refusals: Refusals::default(), hidden: Vec::new() })
     }
 
     static AGENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -411,12 +406,7 @@ mod tests {
     }
 
     fn call(port: u16, head: &str) -> String {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        stream.write_all(head.as_bytes()).unwrap();
-        let mut answer = String::new();
-        let _ = stream.read_to_string(&mut answer);
-        answer
+        call_at(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port, head)
     }
 
     fn input(socket: &mut WebSocket<TcpStream>, seq: u64, text: &str) {
@@ -569,9 +559,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[test]
-    fn refuses_every_connection_from_inside_this_machine_even_with_the_key() {
-        let root = std::env::temp_dir().join(format!("laterdog-pool-inside-{}-{}", std::process::id(), engines::now_ms()));
+    fn guarded() -> (u16, Arc<Gate>, PathBuf) {
+        let root = std::env::temp_dir().join(format!("laterdog-pool-inside-{}-{}", std::process::id(), AGENTS.fetch_add(1, Ordering::Relaxed)));
         let config = Config {
             root: root.clone(),
             engine_root: "/bin/".into(),
@@ -585,15 +574,59 @@ mod tests {
             cut_ms: 0,
         };
         let shared = Arc::new(Mutex::new(Pool::new(config)));
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = guard::listen(0).unwrap();
         let port = listener.local_addr().unwrap().port();
         let gate = gate();
         let watching = gate.clone();
         thread::spawn(move || accept(listener, shared, gate));
-        let answer = call(port, &format!("GET /status HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, key()));
-        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
-        assert!(!answer.contains("engines"));
-        assert_eq!(watching.refusals.inside.load(Ordering::Relaxed), 1);
+        (port, watching, root)
+    }
+
+    fn call_at(address: std::net::IpAddr, port: u16, head: &str) -> String {
+        let mut stream = TcpStream::connect((address, port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn refuses_every_connection_from_inside_this_machine_even_with_the_key() {
+        let (port, gate, root) = guarded();
+        let mut addresses: Vec<std::net::IpAddr> = guard::local_addresses().into_iter().filter(|address| address.is_ipv4()).collect();
+        addresses.sort();
+        assert!(addresses.len() >= 2, "loopback and at least one outside address: {addresses:?}");
+        for address in &addresses {
+            let answer = call_at(*address, port, &format!("GET /status HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, key()));
+            assert!(answer.starts_with("HTTP/1.1 403"), "{address}: {answer}");
+            assert!(!answer.contains("engines"));
+        }
+        assert_eq!(gate.refusals.inside.load(Ordering::Relaxed), addresses.len() as u64);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_chat_user_cannot_read_the_agent_through_any_address_of_its_machine() {
+        if unsafe { libc::geteuid() } != 0 {
+            eprintln!("acting as a chat user needs root; run with sudo");
+            return;
+        }
+        let (port, gate, root) = guarded();
+        let addresses: Vec<std::net::IpAddr> = guard::local_addresses().into_iter().filter(|address| address.is_ipv4()).collect();
+        for address in &addresses {
+            let pid = unsafe { libc::fork() };
+            if pid == 0 {
+                let dropped = unsafe { libc::setgroups(0, std::ptr::null()) == 0 && libc::setgid(engines::FIRST_UID + 1) == 0 && libc::setuid(engines::FIRST_UID + 1) == 0 };
+                let answer = if dropped { call_at(*address, port, &format!("GET /status HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, key())) } else { String::new() };
+                unsafe { libc::_exit(if !dropped { 3 } else if answer.starts_with("HTTP/1.1 403") && !answer.contains("engines") { 0 } else { 1 }) };
+            }
+            let mut status = 0;
+            unsafe { libc::waitpid(pid, &mut status, 0) };
+            assert_eq!(libc::WEXITSTATUS(status), 0, "uid {} through {address}", engines::FIRST_UID + 1);
+        }
+        assert_eq!(gate.refusals.inside.load(Ordering::Relaxed), addresses.len() as u64);
         let _ = std::fs::remove_dir_all(root);
     }
 
