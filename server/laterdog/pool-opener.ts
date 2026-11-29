@@ -90,7 +90,22 @@ export interface PoolOpened { status: number; slot?: number; state?: string; ref
 export interface PoolService {
   open(chat: string, env: Record<string, string>, signal?: AbortSignal): Promise<PoolOpened>;
   close(chat: string): Promise<boolean>;
-  stream(chat: string, signal?: AbortSignal): Promise<WebSocket>;
+  stream(chat: string, signal?: AbortSignal, from?: number): Promise<WebSocket>;
+}
+
+export interface PoolHello { numbered: boolean; engine?: string; input: number; missed: number }
+interface Attachment { hello: PoolHello; early: Array<[WebSocket.RawData, boolean]>; hold: (data: WebSocket.RawData, binary: boolean) => void }
+const attachments = new WeakMap<WebSocket, Attachment>();
+const LEGACY_HELLO: PoolHello = { numbered: false, input: 0, missed: 0 };
+export const poolHello = (socket: WebSocket): PoolHello => attachments.get(socket)?.hello ?? LEGACY_HELLO;
+
+export interface PoolStreamCounts { reattached: number; duplicatesDropped: number; gaps: number; missedFrames: number; inputResent: number; lost: number }
+const counts: PoolStreamCounts = { reattached: 0, duplicatesDropped: 0, gaps: 0, missedFrames: 0, inputResent: 0, lost: 0 };
+export const poolStreamCounts = (): PoolStreamCounts => ({ ...counts });
+
+function helloFrom(frame: { numbered?: unknown; engine?: unknown; input?: unknown; missed?: unknown }): PoolHello {
+  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  return { numbered: frame.numbered === true, ...(typeof frame.engine === "string" ? { engine: frame.engine } : {}), input: count(frame.input), missed: count(frame.missed) };
 }
 
 export class PoolNotWarm extends Error {}
@@ -117,9 +132,10 @@ export function poolService(): PoolService | null {
         return response.status === 200 || response.status === 404;
       } catch { return false; }
     },
-    stream(chat, signal) {
+    stream(chat, signal, from = 0) {
       const url = new URL(`${base}/${chat}/stream`);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("from", String(from));
       return attachPool(new WebSocket(url, { headers: { authorization: `Bearer ${key}` }, handshakeTimeout: 15_000, followRedirects: false, maxPayload: 16 * 1024 * 1024 }), signal);
     },
   };
@@ -134,15 +150,25 @@ export function attachPool(socket: WebSocket, signal?: AbortSignal): Promise<Web
       clearTimeout(timer);
       signal?.removeEventListener("abort", aborted);
       socket.off("message", first);
-      if (!error) return resolve(socket);
+      if (!error) {
+        if (attachment) socket.on("message", attachment.hold);
+        return resolve(socket);
+      }
       socket.terminate();
       reject(error);
     };
+    let attachment: Attachment | undefined;
     const aborted = () => finish(new Error("The pool engine was no longer wanted."));
     const timer = setTimeout(() => finish(new Error("The pool engine stream did not attach in time.")), ATTACH_TIMEOUT_MS);
     const first = (data: WebSocket.RawData, binary: boolean) => {
       if (binary) return;
-      try { if ((JSON.parse(String(data)) as { channel?: string }).channel === "attached") finish(); } catch {}
+      let frame: { channel?: string; numbered?: unknown; engine?: unknown; input?: unknown; missed?: unknown };
+      try { frame = JSON.parse(String(data)) as typeof frame; } catch { return; }
+      if (frame.channel !== "attached") return;
+      const early: Attachment["early"] = [];
+      attachment = { hello: helloFrom(frame), early, hold: (more, isBinary) => { early.push([more, isBinary]); } };
+      attachments.set(socket, attachment);
+      finish();
     };
     signal?.addEventListener("abort", aborted, { once: true });
     socket.on("message", first);
@@ -157,13 +183,28 @@ export function attachPool(socket: WebSocket, signal?: AbortSignal): Promise<Web
 
 export const POOL_REATTACH_TRIES = 3;
 export const POOL_REATTACH_PAUSE_MS = 1_000;
+export const POOL_ACK_BYTES = 256 * 1024;
+export const POOL_INPUT_KEPT_BYTES = 32 * 1024 * 1024;
 
-export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing: { pingMs: number; silentMs: number } = { pingMs: POOL_PING_MS, silentMs: POOL_SILENT_MS }, onLost?: (why: string) => void, reattach?: () => Promise<WebSocket>): EngineLink {
+const numberBytes = (seq: number) => {
+  const head = Buffer.alloc(8);
+  head.writeBigUInt64BE(BigInt(seq));
+  return head;
+};
+
+export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing: { pingMs: number; silentMs: number } = { pingMs: POOL_PING_MS, silentMs: POOL_SILENT_MS }, onLost?: (why: string) => void, reattach?: (from: number) => Promise<WebSocket>): EngineLink {
   const link = new EventEmitter() as EngineLink;
   let socket = first;
   let closed = false;
   let rejoining = false;
+  const { numbered, engine } = poolHello(first);
   const outbox: string[] = [];
+  let received = 0;
+  let confirmed = 0;
+  let sinceConfirm = 0;
+  let sent = 0;
+  const unconfirmed: Array<{ seq: number; frame: Buffer }> = [];
+  let unconfirmedBytes = 0;
   let partial: Buffer = Buffer.alloc(0);
   let heard = Date.now();
   let lastWords = "";
@@ -176,12 +217,30 @@ export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing:
     closed = true;
     clearInterval(beat);
     const lastLine = lastWords.trim().split("\n").at(-1)?.trim();
-    if (!CLEAN_CLOSES.includes(why)) onLost?.(lastLine ? `${why}: ${lastLine}` : why);
+    if (!CLEAN_CLOSES.includes(why)) {
+      counts.lost += 1;
+      onLost?.(lastLine ? `${why}: ${lastLine}` : why);
+    }
     try { socket.terminate(); } catch {}
     void stop().catch(() => false).then((stopped) => {
       if (stopped) deliver(POOL_EXIT_LINE);
       link.emit("close", why);
     });
+  };
+  const confirm = () => {
+    if (!numbered || received <= confirmed || rejoining || socket.readyState !== socket.OPEN) return;
+    try { socket.send(JSON.stringify({ channel: "ack", output: received })); } catch { return; }
+    confirmed = received;
+    sinceConfirm = 0;
+  };
+  const resume = (next: WebSocket): string | undefined => {
+    const again = poolHello(next);
+    if (numbered !== again.numbered || again.engine !== engine) return "the pool engine changed while its stream was away";
+    if (again.missed > 0) {
+      counts.missedFrames += again.missed;
+      return `the pool no longer held ${again.missed} output frames`;
+    }
+    return undefined;
   };
   const rejoin = (from: WebSocket, why: string) => {
     if (closed || from !== socket || rejoining) return;
@@ -191,21 +250,38 @@ export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing:
       for (let attempt = 1; attempt <= POOL_REATTACH_TRIES && !closed; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, POOL_REATTACH_PAUSE_MS * attempt));
         if (closed) return;
-        try {
-          const next = await reattach();
-          if (closed) { next.terminate(); return; }
-          socket = next;
-          heard = Date.now();
-          wire(next);
+        let next: WebSocket;
+        try { next = await reattach(received); } catch { continue; }
+        if (closed) { next.terminate(); return; }
+        const refused = resume(next);
+        if (refused) {
+          try { next.terminate(); } catch {}
           rejoining = false;
-          link.emit("diagnostic", `pool stream reattached after: ${why}\n`);
-          for (const line of outbox.splice(0)) next.send(Buffer.from(`${line}\n`));
+          close(refused);
           return;
-        } catch {}
+        }
+        socket = next;
+        heard = Date.now();
+        rejoining = false;
+        counts.reattached += 1;
+        wire(next);
+        link.emit("diagnostic", `pool stream reattached after: ${why}\n`);
+        if (numbered) {
+          const through = poolHello(next).input;
+          drop(through);
+          for (const { frame } of unconfirmed) next.send(frame);
+          counts.inputResent += unconfirmed.length;
+          confirm();
+        }
+        for (const line of outbox.splice(0)) next.send(Buffer.from(`${line}\n`));
+        return;
       }
       rejoining = false;
       close(why);
     })();
+  };
+  const drop = (through: number) => {
+    while (unconfirmed.length && unconfirmed[0]!.seq <= through) unconfirmedBytes -= unconfirmed.shift()!.frame.length;
   };
   const beat = setInterval(() => {
     if (rejoining) return;
@@ -215,24 +291,13 @@ export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing:
       rejoin(quiet, "the pool stream went silent");
       return;
     }
+    confirm();
     try { socket.ping(); } catch {}
   }, timing.pingMs);
   beat.unref?.();
   const hear = () => { heard = Date.now(); };
-  const onMessage = (from: WebSocket) => (data: WebSocket.RawData, binary: boolean) => {
-    if (from !== socket) return;
-    hear();
-    const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
-    if (!binary) {
-      let frame: { channel?: string; code?: unknown; reason?: unknown; message?: unknown };
-      try { frame = JSON.parse(bytes.toString("utf8")); } catch { return; }
-      if (frame.channel === "exit") close(`pool relay exited ${String(frame.code)}`);
-      else if (frame.channel === "closed") close(`pool closed the engine: ${String(frame.reason)}`);
-      else if (frame.channel === "error") said(String(frame.message ?? "pool stream error"));
-      return;
-    }
-    const body = bytes.subarray(1);
-    if (bytes[0] === 2) { said(body.toString("utf8")); return; }
+  const output = (channel: number | undefined, body: Buffer) => {
+    if (channel === 2) { said(body.toString("utf8")); return; }
     partial = partial.length ? Buffer.concat([partial, body]) : body;
     let newline: number;
     while ((newline = partial.indexOf(10)) >= 0) {
@@ -240,18 +305,60 @@ export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing:
       partial = partial.subarray(newline + 1);
     }
   };
+  const onMessage = (from: WebSocket) => (data: WebSocket.RawData, binary: boolean) => {
+    if (from !== socket || closed) return;
+    hear();
+    const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+    if (!binary) {
+      let frame: { channel?: string; code?: unknown; reason?: unknown; message?: unknown; input?: unknown };
+      try { frame = JSON.parse(bytes.toString("utf8")); } catch { return; }
+      if (frame.channel === "exit") close(`pool relay exited ${String(frame.code)}`);
+      else if (frame.channel === "closed") close(`pool closed the engine: ${String(frame.reason)}`);
+      else if (frame.channel === "error") said(String(frame.message ?? "pool stream error"));
+      else if (frame.channel === "ack" && typeof frame.input === "number") drop(frame.input);
+      return;
+    }
+    if (!numbered) { output(bytes[0], bytes.subarray(1)); return; }
+    if (bytes.length < 9) return;
+    const seq = Number(bytes.readBigUInt64BE(1));
+    if (seq <= received) { counts.duplicatesDropped += 1; return; }
+    if (seq !== received + 1) {
+      counts.gaps += 1;
+      close(`the pool stream skipped output frames ${received + 1} to ${seq - 1}`);
+      return;
+    }
+    received = seq;
+    sinceConfirm += bytes.length;
+    output(bytes[0], bytes.subarray(9));
+    if (sinceConfirm >= POOL_ACK_BYTES) confirm();
+  };
   function wire(next: WebSocket): void {
     next.on("pong", hear);
     next.on("ping", hear);
-    next.on("message", onMessage(next));
+    const handle = onMessage(next);
+    const attachment = attachments.get(next);
+    if (attachment) {
+      next.off("message", attachment.hold);
+      for (const [data, binary] of attachment.early.splice(0)) handle(data, binary);
+    }
+    next.on("message", handle);
     next.on("close", () => rejoin(next, "pool stream closed"));
     next.on("error", () => rejoin(next, "pool stream failed"));
   }
   wire(first);
   link.send = (line) => {
     if (closed) return;
-    if (rejoining || socket.readyState !== socket.OPEN) { outbox.push(line); return; }
-    socket.send(Buffer.from(`${line}\n`));
+    if (!numbered) {
+      if (rejoining || socket.readyState !== socket.OPEN) { outbox.push(line); return; }
+      socket.send(Buffer.from(`${line}\n`));
+      return;
+    }
+    sent += 1;
+    const frame = Buffer.concat([numberBytes(sent), Buffer.from(`${line}\n`)]);
+    unconfirmed.push({ seq: sent, frame });
+    unconfirmedBytes += frame.length;
+    if (unconfirmedBytes > POOL_INPUT_KEPT_BYTES) { close("the pool stopped confirming input"); return; }
+    if (!rejoining && socket.readyState === socket.OPEN) socket.send(frame);
   };
   link.close = () => close("closed by the home");
   return link;
@@ -324,9 +431,9 @@ export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeR
     }
     if (opened.status !== 201 || opened.slot === undefined) throw new Error(`The pool did not start a fresh engine (${opened.refusal ?? `${opened.status} ${opened.state ?? ""}`.trim()}).`);
     try {
-      const socket = await pool.stream(chat, signal);
+      const socket = await pool.stream(chat, signal, 0);
       poolLaunch(plan, opened.slot, computerProxy, layout);
-      return { link: poolLink(socket, () => pool.close(chat), undefined, onLost, () => pool.stream(chat)), state: opened.state ?? "cold", slot: opened.slot };
+      return { link: poolLink(socket, () => pool.close(chat), undefined, onLost, (from) => pool.stream(chat, undefined, from)), state: opened.state ?? "cold", slot: opened.slot };
     } catch (error) {
       if (attempt === 0 && error instanceof PoolNotWarm && !signal?.aborted) continue;
       await pool.close(chat);

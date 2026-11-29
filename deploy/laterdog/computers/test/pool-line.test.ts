@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
 import { ENGINES_PER_HOST } from "../src/pool-policy";
+import { agentEnv } from "../src/pool-host";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -30,6 +31,7 @@ class FakeAgent {
   readonly evictions: Array<{ chat: string; reason: string }> = [];
   answering = true;
   opens = 0;
+  readonly streams: string[] = [];
 
   constructor(
     readonly limit = 8192 * MIB,
@@ -63,6 +65,10 @@ class FakeAgent {
     if (!this.answering) throw new Error("connection refused");
     const url = new URL(input);
     if (url.pathname === "/status") return Response.json(this.status());
+    if (url.pathname.endsWith("/stream")) {
+      this.streams.push(`${url.pathname}${url.search}`);
+      return new Response(null, { status: 200 });
+    }
     if (url.pathname === "/engines" && init?.method === "POST") {
       this.opens += 1;
       const spec = JSON.parse(String(init.body)) as { chat: string };
@@ -240,6 +246,29 @@ describe("the warm engine pool", () => {
     expect(view.hosts[0]).toMatchObject({ state: "starting", face: "waking" });
     const stream = await w.fetch(apiRequest("GET", "/v1/pool/engines/chat-1/stream", OWNER_KEY, { headers: { upgrade: "websocket" } }));
     expect(stream.status).toBe(404);
+  });
+
+  it("passes the home's resume number through to the warm engine's stream, and nothing else", async () => {
+    const w = await world();
+    const made = agents(w);
+    await open(w, "chat-1");
+    const agent = [...made.values()][0]!;
+    for (const query of ["?from=42", "?from=0", "", "?from=-1", "?from=4%262", "?from=123456789012345678901"]) {
+      await w.fetch(apiRequest("GET", `/v1/pool/engines/chat-1/stream${query}`, OWNER_KEY, { headers: { upgrade: "websocket" } }));
+    }
+    expect(agent.streams).toEqual([
+      "/engines/chat-1/stream?from=42",
+      "/engines/chat-1/stream?from=0",
+      "/engines/chat-1/stream",
+      "/engines/chat-1/stream",
+      "/engines/chat-1/stream",
+      "/engines/chat-1/stream",
+    ]);
+  });
+
+  it("asks the pool agent to cut streams only when the Worker is set to", async () => {
+    expect(agentEnv({ POOL_CUT_SECONDS: "20" } as Env)).toEqual({ LATERDOG_POOL_CUT_SECONDS: "20" });
+    expect(agentEnv({} as Env)).toEqual({});
   });
 
   it("refuses the free trial and a program outside the engine folder", async () => {

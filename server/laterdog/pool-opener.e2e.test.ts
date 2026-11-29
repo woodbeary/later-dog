@@ -9,7 +9,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { engineScripts } from "./engine-computer.ts";
 import { claudeProjectSlug, planClaudeRemote, REMOTE_ENGINE_BASE, REMOTE_ENGINES_FILE, spawnPlacedEngine, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { attachPool, openOnPool, POOL_EXIT_LINE, poolChat, poolChosen, poolEngineOpener, poolLink, poolSetting, relayFiles, savePoolSetting, type PoolService } from "./pool-opener.ts";
 
 const here = (name: string) => fileURLToPath(new URL(name, import.meta.url));
@@ -23,30 +23,84 @@ afterEach(() => {
   for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+type Cut = { chat: string; way: "out" | "in"; when: (text: string) => boolean };
+interface PoolEngine { child: ChildProcessWithoutNullStreams; id: string; frames: Array<{ seq: number; channel: number; bytes: Buffer }>; last: number; handed: number; input: number; numbered: boolean; socket?: WebSocket; exited: boolean }
+
+const numbered = (seq: number) => {
+  const head = Buffer.alloc(8);
+  head.writeBigUInt64BE(BigInt(seq));
+  return head;
+};
+
+const carries = (needle: string) => (text: string) => text.split("\n").some((line) => {
+  try {
+    const data = (JSON.parse(line) as { data?: unknown }).data;
+    return typeof data === "string" && Buffer.from(data, "base64").toString("utf8").includes(needle);
+  } catch { return false; }
+});
+
 function fakePool(root: string) {
   const server = new WebSocketServer({ port: 0 });
-  const engines = new Map<string, ChildProcessWithoutNullStreams>();
-  const sockets = new Map<string, WebSocket>();
-  const held = new Map<string, Buffer[]>();
+  const engines = new Map<string, PoolEngine>();
+  const cuts: Cut[] = [];
   const closed: string[] = [];
+  const attaches: Array<{ chat: string; from: string | null }> = [];
   let slot = 2;
-  const send = (chat: string, bytes: Buffer) => {
-    const socket = sockets.get(chat);
-    if (socket?.readyState === WebSocket.OPEN) socket.send(bytes);
-    else held.set(chat, [...(held.get(chat) ?? []), bytes]);
+  const takeCut = (chat: string, way: Cut["way"], bytes: Buffer) => {
+    const at = cuts.findIndex((cut) => cut.chat === chat && cut.way === way && cut.when(bytes.toString("utf8")));
+    if (at < 0) return false;
+    cuts.splice(at, 1);
+    return true;
+  };
+  const wire = (engine: PoolEngine, frame: { seq: number; channel: number; bytes: Buffer }) =>
+    Buffer.concat(engine.numbered ? [Buffer.from([frame.channel]), numbered(frame.seq), frame.bytes] : [Buffer.from([frame.channel]), frame.bytes]);
+  const cutLink = (engine: PoolEngine) => { engine.socket?.terminate(); engine.socket = undefined; };
+  const output = (chat: string, engine: PoolEngine, channel: number, bytes: Buffer) => {
+    if (engines.get(chat) !== engine) return;
+    const frame = { seq: ++engine.last, channel, bytes };
+    engine.frames.push(frame);
+    const socket = engine.socket;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    engine.handed = frame.seq;
+    if (takeCut(chat, "out", bytes)) { cutLink(engine); return; }
+    socket.send(wire(engine, frame));
   };
   server.on("connection", (socket, request) => {
-    const chat = new URL(request.url!, "http://pool").searchParams.get("chat")!;
-    const child = engines.get(chat);
-    if (!child || child.exitCode !== null || child.signalCode !== null) { socket.close(1011, "not_warm"); return; }
-    sockets.set(chat, socket);
-    const backlog = held.get(chat) ?? [];
-    held.delete(chat);
-    socket.send(JSON.stringify({ channel: "attached", chat, buffered: backlog.length }));
-    for (const bytes of backlog) socket.send(bytes);
-    socket.on("message", (data, binary) => { if (binary && child.stdin.writable) child.stdin.write(data as Buffer); });
+    const url = new URL(request.url!, "http://pool");
+    const chat = url.searchParams.get("chat")!;
+    const asked = url.searchParams.get("from");
+    attaches.push({ chat, from: asked });
+    const engine = engines.get(chat);
+    if (!engine || engine.exited) { socket.close(1011, "not_warm"); return; }
+    if (engine.socket?.readyState === WebSocket.OPEN) { engine.socket.send(JSON.stringify({ channel: "closed", reason: "replaced" })); engine.socket.close(); }
+    engine.numbered = asked !== null;
+    const from = asked === null ? engine.handed : Number(asked);
+    const oldest = engine.frames[0]?.seq ?? engine.last + 1;
+    const missed = from >= engine.last ? 0 : Math.max(0, oldest - from - 1);
+    const replay = engine.frames.filter((frame) => frame.seq > from);
+    if (asked !== null) engine.frames = replay;
+    engine.handed = engine.last;
+    engine.socket = socket;
+    const buffered = replay.reduce((sum, frame) => sum + frame.bytes.length, 0);
+    socket.send(JSON.stringify(engine.numbered ? { channel: "attached", chat, buffered, numbered: true, engine: engine.id, input: engine.input, missed } : { channel: "attached", chat, buffered }));
+    for (const frame of replay) socket.send(wire(engine, frame));
+    socket.on("message", (data: Buffer, binary) => {
+      if (engine.socket !== socket) return;
+      if (!binary) {
+        const ack = JSON.parse(String(data)) as { channel?: string; output?: number };
+        if (ack.channel === "ack" && typeof ack.output === "number") engine.frames = engine.frames.filter((frame) => frame.seq > ack.output!);
+        return;
+      }
+      const seq = engine.numbered ? Number(data.readBigUInt64BE(0)) : 0;
+      const body = engine.numbered ? data.subarray(8) : data;
+      if (takeCut(chat, "in", body)) { cutLink(engine); return; }
+      if (engine.numbered && seq <= engine.input) { socket.send(JSON.stringify({ channel: "ack", input: engine.input })); return; }
+      if (engine.numbered && seq !== engine.input + 1) { socket.send(JSON.stringify({ channel: "error", message: "out of order" })); socket.close(); return; }
+      if (engine.child.stdin.writable) engine.child.stdin.write(body);
+      if (engine.numbered) { engine.input = seq; socket.send(JSON.stringify({ channel: "ack", input: seq })); }
+    });
   });
-  stops.push(() => { for (const child of engines.values()) child.kill("SIGKILL"); server.close(); });
+  stops.push(() => { for (const engine of engines.values()) engine.child.kill("SIGKILL"); server.close(); });
   const port = () => (server.address() as { port: number }).port;
   const service: PoolService = {
     async open(chat) {
@@ -54,19 +108,37 @@ function fakePool(root: string) {
       const scratchDir = join(root, `slot-${slot}`, "tmp");
       mkdirSync(scratchDir, { recursive: true });
       const child = spawn(process.execPath, [BOOT], { cwd: scratchDir, env: { PATH: process.env.PATH, TMPDIR: scratchDir, LATERDOG_ENGINE_FILES: relayFiles() }, stdio: ["pipe", "pipe", "pipe"] });
-      engines.set(chat, child);
-      child.stdout.on("data", (bytes: Buffer) => send(chat, Buffer.concat([Buffer.from([1]), bytes])));
-      child.stderr.on("data", (bytes: Buffer) => send(chat, Buffer.concat([Buffer.from([2]), bytes])));
-      child.on("close", (code) => { const socket = sockets.get(chat); if (socket?.readyState === WebSocket.OPEN) { socket.send(JSON.stringify({ channel: "exit", code })); socket.close(); } });
+      const engine: PoolEngine = { child, id: `${child.pid}-${slot}`, frames: [], last: 0, handed: 0, input: 0, numbered: false, exited: false };
+      engines.set(chat, engine);
+      child.stdout.on("data", (bytes: Buffer) => output(chat, engine, 1, bytes));
+      child.stderr.on("data", (bytes: Buffer) => output(chat, engine, 2, bytes));
+      child.on("close", (code) => {
+        engine.exited = true;
+        if (engines.get(chat) !== engine) return;
+        const socket = engine.socket;
+        if (socket?.readyState === WebSocket.OPEN) { socket.send(JSON.stringify({ channel: "exit", code })); socket.close(); }
+      });
       child.stdin.on("error", () => {});
       return { status: 201, slot, state: "cold" };
     },
-    async close(chat) { closed.push(chat); engines.get(chat)?.kill("SIGKILL"); return true; },
-    stream(chat, signal) { return attachPool(new WebSocket(`ws://127.0.0.1:${port()}/stream?chat=${chat}`), signal); },
+    async close(chat) {
+      closed.push(chat);
+      const engine = engines.get(chat);
+      if (!engine) return true;
+      engines.delete(chat);
+      const gone = engine.exited ? Promise.resolve() : once(engine.child, "close");
+      engine.child.kill("SIGKILL");
+      await gone;
+      if (engine.socket?.readyState === WebSocket.OPEN) { engine.socket.send(JSON.stringify({ channel: "closed", reason: "closed" })); engine.socket.close(); }
+      return true;
+    },
+    stream(chat, signal, from) {
+      return attachPool(new WebSocket(`ws://127.0.0.1:${port()}/stream?chat=${chat}${from === undefined ? "" : `&from=${from}`}`), signal);
+    },
   };
-  const die = (chat: string) => { engines.get(chat)?.kill("SIGKILL"); sockets.get(chat)?.terminate(); };
-  const drop = (chat: string) => { sockets.get(chat)?.terminate(); sockets.delete(chat); };
-  return { service, closed, slots: () => slot, die, drop };
+  const die = (chat: string) => { const engine = engines.get(chat); engine?.child.kill("SIGKILL"); engine?.socket?.terminate(); };
+  const cut = (chat: string, way: Cut["way"], when: (text: string) => boolean) => { cuts.push({ chat, way, when }); };
+  return { service, closed, attaches, slots: () => slot, die, cut, cutsLeft: () => cuts.length };
 }
 
 function world() {
@@ -181,16 +253,34 @@ it("confirms the stop when a pool host dies under a warm chat, so the next turn 
   second.engine.stdin.end();
 }, 60_000);
 
-it("reattaches to the same pool engine when its stream drops in the middle of a turn, and the turn finishes once", async () => {
+it("reattaches to the same pool engine when its stream drops just as the turn's result is sent, and the turn finishes once", async () => {
   const w = world();
   const pool = fakePool(w.poolRoot);
+  const chat = poolChat("bot-1", "thread-1");
   const first = await poolEngine(w, pool, false);
   await turn(first.engine, "one");
   const opens = pool.slots();
-  const answer = turn(first.engine, "two");
-  setTimeout(() => pool.drop(poolChat("bot-1", "thread-1")), 50);
-  expect((await answer).sessionLines).toBe(2);
+  pool.cut(chat, "out", carries('"type":"result"'));
+  expect((await turn(first.engine, "two")).sessionLines).toBe(2);
+  expect(pool.cutsLeft()).toBe(0);
   expect(pool.slots()).toBe(opens);
+  expect(pool.attaches.filter((attach) => attach.chat === chat).map((attach) => Number(attach.from))).toEqual([0, expect.any(Number)]);
+  expect(Number(pool.attaches.at(-1)!.from)).toBeGreaterThan(0);
+  expect((await turn(first.engine, "three")).sessionLines).toBe(3);
+  first.engine.stdin.end();
+}, 60_000);
+
+it("resends what the home sent into a link that dropped before the pool read it, once", async () => {
+  const w = world();
+  const pool = fakePool(w.poolRoot);
+  const chat = poolChat("bot-1", "thread-1");
+  const first = await poolEngine(w, pool, false);
+  await turn(first.engine, "one");
+  pool.cut(chat, "in", carries('"text":"two"'));
+  const two = await turn(first.engine, "two");
+  expect(two.sessionLines).toBe(2);
+  expect(pool.cutsLeft()).toBe(0);
+  expect(readFileSync(w.sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line).text)).toEqual(["one", "two"]);
   expect((await turn(first.engine, "three")).sessionLines).toBe(3);
   first.engine.stdin.end();
 }, 60_000);
@@ -201,8 +291,11 @@ it("stops a pool engine in the middle of a turn with a confirmed stop, and the c
   const first = await poolEngine(w, pool, false);
   await turn(first.engine, "one");
   await turn(first.engine, "two");
+  const lines = createInterface({ input: first.engine.stdout });
+  const hanging = new Promise<void>((resolve) => lines.on("line", (line) => { if (JSON.parse(line).subtype === "hanging") resolve(); }));
   first.engine.stdin.write(message("hang"));
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await hanging;
+  lines.close();
   expect(await killCliTree(first.engine as unknown as ChildProcess, 2_000)).toBe(true);
   const second = await poolEngine(w, pool, true);
   expect((await turn(second.engine, "after the stop")).sessionLines).toBeGreaterThanOrEqual(3);
