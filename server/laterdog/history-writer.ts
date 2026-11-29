@@ -10,6 +10,7 @@ import {
   localHistoryStats,
   localHistoryThreads,
   markCovered,
+  outboxHolds,
   outboxSize,
   settleOutbox,
   takeOutbox,
@@ -175,6 +176,32 @@ export class HistoryWriter {
     return await this.call(threadId, { op: "before", before, limit: Math.min(limit, HISTORY_PAGE_MAX) }) as unknown as HistoryPage;
   }
 
+  async objectChat(threadId: string): Promise<{ rows: Array<{ id: string; at: number; json: string }>; leaf: string | null }> {
+    const rows: Array<{ id: string; at: number; json: string }> = [];
+    let after = 0;
+    for (;;) {
+      const page = await this.call(threadId, { op: "after", after, limit: HISTORY_PAGE_MAX }) as unknown as HistoryPage;
+      rows.push(...page.rows);
+      if (!page.more || !page.rows.length) return { rows, leaf: page.leaf };
+      after = page.rows.at(-1)!.ord;
+    }
+  }
+
+  localChat(threadId: string): { rows: Array<{ id: string; json: string }>; leaf: string | null } {
+    const rows: Array<{ id: string; json: string }> = [];
+    let after = Number.MIN_SAFE_INTEGER;
+    for (;;) {
+      const page = this.options.database.read((database) => localHistoryPage(database, threadId, after, RECONCILE_PAGE));
+      if (!page.length) return { rows, leaf: this.localStats(threadId).leaf };
+      after = page.at(-1)!.rowid;
+      for (const row of page) if (sendable(row)) rows.push({ id: row.id, json: row.json });
+    }
+  }
+
+  pendingFor(threadId: string): boolean {
+    return this.options.database.read((database) => outboxHolds(database, threadId));
+  }
+
   async objectStats(threadId: string): Promise<HistoryStats> {
     return await this.call(threadId, { op: "stats" }) as unknown as HistoryStats;
   }
@@ -335,14 +362,7 @@ export class HistoryWriter {
   }
 
   private async objectRows(threadId: string): Promise<Array<{ id: string; at: number; json: string }>> {
-    const rows: Array<{ id: string; at: number; json: string }> = [];
-    let after = 0;
-    for (;;) {
-      const page = await this.call(threadId, { op: "after", after, limit: HISTORY_PAGE_MAX }) as unknown as HistoryPage;
-      rows.push(...page.rows);
-      if (!page.more || !page.rows.length) return rows;
-      after = page.rows.at(-1)!.ord;
-    }
+    return (await this.objectChat(threadId)).rows;
   }
 
   private async call(threadId: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {

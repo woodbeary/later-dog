@@ -330,6 +330,7 @@ import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts"
 import { getOrCreateChannel } from "./comms-visibility.ts";
 import { historyDatabase, indexCoverageTable, indexOutbox, keepHistoryOutbox, readForIndex, watchMessageWrites } from "./message-db.ts";
 import { HistoryWriter } from "./laterdog/history-writer.ts";
+import { HistoryReads } from "./laterdog/history-reads.ts";
 import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index-wiring.ts";
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
@@ -339,7 +340,7 @@ import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broa
 import { chatTailMemo } from "./laterdog/chat-tail-memo.ts";
 import { loopTurns } from "./laterdog/loop-turns.ts";
 import { EdgeArrivals } from "./laterdog/edge-arrivals.ts";
-import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting } from "./laterdog/coordinator-setting.ts";
+import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting, type HistoryReadMode } from "./laterdog/coordinator-setting.ts";
 import { DogObjectCalls, ObjectRoutines } from "./laterdog/object-routines.ts";
 import { OwnerOnlyThreads } from "./laterdog/owner-only-threads.ts";
 import { ObjectInbox } from "./laterdog/object-inbox.ts";
@@ -1144,6 +1145,22 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
   log: (line) => console.log(line),
 }) : null;
+const historyReads = historyWriter ? new HistoryReads({
+  objectChat: (threadId) => historyWriter.objectChat(threadId),
+  localChat: (threadId) => historyWriter.localChat(threadId),
+  pending: (threadId) => historyWriter.pendingFor(threadId),
+  settle: () => historyWriter.idle(),
+  cached: (threadId) => store.hasCachedThread(threadId),
+  install: (threadId, chat) => { store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf }); },
+  reconcile: (threadId) => { void historyWriter.reconcile(threadId, "record").catch(() => false); },
+  log: (line) => console.log(line),
+}) : null;
+const historyReadMode = (): HistoryReadMode => coordinatorSetting.history === "off" ? "local" : coordinatorSetting.historyReads;
+async function readChatHistory(threadId: string): Promise<void> {
+  await historyWriter?.ensureChat(threadId);
+  historyReads?.setMode(historyReadMode());
+  await historyReads?.read(threadId);
+}
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
 function edgeReplaySession(req: IncomingMessage): SessionRecord | null {
@@ -9445,7 +9462,7 @@ async function startTurn(
   const profile = store.bot(botId);
   if (!profile) throw Object.assign(new Error("no such bot"), { status: 404 });
   const threadId = opts?.threadId ?? profile.threadId;
-  await historyWriter?.ensureChat(threadId);
+  await readChatHistory(threadId);
   const continuingRoutine = opts?.cardContinuation ? routineRunContinuedBy(threadId, opts.routineRunId, opts.requestMessageId) : null;
   if (continuingRoutine) {
     const onDispatchError = opts?.onDispatchError;
@@ -14555,7 +14572,7 @@ ROUTES.push(createSearchIndexRoutes({
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
 ROUTES.push(createCoordinatorRoutes({
   available: () => Boolean(CLOUD_HOME),
-  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
+  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? historyReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
   change: async (change) => {
     const before = coordinatorSetting;
     coordinatorSetting = mergeCoordinatorSetting(coordinatorSetting, change);
@@ -14570,6 +14587,7 @@ ROUTES.push(createCoordinatorRoutes({
     saveCoordinatorSetting(DATA_DIR, coordinatorSetting);
     if (change.historyDogs && historyWriter?.mode === coordinatorSetting.history) historyWriter.rescope();
     historyWriter?.setMode(coordinatorSetting.history);
+    historyReads?.setMode(historyReadMode());
     edgeArrivals?.refresh();
     return coordinatorSetting;
   },
@@ -17551,7 +17569,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!store.botByThread(threadId) && !store.groupByThread(threadId)) {
         return json(res, 404, { error: "no such conversation" });
       }
-      await historyWriter?.ensureChat(threadId);
+      await readChatHistory(threadId);
       const limit = requestedPageSize(url.searchParams.get("limit"));
       if (limit === null) return json(res, 400, { error: "limit must be a non-negative whole number" });
       const before = url.searchParams.get("before");
