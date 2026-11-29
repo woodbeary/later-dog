@@ -215,6 +215,14 @@ describe("the home's small chat index", () => {
     }
   });
 
+  it("answers from the home's database when it cannot yet tell whether a chat started since it began watching", () => {
+    const index = new ChatIndex(":memory:");
+    const reads = new IndexReads({ index, knownChats: () => ["n"], startedSinceWatch: () => { throw new TypeError("Cannot read properties of undefined (reading 'botByThread')"); } });
+    reads.setMode("on");
+    expect(reads.answer("latest", ["n"], () => "home", () => "index")).toBe("home");
+    expect(reads.state().fellBackBy.latest).toEqual({ notFed: 1, unanswered: 0 });
+  });
+
   it("answers from the home's database for chats it has not been fed yet, and counts it", () => {
     const index = new ChatIndex(":memory:");
     const reads = new IndexReads({ index, knownChats: () => ["a", "b"] });

@@ -79,7 +79,13 @@ export class IndexReads {
   }
 
   private adopt(threadId: string, fed: Set<string>): boolean {
-    if (!this.options.startedSinceWatch?.(threadId)) return false;
+    let started = false;
+    try {
+      started = this.options.startedSinceWatch?.(threadId) ?? false;
+    } catch {
+      started = false;
+    }
+    if (!started) return false;
     this.options.index.markFed(threadId);
     fed.add(threadId);
     return true;
