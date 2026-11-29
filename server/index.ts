@@ -133,6 +133,7 @@ import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
 import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
+import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
 import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
 import { helperSelection, startedFromTask } from "./laterdog/dog-tasks.ts";
@@ -333,6 +334,7 @@ import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts"
 import { getOrCreateChannel } from "./comms-visibility.ts";
 import { historyDatabase, indexCoverageTable, indexOutbox, keepHistoryOutbox, readForIndex, watchMessageWrites } from "./message-db.ts";
 import { HistoryWriter } from "./laterdog/history-writer.ts";
+import { HistoryReads } from "./laterdog/history-reads.ts";
 import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index-wiring.ts";
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
@@ -342,7 +344,7 @@ import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broa
 import { chatTailMemo } from "./laterdog/chat-tail-memo.ts";
 import { loopTurns } from "./laterdog/loop-turns.ts";
 import { EdgeArrivals } from "./laterdog/edge-arrivals.ts";
-import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting } from "./laterdog/coordinator-setting.ts";
+import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting, type HistoryReadMode } from "./laterdog/coordinator-setting.ts";
 import { DogObjectCalls, ObjectRoutines } from "./laterdog/object-routines.ts";
 import { OwnerOnlyThreads } from "./laterdog/owner-only-threads.ts";
 import { ObjectInbox } from "./laterdog/object-inbox.ts";
@@ -993,6 +995,12 @@ const projectAccess = mountedFolderLayout ? new ProjectAccessController(mountedF
 const changingProjectMembers = new Set<string>();
 const projectSelectionLocks = new Set<string>();
 if (projectAccess?.layout.projects.length) await projectAccess.refresh();
+function prepareNewFolders(botId: string, threadId: string): void {
+  if (!mountedFolderLayout) return;
+  void prepareTurnFolders({ workspace: workspaceDir(botId), task: taskWorkspacePath(botId, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
+    gate: mountedFolderGate, active: mountedFoldersActive(), seedDirect: () => seedNewDogFolder(newDogFolderSeed, botId, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+    report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${botId.slice(0, 8)} ${threadId.slice(0, 8)} new folders: ${steps}`) }).catch(() => {});
+}
 const newDogFolderSeed: NewDogFolderSeed = { origin: process.env.LATERDOG_PUBLIC_URL ?? "", bootstrap: folderBootstrap ?? "",
   computerRunning: async (botId) => (await boat.jobComputer(botId)).state === "running", report: (line) => notePlacement(DATA_DIR, line) };
 const engineFolderOptions: { workFolders?: EngineWorkFolders } = mountedFolderLayout ? {
@@ -1158,6 +1166,24 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
   log: (line) => console.log(line),
 }) : null;
+const historyReads = historyWriter ? new HistoryReads({
+  objectChat: (threadId) => historyWriter.objectChat(threadId),
+  localChat: (threadId) => historyWriter.localChat(threadId),
+  pending: (threadId) => historyWriter.pendingFor(threadId),
+  settle: () => historyWriter.idle(),
+  cached: (threadId) => store.hasCachedThread(threadId),
+  install: (threadId, chat) => { store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf }); },
+  reconcile: (threadId) => { void historyWriter.reconcile(threadId, "record").catch(() => false); },
+  log: (line) => console.log(line),
+}) : null;
+const historyReadMode = (): HistoryReadMode => coordinatorSetting.history === "off" ? "local" : coordinatorSetting.historyReads;
+async function readChatHistory(threadId: string): Promise<void> {
+  await historyWriter?.ensureChat(threadId);
+  if (!historyReads) return;
+  historyReads.setMode(historyReadMode());
+  const read = historyReads.read(threadId);
+  if (!store.hasCachedThread(threadId)) await read;
+}
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
 function edgeReplaySession(req: IncomingMessage): SessionRecord | null {
@@ -3036,6 +3062,7 @@ function agentsIntegration(
       LATERDOG_EMAIL_ME: CLOUD_HOME && deliverOwnerEmail ? "1" : "0",
       LATERDOG_PHONE: phoneToolsEnabled() ? "1" : "0",
       LATERDOG_IN_TASK: startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "1" : "0",
+      LATERDOG_SWARM: swarmOn(DATA_DIR, botId, startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId)) ? "1" : "0",
       LATERDOG_VOICE_NOTES: (() => {
         const speaking = botForThread(botId, threadId) ?? store.bot(botId);
         return tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false ? "1" : "0";
@@ -9608,7 +9635,7 @@ async function startTurn(
   const profile = store.bot(botId);
   if (!profile) throw Object.assign(new Error("no such bot"), { status: 404 });
   const threadId = opts?.threadId ?? profile.threadId;
-  await historyWriter?.ensureChat(threadId);
+  await readChatHistory(threadId);
   const continuingRoutine = opts?.cardContinuation ? routineRunContinuedBy(threadId, opts.routineRunId, opts.requestMessageId) : null;
   if (continuingRoutine) {
     const onDispatchError = opts?.onDispatchError;
@@ -9991,7 +10018,8 @@ async function startTurn(
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       } else if (worksInWorkspace) {
         await prepareTurnFolders({ workspace: workspaceDir(bot.id), task: taskWorkspacePath(bot.id, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
-          ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }) } : {}),
+          ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+            report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${threadId.slice(0, 8)} turn folders: ${steps}`) } : {}),
           gate: mountedFolderGate, active: mountedFoldersActive(), onWait: (wait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) });
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the computer woke");
         if (!mountedFoldersActive()) await ensureWorkspaceReady(bot.id);
@@ -14736,7 +14764,7 @@ ROUTES.push(createSearchIndexRoutes({
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
 ROUTES.push(createCoordinatorRoutes({
   available: () => Boolean(CLOUD_HOME),
-  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
+  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? historyReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
   change: async (change) => {
     const before = coordinatorSetting;
     coordinatorSetting = mergeCoordinatorSetting(coordinatorSetting, change);
@@ -14751,6 +14779,7 @@ ROUTES.push(createCoordinatorRoutes({
     saveCoordinatorSetting(DATA_DIR, coordinatorSetting);
     if (change.historyDogs && historyWriter?.mode === coordinatorSetting.history) historyWriter.rescope();
     historyWriter?.setMode(coordinatorSetting.history);
+    historyReads?.setMode(historyReadMode());
     edgeArrivals?.refresh();
     return coordinatorSetting;
   },
@@ -15023,6 +15052,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
     run: (taskThreadId, instruction) => startTurn(sender.id, instruction, { threadId: taskThreadId }),
   }),
 }));
+installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg) });
 function accountUsageInputs(): AccountUsageInput[] {
   const plans = new Map(planAccountsFromInstances(instanceConfigs(cfg)).map((account) => [account.id, account]));
   const accounts = batteryAccounts();
@@ -17769,7 +17799,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!store.botByThread(threadId) && !store.groupByThread(threadId)) {
         return json(res, 404, { error: "no such conversation" });
       }
-      await historyWriter?.ensureChat(threadId);
+      await readChatHistory(threadId);
       const limit = requestedPageSize(url.searchParams.get("limit"));
       if (limit === null) return json(res, 400, { error: "limit must be a non-negative whole number" });
       const before = url.searchParams.get("before");
@@ -19120,6 +19150,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) });
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
+      prepareNewFolders(bot.id, bot.threadId);
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
@@ -20727,6 +20758,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, false, body.projectId, undefined, body.approvalMode);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      prepareNewFolders(bot.id, task.threadId);
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) });
     }
