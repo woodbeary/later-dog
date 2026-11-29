@@ -117,6 +117,17 @@ describe("the home's small chat index", () => {
     expect(reads.state()).toMatchObject({ fromIndex: 1, fellBack: 1 });
   });
 
+  it("remembers who last wrote in a chat as a person, leaving out dogs' asks", () => {
+    const index = new ChatIndex(":memory:");
+    const note = (id: string, extra: Record<string, unknown>) => { const message = { id, at: 1, role: "user", kind: "text", text: id, ...extra }; index.note("r", message, JSON.stringify(message)); };
+    note("1", { sender: { id: "guest-a" } });
+    note("2", { sender: { id: "dog-x" }, peerAsk: { botId: "x", name: "X" } });
+    note("3", { role: "bot", sender: { id: "bot" } });
+    expect(index.lastSender("r")).toBe("guest-a");
+    note("4", { sender: { id: "owner" } });
+    expect(index.lastSender("r")).toBe("owner");
+  });
+
   it("answers from the home's database for chats it has not been fed yet, and counts it", () => {
     const index = new ChatIndex(":memory:");
     const reads = new IndexReads({ index, knownChats: () => ["a", "b"] });

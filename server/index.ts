@@ -2039,7 +2039,8 @@ function cloudGuestDriven(threadId: string): boolean {
   const writer = run ? cloudRoutineAuthors?.writer(run.routineId) : undefined;
   if (writer && !cloudOwnerPerson(writer)) return true;
   if (!store.groupByThread(threadId)) return false;
-  const person = store.messagesWithoutCaching(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id;
+  const scan = (): string | null => store.messagesWithoutCaching(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id ?? null;
+  const person = (homeIndexReads ? homeIndexReads.answer<string | null>("sender", [threadId], scan, (index) => index.lastSender(threadId) ?? (index.stats(threadId).count ? null : undefined)) : scan()) ?? undefined;
   return person !== undefined && !cloudOwnerPerson(person);
 }
 

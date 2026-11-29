@@ -16,6 +16,7 @@ export interface IndexedMessage {
   requestPending?: boolean;
   requestCancelled?: boolean;
   needsYou?: { status?: string } | null;
+  sender?: { id?: string } | null;
   card?: object | null;
   attachments?: Array<{ path?: string }>;
 }
@@ -97,6 +98,10 @@ export class ChatIndex {
         PRIMARY KEY (thread_id, id)
       );
       CREATE INDEX IF NOT EXISTS tails_order ON tails (thread_id, seq);
+      CREATE TABLE IF NOT EXISTS senders (
+        thread_id TEXT PRIMARY KEY,
+        sender TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS leaves (
         thread_id TEXT PRIMARY KEY,
         leaf TEXT
@@ -186,6 +191,10 @@ export class ChatIndex {
     }
     if (before) this.statement("UPDATE tails SET json = ? WHERE thread_id = ? AND id = ?").run(json, threadId, message.id);
     else this.appendTail(threadId, message.id, json);
+    const sender = message.sender?.id;
+    if (!before && message.role === "user" && (message.peerAsk === undefined || message.peerAsk === null) && typeof sender === "string") {
+      this.statement("INSERT INTO senders (thread_id, sender) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET sender = excluded.sender").run(threadId, sender);
+    }
     this.mark(threadId, message.id, "waiting", message.needsYou?.status === "waiting");
     this.mark(threadId, message.id, "request", message.role === "user" && message.requestPending === true && message.requestCancelled !== true);
     if (openCard(message)) this.statement("INSERT INTO cards (thread_id, id, json) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json").run(threadId, message.id, json);
@@ -216,6 +225,10 @@ export class ChatIndex {
       keep += 1;
     }
     if (keep < rows.length) this.statement("DELETE FROM tails WHERE thread_id = ? AND seq <= ?").run(threadId, rows[keep]!.seq);
+  }
+
+  lastSender(threadId: string): string | undefined {
+    return (this.statement("SELECT sender FROM senders WHERE thread_id = ?").get(threadId) as { sender: string } | undefined)?.sender;
   }
 
   setLeaf(threadId: string, leaf: string | null): void {
@@ -259,7 +272,7 @@ export class ChatIndex {
   }
 
   private forgetOne(threadId: string): void {
-    for (const table of ["chats", "seen", "tails", "leaves", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
+    for (const table of ["chats", "seen", "tails", "leaves", "senders", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
   }
 
   isFed(threadId: string): boolean {
