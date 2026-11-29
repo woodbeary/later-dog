@@ -8,6 +8,7 @@ export interface WatchedTurn {
   waitingOnHelpers: boolean;
   helpersStartedAt?: number;
   toolsRunning?: Map<string, number>;
+  reason?: string;
 }
 
 export const DEFAULT_TOOL_MAX_MS = 4 * 60 * 60_000;
@@ -107,6 +108,14 @@ export class TurnWatchdog {
     if (!waiting) turn.helpersStartedAt = undefined;
     turn.waitingOnHelpers = waiting;
     turn.lastEventAt = this.now();
+  }
+
+  stallNow(threadId: string, reason: string): boolean {
+    const turn = this.turns.get(threadId);
+    if (!turn) return false;
+    this.turns.delete(threadId);
+    this.opts.onStall({ ...turn, reason });
+    return true;
   }
 
   settle(threadId: string): void {

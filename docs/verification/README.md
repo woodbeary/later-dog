@@ -4,6 +4,8 @@ The [hosted checks audit](hosted-checks-audit-2026-11-25.md) records how much ti
 
 Before any merge to `main`, run `pnpm gate` on the branch with `main` merged in and paste its verdict; see `scripts/merge-gate.mjs` for the steps and `LATERDOG_GATE_WRAP` to queue them. `deploy/laterdog/home` and `deploy/laterdog/computers` are outside the pnpm workspace, so set each up once with `pnpm install --ignore-workspace --frozen-lockfile` inside it; a plain `pnpm install` there does nothing.
 
+To keep the Mac free, run the same gate on the computers service instead: `pnpm gate --remote <branch>` (a pushed branch or a full commit id). It reads the branch head and `main` from GitHub, takes eight 4-processor, 12 GB task machines from the computers service's `gate` line (separate from the home's own task line, so dogs' tasks never wait behind it), clones the head on each, merges `main` in with a fixed author and date so every machine tests the same merge commit, and runs `scripts/merge-gate.mjs --only` with one suite part per machine and the shorter steps spread across them. It streams each machine's step lines, then joins their results into one verdict printed the same way and exits with the same code: `PASS` only when every step ran and passed on one commit with no gaps; a machine that fails, stops answering or reports another commit makes the run `FAIL`. Interface tests run with `LATERDOG_UI_E2E=1`; `LATERDOG_GATE_NO_BROWSER=1` and `LATERDOG_GATE_UNAVAILABLE` pass through and name their gaps as on the Mac. The streamed log (`gate.log`), the combined `results.json` and `verdict.txt`, and each machine's logs and vitest JSON reports (`part-N/`) land in `LATERDOG_GATE_LOGS` or a temporary folder. `--machines <n>` uses fewer machines. Several remote runs can go at once. It needs `~/.laterdog/computers-key`; the machines are released when the run ends or is stopped with Ctrl-C, and a run whose Mac goes away loses its machines within about seven minutes.
+
 later.dog has one development control surface: `pnpm control:laterdog`. It is a
 thin command-line adapter over `scripts/mcp-server.ts`, so verification uses
 the same URL validation, task pinning, bounded transcripts, wait states, and
@@ -357,3 +359,9 @@ state. A green unit test alone does not prove a user workflow.
 Interrupt the `launch` process with Ctrl-C. It stops the exact child it owns and
 removes only its temporary data directory. The server log remains at the
 printed path. Never kill processes by name and never delete a broad temp root.
+
+The [Mac dog-report check](mac-dog-reports-2026-11-25.md) records conversation
+authority, the failing command regression and retained human boundaries.
+
+- [Hosted check audit](hosted-checks-audit-2026-11-25.md)
+- [Launch timeline](launch-timeline-2026-11-25.md)

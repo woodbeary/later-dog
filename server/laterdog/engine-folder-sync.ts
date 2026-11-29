@@ -1,4 +1,6 @@
 import {
+  copyFileSync,
+  constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -21,6 +23,7 @@ import {
 import { FolderStore, folderHash, type FolderTree } from "./engine-folder-store.ts";
 import {
   applyFolder,
+  clashingFiles,
   equalTree,
   mergeFolder,
   sameFolderEntry,
@@ -29,6 +32,10 @@ import {
   validateFolderHardlinks,
   type FolderVisit,
 } from "./engine-folder-files.ts";
+
+export function keptAsideName(key: string, now = new Date()): string {
+  return `${key}.computer-${now.toISOString().replace(/[:.]/g, "-")}.preserved`;
+}
 
 function preserveUntrackedMemoryMirror(local: FolderTree, remote: FolderTree) {
   const entries = new Map(local.entries);
@@ -295,6 +302,7 @@ export async function syncFolder(
   }
   const root = lstatSync(binding.path, { bigint: true });
   const rootId = [root.dev, root.ino].join(":");
+  const keptAside = new Set<string>();
   for (let attempt = 0; attempt < 4; attempt++) {
     const head = await store.head();
     if (!head || head.state !== "live" || !head.manifest)
@@ -316,7 +324,18 @@ export async function syncFolder(
     const priorMirror = !before && owner && binding.path === join(dataRoot, ".laterdog", "workspaces", owner)
       ? preserveUntrackedMemoryMirror(local.tree, remote)
       : undefined;
-    const next = mergeFolder(replaced ? undefined : before?.tree, priorMirror?.tree ?? local.tree, remote);
+    const base = replaced ? undefined : before?.tree;
+    const mine = priorMirror?.tree ?? local.tree;
+    const clashes = clashingFiles(base, mine, remote).filter((key) => !keptAside.has(key) && !priorMirror?.originalPaths.has(key) && local.tree.entries.has(key));
+    if (clashes.length) {
+      for (const key of clashes) {
+        copyFileSync(join(binding.path, key), join(binding.path, keptAsideName(key)), fsConstants.COPYFILE_EXCL);
+        keptAside.add(key);
+      }
+      attempt--;
+      continue;
+    }
+    const next = mergeFolder(base, mine, remote, keptAside);
     validateLinks(next);
     let current = head;
     if (!equalTree(next, remote)) {

@@ -77,8 +77,8 @@
     ]
   },
   "direct+shared": {
-    "bytes": 48855,
-    "sha256": "78827517f57fabd1081878d3ec9150c2cf4a4c0c67f681447f245354ad1f9b25",
+    "bytes": 48955,
+    "sha256": "f674c513908846f4a2aae2684c57ca2dfbd64e6da4801d9d43b109e43ddc1306",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -117,8 +117,8 @@
     ]
   },
   "direct+shared+voice": {
-    "bytes": 49596,
-    "sha256": "677d9e2fc0793818e06494bc4a05520b63c91dd3c11074cafc196ae68e82e854",
+    "bytes": 49696,
+    "sha256": "c6bd4dc5e72b450251c51594840ca60252fe388504074447652b67f52f47311a",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -239,8 +239,8 @@
     ]
   },
   "direct+skills+shared": {
-    "bytes": 50719,
-    "sha256": "134d05c9074666a055df2f175ff980e675fe1fc8e6c7fc4d842de54b98eff708",
+    "bytes": 50819,
+    "sha256": "acd22b0d94782930bd49738ba2ff89dee02b98740cede271fe189a3a2a884fa0",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -281,8 +281,8 @@
     ]
   },
   "direct+skills+shared+voice": {
-    "bytes": 51460,
-    "sha256": "fb0e42fba8aca0528ec86875ddddb1242111b5296cb87211e215af746a9ce474",
+    "bytes": 51560,
+    "sha256": "2351134cbccfc05968287af2b6c0e5ec3c3718e2dd3174acc59a0bdd60e6ebe8",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -324,8 +324,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 58380,
-    "sha256": "b0ba396e3d879d2db8dd75156d7be89de1ac7f3bd13648e60b5b2eb2b6c7062f",
+    "bytes": 58480,
+    "sha256": "2c9841fe79d718c41899f768aaa8cde6b7ac4ff0fd78be93e09a70d1a5c9c69b",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -375,8 +375,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 62410,
-    "sha256": "51325f5b92e680db8d99f73563f12f0b73991a442ca012944eaaecbbfc1dab6e",
+    "bytes": 62510,
+    "sha256": "c6aa687470aa981aa6baeccafe402f008ba3ce4beed7d7a293a69dd076870858",
     "tools": [
       "execution_advice",
       "tool_result_read",

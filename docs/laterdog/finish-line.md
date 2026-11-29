@@ -42,7 +42,8 @@ Decisions that hold for every package:
   fix cannot close it, the same bar as [rust-seams.md](../verification/rust-seams.md). That file's Mac
   measurements are still owed and are part of track F.
 - Hosted checks return on GitHub's standard runners for this public repository. Signing, notarizing, releases
-  and device checks stay on the owner's Mac. Until the hosted gate exists, `pnpm gate` on the Mac is the rule.
+  and device checks stay on the owner's Mac. The hosted gate is `pnpm gate --remote <branch>`, which runs on
+  later.dog's own computers service (see [verification/README.md](../verification/README.md)).
 - pnpm stays. No formatter yet. Typecheck moves to TypeScript 7 only after its diagnostics are compared side by
   side with today's.
 
@@ -447,3 +448,10 @@ A selected native ChatGPT Codex engine can run on its dog's computer with home-s
 ## Required native computer placement, November 25
 
 On a cloud home with owner-wide computer placement, signed-in native turns and Claude text helpers now require the dog's computer. A saved Codex chat can establish its first checkpoint from the exact account's rollout and continue directly on the computer. The isolated driver tests cover unavailable computers, session identity, selected folders and attachments, and auxiliary text with usage reporting. Live provider acceptance belongs to the combined test-home qualification.
+
+## Mac access after own-dog reports (2026-11-25)
+
+Own-dog messages and automatic records no longer count as another human in the
+Mac lending check. Explicit foreign human senders and answers remain blocked;
+computer grants and stopped-turn checks still apply. See the
+[behavior and release record](../verification/mac-dog-reports-2026-11-25.md).

@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import { CaptureBuffer, capturePrompt, newCandidates, parseCandidates, topicFileName } from "./memory-capture.ts";
@@ -11,7 +11,7 @@ import { applyTidy, contradictionBudget, contradictionCandidates, parseContradic
 import { createMemoryUpkeep, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, commitLearned, listLearnedFacts, planLearned, removeLearned } from "./profile-learned.ts";
-import { ensureWorkspaceReady, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
+import { ensureWorkspaceReady, mountGuard, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const TODAY = "2026-09-25";
 
@@ -490,6 +490,35 @@ describe("the upkeep loop", () => {
     clock = new Date(2026, 8, 26, 9, 0);
     await loop.tick();
     expect(loop.status(BOT.id).lastTidy?.at).not.toBe(first);
+  });
+
+  it("tries a capture again when the dog's folder is not answering, instead of losing what the dog learned", async () => {
+    await ensureWorkspaceReady(BOT.id);
+    const lines: string[] = [];
+    const loop = createMemoryUpkeep({
+      bots: () => [BOT], bot: (id) => (id === BOT.id ? BOT : undefined), engine: () => engine, busy: () => busy,
+      addToAboutMe: () => 0, sourceLabel: () => 'chat "Plans"', quietMs: () => 60_000, tidyHour: () => 3, now: () => clock,
+      log: (line) => lines.push(line), captureRetryMs: [1_500, 1_500, 1_500, 1_500, 1_500],
+    });
+    answers.push(JSON.stringify([{ text: "Likes jazz", kind: "preference" }]), JSON.stringify([{ text: "Likes jazz", kind: "preference" }]));
+    const eio = () => Promise.reject(Object.assign(new Error("io"), { code: "EIO" }));
+    await mountGuard.run(join(workspaceDir(BOT.id), "MEMORY.md"), eio).catch(() => undefined);
+    loop.noteTurn(BOT.id, "t1", { person: "I like jazz", bot: "Nice" });
+    loop.flushThread("t1");
+    await vi.waitFor(() => expect(memory()).toContain("Likes jazz"), { timeout: 15_000, interval: 200 });
+    expect(lines.some((line) => /capture tries again/.test(line))).toBe(true);
+    expect(lines.some((line) => /capture failed/.test(line))).toBe(false);
+    loop.stop();
+  }, 20_000);
+
+  it("forgets upkeep records of dogs that are gone", async () => {
+    const state = join(DATA_DIR, "memory-upkeep.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(state, JSON.stringify({ bots: { "gone-dog": { core: ["x"] }, [BOT.id]: { core: ["y"] } } }));
+    clock = new Date(2026, 8, 25, 2, 0);
+    await upkeep().tick();
+    expect(Object.keys(JSON.parse(readFileSync(state, "utf8")).bots)).toEqual([BOT.id]);
   });
 
   it("defers capture while paused for a backup and runs it on resume", async () => {

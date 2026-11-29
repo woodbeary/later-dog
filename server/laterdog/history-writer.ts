@@ -25,9 +25,9 @@ const FLUSH_MS = 300;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 const CALL_MS = 20_000;
 const TOKEN_MS = 10 * 60_000;
-const FLUSH_CHATS = 16;
+const FLUSH_CHATS = 48;
 const FLUSH_MESSAGES = 200;
-const PARALLEL = 4;
+const PARALLEL = 16;
 const RECONCILE_PAGE = 200;
 const ENSURE_MS = 5_000;
 
@@ -134,14 +134,15 @@ export class HistoryWriter {
     };
   }
 
-  wake(): void {
+  wake(backlog = false): void {
     if (this.current === "off" || this.timer || this.flushing) return;
-    const delay = this.attempt ? RETRY_MS[Math.min(this.attempt - 1, RETRY_MS.length - 1)]! : FLUSH_MS;
+    const delay = this.attempt ? RETRY_MS[Math.min(this.attempt - 1, RETRY_MS.length - 1)]! : backlog ? 0 : FLUSH_MS;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.flushing = this.flush().finally(() => {
+      let moved = 0;
+      this.flushing = this.flush().then((count) => { moved = count; }).finally(() => {
         this.flushing = null;
-        if (this.current !== "off" && this.options.database.read(outboxSize) > this.locked.size) this.wake();
+        if (this.current !== "off" && this.options.database.read(outboxSize) > this.locked.size) this.wake(moved > 0);
       });
     }, delay);
     this.timer.unref?.();
@@ -206,8 +207,8 @@ export class HistoryWriter {
     return await this.call(threadId, { op: "stats" }) as unknown as HistoryStats;
   }
 
-  private async flush(): Promise<void> {
-    if (this.current === "off") return;
+  private async flush(): Promise<number> {
+    if (this.current === "off") return 0;
     const batch = this.options.database.read((db) => takeOutbox(db, FLUSH_CHATS, FLUSH_MESSAGES, new Set(this.locked.keys())));
     let failed = false;
     for (let i = 0; i < batch.length; i += PARALLEL) {
@@ -222,6 +223,7 @@ export class HistoryWriter {
     }
     this.attempt = failed ? this.attempt + 1 : 0;
     if (failed && this.attempt === 1) this.log(`[history] outbox send failed, retrying: ${this.lastError}`);
+    return batch.length;
   }
 
   private async flushChat(chat: OutboxChat): Promise<void> {

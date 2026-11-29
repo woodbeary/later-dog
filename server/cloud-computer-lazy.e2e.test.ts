@@ -9,7 +9,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
-import { agentsToken } from "./testing/comms-token.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLAUDE = join(ROOT, "server/testing/fake-claude-cli.ts");
@@ -77,7 +76,7 @@ describe("a cloud computer starts only when the bot uses it", () => {
     const upstream = agents.env.LATERDOG_GATE_UPSTREAM ? JSON.parse(agents.env.LATERDOG_GATE_UPSTREAM).env : agents.env;
     return fetch(`${base}/api/internal/computer/select`, {
       method: surface ? "POST" : "GET",
-      headers: { authorization: `Bearer ${agentsToken({ env: upstream })}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${upstream.LATERDOG_COMMS_TOKEN ?? readFileSync(upstream.LATERDOG_COMMS_TOKEN_FILE, "utf8").trim()}`, "content-type": "application/json" },
       ...(surface ? { body: JSON.stringify({ surface }) } : {}),
     }).then(response => response.json() as Promise<any>);
   };
@@ -89,7 +88,7 @@ describe("a cloud computer starts only when the bot uses it", () => {
     const env = sent.mcpConfig.mcpServers.computer.env;
     const response = await fetch(new URL("/api/internal/computer/mcp", env.LATERDOG_HARNESS_URL), {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${env.LATERDOG_MCP_TOKEN}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.LATERDOG_MCP_TOKEN ?? readFileSync(env.LATERDOG_MCP_TOKEN_FILE, "utf8").trim()}` },
       body: JSON.stringify({ method, params }),
     });
     return { status: response.status, body: await response.json() as any };
@@ -337,7 +336,7 @@ describe("a cloud computer starts only when the bot uses it", () => {
     const agents = sent.mcpConfig.mcpServers.agents;
     const upstream = agents.env.LATERDOG_GATE_UPSTREAM ? JSON.parse(agents.env.LATERDOG_GATE_UPSTREAM).env : agents.env;
     const selection = await fetch(`${base}/api/internal/computer/select`, {
-      headers: { authorization: `Bearer ${agentsToken({ env: upstream })}` },
+      headers: { authorization: `Bearer ${upstream.LATERDOG_COMMS_TOKEN ?? readFileSync(upstream.LATERDOG_COMMS_TOKEN_FILE, "utf8").trim()}` },
     }).then(response => response.json() as Promise<any>);
     expect(selection.options.find((option: { surface: string }) => option.surface === "cloud")).toMatchObject({
       available: false, reason: "What Scribe can use doesn't include a computer. Let Scribe use the computer from its Computer tab.",

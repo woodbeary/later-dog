@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { DEV_CODE_MAX_WAIT_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
-import { bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, pointerFor, POINTER_KEY, pushOnSave, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
+import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
+import { bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
 
 describe("pushing server code to test homes", () => {
   it("writes only to the test bucket, under the keys test homes read", () => {
@@ -10,9 +10,12 @@ describe("pushing server code to test homes", () => {
     expect(bundleKey("a".repeat(64))).toBe(`dev-code/${"a".repeat(64)}.tgz`);
   });
 
-  it("names each push by what it holds and when", () => {
+  it("names each push by what it holds, when, and the commit it was built from", () => {
     expect(pointerFor("c".repeat(64), "6259f1c+local", new Date("2026-10-23T23:00:00Z"))).toEqual({
       hash: "c".repeat(64), label: "6259f1c+local", at: "2026-10-23T23:00:00.000Z",
+    });
+    expect(pointerFor("c".repeat(64), "6259f1c", new Date("2026-10-23T23:00:00Z"), "6259f1c".padEnd(40, "0"))).toEqual({
+      hash: "c".repeat(64), label: "6259f1c", at: "2026-10-23T23:00:00.000Z", commit: "6259f1c".padEnd(40, "0"),
     });
   });
 
@@ -41,11 +44,31 @@ describe("pushing server code from later.dog Dev to the person's own home", () =
     expect(publishBody).not.toMatch(/\b(?:wait\w*|idle|busy)/i);
   });
 
+  it("pushes to a real home only from a checkout that holds the code the home runs", async () => {
+    const live = { hash: "d".repeat(64), label: "ed4a1ae11+local", at: "2026-11-28T21:09:00.000Z", commit: "ed4a1ae11".padEnd(40, "1") };
+    const asked: string[] = [];
+    expect(await holdsLiveCode(live, async (commit: string) => { asked.push(commit); return true; })).toEqual({ ok: true });
+    expect(asked).toEqual([live.commit]);
+    expect(await holdsLiveCode(live, async () => false)).toEqual({ ok: false, why: `the home runs ed4a1ae11+local (${"d".repeat(12)}), built from ed4a1ae11111, which this checkout does not contain` });
+    expect(await holdsLiveCode(null, async () => false)).toEqual({ ok: true });
+  });
+
+  it("finds the commit in older pointers by their label, and refuses one that names none", async () => {
+    expect(pointerCommit({ label: "capacity-bfc017d6e170df9af9b9294262b7fec7bfcd074f" })).toBe("bfc017d6e170df9af9b9294262b7fec7bfcd074f");
+    expect(pointerCommit({ label: "26912e4bf+local" })).toBe("26912e4bf");
+    expect(pointerCommit({ label: "startup-1 fix" })).toBeNull();
+    expect((await holdsLiveCode({ hash: "e".repeat(64), label: "startup-1 fix" }, async () => true)).ok).toBe(false);
+  });
+
+  it("waits for saves to a real home to settle for two minutes, so a burst of edits is one switch", () => {
+    expect(HOME_SETTLE_MS).toBe(120_000);
+  });
+
   it("allows the runtime's full drain plus the restart before calling a switch late, from the runtime's own constant", () => {
     const source = readFileSync(new URL("./dev-home.mjs", import.meta.url), "utf8");
     expect(source).not.toMatch(/\d\s*\*\s*60_000/);
-    expect(DEV_CODE_MAX_WAIT_MS).toBe(15 * 60_000);
-    expect(READY_TIMEOUT_MS).toBe(DEV_CODE_MAX_WAIT_MS + READY_AFTER_DRAIN_MS);
+    expect(DEV_CODE_HAND_OVER_MS).toBe(5 * 60_000);
+    expect(READY_TIMEOUT_MS).toBe(DEV_CODE_HAND_OVER_MS + READY_AFTER_DRAIN_MS);
   });
 
   it("measures the wait from the moment the pointer was published, so an earlier delay cannot expire it", async () => {

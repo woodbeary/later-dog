@@ -336,3 +336,97 @@ describe("the stall watch on the home", () => {
     expect(changed).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("an interruption ends within seconds", () => {
+  const killed = (at: number) => row(at, { kind: "activity", tool: { name: "error: Clover stopped before it finished.", detail: "claude exited 137 before result: Killed", ok: false } });
+  const cutAt = () => [ask(T0), tool(T0 + 1, "t1"), killed(T0 + 2_000), digest(T0 + 2_100, "t1", false)];
+
+  it("carries on 5 seconds after an engine crash instead of waiting minutes", () => {
+    const path = cutAt();
+    expect(owedWork(path)).toMatchObject({ interrupted: true, retry: true });
+    expect(judgeChat(chat(path, { now: T0 + 4_000 }))).toEqual({ kind: "fine", why: "recent" });
+    expect(judgeChat(chat(path, { now: T0 + 7_200 }))).toMatchObject({ kind: "continue" });
+  });
+
+  it("waits half a minute before the second try, then says once that it stopped", () => {
+    const path = [...cutAt(), notice(T0 + 8_000), killed(T0 + 12_000)];
+    expect(judgeChat(chat(path, { now: T0 + 20_000 }))).toEqual({ kind: "fine", why: "recent" });
+    expect(judgeChat(chat(path, { now: T0 + 43_000 }))).toMatchObject({ kind: "continue" });
+    const twice = [...path, notice(T0 + 44_000), killed(T0 + 50_000)];
+    expect(judgeChat(chat(twice, { now: T0 + 90_000 }))).toMatchObject({ kind: "explain", line: "Clover stopped before finishing and has not picked it up again. Send a message to carry on." });
+  });
+
+  it.each([
+    "The working folder did not answer in time: /data/.laterdog/task-workspaces/a/b",
+    "The previous engine stop was not confirmed.",
+    "The saved Codex session is missing from its selected account.",
+    "no activity for 20 minutes — the turn was stopped",
+    "The turn ended because its engine was gone",
+    "no rollout found for thread id 01a224dc-718a-7262-bb95-c3b84ea6feaf",
+  ])("treats %s as an interruption", (cause) => {
+    const path = [ask(T0), row(T0 + 1, { kind: "activity", tool: { name: `error: ${cause}`, ok: false } })];
+    expect(owedWork(path)?.interrupted).toBe(true);
+  });
+
+  it("keeps the longer quiet for a failure that is not an interruption", () => {
+    const path = [ask(T0), failure(T0 + 1, "error: Cloud computers can't start right now. Try again.")];
+    expect(owedWork(path)?.interrupted).toBe(false);
+    expect(judgeChat(chat(path, { now: T0 + 60_000 }))).toEqual({ kind: "fine", why: "recent" });
+  });
+
+  it("a nudge after the failure carries the chat on without waiting for the next sweep", () => {
+    const rows = cutAt();
+    let now = T0 + 2_100;
+    const timers: Array<() => void> = [];
+    const start = vi.fn(async () => {});
+    const watch = createStallWatch({
+      chats: () => [],
+      look: () => chat(rows, { now }),
+      append: (_threadId, message) => { const added = { ...message, id: `n${++seq}`, at: now } as WireMessage; rows.push(added); return added; },
+      start, log: () => undefined,
+    }, { later: (run) => { timers.push(run); } });
+    watch.nudge("clover", "main");
+    now = T0 + 7_700;
+    timers.shift()!();
+    expect(start).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a chat busy with no engine progress", () => {
+  it("is ended once the bound has passed, then carried on", () => {
+    let now = T0;
+    const rows = [ask(T0)];
+    const unstick = vi.fn();
+    const timers: Array<() => void> = [];
+    const watch = createStallWatch({
+      chats: () => [{ botId: "clover", threadId: "main" }],
+      look: () => ({ ...chat(rows, { now, busy: true }), noProgress: "its engine was gone" }),
+      append: (_threadId, message) => ({ ...message, id: "x", at: now } as WireMessage),
+      start: async () => {}, unstick, log: () => undefined,
+    }, { later: (run) => { timers.push(run); } });
+    expect(watch.sweep()).toEqual([{ kind: "fine", why: "busy" }]);
+    now = T0 + 30_000;
+    expect(watch.sweep()).toEqual([{ kind: "fine", why: "busy" }]);
+    now = T0 + 46_000;
+    expect(watch.sweep()).toEqual([{ kind: "unstick", why: "its engine was gone" }]);
+    expect(unstick).toHaveBeenCalledWith("clover", "main", "its engine was gone");
+    expect(timers).toHaveLength(1);
+  });
+
+  it("starts the bound again when the chat makes progress in between", () => {
+    let now = T0;
+    let stuck: string | undefined = "its engine was gone";
+    const unstick = vi.fn();
+    const watch = createStallWatch({
+      chats: () => [{ botId: "clover", threadId: "main" }],
+      look: () => ({ ...chat([ask(T0)], { now, busy: true }), noProgress: stuck }),
+      append: (_threadId, message) => ({ ...message, id: "x", at: now } as WireMessage),
+      start: async () => {}, unstick, log: () => undefined,
+    });
+    watch.sweep();
+    now = T0 + 30_000; stuck = undefined; watch.sweep();
+    now = T0 + 50_000; stuck = "its engine was gone"; watch.sweep();
+    now = T0 + 80_000; watch.sweep();
+    expect(unstick).not.toHaveBeenCalled();
+  });
+});

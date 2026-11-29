@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
+import { writeFileAtomic } from "../atomic.ts";
 import { claudeCredentialsFile } from "./claude-keychain.ts";
 
 export interface ClaudeAccountRenewal { command: string; env: Record<string, string> }
@@ -15,6 +16,7 @@ export const CLAUDE_RENEW_WHEN_LEFT_MS = 4.5 * 60_000;
 export const CLAUDE_LEND_MIN_LEFT_MS = 2 * 60_000;
 export const CLAUDE_KEEP_FRESH_EVERY_MS = 60_000;
 export const CLAUDE_SIGN_IN_CHECK_TIMEOUT_MS = 90_000;
+export const CLAUDE_FIRST_CHECK_AFTER_MS = 5_000;
 const CREDENTIALS_LIMIT = 64 * 1024;
 const ACCOUNT_TOKEN_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR"] as const;
 
@@ -62,6 +64,7 @@ export interface ClaudeSignInRefreshOptions {
   renewWhenLeftMs?: number;
   lendMinLeftMs?: number;
   everyMs?: number;
+  firstCheckAfterMs?: number;
   enabled?: () => boolean;
   changed?: (instanceId: string) => void;
 }
@@ -71,6 +74,7 @@ export interface ClaudeSignInRefresh {
   watch(instanceId: string, renewal: () => ClaudeAccountRenewal | null): () => void;
   check(): Promise<void>;
   signedOut(instanceId: string): boolean;
+  keepIn(file: string): void;
   onChange(listener: (instanceId: string) => void): void;
 }
 
@@ -81,6 +85,7 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
   const renewWhenLeftMs = options.renewWhenLeftMs ?? CLAUDE_RENEW_WHEN_LEFT_MS;
   const lendMinLeftMs = options.lendMinLeftMs ?? CLAUDE_LEND_MIN_LEFT_MS;
   const everyMs = options.everyMs ?? CLAUDE_KEEP_FRESH_EVERY_MS;
+  const firstCheckAfterMs = options.firstCheckAfterMs ?? CLAUDE_FIRST_CHECK_AFTER_MS;
   const enabled = options.enabled ?? (() => true);
   const running = new Map<string, Promise<ClaudeSignInOutcome>>();
   const outOf = new Map<string, string>();
@@ -88,12 +93,21 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
   const listeners = new Set<(instanceId: string) => void>();
   if (options.changed) listeners.add(options.changed);
   let timer: NodeJS.Timeout | null = null;
+  let keptIn: string | null = null;
+
+  const keep = () => {
+    if (!keptIn) return;
+    try { writeFileAtomic(keptIn, JSON.stringify(Object.fromEntries(outOf)), { mode: 0o600, durable: false }); } catch {}
+  };
 
   const record = (instanceId: string, file: string, outcome: ClaudeSignInOutcome) => {
     const was = outOf.get(instanceId) === file;
     if (outcome === "signed-out") outOf.set(instanceId, file);
     else if (outcome !== "unrenewed") outOf.delete(instanceId);
-    if (was !== (outOf.get(instanceId) === file)) for (const listener of listeners) listener(instanceId);
+    if (was !== (outOf.get(instanceId) === file)) {
+      keep();
+      for (const listener of listeners) listener(instanceId);
+    }
     return outcome;
   };
 
@@ -134,8 +148,10 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
       try { renewal = renewalFor(); } catch { return; }
       const file = renewal && claudeAccountFile(renewal);
       if (!renewal || !file) return;
-      const saved = read(file);
-      if (saved.kind === "none") return;
+      if (read(file).kind === "none") {
+        record(instanceId, file, "signed-out");
+        return;
+      }
       await ensure(instanceId, renewal);
     }));
   };
@@ -148,14 +164,25 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
       if (!timer) {
         timer = setInterval(() => { void check(); }, everyMs);
         timer.unref?.();
+        setTimeout(() => { void check(); }, firstCheckAfterMs).unref?.();
       }
       return () => {
         if (watched.get(instanceId) === renewal) watched.delete(instanceId);
-        outOf.delete(instanceId);
+        if (outOf.delete(instanceId)) keep();
         if (!watched.size && timer) { clearInterval(timer); timer = null; }
       };
     },
     onChange(listener) { listeners.add(listener); },
+    keepIn(file) {
+      keptIn = file;
+      try {
+        const saved = JSON.parse(readFileSync(file, "utf8")) as unknown;
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+        for (const [instanceId, credentials] of Object.entries(saved)) {
+          if (typeof credentials === "string" && credentials && !outOf.has(instanceId)) outOf.set(instanceId, credentials);
+        }
+      } catch {}
+    },
     signedOut(instanceId) {
       const file = outOf.get(instanceId);
       if (!file) return false;

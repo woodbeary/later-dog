@@ -18,6 +18,7 @@ import { parseEngineSpec } from "./pool-policy";
 import { boxRequest, boxRoute } from "./box-routes";
 import type { TaskLine } from "./task-line";
 import { machinesMax, parseSettings, parseTicketRequest, parseWaitSeconds } from "./task-line-policy";
+import { LINE_HEADER, chooseLine } from "./task-lines";
 import {
   DAY,
   TRIAL_CLAIM,
@@ -188,7 +189,9 @@ function taskLine(env: Env, home: string): DurableObjectStub<TaskLine> {
 
 async function taskLineRequest(op: TaskLineOp, id: string | undefined, request: Request, env: Env, url: URL, caller: Caller): Promise<Response> {
   if (trialLimited(caller)) return apiError(NO_TASK_LINE);
-  const home = registryName(caller);
+  const chosen = chooseLine(registryName(caller), request.headers.get(LINE_HEADER));
+  if (!chosen.ok) return apiError(chosen.refusal);
+  const home = chosen.home;
   const line = taskLine(env, home);
   switch (op) {
     case "line":
