@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { chatHistory, type ChatHistoryPort } from "./chat-history.ts";
+import { sessionTail, type SessionAppend, type SessionTailPort } from "./session-tail.ts";
 import type { HistoryChange, HistoryLeaf, HistoryRow } from "../../../../shared/history-object.ts";
 
 export { chatHistory, validHistoryRow, MAX_HISTORY_MESSAGE_BYTES, type ChatHistoryPort, type HistoryRow } from "./chat-history.ts";
@@ -106,9 +107,19 @@ export function chatQueue(sql: Sql, now: () => number = Date.now): ChatQueuePort
   };
 }
 
-export class ChatQueue extends DurableObject implements ChatQueuePort, ChatHistoryPort {
+export class ChatQueue extends DurableObject implements ChatQueuePort, ChatHistoryPort, SessionTailPort {
   private readonly queue = chatQueue(this.ctx.storage.sql);
   private readonly history = chatHistory(this.ctx.storage.sql);
+  private readonly session = sessionTail(this.ctx.storage.sql);
+  sessionHead(name: string) {
+    return this.session.sessionHead(name);
+  }
+  appendSession(part: SessionAppend) {
+    return this.session.appendSession(part);
+  }
+  readSession(name: string, from: number, limit: number) {
+    return this.session.readSession(name, from, limit);
+  }
   append(rows: HistoryRow[]) {
     return this.history.append(rows);
   }

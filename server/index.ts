@@ -973,6 +973,7 @@ import { createWarmIntentRoutes } from "./routes/warm-on-intent.ts";
 import { createWarmOnIntent } from "./laterdog/warm-on-intent.ts";
 import { announcePlaces, ENGINE_COMPUTER_RESOURCE, engineRoomText, type EngineRoomWait } from "./laterdog/engine-waiting.ts";
 import { engineRoomLine } from "./admission.ts";
+import { SessionTail, setSessionTail } from "./laterdog/session-tail.ts";
 import { ChatContextBreakdowns } from "./laterdog/chat-context-breakdowns.ts";
 import { homeToolSizes } from "./laterdog/context-tool-sizes.ts";
 import { createDeviceRoutes } from "./routes/devices.ts";
@@ -15202,6 +15203,7 @@ ROUTES.push(createWarmIntentRoutes({ intent: (person, botId, threadId) => warmOn
   if (refusal) return { status: 403, error: String(refusal) };
   return { botId, threadId, person: auth.kind === "session" ? auth.session.userId ?? auth.session.email ?? auth.session.id : "this computer" };
 } }));
+setSessionTail(CLOUD_HOME ? new SessionTail({ origin: CLOUD_HOME.publicOrigin, home: CLOUD_HOME.machineId, bootstrapSecret: CLOUD_HOME.bootstrapSecret, log: (line) => notePlacement(DATA_DIR, line) }) : null);
 const engineRoomShown = new Map<string, number>();
 const poolRoomShown = new Map<string, number>();
 const sayEngineRoom = (threadId: string, wait: EngineRoomWait) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: engineRoomText(wait) } });

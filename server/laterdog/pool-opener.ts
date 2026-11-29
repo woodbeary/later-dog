@@ -10,6 +10,7 @@ import { computersConnection, computersKey, savedTrial } from "./cloud-computers
 import { engineScripts } from "./engine-computer.ts";
 import { notePlacement, REMOTE_ENGINE_BASE, REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
+import { sessionTail } from "./session-tail.ts";
 
 export const POOL_RELAY = `${REMOTE_ENGINE_BASE}/cli/pool-relay`;
 export const POOL_ROOT = "/pool";
@@ -443,6 +444,19 @@ export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeR
   }
 }
 
+export async function keepSessionWithChat(botId: string, plan: ClaudeRemotePlan, kept: boolean, link: EngineLink): Promise<boolean> {
+  const tail = sessionTail();
+  const root = plan.launch.roots.find((entry) => entry.id === "session" && entry.transcript);
+  const name = root?.files?.length === 1 ? root.files[0] : undefined;
+  if (!tail || !root || !name) return false;
+  link.once("close", () => { void tail.keep(botId, plan.threadId, name, join(root.path, name)); });
+  if (kept) return false;
+  const head = await tail.head(botId, plan.threadId, name);
+  if (!head) return false;
+  plan.launch.sessionFetch = { root: root.id, ...tail.fetchFor(botId, plan.threadId, name, head) };
+  return true;
+}
+
 export function poolEngineOpener(computer: EngineOpener, dataDir: string, service: () => PoolService | null = poolService, makeFolder: (path: string) => Promise<void> = async () => {}): EngineOpener {
   const onComputer = async (botId: string, plan: ClaudeRemotePlan, signal?: AbortSignal) => {
     await makeFolder(plan.launch.cwd).catch(() => {});
@@ -468,7 +482,8 @@ export function poolEngineOpener(computer: EngineOpener, dataDir: string, servic
           notePoolLoss(botId, plan.threadId, why);
           notePlacement(dataDir, `[pool] ${who} lost its pool engine (${why})`);
         });
-        notePlacement(dataDir, `[pool] ${who} engine opened on pool slot ${opened.slot} in ${Date.now() - began} ms${opened.lastHost ? " on its last host" : ""}${opened.kept ? " with its folder kept there" : ""}`);
+        const fetchable = await keepSessionWithChat(botId, plan, opened.kept, opened.link);
+        notePlacement(dataDir, `[pool] ${who} engine opened on pool slot ${opened.slot} in ${Date.now() - began} ms${opened.lastHost ? " on its last host" : ""}${opened.kept ? " with its folder kept there" : fetchable ? ", its session to come from the chat" : ""}`);
         poolThreads.add(plan.threadId);
         opened.link.once("close", () => poolThreads.delete(plan.threadId));
         return opened.link;

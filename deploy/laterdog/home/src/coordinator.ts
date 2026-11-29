@@ -12,11 +12,14 @@ import { serveHistory } from "./chat-history.ts";
 import { ADMISSION_DOG, ADMISSION_PATH, ADMIT_PATH, homeAdmission, validConfig, type AdmissionConfig, type AdmissionPort } from "./edge-admission.ts";
 
 export { serveHistory };
+import { SESSION_READ_BYTES, validSessionName, type SessionTailPort } from "./session-tail.ts";
 import { ChatQueue, dogSlots, validQueueRow, validSlot, QUEUE_ROW_STATUSES, type ChatHistoryPort, type ChatQueuePort, type DogSlot, type DogSlotsPort, type QueueRowStatus } from "./chat-queue.ts";
 
 export { ChatQueue, DogIndex, PersonIndex };
 
 export const COORDINATOR_PREFIX = "/api/internal/coordinator/";
+export const SESSION_ROUTE = `${COORDINATOR_PREFIX}session`;
+const HASH = /^[a-f0-9]{64}$/;
 
 export interface CoordinatorEnv {
   DOGS: DurableObjectNamespace<Dog>;
@@ -165,7 +168,50 @@ function presentedClaims(request: Request): SignedCapabilityClaims | null {
 
 export interface QueuePorts {
   dog(home: string, dog: string): DogSlotsPort;
-  chat(home: string, chat: string): ChatQueuePort & ChatHistoryPort;
+  chat(home: string, chat: string): ChatQueuePort & ChatHistoryPort & SessionTailPort;
+}
+
+function base64Bytes(text: unknown): Uint8Array | null {
+  if (typeof text !== "string" || text.length > 2 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null;
+  try {
+    return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+export async function serveSession(request: Request, claims: SignedCapabilityClaims, port: SessionTailPort): Promise<Response> {
+  const url = new URL(request.url);
+  if (request.method === "GET") {
+    if (claims.kind !== "session" && claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
+    const name = url.searchParams.get("name");
+    const from = Number(url.searchParams.get("from") ?? "0");
+    if (!validSessionName(name) || !Number.isSafeInteger(from) || from < 0) return answer(400, { error: "bad_request" });
+    const head = await port.sessionHead(name);
+    if (!head || from > head.size) return answer(404, { error: "not_kept" });
+    let at = from;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (at >= head.size) { controller.close(); return; }
+        const bytes = await port.readSession(name, at, Math.min(SESSION_READ_BYTES, head.size - at));
+        if (!bytes || bytes.byteLength === 0) { controller.error(new Error("session changed while it was read")); return; }
+        at += bytes.byteLength;
+        controller.enqueue(bytes);
+      },
+    });
+    return new Response(body, { headers: { "content-type": "application/octet-stream", "content-length": String(head.size - from), "x-session-size": String(head.size), "x-session-hash": head.hash, "cache-control": "no-store" } });
+  }
+  if (request.method !== "POST") return answer(405, { error: "method_not_allowed" });
+  if (claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || !validSessionName(body.name)) return answer(400, { error: "bad_body" });
+  if (body.op === "head") return answer(200, { ok: true, head: await port.sessionHead(body.name) });
+  if (body.op !== "append") return answer(400, { error: "unknown_op" });
+  const bytes = base64Bytes(body.data);
+  const prefixHash = body.prefixHash === null || body.prefixHash === undefined ? null : String(body.prefixHash);
+  if (!bytes || typeof body.from !== "number" || typeof body.size !== "number" || typeof body.hash !== "string" || !HASH.test(body.hash)) return answer(400, { error: "bad_part" });
+  const result = await port.appendSession({ name: body.name, from: body.from, bytes, prefixHash, size: body.size, hash: body.hash });
+  return answer(result.ok ? 200 : 409, result.ok ? { ok: true, head: result.head } : { ok: false, why: result.why, head: result.head });
 }
 
 export async function serveQueue(body: Record<string, unknown>, claims: SignedCapabilityClaims, ports: QueuePorts): Promise<Response> {
@@ -230,6 +276,8 @@ export async function coordinate(request: Request, dogFor: (home: string, dog: s
   const claims = presentedClaims(request);
   if (!claims) return answer(401, { error: "capability_required" });
   const path = new URL(request.url).pathname;
+  if (path === SESSION_ROUTE) return queues ? serveSession(request, claims, queues.chat(claims.home, claims.chat)) : answer(404, { error: "not_found" });
+  if (claims.kind === "session") return answer(403, { error: "capability_wrong-kind" });
   if ((path === ADMIT_PATH || path === ADMISSION_PATH) && request.method === "POST") {
     if (claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
     if (!admissionFor) return answer(404, { error: "not_found" });
