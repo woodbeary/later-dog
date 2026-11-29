@@ -99,8 +99,8 @@ const attachments = new WeakMap<WebSocket, Attachment>();
 const LEGACY_HELLO: PoolHello = { numbered: false, input: 0, missed: 0 };
 export const poolHello = (socket: WebSocket): PoolHello => attachments.get(socket)?.hello ?? LEGACY_HELLO;
 
-export interface PoolStreamCounts { reattached: number; duplicatesDropped: number; gaps: number; missedFrames: number; inputResent: number; lost: number }
-const counts: PoolStreamCounts = { reattached: 0, duplicatesDropped: 0, gaps: 0, missedFrames: 0, inputResent: 0, lost: 0 };
+export interface PoolStreamCounts { numbered: number; plain: number; reattached: number; duplicatesDropped: number; gaps: number; missedFrames: number; inputResent: number; lost: number }
+const counts: PoolStreamCounts = { numbered: 0, plain: 0, reattached: 0, duplicatesDropped: 0, gaps: 0, missedFrames: 0, inputResent: 0, lost: 0 };
 export const poolStreamCounts = (): PoolStreamCounts => ({ ...counts });
 
 function helloFrom(frame: { numbered?: unknown; engine?: unknown; input?: unknown; missed?: unknown }): PoolHello {
@@ -198,6 +198,7 @@ export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing:
   let closed = false;
   let rejoining = false;
   const { numbered, engine } = poolHello(first);
+  counts[numbered ? "numbered" : "plain"] += 1;
   const outbox: string[] = [];
   let received = 0;
   let confirmed = 0;

@@ -57,6 +57,7 @@ it("drops a frame it already read and ends the link as lost when frames are miss
   for (const frame of [out(1, "one\n"), out(2, "two\n"), out(2, "two\n"), out(1, "one\n"), out(3, "three\n")]) socket.emit("message", frame, true);
   expect(lines).toEqual(["one", "two", "three"]);
   expect(poolStreamCounts().duplicatesDropped - before.duplicatesDropped).toBe(2);
+  expect(poolStreamCounts().numbered - before.numbered).toBe(1);
   const why = new Promise((resolve) => link.once("close", resolve));
   socket.emit("message", out(5, "five\n"), true);
   expect(await why).toBe("the pool stream skipped output frames 4 to 4");
