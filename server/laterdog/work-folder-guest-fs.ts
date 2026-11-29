@@ -39,27 +39,34 @@ async function guestBinary(box: RunBox): Promise<string> {
   return target;
 }
 
+export const GUEST_DIAGNOSTIC_BYTES = 2048;
+
 export class GuestFsChannel {
   private pending = new Map<string, { resolve: (r: FsReply) => void; reject: (e: Error) => void }>();
   private stopped = false;
   private sequence = 0;
+  private why?: string;
+  private said = "";
   readonly ready: Promise<void>;
-  private fail = () => {};
+  private fail = (_why: string) => {};
   private readonly link: EngineLink;
   constructor(link: EngineLink) {
     this.link = link;
     let started = () => {};
     this.ready = new Promise<void>((resolve, reject) => {
       started = resolve;
-      this.fail = () => {
+      this.fail = (why: string) => {
+        if (!this.stopped) this.why = why;
         this.stopped = true;
         reject(folderError("EIO"));
         for (const request of this.pending.values()) request.reject(folderError("EIO"));
         this.pending.clear();
       };
     });
-    link.on("close", this.fail);
-    link.on("error", this.fail);
+    void this.ready.catch(() => {});
+    link.on("close", (why: unknown) => this.fail(typeof why === "string" && why ? why : "connection closed"));
+    link.on("error", (error: unknown) => this.fail(error instanceof Error ? error.message : "connection failed"));
+    link.on("diagnostic", (text: unknown) => { if (typeof text === "string") this.said = (this.said + text).slice(-GUEST_DIAGNOSTIC_BYTES); });
     link.on("line", (line: string) => {
       try {
         const value = JSON.parse(line);
@@ -70,16 +77,21 @@ export class GuestFsChannel {
         this.pending.delete(id);
         request.resolve(value.response);
       } catch {
-        this.fail();
+        this.fail("the folder helper sent an unreadable reply");
         link.close();
       }
     });
   }
   get closed(): boolean { return this.stopped; }
+  get reason(): string | undefined {
+    if (!this.stopped) return undefined;
+    const said = this.said.trim().replace(/\s+/g, " ");
+    return said ? `${this.why}: ${said}` : this.why;
+  }
   async call(request: FsRequest): Promise<FsReply> {
     if (this.stopped) throw folderError("EIO");
     const id = String(++this.sequence);
-    const timeout = setTimeout(() => this.close(), 90_000);
+    const timeout = setTimeout(() => this.close(`no answer to ${request.op} in 90 s`), 90_000);
     try {
       return await new Promise<FsReply>((resolve, reject) => {
         this.pending.set(id, { resolve, reject });
@@ -90,8 +102,8 @@ export class GuestFsChannel {
       this.pending.delete(id);
     }
   }
-  close(): void {
-    this.fail();
+  close(why = "closed by the home"): void {
+    this.fail(why);
     this.link.close();
   }
 }
@@ -103,6 +115,7 @@ export interface GuestFolderAccess {
 
 export async function openGuestFolder(
   scope: FolderScope, prepare: (computer: string) => Promise<{ folder: MountedGuestFolder; projects: MountedGuestFolder[] }>, sync: SyncFolder,
+  report?: (message: string) => void,
 ): Promise<GuestFolderAccess> {
   const machine = await engineComputer(scope.owner);
   if (!machine.box.computerId) throw folderError("ENODEV");
@@ -113,7 +126,11 @@ export async function openGuestFolder(
   };
   const [binary] = await Promise.all([guestBinary(machine.box), hydrate()]);
   const channel = new GuestFsChannel(processStreamLink(await machine.stream(), "exec " + quote(binary) + " --stdio --root " + quote(scope.id) + " --directory " + quote(scope.path)));
-  const timeout = setTimeout(() => channel.close(), 30_000);
-  try { await channel.ready; } finally { clearTimeout(timeout); }
+  const timeout = setTimeout(() => channel.close("the folder helper did not start in 30 s"), 30_000);
+  try { await channel.ready; }
+  catch (error) {
+    report?.(`Work folder helper for ${scope.path} on ${machine.box.computerId} did not start (${channel.reason ?? "unknown"})`);
+    throw error;
+  } finally { clearTimeout(timeout); }
   return { channel, checkpoint: () => sync(machine, folder, "checkpoint") };
 }

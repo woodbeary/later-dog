@@ -7,7 +7,7 @@ import type { FsReply, FsRequest, GuestFolderAccess } from "./work-folder-guest-
 import type { FolderScope } from "./work-folder-locations.ts";
 import { directoryAttr, folderError, WorkFolderNamespace } from "./work-folder-namespace.ts";
 
-type Channel = { scope: FolderScope; access: Promise<GuestFolderAccess>; handles: number; writers: number; active: number; timer?: NodeJS.Timeout; dirty: number; saved: number; saving?: Promise<void> };
+type Channel = { scope: FolderScope; access: Promise<GuestFolderAccess>; opened?: GuestFolderAccess; handles: number; writers: number; active: number; timer?: NodeJS.Timeout; dirty: number; saved: number; saving?: Promise<void> };
 type ColdCursor = { view: DurableFolderRead; leaf: Awaited<ReturnType<DurableFolderRead["lookup"]>> };
 type Cursor = ColdCursor | { names: string[]; path: string } | { remote: string; channel: Channel; path: string; writable: boolean };
 export const IDLE_CHANNEL_KEPT_MS = 10 * 60_000;
@@ -72,12 +72,37 @@ export class WorkFolderMountRouter {
     }
     throw folderError(request.op === "open" ? "EISDIR" : "EPERM");
   }
+  private lost(channel: Channel): boolean {
+    return channel.opened?.channel.closed === true;
+  }
+  private replaceLost(channel: Channel): void {
+    if (this.channels.get(channel.scope.path) !== channel) return;
+    clearTimeout(channel.timer);
+    delete channel.timer;
+    this.channels.delete(channel.scope.path);
+    const unsaved = channel.dirty - channel.saved;
+    channel.saved = channel.dirty;
+    this.report(`Work folder connection to ${channel.scope.path} was lost (${channel.opened?.channel.reason ?? "closed"}); the next look reconnects${unsaved ? ` and saves ${unsaved} change${unsaved === 1 ? "" : "s"} made before the loss` : ""}`);
+    if (unsaved) {
+      const next = this.getChannel(channel.scope);
+      next.dirty += unsaved;
+      this.idle(next);
+    }
+  }
   private getChannel(scope: FolderScope): Channel {
     let channel = this.channels.get(scope.path);
+    if (channel && this.lost(channel)) {
+      this.replaceLost(channel);
+      channel = this.channels.get(scope.path);
+    }
     if (!channel) {
       const next: Channel = { scope, handles: 0, writers: 0, active: 0, dirty: 0, saved: 0, access: this.open(scope) };
       this.channels.set(scope.path, next);
-      void next.access.catch(() => { if (this.channels.get(scope.path) === next) this.channels.delete(scope.path); });
+      void next.access.then(access => { next.opened = access; }, (error: unknown) => {
+        if (this.channels.get(scope.path) === next) this.channels.delete(scope.path);
+        const code = (error as NodeJS.ErrnoException)?.code;
+        this.report(`Work folder ${scope.path} could not be opened on its computer (${code ? code + " " : ""}${error instanceof Error ? error.message : String(error)})`.replace(/Bearer [^ ]+|https?:\/\/[^ )]+/gi, "[remote]").slice(0, 400));
+      });
       channel = next;
     }
     clearTimeout(channel.timer);
@@ -100,6 +125,10 @@ export class WorkFolderMountRouter {
     if (channel.active || channel.timer) return;
     channel.timer = setTimeout(async () => {
       delete channel.timer;
+      if (this.lost(channel)) {
+        this.replaceLost(channel);
+        return;
+      }
       try {
         await this.save(channel);
         if (!channel.handles && !channel.active && channel.saved === channel.dirty && this.channels.get(channel.scope.path) === channel && !channel.timer) {
@@ -247,7 +276,14 @@ export class WorkFolderMountRouter {
       this.names.update(request.path, false);
       return { ok: true };
     }
-    const channel = handle?.channel ?? this.getChannel(scope);
+    let channel = handle?.channel ?? this.getChannel(scope);
+    if (!handle) {
+      const access = await channel.access.catch(() => null);
+      if (access?.channel.closed) {
+        this.replaceLost(channel);
+        channel = this.getChannel(scope);
+      }
+    }
     clearTimeout(channel.timer);
     delete channel.timer;
     channel.active++;
