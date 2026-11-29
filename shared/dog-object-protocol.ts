@@ -54,6 +54,16 @@ export interface InboxLetter {
 
 export type LetterState = "accepted" | "delivered";
 
+export type InboxBusyWhy = "inbox_full" | "sender_full";
+
+export interface InboxBusyAnswer {
+  error: "busy";
+  why: InboxBusyWhy;
+  waiting: number;
+  limit: number;
+  retryAfterSec: number;
+}
+
 export interface StoredLetter extends InboxLetter {
   seq: number;
   state: LetterState;

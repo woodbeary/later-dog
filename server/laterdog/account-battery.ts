@@ -29,6 +29,7 @@ const MAX_AWAY = 500;
 const MAX_TURNS = 2_000;
 const MAX_PLACED = 2_000;
 const MAX_RAN = 500;
+export const SPREAD_WARM_MS = 30 * 60 * 1000;
 
 export const CONTINUE_AFTER_SWITCH =
   "[later.dog note, not typed by the person: this conversation moved to another account partway through your last turn. " +
@@ -588,8 +589,9 @@ export function switchNotice(input: { to: string; from: string; rest?: Rest; now
   return `Switched to ${to} — ${outOfUsage(from, rest, now, timeZone)}.`;
 }
 
-export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off"; now: number; timeZone?: string }): string {
+export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off" | "room"; now: number; timeZone?: string }): string {
   const { to, from, rest, now, timeZone } = input;
+  if (input.why === "room") return `Running on ${to} — it has more usage left than ${from}, so work is spread across your accounts.`;
   if (input.why === "off") return `Running on ${to} — ${from} is turned off.`;
   if (input.why === "signedOut") return `Running on ${to} — ${from} isn't signed in.`;
   if (rest?.kind === SETUP_STOP && Date.parse(rest.until) > now) return `Running on ${to} — ${from} needs signing in again.`;
@@ -658,6 +660,7 @@ export interface AccountBatteryOptions {
 export class AccountBattery {
   private state: BatteryState;
   private readonly turns = new Map<string, BatteryTurn>();
+  private readonly lastTurn = new Map<string, number>();
   private readonly now: () => number;
   private readonly options: AccountBatteryOptions;
   private shownOrder = "";
@@ -714,21 +717,26 @@ export class AccountBattery {
     const resting = this.resting(accounts);
     const current = threadId ? this.state.away[threadId]?.on ?? this.state.ran[threadId]?.on : undefined;
     const pinned = dog ? dog.pinned === true : threadId ? this.options.pinned?.(threadId) === true : false;
-    const stay = threadId ? this.stayOn(threadId, selection) : undefined;
+    const stay = threadId ? this.stayOn(threadId, selection, accounts) : undefined;
     const pastPlan = threadId ? this.picksPastPlan(threadId, selection, accounts) : false;
+    const spread = threadId && this.enabled && this.options.config()?.auto === true && !handPicked ? threadId : undefined;
+    const warm = spread !== undefined && this.now() - (this.lastTurn.get(spread) ?? Number.NEGATIVE_INFINITY) < SPREAD_WARM_MS;
     return {
       chosen: selection, accounts, keepGoing: this.enabled, resting, now: this.now(),
       order: batterySequence({ config: this.options.config(), accounts, resting, now: this.now() }),
       ...(this.options.usage ? { usage: this.options.usage } : {}), ...(current ? { current } : {}),
       ...(handPicked ? { handPicked } : {}), ...(preferred ? { preferred } : {}), ...(pinned ? { pinned } : {}),
-      ...(stay ? { stay } : {}), ...(pastPlan ? { pastPlan } : {}),
+      ...(stay ? { stay } : {}), ...(pastPlan ? { pastPlan } : {}), ...(spread ? { spread } : {}), ...(warm ? { warm } : {}),
     };
   }
 
-  private stayOn(threadId: string, selection: ModelSelection): string | undefined {
+  private stayOn(threadId: string, selection: ModelSelection, accounts: readonly BatteryAccount[]): string | undefined {
     const away = this.state.away[threadId];
-    if (!away?.on || away.from !== selection.instanceId || away.on === selection.instanceId || (away.why ?? "limit") !== "limit") return undefined;
-    return away.on;
+    if (!away?.on || away.from !== selection.instanceId || away.on === selection.instanceId) return undefined;
+    const why = away.why ?? "limit";
+    if (why === "limit") return away.on;
+    if (why === "off") return undefined;
+    return accounts.find((account) => account.instanceId === selection.instanceId)?.signedIn === true ? undefined : away.on;
   }
 
   private picksPastPlan(threadId: string, selection: ModelSelection, accounts: readonly BatteryAccount[]): boolean {
@@ -919,6 +927,9 @@ export class AccountBattery {
     this.turns.delete(threadId);
     this.turns.set(threadId, turn);
     if (this.turns.size > MAX_TURNS) this.turns.delete(this.turns.keys().next().value!);
+    this.lastTurn.delete(threadId);
+    this.lastTurn.set(threadId, this.now());
+    if (this.lastTurn.size > MAX_TURNS) this.lastTurn.delete(this.lastTurn.keys().next().value!);
   }
 
   pendingThreads(): string[] {
@@ -956,6 +967,13 @@ export class AccountBattery {
     const to = choice.kind === "waiting" ? undefined : input.accounts.find((account) => account.instanceId === choice.run.instanceId);
     if (!from || !to || to.instanceId === from.instanceId) return null;
     return { turn, from, to, rest: this.restOf(from, input.accounts, input.selection.model), reason: setup ? SETUP_STOP : "usage_limit" };
+  }
+
+  signedInAgain(instanceId: string): boolean {
+    if (this.state.resting[instanceId]?.kind !== SETUP_STOP) return false;
+    delete this.state.resting[instanceId];
+    this.save();
+    return true;
   }
 
   needsSetup(instanceId: string): Rest {
@@ -1025,6 +1043,7 @@ export class AccountBattery {
     if (away?.on === ranOn) return paying;
     const from = find(selection.instanceId);
     const rest = from ? this.restOf(from, accounts, selection.model) : undefined;
+    const roomier = !rest && this.decide(selection, accounts, threadId).kind === "spreading";
     const why: Blocked = from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : rest?.kind === SETUP_STOP ? "signIn" : "limit";
     this.state.away[threadId] = away?.from === selection.instanceId
       ? { ...away, on: ranOn, why: away.why ?? why }
@@ -1033,7 +1052,7 @@ export class AccountBattery {
     const engines = rest && Date.parse(rest.until) > this.now() && recharges(from, rest) ? crossEngineNotice(from, find(ranOn), "Running") : undefined;
     return joined(engines ?? routedNotice({
       to: name(ranOn), from: name(selection.instanceId), rest,
-      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : undefined, now: this.now(),
+      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : roomier ? "room" : undefined, now: this.now(),
     }), paying);
   }
 

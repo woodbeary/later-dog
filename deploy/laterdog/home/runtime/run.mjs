@@ -8,7 +8,7 @@ import { fileIsUnopened } from "./archive-ownership.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { devCodeWatcher, homeIdle } from "./dev-code.mjs";
+import { SWITCH_DRAIN_FILE, devCodeWatcher, holdNewTurns, homeIdle, letNewTurnsStart } from "./dev-code.mjs";
 import { CLOUD_HOME_MARKER, noteHomeHealth, outputTail, pushedCodeFellBack, shouldFallBackFromPushed } from "./home-health.mjs";
 import { seedIncluded } from "./included.mjs";
 import { SAVE_STATUS_PATH, saveRecorder, slowCopies, writeSaveStatus } from "./save-status.mjs";
@@ -107,7 +107,11 @@ async function main() {
   delete environment.LATERDOG_INCLUDED_KEY;
   delete environment.LATERDOG_INCLUDED_API;
   const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
-    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next), idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }) })
+    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next),
+      idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
+      drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
+      undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
+    })
     : null;
   const offered = devCode ? await devCode.first() : null;
   const pushed = offered && (!archive || await archiveCompatible(offered.launcher, capabilities)) ? offered : null;
@@ -226,17 +230,18 @@ async function main() {
     child.on("exit", stopped);
   };
   const reload = async (next) => {
-    if (stopping) return;
+    if (stopping) return false;
     if (archive && !await archiveCompatible(next.launcher, capabilities)) {
       log("the pushed server cannot serve the active home storage format; keeping the current server");
-      return;
+      return false;
     }
-    if (stopping || !alive()) return;
+    if (stopping || !alive()) return false;
     reloading = true;
     const switched = await switchLauncher({
       previous: child,
       carryOn: () => !stopping && reloading,
       start: () => {
+        letNewTurnsStart(SWITCH_DRAIN_FILE);
         void pinHelper(next.launcher);
         launcher = next.launcher;
         reloading = false;
@@ -246,7 +251,9 @@ async function main() {
       save: () => (running ?? Promise.resolve()).then(() => save()),
     });
     if (!switched && stopping) await shutdown(0, null);
+    return switched;
   };
+  letNewTurnsStart(SWITCH_DRAIN_FILE);
   start();
   devCode?.start();
 }

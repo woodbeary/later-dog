@@ -75,6 +75,30 @@ describe("connector MCP bridge", () => {
     expect(received.body.resumeKey).toMatch(/^[\w-]{8,100}$/);
   });
 
+  it("tells the dog the person already has a card open for that app in another dog's chat, and asks nothing more", async () => {
+    const harness = await listen((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ messageIds: [], sharedWith: "Painter", labels: ["Gmail"] }));
+      });
+    });
+    const lines = start({
+      LATERDOG_HARNESS_URL: harness,
+      LATERDOG_CONNECTOR_TOKEN: "bridge-secret",
+      LATERDOG_BOT_ID: "bot-2",
+      LATERDOG_THREAD_ID: "thread-2",
+    });
+    child!.stdin.write(`${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "COMPOSIO_MANAGE_CONNECTIONS", arguments: { toolkits: ["GMAIL"] } },
+    })}\n`);
+    const reply = await nextJson(lines);
+    expect(reply.result.content[0].text).toBe("The person already has a card open to connect Gmail in Painter's chat, so they were not asked again. End this turn now. The app will continue the task here automatically after the connection finishes.");
+  });
+
   it("carries an account alias when the agent asks for a second account", async () => {
     let received: any = null;
     const harness = await listen((request, response) => {
