@@ -47,7 +47,7 @@ export function legacyWorkFolderScope(home, placement) {
   if (!placement || placement.mode !== "legacy") return undefined;
   const mounts = folderMounts(home, { ...placement, mode: "folders" });
   const visible = new Map(mounts.filter(mount => !mount.path.startsWith(".")).map(mount => [mount.path, mount.directory ? mount.source : "loose"]));
-  return path => {
+  return Object.assign(path => {
     const [top, kind, dog, thread] = path.split("/");
     if (top === ".laterdog") {
       if (kind === "workspaces" && dog) return top + "/" + kind + "/" + dog;
@@ -55,17 +55,17 @@ export function legacyWorkFolderScope(home, placement) {
       return null;
     }
     return visible.get(top) ?? null;
-  };
+  }, { visible: Object.fromEntries(visible) });
 }
 
 export function folderExclusions(mounts) {
   const excluded = new Set(mounts.map(mount => mount.path));
   if (mounts.length) excluded.add(".laterdog/checkpoints");
-  return path => {
+  return Object.assign(path => {
     if (excluded.has(path)) return true;
     const levels = path.split("/");
     return excluded.has(levels[0]) || levels.length > 1 && excluded.has(levels[0] + "/" + levels[1]);
-  };
+  }, { paths: [...excluded] });
 }
 
 function ready(program, args, options) {
