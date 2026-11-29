@@ -54,7 +54,7 @@ it("records independent turns and room speakers through the shared control fixtu
     const roomDigests = transcript.messages.filter((row: WireMessage) => row.kind === "digest");
     expect(roomDigests.length).toBeGreaterThan(0);
     for (const row of roomDigests) expect([first.id, second.id]).toContain(row.from?.botId);
-    const db = new DatabaseSync(join(fixture.info.dataDir, "messages.db"), { readOnly: true });
+    const db = new DatabaseSync(join(fixture.info.dataDir, "home-state.db"), { readOnly: true });
     try {
       expect(db.prepare("SELECT COUNT(*) AS count FROM command_receipts WHERE kind = 'digest.append' AND key LIKE ?").get(`${first.activeTaskId}:%`)?.count).toBe(2);
     } finally { db.close(); }

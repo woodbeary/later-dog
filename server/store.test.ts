@@ -443,7 +443,7 @@ describe("Store", () => {
     const before = structuredClone(store.messagesFor(threadId));
     const changes = vi.fn();
     store.onChange(changes);
-    const database = new DatabaseSync(join(DATA_DIR, "messages.db"));
+    const database = new DatabaseSync(join(DATA_DIR, "home-state.db"));
     const failReceipts = () => database.exec("CREATE TRIGGER reject_test_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END");
     const allowReceipts = () => database.exec("DROP TRIGGER reject_test_receipt");
     const append = () => store.appendMessage(threadId, { role: "bot", kind: "text", text: "Recorded work" }, { kind: "test.append", key: threadId });

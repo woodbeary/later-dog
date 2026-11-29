@@ -3,7 +3,7 @@ import { projectPreviousCloudBackup } from "./previous-backup-compat.mjs";
 import { randomBytes } from "node:crypto";
 import { createArchiver, serveArchive } from "./archive.mjs";
 import { launcherOwnsNoFile } from "./archive-launcher.mjs";
-import { archiveCompatible } from "./archive-capability.mjs";
+import { archiveCompatible, takesMessagesLater } from "./archive-capability.mjs";
 import { fileIsUnopened } from "./archive-ownership.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -14,11 +14,12 @@ import { seedIncluded } from "./included.mjs";
 import { SAVE_STATUS_PATH, saveRecorder, slowCopies, writeSaveStatus } from "./save-status.mjs";
 import { RESTORE_POINTS, appRelease, upgradeFrom, upgradeKeeper } from "./restore-points.mjs";
 import { FINAL_SAVE_MS, collectGarbageWithin, createHttpStore, settleWithin, snapshot } from "./sync.mjs";
-import { restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
+import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, messagesCanComeLater, restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
 import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
 import { holdStopsWhileRestoring } from "./restore-signals.mjs";
+import { excludingAlso, mayCarryMessages, readCarryNote } from "./messages-carry.mjs";
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
 
 const DATA = process.env.HOME || "/data";
@@ -36,6 +37,7 @@ const FINAL_SAVE_BUDGET_MS = FINAL_SAVE_MS - 30_000;
 const GC_EVERY_SAVES = Number(process.env.LATERDOG_GC_EVERY_SAVES || 30);
 const CLEANUP_BUDGET_MS = 15_000;
 const KEPT_RESTORE_POINTS = Number(process.env.LATERDOG_RESTORE_POINTS || RESTORE_POINTS);
+const RESTORE_PARALLEL = Number(process.env.LATERDOG_RESTORE_PARALLEL || BOOT_RESTORE_PARALLEL);
 const APP = appRelease();
 
 function log(message) {
@@ -62,6 +64,7 @@ async function main() {
   let manifest = null;
   let upgraded = null;
   let restoring = null;
+  let messagesLater = false;
   if (store) {
     const restoreStore = placement?.mode === "folders" ? { ...store, async manifest() {
       const current = await store.manifest();
@@ -71,8 +74,17 @@ async function main() {
     const held = holdStopsWhileRestoring({ log });
     const read = await restoreUntilDone(async () => ({ manifest: await restoreStore.manifest() }), { log });
     manifest = read.manifest;
-    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(), scratch: MEMORY_SCRATCH, log }) : null;
+    messagesLater = messagesCanComeLater(manifest);
+    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
     const booted = restoring ? await restoring.boot : null;
+    const servingFrom = Date.now();
+    if (restoring?.pending().has(MESSAGES_DB)) {
+      void restoring.want([MESSAGES_DB]).then(() => {
+        const line = `messages.db is back ${Math.round((Date.now() - servingFrom) / 100) / 10} s after the files needed to start; the home served meanwhile`;
+        log(line);
+        noteHomeHealth(HEALTH_DIR, line, { owner, home: DATA });
+      });
+    }
     const signalled = held.release();
     upgraded = upgradeFrom(manifest, APP);
     const restoredLine = booted ? `restored ${booted.files} files needed to start in ${Math.round(booted.ms / 1000)} s after ${booted.attempts} attempt(s); ${restoring.pending().size} more come back while the home serves` : "a new home: nothing to restore";
@@ -91,6 +103,12 @@ async function main() {
   if (included === "seeded" || included === "replaced") log("included later.dog AI, voice and decisions are ready");
   if (store && !await archiveCompatible(LAUNCHER, capabilities)) throw new Error("the image cannot serve the active home storage format");
   const environment = { ...process.env };
+  if (messagesLater && restoring?.pending().has(MESSAGES_DB)) environment.LATERDOG_MESSAGES_LATER = "1";
+  const readyFor = async (next) => {
+    if (!restoring?.pending().has(MESSAGES_DB) || await takesMessagesLater(next)) return;
+    log("this server reads messages.db as it starts; starting it once messages.db is back");
+    await restoring.want([MESSAGES_DB]);
+  };
   const archiveCodexSessions = process.env.LATERDOG_ARCHIVE_CODEX_SESSIONS === "1";
   const archiver = store ? createArchiver({ root: DATA, store, owner: dogOwner(), log, archiveCodexSessions, canRemove: async (file, entry) => {
     const launcher = child;
@@ -140,15 +158,36 @@ async function main() {
   const restorePoints = upgradeKeeper(store, upgraded, { app: APP, limit: KEPT_RESTORE_POINTS, log });
   const saveStatus = saveRecorder({ write: (status) => writeSaveStatus(SAVE_STATUS_PATH, status) });
   let restoredAll = !restoring;
+  let messagesSavedFrom = null;
+  let saveEngine = null;
+  const willCarryMessages = async () => mayCarryMessages({
+    note: await readCarryNote(HEALTH_DIR),
+    savedFrom: messagesSavedFrom,
+    entry: manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB),
+    serverTakesMessagesLater: await takesMessagesLater(launcher),
+  });
   const save = ({ final = false } = {}) => {
     if (!store || (!final && !restoredAll) || !existsSync(join(DATA, CLOUD_HOME_MARKER))) return Promise.resolve();
     if (running) return running;
+    const saveStarted = Date.now();
+    let carriedMessages = false;
     running = restorePoints.keep()
-      .then(() => {
+      .then(async () => {
         void saveStatus.started({ final });
-        const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude, exactScope, carry: restoring && new Map(restoring.pending()), app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
-        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
-          if (!(error instanceof SaveEngineFailed)) throw error;
+        const carry = new Map(restoring ? restoring.pending() : []);
+        let saveExclude = exclude;
+        const entry = manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB);
+        if (final && !carry.has(MESSAGES_DB) && entry && await willCarryMessages()) {
+          carry.set(MESSAGES_DB, entry);
+          saveExclude = excludingAlso(exclude, MESSAGES_DB);
+          carriedMessages = true;
+          const line = "the last save keeps messages.db as last saved: every chat's object holds what was written since, and the next start brings it back from them";
+          log(line);
+          noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+        }
+        const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude: saveExclude, exactScope, carry: carry.size ? carry : null, app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
+        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL, onEngine: (child) => { saveEngine = final ? null : child; } }).catch((error) => {
+          if (!(error instanceof SaveEngineFailed) || (stopping && !final)) throw error;
           log(`${error.message}; this save runs in the home's own process`);
           return snapshot(DATA, store, manifest, { ...options, engine: "node" });
         });
@@ -158,6 +197,7 @@ async function main() {
         for (const line of slowCopies(result.copies)) log(line);
         manifest = result.manifest;
         resumeAfter = result.resumeAfter;
+        if (!carriedMessages && !result.deferred && !result.unsaved.includes(MESSAGES_DB) && manifest?.entries.some((candidate) => candidate.path === MESSAGES_DB)) messagesSavedFrom = saveStarted;
         if (result.written) log(`saved (${result.uploaded} changed files)`);
         if (result.unsaved.length) log(`could not save ${result.unsaved.length} file(s) this time, first ${result.unsaved[0]} (${result.unsavedReason}); the next save tries again`);
         if (result.deferred) log(`${result.deferred} changed file(s) wait for the next save, which carries on where this one stopped`);
@@ -196,6 +236,12 @@ async function main() {
       devCode?.stop();
       await archive?.close();
       await restoring?.stop();
+      if (running && saveEngine && saveEngine.exitCode === null && await willCarryMessages()) {
+        const line = "stopping: the save under way is cut short, since the last save keeps messages.db as last saved";
+        log(line);
+        noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+        saveEngine.kill("SIGKILL");
+      }
       const finished = await settleWithin((running ?? Promise.resolve()).then(() => save({ final: true })), FINAL_SAVE_MS);
       if (finished === "late") log(`the last save did not finish within ${FINAL_SAVE_MS / 1000} seconds; stopping anyway`);
       await folderMount?.stop();
@@ -241,6 +287,7 @@ async function main() {
       log("the pushed server cannot serve the active home storage format; keeping the current server");
       return false;
     }
+    await readyFor(next.launcher);
     if (stopping || !alive()) return false;
     reloading = true;
     const switched = await switchLauncher({
@@ -260,6 +307,7 @@ async function main() {
     return switched;
   };
   letNewTurnsStart(SWITCH_DRAIN_FILE);
+  await readyFor(launcher);
   start();
   devCode?.start();
 }

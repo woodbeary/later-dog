@@ -12,6 +12,7 @@ import type { BotProfilePatch } from "./bot-profile.ts";
 import { peerAllowKey, type PeerAction } from "./peer-approval-key.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
+import { openForWork } from "./laterdog/chat-index.ts";
 import { runCommand, type Command } from "./commands.ts";
 import { dogFiles, workspaceDir } from "./workspace.ts";
 import type { Destination } from "./surface.ts";
@@ -484,6 +485,7 @@ export const DEFAULT_THREAD_CACHE_MAX_MESSAGES = 40_000;
 export const LEAN_THREAD_CACHE_MAX_THREADS = 64;
 export const LEAN_THREAD_CACHE_MAX_MESSAGES = 10_000;
 export const LEAN_CACHE_BELOW_BYTES = 4 * 1024 ** 3;
+export const CLOUD_HOME_THREAD_CACHE: ThreadCacheLimits = { maxThreads: 1_024, maxMessages: 160_000 };
 
 export interface ThreadCacheLimits {
   availableMemory?: () => number;
@@ -1462,6 +1464,16 @@ export class Store {
       prev = m.id;
     }
     return messages;
+  }
+
+  keptTail(threadId: string, limit: number): { messages: Message[]; complete: boolean } | null {
+    if (this.threads.has(threadId)) return { messages: this.messagesTail(threadId, limit).messages, complete: true };
+    return mdb.readKeptTail(threadId, limit);
+  }
+
+  openInTail(threadId: string, limit: number): boolean {
+    const local = () => this.messagesTail(threadId, limit).messages.some(openForWork);
+    return this.threads.has(threadId) ? local() : mdb.openInTail(threadId, limit, local);
   }
 
   messagesTail(threadId: string, limit: number): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {

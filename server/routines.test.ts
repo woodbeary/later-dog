@@ -2931,3 +2931,17 @@ describe("a chat's routine runs", () => {
     expect(h.manager.runForThread("thread-1")).toMatchObject({ status: "failed" });
   });
 });
+
+describe("schedules kept by the dog objects", () => {
+  it("writes the routines file only when an object's next run differs from the home's", () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Daily", prompt: "Check", botId: "dog-1", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+    const file = h.options.file!;
+    const written = () => statSync(file).mtimeMs + ":" + readFileSync(file, "utf8").length;
+    writeFileSync(file, readFileSync(file, "utf8"));
+    const before = written();
+    expect(h.manager.mirrorObjectSchedules([{ id: routine.id, nextRunAt: routine.nextRunAt }])).toBe(0);
+    expect(written()).toBe(before);
+    expect(h.manager.mirrorObjectSchedules([{ id: routine.id, nextRunAt: (routine.nextRunAt ?? 0) + 60_000 }])).toBe(1);
+  });
+});

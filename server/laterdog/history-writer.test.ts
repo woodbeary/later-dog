@@ -67,7 +67,7 @@ function write(database: DatabaseSync, threadId: string, id: string, text: strin
   database.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, 'user', 'text', ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json, text = excluded.text")
     .run(threadId, id, at, text, json);
   database.prepare("INSERT INTO thread_state (thread_id, active_leaf_id) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id").run(threadId, id);
-  noteHistoryMessage(database, threadId, id);
+  noteHistoryMessage(database, threadId, id, json, at);
   noteHistoryChat(database, threadId, false);
 }
 
@@ -304,6 +304,26 @@ describe("history writer after a crash", () => {
     expect((saved.prepare("SELECT active_leaf_id FROM thread_state WHERE thread_id = 'chat-r'").get() as { active_leaf_id: string }).active_leaf_id).toBe("m4");
     expect((await remote.chatFor(HOME, "chat-r").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m2", "m3", "m4"]);
     expect(after.instance.state().verify).toMatchObject({ checked: 1, repaired: 1, failures: 0 });
+  });
+
+  it("sends a write the restored messages.db never got from the outbox's own copy instead of deleting it from the chat object", async () => {
+    const remote = objects();
+    const live = localDatabase();
+    const first = writer(live, remote, ["chat-o"]);
+    first.instance.setMode("object-writer");
+    write(live, "chat-o", "m1", "one", 101);
+    await first.instance.idle();
+    remote.setDown(true);
+    write(live, "chat-o", "m2", "two, written after messages.db was saved", 102);
+    const outboxOnly = restoredFrom(live);
+    outboxOnly.prepare("DELETE FROM messages WHERE id = 'm2'").run();
+    remote.setDown(false);
+    const after = writer(outboxOnly, remote, ["chat-o"]);
+    after.instance.setMode("object-writer");
+    await after.instance.idle();
+    expect((await remote.chatFor(HOME, "chat-o").pageBefore(null, 10)).rows.map((row) => [row.id, JSON.parse(row.json).text])).toEqual([["m1", "one"], ["m2", "two, written after messages.db was saved"]]);
+    await after.instance.verify();
+    expect(ids(outboxOnly, "chat-o")).toEqual(["m1", "m2"]);
   });
 
   it("never writes the home's older copy over the chat object, and sends back what the object never got", async () => {

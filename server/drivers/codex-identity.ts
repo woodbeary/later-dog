@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { userHome } from "../env-path.ts";
-import { killCliTree, spawnCli } from "../procs.ts";
+import { killCliTree, resolveCli, spawnCli } from "../procs.ts";
+import { warmExecutable } from "../laterdog/warm-executable.ts";
 
 const MAX_OUTPUT = 16_384;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -20,6 +21,7 @@ export async function codexAccountEmail(
 ): Promise<string | null> {
   const cwd = env.HOME || env.USERPROFILE || homedir();
   if (!isAbsolute(cwd) || !codexHome(env)) return null;
+  await warmExecutable(resolveCli(cli, [], env as NodeJS.ProcessEnv).command, env as NodeJS.ProcessEnv);
   return new Promise((resolveEmail) => {
     let child: ReturnType<typeof spawnCli>;
     try {

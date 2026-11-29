@@ -1480,6 +1480,8 @@ export class RoutineManager {
 
   mirrorObjectSchedules(views: ReadonlyArray<{ id: string; nextRunAt: number | null }>): number {
     const changed: Routine[] = [];
+    const byId = new Map(this.routines.map((routine) => [routine.id, routine]));
+    if (!views.some((view) => { const routine = byId.get(view.id); return Boolean(routine?.enabled) && routine!.nextRunAt !== view.nextRunAt; })) return 0;
     this.commitMutation(() => {
       for (const view of views) {
         const routine = this.routines.find((candidate) => candidate.id === view.id);
