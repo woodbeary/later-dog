@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MESSAGES_CARRY_FILE, excludingAlso, mayCarryMessages, readCarryNote } from "../runtime/messages-carry.mjs";
+import { MESSAGES_CARRY_FILE, MESSAGES_SAVES_FILE, excludingAlso, mayCarryMessages, mayLeaveMessagesOut, readCarryNote, readMessagesSaves } from "../runtime/messages-carry.mjs";
 
 const made: string[] = [];
 afterEach(() => { for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -32,5 +32,21 @@ describe("the last save before a stop and messages.db", () => {
     expect(both.paths).toEqual(["site", ".laterdog/messages.db"]);
     expect([both(".laterdog/messages.db"), both("site/a"), both(".laterdog/home-state.db")]).toEqual([true, true, false]);
     expect(excludingAlso(undefined, ".laterdog/messages.db").paths).toEqual([".laterdog/messages.db"]);
+  });
+
+  it("leaves messages.db out of every save only on the owner's word, while the objects hold every chat and nothing too big for them was ever written", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-saves-"));
+    made.push(dir);
+    expect(await readMessagesSaves(dir)).toEqual({ save: true });
+    writeFileSync(join(dir, MESSAGES_SAVES_FILE), JSON.stringify({ save: false, changedAt: 1 }));
+    expect(await readMessagesSaves(dir)).toEqual({ save: false });
+    const yes = { saves: { save: false }, note: { objectsHoldEveryChat: true, unsendableAt: 9, unsendableSince: null }, serverRebuilds: true };
+    expect(mayLeaveMessagesOut(yes)).toBe(true);
+    expect(mayLeaveMessagesOut({ ...yes, note: { objectsHoldEveryChat: true, unsendableAt: 9 } })).toBe(true);
+    expect(mayLeaveMessagesOut({ ...yes, saves: { save: true } })).toBe(false);
+    expect(mayLeaveMessagesOut({ ...yes, serverRebuilds: false })).toBe(false);
+    expect(mayLeaveMessagesOut({ ...yes, note: { objectsHoldEveryChat: false, unsendableAt: 9, unsendableSince: null } })).toBe(false);
+    expect(mayLeaveMessagesOut({ ...yes, note: { objectsHoldEveryChat: true, unsendableAt: 9, unsendableSince: 4 } })).toBe(false);
+    expect(mayLeaveMessagesOut({ ...yes, note: null })).toBe(false);
   });
 });

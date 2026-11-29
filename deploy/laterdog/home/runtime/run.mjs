@@ -3,7 +3,7 @@ import { projectPreviousCloudBackup } from "./previous-backup-compat.mjs";
 import { randomBytes } from "node:crypto";
 import { createArchiver, serveArchive } from "./archive.mjs";
 import { launcherOwnsNoFile } from "./archive-launcher.mjs";
-import { archiveCompatible, takesMessagesLater } from "./archive-capability.mjs";
+import { archiveCompatible, rebuildsMessages, takesMessagesLater } from "./archive-capability.mjs";
 import { fileIsUnopened } from "./archive-ownership.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
 import { holdStopsWhileRestoring } from "./restore-signals.mjs";
-import { excludingAlso, mayCarryMessages, readCarryNote } from "./messages-carry.mjs";
+import { MESSAGES_REBUILDING, excludingAlso, mayCarryMessages, mayLeaveMessagesOut, readCarryNote, readMessagesSaves } from "./messages-carry.mjs";
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
 
 const DATA = process.env.HOME || "/data";
@@ -59,12 +59,13 @@ async function main() {
   const placement = store ? await store.workFolderPlacement() : null;
   const mounts = folderMounts(DATA, placement);
   const capabilities = { workFolders: mounts.length > 0 };
-  const exclude = mounts.length ? folderExclusions(mounts) : undefined;
+  const exclude = MESSAGES_REBUILDING.reduce((kept, path) => excludingAlso(kept, path), mounts.length ? folderExclusions(mounts) : undefined);
   const exactScope = legacyWorkFolderScope(DATA, placement);
   let manifest = null;
   let upgraded = null;
   let restoring = null;
   let messagesLater = false;
+  let rebuildable = false;
   if (store) {
     const restoreStore = placement?.mode === "folders" ? { ...store, async manifest() {
       const current = await store.manifest();
@@ -75,6 +76,7 @@ async function main() {
     const read = await restoreUntilDone(async () => ({ manifest: await restoreStore.manifest() }), { log });
     manifest = read.manifest;
     messagesLater = messagesCanComeLater(manifest);
+    rebuildable = messagesLater && !manifest.entries.some((entry) => entry.path === MESSAGES_DB);
     restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
     const booted = restoring ? await restoring.boot : null;
     const servingFrom = Date.now();
@@ -105,6 +107,16 @@ async function main() {
   const environment = { ...process.env };
   if (messagesLater && restoring?.pending().has(MESSAGES_DB)) environment.LATERDOG_MESSAGES_LATER = "1";
   const readyFor = async (next) => {
+    delete environment.LATERDOG_MESSAGES_REBUILD;
+    if (rebuildable && !existsSync(join(DATA, MESSAGES_DB))) {
+      if (await rebuildsMessages(next)) {
+        environment.LATERDOG_MESSAGES_LATER = environment.LATERDOG_MESSAGES_REBUILD = "1";
+        return;
+      }
+      delete environment.LATERDOG_MESSAGES_LATER;
+      log("this server cannot bring messages.db back from the chat objects; it starts with an empty one and fills each chat from its object as it checks it");
+      return;
+    }
     if (!restoring?.pending().has(MESSAGES_DB) || await takesMessagesLater(next)) return;
     log("this server reads messages.db as it starts; starting it once messages.db is back");
     await restoring.want([MESSAGES_DB]);
@@ -166,6 +178,12 @@ async function main() {
     entry: manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB),
     serverTakesMessagesLater: await takesMessagesLater(launcher),
   });
+  let leftOut = false;
+  const leavesMessagesOut = async () => mayLeaveMessagesOut({
+    saves: await readMessagesSaves(HEALTH_DIR),
+    note: await readCarryNote(HEALTH_DIR),
+    serverRebuilds: await rebuildsMessages(launcher),
+  });
   const save = ({ final = false } = {}) => {
     if (!store || (!final && !restoredAll) || !existsSync(join(DATA, CLOUD_HOME_MARKER))) return Promise.resolve();
     if (running) return running;
@@ -177,7 +195,15 @@ async function main() {
         const carry = new Map(restoring ? restoring.pending() : []);
         let saveExclude = exclude;
         const entry = manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB);
-        if (final && !carry.has(MESSAGES_DB) && entry && await willCarryMessages()) {
+        const leaving = !carry.has(MESSAGES_DB) && await leavesMessagesOut();
+        if (leaving !== leftOut) {
+          leftOut = leaving;
+          const line = leaving ? "saves leave messages.db out: every chat's object holds every message, and a restart brings messages.db back from them" : "saves copy messages.db again";
+          log(line);
+          noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+        }
+        if (leaving) saveExclude = excludingAlso(exclude, MESSAGES_DB);
+        else if (final && !carry.has(MESSAGES_DB) && entry && await willCarryMessages()) {
           carry.set(MESSAGES_DB, entry);
           saveExclude = excludingAlso(exclude, MESSAGES_DB);
           carriedMessages = true;

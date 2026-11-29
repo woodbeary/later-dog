@@ -269,6 +269,13 @@ function open(): DatabaseSync {
   return db;
 }
 
+export function openMessagesFile(file: string): DatabaseSync {
+  const database = new DatabaseSync(":memory:");
+  database.prepare("ATTACH DATABASE ? AS mirror").run(file);
+  ensureMirrorTables(database);
+  return database;
+}
+
 export function moveHomeStateBack(): MovedRows {
   const database = db();
   if (mirrorPlace !== "messages") throw new HistoryMirrorRestoring("messages.db is still coming back");

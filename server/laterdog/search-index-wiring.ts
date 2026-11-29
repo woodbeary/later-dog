@@ -476,6 +476,11 @@ export class SearchIndexWiring {
       .slice(0, ask.limit);
   }
 
+  async memoryFiles(dog: string): Promise<Array<{ path: string; text: string; mtime: number }> | null> {
+    if (!this.feed || this.missing(`${MEMORY_CHAT}${dog}`, [dog]).length) return null;
+    return this.deps.client.files({ dog, dogs: [dog] });
+  }
+
   indexSearch(query: string, limit: number, chats?: readonly string[]): Promise<IndexSearchHit[] | null> {
     return this.deps.client.search({ query, limit, ...(chats ? { chats: [...chats] } : {}) });
   }

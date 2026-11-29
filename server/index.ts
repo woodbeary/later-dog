@@ -12,7 +12,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { existsSync, readFileSync, readdirSync, realpathSync, mkdirSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { writeFileAtomic } from "./atomic.ts";
-import { rm as removeDirectory } from "node:fs/promises";
+import { rm as removeDirectory, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
 import { extname, join } from "node:path";
@@ -332,9 +332,11 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { openMessagesFile, answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
+import { MESSAGES_REBUILD_ENV, rebuildUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
+import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
 import { warmExecutable } from "./laterdog/warm-executable.ts";
@@ -1219,6 +1221,16 @@ const historyAudit = historyWriter ? new HistoryAudit({
   log: (line) => console.log(line),
 }) : null;
 if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
+if (historyWriter && process.env[MESSAGES_REBUILD_ENV] === "1" && !messagesMirrorReady()) {
+  void rebuildUntilDone({
+    file: join(DATA_DIR, "messages.db"),
+    open: openMessagesFile,
+    chats: () => [...store.knownThreadIds(), ...historyDatabase.read(coveredHistory).keys()],
+    page: (threadId, after, limit) => historyWriter.pageAfter(threadId, after, limit),
+    memory: () => rebuiltMemoryFiles(store.bots.map((bot) => bot.id), (dog) => searchIndex?.memoryFiles(dog) ?? Promise.resolve(null), (dog, path) => stat(join(workspaceDir(dog), path)).catch(() => null)),
+    log: (line) => console.log(line),
+  });
+}
 const objectsHoldEveryChat = () => coordinatorSetting.history === "object-writer" && historyCovers(coordinatorSetting, null);
 const carryNote = CLOUD_HOME ? messagesCarryNoter(join(DATA_DIR, MESSAGES_CARRY_FILE)) : null;
 if (carryNote) {
@@ -14920,6 +14932,10 @@ ROUTES.push(createHomeStateRoutes({
   audit: () => {
     if (historyAudit) void historyAudit.full();
     return { audit: historyAudit?.state() ?? null };
+  },
+  messagesSaves: (save) => {
+    const file = join(DATA_DIR, MESSAGES_SAVES_FILE);
+    return { ...(save === undefined ? readMessagesSaves(file) : writeMessagesSaves(file, save)), carry: carryNote?.note() ?? null };
   },
 }));
 ROUTES.push(createCoordinatorRoutes({

@@ -13,7 +13,7 @@ describe("telling the home's saver whether messages.db may stay as last saved", 
     const noter = messagesCarryNoter(file, () => clock);
     const read = () => JSON.parse(readFileSync(file, "utf8"));
     noter.start(true);
-    expect(read()).toEqual({ objectsHoldEveryChat: true, unsendableAt: 10 });
+    expect(read()).toEqual({ objectsHoldEveryChat: true, unsendableAt: 10, unsendableSince: null });
     closeMessageDb();
     watchUnsendableWrites(() => noter.unsendable());
     clock = 20;
@@ -23,7 +23,11 @@ describe("telling the home's saver whether messages.db may stay as last saved", 
     appendMessage("big", { id: "b1", role: "bot", kind: "text", text: "x".repeat(1_900_000), at: 2 });
     expect(read().unsendableAt).toBe(30);
     noter.objectsHold(false);
-    expect(read()).toEqual({ objectsHoldEveryChat: false, unsendableAt: 30 });
+    expect(read()).toEqual({ objectsHoldEveryChat: false, unsendableAt: 30, unsendableSince: 30 });
     watchUnsendableWrites(null);
+    clock = 40;
+    const next = messagesCarryNoter(file, () => clock);
+    next.start(true);
+    expect(read()).toEqual({ objectsHoldEveryChat: true, unsendableAt: 40, unsendableSince: 30 });
   });
 });
