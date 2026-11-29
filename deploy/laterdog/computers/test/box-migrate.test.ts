@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inventoryRow, packScript, readPacked, retirementCheck } from "../src/box-migrate";
+import { countTar, inventoryRow, packScript, readPacked, retirementCheck, storedMatches, type MoveRecord } from "../src/box-migrate";
 import { boxRequest } from "../src/box-routes";
 
 const DAY = 24 * 60 * 60_000;
@@ -12,42 +12,65 @@ describe("moving a dog's browser profile to the box", () => {
     expect(inventoryRow({ id: "cmp_2", name: "x", size: "standard", state: "running", createdAt: "", lastActiveAt: "" }, null, now).snapshotDaysLeft).toBeNull();
   });
 
-  it("writes the profile in the box's layout, leaves caches out and counts sites by domain only", () => {
+  it("packs the whole home in the box's layout, leaves caches and engine sign-ins out and counts sites by domain only", () => {
     const script = packScript("dog-1");
-    expect(script).toContain("--transform 's,^chromium,dog-1/chromium,'");
-    expect(script).toContain("--exclude='*/Cache'");
+    expect(script).toContain("--transform 's,^,dog-1/home/,S'");
+    expect(script).toContain("--transform 's,^dog-1/home/\\.config/chromium,dog-1/chromium,S'");
+    expect(script).toContain("-path './.cache'");
+    expect(script).toContain("-name 'node_modules'");
+    expect(script).toContain("auth.json,.credentials.json,oauth_creds.json,acp_token.json");
     expect(script).toContain("select distinct host_key from cookies");
     expect(script).not.toMatch(/select[^\n]*value/);
-    expect(script).toContain("--transform 's,^\\.,dog-1/home/.,'");
-    for (const login of [".config/gh", ".ssh", ".npmrc", ".git-credentials"]) expect(script).toContain(`"$HOME/${login}"`);
+    expect(script).toContain("--null -T /tmp/laterdog-box-move/list");
   });
 
   it("reads what the computer reported and refuses anything partial", () => {
     const sha = "a".repeat(64);
-    expect(readPacked(`sha256 ${sha}\nbytes 1234\nsites 17\ncli gh  npm\npart.000 part.001 `)).toEqual({ sha256: sha, bytes: 1234, sites: 17, cli: ["gh", "npm"], parts: ["part.000", "part.001"] });
+    const report = `sha256 ${sha}\nbytes 1234\nfiles 3\ncontent 900\nlinks 1\nunreadable 0\nsignins 2\nleftout 5000\nsites 17\ncli .config/gh .npmrc\npart.000 part.001 `;
+    expect(readPacked(report)).toEqual({ sha256: sha, bytes: 1234, files: 3, content: 900, links: 1, unreadable: 0, signins: 2, leftOut: 5000, sites: 17, cli: [".config/gh", ".npmrc"], parts: ["part.000", "part.001"] });
     expect(readPacked("none\n")).toBe("none");
-    expect(readPacked(`sha256 nope\nbytes 1\nsites 0\ncli \npart.000`)).toBeNull();
-    expect(readPacked(`sha256 ${sha}\nbytes 1\nsites 0\ncli \n`)).toBeNull();
+    expect(readPacked(report.replace(sha, "nope"))).toBeNull();
+    expect(readPacked(report.replace("files 3\n", ""))).toBeNull();
+    expect(readPacked(`sha256 ${sha}\nbytes 1\nfiles 0\ncontent 0\nlinks 0\n`)).toBeNull();
   });
 
-  it("reports which computers could retire, and never one that woke after its move or was never moved", () => {
+  it("counts the files and bytes inside a stored package, long names included", async () => {
+    const entries = [
+      { name: "dog-1/home/Downloads/report.pdf", type: "0", body: new Uint8Array(1500).fill(7) },
+      { name: `dog-1/home/${"deep/".repeat(30)}note.txt`, type: "0", body: new TextEncoder().encode("hello") },
+      { name: "dog-1/home/link", type: "2", body: new Uint8Array(0) },
+      { name: "dog-1/chromium/Default/Cookies", type: "0", body: new Uint8Array(0) },
+    ];
+    const counted = await countTar(gzip(tar(entries)), "dog-1");
+    expect(counted).toEqual({ files: 3, content: 1505, links: 1, outside: 0 });
+    expect(storedMatches({ files: 3, content: 1505, links: 1 } as never, counted)).toBe(true);
+    expect(storedMatches({ files: 3, content: 1506, links: 1 } as never, counted)).toBe(false);
+    expect((await countTar(gzip(tar([{ name: "other/x", type: "0", body: new Uint8Array(1) }])), "dog-1")).outside).toBe(1);
+  });
+
+  it("reports which computers could retire, with the copy's evidence, and never one that woke after its move or was never moved", () => {
     const now = Date.parse("2026-12-20T00:00:00Z");
     const view = (id: string, state: "sleeping" | "running", lastActiveAt: string) => ({ id, name: id, size: "standard" as const, state, createdAt: "2026-10-01T00:00:00Z", lastActiveAt });
+    const record = (dog: string, computer: string, movedAt: string, extra: Partial<MoveRecord> = {}): MoveRecord => ({ dog, computer, movedAt, sha256: "x", bytes: 10, files: 4, content: 100, links: 0, unreadable: 0, signins: 1, leftOut: 50, sites: 2, cliLogins: [], stored: { files: 4, content: 100, links: 0, outside: 0 }, ...extra });
     const rows = retirementCheck([
-      view("cmp_old", "sleeping", "2026-11-27T10:00:00Z"),
+      view("cmp_old", "sleeping", "2026-11-27T12:01:00Z"),
       view("cmp_woke", "sleeping", "2026-12-01T00:00:00Z"),
       view("cmp_recent", "sleeping", "2026-12-10T00:00:00Z"),
       view("cmp_awake", "running", "2026-11-27T10:00:00Z"),
       view("cmp_never", "sleeping", "2026-11-01T00:00:00Z"),
+      view("cmp_short", "sleeping", "2026-11-27T10:00:00Z"),
     ], [
-      { dog: "a", from: "cmp_old", savedAt: "2026-11-27T12:00:00Z", sha256: "x" },
-      { dog: "b", from: "cmp_woke", savedAt: "2026-11-27T12:00:00Z", sha256: "x" },
-      { dog: "c", from: "cmp_recent", savedAt: "2026-12-15T00:00:00Z", sha256: "x" },
-      { dog: "d", from: "cmp_awake", savedAt: "2026-11-27T12:00:00Z", sha256: "x" },
+      record("a", "cmp_old", "2026-11-27T12:00:00Z"),
+      record("b", "cmp_woke", "2026-11-27T12:00:00Z"),
+      record("c", "cmp_recent", "2026-12-15T00:00:00Z"),
+      record("d", "cmp_awake", "2026-11-27T12:00:00Z"),
+      record("e", "cmp_short", "2026-11-27T12:00:00Z", { stored: { files: 3, content: 90, links: 0, outside: 0 } }),
     ], now);
-    expect(rows.map((row) => [row.computer, row.retirable])).toEqual([["cmp_old", true], ["cmp_woke", false], ["cmp_recent", false], ["cmp_awake", false], ["cmp_never", false]]);
-    expect(rows[1]?.reason).toMatch(/woke after/);
+    expect(rows.map((row) => [row.computer, row.retirable])).toEqual([["cmp_old", true], ["cmp_woke", false], ["cmp_recent", false], ["cmp_awake", false], ["cmp_never", false], ["cmp_short", false]]);
+    expect(rows[0]).toMatchObject({ copiedComplete: true, untouchedSinceMove: true, copied: { files: 4, storedFiles: 4, bytes: 100, storedBytes: 100, signinsLeftWithKeeper: 1 } });
+    expect(rows[1]).toMatchObject({ untouchedSinceMove: false, reason: expect.stringMatching(/woke after/) });
     expect(rows[4]?.reason).toMatch(/not been moved/);
+    expect(rows[5]).toMatchObject({ copiedComplete: false, reason: expect.stringMatching(/does not match/) });
   });
 
   it("only moves computers that belong to the caller", async () => {
@@ -57,3 +80,32 @@ describe("moving a dog's browser profile to the box", () => {
     expect(refused.status).toBe(404);
   });
 });
+
+function tar(entries: Array<{ name: string; type: string; body: Uint8Array }>): Uint8Array {
+  const blocks: Uint8Array[] = [];
+  const header = (name: string, type: string, size: number) => {
+    const block = new Uint8Array(512);
+    block.set(new TextEncoder().encode(name.slice(0, 99)), 0);
+    block.set(new TextEncoder().encode(size.toString(8).padStart(11, "0")), 124);
+    block[156] = type.charCodeAt(0);
+    block.set(new TextEncoder().encode("ustar"), 257);
+    return block;
+  };
+  const padded = (body: Uint8Array) => { const out = new Uint8Array(Math.ceil(body.length / 512) * 512); out.set(body); return out; };
+  for (const entry of entries) {
+    if (entry.name.length > 99) {
+      const long = new TextEncoder().encode(`${entry.name}\0`);
+      blocks.push(header("././@LongLink", "L", long.length), padded(long));
+    }
+    blocks.push(header(entry.name, entry.type, entry.body.length), padded(entry.body));
+  }
+  blocks.push(new Uint8Array(1024));
+  const out = new Uint8Array(blocks.reduce((sum, block) => sum + block.length, 0));
+  let at = 0;
+  for (const block of blocks) { out.set(block, at); at += block.length; }
+  return out;
+}
+
+function gzip(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+}

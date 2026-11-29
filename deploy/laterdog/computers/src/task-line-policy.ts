@@ -9,6 +9,7 @@ export const MACHINE_SIZES = ["small", "large"] as const;
 export type MachineSize = (typeof MACHINE_SIZES)[number];
 
 export const DEFAULT_CAP = 20;
+export const DEFAULT_CEILING = 40;
 export const DEFAULT_IDLE_MINUTES = 5;
 export const MIN_IDLE_MINUTES = 2;
 export const MAX_IDLE_MINUTES = 30;
@@ -23,6 +24,7 @@ export const THREAD_MAX_CHARS = 200;
 
 export interface TaskLineSettings {
   cap: number;
+  ceiling: number;
   idleMinutes: number;
   sizes: Record<MachineSize, Size>;
 }
@@ -86,17 +88,25 @@ export function machinesMax(env: { TASK_MACHINES_MAX?: string }): number {
 }
 
 export function defaultSettings(max: number): TaskLineSettings {
-  return { cap: Math.min(DEFAULT_CAP, max), idleMinutes: DEFAULT_IDLE_MINUTES, sizes: { ...DEFAULT_SIZES } };
+  return { cap: Math.min(DEFAULT_CAP, max), ceiling: Math.min(DEFAULT_CEILING, max), idleMinutes: DEFAULT_IDLE_MINUTES, sizes: { ...DEFAULT_SIZES } };
 }
 
 export function parseSettings(body: unknown, current: TaskLineSettings, max: number): Parsed<TaskLineSettings> {
-  if (!isObject(body)) return bad("invalid_body", 'The body must be a JSON object with "cap", "idleMinutes" or "sizes".');
+  if (!isObject(body)) return bad("invalid_body", 'The body must be a JSON object with "cap", "ceiling", "idleMinutes" or "sizes".');
   const next: TaskLineSettings = { ...current, sizes: { ...current.sizes } };
   if (body.cap !== undefined) {
     if (typeof body.cap !== "number" || !Number.isInteger(body.cap) || body.cap < 1 || body.cap > max) {
       return bad("invalid_cap", `cap must be a whole number from 1 to ${max}.`);
     }
     next.cap = body.cap;
+    if (body.ceiling === undefined) next.ceiling = Math.max(next.ceiling, body.cap);
+  }
+  if (body.ceiling !== undefined) {
+    if (typeof body.ceiling !== "number" || !Number.isInteger(body.ceiling) || body.ceiling < 1 || body.ceiling > max) {
+      return bad("invalid_ceiling", `ceiling must be a whole number from 1 to ${max}.`);
+    }
+    next.ceiling = body.ceiling;
+    next.cap = Math.min(next.cap, body.ceiling);
   }
   if (body.idleMinutes !== undefined) {
     const minutes = body.idleMinutes;
@@ -117,7 +127,8 @@ export function parseSettings(body: unknown, current: TaskLineSettings, max: num
 }
 
 export function clampSettings(settings: TaskLineSettings, max: number): TaskLineSettings {
-  return { ...settings, cap: Math.max(1, Math.min(settings.cap, max)) };
+  const ceiling = Math.max(1, Math.min(settings.ceiling, max));
+  return { ...settings, cap: Math.max(1, Math.min(settings.cap, ceiling)), ceiling };
 }
 
 export function parseTicketRequest(body: unknown): Parsed<TicketRequest> {
@@ -247,9 +258,10 @@ export function settle(snapshot: Snapshot, nameMachine: MachineNamer): Settlemen
     }
     if (machines.size >= settings.cap) {
       const spare = idleMachines().find((machine) => !wanted(machine));
-      if (!spare) continue;
-      machines.delete(spare.id);
-      out.stop.push(spare.id);
+      if (spare) {
+        machines.delete(spare.id);
+        out.stop.push(spare.id);
+      } else if (machines.size >= settings.ceiling) continue;
     }
     const machine: Machine = { id: nameMachine(ticket), thread: ticket.thread, ...(ticket.dog === undefined ? {} : { dog: ticket.dog }), size: ticket.size, startedAt: now };
     machines.set(machine.id, machine);
