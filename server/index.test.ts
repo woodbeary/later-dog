@@ -5658,8 +5658,8 @@ describe("harness HTTP API", () => {
             saves = saves.then(async () => {
               while (!existsSync(release)) await delay(10);
               try {
-                const patch = message.target === "openaiImageApiKey"
-                  ? { imageGen: { key: message.value } }
+                const patch = message.target === "openaiImageApiKey" ? { imageGen: { key: message.value } }
+                  : message.target === "xaiApiKey" ? { xai: { key: message.value } }
                   : null;
                 if (!patch) throw new Error("unsupported test credential target");
                 const response = await fetch(
@@ -5726,6 +5726,7 @@ describe("harness HTTP API", () => {
     const requestCredential = async (
       botId: string,
       threadId: string,
+      credentialId = "openaiImageApiKey",
     ): Promise<{ messageId: string }> => {
       const token = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, botId, threadId);
       const response = await fetch(`http://127.0.0.1:${isolatedPort}/api/internal/request-credential`, {
@@ -5737,7 +5738,7 @@ describe("harness HTTP API", () => {
         body: JSON.stringify({
           fromBotId: botId,
           fromThreadId: threadId,
-          credentialId: "openaiImageApiKey",
+          credentialId,
           reason: "needed for this task",
         }),
       });
@@ -5756,7 +5757,6 @@ describe("harness HTTP API", () => {
       const direct = await createBot();
       const channelOwner = await createBot();
       const channelPeer = await createBot();
-      const roomChiefToken = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, channelPeer.id, channelPeer.threadId);
 
       const directOriginalThread = direct.threadId as string;
       const directAlternate = await isolatedApi("POST", `/api/bots/${direct.id}/tasks`, { title: "Alternate" });
@@ -5791,7 +5791,62 @@ describe("harness HTTP API", () => {
         const state = (await isolatedApi("GET", "/api/bots?messages=0")).body;
         return state.bots.find((bot: { id: string }) => bot.id === direct.id)?.busy;
       }).toBe(false);
-      const groupRequest = await requestCredential(channelOwner.id, groupOriginalThread);
+      const deviceId = "paired-phone";
+      const provide = (botId: string, messageId: string, envelope: PhoneSecretContext) => fetch(
+        `http://127.0.0.1:${isolatedPort}/api/bots/${botId}/secret-cards/${messageId}/provide`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-laterdog-companion": "1",
+            "x-laterdog-companion-device": deviceId,
+          },
+          body: JSON.stringify(Object.fromEntries(
+            Object.entries(envelope).filter(([key]) => key !== "botId" && key !== "messageId"),
+          )),
+        },
+      );
+      const raceBot = await createBot();
+      const raceThread = raceBot.threadId as string;
+      const supersededRequest = await requestCredential(raceBot.id, raceThread, "xaiApiKey");
+      const raceCard = async (messageId: string) => (await isolatedApi("GET", "/api/bots?messages=20")).body.bots
+        .find((bot: { id: string }) => bot.id === raceBot.id).messages
+        .find((message: { id: string }) => message.id === messageId);
+      const supersededEnvelope = await sealPhoneSecretForTest({
+        version: 1,
+        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
+        deviceId,
+        botId: raceBot.id,
+        threadId: raceThread,
+        messageId: supersededRequest.messageId,
+        target: "xaiApiKey",
+        requestKey: (await raceCard(supersededRequest.messageId)).secret.requestKey,
+      }, "sk-test-superseded");
+      const supersededProvide = provide(raceBot.id, supersededRequest.messageId, supersededEnvelope);
+      await expect.poll(() => readdirSync(isolatedGate).filter((name) => name.endsWith(".started")).length).toBe(1);
+      const freshRequest = await requestCredential(raceBot.id, raceThread, "xaiApiKey");
+      writeFileSync(releaseFile, "release");
+      const rejected = await supersededProvide;
+      expect(rejected.status).toBe(409);
+      expect(await rejected.json()).toMatchObject({ error: expect.stringMatching(/superseded by a newer one/i) });
+      expect((await raceCard(supersededRequest.messageId)).secret).toMatchObject({ superseded: true });
+      expect((await raceCard(supersededRequest.messageId)).secret.provided).not.toBe(true);
+      const freshEnvelope = await sealPhoneSecretForTest({
+        version: 1,
+        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
+        deviceId,
+        botId: raceBot.id,
+        threadId: raceThread,
+        messageId: freshRequest.messageId,
+        target: "xaiApiKey",
+        requestKey: (await raceCard(freshRequest.messageId)).secret.requestKey,
+      }, "sk-test-fresh-card");
+      const freshProvide = await provide(raceBot.id, freshRequest.messageId, freshEnvelope);
+      expect(freshProvide.status).toBe(200);
+      expect(await freshProvide.json()).toEqual({ provided: true, resumed: true });
+      for (const name of readdirSync(isolatedGate)) rmSync(join(isolatedGate, name));
+      expect((await isolatedApi("PUT", "/api/config", { xai: { key: "" } })).status).toBe(200);
+      const groupRequest = await requestCredential(channelOwner.id, groupOriginalThread, "xaiApiKey");
 
       const state = (await isolatedApi("GET", "/api/bots?messages=20")).body;
       const directState = state.bots.find((bot: { id: string }) => bot.id === direct.id);
@@ -5808,7 +5863,6 @@ describe("harness HTTP API", () => {
       expect(directUser?.id).toEqual(expect.any(String));
       expect(groupCard).toMatchObject({ from: { botId: channelOwner.id } });
 
-      const deviceId = "paired-phone";
       const directEnvelope = await sealPhoneSecretForTest({
         version: 1,
         keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
@@ -5826,62 +5880,9 @@ describe("harness HTTP API", () => {
         botId: channelOwner.id,
         threadId: groupOriginalThread,
         messageId: groupRequest.messageId,
-        target: "openaiImageApiKey",
+        target: "xaiApiKey",
         requestKey: groupCard.secret.requestKey,
       }, "sk-test-channel");
-      const provide = (botId: string, messageId: string, envelope: PhoneSecretContext) => fetch(
-        `http://127.0.0.1:${isolatedPort}/api/bots/${botId}/secret-cards/${messageId}/provide`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-laterdog-companion": "1",
-            "x-laterdog-companion-device": deviceId,
-          },
-          body: JSON.stringify(Object.fromEntries(
-            Object.entries(envelope).filter(([key]) => key !== "botId" && key !== "messageId"),
-          )),
-        },
-      );
-      const raceBot = await createBot();
-      const raceThread = raceBot.threadId as string;
-      const supersededRequest = await requestCredential(raceBot.id, raceThread);
-      const raceCard = async (messageId: string) => (await isolatedApi("GET", "/api/bots?messages=20")).body.bots
-        .find((bot: { id: string }) => bot.id === raceBot.id).messages
-        .find((message: { id: string }) => message.id === messageId);
-      const supersededEnvelope = await sealPhoneSecretForTest({
-        version: 1,
-        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
-        deviceId,
-        botId: raceBot.id,
-        threadId: raceThread,
-        messageId: supersededRequest.messageId,
-        target: "openaiImageApiKey",
-        requestKey: (await raceCard(supersededRequest.messageId)).secret.requestKey,
-      }, "sk-test-superseded");
-      const supersededProvide = provide(raceBot.id, supersededRequest.messageId, supersededEnvelope);
-      await expect.poll(() => readdirSync(isolatedGate).filter((name) => name.endsWith(".started")).length).toBe(1);
-      const freshRequest = await requestCredential(raceBot.id, raceThread);
-      writeFileSync(releaseFile, "release");
-      const rejected = await supersededProvide;
-      expect(rejected.status).toBe(409);
-      expect(await rejected.json()).toMatchObject({ error: expect.stringMatching(/superseded by a newer one/i) });
-      expect((await raceCard(supersededRequest.messageId)).secret).toMatchObject({ superseded: true });
-      expect((await raceCard(supersededRequest.messageId)).secret.provided).not.toBe(true);
-      const freshEnvelope = await sealPhoneSecretForTest({
-        version: 1,
-        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
-        deviceId,
-        botId: raceBot.id,
-        threadId: raceThread,
-        messageId: freshRequest.messageId,
-        target: "openaiImageApiKey",
-        requestKey: (await raceCard(freshRequest.messageId)).secret.requestKey,
-      }, "sk-test-fresh-card");
-      const freshProvide = await provide(raceBot.id, freshRequest.messageId, freshEnvelope);
-      expect(freshProvide.status).toBe(200);
-      expect(await freshProvide.json()).toEqual({ provided: true, resumed: true });
-      for (const name of readdirSync(isolatedGate)) rmSync(join(isolatedGate, name));
       provideRequests.push(...[
         provide(direct.id, directRequest.messageId, directEnvelope),
         provide(channelOwner.id, groupRequest.messageId, groupEnvelope),
@@ -5925,6 +5926,7 @@ describe("harness HTTP API", () => {
       await expectLocked(isolatedApi("PATCH", `/api/groups/${group.id}`, {
         memberIds: [channelPeer.id],
       }));
+      const roomChiefToken = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, channelPeer.id, channelPeer.threadId);
       const chiefRosterChange = await chiefRoomRequest(`http://127.0.0.1:${isolatedPort}`, roomChiefToken, "manage-room", {
         roomId: group.id, action: "set_members", memberIds: [channelOwner.id, channelPeer.id],
       });
@@ -8276,9 +8278,9 @@ describe("harness HTTP API", () => {
 
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "open a browser and check my calendar" })).status).toBe(202);
-      const dispatched = (await readJsonFileWhenReady<{ systemPrompt: string }>(fakeClaudeDump, 15_000)).systemPrompt;
-      expect(dispatched).toContain("\"Works on\" setting is Off");
-      expect(dispatched).not.toContain("browser_navigate");
+      const launch = await readJsonFileWhenReady<{ systemPrompt: string; prompt: unknown }>(fakeClaudeDump, 15_000);
+      expect(JSON.stringify(launch.prompt)).toContain("\\\"Works on\\\" setting is Off");
+      expect(launch.systemPrompt).not.toContain("browser_navigate");
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`);
       await api("DELETE", `/api/bots/${bot.id}`);

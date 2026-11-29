@@ -61,5 +61,6 @@ createInterface({ input: process.stdin }).on("line", async (raw) => {
     hookAuthorityVisible: Boolean(process.env.LATERDOG_HOOK_TOKEN_FILE || process.env.PROBE_SECRET),
     cwd: process.cwd(),
   }) });
+  if (text === "late") setTimeout(() => writeFileSync(join(process.cwd(), "late.txt"), "after the result"), 300);
 });
 process.stdin.on("end", () => process.exit(0));

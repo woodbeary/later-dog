@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
 import { setImmediate as yieldToIO } from "node:timers/promises";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { TRANSFER_SPACE_MARGIN, freeVolumeBytes } from "./volume-space.ts";
 import { isGeneratedPath } from "./build-output-path.ts";
+import { machineOnlyFolder } from "./machine-only-folders.ts";
 
 export interface EngineFileRoot {
   id: string;
@@ -118,9 +120,26 @@ function fileSizeAllowed(root: EngineFileRoot, name: string, size: number): bool
   return Number.isSafeInteger(size) && size >= 0 && (size <= ENGINE_FILE_LIMIT || selectedTranscript(root, name) || streamedTree(root));
 }
 
-export function decodeEngineChunk(data: unknown): Buffer {
+export interface EngineChunk { data: string; z?: 1 }
+
+export function encodeEngineChunk(bytes: Buffer, deflate: boolean): EngineChunk {
+  if (deflate) {
+    const packed = deflateRawSync(bytes, { level: 1 });
+    if (packed.length < bytes.length) return { data: packed.toString("base64"), z: 1 };
+  }
+  return { data: bytes.toString("base64") };
+}
+
+export const wireBytes = (chunk: EngineChunk) => Math.ceil(chunk.data.length * 3 / 4);
+
+export function decodeEngineChunk(data: unknown, z?: unknown): Buffer {
   if (typeof data !== "string" || !data.length || data.length > 4 * Math.ceil(ENGINE_FRAME_BYTES / 3)) throw new Error("Invalid engine file frame size");
-  const bytes = Buffer.from(data, "base64");
+  const wire = Buffer.from(data, "base64");
+  let bytes = wire;
+  if (z === 1) {
+    try { bytes = inflateRawSync(wire, { maxOutputLength: ENGINE_FRAME_BYTES }); }
+    catch { throw new Error("Invalid engine file chunk size"); }
+  }
   if (!bytes.length || bytes.length > ENGINE_FRAME_BYTES) throw new Error("Invalid engine file chunk size");
   return bytes;
 }
@@ -233,6 +252,7 @@ export function* inventoryWork(roots: readonly EngineFileRoot[]): FileWork<Engin
       yield;
       const path = at ? `${at}/${entry.name}` : entry.name;
       if (!streamedTree(root) && (SKIP.has(entry.name) || isGeneratedPath(path) || root.bounded?.exclude?.includes(path))) continue;
+      if (machineOnlyFolder(root.id, entry.name) && (entry.isDirectory() || entry.isSymbolicLink())) continue;
       if (entry.isDirectory()) yield* walk(root, path);
       else if (entry.isFile() || (entry.isSymbolicLink() && streamedTree(root))) yield* add(root, path);
       else if (streamedTree(root)) throw new Error(`The working folder contains an unsupported special file at ${path}. Its original was preserved.`);

@@ -29,7 +29,7 @@ it("a dog consults advice through its real tool capability without changing its 
     const client = createHarnessClient(url, commsTokenFromEnv(env));
     await appendUsage(dataDir, { botId: "another-dog", botName: "Private", threadId: "private-thread", instanceId: "claude", driverKind: "claudeAgent", model: initial.modelSelection.model, input: 10, output: 10, costUsd: 1, trigger: { kind: "owner" } });
     await flushUsageLedger(dataDir);
-    const reply = await callTool("execution_advice", { task: "Inspect account controls" }, { botId: initial.id, threadId: initial.threadId, depth: 0, sharedComputers: false, client });
+    const reply = await callTool("execution_advice", { task: "Inspect account controls" }, { botId: initial.id, threadId: initial.threadId, sharedComputers: false, client });
     const advice = JSON.parse(reply.text);
     expect(advice.recommendation).toMatchObject({ action: "keep_current", selection: initial.modelSelection });
     expect(advice.coverage.recordedTurns).toBe(0);

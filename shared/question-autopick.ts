@@ -21,9 +21,12 @@ export interface AutoPickedAnswer {
 export function autoPickedAnswer(
   card: { questionRequest?: Pick<QuestionRequestCardData, "questions">; options?: readonly string[] },
   kept: readonly (readonly string[])[],
-  context: { waitedMs: number; owner?: string },
+  context: { waitedMs: number; owner?: string; fullAccess?: boolean },
 ): AutoPickedAnswer {
-  const onTheirOwn = `${context.owner?.trim() || "The person"} didn't answer in time. Use your best judgment and keep going. They can correct you later.`;
+  const who = context.owner?.trim() || "The person";
+  const onTheirOwn = context.fullAccess
+    ? `${who} gave you Full access, so they are not asked questions like this. Use your best judgment, keep going, and say in one line what you chose.`
+    : `${who} didn't answer in time. Use your best judgment and keep going. They can correct you later.`;
   const questions: readonly AskQuestion[] = card.questionRequest?.questions.length
     ? card.questionRequest.questions
     : [{ question: "", options: (card.options ?? []).map((label) => ({ label })) }];
@@ -35,7 +38,9 @@ export function autoPickedAnswer(
     const pick = recommended ?? question.options[0];
     if (!pick) return { engine: onTheirOwn, card: "No answer" };
     return {
-      engine: `No answer after ${waitedWords(context.waitedMs)}; auto-picked the ${recommended ? "recommended" : "first"} option: ${pick.label}`,
+      engine: context.fullAccess
+        ? `Full access: ${who} is not asked questions like this, so later.dog picked the ${recommended ? "recommended" : "first"} option for you: ${pick.label}. Make choices like this yourself from now on, without asking, and say in one line what you chose.`
+        : `No answer after ${waitedWords(context.waitedMs)}; auto-picked the ${recommended ? "recommended" : "first"} option: ${pick.label}`,
       card: pick.label,
     };
   });
