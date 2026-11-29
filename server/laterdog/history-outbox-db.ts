@@ -41,14 +41,6 @@ export function ensureHistoryOutbox(database: DatabaseSync): void {
       v INTEGER NOT NULL DEFAULT 1,
       cleared INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE IF NOT EXISTS history_set_aside (
-      thread_id TEXT NOT NULL,
-      id TEXT NOT NULL,
-      at INTEGER NOT NULL,
-      json TEXT NOT NULL,
-      set_aside_at INTEGER NOT NULL,
-      PRIMARY KEY (thread_id, id, set_aside_at)
-    );
     CREATE TABLE IF NOT EXISTS history_coverage (
       thread_id TEXT PRIMARY KEY,
       count INTEGER NOT NULL,
@@ -74,6 +66,10 @@ export function noteHistoryChat(database: DatabaseSync, threadId: string, cleare
 export function outboxSize(database: DatabaseSync): number {
   const row = database.prepare("SELECT (SELECT COUNT(*) FROM history_outbox) + (SELECT COUNT(*) FROM history_outbox_chats) AS n").get() as { n: number };
   return Number(row.n);
+}
+
+export function pendingIds(database: DatabaseSync, threadId: string): Set<string> {
+  return new Set((database.prepare("SELECT id FROM history_outbox WHERE thread_id = ?").all(threadId) as Array<{ id: string }>).map((row) => row.id));
 }
 
 export function outboxHolds(database: DatabaseSync, threadId: string): boolean {
@@ -158,7 +154,7 @@ export function markCovered(database: DatabaseSync, threadId: string, stats: { c
 export interface MirrorResult {
   added: number;
   replaced: number;
-  setAside: number;
+  requeued: number;
   rewritten: boolean;
 }
 
@@ -171,7 +167,7 @@ export function mirrorObject(
   threadId: string,
   rows: ReadonlyArray<{ id: string; at: number; json: string }>,
   leaf: string | null,
-  { setAsideLocalOnly, at }: { setAsideLocalOnly: boolean; at: number },
+  { objectOrder }: { objectOrder: boolean },
 ): MirrorResult {
   const local = database.prepare("SELECT rowid, id, at, json FROM messages WHERE thread_id = ? ORDER BY rowid").all(threadId) as Array<{ rowid: number; id: string; at: number; json: string }>;
   const pending = new Set((database.prepare("SELECT id FROM history_outbox WHERE thread_id = ?").all(threadId) as Array<{ id: string }>).map((row) => row.id));
@@ -179,13 +175,16 @@ export function mirrorObject(
   const inObject = new Set(rows.map((row) => row.id));
   const localById = new Map(local.map((row) => [row.id, row]));
   const anchored = new Map<string | null, Array<{ id: string; at: number; json: string }>>();
-  const setAside: Array<{ id: string; at: number; json: string }> = [];
   const unsent: Array<{ id: string; at: number; json: string }> = [];
+  let requeued = 0;
   let anchor: string | null = null;
   for (const row of local) {
     if (inObject.has(row.id)) { anchor = row.id; continue; }
-    if (pending.has(row.id) && objectSendable(row)) { unsent.push(row); continue; }
-    if (setAsideLocalOnly && objectSendable(row)) { setAside.push(row); continue; }
+    if (objectOrder && objectSendable(row) && !pending.has(row.id)) {
+      noteHistoryMessage(database, threadId, row.id);
+      requeued += 1;
+    }
+    if ((pending.has(row.id) || objectOrder) && objectSendable(row)) { unsent.push(row); continue; }
     const list = anchored.get(anchor) ?? [];
     list.push(row);
     anchored.set(anchor, list);
@@ -195,7 +194,7 @@ export function mirrorObject(
     return mine && pending.has(row.id) ? mine : row;
   };
   const desired: Array<{ id: string; at: number; json: string }> = [];
-  if (setAsideLocalOnly) {
+  if (objectOrder) {
     desired.push(...(anchored.get(null) ?? []));
     for (const row of rows) desired.push(chosen(row), ...(anchored.get(row.id) ?? []));
     desired.push(...unsent);
@@ -221,14 +220,12 @@ export function mirrorObject(
   };
   const append = database.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const replace = database.prepare("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?");
-  const keepAside = database.prepare("INSERT OR IGNORE INTO history_set_aside (thread_id, id, at, json, set_aside_at) VALUES (?, ?, ?, ?, ?)");
-  for (const row of setAside) keepAside.run(threadId, row.id, row.at, row.json, at);
-  const kept = local.filter((row) => !setAside.includes(row));
+  const kept = local;
   const prefix = kept.length <= desired.length && kept.every((row, index) => desired[index]!.id === row.id);
   let added = 0;
   let replaced = 0;
   let rewritten = false;
-  if (prefix && setAside.length === 0) {
+  if (prefix) {
     for (let index = 0; index < kept.length; index += 1) {
       const want = desired[index]!;
       if (want.json === kept[index]!.json) continue;
@@ -253,11 +250,7 @@ export function mirrorObject(
   if (!chatPending && leaf !== null) {
     database.prepare("INSERT INTO thread_state (thread_id, active_leaf_id) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id").run(threadId, leaf);
   }
-  return { added, replaced, setAside: setAside.length, rewritten };
-}
-
-export function setAsideCount(database: DatabaseSync): number {
-  return Number((database.prepare("SELECT COUNT(*) AS n FROM history_set_aside").get() as { n: number }).n);
+  return { added, replaced, requeued, rewritten };
 }
 
 function parsed(json: string): { role: string; kind: string; text: string | null } {

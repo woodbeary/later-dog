@@ -16,6 +16,7 @@ export interface IndexedMessage {
   requestPending?: boolean;
   requestCancelled?: boolean;
   needsYou?: { status?: string } | null;
+  sender?: { id?: string } | null;
   card?: object | null;
   attachments?: Array<{ path?: string }>;
 }
@@ -35,7 +36,7 @@ export interface ThreadLatestRow {
 const ATTACHMENT_URL = /\/api\/attachments\/([^"'\\\s?#)<>]+)/g;
 const HEAD_CHARS = 400;
 const TAIL_ROWS = 200;
-const TAIL_BYTES = 1_000_000;
+const TAIL_BYTES = 200_000;
 
 function attachmentNames(message: IndexedMessage, json: string): Set<string> {
   const names = new Set<string>();
@@ -97,6 +98,14 @@ export class ChatIndex {
         PRIMARY KEY (thread_id, id)
       );
       CREATE INDEX IF NOT EXISTS tails_order ON tails (thread_id, seq);
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS senders (
+        thread_id TEXT PRIMARY KEY,
+        sender TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS leaves (
         thread_id TEXT PRIMARY KEY,
         leaf TEXT
@@ -133,6 +142,14 @@ export class ChatIndex {
         PRIMARY KEY (thread_id, from_bot)
       );
     `);
+    const shape = `tail:${TAIL_ROWS}:${TAIL_BYTES}`;
+    const kept = (this.database.prepare("SELECT value FROM meta WHERE key = 'shape'").get() as { value: string } | undefined)?.value;
+    if (kept !== shape) {
+      const held = this.database.prepare("SELECT 1 FROM tails LIMIT 1").get() !== undefined;
+      this.database.exec("DELETE FROM tails; DELETE FROM leaves; UPDATE chats SET fed = 0");
+      this.database.prepare("INSERT INTO meta (key, value) VALUES ('shape', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(shape);
+      if (held) this.database.exec("VACUUM");
+    }
   }
 
   private static open(file: string): DatabaseSync {
@@ -186,6 +203,10 @@ export class ChatIndex {
     }
     if (before) this.statement("UPDATE tails SET json = ? WHERE thread_id = ? AND id = ?").run(json, threadId, message.id);
     else this.appendTail(threadId, message.id, json);
+    const sender = message.sender?.id;
+    if (!before && message.role === "user" && (message.peerAsk === undefined || message.peerAsk === null) && typeof sender === "string") {
+      this.statement("INSERT INTO senders (thread_id, sender) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET sender = excluded.sender").run(threadId, sender);
+    }
     this.mark(threadId, message.id, "waiting", message.needsYou?.status === "waiting");
     this.mark(threadId, message.id, "request", message.role === "user" && message.requestPending === true && message.requestCancelled !== true);
     if (openCard(message)) this.statement("INSERT INTO cards (thread_id, id, json) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json").run(threadId, message.id, json);
@@ -218,6 +239,10 @@ export class ChatIndex {
     if (keep < rows.length) this.statement("DELETE FROM tails WHERE thread_id = ? AND seq <= ?").run(threadId, rows[keep]!.seq);
   }
 
+  lastSender(threadId: string): string | undefined {
+    return (this.statement("SELECT sender FROM senders WHERE thread_id = ?").get(threadId) as { sender: string } | undefined)?.sender;
+  }
+
   setLeaf(threadId: string, leaf: string | null): void {
     this.statement("INSERT INTO leaves (thread_id, leaf) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET leaf = excluded.leaf").run(threadId, leaf);
   }
@@ -232,11 +257,12 @@ export class ChatIndex {
   }
 
   tail(threadId: string, limit: number): { rows: string[]; hasMore: boolean; leaf: string | null } | null {
-    const kept = this.statement("SELECT json FROM tails WHERE thread_id = ? ORDER BY seq DESC LIMIT ?").all(threadId, limit) as Array<{ json: string }>;
     const total = this.stats(threadId).count;
+    const known = this.statement("SELECT leaf FROM leaves WHERE thread_id = ?").get(threadId) as { leaf: string | null } | undefined;
+    if (total === 0 || !known || known.leaf === null) return null;
+    const kept = this.statement("SELECT json FROM tails WHERE thread_id = ? ORDER BY seq DESC LIMIT ?").all(threadId, limit) as Array<{ json: string }>;
     if (kept.length < Math.min(limit, total)) return null;
-    const leaf = (this.statement("SELECT leaf FROM leaves WHERE thread_id = ?").get(threadId) as { leaf: string | null } | undefined)?.leaf ?? null;
-    return { rows: kept.reverse().map((row) => row.json), hasMore: total > kept.length, leaf };
+    return { rows: kept.reverse().map((row) => row.json), hasMore: total > kept.length, leaf: known.leaf };
   }
 
   private mark(threadId: string, id: string, mark: string, on: boolean): void {
@@ -259,7 +285,7 @@ export class ChatIndex {
   }
 
   private forgetOne(threadId: string): void {
-    for (const table of ["chats", "seen", "tails", "leaves", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
+    for (const table of ["chats", "seen", "tails", "leaves", "senders", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
   }
 
   isFed(threadId: string): boolean {
