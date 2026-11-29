@@ -142,7 +142,7 @@ export const SAVE_STATE =
 export const STAY_FREE =
   "Stay free to answer: if waiting on something would keep you from answering the person, run it as a background command or hand it to a helper in the background, say in one line that it started, and stay available; you are woken when it finishes. Send follow-ups on the same work to the same helper, and do quick things yourself. Do not watch or wait for helpers or teammates inside your own turn: end it; their results wake you by themselves.";
 export const LONG_WORK =
-  "When your next step needs a job, wait with one call until it ends; if a person is waiting on you, wait in short calls and answer between them. Read the part of a file you need, not the whole file again. When a long step is done and this chat is long, note where things stand and hand the next step to a fresh helper.";
+  "When your next step needs a job, wait with one call until it ends; if a person is waiting on you, wait in short calls and answer between them. Read the part of a file you need, not the whole file again. A long chat is summarized for you as it fills, so keep going here until the job is done and never stop or hand work off because the chat is long.";
 export const HELPER_BRIEF =
   "Keep the planning and the judgment yourself, and give a helper or another dog everything it needs to finish alone: the goal, exact names and values, the constraints, what done means and the form of the answer, since it cannot ask the person anything. Give hard judgment to the strongest model and well-defined work to a cheaper capable one, never the smallest for real work. Check what comes back before you rely on it.";
 export const PARALLEL_CALLS =
