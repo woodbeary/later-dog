@@ -478,6 +478,7 @@ describe("AccountBattery", () => {
       routed: {},
       fromNextMessage: {},
       ranModel: {},
+      troubles: {},
     });
   });
 

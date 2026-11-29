@@ -222,6 +222,10 @@ export class AccountTroubles {
     return cleared;
   }
 
+  any(): boolean {
+    return this.#entries.size > 0;
+  }
+
   shown(): Record<string, AccountTrouble[]> {
     const out: Record<string, AccountTrouble[]> = {};
     for (const entry of this.#entries.values()) (out[entry.instanceId] ??= []).push(shownTrouble(entry));

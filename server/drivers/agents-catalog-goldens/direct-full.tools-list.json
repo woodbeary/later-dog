@@ -308,6 +308,10 @@
               "none"
             ],
             "description": "\"result\" (default) when you need their answer to keep working; \"none\" for handoffs, relays, FYIs and notices, so their result never resumes you."
+          },
+          "fyi": {
+            "type": "boolean",
+            "description": "True for an FYI: read at their next turn, without waking them."
           }
         },
         "required": [

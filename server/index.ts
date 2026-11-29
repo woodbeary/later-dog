@@ -1,7 +1,7 @@
 import "./laterdog/file-threads.ts";
 import { homeRuntimeBuild } from "./laterdog/home-runtime-build.ts";
 import { cardNeed, forwardNeedsYou } from "./laterdog/delegated-needs-you.ts";
-import { digestLine, digestTurnText, FYI_DETAIL, FYI_IN_GROUP, FYI_SENT, fyiBusy, fyiFeedsContext, heldFyi, inboxBusy, needsYouReal, proxyStatus, sentFyi, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
+import { digestLine, digestTurnText, FYI_DETAIL, FYI_IN_GROUP, FYI_SENT, fyiBusy, heldFyi, unreadFyis, withFyis, inboxBusy, needsYouReal, proxyStatus, sentFyi, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
 import { createExecutionReceiptsRoute } from "./routes/execution-receipts.ts";
 import { ExecutionEvidenceTracker } from "./laterdog/execution-evidence.ts";
 import { createExecutionAdviceRoute } from "./routes/execution-advice.ts";
@@ -9095,7 +9095,7 @@ function markTaskContextExternallyUpdated(bot: BotRecord, threadId: string): voi
 }
 
 function isContextMessage(m: Message): boolean {
-  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.kind === "compaction" || m.roomRequest?.phase === "result" || fyiFeedsContext(m));
+  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.kind === "compaction" || m.roomRequest?.phase === "result");
 }
 
 function latestCompaction(messages: readonly Message[]) {
@@ -9132,7 +9132,6 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
       : m.roomRequest?.phase === "result" ? teammateReportContext(m.roomRequest.id, bot.id)
         : m.kind === "digest" && m.digest ? digestPromptLine(m.digest, m.from?.name ?? bot.name)
           : m.peerAsk ? peerMessageText(m.peerAsk.name, m.text ?? "")
-            : fyiFeedsContext(m) ? peerMessageText(m.from?.name ?? "a teammate", `FYI, no reply wanted: ${m.fyi!.text}`)
             : m.role !== "user" && m.from ? peerMessageText(m.from.name, transcriptText(m, messagesById, cfg.profile?.name?.trim() || "User"))
               : transcriptText(m, messagesById, cfg.profile?.name?.trim() || "User"),
     keep: m.roomRequest?.phase === "result" || Boolean(m.peerAsk) || (m.role !== "user" && Boolean(m.from)) || (m.role === "user" && m.via === "api"),
@@ -10137,11 +10136,13 @@ async function startTurn(
         createHash("sha256").update(JSON.stringify([...persistentConfig, soul])).digest("hex").slice(0, 16);
       const plannedConfig = sessionConfig(bot.soul);
       const skillAuthoring = skillAuthoringEnabled(cfg) && agentsMounted;
-      const userTurnText = promptWithReply(
+      const heldFyis = unreadFyis(activeMessages);
+      for (const note of heldFyis) store.patchMessage(threadId, note.id, { fyi: { ...note.fyi!, read: Date.now() } });
+      const userTurnText = withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
         providerText,
         opts?.replyTo,
         cfg.profile?.name?.trim() || "User",
-      );
+      ));
       const keptForFork = rewound && !contextReset && !externalContextMarker
         ? engineForks.pointFor(threadId, instanceId, activeMessages.filter((m) => !skipTranscript.has(m.id))) : undefined;
       const forking = keptForFork && await instance.adapter.forksAtPoint?.().catch(() => false) === true ? keptForFork : undefined;

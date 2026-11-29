@@ -129,12 +129,12 @@ export interface FyiRow {
   kind: string;
   turnId?: string;
   from?: { botId: string };
-  fyi?: { text: string; to?: string };
+  fyi?: { text: string; to?: string; read?: number };
 }
 
 export function fyiWaiting(path: readonly FyiRow[], senderId: string): { waiting: number; fromSender: number } {
   const lastTurn = path.findLastIndex((message) => message.role === "bot" && Boolean(message.turnId));
-  const held = path.slice(lastTurn + 1).filter((message) => message.fyi && !message.fyi.to);
+  const held = path.slice(lastTurn + 1).filter((message) => message.fyi && !message.fyi.to && message.fyi.read === undefined);
   return { waiting: held.length, fromSender: held.filter((message) => message.from?.botId === senderId).length };
 }
 
@@ -161,6 +161,20 @@ export function sentFyi(sender: FyiSender, to: string, text: string) {
   };
 }
 
-export function fyiFeedsContext(message: { fyi?: { text: string; to?: string } }): boolean {
-  return Boolean(message.fyi?.text && message.fyi.to === undefined);
+export const FYI_PREAMBLE = "[Notes teammates sent you since your last turn, for your information only. No reply is wanted and they will not see one; act on them only if they change what you are doing:]";
+export const FYI_MAX_NOTES = FYI_WAITING_LIMIT;
+
+export interface HeldFyi {
+  id: string;
+  from?: { name: string };
+  fyi?: { text: string; to?: string; read?: number };
+}
+
+export function unreadFyis<M extends HeldFyi & { kind?: string }>(path: readonly M[]): M[] {
+  return path.filter((message) => message.fyi?.text && message.fyi.to === undefined && message.fyi.read === undefined).slice(-FYI_MAX_NOTES);
+}
+
+export function withFyis(notes: readonly HeldFyi[], peer: (name: string, text: string) => string, text: string): string {
+  if (!notes.length) return text;
+  return [FYI_PREAMBLE, ...notes.map((note) => `- ${peer(note.from?.name ?? "a teammate", note.fyi!.text)}`), "", text].join("\n");
 }

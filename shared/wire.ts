@@ -307,7 +307,7 @@ export interface WireMessage {
     startFresh?: { requestMessageId?: string };
     repeats?: { count: number; since: number; kind: string; instanceId: string };
   };
-  fyi?: { text: string; to?: string };
+  fyi?: { text: string; to?: string; read?: number };
   webhookPost?: boolean;
   ownersRoutine?: boolean;
   steered?: boolean;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DIGEST_LETTER_CHARS, FYI_WAITING_LIMIT, digestBatch, fyiBusy, fyiFeedsContext, fyiWaiting, heldFyi, sentFyi, digestLine, digestTurnText, inboxBusy, needsYouReal, proxyStatus, shownActivity, type DigestNode } from "./inbox-digest.ts";
+import { DIGEST_LETTER_CHARS, FYI_WAITING_LIMIT, digestBatch, FYI_PREAMBLE, fyiBusy, fyiWaiting, heldFyi, sentFyi, unreadFyis, withFyis, digestLine, digestTurnText, inboxBusy, needsYouReal, proxyStatus, shownActivity, type DigestNode } from "./inbox-digest.ts";
 
 const node = (id: string, extra: Partial<DigestNode> = {}): DigestNode =>
   ({ id, botId: "lead", threadId: "lead-chat", parentId: `p-${id}`, status: "queued", createdAt: Number(id.replace(/\D/g, "")) || 0, ...extra });
@@ -66,11 +66,13 @@ describe("an FYI between dogs", () => {
     const held = heldFyi(pip, "the fields are limitsHit and restingUntil");
     expect(held).toEqual({ role: "bot", kind: "activity", from: { botId: "pip", name: "Pip", color: "#123456" },
       fyi: { text: "the fields are limitsHit and restingUntil" }, tool: { name: "FYI from Pip", ok: true } });
-    expect(fyiFeedsContext(held)).toBe(true);
     const sent = sentFyi(pip, "Quill", "the fields are limitsHit and restingUntil");
     expect(sent.fyi).toEqual({ text: "the fields are limitsHit and restingUntil", to: "Quill" });
-    expect(fyiFeedsContext(sent)).toBe(false);
-    expect(fyiFeedsContext({})).toBe(false);
+    const path = [{ id: "a", ...held }, { id: "b", ...sent }, { id: "c", ...held, fyi: { text: "old", read: 5 } }, { id: "d", role: "user", kind: "text" }];
+    expect(unreadFyis(path).map((note) => note.id)).toEqual(["a"]);
+    expect(withFyis(unreadFyis(path), (name, text) => `[${name}] ${text}`, "What's new?"))
+      .toBe(`${FYI_PREAMBLE}\n- [Pip] the fields are limitsHit and restingUntil\n\nWhat's new?`);
+    expect(withFyis([], (name, text) => text, "What's new?")).toBe("What's new?");
   });
 
   it("counts only notes held since the receiver's last turn, and refuses past the limit", () => {
