@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, type VerificationServer } from "../scripts/control-laterdog.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
 import { memoryDate } from "./workspace.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 describe("independent bot tasks through the isolated control surface", () => {
   let session: VerificationServer;
@@ -103,7 +104,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     await expect.poll(async () => (await botState(peer.id)).activity).toBe("waiting-on-you");
     expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } })).status).toBe(200);
     await control(["send", "--bot", chief.id, "--text", "Ask the reviewer to check the release notes, then return the result here."]);
-    const token = (await dump(models[0])).mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+    const token = agentsToken((await dump(models[0])).mcpConfig.mcpServers.agents);
     const roster = await internal(token, "GET", "/api/internal/agents");
     expect(roster.status).toBe(200);
     expect(roster.body.bots.find((bot: any) => bot.id === peer.id)).toMatchObject({
@@ -207,7 +208,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const threadId = task.body.task.threadId;
     await control(["send", "--bot", botId, "--task", threadId, "--text", "REVIEW_MEMORY_OWNER"]);
     const launched = await dump(models[0]);
-    const token = launched.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+    const token = agentsToken(launched.mcpConfig.mcpServers.agents);
     expect((await internal(token, "POST", "/api/internal/memory", { action: "append", text: "A unique saved fact." })).status).toBe(200);
     for (const text of ["", " \n\t "]) {
       expect((await internal(token, "POST", "/api/internal/memory", { action: "replace", oldText: "unique saved fact", text })).status).toBe(400);
@@ -298,8 +299,8 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(launchedA.env.LATERDOG_FIXTURE_CWD).toBe(realpathSync(join(session.info.dataDir, "task-workspaces", botId, taskA)));
     expect(launchedB.env.LATERDOG_FIXTURE_CWD).toBe(realpathSync(join(session.info.dataDir, "task-workspaces", botId, taskB)));
 
-    const tokenA = launchedA.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
-    const tokenB = launchedB.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+    const tokenA = agentsToken(launchedA.mcpConfig.mcpServers.agents);
+    const tokenB = agentsToken(launchedB.mcpConfig.mcpServers.agents);
     expect(tokenA).not.toBe(tokenB);
     const appended = await Promise.all([
       internal(tokenA, "POST", "/api/internal/memory", { botId, threadId: taskA, action: "append", text: "A remembers apples." }),

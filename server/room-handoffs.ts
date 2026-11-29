@@ -9,6 +9,7 @@ import {
 import { timedOutAgain, type HandoffRunResult } from "./laterdog/long-work.ts";
 import { turnResultsSchema } from "./laterdog/turn-results.ts";
 import { TURNLESS_MS, settledByHome } from "./laterdog/turnless-requests.ts";
+import { digestBatch } from "./laterdog/inbox-digest.ts";
 import { RESULT_MAX_WAIT_MS, RESULT_QUIET_MS, allResultsIn, giveResults, givenBeforeUpdate, partResultsDue, takeBackResults } from "./laterdog/handoff-results.ts";
 
 const nodeSchema = z.object({
@@ -39,6 +40,7 @@ const nodeSchema = z.object({
   urgent: z.boolean().optional(),
   reply: z.enum(["none", "result"]).optional(),
   replacedBy: z.string().optional(),
+  foldedInto: z.string().optional(),
   results: turnResultsSchema.optional(),
 });
 export type RoomHandoff = z.infer<typeof nodeSchema>;
@@ -142,6 +144,29 @@ export class RoomHandoffs {
     return n.endedBy === "restart" ? "lost" : "ended";
   }
   children(id: string) { return [...this.nodes.values()].filter(n => n.parentId === id); }
+  folded(id: string) { return [...this.nodes.values()].filter(n => n.foldedInto === id && n.status === "running").sort((a, b) => queueOrder(a) - queueOrder(b)); }
+  private riding(n: RoomHandoff): boolean {
+    if (!n.foldedInto || n.status !== "running") return false;
+    const lead = this.nodes.get(n.foldedInto);
+    return Boolean(lead && !terminal(lead));
+  }
+  private parentHolds(n: RoomHandoff): boolean {
+    const parent = n.parentId ? this.nodes.get(n.parentId) : undefined;
+    return Boolean(parent && (parent.status === "source" || parent.status === "running") && parent.threadId === n.threadId);
+  }
+  private settleFolded(): void {
+    for (const n of [...this.nodes.values()]) {
+      if (!n.foldedInto || n.status !== "running") continue;
+      const lead = this.nodes.get(n.foldedInto);
+      if (lead && !terminal(lead)) continue;
+      n.status = lead?.status === "completed" ? "completed" : lead ? lead.status : "failed";
+      n.result = lead ? lead.result : "The digest this message was read in is gone.";
+      if (lead?.results) n.results = lead.results;
+      if (lead?.endedBy) n.endedBy = lead.endedBy;
+      this.stampProgress(this.root(n));
+      this.publish(n);
+    }
+  }
   awaited(id: string) { return this.children(id).filter(awaitsReply); }
   root(n: RoomHandoff) { return this.nodes.get(n.rootId)!; }
   runningRequester(threadId: string): string | undefined {
@@ -548,13 +573,14 @@ export class RoomHandoffs {
     this.observeProgress();
     const idle = this.idleRoots();
     for (const n of [...this.nodes.values()].reverse()) {
-      if (terminal(n)) continue;
+      if (terminal(n) || this.riding(n)) continue;
       const error = this.hooks.validate(n, n.parentId ? this.nodes.get(n.parentId) : undefined);
       if (error) { this.cancelTree(n, error, "failed", "problem"); continue; }
       const end = this.timeEnd(n, idle);
       if (end) this.cancelTree(n, this.timeText(n, end), "failed", end);
     }
     this.settleTurnless();
+    this.settleFolded();
     for (const n of Array.from(this.nodes.values())) {
       if (n.parentId || !terminal(n) || n.continueOffered || !(endedForTime(n.endedBy) || n.endedBy === "ceiling")) continue;
       n.continueOffered = true;
@@ -593,11 +619,18 @@ export class RoomHandoffs {
       }
       const childCount = this.awaited(n.id).length;
       if (charged) root.executions += 1;
-      n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1);
+      const riders = resumed ? [] : digestBatch(n, this.nodes.values(), other => this.parentHolds(other));
+      n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1); delete n.foldedInto;
       const startedAt = n.startedAt;
+      for (const rider of riders) {
+        const riderRoot = this.root(rider);
+        riderRoot.executions += 1;
+        rider.status = "running"; rider.startedAt = startedAt; rider.foldedInto = n.id;
+        this.stampProgress(riderRoot);
+      }
       if (resumed) giveResults(this.awaited(n.id), startedAt);
       this.stampProgress(root);
-      this.publish(n, root);
+      this.publish(n, root, ...riders);
       const controller = new AbortController();
       this.controllers.set(n.id, controller);
       const run: RunTurn = { resumed, childCount, startedAt };

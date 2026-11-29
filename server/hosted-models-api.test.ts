@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment, type VerificationServer } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { botsSaved } from "./testing/saved-bots.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TOKEN = `laterdog_workspace_${"s".repeat(43)}`;
@@ -241,6 +242,7 @@ describe("hosted model policy in the full runtime", () => {
     expect(after.messages.filter((message: { id: string }) => originalIds.has(message.id))).toEqual(history.messages);
     expect(after.messages.length).toBeGreaterThan(history.messages.length);
     history = after;
+    await botsSaved(fixture!.info.dataDir);
     const persisted = JSON.parse(readFileSync(join(fixture!.info.dataDir, "bots.json"), "utf8")) as SavedBot[];
     const task = persisted.find((bot) => bot.id === primary.id)!.tasks.find((item) => item.threadId === primary.threadId)!;
     expect(task.modelSelection).toEqual({ instanceId: "claude", model: INITIAL.anthropic[1] });
@@ -297,6 +299,7 @@ describe("hosted model policy in the full runtime", () => {
       await control(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Remember this synthetic message before switching models."]);
       expect(await control(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "15"])).toMatchObject({ status: "settled" });
       const botPath = join(fixture!.info.dataDir, "bots.json");
+      await botsSaved(fixture!.info.dataDir);
       const before = JSON.parse(readFileSync(botPath, "utf8")) as SavedBot[];
       expect(before.find(row => row.id === bot.id)!.tasks[0].resumeCursors.claude).toBeTruthy();
       const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=50`)).body;
