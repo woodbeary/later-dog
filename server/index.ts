@@ -1172,6 +1172,7 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   mirrored: (threadId, rows, leaf) => { try { chatIndex?.feed(threadId, rows); chatIndex?.setLeaf(threadId, leaf); } catch {} },
   checked: (threadId, stats) => {
     if (!chatIndex || !chatIndex.isFed(threadId) || historyWriter?.pendingFor(threadId)) return;
+    if (stats.leaf !== null) chatIndex.setLeaf(threadId, stats.leaf);
     const mine = chatIndex.stats(threadId);
     if (mine.count === stats.count && mine.bytes === stats.bytes) return;
     chatIndex.unfeed(threadId);
