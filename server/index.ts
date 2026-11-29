@@ -1168,8 +1168,10 @@ const historyReads = historyWriter ? new HistoryReads({
 const historyReadMode = (): HistoryReadMode => coordinatorSetting.history === "off" ? "local" : coordinatorSetting.historyReads;
 async function readChatHistory(threadId: string): Promise<void> {
   await historyWriter?.ensureChat(threadId);
-  historyReads?.setMode(historyReadMode());
-  await historyReads?.read(threadId);
+  if (!historyReads) return;
+  historyReads.setMode(historyReadMode());
+  const read = historyReads.read(threadId);
+  if (!store.hasCachedThread(threadId)) await read;
 }
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
