@@ -22,6 +22,7 @@ describe("moving a dog's browser profile to the box", () => {
     expect(script).toContain("select distinct host_key from cookies");
     expect(script).not.toMatch(/select[^\n]*value/);
     expect(script).toContain("--null -T /tmp/laterdog-box-move/list");
+    expect(script).toContain("--hard-dereference");
   });
 
   it("reads what the computer reported and refuses anything partial", () => {

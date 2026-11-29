@@ -73,7 +73,7 @@ export function packScript(dog: string): string {
     "profile=$HOME/.config/chromium",
     "sites=$(python3 -c \"import sqlite3,sys,glob\nn=set()\nfor f in glob.glob(sys.argv[1]+'/*/Cookies')+glob.glob(sys.argv[1]+'/*/Network/Cookies'):\n  try:\n    c=sqlite3.connect('file:'+f+'?mode=ro&immutable=1',uri=True)\n    n.update(r[0].lstrip('.') for r in c.execute('select distinct host_key from cookies'))\n  except Exception: pass\nprint(len(n))\" \"$profile\" 2>/dev/null || echo 0)",
     `cli=(); ${cli}; true`,
-    `tar -czf ${MOVE_DIR}/profile.tgz --no-recursion --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list`,
+    `tar -czf ${MOVE_DIR}/profile.tgz --no-recursion --hard-dereference --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list`,
     `cd ${MOVE_DIR} && split -b ${MOVE_PART_BYTES} -d -a 3 profile.tgz part.`,
     "echo \"sha256 $(sha256sum profile.tgz | cut -d' ' -f1)\"",
     "echo \"bytes $(stat -c %s profile.tgz)\"",
