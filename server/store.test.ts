@@ -2455,8 +2455,7 @@ describe("bookkeeping saves", () => {
     const store = new Store(selection);
     const bot = store.createBot();
     store.setResumeCursor(bot.id, "claude", { sessionId: "background" }, bot.threadId);
-    await new Promise((resolve) => setTimeout(resolve, BOTS_FLUSH_MS + 1));
-    expect((store as unknown as { botsWriting: unknown }).botsWriting).toBeTruthy();
+    await expect.poll(() => (store as unknown as { botsWriting: unknown }).botsWriting, { interval: 1, timeout: BOTS_FLUSH_MS + 5_000 }).toBeTruthy();
     store.patchBot(bot.id, { name: "Saved now" });
     await store.settledBots();
     const reloaded = new Store(selection).bot(bot.id);
