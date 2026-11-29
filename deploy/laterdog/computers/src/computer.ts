@@ -1,6 +1,7 @@
 
 import { DETACHED_JOB_PROBE } from "./detached-jobs";
 import { PATIENT_BOOT_MS, bootLimit } from "./boot-limit";
+import { type RetireClaim, claimLine, claimRetire } from "./retire-claim";
 import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
 import { DESKTOP_LINK_TTL_SECONDS, signDesktopToken, verifyDesktopToken } from "./desktop-token";
@@ -115,6 +116,7 @@ interface ComputerRecord {
   maintenance?: Maintenance & { at: number; ms: number; exitCode: number };
   builder?: BuildJob;
   bootWaitMs?: number;
+  retiring?: RetireClaim;
 }
 
 interface RecordEnvironment {
@@ -249,7 +251,15 @@ export class DogComputer extends DurableObject<Env> {
   private readonly viewers = new Map<WebSocket, WebSocket>();
   private inFlight = 0;
   private engineStreams = 0;
-  private deleting = false;
+  private deletingNow = false;
+
+  private get deleting(): boolean {
+    return this.deletingNow || Boolean(this.load()?.retiring);
+  }
+
+  private set deleting(value: boolean) {
+    this.deletingNow = value;
+  }
   private lifecycle: Promise<unknown> = Promise.resolve();
   private lastActivityWrite = 0;
   private lastPublished = 0;
@@ -578,8 +588,12 @@ export class DogComputer extends DurableObject<Env> {
 
   async remove(): Promise<Result<{ deleted: true }>> {
     return this.serially(async () => {
-      const record = this.load();
-      if (!record) return notFound();
+      const found = this.load();
+      if (!found) return notFound();
+      let line = "";
+      const record = this.update((r) => { const claimed = claimRetire(r); line = claimLine(r.id, claimed.claim, claimed.resumed); })!;
+      console.log(line);
+      await this.ctx.storage.setAlarm(Date.now() + MINUTE);
       this.deleting = true;
       try {
         this.closeViewers(4002, "The computer was deleted.");
@@ -592,6 +606,8 @@ export class DogComputer extends DurableObject<Env> {
         this.deleting = false;
       }
       console.log(`laterdog computers: ${record.id} deleted`);
+      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(record.registry ?? "registry")).remove(record.id)
+        .catch((error) => console.error(`laterdog computers: ${record.id} could not leave its listing after its delete: ${describeError(error)}`));
       if (record.kind === TASK_KIND && record.line) {
         await this.env.TASK_LINE.get(this.env.TASK_LINE.idFromName(`task-line:${record.line}`))
           .machineGone(record.id)
@@ -793,6 +809,11 @@ export class DogComputer extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const record = this.load();
     if (!record) return;
+    if (record.retiring) {
+      const removed = await this.remove().catch((error) => ({ ok: false as const, refusal: { status: 500, code: "remove_failed", message: describeError(error) } }));
+      if (!removed.ok && this.load()) await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+      return;
+    }
     try {
       if (record.builder && record.state !== "starting") await this.finishBuild({ key: record.builder.key, outcome: "failed", setupMs: 0, error: "The setup stopped before it finished." });
       else if (record.state === "starting") await this.watchStart(record.generation);
