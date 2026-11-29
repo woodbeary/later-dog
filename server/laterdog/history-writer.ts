@@ -66,6 +66,7 @@ export interface HistoryWriterState {
   cleared: number;
   failures: number;
   oversized: number;
+  missing: number;
   covered: number;
   reconciling: number;
   filled: number;
@@ -92,7 +93,7 @@ export class HistoryWriter {
   private passing: Promise<void> | null = null;
   private attempt = 0;
   private current: HistoryMode = "off";
-  private readonly counts = { sent: 0, cleared: 0, failures: 0, oversized: 0, filled: 0, pushed: 0, requeued: 0 };
+  private readonly counts = { sent: 0, cleared: 0, failures: 0, oversized: 0, filled: 0, pushed: 0, requeued: 0, missing: 0 };
   private readonly mismatched = new Set<string>();
   private lastError: string | null = null;
   private pass: HistoryWriterState["pass"] = null;
@@ -285,7 +286,7 @@ export class HistoryWriter {
     const changes: HistoryChange[] = [];
     for (const message of chat.messages) {
       if (!historyIdOk(message.id)) continue;
-      if (message.json === null) changes.push({ op: "del", id: message.id });
+      if (message.json === null) this.counts.missing += 1;
       else if (jsonBytes(message.json) > MAX_HISTORY_MESSAGE_BYTES) this.counts.oversized += 1;
       else changes.push({ op: "put", id: message.id, at: message.at, json: message.json });
     }

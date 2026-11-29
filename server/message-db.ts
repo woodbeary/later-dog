@@ -651,7 +651,7 @@ export function insertMessage(threadId: string, message: Message): void {
   const json = JSON.stringify(message);
   statement(database, UPSERT_MESSAGE)
     .run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, json);
-  if (historyOutbox) noteHistoryMessage(database, threadId, message.id);
+  if (historyOutbox) noteHistoryMessage(database, threadId, message.id, json, message.at);
   rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);
 }
@@ -686,9 +686,11 @@ export function updateMessage(threadId: string, message: Message): void {
   let changed = false;
   writeMessage(message, () => {
     const database = db();
-    changed = Number(statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
-      .run(message.at, message.role, message.kind, message.text ?? null, json, threadId, message.id).changes) > 0;
-    if (historyOutbox) noteHistoryMessage(database, threadId, message.id);
+    changed = mirrorPlace === "window"
+      ? Number(statement(database, UPSERT_MESSAGE).run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, json).changes) > 0
+      : Number(statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
+        .run(message.at, message.role, message.kind, message.text ?? null, json, threadId, message.id).changes) > 0;
+    if (historyOutbox && changed) noteHistoryMessage(database, threadId, message.id, json, message.at);
   });
   if (changed) rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);

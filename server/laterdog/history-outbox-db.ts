@@ -48,10 +48,14 @@ export function ensureHistoryOutbox(database: DatabaseSync): void {
       at INTEGER NOT NULL
     );
   `);
+  const columns = new Set((database.prepare("PRAGMA table_info(history_outbox)").all() as Array<{ name: string }>).map((row) => row.name));
+  if (!columns.has("json")) database.exec("ALTER TABLE history_outbox ADD COLUMN json TEXT");
+  if (!columns.has("at")) database.exec("ALTER TABLE history_outbox ADD COLUMN at INTEGER");
 }
 
-export function noteHistoryMessage(database: DatabaseSync, threadId: string, id: string): void {
-  database.prepare("INSERT INTO history_outbox (thread_id, id) VALUES (?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET v = v + 1").run(threadId, id);
+export function noteHistoryMessage(database: DatabaseSync, threadId: string, id: string, json: string, at: number): void {
+  database.prepare("INSERT INTO history_outbox (thread_id, id, json, at) VALUES (?, ?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET v = v + 1, json = excluded.json, at = excluded.at")
+    .run(threadId, id, json, Number.isFinite(at) ? at : 0);
 }
 
 export function noteHistoryChat(database: DatabaseSync, threadId: string, cleared: boolean): void {
@@ -92,8 +96,8 @@ export function takeOutbox(database: DatabaseSync, maxChats: number, maxMessages
     ? database.prepare("SELECT DISTINCT thread_id FROM history_outbox LIMIT ?").all(maxChats * 4)
     : database.prepare("SELECT DISTINCT thread_id FROM history_outbox WHERE thread_id = ?").all(only)) as Array<{ thread_id: string }>;
   const pending = database.prepare(
-    "SELECT o.id, o.v, m.rowid AS rowid, m.at, m.json FROM history_outbox o LEFT JOIN messages m ON m.thread_id = o.thread_id AND m.id = o.id " +
-    `WHERE o.thread_id = ?${onlyPresent ? " AND m.rowid IS NOT NULL" : ""} ORDER BY m.rowid IS NULL, m.rowid LIMIT ?`,
+    "SELECT o.id, o.v, m.rowid AS rowid, COALESCE(o.at, m.at) AS at, COALESCE(o.json, m.json) AS json FROM history_outbox o LEFT JOIN messages m ON m.thread_id = o.thread_id AND m.id = o.id " +
+    `WHERE o.thread_id = ?${onlyPresent ? " AND (m.rowid IS NOT NULL OR o.json IS NOT NULL)" : ""} ORDER BY m.rowid IS NULL, m.rowid, o.rowid LIMIT ?`,
   );
   for (const { thread_id: threadId } of threads) {
     if (skip.has(threadId) || (chats.size >= maxChats && !chats.has(threadId))) continue;
@@ -111,8 +115,8 @@ export function settleOutbox(database: DatabaseSync, chat: OutboxChat): void {
     if (!chat.chat.cleared) return;
     const reborn = database.prepare("SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(chat.threadId);
     if (reborn) {
-      const ids = database.prepare("SELECT id FROM messages WHERE thread_id = ?").all(chat.threadId) as Array<{ id: string }>;
-      for (const { id } of ids) noteHistoryMessage(database, chat.threadId, id);
+      const rows = database.prepare("SELECT id, json, at FROM messages WHERE thread_id = ?").all(chat.threadId) as Array<{ id: string; json: string; at: number }>;
+      for (const row of rows) noteHistoryMessage(database, chat.threadId, row.id, row.json, Number(row.at));
     }
   }
 }
@@ -182,7 +186,7 @@ export function mirrorObject(
   for (const row of local) {
     if (inObject.has(row.id)) { anchor = row.id; continue; }
     if (objectOrder && objectSendable(row) && !pending.has(row.id)) {
-      noteHistoryMessage(database, threadId, row.id);
+      noteHistoryMessage(database, threadId, row.id, row.json, row.at);
       requeued += 1;
     }
     if ((pending.has(row.id) || objectOrder) && objectSendable(row)) { unsent.push(row); continue; }
