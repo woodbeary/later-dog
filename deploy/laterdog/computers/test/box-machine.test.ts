@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite } from "../src/box-machine";
+import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
@@ -58,5 +58,10 @@ describe("a dog's machine on the personal box", () => {
     expect(placeIn({ dogs: { a: 0, b: 1 } }, "z", 1).shard).toBe(2);
     expect(shardName("registry", 0)).toBe("box:registry");
     expect(shardName("registry", 3)).toBe("box:registry#3");
+  });
+
+  it("reads the box's load, processors, disk and process count", () => {
+    expect(readUsage("1.52 0.80 0.40 3/310 999\n2\n/dev/vdb 16000000000 801767424 15017639936 6% /\n87\n")).toEqual({ load1: 1.52, cpus: 2, diskTotalBytes: 16000000000, diskUsedBytes: 801767424, processes: 87 });
+    expect(readUsage("")).toEqual({});
   });
 });

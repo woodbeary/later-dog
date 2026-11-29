@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
-import { homeScript, machineExec, machineProcess, machineRead, machineWrite, type MachineAnswer } from "./box-machine";
+import { homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, USAGE_SCRIPT, type BoxUsage, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 
 export const BOX_AGENT_PORT = 7070;
@@ -18,6 +18,7 @@ const SAVED_AT = "saved-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
 const HOME_READY_MS = 60_000;
+const ROOT_ENV = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/root" };
 
 
 
@@ -39,7 +40,7 @@ export interface BoxDesktop {
 }
 
 export interface BoxStatus {
-  box: { uptimeMs: number; maxDesktops: number; idleMs: number; memory: { totalBytes: number; availableBytes: number } | null; streams?: number };
+  box: { uptimeMs: number; maxDesktops: number; idleMs: number; memory: { totalBytes: number; availableBytes: number } | null; streams?: number } & BoxUsage;
   desktops: BoxDesktop[];
 }
 
@@ -137,7 +138,18 @@ export class PersonalBox extends DurableObject<Env> {
     const response = await this.agent("/status");
     if (response?.status !== 200) return undefined;
     const status = (await response.json()) as BoxStatus;
-    return { ...status, box: { ...status.box, streams: this.streams } };
+    return { ...status, box: { ...status.box, streams: this.streams, ...(await this.usage()) } };
+  }
+
+  private async usage(): Promise<BoxUsage> {
+    try {
+      const child = await this.container().exec(["/bin/sh", "-c", USAGE_SCRIPT], { env: ROOT_ENV });
+      const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
+      return readUsage(out);
+    } catch (error) {
+      console.error(`laterdog computers: [box] usage failed: ${error instanceof Error ? error.message : String(error)}`);
+      return {};
+    }
   }
 
   private person(): string {
@@ -239,8 +251,10 @@ export class PersonalBox extends DurableObject<Env> {
       ready = (async () => {
         if (!(await this.agentUp(AGENT_START_MS))) return false;
         const restored = await this.restore(dog).catch(() => "refused" as const);
-        const child = await this.container().exec(["bash", "-c", homeScript(dog)], { user: "0:0" });
-        return (await within(child.exitCode, HOME_READY_MS)) === 0 && restored !== "refused";
+        const child = await this.container().exec(["/bin/bash", "-c", homeScript(dog)], { env: ROOT_ENV });
+        const code = await within(child.exitCode, HOME_READY_MS);
+        if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
+        return code === 0 && restored !== "refused";
       })();
       this.homes.set(dog, ready);
       void ready.then((done) => { if (!done) this.homes.delete(dog); }, () => this.homes.delete(dog));

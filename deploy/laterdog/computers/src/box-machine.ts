@@ -89,3 +89,19 @@ export function machineProcess(exec: Exec, dog: string, request: Request, activi
   runProcessStream(socket as unknown as StreamSocket, host);
   return new Response(null, { status: 101, webSocket: client });
 }
+
+export const USAGE_SCRIPT = "cat /proc/loadavg; nproc; df -B1 / | tail -1; ps -e --no-headers | wc -l";
+
+export interface BoxUsage { load1?: number; cpus?: number; diskTotalBytes?: number; diskUsedBytes?: number; processes?: number }
+
+export function readUsage(text: string): BoxUsage {
+  const [loadLine, cpus, disk, processes] = text.trim().split("\n");
+  const load1 = loadLine ? Number(loadLine.split(" ")[0]) : Number.NaN;
+  const fields = disk?.trim().split(/\s+/) ?? [];
+  const usage: BoxUsage = {};
+  if (Number.isFinite(load1)) usage.load1 = load1;
+  if (Number(cpus) > 0) usage.cpus = Number(cpus);
+  if (Number(fields[1]) > 0) { usage.diskTotalBytes = Number(fields[1]); usage.diskUsedBytes = Number(fields[2]); }
+  if (Number(processes) > 0) usage.processes = Number(processes);
+  return usage;
+}
