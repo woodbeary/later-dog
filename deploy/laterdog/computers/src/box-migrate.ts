@@ -73,7 +73,7 @@ export function packScript(dog: string): string {
     "profile=$HOME/.config/chromium",
     "sites=$(python3 -c \"import sqlite3,sys,glob\nn=set()\nfor f in glob.glob(sys.argv[1]+'/*/Cookies')+glob.glob(sys.argv[1]+'/*/Network/Cookies'):\n  try:\n    c=sqlite3.connect('file:'+f+'?mode=ro&immutable=1',uri=True)\n    n.update(r[0].lstrip('.') for r in c.execute('select distinct host_key from cookies'))\n  except Exception: pass\nprint(len(n))\" \"$profile\" 2>/dev/null || echo 0)",
     `cli=(); ${cli}; true`,
-    `tar -czf ${MOVE_DIR}/profile.tgz --no-recursion --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list`,
+    `tar -czf ${MOVE_DIR}/profile.tgz --no-recursion --hard-dereference --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list`,
     `cd ${MOVE_DIR} && split -b ${MOVE_PART_BYTES} -d -a 3 profile.tgz part.`,
     "echo \"sha256 $(sha256sum profile.tgz | cut -d' ' -f1)\"",
     "echo \"bytes $(stat -c %s profile.tgz)\"",
@@ -141,7 +141,7 @@ export async function countTar(stream: ReadableStream<Uint8Array>, dog: string):
       const type = String.fromCharCode(header[156]!);
       const padded = Math.ceil(size / 512) * 512;
       if (type === "L") { collectLong = size; longBytes = []; skip = padded; continue; }
-      if (type === "x" || type === "g") { skip = padded; continue; }
+      if (type === "x" || type === "g" || type === "K") { skip = padded; continue; }
       const short = new TextDecoder().decode(header.subarray(0, 100)).replace(/\0.*$/s, "");
       const ustarPrefix = new TextDecoder().decode(header.subarray(345, 500)).replace(/\0.*$/s, "");
       const name = longName ?? (ustarPrefix ? `${ustarPrefix}/${short}` : short);
@@ -230,7 +230,7 @@ export async function moveProfile(input: { computer: MovableComputer; computerId
   }
   if (!tar || !storedMatches(found, tar)) {
     await input.bucket.delete(key);
-    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files and ${tar?.content ?? "?"} bytes; the computer listed ${found.files} files and ${found.content} bytes. It was removed.`);
+    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files, ${tar?.content ?? "?"} bytes and ${tar?.links ?? "?"} links (${tar?.outside ?? "?"} outside the dog's folder); the computer listed ${found.files} files, ${found.content} bytes and ${found.links} links. It was removed.`);
   }
   const record: MoveRecord = { dog: input.dog, computer: input.computerId, movedAt, sha256: found.sha256, bytes: found.bytes, files: found.files, content: found.content, links: found.links, unreadable: found.unreadable, signins: found.signins, leftOut: found.leftOut, sites: found.sites, cliLogins: found.cli, stored: tar };
   await input.bucket.put(moveRecordKey(input.person, input.computerId), JSON.stringify(record), { httpMetadata: { contentType: "application/json" } });
