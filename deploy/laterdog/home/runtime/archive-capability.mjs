@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 
 export const ARCHIVE_CAPABILITY = 4;
 
+export const MESSAGES_LATER_CAPABILITY = 1;
+
 export const WORK_FOLDER_PROGRAMS = ["laterdog/engine-folder-cli.js", "work-folder-mount-service.js", "laterdog/engine-relay.js"];
 
 export async function archiveCompatible(launcher, { workFolders = false } = {}) {
@@ -20,5 +22,12 @@ export async function archiveCompatible(launcher, { workFolders = false } = {}) 
       }
     }
     return manifest.logArchive === ARCHIVE_CAPABILITY && manifest.indexSha256 === hash && manifest.launcherSha256 === launcherHash;
+  } catch { return false; }
+}
+
+export async function takesMessagesLater(launcher) {
+  try {
+    const manifest = JSON.parse(await readFile(join(dirname(launcher), "cloud-home-capabilities.json"), "utf8"));
+    return manifest.messagesLater === MESSAGES_LATER_CAPABILITY;
   } catch { return false; }
 }

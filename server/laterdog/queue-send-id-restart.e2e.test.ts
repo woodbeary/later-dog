@@ -38,7 +38,7 @@ it.skipIf(process.platform === "win32")("after a real restart, cancels a message
     }
   };
   const journal = () => {
-    const db = new DatabaseSync(join(dataDir, "messages.db"), { readOnly: true });
+    const db = new DatabaseSync(join(dataDir, "home-state.db"), { readOnly: true });
     try { return db.prepare("SELECT id, send_id, status FROM chat_followups ORDER BY rowid").all(); }
     finally { db.close(); }
   };

@@ -37,11 +37,13 @@ const MAGIC = Buffer.from("LATERDOG-WORKSPACE-1\n");
 const HEADER_BYTES = MAGIC.length + 16 + 12;
 const TAG_BYTES = 16;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const SNAPSHOTTED_DATABASES = ["messages.db", "home-state.db"] as const;
+const snapshotName = (name: string) => `${name.replace(/\.db$/, "")}-snapshot.db`;
 const EXCLUDED = new Set([
   ".backups", "tools", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime",
   ".laterdog-server-child", "environment-id", "sessions.json", "tunnel-account.json",
   "team-computers.json",
-  "laterdog-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
+  "laterdog-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm", "home-state.db-wal", "home-state.db-shm",
   "decider-log",
   "cloud-owner.json", "cloud-hold.json", "computers-trial-key", "computers-trial.json", "computers.json", "computers-key",
   "turns-running.json",
@@ -103,7 +105,7 @@ function forbiddenArchivePath(path: string): boolean {
 }
 function preserved(name: string): boolean {
   const folded = name.toLowerCase();
-  return excluded(folded) && folded !== "messages.db-wal" && folded !== "messages.db-shm";
+  return excluded(folded) && !SNAPSHOTTED_DATABASES.some((name) => folded === `${name}-wal` || folded === `${name}-shm`);
 }
 function keptInPlace(name: string): boolean {
   return preserved(name) || name.toLowerCase() === "sessions.json.open";
@@ -420,14 +422,15 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   let skippedWorkLinks = 0;
   try {
     const root = realpathSync(dataDir);
-    const sourceDb = join(root, "messages.db");
-    if (existsSync(sourceDb)) {
+    for (const name of SNAPSHOTTED_DATABASES) {
+      const sourceDb = join(root, name);
+      if (!existsSync(sourceDb)) continue;
       if (lstatSync(sourceDb).isSymbolicLink()) throw new Error("The message database must not be a symbolic link.");
       const db = new DatabaseSync(sourceDb, { readOnly: true, timeout: 5_000 });
       const completionPulse = setInterval(() => {}, 25);
-      try { await backup(db, join(snapshot, "messages-snapshot.db")); }
+      try { await backup(db, join(snapshot, snapshotName(name))); }
       finally { clearInterval(completionPulse); db.close(); }
-      const snapshotDb = new DatabaseSync(join(snapshot, "messages-snapshot.db"));
+      const snapshotDb = new DatabaseSync(join(snapshot, snapshotName(name)));
       try { snapshotDb.exec("PRAGMA journal_mode = DELETE"); } finally { snapshotDb.close(); }
     }
     const walk = (directory: string, prefix = "") => {
@@ -481,7 +484,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
               writeJson(destination, value);
             }
             copied = { size: lstatSync(destination).size, mode: 0o600, sha256: hashFile(destination) };
-          } else if (path === "messages.db") copied = copyRegular(join(snapshot, "messages-snapshot.db"), destination);
+          } else if ((SNAPSHOTTED_DATABASES as readonly string[]).includes(path)) copied = copyRegular(join(snapshot, snapshotName(path)), destination);
           else copied = unlessGone(source, () => copyRegular(source, destination), () => rmSync(destination, { force: true }));
           if (!copied) continue;
           bytes += copied.size;
@@ -1178,15 +1181,16 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
           if (json !== row.json) update.run(json, record(message) && typeof message.text === "string" ? message.text : null, row.thread_id, row.id);
         }
       }
-      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_followups'").get()) {
-        const pause = db.prepare("UPDATE chat_followups SET status = 'interrupted', payload = ? WHERE id = ?");
-        for (const row of db.prepare("SELECT id, payload FROM chat_followups WHERE status IN ('pending', 'dispatching', 'interrupted')").iterate()) {
-          const payload: unknown = JSON.parse(String(row.payload));
-          rebaseMessage(payload, paths);
-          if (record(payload)) delete payload.prompt;
-          pause.run(JSON.stringify(payload), row.id);
-        }
-      }
+      pauseRestoredFollowups(db, paths);
+      db.exec("COMMIT");
+    } finally { db.close(); }
+  }
+  const statePath = join(prepared, "home-state.db");
+  if (existsSync(statePath)) {
+    const db = new DatabaseSync(statePath);
+    try {
+      db.exec("BEGIN");
+      pauseRestoredFollowups(db, paths);
       db.exec("COMMIT");
     } finally { db.close(); }
   }
@@ -1194,6 +1198,17 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const names=join(job,"assigned-names.json");
   if(existsSync(names))writeJson(join(prepared,"work-folder-names.json"),privateJson(names));
   return prepared;
+}
+
+function pauseRestoredFollowups(db: DatabaseSync, paths: Parameters<typeof rebaseMessage>[1]): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_followups'").get()) return;
+  const pause = db.prepare("UPDATE chat_followups SET status = 'interrupted', payload = ? WHERE id = ?");
+  for (const row of db.prepare("SELECT id, payload FROM chat_followups WHERE status IN ('pending', 'dispatching', 'interrupted')").iterate()) {
+    const payload: unknown = JSON.parse(String(row.payload));
+    rebaseMessage(payload, paths);
+    if (record(payload)) delete payload.prompt;
+    pause.run(JSON.stringify(payload), row.id);
+  }
 }
 
 export function readLastWorkspaceRestore(dataDir: string): LastWorkspaceRestore | null {

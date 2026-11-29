@@ -267,6 +267,46 @@
       }
     },
     {
+      "name": "box_share",
+      "description": "Personal box only. share_login: after you signed in to a site in your box browser, offer that one sign-in to the owner's other dogs there; the owner decides on a card, and only that site's cookies are copied. install_tool: install a listed tool (apt: jq, ripgrep, ffmpeg, pandoc, gh…; npm: typescript, pnpm…) once, read-only, on every dog's PATH; anything else goes in your own home with apt-get install.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "share_login",
+              "install_tool"
+            ]
+          },
+          "site": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "share_login: the domain, e.g. github.com."
+          },
+          "manager": {
+            "type": "string",
+            "enum": [
+              "apt",
+              "npm"
+            ]
+          },
+          "packages": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "coordinate_bots",
       "description": "Ask other dogs for advice or hand them work. Give 1-4 bot_ids, as list_bots prints them; a unique name also resolves. In a group chat the request goes to that chat; group_id sends it to another group chat you are in. Outside a group chat it goes to each dog's own conversation and runs after anything still running there, and both conversations show the exchange. They see only what you send and use their own model, tools and permissions, so include exact file paths, constraints and what must be checked. Set reply to \"none\" when you don't need the answer to keep working: handing work off, passing something on (\"send this to X\"), an FYI or a notice. Their result then never comes back to you, so carry on or finish; you can read it later with session_search. With reply \"result\" (the default), their results come back here and resume you: after sending, end your turn and do not poll or wait. When they return, check the outcome and ask for concrete corrections if needed before giving one final answer. Do not send acknowledgements as new work.",
       "inputSchema": {

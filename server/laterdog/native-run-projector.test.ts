@@ -286,3 +286,23 @@ describe("durable native execution", () => {
     expect(database.prepare("SELECT COUNT(*) AS count FROM native_run_events").get()).toEqual({ count: 0 });
   });
 });
+
+describe("live runs for the dog list", () => {
+  it("reads every chat's live runs in one pass and sees later changes to one chat", () => {
+    const database = new DatabaseSync(":memory:");
+    ensureNativeRuns(database);
+    const access = { read: <T>(read: (db: DatabaseSync) => T) => read(database), write: <T>(write: (db: DatabaseSync) => T) => write(database) };
+    const runs = new NativeRunStore(access);
+    const add = (id: string, threadId: string) => database.prepare("INSERT INTO native_runs(id, thread_id, started_at, json) VALUES (?, ?, ?, ?)")
+      .run(id, threadId, 1, JSON.stringify({ id, threadId, startedAt: 1, observation: "live", state: "running", actors: [] }));
+    add("r1", "t1");
+    add("r2", "t2");
+    const prepared: string[] = [];
+    const prepare = database.prepare.bind(database);
+    database.prepare = ((sql: string) => { prepared.push(sql); return prepare(sql); }) as typeof database.prepare;
+    expect(runs.live("t1").map((run) => run.id)).toEqual(["r1"]);
+    expect(runs.live("t2").map((run) => run.id)).toEqual(["r2"]);
+    expect(runs.live("t3")).toEqual([]);
+    expect(prepared.filter((sql) => sql.includes("FROM native_runs"))).toHaveLength(1);
+  });
+});

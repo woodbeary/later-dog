@@ -491,6 +491,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
   }
+  if (name === "box_share") {
+    if (args.action !== "share_login" && args.action !== "install_tool") return { text: "box_share takes action share_login or install_tool.", isError: true };
+    const share = args.action === "share_login";
+    const { ok, body } = await apiResponse(share ? "/api/internal/share-login" : "/api/internal/box-tools", {
+      method: "POST",
+      body: JSON.stringify(share ? { site: args.site } : { manager: args.manager, packages: args.packages }),
+    });
+    if (!ok || typeof body.text !== "string") return { text: String(body.error ?? "The personal box did not answer."), isError: true };
+    return { text: body.text, ...(body.isError ? { isError: true } : {}) };
+  }
   if (name === "vault_secret") {
     const r = await api("/api/internal/vault-secret", { method: "POST", body: JSON.stringify({ action: args.action, name: args.name, length: args.length, charset: args.charset }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };

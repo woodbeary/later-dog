@@ -18,6 +18,9 @@ const SAVED_AT = "saved-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
 const USERS = "dog-users";
+const SHARED = "shared-layer";
+export interface SharedLayer { tools: Record<string, string[]>; logins: Record<string, string> }
+const SHARED_TIMEOUT_MS = 600_000;
 export const BOX_KEY_HEADER = "x-laterdog-box-key";
 export const BOX_UID_HEADER = "x-laterdog-uid";
 
@@ -62,6 +65,7 @@ const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_sta
 
 export class PersonalBox extends DurableObject<Env> {
   private homes = new Map<string, Promise<boolean>>();
+  private sharedReplay: Promise<void> | undefined;
   private streams = 0;
   private readonly began = Date.now();
   private reapedAt = 0;
@@ -104,6 +108,7 @@ export class PersonalBox extends DurableObject<Env> {
       console.log(`laterdog computers: [box] saved ${saved.saved} of ${saved.present} dogs before the restart`);
       await container.destroy().catch(() => undefined);
       this.homes.clear();
+      this.sharedReplay = undefined;
     }
     const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image };
     this.ctx.storage.kv.put(RECORD, next);
@@ -122,6 +127,7 @@ export class PersonalBox extends DurableObject<Env> {
       (error: unknown) => console.error(`laterdog computers: [box] generation ${next.generation} failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`),
     );
     this.homes.clear();
+    this.sharedReplay = undefined;
     console.log(`laterdog computers: [box] start generation ${next.generation}`);
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
     return { started: true, generation: next.generation };
@@ -282,11 +288,60 @@ export class PersonalBox extends DurableObject<Env> {
     return this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} };
   }
 
+  private shared(): SharedLayer {
+    return this.ctx.storage.kv.get<SharedLayer>(SHARED) ?? { tools: {}, logins: {} };
+  }
+
+  private replayShared(): Promise<void> {
+    this.sharedReplay ??= (async () => {
+      const layer = this.shared();
+      if (Object.keys(layer.logins).length) await this.agent("/shared/logins", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ logins: layer.logins }) });
+      for (const [manager, packages] of Object.entries(layer.tools)) {
+        if (packages.length) await this.agent("/shared/tools", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ manager, packages }) }, SHARED_TIMEOUT_MS);
+      }
+    })().catch((error: unknown) => { console.error(`laterdog computers: [box] shared layer not restored: ${error instanceof Error ? error.message : String(error)}`); });
+    return this.sharedReplay;
+  }
+
+  async sharedTools(): Promise<SharedLayer> {
+    return this.shared();
+  }
+
+  async installTools(body: unknown): Promise<BoxAnswer | undefined> {
+    if (!(await this.agentUp(AGENT_START_MS))) return undefined;
+    await this.replayShared();
+    const response = await this.agent("/shared/tools", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, SHARED_TIMEOUT_MS);
+    if (!response) return undefined;
+    const answer = { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+    const installed = (answer.body as { manager?: unknown; packages?: unknown }) ?? {};
+    if (answer.status === 200 && typeof installed.manager === "string" && Array.isArray(installed.packages)) {
+      const layer = this.shared();
+      layer.tools[installed.manager] = [...new Set([...(layer.tools[installed.manager] ?? []), ...installed.packages.filter((name): name is string => typeof name === "string")])].sort();
+      this.ctx.storage.kv.put(SHARED, layer);
+    }
+    return answer;
+  }
+
+  async shareLogin(dog: string, site: unknown): Promise<BoxAnswer | undefined> {
+    if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
+    await this.replayShared();
+    const response = await this.agent("/shared/logins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: dog, site }) }, RUN_TIMEOUT_MS);
+    if (!response) return undefined;
+    const answer = { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+    if (answer.status === 200 && typeof site === "string") {
+      const layer = this.shared();
+      layer.logins[site] = dog;
+      this.ctx.storage.kv.put(SHARED, layer);
+    }
+    return answer;
+  }
+
   private dogHome(dog: string): Promise<boolean> {
     let ready = this.homes.get(dog);
     if (!ready) {
       ready = (async () => {
         if (!(await this.agentUp(AGENT_START_MS))) return false;
+        void this.replayShared();
         const restored = await this.restore(dog).catch(() => "refused" as const);
         const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog))], { env: ROOT_ENV });
         const code = await within(child.exitCode, HOME_READY_MS);

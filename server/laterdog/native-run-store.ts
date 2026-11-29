@@ -32,12 +32,24 @@ export function ensureNativeRuns(database: DatabaseSync): void {
   database.prepare("UPDATE native_run_events SET json = 'null' WHERE json != 'null'").run();
 }
 
-const liveRuns = new WeakMap<DatabaseSync, Map<string, NativeRun[]>>();
-const liveRunsOf = (database: DatabaseSync): Map<string, NativeRun[]> => {
+interface LiveRuns {
+  runs: Map<string, NativeRun[]>;
+  everyThread: boolean;
+  changed: Set<string>;
+  delete(threadId: string): void;
+}
+const liveRuns = new WeakMap<DatabaseSync, LiveRuns>();
+const liveRunsOf = (database: DatabaseSync): LiveRuns => {
   let known = liveRuns.get(database);
-  if (!known) liveRuns.set(database, known = new Map());
+  if (!known) {
+    const runs = new Map<string, NativeRun[]>();
+    const changed = new Set<string>();
+    known = { runs, everyThread: false, changed, delete(threadId) { runs.delete(threadId); changed.add(threadId); } };
+    liveRuns.set(database, known);
+  }
   return known;
 };
+const LIVE = "json_extract(json, '$.observation') = 'live'";
 
 export function deleteNativeRuns(database: DatabaseSync, threadId: string): void {
   liveRunsOf(database).delete(threadId);
@@ -70,10 +82,24 @@ export class NativeRunStore {
   live(threadId: string): NativeRun[] {
     return this.access.read(database => {
       const known = liveRunsOf(database);
-      const remembered = known.get(threadId);
+      const remembered = known.runs.get(threadId);
       if (remembered) return [...remembered];
-      const runs = (database.prepare("SELECT json FROM native_runs WHERE thread_id = ? AND json_extract(json, '$.observation') = 'live' ORDER BY started_at DESC, id DESC").all(threadId) as Array<{ json: string }>).map(row => JSON.parse(row.json) as NativeRun);
-      if (!database.isTransaction) known.set(threadId, runs);
+      if (!database.isTransaction && !known.everyThread) {
+        for (const row of database.prepare(`SELECT thread_id, json FROM native_runs WHERE ${LIVE} ORDER BY started_at DESC, id DESC`).all() as Array<{ thread_id: string; json: string }>) {
+          const list = known.runs.get(row.thread_id) ?? [];
+          list.push(JSON.parse(row.json) as NativeRun);
+          known.runs.set(row.thread_id, list);
+        }
+        known.everyThread = true;
+        known.changed.clear();
+        return [...(known.runs.get(threadId) ?? [])];
+      }
+      if (known.everyThread && !known.changed.has(threadId)) return [];
+      const runs = (database.prepare(`SELECT json FROM native_runs WHERE thread_id = ? AND ${LIVE} ORDER BY started_at DESC, id DESC`).all(threadId) as Array<{ json: string }>).map(row => JSON.parse(row.json) as NativeRun);
+      if (!database.isTransaction) {
+        known.runs.set(threadId, runs);
+        known.changed.delete(threadId);
+      }
       return [...runs];
     });
   }

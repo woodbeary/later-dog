@@ -64,19 +64,26 @@ export function remoteEngineBots(dataDir: string, env: NodeJS.ProcessEnv = proce
   return new Set([...environmentBots(env), ...botIds(placementSettings(dataDir).bots)]);
 }
 
+export const CLOUD_HOME_ENGINES_STAY_OFF = "Once a cloud home runs its dogs' engines on computers they stay there, never on the home, so no dog can reach the home's sign-ins, its programs or another dog's files there.";
+
+export class PlacementRefused extends Error {}
+
+const cloudHome = (env: NodeJS.ProcessEnv) => env.LATERDOG_CLOUD_ROLE === "home";
+
 export function remoteEngineDefault(dataDir: string): boolean {
   return placementSettings(dataDir).placement === "computer";
 }
 
-export function setRemoteEngineDefault(dataDir: string, computer: boolean): boolean {
+export function setRemoteEngineDefault(dataDir: string, computer: boolean, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!computer && cloudHome(env) && placementSettings(dataDir, true).placement === "computer") throw new PlacementRefused(CLOUD_HOME_ENGINES_STAY_OFF);
   savePlacementSettings(dataDir, { ...placementSettings(dataDir, true), placement: computer ? "computer" : "home" });
   return computer;
 }
 
 export function remoteEngineChoice(dataDir: string, botId: string, env: NodeJS.ProcessEnv = process.env): RemoteEngineChoice {
-  const saved = placementSettings(dataDir, env.LATERDOG_CLOUD_ROLE === "home");
+  const saved = placementSettings(dataDir, cloudHome(env));
   const fromEnvironment = environmentBots(env).has(botId);
-  if (env.LATERDOG_CLOUD_ROLE === "home" && saved.placement === "computer") return { botId, computer: true, fromEnvironment, required: true };
+  if (cloudHome(env) && saved.placement === "computer") return { botId, computer: true, fromEnvironment, required: true };
   const computer = fromEnvironment || botIds(saved.bots).includes(botId) || (saved.placement === "computer" && !botIds(saved.homeBots).includes(botId));
   return { botId, computer, fromEnvironment };
 }
