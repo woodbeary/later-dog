@@ -1,0 +1,142 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { DATA_DIR } from "../config.ts";
+import {
+  answerFromHomeIndex,
+  closeMessageDb,
+  deleteThread,
+  hasPendingRequest,
+  insertMessage,
+  latestMessageAts,
+  latestPersonMessageAts,
+  latestSaidByBot,
+  openPermissionCards,
+  openRequestCards,
+  questionCardsCountingDown,
+  threadHasWaitingAsk,
+  threadsReferencing,
+  updateMessage,
+  watchMessageRows,
+} from "../message-db.ts";
+import type { Message } from "../store.ts";
+import { ChatIndex } from "./chat-index.ts";
+import { ChatIndexFeeder, IndexReads } from "./chat-index-reads.ts";
+
+const msg = (id: string, at: number, extra: Partial<Message> = {}): Message => ({ id, role: "user", kind: "text", text: `text ${id}`, at, ...extra } as Message);
+
+function homeIndex(chats: string[]) {
+  const index = new ChatIndex(":memory:");
+  const reads = new IndexReads({ index, knownChats: () => chats });
+  watchMessageRows({ put: (threadId, message, json) => index.note(threadId, message, json), drop: (threadId) => { index.forget(threadId); reads.fedChanged(); } });
+  answerFromHomeIndex(reads);
+  for (const chat of chats) index.markFed(chat);
+  reads.fedChanged();
+  return { index, reads };
+}
+
+function writeChats() {
+  insertMessage("a", msg("a1", 100));
+  insertMessage("a", msg("a2", 300, { role: "bot", text: "the bot said this", attachments: [{ kind: "image", path: "/api/attachments/pic-1.png", mime: "image/png" }] } as Partial<Message>));
+  insertMessage("a", msg("a3", 250, { peerAsk: { botId: "x", name: "X" } } as Partial<Message>));
+  insertMessage("a", msg("a4", 260, { role: "bot", kind: "options", text: null, card: { requestType: "permission", tool: "mac_run", requestId: "r1" } } as unknown as Partial<Message>));
+  insertMessage("b", msg("b1", 50, { needsYou: { status: "waiting" } } as Partial<Message>));
+  insertMessage("b", msg("b2", 60, { requestPending: true } as Partial<Message>));
+  insertMessage("b", msg("b3", 70, { role: "bot", kind: "options", text: null, card: { autoAnswerAt: 999, answered: "yes" } } as unknown as Partial<Message>));
+  insertMessage("b", msg("b4", 80, { role: "bot", text: "see /api/attachments/doc-9.pdf here", from: { botId: "dog-2" } } as unknown as Partial<Message>));
+}
+
+function answers() {
+  return {
+    latest: [...latestMessageAts(["a", "b", "c"])].sort(),
+    person: [...latestPersonMessageAts(["a", "b", "c"])].sort(),
+    permission: openPermissionCards().map((row) => row.message.id).sort(),
+    requests: openRequestCards(["mac_run"]).map((row) => row.message.id).sort(),
+    countdown: questionCardsCountingDown().map((row) => row.message.id).sort(),
+    waiting: [threadHasWaitingAsk("a"), threadHasWaitingAsk("b"), threadHasWaitingAsk("c")],
+    pending: [hasPendingRequest("a", "/nope-a"), hasPendingRequest("b", "/nope-b")],
+    refs: [threadsReferencing("pic-1.png"), threadsReferencing("doc-9.pdf"), threadsReferencing("nothing")],
+    said: latestSaidByBot(["a", "b"], "dog-2", 0, 5),
+    saidOther: latestSaidByBot(["a", "b"], "dog-3", 0, 5),
+  };
+}
+
+describe("the home's small chat index", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(join(DATA_DIR, "messages.db"), { force: true });
+  });
+  afterEach(() => {
+    answerFromHomeIndex(null);
+    watchMessageRows(null);
+    closeMessageDb();
+  });
+
+  it("answers the dog list, cards, waiting asks, pending requests, attachment owners and recent work the same as the home's database", () => {
+    const { reads } = homeIndex(["a", "b", "c"]);
+    reads.setMode("off");
+    writeChats();
+    const local = answers();
+    reads.setMode("on");
+    expect(answers()).toEqual(local);
+    expect(reads.state()).toMatchObject({ fromIndex: 15, fellBack: 0 });
+    reads.setMode("compare");
+    answers();
+    expect(reads.state()).toMatchObject({ differed: 0 });
+    expect(reads.state().same).toBe(15);
+  });
+
+  it("follows answered cards, settled requests and deleted chats", () => {
+    const { reads } = homeIndex(["a", "b"]);
+    reads.setMode("on");
+    writeChats();
+    updateMessage("a", msg("a4", 260, { role: "bot", kind: "options", text: null, card: { requestType: "permission", tool: "mac_run", requestId: "r1", answered: "allow" } } as unknown as Partial<Message>));
+    updateMessage("b", msg("b2", 60, { requestPending: true, requestCancelled: true } as Partial<Message>));
+    expect(openPermissionCards()).toEqual([]);
+    expect(hasPendingRequest("b", "/nope")).toBe(false);
+    deleteThread("b");
+    expect(threadHasWaitingAsk("b")).toBeNull();
+    expect(reads.state().fellBack).toBeGreaterThan(0);
+  });
+
+  it("answers from the home's database for chats it has not been fed yet, and counts it", () => {
+    const index = new ChatIndex(":memory:");
+    const reads = new IndexReads({ index, knownChats: () => ["a", "b"] });
+    answerFromHomeIndex(reads);
+    reads.setMode("on");
+    writeChats();
+    expect(openPermissionCards().map((row) => row.message.id)).toEqual(["a4"]);
+    expect(reads.state()).toMatchObject({ fromIndex: 0, fellBack: 1 });
+  });
+
+  it("is fed from the chat objects, and feeds a chat again when it was written while being fed", async () => {
+    const index = new ChatIndex(":memory:");
+    const reads = new IndexReads({ index, knownChats: () => ["a"] });
+    reads.setMode("on");
+    const object = [msg("a1", 1), msg("a2", 2, { role: "bot", kind: "options", text: null, card: { requestType: "permission", requestId: "q" } } as unknown as Partial<Message>)]
+      .map((message, ord) => ({ json: JSON.stringify(message), ord: ord + 1 }));
+    let pages = 0;
+    const feeder: ChatIndexFeeder = new ChatIndexFeeder({
+      reads,
+      knownChats: () => ["a"],
+      pending: () => false,
+      settle: async () => {},
+      objectPages: async (_threadId, after) => {
+        pages += 1;
+        if (pages === 1) {
+          const answered = { ...JSON.parse(object[1]!.json), card: { requestType: "permission", requestId: "q", answered: "deny" } };
+          object[1] = { json: JSON.stringify(answered), ord: 2 };
+          index.note("a", answered, object[1].json);
+          feeder.touch("a");
+        }
+        return { rows: object.filter((row) => row.ord > after), more: false };
+      },
+    });
+    await feeder.run();
+    expect(index.isFed("a")).toBe(true);
+    expect(pages).toBe(2);
+    expect(index.openCards()).toEqual([]);
+    expect(index.stats("a")).toEqual({ count: 2, bytes: object.reduce((sum, row) => sum + row.json.length, 0) });
+  });
+});
