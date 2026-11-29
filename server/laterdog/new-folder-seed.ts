@@ -59,10 +59,25 @@ export interface NewDogFolderSeed {
   report(line: string): void;
 }
 
-export async function seedNewDogFolder(deps: NewDogFolderSeed, botId: string, seed: FolderSeed): Promise<boolean> {
-  const began = performance.now();
-  if (await deps.computerRunning(botId)) return false;
-  const outcome = await seedEmptyFolder(await ownerFolderStore(deps.origin, deps.bootstrap, botId, "dog"), seed);
-  if (outcome === "seeded") deps.report(`[folders] ${botId.slice(0, 8)} new folder written straight to storage in ${((performance.now() - began) / 1000).toFixed(1)} s, no computer needed`);
-  return outcome === "seeded";
+export const SEEDED_REMEMBERED_MS = 2 * 60_000;
+const seeding = new Map<string, Promise<boolean>>();
+const seededAt = new Map<string, number>();
+
+export function seedNewDogFolder(deps: NewDogFolderSeed, botId: string, seed: FolderSeed, now = Date.now): Promise<boolean> {
+  const at = seededAt.get(botId);
+  if (at !== undefined && now() - at < SEEDED_REMEMBERED_MS) return Promise.resolve(true);
+  const running = seeding.get(botId);
+  if (running) return running;
+  const work = (async () => {
+    const began = performance.now();
+    if (await deps.computerRunning(botId)) return false;
+    const outcome = await seedEmptyFolder(await ownerFolderStore(deps.origin, deps.bootstrap, botId, "dog"), seed);
+    if (outcome !== "seeded") return false;
+    seededAt.set(botId, now());
+    for (const [id, when] of seededAt) if (now() - when >= SEEDED_REMEMBERED_MS) seededAt.delete(id);
+    deps.report(`[folders] ${botId.slice(0, 8)} new folder written straight to storage in ${((performance.now() - began) / 1000).toFixed(1)} s, no computer needed`);
+    return true;
+  })().finally(() => seeding.delete(botId));
+  seeding.set(botId, work);
+  return work;
 }

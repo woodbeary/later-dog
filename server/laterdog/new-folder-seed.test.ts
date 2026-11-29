@@ -128,3 +128,15 @@ it("falls back to writing through the folder when storage could not take the see
   expect(made).toEqual(["/w/a", "/w/a/memory"]);
   expect(written).toEqual(["/w/a/MEMORY.md"]);
 });
+
+it("seeds a new dog's folder once when its creation and its first turn ask at the same time, and remembers it for the turn that follows", async () => {
+  const { calls } = storage();
+  await emptyRoot("twins");
+  const deps = { origin, bootstrap: secret, computerRunning: async () => false, report: () => {} };
+  const [first, second] = await Promise.all([seedNewDogFolder(deps, "twins", seed), seedNewDogFolder(deps, "twins", seed)]);
+  expect([first, second]).toEqual([true, true]);
+  expect(calls.filter((call) => call.startsWith("POST publish"))).toHaveLength(2);
+  calls.length = 0;
+  expect(await seedNewDogFolder(deps, "twins", seed)).toBe(true);
+  expect(calls).toEqual([]);
+});

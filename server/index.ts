@@ -19141,6 +19141,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) });
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
+      if (mountedFolderLayout) void prepareTurnFolders({ workspace: workspaceDir(bot.id), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS, gate: mountedFolderGate, active: mountedFoldersActive(),
+        seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+        report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${bot.id.slice(0, 8)} new dog's folder: ${steps}`) }).catch(() => {});
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
