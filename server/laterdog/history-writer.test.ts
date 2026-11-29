@@ -306,7 +306,7 @@ describe("history writer after a crash", () => {
     expect(after.instance.state().verify).toMatchObject({ checked: 1, repaired: 1, failures: 0 });
   });
 
-  it("never writes the home's older copy over the chat object, and sets aside what the object no longer holds", async () => {
+  it("never writes the home's older copy over the chat object, and sends back what the object never got", async () => {
     const remote = objects();
     const live = localDatabase();
     const first = writer(live, remote, ["chat-s"]);
@@ -315,15 +315,16 @@ describe("history writer after a crash", () => {
     await first.instance.idle();
     await first.instance.reconcileAll("record");
     const saved = restoredFrom(live);
-    await remote.chatFor(HOME, "chat-s").write([{ op: "del", id: "m2" }], { id: "m3" });
+    await remote.chatFor(HOME, "chat-s").write([{ op: "put", id: "m2", at: 102, json: JSON.stringify({ id: "m2", at: 102, role: "user", kind: "text", text: "t2, edited after the save" }) }]);
+    saved.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES ('chat-s', 'm4', 104, 'bot', 'text', 'written at boot without an outbox entry', ?)").run(JSON.stringify({ id: "m4", at: 104, role: "bot", kind: "text", text: "written at boot without an outbox entry" }));
 
     const after = writer(saved, remote, ["chat-s"]);
     after.instance.setMode("object-writer");
     await after.instance.verify();
-    expect((await remote.chatFor(HOME, "chat-s").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m3"]);
-    expect(ids(saved, "chat-s")).toEqual(["m1", "m3"]);
-    expect(saved.prepare("SELECT id FROM history_set_aside").all()).toEqual([{ id: "m2" }]);
-    expect(after.instance.state().setAside).toBe(1);
+    expect((await remote.chatFor(HOME, "chat-s").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(ids(saved, "chat-s")).toEqual(["m1", "m2", "m3", "m4"]);
+    expect((saved.prepare("SELECT text FROM messages WHERE id = 'm2'").get() as { text: string }).text).toBe("t2, edited after the save");
+    expect(after.instance.state()).toMatchObject({ requeued: 1, mismatched: [] });
   });
 
   it("keeps a write the object has not taken yet in its place while bringing the rest back", async () => {
@@ -345,6 +346,20 @@ describe("history writer after a crash", () => {
     after.instance.setMode("object-writer");
     await after.instance.idle();
     expect((await remote.chatFor(HOME, "chat-t").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m2", "m9"]);
+  });
+
+  it("counts a chat as matching its object while the turn is still writing to it", async () => {
+    const remote = objects();
+    const live = localDatabase();
+    const { instance } = writer(live, remote, ["chat-v"]);
+    write(live, "chat-v", "m1", "one", 101);
+    instance.setMode("object-writer");
+    await instance.idle();
+    await instance.reconcileAll("record");
+    write(live, "chat-v", "m1", "one, still streaming", 101);
+    write(live, "chat-v", "m2", "two, not sent yet", 102);
+    expect(await instance.reconcile("chat-v", "record")).toBe(true);
+    expect(instance.state().mismatched).toEqual([]);
   });
 
   it("sends a new write to the chat object within a few tens of milliseconds once the object is the record", async () => {

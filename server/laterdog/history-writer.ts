@@ -10,9 +10,9 @@ import {
   localHistoryThreads,
   markCovered,
   mirrorObject,
-  setAsideCount,
   outboxHolds,
   outboxSize,
+  pendingIds,
   settleOutbox,
   takeOutbox,
   type OutboxChat,
@@ -48,7 +48,7 @@ export interface HistoryWriterOptions {
   ownerOf(threadId: string): string | null;
   knownChats(): string[];
   filled?(threadId: string): void;
-  mirrored?(threadId: string, rows: ReadonlyArray<{ json: string }>): void;
+  mirrored?(threadId: string, rows: ReadonlyArray<{ json: string }>, leaf: string | null): void;
   checked?(threadId: string, stats: HistoryStats): void;
   localStats?(threadIds: string[]): Promise<Map<string, { count: number; bytes: number; leaf: string | null }>>;
   inScope?(threadId: string): boolean;
@@ -71,7 +71,7 @@ export interface HistoryWriterState {
   mismatched: string[];
   lastError: string | null;
   pass: { started: number; finished: number | null; chats: number } | null;
-  setAside: number;
+  requeued: number;
   verify: { started: number; finished: number | null; chats: number; checked: number; repaired: number; failures: number } | null;
 }
 
@@ -90,7 +90,7 @@ export class HistoryWriter {
   private passing: Promise<void> | null = null;
   private attempt = 0;
   private current: HistoryMode = "off";
-  private readonly counts = { sent: 0, cleared: 0, failures: 0, oversized: 0, filled: 0, pushed: 0 };
+  private readonly counts = { sent: 0, cleared: 0, failures: 0, oversized: 0, filled: 0, pushed: 0, requeued: 0 };
   private readonly mismatched = new Set<string>();
   private lastError: string | null = null;
   private pass: HistoryWriterState["pass"] = null;
@@ -143,7 +143,7 @@ export class HistoryWriter {
       mismatched: [...this.mismatched].slice(0, 20),
       lastError: this.lastError,
       pass: this.pass,
-      setAside: db.read(setAsideCount),
+      requeued: this.counts.requeued,
       verify: this.verifying,
     };
   }
@@ -382,13 +382,18 @@ export class HistoryWriter {
     if (this.matches(threadId, rows)) return this.covered(threadId, this.localStats(threadId));
     const record = kind !== "copy" && db.read((database) => isCovered(database, threadId));
     if (kind !== "copy" && rows.length) {
-      const result = db.write((database) => mirrorObject(database, threadId, rows, remote.leaf, { setAsideLocalOnly: record, at: this.now() }));
+      const result = db.write((database) => mirrorObject(database, threadId, rows, remote.leaf, { objectOrder: record }));
       this.counts.filled += result.added + result.replaced;
-      if (result.added || result.replaced || result.rewritten) {
-        this.options.filled?.(threadId);
-        this.options.mirrored?.(threadId, rows);
+      const changed = result.added || result.replaced || result.rewritten;
+      if (changed) this.options.filled?.(threadId);
+      this.options.mirrored?.(threadId, changed ? rows : [], this.localStats(threadId).leaf);
+      if (result.requeued) {
+        this.counts.requeued += result.requeued;
+        this.log(`[history] ${threadId}: ${result.requeued} message(s) its chat object never got are sent again`);
+        for (const chat of db.read((database) => takeOutbox(database, 1, FLUSH_MESSAGES, new Set(), threadId))) await this.flushChat(chat);
+        rows = await this.objectRows(threadId);
+        db.write((database) => mirrorObject(database, threadId, rows, remote.leaf, { objectOrder: record }));
       }
-      if (result.setAside) this.log(`[history] ${threadId}: set aside ${result.setAside} message(s) its chat object no longer holds`);
       if (this.matches(threadId, rows)) return this.covered(threadId, this.localStats(threadId));
     }
     if (kind === "reverse" || record) {
@@ -420,12 +425,17 @@ export class HistoryWriter {
   private matches(threadId: string, rows: ReadonlyArray<{ id: string; json: string }>): boolean {
     let index = 0;
     let after = Number.MIN_SAFE_INTEGER;
+    const pending = this.options.database.read((database) => pendingIds(database, threadId));
     for (;;) {
       const page = this.options.database.read((database) => localHistoryPage(database, threadId, after, RECONCILE_PAGE));
       if (!page.length) return index === rows.length;
       after = page.at(-1)!.rowid;
       for (const row of page) {
         if (!sendable(row)) continue;
+        if (pending.has(row.id)) {
+          if (rows[index]?.id === row.id) index += 1;
+          continue;
+        }
         const remote = rows[index++];
         if (!remote || remote.id !== row.id || remote.json !== row.json) return false;
       }

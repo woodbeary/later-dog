@@ -1137,7 +1137,8 @@ const phoneDesk = new PhoneDesk(id => sessions.isLive(id), { file: join(DATA_DIR
 const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
 const CHAT_INDEX_FILE = "chat-index.db";
-const CHAT_INDEX_FEED_MS = 2 * 60_000;
+const CHAT_INDEX_FEED_MS = 20_000;
+const CHAT_INDEX_PAGE = 100;
 if (CLOUD_HOME) sessions.requireAdmin(CLOUD_PERSONAL_REFUSAL);
 const lendingEnabled = () => sharedComputersEnabled(cfg) || CLOUD_HOME !== null;
 const CLOUD_HOME_LENDER = "cloud-home";
@@ -1168,9 +1169,10 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   ownerOf: (threadId) => store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null),
   knownChats: () => store.knownThreadIds(),
   filled: (threadId) => store.forgetCachedThread(threadId),
-  mirrored: (threadId, rows) => { try { chatIndex?.feed(threadId, rows); } catch {} },
+  mirrored: (threadId, rows, leaf) => { try { chatIndex?.feed(threadId, rows); chatIndex?.setLeaf(threadId, leaf); } catch {} },
   checked: (threadId, stats) => {
     if (!chatIndex || !chatIndex.isFed(threadId) || historyWriter?.pendingFor(threadId)) return;
+    if (stats.leaf !== null) chatIndex.setLeaf(threadId, stats.leaf);
     const mine = chatIndex.stats(threadId);
     if (mine.count === stats.count && mine.bytes === stats.bytes) return;
     chatIndex.unfeed(threadId);
@@ -1189,6 +1191,7 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
   log: (line) => console.log(line),
 }) : null;
+if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
 const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
   localChat: (threadId) => historyWriter.localChat(threadId),
@@ -1203,7 +1206,7 @@ const chatIndex = CLOUD_HOME ? new ChatIndex(join(DATA_DIR, CHAT_INDEX_FILE)) : 
 const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), log: (line) => console.log(line) }) : null;
 const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
   reads: homeIndexReads,
-  objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, 500),
+  objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, CHAT_INDEX_PAGE),
   pending: (threadId) => historyWriter.pendingFor(threadId),
   settle: () => historyWriter.idle(),
   knownChats: () => store.knownThreadIds(),
@@ -2037,7 +2040,8 @@ function cloudGuestDriven(threadId: string): boolean {
   const writer = run ? cloudRoutineAuthors?.writer(run.routineId) : undefined;
   if (writer && !cloudOwnerPerson(writer)) return true;
   if (!store.groupByThread(threadId)) return false;
-  const person = store.messagesWithoutCaching(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id;
+  const scan = (): string | null => store.messagesWithoutCaching(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id ?? null;
+  const person = (homeIndexReads ? homeIndexReads.answer<string | null>("sender", [threadId], scan, (index) => index.lastSender(threadId) ?? (index.stats(threadId).count ? null : undefined)) : scan()) ?? undefined;
   return person !== undefined && !cloudOwnerPerson(person);
 }
 

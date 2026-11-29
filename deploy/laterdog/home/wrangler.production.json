@@ -26,7 +26,7 @@
     },
     {
       "class_name": "CloudHomeHostLarge",
-      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:211e1f12bea1f00faff47067064542b4285931cce866b5e374f9d932aef311e0",
+      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:01f827c56f4815b80b0d3ed64a27cee2978dd69ce724e9652723ca41e44987bb",
       "instance_type": "standard-4",
       "max_instances": 10,
       "observability": {
@@ -72,6 +72,11 @@
       "binding": "ACCOUNTS",
       "service": "laterdog-control-plane",
       "entrypoint": "AccountsApi"
+    },
+    {
+      "binding": "COORDINATOR",
+      "service": "laterdog-coordinator",
+      "entrypoint": "CoordinatorApi"
     }
   ],
   "vars": {
@@ -83,7 +88,9 @@
     "ALWAYS_ON_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "HOME_SLEEP_AFTER": "",
     "HOME_WAKE_GUARD": "learning",
-    "DEV_CODE": "7eaec07f-4e74-4682-81c2-d3bf10549606"
+    "DEV_CODE": "7eaec07f-4e74-4682-81c2-d3bf10549606",
+    "EDGE_ROUTES": "[{\"home\": \"*\", \"prefix\": \"/api/internal/index/\", \"kinds\": [\"index\"]}, {\"home\": \"*\", \"prefix\": \"/api/internal/coordinator/\", \"kinds\": [\"turns\"]}]",
+    "EDGE_ADMISSION": "on"
   },
   "secrets": {
     "required": [

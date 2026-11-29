@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript } from "../src/box-machine";
+import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, withRoom } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
@@ -26,7 +26,9 @@ describe("a dog's machine on the personal box", () => {
     const calls: Call[] = [];
     const answer = await machineExec(fakeExec({ code: 0, stdout: "hi\n" }, calls), "dog-1", { command: "echo hi", timeoutMs: 5_000 });
     expect(answer).toEqual({ status: 200, body: { exitCode: 0, stdout: "hi\n", stderr: "", timedOut: false } });
-    expect(calls[0]!.argv).toEqual(["timeout", "--kill-after=5", "5.000s", "bash", "-lc", "echo hi"]);
+    expect(calls[0]!.argv.slice(0, 5)).toEqual(["timeout", "--kill-after=5", "5.000s", "bash", "-lc"]);
+    expect(calls[0]!.argv[5]).toBe(withRoom("echo hi", 2));
+    expect(withRoom("echo hi")).toMatch(/MemAvailable.*-lt 1048576 \] && \[ \$w -lt 120 \].*\necho hi$/s);
     expect(calls[0]!.options.user).toBe("1000:1000");
     expect(calls[0]!.options.cwd).toBe("/home/dog/box/dog-1/home");
     expect(calls[0]!.options.env).toMatchObject({ HOME: "/home/dog/box/dog-1/home", USER: "dog", LATERDOG_BOX_DOG: "dog-1" });
@@ -56,6 +58,13 @@ describe("a dog's machine on the personal box", () => {
     expect(shards).toEqual([0, 0, 1, 1, 2]);
     expect(placeIn(placement, "c", 2).shard).toBe(1);
     expect(placeIn({ dogs: { a: 0, b: 1 } }, "z", 1).shard).toBe(2);
+    const day = 24 * 60 * 60_000;
+    const now = 100 * day;
+    const quiet = { dogs: { gone: 0, live: 0 }, used: { gone: now - 15 * day, live: now - day } };
+    expect(placeIn(quiet, "new", 2, now).shard).toBe(0);
+    expect(placeIn({ dogs: { gone: 0, live: 0 }, used: { gone: now - day, live: now - day } }, "new", 2, now).shard).toBe(1);
+    expect(placeIn(quiet, "live", 2, now)).toMatchObject({ shard: 0, changed: true });
+    expect(placeIn({ dogs: { live: 0 }, used: { live: now - 60_000 } }, "live", 2, now).changed).toBe(false);
     expect(shardName("registry", 0)).toBe("box:registry");
     expect(shardName("registry", 3)).toBe("box:registry#3");
   });
