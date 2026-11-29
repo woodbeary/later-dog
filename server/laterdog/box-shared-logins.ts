@@ -70,7 +70,7 @@ export function createBoxSharedRoutes(deps: BoxSharedDeps): InternalRouteHandler
       }
       const answer = await call("/box/shared/tools", { manager, packages }, INSTALL_TIMEOUT_MS);
       if (answer.status !== 200 || answer.body.error) return json(res, 200, { text: failure(answer, "The shared tools were not installed"), isError: true });
-      return json(res, 200, { text: `Installed for every dog on the box (read-only to all of them, in /opt/box-shared, on their PATH): ${packages.join(", ")}.` });
+      return json(res, 200, { text: `Installed once for every dog on the box, read-only to all of them and on their PATH: ${packages.join(", ")}.` });
     }
     const site = siteOf(body?.site);
     if (!site) return json(res, 400, { error: "site is one site's domain, for example github.com." });

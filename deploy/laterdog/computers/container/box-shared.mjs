@@ -1,10 +1,8 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, lstatSync, readlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const SHARED = "/opt/box-shared";
-export const SHARED_ROOT = join(SHARED, "root");
 export const SHARED_NPM = join(SHARED, "npm");
 export const SHARED_BIN = join(SHARED, "bin");
 const SHARED_LIST = join(SHARED, "installed.json");
@@ -31,38 +29,9 @@ export function checkSite(site) {
 
 const exec = (command, args, options = {}) => new Promise((resolve) => execFile(command, args, { timeout: 600_000, maxBuffer: 16 * 1024 * 1024, ...options }, (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") })));
 
-function triplet() {
-  return process.arch === "arm64" ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
-}
 
-function launcher(target, name) {
-  const lib = triplet();
-  const body = `#!/bin/sh
-p='${SHARED_ROOT}'
-LD_LIBRARY_PATH="$p/usr/lib/${lib}:$p/lib/${lib}:$p/usr/lib:$p/lib\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-PYTHONPATH="$p/usr/lib/python3/dist-packages\${PYTHONPATH:+:$PYTHONPATH}"
-export LD_LIBRARY_PATH PYTHONPATH
-exec '${target}' "$@"
-`;
-  writeFileSync(join(SHARED_BIN, name), body, { mode: 0o755 });
-}
 
-function relink() {
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isSymbolicLink()) {
-        const target = readlinkSync(path);
-        if (target.startsWith("/") && (existsSync(SHARED_ROOT + target) || lstatSafe(SHARED_ROOT + target))) { unlinkSync(path); symlinkSync(SHARED_ROOT + target, path); }
-      } else if (entry.isDirectory()) walk(path);
-    }
-  };
-  if (existsSync(SHARED_ROOT)) walk(SHARED_ROOT);
-}
 
-function lstatSafe(path) {
-  try { lstatSync(path); return true; } catch { return false; }
-}
 
 export function installedTools() {
   try { return JSON.parse(readFileSync(SHARED_LIST, "utf8")); } catch { return { apt: [], npm: [] }; }
@@ -73,36 +42,9 @@ function seal() {
 }
 
 async function installApt(packages) {
-  const plan = await exec("apt-get", ["-s", "-q", "install", "--no-install-recommends", ...packages]);
-  if (!plan.ok) return { ok: false, error: plan.stderr.trim().split("\n").slice(-3).join(" ") || "apt could not plan the install" };
-  const wanted = [];
-  for (const line of plan.stdout.split("\n")) {
-    const match = /^Inst (\S+) (\(|\[)(\S+)/.exec(line);
-    if (match && match[2] === "(") wanted.push(`${match[1]}=${match[3]}`);
-  }
-  const work = mkdtempSync(join(tmpdir(), "box-shared-"));
-  try {
-    if (wanted.length) {
-      const got = await exec("apt-get", ["-q", "download", ...wanted], { cwd: work });
-      if (!got.ok) return { ok: false, error: got.stderr.trim().split("\n").slice(-3).join(" ") || "the packages could not be downloaded" };
-    }
-    mkdirSync(SHARED_ROOT, { recursive: true });
-    for (const deb of readdirSync(work).filter((name) => name.endsWith(".deb"))) {
-      const unpacked = await exec("dpkg-deb", ["-x", join(work, deb), SHARED_ROOT]);
-      if (!unpacked.ok) return { ok: false, error: `${deb} could not be unpacked` };
-    }
-  } finally { rmSync(work, { recursive: true, force: true }); }
-  relink();
-  mkdirSync(SHARED_BIN, { recursive: true });
-  for (const dir of ["usr/bin", "bin", "usr/sbin", "sbin", "usr/games"]) {
-    const full = join(SHARED_ROOT, dir);
-    if (!existsSync(full)) continue;
-    for (const name of readdirSync(full)) {
-      const path = join(full, name);
-      try { if (statSync(path).isFile() && (statSync(path).mode & 0o111)) launcher(path, name); } catch {}
-    }
-  }
-  return { ok: true, unpacked: wanted };
+  const done = await exec("apt-get", ["install", "-y", "-q", "--no-install-recommends", ...packages], { env: { ...process.env, DEBIAN_FRONTEND: "noninteractive" } });
+  if (!done.ok) return { ok: false, error: done.stderr.trim().split("\n").filter((line) => !line.startsWith("W:")).slice(-3).join(" ") || "apt could not install the packages" };
+  return { ok: true, unpacked: packages };
 }
 
 async function installNpm(packages) {
@@ -122,6 +64,7 @@ async function installNpm(packages) {
 export async function installShared(manager, packages) {
   const refused = checkTools(manager, packages);
   if (refused) return { ok: false, status: 400, error: refused };
+  mkdirSync(SHARED, { recursive: true });
   const outcome = manager === "apt" ? await installApt(packages) : await installNpm(packages);
   await seal();
   if (!outcome.ok) return { ...outcome, status: 502 };
