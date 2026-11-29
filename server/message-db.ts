@@ -528,7 +528,7 @@ function noteMirrorRead(): void {
 }
 
 function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRows {
-  const tail = indexReads?.index.isFed(threadId) ? indexReads.index.tail(threadId, limit) : null;
+  const tail = indexReads ? indexReads.index.tailWithoutLeaf(threadId, limit) : null;
   if (tail && (limit < WHOLE_CHAT || !tail.hasMore)) {
     noteWindowRead(false);
     return { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf, hasMore: tail.hasMore };

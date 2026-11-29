@@ -14,8 +14,11 @@ import {
   messagesMirrorReady,
   moveHomeStateBack,
   readCommandReceipt,
+  answerFromHomeIndex,
   readThread,
+  readThreadTail,
   reclaimFreePages,
+  watchMessageRows,
   saveChatFollowup,
   setActiveLeaf,
   whenMessagesMirrorReady,
@@ -23,6 +26,8 @@ import {
 } from "../message-db.ts";
 import { HOME_STATE_FILE, MESSAGES_LATER_ENV, MESSAGES_WINDOW_FILE, STATE_TABLES } from "./home-state-db.ts";
 import type { Message } from "../store.ts";
+import { ChatIndex } from "./chat-index.ts";
+import { IndexReads } from "./chat-index-reads.ts";
 
 const MESSAGES = () => join(DATA_DIR, "messages.db");
 const STATE = () => join(DATA_DIR, HOME_STATE_FILE);
@@ -118,6 +123,27 @@ describe("the home's own state lives apart from the chat history", () => {
     expect(readThread("gone-chat", legacy("gone-chat")).messages).toEqual([]);
     expect(chatFollowups().map((followup) => followup.id)).toEqual(["f1", "f2"]);
     expect(homeStateStatus().merged).toMatchObject({ messages: 2, drops: 1 });
+  });
+
+  it("reads a chat the home index holds in full, empty ones too, while messages.db is still coming back", async () => {
+    const index = new ChatIndex(":memory:");
+    const reads = new IndexReads({ index, knownChats: () => ["empty", "short"] });
+    reads.setMode("on");
+    watchMessageRows({ put: (threadId, message, json) => index.note(threadId, message, json), leaf: (threadId, leaf) => index.setLeaf(threadId, leaf), drop: (threadId) => index.forget(threadId) });
+    answerFromHomeIndex(reads);
+    try {
+      process.env[MESSAGES_LATER_ENV] = "1";
+      index.markFed("empty");
+      index.markFed("short");
+      appendMessage("short", said("s1", "one", 1));
+      expect(readThread("empty", legacy("empty"))).toEqual({ messages: [], activeLeafId: null, hasMore: false });
+      expect(readThread("short", legacy("short")).messages.map((message) => message.id)).toEqual(["s1"]);
+      expect(readThreadTail("empty", legacy("empty"), 0).messages).toEqual([]);
+      expect(() => readThread("unknown", legacy("unknown"))).toThrow(HistoryMirrorRestoring);
+    } finally {
+      answerFromHomeIndex(null);
+      watchMessageRows(null);
+    }
   });
 
   it("finishes the merge after a crash that left the window file behind", () => {
