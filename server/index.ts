@@ -1190,6 +1190,7 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
   log: (line) => console.log(line),
 }) : null;
+if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
 const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
   localChat: (threadId) => historyWriter.localChat(threadId),
