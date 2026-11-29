@@ -73,6 +73,10 @@ async function fixture(canRemove: () => Promise<boolean> = async () => true) {
 }
 const here = (root: string, path: string) => existsSync(join(root, path));
 
+it("at soft pressure moves logs of chats idle 4 hours and engine sessions idle 8 hours, up to 512 MB and 768 MB a pass", () => {
+  expect(archiveSweep(disk(0.2))).toMatchObject({ ageMs: 4 * HOUR, sessionAgeMs: 8 * HOUR, byteLimit: 512 * MB, sessionByteLimit: 768 * MB, threadLimit: 300 });
+});
+
 it("sweeps as it always did while the disk is calm, and harder at every lower rung", () => {
   expect(archiveSweep(null)).toBe(CALM_SWEEP);
   expect(archiveSweep(disk(0.5))).toBe(CALM_SWEEP);

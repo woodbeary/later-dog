@@ -197,6 +197,8 @@ it("continues on account 2 with the conversation carried over, switches once, an
       expect.stringMatching(/^recovery: Switched to Claude account 2 — Claude account 1 hit its 5-hour limit, resets (?:[A-Z][a-z]{2} \d{1,2} )?at \d{1,2}:\d\d [AP]M\.$/),
     ]);
     expect(lastReply(rows)).toMatchObject({ text: "hello from account 2", turnSucceeded: true });
+    expect(rows.filter((row) => row.turnSucceeded === false)).toEqual([]);
+    expect(rows.filter((row) => row.kind === "digest" && row.turnMoved === true)).toHaveLength(1);
     expect((await chat.task()).modelSelection ?? (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === chat.bot.id).modelSelection)
       .toMatchObject(FIRST);
     const resting = (await api("GET", "/api/config")).accountBattery;

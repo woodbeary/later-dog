@@ -32,7 +32,7 @@ async function poll(w: World, id: string, wait = 0) {
 }
 
 async function cap(w: World, value: number) {
-  return w.fetch(apiRequest("PUT", "/v1/task-line/settings", OWNER_KEY, { body: { cap: value } }));
+  return w.fetch(apiRequest("PUT", "/v1/task-line/settings", OWNER_KEY, { body: { cap: value, ceiling: value } }));
 }
 
 async function five(w: World) {
@@ -146,13 +146,24 @@ describe("the task line", () => {
     expect(line.running.map((m: { id: string }) => m.id).sort()).toEqual([a.machine.id, c.machine.id].sort());
   });
 
+  it("grows past a cap of 2 while every machine is busy, up to its ceiling of 4, and tells the fifth its place", async () => {
+    const w = await world();
+    expect((await w.fetch(apiRequest("PUT", "/v1/task-line/settings", OWNER_KEY, { body: { cap: 2 } }))).status).toBe(200);
+    expect((await w.fetch(apiRequest("PUT", "/v1/task-line/settings", OWNER_KEY, { body: { ceiling: 4 } }))).status).toBe(200);
+    const tickets = await five(w);
+    expect(tickets.map((t) => t.state)).toEqual(["admitted", "admitted", "admitted", "admitted", "queued"]);
+    expect(tickets[4]).toMatchObject({ place: 1, cap: 4, running: 4 });
+    const line = (await body(await w.fetch(apiRequest("GET", "/v1/task-line", OWNER_KEY)))).line;
+    expect(line.settings).toMatchObject({ cap: 2, ceiling: 4 });
+  });
+
   it("bounds the cap by TASK_MACHINES_MAX", async () => {
     const w = await world({ TASK_MACHINES_MAX: "4" });
     const refused = await cap(w, 5);
     expect(refused.status).toBe(400);
     expect((await body(refused)).error.code).toBe("invalid_cap");
     const settings = await body(await w.fetch(apiRequest("GET", "/v1/task-line/settings", OWNER_KEY)));
-    expect(settings).toEqual({ settings: { cap: 4, idleMinutes: 5, sizes: { small: "small", large: "xlarge" } }, max: 4 });
+    expect(settings).toEqual({ settings: { cap: 4, ceiling: 4, idleMinutes: 5, sizes: { small: "small", large: "xlarge" } }, max: 4 });
   });
 
   it("refuses free-trial keys, unknown tickets and wrong methods", async () => {

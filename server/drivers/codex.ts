@@ -795,7 +795,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const remoteChoice = !homeOnly && placement?.computer && !unavailable && opener && turn.cwd &&
             (required || (!turn.guestConfined && !turn.images?.length))
           ? await planCodexRemote({ dataDir: DATA_DIR, botId: turn.botId!, threadId, instanceId, cli: config.cli, cwd: turn.cwd, env,
-            cursor: typeof turn.resumeCursor === "string" ? turn.resumeCursor : undefined, opener, required, images: turn.images, fresh: freshOnComputer,
+            cursor: typeof turn.resumeCursor === "string" ? turn.resumeCursor : undefined, opener, required, images: turn.images, fresh: freshOnComputer, fullAccess: approvalMode === "full",
             guardShell: turn.integrations?.hooks?.guardShell === true,
             refresh: async () => { if (!await renewCodex(config.cli, env)) throw new Error("The home could not refresh the selected account."); },
             recover: (cursor) => recoverCodexRollout(turn.botId!, join(DATA_DIR, "engine-launch"), cursor) }) : undefined;
