@@ -1,8 +1,10 @@
-use crate::engines::{self, Frame, OpenError, Shared};
+use crate::engines::{self, Frame, OpenError, Shared, Wrote};
+use crate::replay::{numbered_frame, numbered_input};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::sync::mpsc::TryRecvError;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,6 +19,7 @@ const PING_EVERY: Duration = Duration::from_secs(15);
 struct Request {
     method: String,
     path: String,
+    query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: Vec<u8>,
 }
@@ -41,7 +44,7 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let method = first.next()?.to_string();
-    let path = first.next()?.split('?').next()?.to_string();
+    let (path, query) = split_target(first.next()?);
     let headers: HashMap<String, String> = lines
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
@@ -59,7 +62,33 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         body.extend_from_slice(&chunk[..read]);
     }
     body.truncate(length);
-    Some(Request { method, path, headers, body })
+    Some(Request { method, path, query, headers, body })
+}
+
+fn split_target(target: &str) -> (String, HashMap<String, String>) {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let pairs = query.split('&').filter_map(|pair| pair.split_once('=')).map(|(name, value)| (name.to_string(), value.to_string())).collect();
+    (path.to_string(), pairs)
+}
+
+fn resume_from(query: &HashMap<String, String>) -> Option<u64> {
+    query.get("from").filter(|value| !value.is_empty() && value.len() <= 20 && value.bytes().all(|byte| byte.is_ascii_digit())).and_then(|value| value.parse().ok())
+}
+
+fn cut_after(cut_ms: u64, id: u64) -> Option<Instant> {
+    if cut_ms == 0 {
+        return None;
+    }
+    let jitter = (engines::now_ms() ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15)) % cut_ms;
+    Some(Instant::now() + Duration::from_millis(cut_ms / 2 + jitter))
+}
+
+fn cut(socket: WebSocket<TcpStream>) {
+    let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+    unsafe {
+        libc::setsockopt(socket.get_ref().as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, &linger as *const libc::linger as *const libc::c_void, std::mem::size_of::<libc::linger>() as libc::socklen_t);
+    }
+    drop(socket);
 }
 
 fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
@@ -143,7 +172,9 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
     let Some(key) = request.headers.get("sec-websocket-key") else {
         return respond(&mut stream, 400, &refusal("invalid_upgrade", "A WebSocket key is required."));
     };
-    let Some(attached) = engines::attach(&shared, &chat) else {
+    let from = resume_from(&request.query);
+    let numbered = from.is_some();
+    let Some(attached) = engines::attach(&shared, &chat, from) else {
         return respond(&mut stream, 404, &refusal("not_warm", "No warm engine for that chat; open it first."));
     };
     let accept = derive_accept_key(key.as_bytes());
@@ -153,15 +184,30 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
     let _ = stream.set_read_timeout(Some(Duration::from_millis(10)));
     let _ = stream.set_nodelay(true);
     let mut socket = WebSocket::from_raw_socket(stream, Role::Server, None);
-    let mut alive = text(&mut socket, json!({ "channel": "attached", "chat": chat, "buffered": attached.buffered.len() }));
-    if alive && !attached.buffered.is_empty() {
-        alive = binary(&mut socket, 1, &attached.buffered);
+    let buffered: usize = attached.replay.iter().map(|frame| frame.2.len()).sum();
+    let hello = if numbered {
+        json!({ "channel": "attached", "chat": chat, "buffered": buffered, "numbered": true, "engine": attached.engine, "input": attached.input, "missed": attached.missed })
+    } else {
+        json!({ "channel": "attached", "chat": chat, "buffered": buffered })
+    };
+    let out = |socket: &mut WebSocket<TcpStream>, seq: u64, channel: u8, bytes: &[u8]| if numbered { socket.send(Message::Binary(numbered_frame(channel, seq, bytes))).is_ok() } else { binary(socket, channel, bytes) };
+    let mut alive = text(&mut socket, hello);
+    for (seq, channel, bytes) in &attached.replay {
+        if !alive {
+            break;
+        }
+        alive = out(&mut socket, *seq, *channel, bytes);
     }
+    let cut_at = cut_after(attached.cut_ms, attached.id);
     let mut pinged = Instant::now();
     while alive {
+        let mut sent = false;
         loop {
             match attached.frames.try_recv() {
-                Ok(Frame::Out(channel, bytes)) => alive = binary(&mut socket, channel, &bytes),
+                Ok(Frame::Out(seq, channel, bytes)) => {
+                    alive = out(&mut socket, seq, channel, &bytes);
+                    sent = true;
+                }
                 Ok(Frame::Exit(code)) => {
                     let _ = text(&mut socket, json!({ "channel": "exit", "code": code }));
                     alive = false;
@@ -180,22 +226,54 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
         if !alive {
             break;
         }
+        if sent && cut_at.is_some_and(|at| Instant::now() >= at) {
+            engines::note_cut(&shared);
+            engines::detach(&shared, &chat, attached.id);
+            eprintln!("laterdog pool: cut the stream of {chat} on purpose");
+            return cut(socket);
+        }
         if pinged.elapsed() >= PING_EVERY {
             alive = socket.send(Message::Ping(Vec::new())).is_ok();
             pinged = Instant::now();
         }
         match socket.read() {
             Ok(Message::Binary(bytes)) => {
-                let mut stdin = attached.stdin.lock().unwrap();
-                let written = stdin.as_mut().is_some_and(|pipe| pipe.write_all(&bytes).and_then(|_| pipe.flush()).is_ok());
-                drop(stdin);
-                if !written {
-                    let _ = text(&mut socket, json!({ "channel": "error", "message": "The engine stopped reading its input." }));
+                let (seq, body) = if numbered {
+                    match numbered_input(&bytes) {
+                        Some((seq, body)) => (Some(seq), body),
+                        None => {
+                            let _ = text(&mut socket, json!({ "channel": "error", "message": "An input frame had no number." }));
+                            continue;
+                        }
+                    }
+                } else {
+                    (None, &bytes[..])
+                };
+                match engines::write_input(&attached.stdin, seq, body) {
+                    Wrote::Written(through) | Wrote::Duplicate(through) => {
+                        if numbered {
+                            alive = text(&mut socket, json!({ "channel": "ack", "input": through }));
+                        }
+                    }
+                    Wrote::Gap(through) => {
+                        let _ = text(&mut socket, json!({ "channel": "error", "message": format!("Input arrived out of order after frame {through}; attach again to resend.") }));
+                        alive = false;
+                    }
+                    Wrote::Failed => {
+                        let _ = text(&mut socket, json!({ "channel": "error", "message": "The engine stopped reading its input." }));
+                    }
                 }
             }
             Ok(Message::Text(frame)) => {
-                if serde_json::from_str::<Value>(&frame).ok().and_then(|value| value.get("channel").and_then(Value::as_str).map(str::to_string)).as_deref() == Some("detach") {
-                    alive = false;
+                let value = serde_json::from_str::<Value>(&frame).ok();
+                match value.as_ref().and_then(|value| value.get("channel")).and_then(Value::as_str) {
+                    Some("detach") => alive = false,
+                    Some("ack") => {
+                        if let Some(through) = value.as_ref().and_then(|value| value.get("output")).and_then(Value::as_u64) {
+                            engines::confirm(&shared, &chat, attached.id, through);
+                        }
+                    }
+                    _ => {}
                 }
             }
             Ok(Message::Close(_)) => alive = false,
@@ -224,6 +302,193 @@ pub fn listen(shared: Shared, port: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::engines::{Config, Pool};
+    use crate::policy::Limits;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    const SCRIPT: &str = "while read word; do i=0; while [ $i -lt 300 ]; do echo \"$word $i\"; i=$((i+1)); done; done";
+
+    fn agent() -> (Shared, u16, PathBuf) {
+        let root = std::env::temp_dir().join(format!("laterdog-pool-stream-{}-{}", std::process::id(), engines::now_ms()));
+        let config = Config {
+            root: root.clone(),
+            engine_root: "/bin/".into(),
+            shell_dir: root.join("shell"),
+            limits: Limits { budget_percent: 75, idle_ms: 600_000, estimate_floor: 0 },
+            scratch_bytes: 64 * 1024 * 1024,
+            command_seconds: 60,
+            command_bytes: 64 * 1024 * 1024,
+            max_engines: 4,
+            buffer_bytes: 1024 * 1024,
+            cut_ms: 0,
+        };
+        let shared = Arc::new(Mutex::new(Pool::new(config)));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let serving = shared.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let shared = serving.clone();
+                thread::spawn(move || serve_one(shared, stream));
+            }
+        });
+        engines::open(&shared, "c1", &["/bin/sh".into(), "-c".into(), SCRIPT.into()], &[]).ok().expect("the engine starts");
+        (shared, port, root)
+    }
+
+    fn attach(port: u16, from: Option<u64>) -> (WebSocket<TcpStream>, Value) {
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let query = from.map(|from| format!("?from={from}")).unwrap_or_default();
+        let (mut socket, _) = tungstenite::client::client(format!("ws://127.0.0.1:{port}/engines/c1/stream{query}"), stream).unwrap();
+        let Message::Text(hello) = socket.read().unwrap() else { panic!("no hello") };
+        (socket, serde_json::from_str(&hello).unwrap())
+    }
+
+    fn input(socket: &mut WebSocket<TcpStream>, seq: u64, text: &str) {
+        let mut frame = seq.to_be_bytes().to_vec();
+        frame.extend_from_slice(text.as_bytes());
+        socket.send(Message::Binary(frame)).unwrap();
+    }
+
+    struct Reader {
+        last: u64,
+        out: Vec<u8>,
+        duplicates: u64,
+    }
+
+    impl Reader {
+        fn take(&mut self, socket: &mut WebSocket<TcpStream>, until: impl Fn(&Reader) -> bool) -> Vec<Value> {
+            let mut texts = Vec::new();
+            while !until(self) {
+                match socket.read().expect("the stream keeps going") {
+                    Message::Binary(frame) => {
+                        let seq = u64::from_be_bytes(frame[1..9].try_into().unwrap());
+                        if seq <= self.last {
+                            self.duplicates += 1;
+                            continue;
+                        }
+                        assert_eq!(seq, self.last + 1, "frames arrive in order with no gap");
+                        self.last = seq;
+                        if frame[0] == 1 {
+                            self.out.extend_from_slice(&frame[9..]);
+                        }
+                    }
+                    Message::Text(text) => texts.push(serde_json::from_str(&text).unwrap()),
+                    _ => {}
+                }
+            }
+            texts
+        }
+
+        fn lines(&self) -> Vec<String> {
+            String::from_utf8_lossy(&self.out).lines().map(str::to_string).collect()
+        }
+    }
+
+    fn expected(word: &str) -> Vec<String> {
+        (0..300).map(|i| format!("{word} {i}")).collect()
+    }
+
+    fn drop_hard(socket: WebSocket<TcpStream>) {
+        let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+        unsafe {
+            libc::setsockopt(socket.get_ref().as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, &linger as *const libc::linger as *const libc::c_void, std::mem::size_of::<libc::linger>() as libc::socklen_t);
+        }
+        drop(socket);
+    }
+
+    #[test]
+    fn a_dropped_stream_resumes_from_the_last_frame_the_home_read_with_nothing_lost_doubled_or_reordered() {
+        let (shared, port, root) = agent();
+        let (mut socket, hello) = attach(port, Some(0));
+        assert_eq!(hello["numbered"], true);
+        assert_eq!(hello["input"], 0);
+        let engine = hello["engine"].clone();
+        input(&mut socket, 1, "alpha\n");
+        let mut reader = Reader { last: 0, out: Vec::new(), duplicates: 0 };
+        reader.take(&mut socket, |reader| reader.lines().len() >= 20);
+        drop_hard(socket);
+        thread::sleep(Duration::from_millis(300));
+
+        let (mut socket, hello) = attach(port, Some(reader.last));
+        assert_eq!(hello["engine"], engine);
+        assert_eq!(hello["input"], 1);
+        assert_eq!(hello["missed"], 0);
+        reader.take(&mut socket, |reader| reader.lines().len() >= 300);
+        assert_eq!(reader.lines(), expected("alpha"));
+
+        input(&mut socket, 1, "alpha\n");
+        let mut acks = Vec::new();
+        while acks.is_empty() {
+            if let Message::Text(text) = socket.read().unwrap() {
+                acks.push(serde_json::from_str::<Value>(&text).unwrap());
+            }
+        }
+        assert_eq!(acks[0], json!({ "channel": "ack", "input": 1 }));
+        input(&mut socket, 3, "gamma\n");
+        let mut closed = false;
+        let mut error = Value::Null;
+        while !closed {
+            match socket.read() {
+                Ok(Message::Text(text)) => error = serde_json::from_str(&text).unwrap(),
+                Ok(Message::Close(_)) | Err(_) => closed = true,
+                Ok(_) => {}
+            }
+        }
+        assert_eq!(error["channel"], "error");
+
+        let (mut socket, hello) = attach(port, Some(reader.last));
+        assert_eq!(hello["input"], 1);
+        input(&mut socket, 2, "beta\n");
+        reader.take(&mut socket, |reader| reader.lines().len() >= 600);
+        assert_eq!(reader.lines(), [expected("alpha"), expected("beta")].concat());
+        assert_eq!(reader.duplicates, 0);
+        let status = shared.lock().unwrap().status();
+        assert_eq!(status["streams"]["missedFrames"], 0);
+        assert!(status["streams"]["replayedFrames"].as_u64().unwrap() > 0);
+        engines::close(&shared, "c1");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_home_that_sends_no_resume_number_gets_plain_frames_as_before() {
+        let (shared, port, root) = agent();
+        let (mut socket, hello) = attach(port, None);
+        assert!(hello.get("numbered").is_none());
+        socket.send(Message::Binary(b"plain\n".to_vec())).unwrap();
+        let mut out = Vec::new();
+        while !String::from_utf8_lossy(&out).contains("plain 299\n") {
+            if let Message::Binary(frame) = socket.read().unwrap() {
+                assert_eq!(frame[0], 1);
+                out.extend_from_slice(&frame[1..]);
+            }
+        }
+        assert_eq!(String::from_utf8_lossy(&out).lines().map(str::to_string).collect::<Vec<_>>(), expected("plain"));
+        engines::close(&shared, "c1");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reads_the_resume_number_only_when_it_is_a_plain_number() {
+        let (path, query) = split_target("/engines/c1/stream?from=42&x=1");
+        assert_eq!(path, "/engines/c1/stream");
+        assert_eq!(resume_from(&query), Some(42));
+        assert_eq!(resume_from(&split_target("/engines/c1/stream?from=0").1), Some(0));
+        for bad in ["/s", "/s?from=", "/s?from=-1", "/s?from=1e3", "/s?from=123456789012345678901"] {
+            assert_eq!(resume_from(&split_target(bad).1), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn cuts_streams_only_when_asked_to() {
+        assert!(cut_after(0, 1).is_none());
+        let at = cut_after(10_000, 7).unwrap();
+        let wait = at.saturating_duration_since(Instant::now());
+        assert!(wait >= Duration::from_millis(4_900) && wait <= Duration::from_millis(15_000), "{wait:?}");
+    }
 
     #[test]
     fn routes_only_well_formed_chat_paths() {

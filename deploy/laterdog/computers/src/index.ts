@@ -81,6 +81,7 @@ declare global {
     OWNER_KEY_SHA256S?: string;
     POOL_IDLE_SECONDS?: string;
     POOL_BUDGET_PERCENT?: string;
+    POOL_CUT_SECONDS?: string;
     BOX_DOGS_PER_BOX?: string;
   }
 }
@@ -264,6 +265,8 @@ async function poolRequest(op: PoolOp, chat: string | undefined, request: Reques
       if (!found) return apiError(NOT_WARM);
       const url = new URL("https://pool/stream");
       url.searchParams.set("chat", chat!);
+      const from = new URL(request.url).searchParams.get("from");
+      if (from !== null && /^\d{1,20}$/.test(from)) url.searchParams.set("from", from);
       return env.POOL_HOST.get(env.POOL_HOST.idFromName(found.name)).fetch(new Request(url, { headers: request.headers }));
     }
   }

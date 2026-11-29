@@ -1,10 +1,11 @@
 use crate::memory;
 use crate::policy::{self, EngineLoad, HostLoad, Limits};
+use crate::replay::{Numbered, Replay};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CString;
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
@@ -31,15 +32,48 @@ pub struct Config {
     pub command_bytes: u64,
     pub max_engines: u32,
     pub buffer_bytes: usize,
+    pub cut_ms: u64,
 }
 
 pub enum Frame {
-    Out(u8, Vec<u8>),
+    Out(u64, u8, Vec<u8>),
     Exit(i32),
     Closed(String),
 }
 
-pub type Stdin = Arc<Mutex<Option<ChildStdin>>>;
+pub struct Input {
+    pub pipe: Option<ChildStdin>,
+    pub seq: u64,
+}
+
+pub type Stdin = Arc<Mutex<Input>>;
+
+pub enum Wrote {
+    Written(u64),
+    Duplicate(u64),
+    Gap(u64),
+    Failed,
+}
+
+pub fn write_input(stdin: &Stdin, seq: Option<u64>, bytes: &[u8]) -> Wrote {
+    let mut input = stdin.lock().unwrap();
+    if let Some(seq) = seq {
+        if seq <= input.seq {
+            return Wrote::Duplicate(input.seq);
+        }
+        if seq != input.seq + 1 {
+            return Wrote::Gap(input.seq);
+        }
+    }
+    let written = input.pipe.as_mut().is_some_and(|pipe| pipe.write_all(bytes).and_then(|_| pipe.flush()).is_ok());
+    if !written {
+        return Wrote::Failed;
+    }
+    if let Some(seq) = seq {
+        input.seq = seq;
+    }
+    Wrote::Written(input.seq)
+}
 
 struct Engine {
     slot: u32,
@@ -50,8 +84,8 @@ struct Engine {
     start_took_ms: u64,
     last_used_ms: u64,
     attached: Option<(u64, Sender<Frame>)>,
-    buffer: VecDeque<u8>,
-    dropped: u64,
+    replay: Replay,
+    handed: u64,
     memory: u64,
     scratch: u64,
     reuses: u64,
@@ -68,6 +102,16 @@ pub struct Pool {
     started: Instant,
     cpu_sample: (Instant, u64),
     cpu_share: f64,
+    streams: Streams,
+}
+
+#[derive(Default)]
+struct Streams {
+    attaches: u64,
+    resumed: u64,
+    replayed: u64,
+    missed: u64,
+    cuts: u64,
 }
 
 pub type Shared = Arc<Mutex<Pool>>;
@@ -82,7 +126,11 @@ pub struct Attached {
     pub id: u64,
     pub frames: Receiver<Frame>,
     pub stdin: Stdin,
-    pub buffered: Vec<u8>,
+    pub replay: Vec<Numbered>,
+    pub missed: u64,
+    pub engine: String,
+    pub input: u64,
+    pub cut_ms: u64,
 }
 
 pub fn now_ms() -> u64 {
@@ -127,7 +175,7 @@ fn uid_of(slot: u32) -> u32 {
 
 impl Pool {
     pub fn new(config: Config) -> Pool {
-        Pool { config, engines: HashMap::new(), evictions: VecDeque::new(), host: memory::host(), next_attach: 1, started: Instant::now(), cpu_sample: (Instant::now(), memory::cpu().0), cpu_share: 0.0 }
+        Pool { config, engines: HashMap::new(), evictions: VecDeque::new(), host: memory::host(), next_attach: 1, started: Instant::now(), cpu_sample: (Instant::now(), memory::cpu().0), cpu_share: 0.0, streams: Streams::default() }
     }
 
     fn slot_dir(&self, slot: u32) -> PathBuf {
@@ -223,7 +271,7 @@ impl Pool {
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let stdin: Stdin = Arc::new(Mutex::new(child.stdin.take()));
+        let stdin: Stdin = Arc::new(Mutex::new(Input { pipe: child.stdin.take(), seq: 0 }));
         let now = now_ms();
         self.engines.insert(
             chat.to_string(),
@@ -236,8 +284,8 @@ impl Pool {
                 start_took_ms: began.elapsed().as_millis() as u64,
                 last_used_ms: now,
                 attached: None,
-                buffer: VecDeque::new(),
-                dropped: 0,
+                replay: Replay::new(self.config.buffer_bytes),
+                handed: 0,
                 memory: 0,
                 scratch: 0,
                 reuses: 0,
@@ -296,8 +344,10 @@ impl Pool {
                     "memoryBytes": engine.memory,
                     "scratchBytes": engine.scratch,
                     "reuses": engine.reuses,
-                    "bufferedBytes": engine.buffer.len(),
-                    "droppedBytes": engine.dropped,
+                    "bufferedBytes": engine.replay.bytes(),
+                    "lastFrame": engine.replay.last(),
+                    "confirmedFrame": engine.replay.acked(),
+                    "droppedFrames": engine.replay.unconfirmed_dropped,
                 })
             })
             .collect();
@@ -314,6 +364,14 @@ impl Pool {
                 "cpuShare": (self.cpu_share * 1000.0).round() / 1000.0,
             },
             "agent": { "residentBytes": memory::self_resident(), "uptimeMs": self.started.elapsed().as_millis() as u64, "version": env!("CARGO_PKG_VERSION") },
+            "streams": {
+                "attaches": self.streams.attaches,
+                "resumed": self.streams.resumed,
+                "replayedFrames": self.streams.replayed,
+                "missedFrames": self.streams.missed,
+                "cuts": self.streams.cuts,
+                "cutSeconds": self.config.cut_ms / 1000,
+            },
             "engines": engines,
             "evictions": self.evictions.iter().cloned().collect::<Vec<Value>>(),
         })
@@ -380,21 +438,14 @@ fn read_into(shared: Shared, chat: String, pid: u32, channel: u8, mut source: im
                 Err(_) => break,
             };
             let mut pool = shared.lock().unwrap();
-            let limit = pool.config.buffer_bytes;
             let Some(engine) = pool.engines.get_mut(&chat).filter(|engine| engine.pid == pid) else { break };
             let bytes = &chunk[..read];
-            let delivered = engine.attached.as_ref().is_some_and(|(_, sink)| sink.send(Frame::Out(channel, bytes.to_vec())).is_ok());
-            if !delivered {
-                if engine.attached.take().is_some() {
-                    engine.last_used_ms = now_ms();
-                }
-                if channel == 1 {
-                    engine.buffer.extend(bytes);
-                    while engine.buffer.len() > limit {
-                        engine.buffer.pop_front();
-                        engine.dropped += 1;
-                    }
-                }
+            let seq = engine.replay.push(channel, bytes);
+            let delivered = engine.attached.as_ref().is_some_and(|(_, sink)| sink.send(Frame::Out(seq, channel, bytes.to_vec())).is_ok());
+            if delivered {
+                engine.handed = seq;
+            } else if engine.attached.take().is_some() {
+                engine.last_used_ms = now_ms();
             }
         }
         if let Some(engine) = shared.lock().unwrap().engines.get_mut(&chat).filter(|engine| engine.pid == pid) {
@@ -446,18 +497,51 @@ pub fn close(shared: &Shared, chat: &str) -> bool {
     true
 }
 
-pub fn attach(shared: &Shared, chat: &str) -> Option<Attached> {
+pub fn attach(shared: &Shared, chat: &str, from: Option<u64>) -> Option<Attached> {
     let mut pool = shared.lock().unwrap();
     let id = pool.next_attach;
     pool.next_attach += 1;
+    let cut_ms = pool.config.cut_ms;
     let engine = pool.engines.get_mut(chat).filter(|engine| engine.exited_ms.is_none())?;
     let (sink, frames) = channel();
     if let Some((_, previous)) = engine.attached.replace((id, sink)) {
         let _ = previous.send(Frame::Closed("replaced".into()));
     }
     engine.last_used_ms = now_ms();
-    let buffered: Vec<u8> = engine.buffer.drain(..).collect();
-    Some(Attached { id, frames, stdin: engine.stdin.clone(), buffered })
+    let since = engine.replay.since(from.unwrap_or(engine.handed));
+    if from.is_some() {
+        engine.replay.ack(from.unwrap_or(0));
+    }
+    engine.handed = engine.replay.last();
+    let input = engine.stdin.lock().unwrap().seq;
+    let attached = Attached {
+        id,
+        frames,
+        stdin: engine.stdin.clone(),
+        missed: since.missed,
+        replay: since.frames,
+        engine: format!("{}-{}", engine.pid, engine.started_ms),
+        input,
+        cut_ms,
+    };
+    pool.streams.attaches += 1;
+    if from.is_some_and(|from| from > 0) {
+        pool.streams.resumed += 1;
+    }
+    pool.streams.replayed += attached.replay.len() as u64;
+    pool.streams.missed += attached.missed;
+    Some(attached)
+}
+
+pub fn confirm(shared: &Shared, chat: &str, id: u64, through: u64) {
+    let mut pool = shared.lock().unwrap();
+    if let Some(engine) = pool.engines.get_mut(chat).filter(|engine| engine.attached.as_ref().is_some_and(|(current, _)| *current == id)) {
+        engine.replay.ack(through);
+    }
+}
+
+pub fn note_cut(shared: &Shared) {
+    shared.lock().unwrap().streams.cuts += 1;
 }
 
 pub fn detach(shared: &Shared, chat: &str, id: u64) {
