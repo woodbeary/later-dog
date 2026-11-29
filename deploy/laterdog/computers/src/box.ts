@@ -93,7 +93,17 @@ export class PersonalBox extends DurableObject<Env> {
     return container;
   }
 
-  async ensure(person: string): Promise<{ started: boolean; generation: number }> {
+  private ensuring: Promise<{ started: boolean; generation: number }> | undefined;
+
+  ensure(person: string): Promise<{ started: boolean; generation: number }> {
+    if (!this.ensuring) {
+      const once = this.startOnce(person).finally(() => { if (this.ensuring === once) this.ensuring = undefined; });
+      this.ensuring = once;
+    }
+    return this.ensuring;
+  }
+
+  private async startOnce(person: string): Promise<{ started: boolean; generation: number }> {
     const container = this.container();
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
     const image = container.images.box;
