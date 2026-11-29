@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
 import { ENGINES_PER_HOST } from "../src/pool-policy";
-import { agentEnv } from "../src/pool-host";
+import { AGENT_KEY_HEADER, agentEnv, withAgentKey } from "../src/pool-host";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -32,6 +32,8 @@ class FakeAgent {
   answering = true;
   opens = 0;
   readonly streams: string[] = [];
+  keyOf: () => string | undefined = () => undefined;
+  refused = 0;
 
   constructor(
     readonly limit = 8192 * MIB,
@@ -63,6 +65,11 @@ class FakeAgent {
 
   readonly fetch = async (input: string, init?: RequestInit): Promise<Response> => {
     if (!this.answering) throw new Error("connection refused");
+    const key = this.keyOf();
+    if (!key || new Headers(init?.headers).get(AGENT_KEY_HEADER) !== key) {
+      this.refused += 1;
+      return Response.json({ error: { code: "unauthorized", message: "Only the home's link may call the pool agent." } }, { status: 401 });
+    }
     const url = new URL(input);
     if (url.pathname === "/status") return Response.json(this.status());
     if (url.pathname.endsWith("/stream")) {
@@ -103,6 +110,7 @@ function agents(w: World, make: () => FakeAgent = () => new FakeAgent()): Map<st
     const container = containers.get(id.name)!;
     if (!container.agent) {
       const agent = make();
+      agent.keyOf = () => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_POOL_KEY;
       made.set(id.name.split(":").pop()!, agent);
       container.agent = agent;
     }
@@ -264,6 +272,33 @@ describe("the warm engine pool", () => {
       "/engines/chat-1/stream",
       "/engines/chat-1/stream",
     ]);
+  });
+
+  it("gives every start of a host its own agent key, sends it on every call to the agent, and never lets a caller choose it", async () => {
+    const w = await world();
+    const made = agents(w);
+    await open(w, "chat-1");
+    const [hostId] = [...made.keys()];
+    const agent = made.get(hostId!)!;
+    const container = w.containers.get(`pool-host:${[...w.poolLines.instances.keys()][0]!.slice("pool-line:".length)}:${hostId}`)!;
+    const firstKey = (container.starts[0] as { env: Record<string, string> }).env.LATERDOG_POOL_KEY!;
+    expect(firstKey).toMatch(/^[0-9a-f]{64}$/);
+    await w.fetch(apiRequest("GET", "/v1/pool/engines/chat-1/stream", OWNER_KEY, { headers: { upgrade: "websocket", [AGENT_KEY_HEADER]: "0".repeat(64) } }));
+    expect(agent.streams).toEqual(["/engines/chat-1/stream"]);
+    expect((await pool(w)).hosts[0]).toMatchObject({ state: "ready" });
+    expect(agent.refused).toBe(0);
+
+    agent.answering = false;
+    container.running = false;
+    for (let i = 0; i < 3; i++) await tick(w, 31_000);
+    agent.answering = true;
+    await open(w, "chat-2");
+    const keys = [...w.containers.entries()].filter(([name]) => name.startsWith("pool-host:")).flatMap(([, one]) => one.starts.map((start) => (start as { env: Record<string, string> }).env.LATERDOG_POOL_KEY!));
+    expect(keys.length).toBeGreaterThan(1);
+    expect(keys.every((key) => /^[0-9a-f]{64}$/.test(key))).toBe(true);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect([...made.values()].reduce((sum, one) => sum + one.refused, 0)).toBe(0);
+    expect(withAgentKey({ [AGENT_KEY_HEADER]: "chosen", upgrade: "websocket" }, undefined).get(AGENT_KEY_HEADER)).toBeNull();
   });
 
   it("asks the pool agent to cut streams only when the Worker is set to", async () => {
