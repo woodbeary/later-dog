@@ -42,7 +42,6 @@ export const CLOUD_COMPUTER_TOOLS = [
 export function computerToolsFor(cfg: AppConfig): typeof CLOUD_COMPUTER_TOOLS {
   return pageToolsEnabled(cfg) ? [...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS] : CLOUD_COMPUTER_TOOLS;
 }
-export const BOX_VAULT_UNAVAILABLE = "Vault items can't be passed to a command on the personal box yet. This call was not performed. Use request_secure_form for sign-ins, or run the command without vault items.";
 export const CLOUD_COMPUTER_NOT_READY = "The cloud computer is not ready. This call was not performed. Take a fresh screenshot in a moment.";
 const SECURE_FORMS_UNAVAILABLE = "Secure Forms are not available in this conversation. Ask the person with request_takeover instead.";
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
@@ -136,8 +135,7 @@ export async function runCloudComputerTool(
     case "exec": {
       command = commandCwd ? "cd -- " + quote(commandCwd) + " || exit 1\n" + String(a.command) : String(a.command);
       if (a.vault === undefined && a.vault_capture === undefined) break;
-      if (ownExec) return { isError: true, content: [{ type: "text", text: BOX_VAULT_UNAVAILABLE }] };
-      return execWithVault(cfg, boxId, { ...a, command }, signal, vault);
+      return execWithVault((wrapped, abort) => ownExec ? ownExec(wrapped, abort) : runCommand(cfg, boxId, isolatedRemoteCommand(wrapped), { signal: abort }), { ...a, command }, signal, vault);
     }
     default: return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool." }] };
   }
@@ -180,7 +178,7 @@ function openedResult(ok: boolean, answer: ReturnType<typeof readAgentAnswer>): 
   return { isError: true, content: [{ type: "text", text: "The browser could not be asked to open the page." }] };
 }
 
-async function execWithVault(cfg: AppConfig, boxId: string, a: Record<string, unknown>, signal: AbortSignal, vault: VaultItems | undefined): Promise<CloudComputerResult> {
+async function execWithVault(run: RemoteExec, a: Record<string, unknown>, signal: AbortSignal, vault: VaultItems | undefined): Promise<CloudComputerResult> {
   const refuse = (text: string): CloudComputerResult => ({ isError: true, content: [{ type: "text", text }] });
   if (!vault?.owner) return refuse(VAULT_OWNER_ONLY);
   const capture = a.vault_capture;
@@ -188,7 +186,7 @@ async function execWithVault(cfg: AppConfig, boxId: string, a: Record<string, un
   const resolved = resolveUses(a.vault, vault);
   if (!resolved.ok) return refuse(resolved.error);
   const secrets = resolved.uses.map((use) => use.value);
-  const raw = await runCommand(cfg, boxId, isolatedRemoteCommand(wrapVaultCommand(String(a.command), resolved.uses, capture === undefined ? undefined : "-")), { signal });
+  const raw = await run(wrapVaultCommand(String(a.command), resolved.uses, capture === undefined ? undefined : "-"), signal);
   signal.throwIfAborted();
   if (capture === undefined) return maskValues({ isError: !raw.ok, content: [{ type: "text", text: JSON.stringify(raw) }] }, secrets);
   const value = raw.ok ? capturedValue(raw.stdout) : null;

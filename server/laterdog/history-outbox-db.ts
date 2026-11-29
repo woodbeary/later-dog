@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { historyIdOk, jsonBytes, MAX_HISTORY_MESSAGE_BYTES } from "../../shared/history-object.ts";
 
 export interface OutboxMessage {
   id: string;
@@ -40,6 +41,14 @@ export function ensureHistoryOutbox(database: DatabaseSync): void {
       v INTEGER NOT NULL DEFAULT 1,
       cleared INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS history_set_aside (
+      thread_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      json TEXT NOT NULL,
+      set_aside_at INTEGER NOT NULL,
+      PRIMARY KEY (thread_id, id, set_aside_at)
+    );
     CREATE TABLE IF NOT EXISTS history_coverage (
       thread_id TEXT PRIMARY KEY,
       count INTEGER NOT NULL,
@@ -71,16 +80,20 @@ export function outboxHolds(database: DatabaseSync, threadId: string): boolean {
   return database.prepare("SELECT 1 FROM history_outbox WHERE thread_id = ? UNION ALL SELECT 1 FROM history_outbox_chats WHERE thread_id = ? LIMIT 1").get(threadId, threadId) !== undefined;
 }
 
-export function takeOutbox(database: DatabaseSync, maxChats: number, maxMessages: number, skip: ReadonlySet<string>): OutboxChat[] {
+export function takeOutbox(database: DatabaseSync, maxChats: number, maxMessages: number, skip: ReadonlySet<string>, only?: string): OutboxChat[] {
   const chats = new Map<string, OutboxChat>();
   const chatOf = (threadId: string) => chats.get(threadId) ?? chats.set(threadId, { threadId, messages: [], chat: null }).get(threadId)!;
-  const chatRows = database.prepare("SELECT thread_id, v, cleared FROM history_outbox_chats LIMIT ?").all(maxChats * 4) as Array<{ thread_id: string; v: number; cleared: number }>;
+  const chatRows = (only === undefined
+    ? database.prepare("SELECT thread_id, v, cleared FROM history_outbox_chats LIMIT ?").all(maxChats * 4)
+    : database.prepare("SELECT thread_id, v, cleared FROM history_outbox_chats WHERE thread_id = ?").all(only)) as Array<{ thread_id: string; v: number; cleared: number }>;
   for (const row of chatRows) {
     if (skip.has(row.thread_id) || (chats.size >= maxChats && !chats.has(row.thread_id))) continue;
     const leaf = database.prepare("SELECT active_leaf_id FROM thread_state WHERE thread_id = ?").get(row.thread_id) as { active_leaf_id: string | null } | undefined;
     chatOf(row.thread_id).chat = { v: Number(row.v), cleared: row.cleared === 1, leaf: leaf?.active_leaf_id ?? null };
   }
-  const threads = database.prepare("SELECT DISTINCT thread_id FROM history_outbox LIMIT ?").all(maxChats * 4) as Array<{ thread_id: string }>;
+  const threads = (only === undefined
+    ? database.prepare("SELECT DISTINCT thread_id FROM history_outbox LIMIT ?").all(maxChats * 4)
+    : database.prepare("SELECT DISTINCT thread_id FROM history_outbox WHERE thread_id = ?").all(only)) as Array<{ thread_id: string }>;
   const pending = database.prepare(
     "SELECT o.id, o.v, m.rowid AS rowid, m.at, m.json FROM history_outbox o LEFT JOIN messages m ON m.thread_id = o.thread_id AND m.id = o.id " +
     "WHERE o.thread_id = ? ORDER BY m.rowid IS NULL, m.rowid LIMIT ?",
@@ -142,43 +155,109 @@ export function markCovered(database: DatabaseSync, threadId: string, stats: { c
     .run(threadId, stats.count, stats.bytes, at);
 }
 
-export function fillFromObject(database: DatabaseSync, threadId: string, rows: ReadonlyArray<{ id: string; at: number; json: string }>, leaf: string | null): { added: number; replaced: number } {
-  const have = database.prepare("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
-  const pending = database.prepare("SELECT 1 FROM history_outbox WHERE thread_id = ? AND id = ?");
-  const replace = database.prepare("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?");
-  const missing: Array<{ id: string; at: number; json: string }> = [];
-  let replaced = 0;
-  for (const row of rows) {
-    const local = have.get(threadId, row.id) as { json: string } | undefined;
-    if (!local) missing.push(row);
-    else if (local.json !== row.json && !pending.get(threadId, row.id)) {
-      const message = parsed(row.json);
-      replace.run(row.at, message.role, message.kind, message.text, row.json, threadId, row.id);
-      replaced += 1;
-    }
-  }
-  const floor = database.prepare("SELECT MIN(rowid) AS low FROM messages").get() as { low: number | null };
-  const firstLocal = database.prepare("SELECT MIN(rowid) AS low FROM messages WHERE thread_id = ?").get(threadId) as { low: number | null };
-  const insert = database.prepare("INSERT INTO messages (rowid, thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-  const append = database.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  let next = Math.min(Number(floor.low ?? 1), 1) - missing.length - 1;
-  for (const row of missing) {
-    const message = parsed(row.json);
-    const values = [threadId, row.id, row.at, message.role, message.kind, message.text, row.json] as const;
-    if (firstLocal.low === null) append.run(...values);
-    else insert.run(next++, ...values);
-  }
-  const known = database.prepare("SELECT 1 FROM thread_state WHERE thread_id = ?").get(threadId);
-  if (!known && leaf !== null) {
-    database.prepare("INSERT INTO thread_state (thread_id, active_leaf_id) VALUES (?, ?)").run(threadId, leaf);
-  }
-  return { added: missing.length, replaced };
+export interface MirrorResult {
+  added: number;
+  replaced: number;
+  setAside: number;
+  rewritten: boolean;
 }
 
-export function localOnlyRows(database: DatabaseSync, threadId: string, objectIds: ReadonlySet<string>): LocalHistoryRow[] {
-  return (database.prepare("SELECT rowid, id, at, json FROM messages WHERE thread_id = ? ORDER BY rowid").all(threadId) as Array<{ rowid: number; id: string; at: number; json: string }>)
-    .filter((row) => !objectIds.has(row.id))
-    .map((row) => ({ rowid: Number(row.rowid), id: row.id, at: Number(row.at), json: row.json }));
+export function objectSendable(row: { id: string; json: string }): boolean {
+  return historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES;
+}
+
+export function mirrorObject(
+  database: DatabaseSync,
+  threadId: string,
+  rows: ReadonlyArray<{ id: string; at: number; json: string }>,
+  leaf: string | null,
+  { setAsideLocalOnly, at }: { setAsideLocalOnly: boolean; at: number },
+): MirrorResult {
+  const local = database.prepare("SELECT rowid, id, at, json FROM messages WHERE thread_id = ? ORDER BY rowid").all(threadId) as Array<{ rowid: number; id: string; at: number; json: string }>;
+  const pending = new Set((database.prepare("SELECT id FROM history_outbox WHERE thread_id = ?").all(threadId) as Array<{ id: string }>).map((row) => row.id));
+  const chatPending = database.prepare("SELECT 1 FROM history_outbox_chats WHERE thread_id = ?").get(threadId) !== undefined;
+  const inObject = new Set(rows.map((row) => row.id));
+  const localById = new Map(local.map((row) => [row.id, row]));
+  const anchored = new Map<string | null, Array<{ id: string; at: number; json: string }>>();
+  const setAside: Array<{ id: string; at: number; json: string }> = [];
+  const unsent: Array<{ id: string; at: number; json: string }> = [];
+  let anchor: string | null = null;
+  for (const row of local) {
+    if (inObject.has(row.id)) { anchor = row.id; continue; }
+    if (pending.has(row.id) && objectSendable(row)) { unsent.push(row); continue; }
+    if (setAsideLocalOnly && objectSendable(row)) { setAside.push(row); continue; }
+    const list = anchored.get(anchor) ?? [];
+    list.push(row);
+    anchored.set(anchor, list);
+  }
+  const chosen = (row: { id: string; at: number; json: string }) => {
+    const mine = localById.get(row.id);
+    return mine && pending.has(row.id) ? mine : row;
+  };
+  const desired: Array<{ id: string; at: number; json: string }> = [];
+  if (setAsideLocalOnly) {
+    desired.push(...(anchored.get(null) ?? []));
+    for (const row of rows) desired.push(chosen(row), ...(anchored.get(row.id) ?? []));
+    desired.push(...unsent);
+  } else {
+    const objectById = new Map(rows.map((row) => [row.id, row]));
+    const after = new Map<string | null, Array<{ id: string; at: number; json: string }>>();
+    let held: string | null = null;
+    for (const row of rows) {
+      if (localById.has(row.id)) { held = row.id; continue; }
+      const list = after.get(held) ?? [];
+      list.push(row);
+      after.set(held, list);
+    }
+    desired.push(...(after.get(null) ?? []));
+    for (const row of local) {
+      const theirs = objectById.get(row.id);
+      desired.push(theirs ? chosen(theirs) : row, ...(after.get(row.id) ?? []));
+    }
+  }
+  const values = (row: { id: string; at: number; json: string }) => {
+    const message = parsed(row.json);
+    return [threadId, row.id, row.at, message.role, message.kind, message.text, row.json] as const;
+  };
+  const append = database.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const replace = database.prepare("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?");
+  const keepAside = database.prepare("INSERT OR IGNORE INTO history_set_aside (thread_id, id, at, json, set_aside_at) VALUES (?, ?, ?, ?, ?)");
+  for (const row of setAside) keepAside.run(threadId, row.id, row.at, row.json, at);
+  const kept = local.filter((row) => !setAside.includes(row));
+  const prefix = kept.length <= desired.length && kept.every((row, index) => desired[index]!.id === row.id);
+  let added = 0;
+  let replaced = 0;
+  let rewritten = false;
+  if (prefix && setAside.length === 0) {
+    for (let index = 0; index < kept.length; index += 1) {
+      const want = desired[index]!;
+      if (want.json === kept[index]!.json) continue;
+      const [, , wantAt, role, kind, text, json] = values(want);
+      replace.run(wantAt, role, kind, text, json, threadId, want.id);
+      replaced += 1;
+    }
+    for (const row of desired.slice(kept.length)) {
+      append.run(...values(row));
+      added += 1;
+    }
+  } else {
+    rewritten = true;
+    database.prepare("DELETE FROM messages WHERE thread_id = ?").run(threadId);
+    for (const row of desired) {
+      append.run(...values(row));
+      const before = localById.get(row.id);
+      if (!before) added += 1;
+      else if (before.json !== row.json) replaced += 1;
+    }
+  }
+  if (!chatPending && leaf !== null) {
+    database.prepare("INSERT INTO thread_state (thread_id, active_leaf_id) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id").run(threadId, leaf);
+  }
+  return { added, replaced, setAside: setAside.length, rewritten };
+}
+
+export function setAsideCount(database: DatabaseSync): number {
+  return Number((database.prepare("SELECT COUNT(*) AS n FROM history_set_aside").get() as { n: number }).n);
 }
 
 function parsed(json: string): { role: string; kind: string; text: string | null } {

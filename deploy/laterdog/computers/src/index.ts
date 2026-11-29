@@ -15,7 +15,7 @@ import type { ComputerRegistry } from "./registry";
 import { type ComputerOp, type PoolOp, type TaskLineOp, type TrialOp, route } from "./routes";
 import type { PoolLine } from "./pool-line";
 import { parseEngineSpec } from "./pool-policy";
-import { boxRequest, boxRoute } from "./box-routes";
+import { BOX_DOGS_PER_BOX, boxRequest, boxRoute } from "./box-routes";
 import type { TaskLine } from "./task-line";
 import { machinesMax, parseSettings, parseTicketRequest, parseWaitSeconds } from "./task-line-policy";
 import { LINE_HEADER, chooseLine } from "./task-lines";
@@ -80,6 +80,7 @@ declare global {
     OWNER_KEY_SHA256S?: string;
     POOL_IDLE_SECONDS?: string;
     POOL_BUDGET_PERCENT?: string;
+    BOX_DOGS_PER_BOX?: string;
   }
 }
 
@@ -1150,7 +1151,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       const identified = await identify(request, env, via);
       if (!identified.ok) return identified.response;
       const owner = identified.caller;
-      return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE }, {
+      return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX }, {
         person: registryName(owner), trial: trialLimited(owner) && !owner.home,
         computers: async () => await owner.registry.list(), computer: (id) => computer(env, id),
       });

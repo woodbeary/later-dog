@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { writeFileAtomic } from "../atomic.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -31,6 +31,22 @@ export function setBoxScreen(file: string, dog: string, on: boolean): Set<string
 }
 
 export const screensOnBox = (file: string, dog: string): boolean => DOG.test(dog) && readBoxScreens(file).has(dog);
+
+let boxScreensFile: string | undefined;
+let boxScreensSeen: { stamp: string; dogs: Set<string> } | undefined;
+
+export function useBoxScreens(file: string | undefined): void {
+  boxScreensFile = file;
+  boxScreensSeen = undefined;
+}
+
+export function onBox(dog: string): boolean {
+  if (!boxScreensFile || !DOG.test(dog)) return false;
+  let stamp = "none";
+  try { const stat = statSync(boxScreensFile); stamp = `${stat.mtimeMs}:${stat.size}:${stat.ino}`; } catch {}
+  if (boxScreensSeen?.stamp !== stamp) boxScreensSeen = { stamp, dogs: stamp === "none" ? new Set() : readBoxScreens(boxScreensFile) };
+  return boxScreensSeen.dogs.has(dog);
+}
 
 export function boxScreenExec(dog: string, send: typeof fetch = fetch): RemoteExec {
   if (!DOG.test(dog)) throw new Error("invalid dog id");

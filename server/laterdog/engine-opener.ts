@@ -82,8 +82,13 @@ export async function openEngineOnMachine(
       await prepareEngineFolderTools(box, folders);
     }
   }
+  if (machine.home) useMachineHome(plan.launch.env, machine.home);
   await prepareEngineComputer(box, plan, relay);
   return processStreamLink(await stream(), relayCommand(relay));
+}
+
+export function useMachineHome(env: Record<string, string | undefined> | undefined, home: string): void {
+  if (env?.HOME === "/home/dog") env.HOME = home;
 }
 
 export function computerEngineOpener(options: { workFolders?: EngineWorkFolders } = {}): EngineOpener {

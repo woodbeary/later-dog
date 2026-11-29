@@ -1,5 +1,7 @@
 import type { Refusal } from "./auth";
-import { apiError, json } from "./http";
+import { apiError, json, readLimited, TooLarge } from "./http";
+import { FILE_MAX_BYTES, parseExec, parsePath } from "./inputs";
+import type { MachineAnswer } from "./box-machine";
 import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
 import { inventoryRow, moveProfile, moveRecords, retirementCheck, type MovableComputer } from "./box-migrate";
@@ -16,12 +18,27 @@ const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id 
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
-const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run)?$/;
+const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files)?$/;
+export const BOX_DOGS_PER_BOX = 200;
+
+export interface Placement { dogs: Record<string, number> }
+
+export function placeIn(placement: Placement, dog: string, perBox: number): { shard: number; placement: Placement } {
+  const known = placement.dogs[dog];
+  if (known !== undefined) return { shard: known, placement };
+  const counts: number[] = [];
+  for (const shard of Object.values(placement.dogs)) counts[shard] = (counts[shard] ?? 0) + 1;
+  let shard = 0;
+  while ((counts[shard] ?? 0) >= Math.max(1, perBox)) shard += 1;
+  return { shard, placement: { dogs: { ...placement.dogs, [dog]: shard } } };
+}
+
+export const shardName = (person: string, shard: number): string => shard === 0 ? `box:${person}` : `box:${person}#${shard}`;
 
 export type BoxRoute =
   | { op: "view" | "start" | "stop" | "profiles" | "inventory" | "retirement" }
   | { op: "move"; dog: string; computer: string }
-  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run"; dog: string }
+  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile"; dog: string }
   | { op: "method_not_allowed"; allow: string[] };
 
 export function boxRoute(method: string, pathname: string): BoxRoute | undefined {
@@ -39,6 +56,9 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   const dog = decodeURIComponent(match[1]!);
   if (match[2] === "/screenshot") return method === "GET" ? { op: "screenshot", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (match[2] === "/run") return method === "POST" ? { op: "run", dog } : { op: "method_not_allowed", allow: ["POST"] };
+  if (match[2] === "/exec") return method === "POST" ? { op: "exec", dog } : { op: "method_not_allowed", allow: ["POST"] };
+  if (match[2] === "/process") return method === "GET" ? { op: "process", dog } : { op: "method_not_allowed", allow: ["GET"] };
+  if (match[2] === "/files") return method === "GET" ? { op: "readFile", dog } : method === "PUT" ? { op: "writeFile", dog } : { op: "method_not_allowed", allow: ["GET", "PUT"] };
   if (match[2] === "/save") return method === "POST" ? { op: "save", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/input") return method === "POST" ? { op: "input", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/viewer") return method === "GET" ? { op: "viewer", dog } : { op: "method_not_allowed", allow: ["GET"] };
@@ -80,7 +100,25 @@ export interface BoxOwner {
 export interface BoxPlace {
   boxes: DurableObjectNamespace<PersonalBox>;
   state: R2Bucket;
+  perBox?: number;
 }
+
+export async function boxFor(place: BoxPlace, person: string, dog: string): Promise<DurableObjectStub<PersonalBox>> {
+  const directory = personalBox(place.boxes, person);
+  const shard = await directory.place(dog, place.perBox ?? BOX_DOGS_PER_BOX);
+  return shard === 0 ? directory : place.boxes.get(place.boxes.idFromName(shardName(person, shard)));
+}
+
+async function shards(place: BoxPlace, person: string): Promise<Array<{ shard: number; box: DurableObjectStub<PersonalBox>; dogs: number }>> {
+  const placement = await personalBox(place.boxes, person).placements();
+  const counts = new Map<number, number>([[0, 0]]);
+  for (const shard of Object.values(placement.dogs)) counts.set(shard, (counts.get(shard) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: shard === 0 ? personalBox(place.boxes, person) : place.boxes.get(place.boxes.idFromName(shardName(person, shard))) }));
+}
+
+const machineAnswer = (answer: MachineAnswer): Response => answer.bytes
+  ? new Response(answer.bytes, { status: answer.status, headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } })
+  : json(answer.body ?? {}, answer.status);
 
 export async function boxRequest(route: BoxRoute, request: Request, place: BoxPlace, owner: BoxOwner): Promise<Response> {
   const { person } = owner;
@@ -88,14 +126,17 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
   if (owner.trial) return apiError(NO_BOX);
   if (route.op === "method_not_allowed") return json({ error: { code: "method_not_allowed", message: "Method not allowed." } }, 405, { allow: route.allow.join(", ") });
   if ("dog" in route && !validDog(route.dog)) return apiError(BAD_DOG);
-  const box = personalBox(namespace, person);
+  const box = "dog" in route && route.op !== "move" ? await boxFor(place, person, route.dog) : personalBox(namespace, person);
   switch (route.op) {
-    case "view":
-      return json({ box: (await box.status()) ?? null, maxDesktops: BOX_DESKTOPS });
+    case "view": {
+      const all = await shards(place, person);
+      const statuses = await Promise.all(all.map(async ({ shard, box: one, dogs }) => ({ shard, dogs, status: (await one.status()) ?? null })));
+      return json({ box: statuses[0]?.status ?? null, maxDesktops: BOX_DESKTOPS, perBox: place.perBox ?? BOX_DOGS_PER_BOX, shards: statuses });
+    }
     case "start":
       return json({ box: await box.ensure(person) }, 202);
     case "stop":
-      await box.stop();
+      for (const { box: one } of (await shards(place, person)).reverse()) await one.stop();
       return json({ stopped: true });
     case "inventory": {
       const moved = new Map((await moveRecords(place.state, person)).map((record) => [record.computer, record]));
@@ -139,6 +180,33 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
       await box.ensure(person);
       const ran = await box.run(route.dog, body);
       return ran ? new Response(ran.text, { status: ran.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }) : apiError(NOT_STARTED);
+    }
+    case "exec": {
+      let body: unknown;
+      try { body = JSON.parse(await request.text()); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      const input = parseExec(body);
+      if (!input.ok) return apiError(input.refusal);
+      return machineAnswer(await box.machineExec(person, route.dog, input.value));
+    }
+    case "readFile": {
+      const path = parsePath(new URL(request.url).searchParams.get("path"));
+      if (!path.ok) return apiError(path.refusal);
+      return machineAnswer(await box.machineRead(person, route.dog, path.value));
+    }
+    case "writeFile": {
+      const path = parsePath(new URL(request.url).searchParams.get("path"));
+      if (!path.ok) return apiError(path.refusal);
+      const tooLarge = apiError({ status: 413, code: "too_large", message: `Files are limited to ${FILE_MAX_BYTES} bytes.` });
+      if (Number(request.headers.get("content-length") ?? "0") > FILE_MAX_BYTES) return tooLarge;
+      let bytes: Uint8Array;
+      try { bytes = await readLimited(request.body, FILE_MAX_BYTES); } catch (error) { if (error instanceof TooLarge) return tooLarge; throw error; }
+      return machineAnswer(await box.machineWrite(person, route.dog, path.value, bytes));
+    }
+    case "process": {
+      const url = new URL("https://box/process");
+      url.searchParams.set("dog", route.dog);
+      url.searchParams.set("person", person);
+      return box.fetch(new Request(url, { headers: request.headers }));
     }
     case "input": {
       let body: unknown;
