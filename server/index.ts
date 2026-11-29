@@ -850,6 +850,7 @@ import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
+import { QueuedStarts } from "./laterdog/queued-starts.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
@@ -8951,14 +8952,16 @@ bus.subscribe((event: RuntimeEvent) => {
   drainQueuedSends();
 });
 
+const queuedStarts = new QueuedStarts();
 function drainQueuedSends() {
   if (!followupsReady) return;
   drainSteeredMessages(store, (botId, threadId, prompt, userMessage, excludeIds, unattended, head) =>
     new Promise<void>((resolve, reject) => {
+      queuedStarts.begin(botId, threadId);
       void startTurn(botId, prompt, {
         threadId, userMessage, excludeMessageIds: excludeIds, unattended, onTurnSettled: resolve,
         trigger: queuedTurnTrigger(head),
-      }).catch((err) => {
+      }).finally(() => queuedStarts.end(botId, threadId)).catch((err) => {
         store.appendMessage(threadId, {
           role: "bot", kind: "activity",
           tool: failedTurnTool(`queued message could not start — ${saidBy(err) || "it did not say why"}`),
@@ -8968,6 +8971,7 @@ function drainQueuedSends() {
       }).catch(reject);
     }),
     (botId, threadId) => threadBusy(botId, threadId) || botAtThreadCapacity(botId) || Boolean(activeGroupTurnForBot(botId))
+      || queuedStarts.blocks(botId, threadId, () => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).map((task) => task.threadId), maxConcurrentBotThreads(cfg))
       || parksBehindCoordination(botId, threadId) || chatWaitsForAccount(threadId) || heldForSwitchedOff(threadId) || awaitingPickup.has(threadId),
   );
 }
