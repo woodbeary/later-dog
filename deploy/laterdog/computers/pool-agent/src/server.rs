@@ -377,6 +377,8 @@ mod tests {
             max_engines: 4,
             buffer_bytes: 1024 * 1024,
             cut_ms: 0,
+            keep_chat_bytes: 0,
+            keep_total_bytes: 0,
         };
         let shared = Arc::new(Mutex::new(Pool::new(config)));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -572,6 +574,8 @@ mod tests {
             max_engines: 1,
             buffer_bytes: 1024,
             cut_ms: 0,
+            keep_chat_bytes: 0,
+            keep_total_bytes: 0,
         };
         let shared = Arc::new(Mutex::new(Pool::new(config)));
         let listener = guard::listen(0).unwrap();
