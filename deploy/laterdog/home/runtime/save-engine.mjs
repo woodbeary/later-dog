@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,21 @@ export const REASON_HEADER = "laterdog-reason";
 export const SAVE_ENGINE_SWITCH = "save-engine";
 
 export class SaveEngineFailed extends Error {}
+
+const remembered = new WeakMap();
+let rememberedFile = null;
+
+async function remember(manifest, output, folder) {
+  const kept = join(folder, "..", `laterdog-save-entries-${process.pid}-${Date.now()}.json`);
+  try {
+    await rename(output, kept);
+  } catch {
+    return;
+  }
+  if (rememberedFile) await rm(rememberedFile, { force: true }).catch(() => {});
+  rememberedFile = kept;
+  remembered.set(manifest, kept);
+}
 
 export function chosenSaveEngine(folder, { engine = SAVE_ENGINE, exists = existsSync, read = readFileSync } = {}) {
   let chosen = "";
@@ -79,10 +94,11 @@ export async function engineSnapshot(root, store, previous, { engine = SAVE_ENGI
   const folder = await mkdtemp(join(work, "laterdog-save-")).catch((error) => { throw new SaveEngineFailed(`the save engine has no room to start: ${failureReason(error)}`); });
   const served = store.pieces ? null : await servedPieces(store);
   try {
-    const previousFile = previous ? join(folder, "previous.json") : null;
+    const known = previous ? remembered.get(previous) : undefined;
+    const previousFile = previous ? known ?? join(folder, "previous.json") : null;
     const output = join(folder, "entries.json");
     const requestFile = join(folder, "request.json");
-    await prepared(previousFile, previous, requestFile, {
+    await prepared(known ? null : previousFile, previous, requestFile, {
       root,
       output,
       previous: previousFile,
@@ -146,11 +162,16 @@ export async function engineSnapshot(root, store, previous, { engine = SAVE_ENGI
       if (failure?.refused) throw new Error(failure.error);
       throw new SaveEngineFailed(`the save engine stopped: ${failure?.error ?? `exit code ${exited?.code ?? "none"}, signal ${exited?.signal ?? "none"}`}`);
     }
+    const engineUse = { name: "rust", peakMemoryBytes: finished.peakMemoryBytes, cpuMs: finished.cpuMs };
+    const outcome = { uploaded: finished.uploaded, unsaved: finished.unsaved, unsavedReason: finished.unsavedReason ?? undefined, deferred: finished.deferred, lastStarted: finished.lastStarted ?? undefined, copies, heldOnDiskBytes, heldInMemoryBytes };
+    if (previous && finished.sameShape && finished.uploaded === 0 && !(app && previous.app !== app) && !carry?.size) {
+      now();
+      return { manifest: previous, written: false, ...outcome, resumeAfter: finished.deferred > 0 ? outcome.lastStarted : undefined, engine: engineUse };
+    }
     const entries = JSON.parse(await readFile(output, "utf8"));
-    return {
-      ...(await finishSnapshot(store, previous, { entries, uploaded: finished.uploaded, unsaved: finished.unsaved, unsavedReason: finished.unsavedReason ?? undefined, deferred: finished.deferred, lastStarted: finished.lastStarted ?? undefined, copies, heldOnDiskBytes, heldInMemoryBytes, carry, app, now })),
-      engine: { name: "rust", peakMemoryBytes: finished.peakMemoryBytes, cpuMs: finished.cpuMs },
-    };
+    const result = await finishSnapshot(store, previous, { entries, ...outcome, carry, app, now });
+    if (!carry?.size) await remember(result.manifest, output, folder);
+    return { ...result, engine: engineUse };
   } finally {
     await served?.close();
     await rm(folder, { recursive: true, force: true });

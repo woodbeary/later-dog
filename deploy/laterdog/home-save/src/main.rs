@@ -1,4 +1,7 @@
-use serde_json::{json, Map, Value};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+use serde_json::{json, Value};
+use std::borrow::Cow;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering as Order;
 use std::collections::{HashMap, HashSet};
@@ -348,12 +351,79 @@ impl Rules {
     }
 }
 
+#[derive(PartialEq)]
+enum Kind {
+    Dir,
+    Link,
+    File,
+}
+
 struct Listed {
     path: String,
-    entry: Map<String, Value>,
-    file: bool,
-    size: u64,
+    kind: Kind,
+    mode: u32,
     mtime: f64,
+    size: u64,
+    target: Option<String>,
+    hardlink: Option<String>,
+}
+
+impl Listed {
+    fn head(&self) -> String {
+        let mut text = format!("{{\"path\":{},\"mode\":{},\"mtimeMs\":{}", quoted(&self.path), self.mode, number(self.mtime));
+        if let Some(hardlink) = &self.hardlink {
+            text.push_str(&format!(",\"hardlink\":{}", quoted(hardlink)));
+        }
+        match self.kind {
+            Kind::Dir => text.push_str(",\"type\":\"dir\""),
+            Kind::Link => text.push_str(&format!(",\"type\":\"link\",\"target\":{}", quoted(self.target.as_deref().unwrap_or_default()))),
+            Kind::File => text.push_str(&format!(",\"type\":\"file\",\"size\":{}", self.size)),
+        }
+        text
+    }
+
+    fn whole(&self) -> String {
+        format!("{}}}", self.head())
+    }
+
+    fn saved(&self, stamp: &Option<String>, chunks: &str) -> String {
+        let mut text = self.head();
+        if let Some(stamp) = stamp {
+            text.push_str(&format!(",\"stamp\":{}", quoted(stamp)));
+        }
+        text.push_str(&format!(",\"chunks\":{chunks}}}"));
+        text
+    }
+}
+
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
+}
+
+#[derive(Deserialize)]
+struct Before<'a> {
+    #[serde(borrow)]
+    path: Cow<'a, str>,
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    mode: Option<f64>,
+    #[serde(rename = "mtimeMs")]
+    mtime: Option<f64>,
+    size: Option<f64>,
+    #[serde(borrow, default)]
+    stamp: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    target: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    hardlink: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    chunks: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Saved<'a> {
+    #[serde(borrow)]
+    entries: Vec<&'a RawValue>,
 }
 
 struct Walker<'a> {
@@ -403,36 +473,27 @@ impl<'a> Walker<'a> {
                 continue;
             }
             let mtime = mtime_ms(&info);
-            let mut entry = Map::new();
-            entry.insert("path".into(), json!(relative));
-            entry.insert("mode".into(), json!(info.mode() & 0o7777));
-            entry.insert("mtimeMs".into(), number(mtime));
+            let mode = info.mode() & 0o7777;
             if kind.is_dir() {
                 if scope.is_none() && held_lock(name) {
                     continue;
                 }
-                entry.insert("type".into(), json!("dir"));
-                self.found.push(Listed { path: relative, entry, file: false, size: 0, mtime });
+                self.found.push(Listed { path: relative, kind: Kind::Dir, mode, mtime, size: 0, target: None, hardlink: None });
                 self.walk(&path)?;
             } else if kind.is_symlink() {
-                entry.insert("type".into(), json!("link"));
-                entry.insert("target".into(), json!(target.unwrap_or_default()));
-                self.found.push(Listed { path: relative, entry, file: false, size: 0, mtime });
+                self.found.push(Listed { path: relative, kind: Kind::Link, mode, mtime, size: 0, target: Some(target.unwrap_or_default()), hardlink: None });
             } else if kind.is_file() {
+                let mut hardlink = None;
                 if let Some(scope) = scope.filter(|_| info.nlink() > 1) {
                     let key = (scope, info.dev(), info.ino());
                     match self.links.get(&key) {
-                        Some(other) => {
-                            entry.insert("hardlink".into(), json!(other));
-                        }
+                        Some(other) => hardlink = Some(other.clone()),
                         None => {
                             self.links.insert(key, relative.clone());
                         }
                     }
                 }
-                entry.insert("type".into(), json!("file"));
-                entry.insert("size".into(), json!(info.size()));
-                self.found.push(Listed { path: relative, entry, file: true, size: info.size(), mtime });
+                self.found.push(Listed { path: relative, kind: Kind::File, mode, mtime, size: info.size(), target: None, hardlink });
             } else if kind.is_fifo() || kind.is_socket() || kind.is_block_device() || kind.is_char_device() {
                 continue;
             }
@@ -473,9 +534,14 @@ fn inspect_together(directory: &Path, names: &[String]) -> Vec<Option<(fs::Metad
 struct Waiting {
     index: usize,
     path: String,
-    before: Option<Value>,
+    before: Option<usize>,
     database: bool,
     stamp: Option<String>,
+}
+
+enum Slot {
+    Text(String),
+    Before(usize),
 }
 
 struct Picking {
@@ -516,7 +582,7 @@ struct Save<'a> {
     root: &'a Path,
     pieces: Pieces,
     order: Vec<Waiting>,
-    slots: Vec<Mutex<Option<Value>>>,
+    slots: Vec<Mutex<Option<Slot>>>,
     listed: &'a [Listed],
     picking: Mutex<Picking>,
     database_turn: Mutex<usize>,
@@ -529,14 +595,6 @@ struct Save<'a> {
 }
 
 impl<'a> Save<'a> {
-    fn saved_entry(&self, index: usize, stamp: &Option<String>, chunks: Value) -> Value {
-        let mut entry = self.listed[index].entry.clone();
-        if let Some(stamp) = stamp {
-            entry.insert("stamp".into(), json!(stamp));
-        }
-        entry.insert("chunks".into(), chunks);
-        Value::Object(entry)
-    }
 
     fn late(&self) -> bool {
         if self.ask_clock {
@@ -555,15 +613,15 @@ impl<'a> Save<'a> {
     }
 
     fn fall_back(&self, item: &Waiting) {
-        if let Some(before) = &item.before {
-            *self.slots[item.index].lock().unwrap() = Some(before.clone());
+        if let Some(before) = item.before {
+            *self.slots[item.index].lock().unwrap() = Some(Slot::Before(before));
         }
     }
 
     fn hashed(&self, item: &Waiting, file: &Path, buffer: &mut Vec<u8>) -> bool {
         match self.pieces.chunks_of(file, buffer) {
             Ok(chunks) => {
-                *self.slots[item.index].lock().unwrap() = Some(self.saved_entry(item.index, &item.stamp, json!(chunks)));
+                *self.slots[item.index].lock().unwrap() = Some(Slot::Text(self.listed[item.index].saved(&item.stamp, &json!(chunks).to_string())));
                 self.outcome.lock().unwrap().uploaded += 1;
                 true
             }
@@ -641,10 +699,6 @@ fn database_stamp(path: &Path, size: u64, mtime: f64) -> String {
     }
 }
 
-fn same_number(value: Option<&Value>, expected: f64) -> bool {
-    value.and_then(Value::as_f64).map(|found| found == expected).unwrap_or(false)
-}
-
 fn peak_memory() -> u64 {
     fs::read_to_string("/proc/self/status")
         .ok()
@@ -705,20 +759,23 @@ fn main() {
         exclude: request.get("exclude").and_then(Value::as_array).map(|paths| paths.iter().filter_map(|path| path.as_str().map(str::to_string)).collect()),
         scope: request.get("scope").and_then(Value::as_object).map(|scope| Scope::Legacy(scope.iter().filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string()))).collect())),
     };
-    let previous: Option<Value> = text("previous").map(|file| fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string())).unwrap_or_else(|error| fail(format!("unreadable previous save: {error}"))));
-    let previous_entries: &[Value] = previous.as_ref().and_then(|manifest| manifest.get("entries")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
-    let mut known: HashMap<&str, &Value> = HashMap::new();
+    let previous_bytes: Option<Vec<u8>> = text("previous").map(|file| fs::read(&file).unwrap_or_else(|error| fail(format!("unreadable previous save: {error}"))));
+    let previous_raw: Vec<&RawValue> = match &previous_bytes {
+        None => Vec::new(),
+        Some(bytes) if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') => serde_json::from_slice(bytes).unwrap_or_else(|error| fail(format!("unreadable previous save: {error}"))),
+        Some(bytes) => serde_json::from_slice::<Saved>(bytes).unwrap_or_else(|error| fail(format!("unreadable previous save: {error}"))).entries,
+    };
+    let befores: Vec<Before> = previous_raw.iter().map(|raw| serde_json::from_str(raw.get()).unwrap_or_else(|error| fail(format!("unreadable previous save entry: {error}")))).collect();
+    let mut known: HashMap<&str, usize> = HashMap::new();
     let mut stored = HashSet::new();
-    for entry in previous_entries {
-        if entry.get("type").and_then(Value::as_str) != Some("file") {
+    for (index, before) in befores.iter().enumerate() {
+        if before.kind != "file" {
             continue;
         }
-        if let Some(path) = entry.get("path").and_then(Value::as_str) {
-            known.insert(path, entry);
-        }
-        for hash in entry.get("chunks").and_then(Value::as_array).into_iter().flatten() {
-            if let Some(hash) = hash.as_str() {
-                stored.insert(hash.to_string());
+        known.insert(before.path.as_ref(), index);
+        if let Some(chunks) = before.chunks {
+            for hash in serde_json::from_str::<Vec<Cow<str>>>(chunks.get()).unwrap_or_default() {
+                stored.insert(hash.into_owned());
             }
         }
     }
@@ -736,27 +793,22 @@ fn main() {
     let mut slots = Vec::with_capacity(listed.len());
     let mut waiting = Vec::new();
     for (index, item) in listed.iter().enumerate() {
-        if !item.file {
-            slots.push(Mutex::new(Some(Value::Object(item.entry.clone()))));
+        if item.kind != Kind::File {
+            slots.push(Mutex::new(Some(Slot::Text(item.whole()))));
             continue;
         }
         let before = known.get(item.path.as_str()).copied();
         let database = rules.scope(&item.path).is_none() && is_database(&item.path);
         let stamp = database.then(|| database_stamp(&root.join(&item.path), item.size, item.mtime));
-        if let Some(before) = before {
-            let same_stamp = before.get("stamp").and_then(Value::as_str) == stamp.as_deref() && (stamp.is_some() || before.get("stamp").is_none());
-            if same_number(before.get("size"), item.size as f64) && same_number(before.get("mtimeMs"), item.mtime) && same_stamp {
-                let mut entry = item.entry.clone();
-                if let Some(stamp) = &stamp {
-                    entry.insert("stamp".into(), json!(stamp));
-                }
-                entry.insert("chunks".into(), before.get("chunks").cloned().unwrap_or(json!([])));
-                slots.push(Mutex::new(Some(Value::Object(entry))));
+        if let Some(found) = before.map(|index| &befores[index]) {
+            if found.size == Some(item.size as f64) && found.mtime == Some(item.mtime) && found.stamp.as_deref() == stamp.as_deref() {
+                let chunks = found.chunks.map(|chunks| chunks.get()).unwrap_or("[]");
+                slots.push(Mutex::new(Some(Slot::Text(item.saved(&stamp, chunks)))));
                 continue;
             }
         }
         slots.push(Mutex::new(None));
-        waiting.push(Waiting { index, path: item.path.clone(), before: before.cloned(), database, stamp });
+        waiting.push(Waiting { index, path: item.path.clone(), before, database, stamp });
     }
     if let Some(resume_after) = text("resumeAfter") {
         if let Some(start) = waiting.iter().position(|item| walk_order(&item.path, &resume_after) == Order::Greater) {
@@ -786,10 +838,38 @@ fn main() {
             scope.spawn(|| save.work());
         }
     });
-    let entries: Vec<Value> = save.slots.into_iter().filter_map(|slot| slot.into_inner().unwrap()).collect();
+    let slots: Vec<(usize, Option<Slot>)> = save.slots.into_iter().map(|slot| slot.into_inner().unwrap()).enumerate().collect();
+    let kept: Vec<(usize, &Slot)> = slots.iter().filter_map(|(index, slot)| slot.as_ref().map(|slot| (*index, slot))).collect();
+    let same_shape = previous_bytes.is_some()
+        && kept.len() == befores.len()
+        && kept.iter().zip(befores.iter()).all(|((index, slot), before)| match slot {
+            Slot::Before(other) => {
+                let other = &befores[*other];
+                other.path == before.path && other.kind == before.kind && other.mode == before.mode && other.target == before.target && other.hardlink == before.hardlink
+            }
+            Slot::Text(_) => {
+                let item = &listed[*index];
+                let kind = match item.kind {
+                    Kind::Dir => "dir",
+                    Kind::Link => "link",
+                    Kind::File => "file",
+                };
+                item.path == before.path && kind == before.kind && Some(item.mode as f64) == before.mode && item.target.as_deref() == before.target.as_deref() && item.hardlink.as_deref() == before.hardlink.as_deref()
+            }
+        });
     let written = File::create(&output).and_then(|file| {
         let mut writer = io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &entries).map_err(io::Error::other)?;
+        writer.write_all(b"[")?;
+        for (position, (_, slot)) in kept.iter().enumerate() {
+            if position > 0 {
+                writer.write_all(b",")?;
+            }
+            match slot {
+                Slot::Text(text) => writer.write_all(text.as_bytes())?,
+                Slot::Before(index) => writer.write_all(previous_raw[*index].get().as_bytes())?,
+            }
+        }
+        writer.write_all(b"]")?;
         writer.flush()
     });
     if let Err(error) = written {
@@ -799,7 +879,8 @@ fn main() {
     let outcome = save.outcome.into_inner().unwrap();
     caller.say(json!({
         "finished": true,
-        "entries": entries.len(),
+        "entries": kept.len(),
+        "sameShape": same_shape,
         "uploaded": outcome.uploaded,
         "unsaved": outcome.unsaved,
         "unsavedReason": outcome.unsaved_reason,
