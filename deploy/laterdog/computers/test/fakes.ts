@@ -55,7 +55,7 @@ function sqlStorage() {
 }
 
 export const FAKE_IMAGE = "laterdog-desktop:test";
-export const fakeImages = { desktop: FAKE_IMAGE, pool: "laterdog-pool:test", task: "laterdog-task:test" };
+export const fakeImages = { desktop: FAKE_IMAGE, pool: "laterdog-pool:test", task: "laterdog-task:test", box: "laterdog-box:test" };
 
 export class FakeContainer {
   running = false;
@@ -114,7 +114,7 @@ export class FakeContainer {
   }
 }
 
-function fakeState(slot: Slot, container?: FakeContainer): DurableObjectState {
+export function fakeState(slot: Slot, container?: FakeContainer): DurableObjectState {
   const values = new Map<string, unknown>();
   const storage = {
     sql: sqlStorage(),

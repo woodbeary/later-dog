@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../src/box";
+import { ENTER_DOG } from "../src/box-machine";
+import { FakeContainer, fakeState } from "./fakes";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+}));
+
+class FakeBoxAgent {
+  readonly calls: Array<{ path: string; method: string; key: string | null; uid: string | null; body?: string }> = [];
+  constructor(private readonly keyOf: () => string | undefined) {}
+  readonly fetch = async (input: string, init?: RequestInit): Promise<Response> => {
+    const url = new URL(input);
+    const headers = new Headers(init?.headers);
+    this.calls.push({ path: url.pathname, method: init?.method ?? "GET", key: headers.get(BOX_KEY_HEADER), uid: headers.get(BOX_UID_HEADER), ...(typeof init?.body === "string" ? { body: init.body } : {}) });
+    if (headers.get(BOX_KEY_HEADER) !== this.keyOf()) return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
+    if (url.pathname === "/status") return Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: [] });
+    if (url.pathname === "/profiles") return Response.json({ profiles: [{ dog: "dog-a" }, { dog: "dog-b" }] });
+    if (url.pathname.startsWith("/desktops/") && init?.method === "POST") return Response.json({ desktop: { dog: "dog-a", display: 11, viewerPort: 6101, openedAt: 1, idleMs: 0, restarts: 0 } });
+    return Response.json({ error: { code: "not_found" } }, { status: 404 });
+  };
+}
+
+function box() {
+  const container = new FakeContainer();
+  const env = { BOX_STATE: { get: async () => null } } as unknown as Env;
+  const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
+  const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
+  container.agent = agent;
+  return { container, instance, agent };
+}
+
+describe("the personal box keeps dogs apart", () => {
+  it("starts each box with its own key and sends it on every call to the box program", async () => {
+    const { container, instance, agent } = box();
+    await instance.ensure("person-1");
+    const key = (container.starts[0] as { env: Record<string, string> }).env.LATERDOG_BOX_KEY!;
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(await instance.status()).toBeDefined();
+    await instance.open("dog-a");
+    expect(agent.calls.length).toBeGreaterThan(2);
+    expect(agent.calls.every((call) => call.key === key)).toBe(true);
+    container.running = false;
+    await instance.ensure("person-1");
+    expect((container.starts[1] as { env: Record<string, string> }).env.LATERDOG_BOX_KEY).not.toBe(key);
+  });
+
+  it("restarts a box that an earlier version started without a key, so its dogs never run unseparated", async () => {
+    const { container, instance } = box();
+    container.running = true;
+    (instance as unknown as { ctx: DurableObjectState }).ctx.storage.kv.put("box", { person: "person-1", generation: 3, startedAt: 1 });
+    const started = await instance.ensure("person-1");
+    expect(started).toEqual({ started: true, generation: 4 });
+    expect((container.starts[0] as { env: Record<string, string> }).env.LATERDOG_BOX_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 4 });
+  });
+
+  it("runs each dog's commands as that dog's own user, and opens its desktop as that user", async () => {
+    const { container, instance, agent } = box();
+    for (const dog of ["dog-a", "dog-b", "dog-a"]) await instance.machineExec("person-1", dog, { command: "id", timeoutMs: 5_000 });
+    const commands = container.execs.filter((one) => one.cmd[0] === ENTER_DOG).map((one) => one.cmd.slice(1, 3));
+    expect(commands).toEqual([["dog-a", "30001"], ["dog-b", "30002"], ["dog-a", "30001"]]);
+    expect(container.execs.filter((one) => one.cmd[0] === ENTER_DOG).every((one) => one.options?.user === undefined)).toBe(true);
+    const prepared = container.execs.filter((one) => one.cmd[0] === "/bin/bash" && /useradd/.test(one.cmd[2] ?? ""));
+    expect(prepared.map((one) => /useradd -u (\d+)/.exec(one.cmd[2]!)![1])).toEqual(["30001", "30002"]);
+    await instance.open("dog-b");
+    const opened = agent.calls.find((call) => call.path === "/desktops/dog-b" && call.method === "POST");
+    expect(JSON.parse(opened!.body!)).toEqual({ uid: 30002 });
+  });
+});

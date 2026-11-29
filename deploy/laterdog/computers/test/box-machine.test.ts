@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxHome, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, withRoom } from "../src/box-machine";
+import { ENTER_DOG, FIRST_DOG_UID, boxHome, dogExec, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
@@ -12,6 +12,9 @@ function fakeExec(reply: { code: number; stdout?: string; stderr?: string }, cal
   }, { calls }) as unknown as Container["exec"] & { calls: Call[] };
 }
 
+const DOG1: BoxDog = { name: "dog-1", uid: 30001 };
+const DOG2: BoxDog = { name: "dog-2", uid: 30002 };
+
 describe("a dog's machine on the personal box", () => {
   it("reads the machine paths for a dog", () => {
     expect(boxRoute("POST", "/v1/box/desktops/dog-1/exec")).toEqual({ op: "exec", dog: "dog-1" });
@@ -22,29 +25,64 @@ describe("a dog's machine on the personal box", () => {
     expect(boxRoute("POST", "/v1/box/desktops/dog-1/process")).toEqual({ op: "method_not_allowed", allow: ["GET"] });
   });
 
-  it("runs every command as the dog user with that dog's own home on the box", async () => {
+  it("runs every command as that dog's own user, inside its own view of the box, never as the shared dog user", async () => {
     const calls: Call[] = [];
-    const answer = await machineExec(fakeExec({ code: 0, stdout: "hi\n" }, calls), "dog-1", { command: "echo hi", timeoutMs: 5_000 });
+    const answer = await machineExec(fakeExec({ code: 0, stdout: "hi\n" }, calls), DOG1, { command: "echo hi", timeoutMs: 5_000 });
     expect(answer).toEqual({ status: 200, body: { exitCode: 0, stdout: "hi\n", stderr: "", timedOut: false } });
-    expect(calls[0]!.argv.slice(0, 5)).toEqual(["timeout", "--kill-after=5", "5.000s", "bash", "-lc"]);
-    expect(calls[0]!.argv[5]).toBe(withRoom("echo hi", 2));
+    expect(calls[0]!.argv.slice(0, 8)).toEqual([ENTER_DOG, "dog-1", "30001", "timeout", "--kill-after=5", "5.000s", "bash", "-lc"]);
+    expect(calls[0]!.argv[8]).toBe(withRoom("echo hi", 2));
     expect(withRoom("echo hi")).toMatch(/MemAvailable.*-lt 1048576 \] && \[ \$w -lt 120 \].*\necho hi$/s);
-    expect(calls[0]!.options.user).toBe("1000:1000");
-    expect(calls[0]!.options.cwd).toBe("/home/dog/box/dog-1/home");
-    expect(calls[0]!.options.env).toMatchObject({ HOME: "/home/dog/box/dog-1/home", USER: "dog", LATERDOG_BOX_DOG: "dog-1" });
-    expect(machineEnv("dog-2").HOME).toBe(boxHome("dog-2"));
-    expect(homeScript("dog-1")).toBe("install -d -o 1000 -g 1000 -m 700 '/home/dog/box' '/home/dog/box/dog-1' '/home/dog/box/dog-1/home' && { [ -d /data ] || install -d -o 1000 -g 1000 -m 755 /data; }");
+    expect(calls[0]!.options.user).toBeUndefined();
+    expect(calls[0]!.options.cwd).toBe("/");
+    expect(calls[0]!.options.env).toMatchObject({ HOME: "/home/dog/box/dog-1/home", USER: "dog", LATERDOG_BOX_DOG: "dog-1", LATERDOG_CWD: "/home/dog/box/dog-1/home" });
+    await machineExec(fakeExec({ code: 0 }, calls), DOG2, { command: "pwd", timeoutMs: 5_000, cwd: "/data/project-x" });
+    expect(calls[1]!.argv.slice(0, 3)).toEqual([ENTER_DOG, "dog-2", "30002"]);
+    expect(calls[1]!.options.env).toMatchObject({ LATERDOG_CWD: "/data/project-x" });
+    expect(machineEnv(DOG2).HOME).toBe(boxHome("dog-2"));
+  });
+
+  it("gives every dog its own user, the same one each time, and never hands one out twice", () => {
+    let users = { next: FIRST_DOG_UID, dogs: {} as Record<string, number> };
+    const seen: number[] = [];
+    for (const dog of ["a", "b", "a", "c", "b"]) {
+      const placed = userFor(users, dog);
+      users = placed.users;
+      seen.push(placed.uid);
+    }
+    expect(seen).toEqual([30001, 30002, 30001, 30003, 30002]);
+    expect(userFor(users, "a").changed).toBe(false);
+    expect(() => userFor({ next: 40000, dogs: {} }, "z")).toThrow(/no dog users left/);
+  });
+
+  it("prepares each dog's place as its own user, closed to the others, with a private copy-on-write view of the shared engines", () => {
+    const script = homeScript(DOG1);
+    expect(script).toContain("useradd -u 30001 -g 30001 -M -d '/home/dog/box/dog-1/home' -s /bin/bash ldbox30001");
+    expect(script).toContain("install -d -o 0 -g 0 -m 711 '/home/dog/box' /var/lib/laterdog '/var/lib/laterdog/dogs' '/var/lib/laterdog/dogs/dog-1'");
+    expect(script).toContain("install -d -o 30001 -g 30001 -m 700 '/home/dog/box/dog-1'");
+    expect(script).toContain("chown -R -h 30001:30001 '/home/dog/box/dog-1'");
+    expect(script).toContain("install -d -o 30001 -g 30001 -m 700 '/home/dog/box/dog-1/home' '/var/lib/laterdog/dogs/dog-1/data' '/var/lib/laterdog/dogs/dog-1/tmp'");
+    expect(script).toContain("echo 'dog:x:30001:30001:dog:/home/dog/box/dog-1/home:/bin/bash'");
+    expect(script).toContain("mount -t overlay overlay -o 'lowerdir=/home/dog/.laterdog-engine,upperdir=/var/lib/laterdog/dogs/dog-1/engine-upper,workdir=/var/lib/laterdog/dogs/dog-1/engine-work' '/var/lib/laterdog/dogs/dog-1/engine'");
+    expect(script).not.toMatch(/\b1000\b/);
+  });
+
+  it("starts engines and helpers as the dog's own user too", () => {
+    expect(dogExec(DOG2, ["node", "/home/dog/.laterdog-engine/relay/0123456789abcdef/engine-relay.js"], { HOME: boxHome("dog-2") }, boxHome("dog-2"))).toEqual([
+      [ENTER_DOG, "dog-2", "30002", "node", "/home/dog/.laterdog-engine/relay/0123456789abcdef/engine-relay.js"],
+      { env: { HOME: boxHome("dog-2"), LATERDOG_CWD: boxHome("dog-2") }, cwd: "/" },
+    ]);
   });
 
   it("reads and writes files like a computer, refusing missing files and directories", async () => {
-    expect((await machineRead(fakeExec({ code: 44 }), "dog-1", "/x")).status).toBe(404);
-    const read = await machineRead(fakeExec({ code: 0, stdout: "abc" }), "dog-1", "/x");
+    expect((await machineRead(fakeExec({ code: 44 }), DOG1, "/x")).status).toBe(404);
+    const read = await machineRead(fakeExec({ code: 0, stdout: "abc" }), DOG1, "/x");
     expect(new TextDecoder().decode(read.bytes)).toBe("abc");
     const calls: Call[] = [];
-    expect((await machineWrite(fakeExec({ code: 0 }, calls), "dog-1", "/x/y", new Uint8Array([1, 2]))).status).toBe(200);
+    expect((await machineWrite(fakeExec({ code: 0 }, calls), DOG1, "/x/y", new Uint8Array([1, 2]))).status).toBe(200);
     expect(calls[0]!.argv.slice(-2)).toEqual(["laterdog-write", "/x/y"]);
+    expect(calls[0]!.argv.slice(0, 3)).toEqual([ENTER_DOG, "dog-1", "30001"]);
     expect(calls[0]!.options.stdin).toBeDefined();
-    expect((await machineWrite(fakeExec({ code: 48 }), "dog-1", "/x", new Uint8Array())).status).toBe(409);
+    expect((await machineWrite(fakeExec({ code: 48 }), DOG1, "/x", new Uint8Array())).status).toBe(409);
   });
 
   it("keeps each dog on one box and opens another box once one is full", () => {
@@ -74,10 +112,10 @@ describe("a dog's machine on the personal box", () => {
     expect(readUsage("")).toEqual({});
   });
 
-  it("reaps only the dog user's processes started before this box object, outside the desktops and itself", () => {
+  it("reaps only dog users' processes started before this box object, outside the desktops and itself", () => {
     const script = reapScript(1795964612.9);
     expect(script.startsWith("python3 - 1795964612 <<'LATERDOG_REAP'")).toBe(true);
-    expect(script).toContain("uid==1000 and start<before and p not in mine and not under_agent(p)");
+    expect(script).toContain("(uid==1000 or uid>=30001) and start<before and p not in mine and not under_agent(p)");
     expect(script).toContain("p!=1 and b'box-agent.mjs'");
     expect(script.trimEnd().endsWith("LATERDOG_REAP")).toBe(true);
   });

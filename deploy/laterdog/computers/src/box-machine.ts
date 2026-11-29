@@ -2,28 +2,71 @@ import { collect, outputText } from "./http";
 import { FILE_MAX_BYTES, commandEnv, redact, type ExecInput } from "./inputs";
 import { engineRelayPath, runProcessStream, type ProcessStreamHost, type StreamSocket } from "./process-stream";
 
-export const BOX_DOG_USER = "1000:1000";
 export const BOX_PROFILES = "/home/dog/box";
+export const ENTER_DOG = "/usr/local/lib/laterdog/enter-dog";
+export const ENGINE_ROOT = "/home/dog/.laterdog-engine";
+export const FIRST_DOG_UID = 30001;
+export const LAST_DOG_UID = 39999;
 export const MACHINE_OUTPUT_CAP = 1024 * 1024;
 
-export const boxHome = (dog: string): string => `${BOX_PROFILES}/${dog}/home`;
+export interface BoxDog { name: string; uid: number }
 
-export function machineEnv(dog: string): Record<string, string> {
+export const boxHome = (dog: string): string => `${BOX_PROFILES}/${dog}/home`;
+export const dogUser = (uid: number): string => `ldbox${uid}`;
+
+export interface DogUsers { next: number; dogs: Record<string, number> }
+
+export function userFor(users: DogUsers, dog: string): { uid: number; users: DogUsers; changed: boolean } {
+  const known = users.dogs[dog];
+  if (known !== undefined) return { uid: known, users, changed: false };
+  if (users.next > LAST_DOG_UID) throw new Error("The box has no dog users left.");
+  return { uid: users.next, users: { next: users.next + 1, dogs: { ...users.dogs, [dog]: users.next } }, changed: true };
+}
+
+export function machineEnv(dog: BoxDog): Record<string, string> {
   return {
-    HOME: boxHome(dog),
+    HOME: boxHome(dog.name),
     USER: "dog",
     LOGNAME: "dog",
     SHELL: "/bin/bash",
     LANG: "C.UTF-8",
     TZ: "UTC",
     NO_AT_BRIDGE: "1",
-    LATERDOG_BOX_DOG: dog,
+    LATERDOG_BOX_DOG: dog.name,
   };
 }
 
 export const MACHINE_READ_SCRIPT = `f=$1; [ -f "$f" ] || exit 44; size=$(stat -c %s -- "$f") || exit 1; [ "$size" -le ${FILE_MAX_BYTES} ] || exit 45; exec cat -- "$f"`;
 export const MACHINE_WRITE_SCRIPT = `f=$1; [ ! -d "$f" ] || exit 48; mkdir -p -- "$(dirname -- "$f")" || exit 47; cat > "$f"`;
-export const homeScript = (dog: string): string => `install -d -o 1000 -g 1000 -m 700 '${BOX_PROFILES}' '${BOX_PROFILES}/${dog}' '${boxHome(dog)}' && { [ -d /data ] || install -d -o 1000 -g 1000 -m 755 /data; }`;
+export const PLACES = "/var/lib/laterdog/dogs";
+export const ENGINE_TOP = ["cli", "relay", "fs-tools", "run", "state", "locks", "turn-file-history", "work-folders"];
+
+export function homeScript(dog: BoxDog): string {
+  const place = `${PLACES}/${dog.name}`;
+  const id = String(dog.uid);
+  const upper = `${place}/engine-upper`;
+  return [
+    "set -e",
+    `getent group ${id} >/dev/null || groupadd -g ${id} ${dogUser(dog.uid)}`,
+    `getent passwd ${id} >/dev/null || useradd -u ${id} -g ${id} -M -d '${boxHome(dog.name)}' -s /bin/bash ${dogUser(dog.uid)}`,
+    "chmod 711 /home/dog",
+    `install -d -o 0 -g 0 -m 711 '${BOX_PROFILES}' /var/lib/laterdog '${PLACES}' '${place}'`,
+    `install -d -o 0 -g 0 -m 755 /data /etc/codex '${ENGINE_ROOT}'`,
+    `install -d -o ${id} -g ${id} -m 700 '${BOX_PROFILES}/${dog.name}'`,
+    `[ -z "$(find '${BOX_PROFILES}/${dog.name}' ! -uid ${id} -print -quit)" ] || chown -R -h ${id}:${id} '${BOX_PROFILES}/${dog.name}'`,
+    `install -d -o ${id} -g ${id} -m 700 '${boxHome(dog.name)}' '${place}/data' '${place}/tmp' '${place}/engine-work'`,
+    `install -d -o ${id} -g ${id} -m 755 '${place}/codex' '${upper}' ${ENGINE_TOP.map((part) => `'${upper}/${part}'`).join(" ")}`,
+    `install -d -o 0 -g 0 -m 755 '${place}/engine'`,
+    `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/passwd; echo 'dog:x:${id}:${id}:dog:${boxHome(dog.name)}:/bin/bash'; } > '${place}/passwd.new' && mv '${place}/passwd.new' '${place}/passwd'`,
+    `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/group; echo 'dog:x:${id}:'; } > '${place}/group.new' && mv '${place}/group.new' '${place}/group'`,
+    `chmod 644 '${place}/passwd' '${place}/group'`,
+    `mountpoint -q '${place}/engine' || mount -t overlay overlay -o 'lowerdir=${ENGINE_ROOT},upperdir=${upper},workdir=${place}/engine-work' '${place}/engine'`,
+  ].join("\n");
+}
+
+export function asDog(dog: BoxDog, argv: string[]): string[] {
+  return [ENTER_DOG, dog.name, String(dog.uid), ...argv];
+}
 
 export const ROOM_FOR_A_COMMAND_KB = 1024 * 1024;
 export const ROOM_WAIT_S = 120;
@@ -34,11 +77,14 @@ export interface MachineAnswer { status: number; body?: unknown; bytes?: Uint8Ar
 
 type Exec = Container["exec"];
 
-async function ran(exec: Exec, argv: string[], options: { env: Record<string, string>; cwd: string; timeoutMs: number; cap: number; stdin?: ReadableStream<Uint8Array> }) {
+export function dogExec(dog: BoxDog, argv: string[], env: Record<string, string>, cwd: string): [string[], { env: Record<string, string>; cwd: string }] {
+  return [asDog(dog, argv), { env: { ...env, LATERDOG_CWD: cwd }, cwd: "/" }];
+}
+
+async function ran(exec: Exec, dog: BoxDog, argv: string[], options: { env: Record<string, string>; cwd: string; timeoutMs: number; cap: number; stdin?: ReadableStream<Uint8Array> }) {
   const started = Date.now();
-  const child = await exec(["timeout", "--kill-after=5", `${(options.timeoutMs / 1000).toFixed(3)}s`, ...argv], {
-    env: options.env, user: BOX_DOG_USER, cwd: options.cwd, ...(options.stdin ? { stdin: options.stdin } : {}),
-  });
+  const [command, placed] = dogExec(dog, ["timeout", "--kill-after=5", `${(options.timeoutMs / 1000).toFixed(3)}s`, ...argv], options.env, options.cwd);
+  const child = await exec(command, { ...placed, ...(options.stdin ? { stdin: options.stdin } : {}) });
   const stdout = collect(child.stdout as ReadableStream<Uint8Array> | null, options.cap);
   const stderr = collect(child.stderr as ReadableStream<Uint8Array> | null, MACHINE_OUTPUT_CAP);
   const exitCode = await child.exitCode.catch(() => -1);
@@ -46,10 +92,10 @@ async function ran(exec: Exec, argv: string[], options: { env: Record<string, st
   return { exitCode, stdout: out, stderr: err, timedOut: (exitCode === 124 || exitCode === 137) && Date.now() - started >= options.timeoutMs };
 }
 
-export async function machineExec(exec: Exec, dog: string, input: ExecInput): Promise<MachineAnswer> {
+export async function machineExec(exec: Exec, dog: BoxDog, input: ExecInput): Promise<MachineAnswer> {
   const env = commandEnv(machineEnv(dog), input.env);
   try {
-    const result = await ran(exec, ["bash", "-lc", withRoom(input.command, Math.min(ROOM_WAIT_S, Math.floor(input.timeoutMs / 2000)))], { env, cwd: input.cwd ?? boxHome(dog), timeoutMs: input.timeoutMs, cap: MACHINE_OUTPUT_CAP });
+    const result = await ran(exec, dog, ["bash", "-lc", withRoom(input.command, Math.min(ROOM_WAIT_S, Math.floor(input.timeoutMs / 2000)))], { env, cwd: input.cwd ?? boxHome(dog.name), timeoutMs: input.timeoutMs, cap: MACHINE_OUTPUT_CAP });
     return { status: 200, body: { exitCode: result.exitCode, stdout: outputText(result.stdout), stderr: outputText(result.stderr), timedOut: result.timedOut } };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -57,23 +103,23 @@ export async function machineExec(exec: Exec, dog: string, input: ExecInput): Pr
   }
 }
 
-export async function machineRead(exec: Exec, dog: string, path: string): Promise<MachineAnswer> {
-  const result = await ran(exec, ["bash", "-c", MACHINE_READ_SCRIPT, "laterdog-read", path], { env: machineEnv(dog), cwd: boxHome(dog), timeoutMs: 60_000, cap: FILE_MAX_BYTES + 1 });
+export async function machineRead(exec: Exec, dog: BoxDog, path: string): Promise<MachineAnswer> {
+  const result = await ran(exec, dog, ["bash", "-c", MACHINE_READ_SCRIPT, "laterdog-read", path], { env: machineEnv(dog), cwd: boxHome(dog.name), timeoutMs: 60_000, cap: FILE_MAX_BYTES + 1 });
   if (result.exitCode === 44) return { status: 404, body: { error: { code: "file_not_found", message: `No file at ${path}.` } } };
   if (result.exitCode === 45 || result.stdout.total > FILE_MAX_BYTES) return { status: 413, body: { error: { code: "too_large", message: `The file is larger than ${FILE_MAX_BYTES} bytes.` } } };
   if (result.exitCode !== 0) return { status: 502, body: { error: { code: "read_failed", message: `Reading ${path} failed: ${outputText(result.stderr).trim() || `exit ${result.exitCode}`}` } } };
   return { status: 200, bytes: result.stdout.bytes };
 }
 
-export async function machineWrite(exec: Exec, dog: string, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
-  const result = await ran(exec, ["bash", "-c", MACHINE_WRITE_SCRIPT, "laterdog-write", path], { env: machineEnv(dog), cwd: boxHome(dog), timeoutMs: 60_000, cap: 4096, stdin: new Blob([bytes]).stream() });
+export async function machineWrite(exec: Exec, dog: BoxDog, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
+  const result = await ran(exec, dog, ["bash", "-c", MACHINE_WRITE_SCRIPT, "laterdog-write", path], { env: machineEnv(dog), cwd: boxHome(dog.name), timeoutMs: 60_000, cap: 4096, stdin: new Blob([bytes]).stream() });
   if (result.exitCode === 48) return { status: 409, body: { error: { code: "is_directory", message: `${path} is a directory.` } } };
   if (result.exitCode === 47) return { status: 409, body: { error: { code: "invalid_parent", message: `Could not create the folders for ${path}: ${outputText(result.stderr).trim()}` } } };
   if (result.exitCode !== 0) return { status: 502, body: { error: { code: "write_failed", message: `Writing ${path} failed: ${outputText(result.stderr).trim() || `exit ${result.exitCode}`}` } } };
   return { status: 200, body: { ok: true } };
 }
 
-export function machineProcess(exec: Exec, dog: string, request: Request, activity: { begin(): void; end(): void }): Response {
+export function machineProcess(exec: Exec, dog: BoxDog, request: Request, activity: { begin(): void; end(): void }): Response {
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
   const pair = new WebSocketPair();
   const client = pair[0];
@@ -84,9 +130,8 @@ export function machineProcess(exec: Exec, dog: string, request: Request, activi
     canKeepEngine: (input) => Boolean(engineRelayPath(input)),
     start: (input, stdin, ongoingEngine) => {
       const relay = ongoingEngine && engineRelayPath(input);
-      return exec(relay ? ["node", relay] : ["timeout", "--kill-after=5", "7200s", "bash", "-lc", input.command], {
-        env: commandEnv(machineEnv(dog), input.env), user: BOX_DOG_USER, cwd: input.cwd ?? boxHome(dog), stdin,
-      });
+      const [command, placed] = dogExec(dog, relay ? ["node", relay] : ["timeout", "--kill-after=5", "7200s", "bash", "-lc", input.command], commandEnv(machineEnv(dog), input.env), input.cwd ?? boxHome(dog.name));
+      return exec(command, { ...placed, stdin });
     },
     active: () => {},
     finished: () => activity.end(),
@@ -144,7 +189,7 @@ def under_agent(p):
   return False
 killed=0
 for p,(ppid,start,uid,cmd) in info.items():
-  if uid==1000 and start<before and p not in mine and not under_agent(p):
+  if (uid==1000 or uid>=${FIRST_DOG_UID}) and start<before and p not in mine and not under_agent(p):
     try: os.kill(p,signal.SIGKILL); killed+=1
     except Exception: pass
 print('reaped',killed)
