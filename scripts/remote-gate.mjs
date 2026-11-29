@@ -206,12 +206,7 @@ export async function runRemote(argv, { log = console.log, now = Date.now } = {}
   for (const part of plan) say(`part ${part.part}: ${part.names.join(", ")}`);
   const parts = plan.map((part) => ({ ...part, run, thread: `gate:${run}:${part.part}`, job: randomBytes(4).toString("hex"), offset: 0, buffer: "", done: false }));
   let stopping = false;
-  const release = async () => {
-    await Promise.all(parts.map(async (part) => {
-      if (part.ticket) await call("DELETE", `/task-line/tickets/${part.ticket}`).catch(() => undefined);
-      if (part.machine) await call("POST", `/computers/${part.machine}/sleep`, { wait: 120_000 }).catch(() => undefined);
-    }));
-  };
+  const release = () => Promise.all(parts.map((part) => releasePart(part, call)));
   const interrupt = () => {
     if (stopping) return;
     stopping = true;
@@ -221,7 +216,10 @@ export async function runRemote(argv, { log = console.log, now = Date.now } = {}
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
   try {
-    await Promise.all(parts.map((part) => drivePart(part, { call, say, script: partScript({ repository: options.repository, head: head.sha, main: main.sha, mergedAt, names: part.names, run, part: part.part, noBrowser, unavailable }), logs, now })));
+    await Promise.all(parts.map(async (part) => {
+      await drivePart(part, { call, say, script: partScript({ repository: options.repository, head: head.sha, main: main.sha, mergedAt, names: part.names, run, part: part.part, noBrowser, unavailable }), logs, now });
+      await releasePart(part, call);
+    }));
   } finally {
     await release();
   }
@@ -231,13 +229,22 @@ export async function runRemote(argv, { log = console.log, now = Date.now } = {}
   const optionsForVerdict = { noBrowser, partial: false, offline: false, unavailable, commits };
   const report = formatVerdict(results, optionsForVerdict);
   const label = verdict(results, optionsForVerdict).label;
-  writeFileSync(join(logs, RESULTS_FILE), `${JSON.stringify({ run, target: options.target, branchHead: head.sha, main: main.sha, commits, plan: parts.map(({ part, names, machine, seconds, cpuSeconds, problem }) => ({ part, names, machine, seconds, cpuSeconds, problem })), results, label, cost }, null, 2)}\n`);
+  writeFileSync(join(logs, RESULTS_FILE), `${JSON.stringify({ run, target: options.target, branchHead: head.sha, main: main.sha, commits, plan: parts.map(({ part, names, machineId, seconds, cpuSeconds, problem }) => ({ part, names, machine: machineId, seconds, cpuSeconds, problem })), results, label, cost }, null, 2)}\n`);
   writeFileSync(join(logs, "verdict.txt"), `${report}\n`);
   say(`\nremote: ${parts.length} machines, ${Math.round(machineSeconds / 60)} machine-minutes, about $${cost.toFixed(2)} (${(machineSeconds / 3600).toFixed(2)} h at ${MACHINE_SHAPE.vcpu} vCPU / ${MACHINE_SHAPE.memoryGib} GiB, CPU billed as used)`);
   say(report);
   say(`whole gate ${Math.round((now() - started) / 60_000)} min; logs in ${logs}`);
   await new Promise((done) => transcript.end(done));
   return { code: exitCode(label), label };
+}
+
+export async function releasePart(part, call) {
+  const ticket = part.ticket;
+  const machine = part.machine;
+  part.ticket = undefined;
+  part.machine = undefined;
+  if (ticket) await call("DELETE", `/task-line/tickets/${ticket}`).catch(() => undefined);
+  if (machine) await call("POST", `/computers/${machine}/sleep`, { wait: 120_000 }).catch(() => undefined);
 }
 
 async function drivePart(part, { call, say, script, logs, now }) {
@@ -261,6 +268,7 @@ async function drivePart(part, { call, say, script, logs, now }) {
   }
   if (ticket.state !== "admitted") return fail(`its ticket ended ${ticket.state}`);
   part.machine = ticket.machine.id;
+  part.machineId = part.machine;
   const askedAt = now();
   part.askedAt = askedAt;
   for (;;) {

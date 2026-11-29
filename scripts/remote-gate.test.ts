@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
 import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
-import { GATE_LINE, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts, resultsFromVerdict } from "./remote-gate.mjs";
+import { GATE_LINE, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict } from "./remote-gate.mjs";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -184,6 +184,18 @@ describe("remote merge gate", () => {
     expect(readFileSync(join(logs, "00c0ffee.log"), "utf8")).toBe("out\n");
     expect(readFileSync(join(logs, "00c0ffee.pgid"), "utf8")).toMatch(/^\d+$/);
     expect(execFileSync("bash", ["-c", detachedJobState("00c0ffee")], { env, encoding: "utf8" }).trim()).toBe("7");
+  });
+
+  it("gives a part's machine back as soon as the part ends, once", async () => {
+    const calls: string[] = [];
+    const call = async (method: string, path: string) => {
+      calls.push(`${method} ${path}`);
+      return { status: 200, value: {} };
+    };
+    const part = { ticket: "tkt_a", machine: "cmp_b" };
+    await releasePart(part, call);
+    await releasePart(part, call);
+    expect(calls).toEqual(["DELETE /task-line/tickets/tkt_a", "POST /computers/cmp_b/sleep"]);
   });
 
   it("prices a machine by its memory and disk while up and its processors as used", () => {
