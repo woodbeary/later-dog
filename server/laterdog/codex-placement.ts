@@ -32,7 +32,7 @@ export async function codexComputerWorkspace(dataDir: string, bot: string, threa
 export interface CodexPlacement {
   dataDir: string; botId: string; threadId: string; instanceId: string; cli: string; cwd: string;
   env: NodeJS.ProcessEnv; cursor?: string; opener: EngineOpener; guardShell: boolean;
-  required?: boolean; images?: TurnImageInput[];
+  required?: boolean; images?: TurnImageInput[]; fresh?: boolean;
   refresh(): Promise<unknown>;
   recover?(cursor: string): Promise<{ name: string; bytes: Buffer } | null>;
 }
@@ -67,7 +67,8 @@ export async function planCodexRemote(input: CodexPlacement) {
   const cwd = resolve(input.cwd);
   if (!await codexComputerWorkspace(input.dataDir, input.botId, input.threadId, cwd)) return { stay: "this working folder is outside the dog's cloud workspace" } as const;
   let fresh = false;
-  if (input.cursor && input.required) {
+  if (input.cursor && input.required && input.fresh) fresh = true;
+  else if (input.cursor && input.required) {
     try { bound = await binding.bindSaved(input.cursor, cwd); }
     catch (error) {
       if (!(error instanceof MissingCodexSession)) throw error;

@@ -158,6 +158,18 @@ it("runs a turn on the computer with home-held tools, hooks and authority, and r
   expect(w.launches()).toHaveLength(1);
 }, 60_000);
 
+it("brings files the engine wrote after its result to the home once a saved checkpoint is asked for", async () => {
+  const w = world();
+  const { engine } = w.start(w.plan());
+  await turn(engine, "late");
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(existsSync(join(w.cwd, "late.txt"))).toBe(false);
+  await engine.savedCheckpoint();
+  expect(readFileSync(join(w.cwd, "late.txt"), "utf8")).toBe("after the result");
+  engine.stdin.end();
+  expect(await closed(engine)).toBe(0);
+}, 60_000);
+
 function slowHome(inner: EngineLink, delayMs: number): EngineLink {
   const link = new EventEmitter() as EngineLink;
   let queue = Promise.resolve();

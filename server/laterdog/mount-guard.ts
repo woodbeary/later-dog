@@ -265,7 +265,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     timer = setTimeout(() => { finish(); reject(new MountBusy(folder)); forgetIfQuiet(folder, state); }, queueMs);
     timer.unref?.();
   });
-  const release = (folder: string, state: FolderState, slot: Slot) => {
+  const release = (_folder: string, state: FolderState, slot: Slot) => {
     clearTimeout(slot.slow);
     if (slot.slowed) state.slow -= 1;
     state.running -= 1;

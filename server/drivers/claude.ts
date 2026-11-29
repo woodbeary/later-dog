@@ -1670,6 +1670,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         adapter: adapterOwner,
         idle: () => !session.turn && !session.helpers.running(),
         drain: () => drainSession(threadId, session),
+        abandon: () => {
+          notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} starts a new engine: the old one's stop was not confirmed twice`);
+          try { session.child.kill("SIGKILL"); } catch {}
+          if (sessions.get(threadId) === session) sessions.delete(threadId);
+        },
       });
 
       const settle = (

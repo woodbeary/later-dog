@@ -173,6 +173,8 @@ import { personAsk } from "./laterdog/asks-person.ts";
 import { engineRefusesEffort, fittedEffort, offeredEffortLevels } from "./laterdog/effort-levels.ts";
 import { isPersistentQuestionCard } from "../shared/ask-question.ts";
 import { autoPickedAnswer, QUESTION_AUTOPICK_MS as QUESTION_AUTOPICK_DEFAULT_MS, questionPicks } from "../shared/question-autopick.ts";
+import { decidesAtOnce, questionWaitMs } from "./laterdog/full-access-asks.ts";
+import { connectorNeedKey, SharedNeeds, waitingOnCardLine, type NeedCard } from "./laterdog/shared-needs.ts";
 import { requestCardResolution } from "./laterdog/native-request-resolution.ts";
 import { canUseMcpServer, parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts";
 import type { TeamComputersPayload } from "../shared/team-computer.ts";
@@ -881,7 +883,7 @@ import { fileEngineSummaries } from "./laterdog/engine-summaries.ts";
 import { createEngineSummaryWindows } from "./laterdog/engine-summary-window.ts";
 import { recallsThisTurn } from "./laterdog/session-start-recall.ts";
 import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
-import { createStallWatch, handoffWorking, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
+import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import type { TakeoverRequestCardData } from "../shared/takeover.ts";
@@ -6240,13 +6242,13 @@ function closeOpenApprovals(threadId: string): void {
 const QUESTION_AUTOPICK_MS = Math.max(1_000, Number(process.env.LATERDOG_QUESTION_AUTOPICK_MS) || QUESTION_AUTOPICK_DEFAULT_MS);
 const questionAutopicks = new Map<string, { timer: ReturnType<typeof setTimeout>; picks: string[][] }>();
 
-function scheduleQuestionAutopick(threadId: string, requestId: string, instanceId: string): void {
+function scheduleQuestionAutopick(threadId: string, requestId: string, instanceId: string, waitMs = QUESTION_AUTOPICK_MS): void {
   stopQuestionAutopick(threadId, requestId);
   const timer = setTimeout(() => {
-    autoPickQuestion(threadId, requestId, instanceId).catch(() => {
+    autoPickQuestion(threadId, requestId, instanceId, decidesAtOnce(waitMs)).catch(() => {
       console.error("[question] Could not pick an answer for a question nobody answered.");
     });
-  }, QUESTION_AUTOPICK_MS);
+  }, waitMs);
   timer.unref?.();
   questionAutopicks.set(`${threadId}:${requestId}`, { timer, picks: [] });
 }
@@ -6257,7 +6259,7 @@ function stopQuestionAutopick(threadId: string, requestId: string): void {
   questionAutopicks.delete(key);
 }
 
-async function autoPickQuestion(threadId: string, requestId: string, instanceId: string): Promise<void> {
+async function autoPickQuestion(threadId: string, requestId: string, instanceId: string, fullAccess = false): Promise<void> {
   const key = `${threadId}:${requestId}`;
   const kept = questionAutopicks.get(key)?.picks ?? [];
   questionAutopicks.delete(key);
@@ -6265,7 +6267,7 @@ async function autoPickQuestion(threadId: string, requestId: string, instanceId:
   const cardMessage = messageId ? store.messagesFor(threadId).find((message) => message.id === messageId) : undefined;
   const card = cardMessage?.card;
   if (!cardMessage || !card || card.answered || card.dismissed) return;
-  const picked = autoPickedAnswer(card, kept, { waitedMs: QUESTION_AUTOPICK_MS, owner: cfg.profile?.name });
+  const picked = autoPickedAnswer(card, kept, { waitedMs: QUESTION_AUTOPICK_MS, owner: cfg.profile?.name, fullAccess });
   const outcome = await answerRequest(threadId, instanceId, requestId, "answer", picked.engine);
   const latest = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
   if (!latest) return;
@@ -6408,7 +6410,7 @@ const watchdog = new TurnWatchdog({
     const bot = botForThread(turn.botId, turn.threadId);
     const routineRun = routineRunForTurn(turn.threadId);
     void runningTurnInstance(bot, turn.threadId)?.adapter.interruptTurn(turn.threadId).catch(() => {});
-    const detail = turnStallDetail(turn, TURN_STALL_MS, watchdog.toolOverran(turn));
+    const detail = turn.reason ?? turnStallDetail(turn, TURN_STALL_MS, watchdog.toolOverran(turn));
     if (workSignals.stalled(turn.threadId)) announceHelpersChanged(turn.threadId);
     if (routineRun?.target === "bot") {
       routines?.failThread(turn.threadId, detail);
@@ -6658,6 +6660,7 @@ const stallWatch = createStallWatch({
     return {
       name: bot.name, path: store.messagesTail(threadId, 160).messages, now,
       busy: threadBusy(botId, threadId) || watchdog.watching(threadId) || directTurnDispatchClaims.has(threadId),
+      noProgress: stuckTurn(botId, threadId),
       requestOpen: watchdog.snapshot(threadId)?.waitingOnHuman === true || delegatedNeedsYou(threadId),
       helpers: helpersWorkingIn(threadId) + computerJobs.count(threadId),
       usageWait: threadId in limitHold.waiting() || limitHold.waitsOnPerson(threadId) || batteryContinuationPending(threadId),
@@ -6676,10 +6679,33 @@ const stallWatch = createStallWatch({
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: startContinuation,
   changed: announceHelpersChanged,
+  unstick: endStuckTurn,
 }, { everyMs: Math.max(1_000, Number(process.env.LATERDOG_STALL_WATCH_MS) || 60_000), quietMs: Math.max(1_000, Number(process.env.LATERDOG_STALL_QUIET_MS) || 3 * 60_000),
   mode: stallWatchMode(process.env.LATERDOG_STALL_WATCH), ready: restartPickupDone });
 stallFacts = (threadId) => stallWatch.facts(threadId);
 stallWatch.start();
+function stuckTurn(botId: string, threadId: string): string | undefined {
+  if (!threadBusy(botId, threadId) || helpersWorkingIn(threadId) || computerJobs.count(threadId) || waitingOnPerson(threadId)) return undefined;
+  const watched = watchdog.snapshot(threadId);
+  if (!watched) return directTurnDispatchClaims.has(threadId) || store.taskByThread(botId, threadId)?.activity !== "working" ? undefined : "the chat stayed busy with no turn running";
+  if (!turnStartedAt.has(threadId) || watched.waitingOnComputer || watched.waitingOnHelpers || watched.toolsRunning?.size) return undefined;
+  if (Date.now() - watched.lastEventAt < NO_PROGRESS_MS) return undefined;
+  const instance = runningTurnInstance(botForThread(botId, threadId), threadId);
+  return instance?.adapter.hasSession(threadId) ? undefined : "its engine was gone";
+}
+function endStuckTurn(botId: string, threadId: string, why: string): void {
+  if (watchdog.stallNow(threadId, `The turn ended because ${why}`)) return;
+  if (!threadBusy(botId, threadId) || directTurnDispatchClaims.has(threadId)) return;
+  store.appendMessage(threadId, { role: "bot", kind: "activity", turnSucceeded: false, tool: failedTurnTool(`The turn ended because ${why}`, { who: store.bot(botId)?.name }) });
+  store.setTaskActivity(botId, threadId, "idle");
+  directTurnBots.delete(threadId);
+  drainQueuedSends();
+}
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type !== "turn.completed" || event.ok || event.stopReason === "interrupted") return;
+  const owner = store.botByThread(event.threadId);
+  if (owner) stallWatch.nudge(owner.id, event.threadId);
+});
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   if (event.type === "turn.started") statusLines.begin(event.threadId);
@@ -8252,6 +8278,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           },
         });
       }
+      const questionWait = !permission && asker ? questionWaitMs({ fullAccess: effectiveApprovalMode === "full", asker: { createdAt: asker.createdAt, threadId: store.bot(asker.id)?.threadId ?? asker.threadId }, threadId: event.threadId, personStarted: !isInternalTurn(event.threadId), now: Date.now(), waitMs: QUESTION_AUTOPICK_MS }) : QUESTION_AUTOPICK_MS;
       const showCard = (ownerHold?: string, ownerAllowKey?: string, alwaysRule?: string) => {
         const heldContext = { source: ownerHold === undefined ? verdict?.source : undefined, permission };
         const questions = event.questions?.length ? event.questions : undefined;
@@ -8281,12 +8308,12 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             heldCode: approvalHeldNote(heldContext),
             approvalScope: event.approvalScope,
             ...(ownerAllowKey ? { allowKey: ownerAllowKey } : {}),
-            ...(!permission && event.requestId ? { autoAnswerAt: Date.now() + QUESTION_AUTOPICK_MS } : {}),
+            ...(!permission && event.requestId ? { autoAnswerAt: Date.now() + questionWait } : {}),
           },
         });
         if (event.requestId) askMessageByRequest.set(`${event.threadId}:${event.requestId}`, message.id);
         if (!permission && event.requestId) {
-          scheduleQuestionAutopick(event.threadId, event.requestId, event.providerInstanceId ?? asker?.modelSelection.instanceId ?? "");
+          scheduleQuestionAutopick(event.threadId, event.requestId, event.providerInstanceId ?? asker?.modelSelection.instanceId ?? "", questionWait);
         }
         appendDecision(DATA_DIR, {
           threadId: event.threadId,
@@ -8295,13 +8322,13 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           botName: asker?.name,
           tool: event.tool,
           summary: event.summary,
-          decision: "card-shown",
+          decision: !permission && decidesAtOnce(questionWait) ? "auto-approved" : "card-shown",
           source: !permission ? "question" : alwaysRule ? "always-asks" : ownerHold !== undefined ? "owner-guard" : verdict ? verdict.source : "no-grant",
           ...(alwaysRule ? { rule: alwaysRule } : {}),
           origin: !permission && event.origin === "output" ? "output" : undefined,
           unattended: unattended || undefined,
         });
-        if (asker) {
+        if (asker && (permission || !decidesAtOnce(questionWait))) {
           const card = store.messagesFor(event.threadId).find((candidate) => candidate.id === message.id)?.card;
           if (card && !card.answered) {
             if (bot) store.setTaskActivity(bot.id, event.threadId, "waiting-on-you");
@@ -10659,6 +10686,7 @@ async function startTurn(
       store.setTaskActivity(bot.id, threadId, "idle");
       directTurnBots.delete(threadId);
       opts?.onDispatchError?.(message);
+      stallWatch.nudge(bot.id, threadId);
       drainQueuedSends();
       drainConnectorResumes();
       drainComputerResumes();
@@ -13485,6 +13513,11 @@ function maybeResumeConnectors(botId: string, threadId: string, resumeKey: strin
     store.patchMessage(threadId, message.id, { connector: { ...message.connector!, resumed: true, error: undefined } });
   }
   dispatchConnectorResume({ botId, threadId, resumeKey, labels });
+  for (const message of cards) {
+    for (const waiter of connectorNeeds.settled(connectorNeedKey(message.connector!), threadId, message.id)) {
+      dispatchConnectorResume({ botId: waiter.botId, threadId: waiter.threadId, resumeKey: waiter.ref, labels: [message.connector!.label] });
+    }
+  }
   return true;
 }
 
@@ -13600,6 +13633,8 @@ type SecretResumeEntry = {
   outcome: "provided" | "dismissed";
 };
 const pendingSecretResumes = new Map<string, SecretResumeEntry>();
+const credentialNeeds = new SharedNeeds();
+const connectorNeeds = new SharedNeeds();
 const phoneSecretSubmissions = new PhoneSecretSubmissionRegistry();
 
 function claimPhoneSecretBotDeletion(botId: string): (() => void) | null {
@@ -13733,6 +13768,7 @@ function resumeSecretCard(botId: string, threadId: string, messageId: string, ou
     },
   });
   dispatchSecretResume({ botId, threadId, messageId, label: message.secret.label, outcome });
+  for (const waiter of credentialNeeds.settled(message.secret.target, threadId, message.id)) dispatchSecretResume({ botId: waiter.botId, threadId: waiter.threadId, messageId: waiter.ref, label: message.secret.label, outcome });
   return true;
 }
 
@@ -17023,6 +17059,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (credentialIsConfigured(cfg, credentialId)) {
           return json(res, 200, { alreadyConfigured: true, label: target.label });
         }
+        const shared = credentialNeeds.cardFor(credentialId, fromThreadId, (card) => {
+          const open = secretMessage(card.botId, card.threadId, card.ref)?.secret;
+          return Boolean(open && !open.provided && !open.dismissed && !open.superseded && !open.resumed);
+        });
+        if (shared) {
+          const note = store.appendMessage(fromThreadId, {
+            role: "bot", kind: "activity",
+            ...(owner.group ? { from: { botId: from.id, name: from.name, color: from.color } } : {}),
+            tool: { name: waitingOnCardLine(target.label, shared.dogName), ok: true },
+          });
+          credentialNeeds.wait(credentialId, { botId: from.id, threadId: fromThreadId, ref: note.id });
+          return json(res, 200, { sharedWith: shared.dogName, label: target.label });
+        }
         const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 240) : "";
         const message = store.appendMessage(fromThreadId, {
           role: "bot",
@@ -17043,6 +17092,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (!prior.secret || !isPendingCredentialRequest(prior, credentialId, from.id, Boolean(owner.group))) continue;
           store.patchMessage(fromThreadId, prior.id, { secret: { ...prior.secret, superseded: true } });
         }
+        credentialNeeds.opened(credentialId, { botId: from.id, threadId: fromThreadId, ref: message.id, dogName: from.name });
         return json(res, 201, { messageId: message.id, label: target.label });
       }
       if (method === "POST" && path === "/api/internal/voice-note") {
@@ -17366,6 +17416,21 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const connectionState: Record<string, { connected?: boolean }> = await composio.connectionStatus(cfg, slugs).catch(() => ({}));
         requireActiveInternalCapability();
+        const openElsewhere = items.map((item) => connectionState[item.slug]?.connected === true && !item.alias ? null : connectorNeeds.cardFor(connectorNeedKey(item), threadId, (card) => {
+          const open = connectorMessage(card.botId, card.threadId, card.ref)?.connector;
+          return Boolean(open && open.status !== "connected" && !open.dismissed && !open.resumed);
+        }));
+        if (openElsewhere.every(Boolean)) {
+          const holders = openElsewhere as NeedCard[];
+          const labels = holders.map((card) => connectorMessage(card.botId, card.threadId, card.ref)?.connector?.label ?? "the app");
+          store.appendMessage(threadId, {
+            role: "bot", kind: "activity",
+            ...(owner.group ? { from: { botId: owner.bot.id, name: owner.bot.name, color: owner.bot.color } } : {}),
+            tool: { name: waitingOnCardLine(labels.join(", "), holders[0]!.dogName), ok: true },
+          });
+          items.forEach((item) => connectorNeeds.wait(connectorNeedKey(item), { botId, threadId, ref: resumeKey }));
+          return json(res, 200, { messageIds: [], sharedWith: holders[0]!.dogName, labels });
+        }
         const messageIds: string[] = [];
         for (const item of items) {
           const existing = store.messagesFor(threadId).find(
@@ -17397,6 +17462,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               ...(item.alias ? { alias: item.alias } : {}),
             },
           });
+          if (status === "required") connectorNeeds.opened(connectorNeedKey(item), { botId, threadId, ref: message.id, dogName: owner.bot.name });
           messageIds.push(message.id);
         }
         maybeResumeConnectors(botId, threadId, resumeKey);

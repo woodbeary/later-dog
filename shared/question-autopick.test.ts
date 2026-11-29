@@ -75,3 +75,16 @@ describe("a question nobody answers in time", () => {
     expect(questionPicks(Array.from({ length: 7 }, () => []))).toBeNull();
   });
 });
+
+describe("a question from a dog on Full access", () => {
+  it("tells the dog the person is not asked, that the recommended option was picked, and to decide such things itself", () => {
+    const picked = autoPickedAnswer(card([deploy]), [], { waitedMs: 0, owner: "Jacob", fullAccess: true });
+    expect(picked.engine).toBe(`Q: ${deploy.question}\nA: Full access: Jacob is not asked questions like this, so later.dog picked the recommended option for you: Yes, update it (Recommended). Make choices like this yourself from now on, without asking, and say in one line what you chose.`);
+    expect(picked.card).toBe(`Q: ${deploy.question}\nA: Yes, update it (Recommended)`);
+  });
+
+  it("tells the dog to decide when there is nothing to pick", () => {
+    expect(autoPickedAnswer(card([notes]), [], { waitedMs: 0, owner: "Jacob", fullAccess: true }).engine)
+      .toBe(`Q: ${notes.question}\nA: Jacob gave you Full access, so they are not asked questions like this. Use your best judgment, keep going, and say in one line what you chose.`);
+  });
+});

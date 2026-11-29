@@ -17,7 +17,10 @@ export interface OwnedEngine {
   adapter: object;
   idle(): boolean;
   drain(): Promise<void>;
+  abandon?(): void;
 }
+
+export const ABANDON_AFTER_FAILED_STOPS = 2;
 
 export interface WarmEngines {
   vacated(key: string, waitMs: number): Promise<void>;
@@ -64,7 +67,7 @@ export function createWarmEngines({
   now?: () => number;
   checkEveryMs?: number;
 }): WarmEngines {
-  const owners = new Map<string, OwnedEngine & { engine: object; draining?: Promise<void> }>();
+  const owners = new Map<string, OwnedEngine & { engine: object; draining?: Promise<void>; failedStops: number }>();
   const leaving = new Map<string, Set<() => void>>();
   const launches = new Map<string, object>();
   const resting = new Map<object, RestingEngine & { since: number; timer: ReturnType<typeof setTimeout> | null }>();
@@ -93,16 +96,32 @@ export function createWarmEngines({
     }
   };
 
+  const release = (key: string, engine: object) => {
+    if (owners.get(key)?.engine !== engine) return;
+    owners.delete(key);
+    for (const done of leaving.get(key) ?? []) done();
+    leaving.delete(key);
+  };
+
   const retire = (key: string, engine: object): Promise<void> => {
     const held = owners.get(key);
     if (!held || held.engine !== engine) return Promise.reject(new Error("The engine owner changed."));
     if (!held.draining) {
       if (!held.idle()) return Promise.reject(new Error("This chat's engine is still working."));
-      held.draining = held.drain();
+      const draining: Promise<void> = held.drain().then(() => {
+        if (owners.get(key) === held) throw new Error("The previous engine stop was not confirmed.");
+      }).catch((error: unknown) => {
+        if (owners.get(key) !== held) return;
+        held.failedStops += 1;
+        if (!held.abandon || held.failedStops < ABANDON_AFTER_FAILED_STOPS) throw error;
+        held.abandon();
+        release(key, held.engine);
+      }).finally(() => {
+        if (held.draining === draining) held.draining = undefined;
+      });
+      held.draining = draining;
     }
-    return held.draining.then(() => {
-      if (owners.get(key) === held) throw new Error("The previous engine stop was not confirmed.");
-    });
+    return held.draining;
   };
 
   return {
@@ -118,14 +137,9 @@ export function createWarmEngines({
     retire,
     own(key, engine, owned) {
       if (owners.has(key)) throw new Error("This chat still has an engine owner.");
-      owners.set(key, { ...owned, engine });
+      owners.set(key, { ...owned, engine, failedStops: 0 });
     },
-    release(key, engine) {
-      if (owners.get(key)?.engine !== engine) return;
-      owners.delete(key);
-      for (const done of leaving.get(key) ?? []) done();
-      leaving.delete(key);
-    },
+    release,
     async launch(key, adapter, signal, run) {
       const request = {};
       const held = owners.get(key);
