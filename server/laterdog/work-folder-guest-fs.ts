@@ -117,14 +117,20 @@ export async function openGuestFolder(
   scope: FolderScope, prepare: (computer: string) => Promise<{ folder: MountedGuestFolder; projects: MountedGuestFolder[] }>, sync: SyncFolder,
   report?: (message: string) => void,
 ): Promise<GuestFolderAccess> {
+  const began = performance.now();
+  const seconds = (from: number, to: number) => ((to - from) / 1000).toFixed(1);
   const machine = await engineComputer(scope.owner);
+  const ready = performance.now();
   if (!machine.box.computerId) throw folderError("ENODEV");
   const { folder, projects } = await prepare(machine.box.computerId);
+  const prepared = performance.now();
+  let hydrated = prepared, installed = prepared;
   const hydrate = async () => {
     for (const project of projects) await sync(machine, project, "hydrate");
     await sync(machine, folder, "hydrate");
+    hydrated = performance.now();
   };
-  const [binary] = await Promise.all([guestBinary(machine.box), hydrate()]);
+  const [binary] = await Promise.all([guestBinary(machine.box).finally(() => { installed = performance.now(); }), hydrate()]);
   const channel = new GuestFsChannel(processStreamLink(await machine.stream(), "exec " + quote(binary) + " --stdio --root " + quote(scope.id) + " --directory " + quote(scope.path)));
   const timeout = setTimeout(() => channel.close("the folder helper did not start in 30 s"), 30_000);
   try { await channel.ready; }
@@ -132,5 +138,7 @@ export async function openGuestFolder(
     report?.(`Work folder helper for ${scope.path} on ${machine.box.computerId} did not start (${channel.reason ?? "unknown"})`);
     throw error;
   } finally { clearTimeout(timeout); }
+  const open = performance.now();
+  report?.(`Work folder ${scope.path} opened on ${machine.box.computerId} in ${seconds(began, open)} s: computer ${seconds(began, ready)} s, access ${seconds(ready, prepared)} s, helper copy ${seconds(prepared, installed)} s, files ${seconds(prepared, hydrated)} s, helper start ${seconds(Math.max(installed, hydrated), open)} s`);
   return { channel, checkpoint: () => sync(machine, folder, "checkpoint") };
 }
