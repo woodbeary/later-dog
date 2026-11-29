@@ -126,7 +126,20 @@ export class HistoryReads {
         this.counts.pending += 1;
         return "pending";
       }
-      const difference = firstDifference(this.options.localChat(threadId), remote);
+      let difference = firstDifference(this.options.localChat(threadId), remote);
+      if (difference) {
+        await this.options.settle(threadId).catch(() => {});
+        if (this.options.pending(threadId)) {
+          this.counts.pending += 1;
+          return "pending";
+        }
+        try {
+          remote = await this.options.objectChat(threadId);
+          difference = firstDifference(this.options.localChat(threadId), remote);
+        } catch (error) {
+          this.lastError = (error as Error).message;
+        }
+      }
       if (difference) {
         this.counts.mismatched += 1;
         this.lastMismatch = { threadId, at: this.now(), detail: difference };
