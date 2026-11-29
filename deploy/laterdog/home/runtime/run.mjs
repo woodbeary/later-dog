@@ -58,6 +58,14 @@ async function main() {
   const url = process.env.LATERDOG_STATE_URL;
   const token = process.env.LATERDOG_STATE_TOKEN;
   const store = url && token ? createHttpStore(url, token) : null;
+  const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
+    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next),
+      idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
+      drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
+      undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
+    })
+    : null;
+  const firstCode = devCode ? devCode.first() : Promise.resolve(null);
   const placement = store ? await store.workFolderPlacement() : null;
   const mounts = folderMounts(DATA, placement);
   const capabilities = { workFolders: mounts.length > 0 };
@@ -145,15 +153,8 @@ async function main() {
   delete environment.LATERDOG_RESTORE_POINTS;
   delete environment.LATERDOG_INCLUDED_KEY;
   delete environment.LATERDOG_INCLUDED_API;
-  const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
-    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next),
-      idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
-      drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
-      undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
-    })
-    : null;
   timing.mark("archive service");
-  const offered = devCode ? await devCode.first() : null;
+  const offered = await firstCode;
   timing.mark("pushed server code");
   const pushed = offered && (!archive || await archiveCompatible(offered.launcher, capabilities)) ? offered : null;
   if (offered && !pushed) log("the pushed server cannot serve the active home storage format; using this image");
