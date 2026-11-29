@@ -21,6 +21,7 @@ import { pinFolderHelper } from "./folder-helper.mjs";
 import { holdStopsWhileRestoring } from "./restore-signals.mjs";
 import { MESSAGES_REBUILDING, excludingAlso, mayCarryMessages, mayLeaveMessagesOut, readCarryNote, readMessagesSaves } from "./messages-carry.mjs";
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
+import { machineUptimeSeconds, startTiming, whenServerAnswers } from "./start-timing.mjs";
 
 const DATA = process.env.HOME || "/data";
 const SCRATCH = "/tmp/laterdog-sync";
@@ -53,6 +54,7 @@ function dogOwner() {
 }
 
 async function main() {
+  const timing = startTiming({ machineUp: await machineUptimeSeconds() });
   const url = process.env.LATERDOG_STATE_URL;
   const token = process.env.LATERDOG_STATE_TOKEN;
   const store = url && token ? createHttpStore(url, token) : null;
@@ -73,12 +75,15 @@ async function main() {
     } } : store;
     const owner = dogOwner();
     const held = holdStopsWhileRestoring({ log });
+    timing.mark("work folder placement");
     const read = await restoreUntilDone(async () => ({ manifest: await restoreStore.manifest() }), { log });
     manifest = read.manifest;
+    timing.mark("reading the save list");
     messagesLater = messagesCanComeLater(manifest);
     rebuildable = messagesLater && !manifest.entries.some((entry) => entry.path === MESSAGES_DB);
     restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
     const booted = restoring ? await restoring.boot : null;
+    timing.mark("files needed to start");
     const servingFrom = Date.now();
     if (restoring?.pending().has(MESSAGES_DB)) {
       void restoring.want([MESSAGES_DB]).then(() => {
@@ -101,9 +106,12 @@ async function main() {
   } else {
     log("no state store: this home keeps nothing across restarts");
   }
+  timing.mark("restore notes");
   const included = await seedIncluded(process.env.LATERDOG_HOME || join(DATA, ".laterdog"), { key: process.env.LATERDOG_INCLUDED_KEY, api: process.env.LATERDOG_INCLUDED_API }, dogOwner());
   if (included === "seeded" || included === "replaced") log("included later.dog AI, voice and decisions are ready");
+  timing.mark("included services");
   if (store && !await archiveCompatible(LAUNCHER, capabilities)) throw new Error("the image cannot serve the active home storage format");
+  timing.mark("checking the image's server");
   const environment = { ...process.env };
   if (messagesLater && restoring?.pending().has(MESSAGES_DB)) environment.LATERDOG_MESSAGES_LATER = "1";
   const readyFor = async (next) => {
@@ -144,7 +152,9 @@ async function main() {
       undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
     })
     : null;
+  timing.mark("archive service");
   const offered = devCode ? await devCode.first() : null;
+  timing.mark("pushed server code");
   const pushed = offered && (!archive || await archiveCompatible(offered.launcher, capabilities)) ? offered : null;
   if (offered && !pushed) log("the pushed server cannot serve the active home storage format; using this image");
   if (pushed) log(`running pushed server code ${pushed.hash.slice(0, 12)}${pushed.label ? ` (${pushed.label})` : ""}`);
@@ -154,7 +164,9 @@ async function main() {
     (path) => { process.env.LATERDOG_FOLDER_HELPER = environment.LATERDOG_FOLDER_HELPER = path; },
     (error) => log(`the folder helper of ${from} could not be pinned: ${error.message}`),
   );
+  timing.mark("checking the pushed server");
   await pinHelper(launcher);
+  timing.mark("folder tool");
   const folderMount = await startWorkFolderMounts({ home: DATA, placement, mounts, owner: dogOwner(), server: SERVER_DIR,
     onLost: () => { log("Work folder transport stopped; restarting the coordinator."); if (child) child.kill("SIGTERM"); else process.exit(1); },
   });
@@ -332,10 +344,21 @@ async function main() {
     if (!switched && stopping) await shutdown(0, null);
     return switched;
   };
+  timing.mark("work folders");
   letNewTurnsStart(SWITCH_DRAIN_FILE);
   await readyFor(launcher);
+  timing.mark("waiting for messages.db");
   start();
+  timing.mark("starting the server");
   devCode?.start();
+  const first = child;
+  void whenServerAnswers(SERVER_PORT, { alive: () => child === first && alive() }).then((answered) => {
+    if (!answered) return;
+    timing.mark("server start until it answered");
+    const line = timing.line(timing.sinceStart());
+    log(line);
+    noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+  });
 }
 
 main().catch((error) => {
