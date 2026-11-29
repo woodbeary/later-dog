@@ -143,6 +143,9 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
   }
 }
 
+const session = (launch: any) => launch.resume ?? launch.sessionId;
+const keptSession = (f: any, launchesBefore: number) => f.launches().length === launchesBefore || f.launches().at(-1).resume !== null;
+
 const warmUp = async (f: any, text = "Remember: the final answer must use the codename ORCHID_7Q.") => {
   f.plan[f.chief.id] = { reply: "Noted." };
   await f.send(text);
@@ -162,7 +165,7 @@ it("resumes the source session and gives it each of three results exactly once, 
   const text = f.prompt(returned);
   expect(returned.resumed).toBe(true);
   const launches = f.launches();
-  expect(launches.at(-1).resume).toBe(launches[0].sessionId);
+  expect(session(launches.at(-1))).toBe(launches[0].sessionId);
   for (const tag of ["LEAD", "QA", "OPS"]) {
     expect(count(text, `RESULT_${tag}_START`)).toBe(1);
     expect(count(text, `RESULT_${tag}_END`)).toBe(1);
@@ -173,6 +176,7 @@ it("resumes the source session and gives it each of three results exactly once, 
 
 it("gives the return turn a result that landed while a newer message was running, exactly once", () => fixture(async (f) => {
   await warmUp(f);
+  const launchesBefore = f.launches().length;
   f.plan[f.lead.id] = { reply: "LEAD_RESULT_TOKEN", gateFile: f.gate("lead") };
   f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "4", gateFile: f.gate("steer") }, { reply: "Done" }] };
   await f.send("Please have Engineering build the export.");
@@ -186,7 +190,7 @@ it("gives the return turn a result that landed while a newer message was running
   const returned = f.turns().at(-1);
   expect(returned.resumed).toBe(true);
   expect(count(f.prompt(returned), "LEAD_RESULT_TOKEN")).toBe(1);
-  expect(f.launches().at(-1).resume).not.toBeNull();
+  expect(keptSession(f, launchesBefore)).toBe(true);
 }), 60_000);
 
 it("offers a result that lands mid-turn after its source was stopped to the next turn, once, labelled", () => fixture(async (f) => {
@@ -280,19 +284,25 @@ it("offers the results again when the person stops the return turn before the pr
 
 it("rebuilds a rejected resume with each result exactly once", () => fixture(async (f) => {
   await warmUp(f);
-  f.plan[f.lead.id] = { reply: `RECOVERY_RESULT_START ${"r".repeat(900)} RECOVERY_RESULT_END` };
+  f.plan[f.lead.id] = { reply: `RECOVERY_RESULT_START ${"r".repeat(900)} RECOVERY_RESULT_END`, gateFile: f.gate("lead") };
   f.plan[f.chief.id] = f.delegate("build", [f.lead], "Build the export");
   await f.send("Please have Engineering build the export.");
+  await leadRunning(f);
+  await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Assigned"), { timeout: 15_000 }).toBe(true);
+  await f.setMode("resume=dead-session");
+  f.open(f.gate("lead"));
   await f.wait();
+  expect(f.launches().some((launch: any) => launch.resume !== null && launch.mode === "dead-session")).toBe(true);
   const recovered = f.prompt(f.turns().at(-1));
   expect(recovered).toContain("received an update outside your provider session");
   expect(recovered).toContain("ORCHID_7Q");
   expect(count(recovered, "RECOVERY_RESULT_START")).toBe(1);
   expect(count(recovered, "RECOVERY_RESULT_END")).toBe(1);
-}, { env: { FAKE_CLAUDE_MODE: "dead-session" } }), 60_000);
+}), 60_000);
 
 it("keeps provenance and exactly-once delivery across rework rounds to the same teammate", () => fixture(async (f) => {
   await warmUp(f);
+  const launchesBefore = f.launches().length;
   f.plan[f.lead.id] = { turns: [{ reply: "ROUND_ONE_RESULT" }, { reply: "ROUND_TWO_RESULT" }] };
   f.plan[f.chief.id] = { turns: [
     {},
@@ -307,7 +317,7 @@ it("keeps provenance and exactly-once delivery across rework rounds to the same 
   expect(count(f.prompt(roundOne), "ROUND_ONE_RESULT")).toBe(1);
   expect(count(f.prompt(roundTwo), "ROUND_TWO_RESULT")).toBe(1);
   expect(count(f.prompt(roundTwo), "ROUND_ONE_RESULT")).toBe(0);
-  expect(f.launches().at(-1).resume).not.toBeNull();
+  expect(keptSession(f, launchesBefore)).toBe(true);
 
   const second = f.prompt(f.turns(f.lead.id)[1]);
   expect(count(second, "REQUEST_TWO")).toBe(1);
@@ -828,9 +838,10 @@ it("gives a delegated return the fresh session and replay it always had when the
   expect(f.prompt(returned)).toContain("ORCHID_7Q");
   expect(count(f.prompt(returned), "SOUL_CHANGE_RESULT")).toBe(1);
 
+  const launchesBefore = f.launches().length;
   await f.send("And now?");
   await f.wait();
-  expect(f.launches().at(-1).resume).not.toBeNull();
+  expect(keptSession(f, launchesBefore)).toBe(true);
   expect(count(f.prompt(f.turns().at(-1)), "SOUL_CHANGE_RESULT")).toBe(0);
 }), 90_000);
 
@@ -979,7 +990,7 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   f.plan[f.chief.id] = { reply: "Nothing new" };
   await f.send("And now?");
   await f.wait();
-  await expect.poll(() => Object.values(f.task().resumeCursors)[0], { timeout: 5_000 }).toBe(f.launches().at(-1).resume);
+  await expect.poll(() => Object.values(f.task().resumeCursors)[0], { timeout: 5_000 }).toBe(session(f.launches().at(-1)));
   expect(count(f.prompt(f.turns().at(-1)), "SETUP_SOUL_RESULT")).toBe(0);
 }), 90_000);
 

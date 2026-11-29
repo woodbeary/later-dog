@@ -6,7 +6,6 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
 import type { RemoteExec } from "./page-tools.ts";
 
-export const BOX_STAYS_ON_COMPUTER: ReadonlySet<string> = new Set(["exec"]);
 const DOG = /^[\w-]{1,64}$/;
 const FILE_LIMIT = 256 * 1024;
 const RUN_TIMEOUT_MS = 330_000;

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, type FolderWait, type createMountedFolderGate } from "./mounted-folder-gate.ts";
 
@@ -14,12 +14,24 @@ export interface TurnFolders {
   onWait?: (wait: FolderWait) => void;
   makeDir?: (path: string) => Promise<unknown>;
   writeNew?: (path: string, text: string) => Promise<unknown>;
+  exists?: (path: string) => Promise<boolean>;
+  seedDirect?: () => Promise<boolean>;
   noticeMs?: number;
   retryMs?: number;
   now?: () => number;
 }
 
 const STILL_OPENING = new Set(["ETIMEDOUT", "EAGAIN", "EBUSY"]);
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
 
 async function writeNew(path: string, text: string): Promise<void> {
   try { await writeFile(path, text, { flag: "wx", mode: 0o600 }); }
@@ -55,12 +67,27 @@ export async function prepareTurnFolders(input: TurnFolders): Promise<void> {
   let opened = false;
   try {
     await input.gate.wait(input.workspace, Math.max(0, deadline - now()));
-    await within(input.workspace, () => make(join(input.workspace, "memory")));
-    if (input.seed) {
-      const seed = input.seed;
-      await within(input.workspace, () => (input.writeNew ?? writeNew)(join(input.workspace, seed.name), seed.text));
+    const present = input.exists ?? exists;
+    const look = (path: string) => {
+      let found = false;
+      return within(path, async () => { found = await present(path); }).then(() => found);
+    };
+    const memory = join(input.workspace, "memory");
+    const seedPath = input.seed ? join(input.workspace, input.seed.name) : undefined;
+    const missing = !(await look(memory)) || (seedPath !== undefined && !(await look(seedPath)));
+    let seeded = false;
+    if (missing && input.seedDirect) {
+      if (!(await look(input.workspace))) await within(input.workspace, () => make(input.workspace));
+      seeded = await input.seedDirect().catch(() => false);
     }
-    if (input.task) await within(input.task, () => make(input.task!));
+    if (missing && !seeded) {
+      await within(input.workspace, () => make(memory));
+      if (input.seed) {
+        const seed = input.seed;
+        await within(input.workspace, () => (input.writeNew ?? writeNew)(seedPath!, seed.text));
+      }
+    }
+    if (input.task && !(await look(input.task))) await within(input.task, () => make(input.task!));
     opened = true;
   } finally {
     clearTimeout(notice);

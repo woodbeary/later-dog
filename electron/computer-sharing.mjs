@@ -363,12 +363,13 @@ export function createComputerSharing({
                 const { active: still } = await call("lease", { jobId: job.id });
                 leaseLostAt = 0;
                 if (!still) jobAbort.abort();
-                await control?.renew();
               } catch (error) {
                 if (error instanceof Paused || !linkBlip(error)) jobAbort.abort();
                 else if (!leaseLostAt) leaseLostAt = Date.now();
                 else if (Date.now() - leaseLostAt > LEASE_BLIP_MS) jobAbort.abort();
               }
+              try { if (!jobAbort.signal.aborted) await control?.renew(); }
+              catch { jobAbort.abort(); }
               finally { leasing = false; }
             };
             const firstLease = lease().finally(polledAgain);
