@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENGINES_PER_HOST, HEADROOM_ENGINES, type HostLoad, MINUTE, POOL_INSTANCE, POOL_VCPUS, type PoolHostRecord, hostHourlyUsd, nearlyFull, observe, parseEngineSpec, place, planScale, poolSettings } from "../src/pool-policy";
+import { ENGINES_PER_HOST, HEADROOM_ENGINES, PACKED_ENGINES_PER_HOST, type HostLoad, MINUTE, POOL_INSTANCE, POOL_VCPUS, type PoolHostRecord, hostHourlyUsd, nearlyFull, observe, parseEngineSpec, place, planScale, poolSettings } from "../src/pool-policy";
 
 const GIB = 1024 ** 3;
 const settings = poolSettings({ POOL_HOSTS_MAX: "4" });
@@ -28,6 +28,14 @@ describe("placing a chat on the pool", () => {
     expect(place(full, "chat-1", undefined)).toEqual({ host: "a", sticky: false, scaleOut: true });
     const busy = [host("a", "ready", load(5.9, ["x"], 1))];
     expect(place(busy, "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
+  });
+
+  it("packs a host past its usual engine count, with a request to grow first, when every engine is in use but processor and memory have room", () => {
+    const busy = (engines: number, cpuShare: number, usedGib = 4) => ({ ...load(usedGib, Array.from({ length: engines }, (_, n) => `w-${n}`), engines), limitBytes: 12 * GIB, budgetBytes: 9 * GIB, cpuShare });
+    expect(place([host("a", "ready", busy(ENGINES_PER_HOST, 0.2))], "chat-1", undefined)).toEqual({ host: "a", sticky: false, scaleOut: true });
+    expect(place([host("a", "ready", busy(ENGINES_PER_HOST, 0.8))], "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
+    expect(place([host("a", "ready", busy(ENGINES_PER_HOST, 0.2, 8.9))], "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
+    expect(place([host("a", "ready", busy(PACKED_ENGINES_PER_HOST, 0.2))], "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
   });
 
   it("never places on a host that is starting, draining or was skipped", () => {

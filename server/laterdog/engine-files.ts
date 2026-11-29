@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { TRANSFER_SPACE_MARGIN, freeVolumeBytes } from "./volume-space.ts";
 import { isGeneratedPath } from "./build-output-path.ts";
+import { machineOnlyFolder } from "./machine-only-folders.ts";
 
 export interface EngineFileRoot {
   id: string;
@@ -251,6 +252,7 @@ export function* inventoryWork(roots: readonly EngineFileRoot[]): FileWork<Engin
       yield;
       const path = at ? `${at}/${entry.name}` : entry.name;
       if (!streamedTree(root) && (SKIP.has(entry.name) || isGeneratedPath(path) || root.bounded?.exclude?.includes(path))) continue;
+      if (streamedTree(root) && machineOnlyFolder(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())) continue;
       if (entry.isDirectory()) yield* walk(root, path);
       else if (entry.isFile() || (entry.isSymbolicLink() && streamedTree(root))) yield* add(root, path);
       else if (streamedTree(root)) throw new Error(`The working folder contains an unsupported special file at ${path}. Its original was preserved.`);

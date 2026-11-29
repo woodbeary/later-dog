@@ -14,6 +14,8 @@ export const CHECK_MS = 30_000;
 export const START_PATIENCE_MS = 90_000;
 export const ENGINES_PER_HOST = 12;
 export const HEADROOM_ENGINES = 8;
+export const PACKED_ENGINES_PER_HOST = 24;
+export const PACKED_CPU_SHARE = 0.6;
 
 export type HostState = "starting" | "ready" | "draining";
 
@@ -91,6 +93,8 @@ export function place(hosts: PoolHostRecord[], chat: string, stickyHost: string 
   const ready = hosts.filter((host) => host.state === "ready" && !skip.has(host.id) && host.load).sort(byRoom);
   const fits = ready.find((host) => host.load!.engines < ENGINES_PER_HOST && roomFor(host.load) >= host.load!.estimateBytes);
   if (fits) return { host: fits.id, sticky: false, scaleOut: false };
+  const packed = ready.find((host) => host.load!.engines < PACKED_ENGINES_PER_HOST && roomFor(host.load) >= host.load!.estimateBytes && (host.load!.cpuShare ?? 1) < PACKED_CPU_SHARE);
+  if (packed) return { host: packed.id, sticky: false, scaleOut: true };
   const evictable = ready.find((host) => host.load!.engines > host.load!.busy);
   if (evictable) return { host: evictable.id, sticky: false, scaleOut: true };
   return { sticky: false, scaleOut: true };

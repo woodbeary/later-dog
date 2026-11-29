@@ -7339,6 +7339,7 @@ function mountBotBoat(
         });
         if (!attached) throw new Error("the cloud computer could not be created or reached");
       } catch (error) {
+        console.log(`[computer] ${bot.id.slice(0, 8)} ${owner.threadId.slice(0, 8)} screen tools could not start the cloud computer: ${error instanceof Error ? error.message : String(error)}; turn still current ${activeInternalGenerationByThread.get(owner.threadId) === owner.generation}, resources held ${turnResourceOwners.get(owner.threadId)?.generation === owner.generation}`);
         const failure = opts.source ? await asPlaceFailure(error, "cloud", opts.source, bot, "box") : error;
         if (cloudDidNotStart(failure)) slot.failedReason = SCREEN_DID_NOT_START_TEXT;
         if (startRanOutOfTime(error)) boat.startDidNotFinish(bot.id, startedFrom);
