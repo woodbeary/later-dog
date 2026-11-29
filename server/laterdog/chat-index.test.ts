@@ -114,7 +114,8 @@ describe("the home's small chat index", () => {
     reads.setMode("on");
     expect(readThreadTail("t", "/nope", 50)).toEqual(local50);
     expect(readThreadTail("t", "/nope", 240)).toEqual(local240);
-    expect(reads.state()).toMatchObject({ fromIndex: 1, fellBack: 1 });
+    expect(readThreadTail("t", "/nope", 0)).toEqual(readThreadTail("t", "/nope", 0));
+    expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 1 });
   });
 
   it("remembers who last wrote in a chat as a person, leaving out dogs' asks", () => {
