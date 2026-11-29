@@ -144,7 +144,7 @@ describe("SwarmBook", () => {
 
 type Turn = { botId: string; text: string; threadId: string; settle?: () => void; card?: boolean };
 
-function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false) {
+function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false) {
   saveSwarmSetting(dataDir, { enabled: true, ...swarm });
   const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" } };
   const tasks = new Map<string, { busy: boolean; messages: { role: string; kind: string; text?: string; at: number }[]; openedBy?: unknown }>();
@@ -177,6 +177,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     startTurn: async (botId, text, opts) => {
       if (refuse(opts.threadId)) throw Object.assign(new Error("this dog has reached its limit of parallel threads"), { status: 409 });
       const task = tasks.get(opts.threadId)!;
+      if (lazyBusy) await Promise.resolve();
       task.busy = true;
       peak = Math.max(peak, running());
       turns.push({ botId, text, threadId: opts.threadId, ...(opts.onTurnSettled ? { settle: opts.onTurnSettled } : {}), ...(opts.cardContinuation ? { card: true } : {}) });
@@ -269,6 +270,19 @@ describe("installSwarm", () => {
     await vi.advanceTimersByTimeAsync(5_100);
     expect(record.parts[1]).toMatchObject({ state: "running", threadId: "part-2" });
     expect(home.turns.filter((turn) => turn.threadId === "part-2")).toHaveLength(1);
+    home.wiring.stop();
+  });
+
+  it("counts parts whose turns are still starting against the dog's limit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 20 }, 10, () => false, true);
+    home.wiring.book.create("dog", "main", input(30));
+    home.wiring.pump();
+    home.wiring.pump();
+    home.wiring.pump();
+    expect(home.wiring.book.open()[0]!.parts.filter((part) => part.state === "running")).toHaveLength(8);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(home.running()).toBe(8);
     home.wiring.stop();
   });
 });

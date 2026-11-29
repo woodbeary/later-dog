@@ -68,8 +68,9 @@ export function installSwarm(deps: SwarmWiring) {
   };
 
   const dogRoom = (botId: string) => {
-    const busy = store.tasks(botId).filter((task) => deps.threadBusy(botId, task.threadId)).length;
-    return deps.dogThreadLimit() - busy - KEPT_FOR_PERSON;
+    const parts = new Set(book.running().filter(({ record }) => record.botId === botId).map(({ part }) => part.threadId));
+    const busyElsewhere = store.tasks(botId).filter((task) => !parts.has(task.threadId) && deps.threadBusy(botId, task.threadId)).length;
+    return deps.dogThreadLimit() - KEPT_FOR_PERSON - busyElsewhere - parts.size;
   };
 
   const resting = (accounts: readonly BatteryAccount[]) => (account: BatteryAccount, model: string) =>
