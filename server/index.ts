@@ -4390,6 +4390,7 @@ try {
 if (browserCleanupReferencesReconciled) browserCleanup.startPending();
 
 let activeCoordinationForThread = (_threadId: string): boolean => false;
+let sentWorkOpen = (_threadId: string): boolean => false;
 let teammatesAwaited = (_threadId: string): WireWaitingOn[] => [];
 let liveStatusLine = (_threadId: string): string | undefined => undefined;
 let helpersWorkingIn = (_threadId: string): number => 0;
@@ -4470,7 +4471,7 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection): WireTask => {
   const statusLine = liveStatusLine(task.threadId);
   const busy = Boolean(task.busy);
   const activity = delegatedNeedsYou(task.threadId) ? "waiting-on-you" as const : base.activity;
-  const handoff = handoffWait(busy, activeCoordinationForThread(task.threadId), () => teammatesAwaited(task.threadId));
+  const handoff = handoffWait(busy, activeCoordinationForThread(task.threadId), sentWorkOpen(task.threadId), () => teammatesAwaited(task.threadId));
   const work = chatWork(task.threadId, busy, activity, handoff.waitingOn, base.modelSelection ?? botModel);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
   const coordinated = { ...base, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(task.threadId)), ...(statusLine ? { statusLine } : {}), ...planOf(task.threadId), work, step: liveSteps.step(task.threadId) };
@@ -4485,7 +4486,7 @@ const wireBot = (bot: BotRecord): WireBot => {
     : rest;
   const busy = threadBusy(bot.id, bot.threadId) || Boolean(activeGroupTurnForBot(bot.id));
   const activity = delegatedNeedsYou(bot.threadId) ? "waiting-on-you" as const : visible.activity;
-  const handoff = handoffWait(busy, activeCoordinationForThread(bot.threadId), () => teammatesAwaited(bot.threadId));
+  const handoff = handoffWait(busy, activeCoordinationForThread(bot.threadId), sentWorkOpen(bot.threadId), () => teammatesAwaited(bot.threadId));
   const work = chatWork(bot.threadId, busy, activity, handoff.waitingOn, bot.modelSelection);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
   return { ...visible, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(bot.threadId)),
@@ -5660,7 +5661,8 @@ function syncDelegatedNeedsYou(node: RoomHandoff): boolean {
   });
 }
 activeCoordinationForThread = threadId => roomHandoffs.activeDirect(threadId);
-teammatesAwaited = threadId => waitingOn(roomHandoffs.outstandingDirect(threadId), (botId) => store.bot(botId)?.name, (node) => {
+sentWorkOpen = threadId => roomHandoffs.sentStillOpen(threadId).length > 0;
+teammatesAwaited = threadId => waitingOn(roomHandoffs.sentStillOpen(threadId), (botId) => store.bot(botId)?.name, (node) => {
   const task = node.threadId ? store.taskByThread(node.botId, node.threadId) : undefined;
   if (task?.activity === "waiting-on-you") return `${store.bot(node.botId)?.name ?? "A teammate"} has a question for you`;
   return personAsk((node as { result?: string }).result, cfg.profile?.name);
