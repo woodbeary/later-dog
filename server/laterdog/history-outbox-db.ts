@@ -80,16 +80,20 @@ export function outboxHolds(database: DatabaseSync, threadId: string): boolean {
   return database.prepare("SELECT 1 FROM history_outbox WHERE thread_id = ? UNION ALL SELECT 1 FROM history_outbox_chats WHERE thread_id = ? LIMIT 1").get(threadId, threadId) !== undefined;
 }
 
-export function takeOutbox(database: DatabaseSync, maxChats: number, maxMessages: number, skip: ReadonlySet<string>): OutboxChat[] {
+export function takeOutbox(database: DatabaseSync, maxChats: number, maxMessages: number, skip: ReadonlySet<string>, only?: string): OutboxChat[] {
   const chats = new Map<string, OutboxChat>();
   const chatOf = (threadId: string) => chats.get(threadId) ?? chats.set(threadId, { threadId, messages: [], chat: null }).get(threadId)!;
-  const chatRows = database.prepare("SELECT thread_id, v, cleared FROM history_outbox_chats LIMIT ?").all(maxChats * 4) as Array<{ thread_id: string; v: number; cleared: number }>;
+  const chatRows = (only === undefined
+    ? database.prepare("SELECT thread_id, v, cleared FROM history_outbox_chats LIMIT ?").all(maxChats * 4)
+    : database.prepare("SELECT thread_id, v, cleared FROM history_outbox_chats WHERE thread_id = ?").all(only)) as Array<{ thread_id: string; v: number; cleared: number }>;
   for (const row of chatRows) {
     if (skip.has(row.thread_id) || (chats.size >= maxChats && !chats.has(row.thread_id))) continue;
     const leaf = database.prepare("SELECT active_leaf_id FROM thread_state WHERE thread_id = ?").get(row.thread_id) as { active_leaf_id: string | null } | undefined;
     chatOf(row.thread_id).chat = { v: Number(row.v), cleared: row.cleared === 1, leaf: leaf?.active_leaf_id ?? null };
   }
-  const threads = database.prepare("SELECT DISTINCT thread_id FROM history_outbox LIMIT ?").all(maxChats * 4) as Array<{ thread_id: string }>;
+  const threads = (only === undefined
+    ? database.prepare("SELECT DISTINCT thread_id FROM history_outbox LIMIT ?").all(maxChats * 4)
+    : database.prepare("SELECT DISTINCT thread_id FROM history_outbox WHERE thread_id = ?").all(only)) as Array<{ thread_id: string }>;
   const pending = database.prepare(
     "SELECT o.id, o.v, m.rowid AS rowid, m.at, m.json FROM history_outbox o LEFT JOIN messages m ON m.thread_id = o.thread_id AND m.id = o.id " +
     "WHERE o.thread_id = ? ORDER BY m.rowid IS NULL, m.rowid LIMIT ?",

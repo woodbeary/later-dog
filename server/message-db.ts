@@ -365,13 +365,22 @@ export interface ThreadRows {
 }
 
 let mirrorThreadReads = 0;
+const mirrorReadCallers = new Map<string, number>();
 
-export function historyMirrorReads(): number {
-  return mirrorThreadReads;
+export function historyMirrorReads(): { count: number; from: Array<[string, number]> } {
+  return { count: mirrorThreadReads, from: [...mirrorReadCallers].sort((a, b) => b[1] - a[1]).slice(0, 8) };
+}
+
+function noteMirrorRead(): void {
+  mirrorThreadReads += 1;
+  const frames = (new Error().stack ?? "").split("\n").slice(2).map((line) => line.trim());
+  const caller = frames.find((line) => !/message-db|store\.|Store\./.test(line)) ?? frames[0] ?? "unknown";
+  const key = caller.replace(/^at /, "").replace(/\(.*[\/]/, "(").slice(0, 120);
+  if (mirrorReadCallers.size < 200 || mirrorReadCallers.has(key)) mirrorReadCallers.set(key, (mirrorReadCallers.get(key) ?? 0) + 1);
 }
 
 export function readThread(threadId: string, legacyFile: string): ThreadRows {
-  mirrorThreadReads += 1;
+  noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid")
     .all(threadId) as Array<{ json: string }>;
   if (rows.length) {
@@ -413,7 +422,7 @@ function threadHasWaitingAskHere(threadId: string): boolean | null {
 }
 
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
-  mirrorThreadReads += 1;
+  noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT ?")
     .all(threadId, limit + 1) as Array<{ json: string }>;
   if (rows.length) {

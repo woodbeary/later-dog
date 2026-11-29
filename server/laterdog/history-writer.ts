@@ -84,6 +84,7 @@ export class HistoryWriter {
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly locked = new Map<string, Promise<boolean>>();
+  private readonly sending = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private passing: Promise<void> | null = null;
@@ -173,6 +174,15 @@ export class HistoryWriter {
     }
   }
 
+  async settleChat(threadId: string): Promise<void> {
+    for (let round = 0; round < 4 && this.current !== "off" && this.pendingFor(threadId); round += 1) {
+      const held = this.locked.get(threadId) ?? this.sending.get(threadId);
+      if (held) { await held.catch(() => false); continue; }
+      const batch = this.options.database.read((db) => takeOutbox(db, 1, FLUSH_MESSAGES, new Set(), threadId));
+      for (const chat of batch) await this.sendChat(chat);
+    }
+  }
+
   private covers(threadId: string): boolean {
     return historyIdOk(threadId) && (this.options.inScope?.(threadId) ?? true);
   }
@@ -230,10 +240,10 @@ export class HistoryWriter {
 
   private async flush(): Promise<number> {
     if (this.current === "off") return 0;
-    const batch = this.options.database.read((db) => takeOutbox(db, FLUSH_CHATS, FLUSH_MESSAGES, new Set(this.locked.keys())));
+    const batch = this.options.database.read((db) => takeOutbox(db, FLUSH_CHATS, FLUSH_MESSAGES, new Set([...this.locked.keys(), ...this.sending.keys()])));
     let failed = false;
     for (let i = 0; i < batch.length; i += PARALLEL) {
-      const results = await Promise.allSettled(batch.slice(i, i + PARALLEL).map((chat) => this.flushChat(chat)));
+      const results = await Promise.allSettled(batch.slice(i, i + PARALLEL).map((chat) => this.sendChat(chat)));
       for (const result of results) {
         if (result.status === "rejected") {
           failed = true;
@@ -245,6 +255,14 @@ export class HistoryWriter {
     this.attempt = failed ? this.attempt + 1 : 0;
     if (failed && this.attempt === 1) this.log(`[history] outbox send failed, retrying: ${this.lastError}`);
     return batch.length;
+  }
+
+  private sendChat(chat: OutboxChat): Promise<void> {
+    const held = this.sending.get(chat.threadId);
+    if (held) return held;
+    const run = this.flushChat(chat).finally(() => this.sending.delete(chat.threadId));
+    this.sending.set(chat.threadId, run);
+    return run;
   }
 
   private async flushChat(chat: OutboxChat): Promise<void> {
@@ -357,6 +375,7 @@ export class HistoryWriter {
   }
 
   private async reconcileChat(threadId: string, kind: "copy" | "record" | "reverse"): Promise<boolean> {
+    await this.sending.get(threadId)?.catch(() => {});
     const db = this.options.database;
     const remote = await this.objectStats(threadId);
     let rows = remote.count > 0 ? await this.objectRows(threadId) : [];

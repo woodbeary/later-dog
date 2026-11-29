@@ -1193,7 +1193,7 @@ const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
   localChat: (threadId) => historyWriter.localChat(threadId),
   pending: (threadId) => historyWriter.pendingFor(threadId),
-  settle: () => historyWriter.idle(),
+  settle: (threadId) => historyWriter.settleChat(threadId),
   cached: (threadId) => store.hasCachedThread(threadId),
   install: (threadId, chat) => { store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf }); },
   reconcile: (threadId) => { void historyWriter.reconcile(threadId, "record").catch(() => false); },
