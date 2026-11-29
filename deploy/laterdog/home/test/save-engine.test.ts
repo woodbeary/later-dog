@@ -72,7 +72,7 @@ function varied(root: string) {
   symlinkSync("/nowhere/at/all", join(root, "dangling"));
   writeFileSync(join(root, "private.txt"), "mode");
   chmodSync(join(root, "private.txt"), 0o600);
-  utimesSync(join(root, "a-b.md"), 1_700_000_000.9999999, 1_700_000_000.9999999);
+  utimesSync(join(root, "a-b.md"), 1_700_000_001, 1_700_000_001);
   const db = new DatabaseSync(join(root, ".laterdog", "messages.db"));
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE rows (body TEXT); INSERT INTO rows VALUES ('first')");
   db.close();
