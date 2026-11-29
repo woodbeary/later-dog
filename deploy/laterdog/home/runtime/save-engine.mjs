@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,9 +17,26 @@ export const ENGINE_SAVE_PARALLEL = 32;
 export class SaveEngineFailed extends Error {}
 
 let remembered = null;
+let swept = false;
+
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+export async function clearLeftovers(work) {
+  for (const name of await readdir(work).catch(() => [])) {
+    const owner = Number(/^laterdog-save-(\d+)-/.exec(name)?.[1]);
+    if (owner && !running(owner)) await rm(join(work, name), { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 async function remember(manifest, output, folder) {
-  const kept = join(folder, "..", `laterdog-save-entries-${process.pid}-${Date.now()}.json`);
+  const kept = join(folder, "..", `laterdog-save-${process.pid}-entries-${Date.now()}.json`);
   try {
     await rename(output, kept);
   } catch {
@@ -90,7 +107,11 @@ export async function engineSnapshot(root, store, previous, { engine = SAVE_ENGI
   const copies = [];
   let heldOnDiskBytes = 0;
   let heldInMemoryBytes = 0;
-  const folder = await mkdtemp(join(work, "laterdog-save-")).catch((error) => { throw new SaveEngineFailed(`the save engine has no room to start: ${failureReason(error)}`); });
+  if (!swept) {
+    swept = true;
+    await clearLeftovers(work);
+  }
+  const folder = await mkdtemp(join(work, `laterdog-save-${process.pid}-`)).catch((error) => { throw new SaveEngineFailed(`the save engine has no room to start: ${failureReason(error)}`); });
   const served = store.pieces ? null : await servedPieces(store);
   try {
     const known = previous && remembered?.manifest === previous && existsSync(remembered.file) ? remembered.file : undefined;

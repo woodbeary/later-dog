@@ -143,7 +143,7 @@ async function main() {
       .then(() => {
         void saveStatus.started({ final });
         const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude, exactScope, carry: restoring && new Map(restoring.pending()), app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
-        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), work: "/run", parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
+        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
           if (!(error instanceof SaveEngineFailed)) throw error;
           log(`${error.message}; this save runs in the home's own process`);
           return snapshot(DATA, store, manifest, { ...options, engine: "node" });

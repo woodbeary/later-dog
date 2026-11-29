@@ -1,10 +1,11 @@
-import { appendFileSync, chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { folderExclusions, folderMounts, legacyWorkFolderScope } from "../runtime/work-folder-mounts.mjs";
-import { chosenSaveEngine, engineSnapshot, SaveEngineFailed, SAVE_ENGINE_SWITCH } from "../runtime/save-engine.mjs";
+import { chosenSaveEngine, clearLeftovers, engineSnapshot, SaveEngineFailed, SAVE_ENGINE_SWITCH } from "../runtime/save-engine.mjs";
 import { CHUNK_BYTES, parseManifest, snapshot } from "../runtime/sync.mjs";
 
 const ENGINE = process.env.LATERDOG_SAVE_ENGINE_BINARY ?? "";
@@ -164,6 +165,19 @@ describe.skipIf(!ENGINE)("the Rust saver against the home's own saver", () => {
     writeFileSync(dies, "#!/bin/sh\nkill -9 $$\n");
     chmodSync(dies, 0o755);
     await expect(snapshot(root, memoryStore(), null, { engine: dies })).rejects.toThrow(/save engine stopped: exit code none, signal SIGKILL/);
+  });
+});
+
+describe("the saver's own files", () => {
+  it("clears what a saver that has stopped left behind, and leaves a running saver's files alone", async () => {
+    const work = folder();
+    const ended = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+    writeFileSync(join(work, `laterdog-save-${ended.stdout}-entries-1.json`), "[]");
+    mkdirSync(join(work, `laterdog-save-${ended.stdout}-abc123`));
+    writeFileSync(join(work, `laterdog-save-${process.pid}-entries-2.json`), "[]");
+    writeFileSync(join(work, "someone-else.json"), "{}");
+    await clearLeftovers(work);
+    expect(readdirSync(work).sort()).toEqual([`laterdog-save-${process.pid}-entries-2.json`, "someone-else.json"]);
   });
 });
 
