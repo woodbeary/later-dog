@@ -1,11 +1,14 @@
 use crate::engines::{self, Frame, OpenError, Shared, Wrote};
+use crate::guard::{self, Key, Refusals};
 use crate::replay::{numbered_frame, numbered_input};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tungstenite::handshake::derive_accept_key;
@@ -96,6 +99,7 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
     let reason = match status {
         200 => "OK",
         201 => "Created",
+        401 => "Unauthorized",
         400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
@@ -139,14 +143,40 @@ fn chat_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {
     (!chat.contains('/') && engines::valid_chat(chat)).then_some(chat)
 }
 
-fn serve_one(shared: Shared, mut stream: TcpStream) {
+pub struct Gate {
+    pub key: Key,
+    pub refusals: Refusals,
+    pub hidden: Vec<String>,
+}
+
+impl Gate {
+    fn view(&self) -> Value {
+        json!({
+            "keyed": true,
+            "hiddenProcesses": self.hidden,
+            "refusedInside": self.refusals.inside.load(Ordering::Relaxed),
+            "refusedKey": self.refusals.key.load(Ordering::Relaxed),
+        })
+    }
+}
+
+fn serve_one(shared: Shared, gate: &Gate, mut stream: TcpStream) {
     let Some(request) = read_request(&mut stream) else { return };
+    if !gate.key.admits(request.headers.get(guard::KEY_HEADER).map(String::as_str)) {
+        let count = gate.refusals.note_key();
+        eprintln!("laterdog pool: refused {} {} without the home's key (from {}, {count} so far)", request.method, request.path, stream.peer_addr().map_or("unknown".into(), |peer| peer.to_string()));
+        return respond(&mut stream, 401, &refusal("unauthorized", "Only the home's link may call the pool agent."));
+    }
     let upgrade = request.headers.get("upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     if let (Some(chat), true) = (chat_path(&request.path, "/stream"), upgrade) {
         return stream_engine(shared, stream, chat.to_string(), &request);
     }
     let (status, body) = match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/status") => (200, shared.lock().unwrap().status()),
+        ("GET", "/status") => {
+            let mut status = shared.lock().unwrap().status();
+            status["guard"] = gate.view();
+            (200, status)
+        }
         ("POST", "/engines") => open(&shared, &request),
         ("DELETE", path) => match chat_path(path, "") {
             Some(chat) if engines::close(&shared, chat) => (200, json!({ "closed": chat })),
@@ -287,15 +317,28 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
     engines::detach(&shared, &chat, attached.id);
 }
 
-pub fn listen(shared: Shared, port: u16) {
-    let listener = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|error| {
+pub fn listen(shared: Shared, key: Key, hidden: Vec<String>, port: u16) {
+    let listener = guard::listen(port).unwrap_or_else(|error| {
         eprintln!("laterdog pool: could not listen on {port}: {error}");
         std::process::exit(1)
     });
-    eprintln!("laterdog pool: listening on {port}");
-    for stream in listener.incoming().flatten() {
+    eprintln!("laterdog pool: listening on {port}; only the home's link with this host's key is served");
+    let gate = Arc::new(Gate { key, refusals: Refusals::default(), hidden });
+    accept(listener, shared, gate);
+}
+
+fn accept(listener: TcpListener, shared: Shared, gate: Arc<Gate>) {
+    for mut stream in listener.incoming().flatten() {
+        let peer = stream.peer_addr().map(|peer| peer.ip());
+        if peer.as_ref().map_or(true, |peer| guard::from_inside(*peer, &guard::local_addresses())) {
+            let count = gate.refusals.note_inside();
+            eprintln!("laterdog pool: refused a connection from inside this machine ({}, {count} so far)", peer.map_or("unknown".into(), |peer| peer.to_string()));
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            continue;
+        }
         let shared = shared.clone();
-        thread::spawn(move || serve_one(shared, stream));
+        let gate = gate.clone();
+        thread::spawn(move || serve_one(shared, &gate, stream));
     }
 }
 
@@ -306,12 +349,23 @@ mod tests {
     use crate::engines::{Config, Pool};
     use crate::policy::Limits;
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+    use tungstenite::client::IntoClientRequest;
 
-    const SCRIPT: &str = "while read word; do i=0; while [ $i -lt 300 ]; do echo \"$word $i\"; i=$((i+1)); done; done";
+    const SCRIPT: &str = "while read word; do i=0; while [ $i -lt 300 ]; do echo \"$word $i\"; i=$((i+1)); [ $((i % 30)) -eq 0 ] && sleep 0.02; done; done";
+
+    fn key() -> String {
+        "5e".repeat(32)
+    }
+
+    fn gate() -> Arc<Gate> {
+        Arc::new(Gate { key: Key::new(&key()).unwrap(), refusals: Refusals::default(), hidden: Vec::new() })
+    }
+
+    static AGENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn agent() -> (Shared, u16, PathBuf) {
-        let root = std::env::temp_dir().join(format!("laterdog-pool-stream-{}-{}", std::process::id(), engines::now_ms()));
+        let root = std::env::temp_dir().join(format!("laterdog-pool-stream-{}-{}", std::process::id(), AGENTS.fetch_add(1, Ordering::Relaxed)));
         let config = Config {
             root: root.clone(),
             engine_root: "/bin/".into(),
@@ -328,10 +382,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let serving = shared.clone();
+        let gate = gate();
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let shared = serving.clone();
-                thread::spawn(move || serve_one(shared, stream));
+                let gate = gate.clone();
+                thread::spawn(move || serve_one(shared, &gate, stream));
             }
         });
         engines::open(&shared, "c1", &["/bin/sh".into(), "-c".into(), SCRIPT.into()], &[]).ok().expect("the engine starts");
@@ -342,9 +398,15 @@ mod tests {
         let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let query = from.map(|from| format!("?from={from}")).unwrap_or_default();
-        let (mut socket, _) = tungstenite::client::client(format!("ws://127.0.0.1:{port}/engines/c1/stream{query}"), stream).unwrap();
+        let mut request = format!("ws://127.0.0.1:{port}/engines/c1/stream{query}").into_client_request().unwrap();
+        request.headers_mut().insert(guard::KEY_HEADER, key().parse().unwrap());
+        let (mut socket, _) = tungstenite::client::client(request, stream).unwrap();
         let Message::Text(hello) = socket.read().unwrap() else { panic!("no hello") };
         (socket, serde_json::from_str(&hello).unwrap())
+    }
+
+    fn call(port: u16, head: &str) -> String {
+        call_at(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port, head)
     }
 
     fn input(socket: &mut WebSocket<TcpStream>, seq: u64, text: &str) {
@@ -462,12 +524,109 @@ mod tests {
         let mut out = Vec::new();
         while !String::from_utf8_lossy(&out).contains("plain 299\n") {
             if let Message::Binary(frame) = socket.read().unwrap() {
-                assert_eq!(frame[0], 1);
+                assert_eq!(frame[0], 1, "{}", String::from_utf8_lossy(&frame[1..]));
                 out.extend_from_slice(&frame[1..]);
             }
         }
         assert_eq!(String::from_utf8_lossy(&out).lines().map(str::to_string).collect::<Vec<_>>(), expected("plain"));
         engines::close(&shared, "c1");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn answers_only_calls_that_carry_the_homes_key() {
+        let (shared, port, root) = agent();
+        let wrong = "77".repeat(32);
+        for head in [
+            "GET /status HTTP/1.1\r\nhost: pool\r\n\r\n".to_string(),
+            format!("GET /status HTTP/1.1\r\n{}: {wrong}\r\n\r\n", guard::KEY_HEADER),
+            format!("DELETE /engines/c1 HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, &key()[..63]),
+            "POST /engines HTTP/1.1\r\ncontent-length: 2\r\n\r\n{}".to_string(),
+            "GET /engines/c1/stream HTTP/1.1\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".to_string(),
+        ] {
+            let answer = call(port, &head);
+            assert!(answer.starts_with("HTTP/1.1 401"), "{head:?} -> {answer}");
+            assert!(!answer.contains("c1"), "{answer}");
+        }
+        assert_eq!(shared.lock().unwrap().status()["engines"].as_array().unwrap().len(), 1, "the engine is untouched");
+        let answer = call(port, &format!("GET /status HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, key()));
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let body: Value = serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body["engines"][0]["chat"], "c1");
+        assert_eq!(body["guard"]["keyed"], true);
+        assert_eq!(body["guard"]["refusedKey"], 5);
+        engines::close(&shared, "c1");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn guarded() -> (u16, Arc<Gate>, PathBuf) {
+        let root = std::env::temp_dir().join(format!("laterdog-pool-inside-{}-{}", std::process::id(), AGENTS.fetch_add(1, Ordering::Relaxed)));
+        let config = Config {
+            root: root.clone(),
+            engine_root: "/bin/".into(),
+            shell_dir: root.join("shell"),
+            limits: Limits { budget_percent: 75, idle_ms: 600_000, estimate_floor: 0 },
+            scratch_bytes: 1024 * 1024,
+            command_seconds: 60,
+            command_bytes: 1024 * 1024,
+            max_engines: 1,
+            buffer_bytes: 1024,
+            cut_ms: 0,
+        };
+        let shared = Arc::new(Mutex::new(Pool::new(config)));
+        let listener = guard::listen(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let gate = gate();
+        let watching = gate.clone();
+        thread::spawn(move || accept(listener, shared, gate));
+        (port, watching, root)
+    }
+
+    fn call_at(address: std::net::IpAddr, port: u16, head: &str) -> String {
+        let mut stream = TcpStream::connect((address, port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn refuses_every_connection_from_inside_this_machine_even_with_the_key() {
+        let (port, gate, root) = guarded();
+        let mut addresses: Vec<std::net::IpAddr> = guard::local_addresses().into_iter().filter(|address| address.is_ipv4()).collect();
+        addresses.sort();
+        assert!(addresses.len() >= 2, "loopback and at least one outside address: {addresses:?}");
+        for address in &addresses {
+            let answer = call_at(*address, port, &format!("GET /status HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, key()));
+            assert!(answer.starts_with("HTTP/1.1 403"), "{address}: {answer}");
+            assert!(!answer.contains("engines"));
+        }
+        assert_eq!(gate.refusals.inside.load(Ordering::Relaxed), addresses.len() as u64);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_chat_user_cannot_read_the_agent_through_any_address_of_its_machine() {
+        if unsafe { libc::geteuid() } != 0 {
+            eprintln!("acting as a chat user needs root; run with sudo");
+            return;
+        }
+        let (port, gate, root) = guarded();
+        let addresses: Vec<std::net::IpAddr> = guard::local_addresses().into_iter().filter(|address| address.is_ipv4()).collect();
+        for address in &addresses {
+            let pid = unsafe { libc::fork() };
+            if pid == 0 {
+                let dropped = unsafe { libc::setgroups(0, std::ptr::null()) == 0 && libc::setgid(engines::FIRST_UID + 1) == 0 && libc::setuid(engines::FIRST_UID + 1) == 0 };
+                let answer = if dropped { call_at(*address, port, &format!("GET /status HTTP/1.1\r\n{}: {}\r\n\r\n", guard::KEY_HEADER, key())) } else { String::new() };
+                unsafe { libc::_exit(if !dropped { 3 } else if answer.starts_with("HTTP/1.1 403") && !answer.contains("engines") { 0 } else { 1 }) };
+            }
+            let mut status = 0;
+            unsafe { libc::waitpid(pid, &mut status, 0) };
+            assert_eq!(libc::WEXITSTATUS(status), 0, "uid {} through {address}", engines::FIRST_UID + 1);
+        }
+        assert_eq!(gate.refusals.inside.load(Ordering::Relaxed), addresses.len() as u64);
         let _ = std::fs::remove_dir_all(root);
     }
 

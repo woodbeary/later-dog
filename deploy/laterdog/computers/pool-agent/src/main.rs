@@ -1,4 +1,5 @@
 mod engines;
+mod guard;
 mod memory;
 mod policy;
 mod replay;
@@ -38,8 +39,13 @@ fn config() -> Config {
 }
 
 fn serve() {
+    let Some(key) = guard::Key::from_env() else {
+        eprintln!("laterdog pool: no {} was given, so nothing could tell the home's calls from a chat's; not serving.", guard::KEY_ENV);
+        std::process::exit(2);
+    };
     let config = config();
     engines::prepare_host(&config);
+    let hidden = guard::hide_processes();
     let port = number("LATERDOG_POOL_PORT", 7171) as u16;
     let shared = Arc::new(Mutex::new(Pool::new(config)));
     let sweeper = shared.clone();
@@ -51,7 +57,7 @@ fn serve() {
             round += 1;
         }
     });
-    server::listen(shared, port);
+    server::listen(shared, key, hidden, port);
 }
 
 fn main() {

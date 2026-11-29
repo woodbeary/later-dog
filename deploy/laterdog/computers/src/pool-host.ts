@@ -13,6 +13,20 @@ interface HostRecord {
   home: string;
   generation: number;
   startedAt: number;
+  key?: string;
+}
+
+export const AGENT_KEY_HEADER = "x-laterdog-pool-key";
+
+export function newAgentKey(): string {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function withAgentKey(headers: HeadersInit | undefined, key: string | undefined): Headers {
+  const keyed = new Headers(headers);
+  keyed.delete(AGENT_KEY_HEADER);
+  if (key) keyed.set(AGENT_KEY_HEADER, key);
+  return keyed;
 }
 
 export interface EngineView {
@@ -99,14 +113,14 @@ export class PoolHost extends DurableObject<Env> {
     }
     const image = container.images.pool;
     if (!image) throw new Error('No "pool" image is configured for this Worker.');
-    const next = { ...record, generation: record.generation + 1, startedAt: Date.now() };
+    const next = { ...record, generation: record.generation + 1, startedAt: Date.now(), key: newAgentKey() };
     this.ctx.storage.kv.put(RECORD, next);
     container.start({
       image,
       instance: POOL_INSTANCE,
       enableInternet: true,
       entrypoint: [AGENT, "serve"],
-      env: { LATERDOG_POOL_HOST: next.id, ...agentEnv(this.env) },
+      env: { LATERDOG_POOL_HOST: next.id, LATERDOG_POOL_KEY: next.key, ...agentEnv(this.env) },
       labels: { pool: next.id, generation: String(next.generation) },
     });
     await container.setInactivityTimeout(ALWAYS_ON_MS);
@@ -124,7 +138,7 @@ export class PoolHost extends DurableObject<Env> {
     const container = this.ctx.container;
     if (!container?.running) return undefined;
     try {
-      const response = await within(container.getTcpPort(AGENT_PORT).fetch(`http://pool${path}`, init), AGENT_TIMEOUT_MS);
+      const response = await within(container.getTcpPort(AGENT_PORT).fetch(`http://pool${path}`, { ...init, headers: withAgentKey(init?.headers, this.load()?.key) }), AGENT_TIMEOUT_MS);
       if (!response) return undefined;
       return { status: response.status, body: (await response.json()) as AgentAnswer["body"] };
     } catch {
@@ -136,7 +150,7 @@ export class PoolHost extends DurableObject<Env> {
     const container = this.ctx.container;
     if (!container?.running) return undefined;
     try {
-      const response = await within(container.getTcpPort(AGENT_PORT).fetch("http://pool/status"), AGENT_TIMEOUT_MS);
+      const response = await within(container.getTcpPort(AGENT_PORT).fetch("http://pool/status", { headers: withAgentKey(undefined, this.load()?.key) }), AGENT_TIMEOUT_MS);
       return response?.status === 200 ? ((await response.json()) as AgentStatus) : undefined;
     } catch {
       return undefined;
@@ -173,6 +187,6 @@ export class PoolHost extends DurableObject<Env> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
     const from = asked.get("from");
     const resume = from !== null && /^\d{1,20}$/.test(from) ? `?from=${from}` : "";
-    return container.getTcpPort(AGENT_PORT).fetch(`http://pool/engines/${encodeURIComponent(chat)}/stream${resume}`, { headers: request.headers });
+    return container.getTcpPort(AGENT_PORT).fetch(`http://pool/engines/${encodeURIComponent(chat)}/stream${resume}`, { headers: withAgentKey(request.headers, this.load()?.key) });
   }
 }
