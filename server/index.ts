@@ -14989,7 +14989,7 @@ INTERNAL_ROUTES.push(createExecutionAdviceRoute({
   },
 }));
 INTERNAL_ROUTES.push(createDogRestRoute({
-  ownsThread: (sender, threadId) => connectorThread(sender.id, threadId) && !cloudGuestDriven(threadId),
+  ownsThread: (sender, threadId) => Boolean(connectorThread(sender.id, threadId)) && !cloudGuestDriven(threadId),
   fullAccess: (sender, threadId) => approvalModeFor(store.projectBotForTask(sender.id, threadId) ?? sender) === "full",
   rests: () => dogRests.list(),
   restore: (botId) => restoreDog(botId),
