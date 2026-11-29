@@ -159,6 +159,13 @@ async function main() {
   const saveStatus = saveRecorder({ write: (status) => writeSaveStatus(SAVE_STATUS_PATH, status) });
   let restoredAll = !restoring;
   let messagesSavedFrom = null;
+  let saveEngine = null;
+  const willCarryMessages = async () => mayCarryMessages({
+    note: await readCarryNote(HEALTH_DIR),
+    savedFrom: messagesSavedFrom,
+    entry: manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB),
+    serverTakesMessagesLater: await takesMessagesLater(launcher),
+  });
   const save = ({ final = false } = {}) => {
     if (!store || (!final && !restoredAll) || !existsSync(join(DATA, CLOUD_HOME_MARKER))) return Promise.resolve();
     if (running) return running;
@@ -170,7 +177,7 @@ async function main() {
         const carry = new Map(restoring ? restoring.pending() : []);
         let saveExclude = exclude;
         const entry = manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB);
-        if (final && !carry.has(MESSAGES_DB) && mayCarryMessages({ note: await readCarryNote(HEALTH_DIR), savedFrom: messagesSavedFrom, entry, serverTakesMessagesLater: await takesMessagesLater(launcher) })) {
+        if (final && !carry.has(MESSAGES_DB) && entry && await willCarryMessages()) {
           carry.set(MESSAGES_DB, entry);
           saveExclude = excludingAlso(exclude, MESSAGES_DB);
           carriedMessages = true;
@@ -179,8 +186,8 @@ async function main() {
           noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
         }
         const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude: saveExclude, exactScope, carry: carry.size ? carry : null, app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
-        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
-          if (!(error instanceof SaveEngineFailed)) throw error;
+        return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL, onEngine: (child) => { saveEngine = final ? null : child; } }).catch((error) => {
+          if (!(error instanceof SaveEngineFailed) || (stopping && !final)) throw error;
           log(`${error.message}; this save runs in the home's own process`);
           return snapshot(DATA, store, manifest, { ...options, engine: "node" });
         });
@@ -229,6 +236,12 @@ async function main() {
       devCode?.stop();
       await archive?.close();
       await restoring?.stop();
+      if (running && saveEngine && saveEngine.exitCode === null && await willCarryMessages()) {
+        const line = "stopping: the save under way is cut short, since the last save keeps messages.db as last saved";
+        log(line);
+        noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+        saveEngine.kill("SIGKILL");
+      }
       const finished = await settleWithin((running ?? Promise.resolve()).then(() => save({ final: true })), FINAL_SAVE_MS);
       if (finished === "late") log(`the last save did not finish within ${FINAL_SAVE_MS / 1000} seconds; stopping anyway`);
       await folderMount?.stop();
