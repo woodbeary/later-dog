@@ -985,6 +985,7 @@ import { createTaskMachineRoutes } from "./routes/task-machines.ts";
 import { taskMachineLoss } from "./laterdog/task-machine-loss.ts";
 import { NEW_TASK_MS, publishNewTaskFolders } from "./laterdog/task-machine-folders.ts";
 import { seedNewDogFolder, type NewDogFolderSeed } from "./laterdog/new-folder-seed.ts";
+import { alwaysRefused } from "./laterdog/hard-refusals.ts";
 import { claudeSignInRefresh } from "./laterdog/claude-sign-in-refresh.ts";
 import { poolChosen, poolEngineOpener, poolService, poolSetting, savePoolSetting } from "./laterdog/pool-opener.ts";
 import { createEnginePoolRoutes } from "./routes/engine-pool.ts";
@@ -16077,6 +16078,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (method === "POST" && path === "/api/internal/hook") {
         const body = await readInternalBody();
         const hookName = body && typeof body === "object" ? (body as { event?: unknown }).event : undefined;
+        const hookPayload = hookName === "PreToolUse" && body && typeof body === "object" && (body as { payload?: unknown }).payload && typeof (body as { payload?: unknown }).payload === "object" ? (body as { payload: Record<string, unknown> }).payload : null;
+        const refused = hookPayload ? await alwaysRefused(hookPayload, hookGuardContext(internalCapability.botId, internalCapability.threadId, typeof hookPayload.cwd === "string" ? hookPayload.cwd : undefined)) : null;
+        if (refused) return json(res, 200, { ok: true, hookSpecificOutput: refused });
         const guarded = hookName === "PreToolUse" ? ingestEngineHook(internalCapability, body) : null;
         if (guarded?.hookSpecificOutput) return json(res, 200, guarded);
         if (hookName === "PreToolUse") {
