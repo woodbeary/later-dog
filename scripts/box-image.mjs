@@ -12,6 +12,7 @@ const MIRROR = "https://deb.debian.org/debian/";
 
 export const FILES = [
   { from: "box-agent.mjs", to: "usr/local/lib/laterdog/box-agent.mjs", mode: 0o644 },
+  { from: "box-shared.mjs", to: "usr/local/lib/laterdog/box-shared.mjs", mode: 0o644 },
   { from: "enter-dog", to: "usr/local/lib/laterdog/enter-dog", mode: 0o755 },
   { from: "dog-sudo", to: "usr/local/lib/laterdog/dog-sudo", mode: 0o755 },
   { from: "dog-start", to: "usr/local/lib/laterdog/dog-start", mode: 0o755 },

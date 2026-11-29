@@ -18,7 +18,7 @@ const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id 
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
-const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files)?$/;
+const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login)?$/;
 export const BOX_DOGS_PER_BOX = 200;
 
 export interface Placement { dogs: Record<string, number>; used?: Record<string, number> }
@@ -45,9 +45,9 @@ export function placeIn(placement: Placement, dog: string, perBox: number, now =
 export const shardName = (person: string, shard: number): string => shard === 0 ? `box:${person}` : `box:${person}#${shard}`;
 
 export type BoxRoute =
-  | { op: "view" | "start" | "stop" | "profiles" | "inventory" | "retirement" }
+  | { op: "view" | "start" | "stop" | "profiles" | "inventory" | "retirement" | "sharedTools" | "installTools" }
   | { op: "move"; dog: string; computer: string }
-  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile"; dog: string }
+  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin"; dog: string }
   | { op: "method_not_allowed"; allow: string[] };
 
 export function boxRoute(method: string, pathname: string): BoxRoute | undefined {
@@ -59,11 +59,13 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   if (pathname === "/v1/box/moves") return method === "GET" ? { op: "inventory" } : { op: "method_not_allowed", allow: ["GET"] };
   const move = MOVE_PATH.exec(pathname);
   if (move) return method === "POST" ? { op: "move", dog: decodeURIComponent(move[1]!), computer: decodeURIComponent(move[2]!) } : { op: "method_not_allowed", allow: ["POST"] };
+  if (pathname === "/v1/box/shared/tools") return method === "GET" ? { op: "sharedTools" } : method === "POST" ? { op: "installTools" } : { op: "method_not_allowed", allow: ["GET", "POST"] };
   if (pathname === "/v1/box/profiles") return method === "GET" ? { op: "profiles" } : { op: "method_not_allowed", allow: ["GET"] };
   const match = DESKTOP_PATH.exec(pathname);
   if (!match) return undefined;
   const dog = decodeURIComponent(match[1]!);
   if (match[2] === "/screenshot") return method === "GET" ? { op: "screenshot", dog } : { op: "method_not_allowed", allow: ["GET"] };
+  if (match[2] === "/share-login") return method === "POST" ? { op: "shareLogin", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/run") return method === "POST" ? { op: "run", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/exec") return method === "POST" ? { op: "exec", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/process") return method === "GET" ? { op: "process", dog } : { op: "method_not_allowed", allow: ["GET"] };
@@ -168,6 +170,27 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     }
     case "profiles":
       return json({ profiles: await box.saved() });
+    case "sharedTools": {
+      const all = await shards(place, person);
+      return json({ shards: await Promise.all(all.map(async ({ shard, box: one }) => ({ shard, tools: await one.sharedTools() }))) });
+    }
+    case "installTools": {
+      let body: unknown;
+      try { body = JSON.parse(await request.text()); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      const all = await shards(place, person);
+      const targets = all.length ? all.map(({ box: one }) => one) : [box];
+      const installing = Promise.all(targets.map(async (one) => { await one.ensure(person); return one.installTools(body); }))
+        .then((answers) => answers.find((answer) => answer && answer.status !== 200) ?? answers[0] ?? { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } })
+        .then((answer) => answer!.status === 200 ? answer!.body : { error: { ...(answer!.body as { error?: object }).error, status: answer!.status } });
+      return keptOpenJson(installing);
+    }
+    case "shareLogin": {
+      let body: { site?: unknown };
+      try { body = JSON.parse(await request.text()) as { site?: unknown }; } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      await box.ensure(person);
+      const shared = await box.shareLogin(route.dog, body.site);
+      return shared ? json(shared.body, shared.status) : apiError(NOT_STARTED);
+    }
     case "save": {
       const saved = await box.save(route.dog);
       return saved ? json({ saved }) : apiError(NO_PROFILE);

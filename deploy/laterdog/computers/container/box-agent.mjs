@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
+import { SHARED_BIN, checkSite, copyCookies, installShared, installedTools, rememberLogin, sharedLogins } from "./box-shared.mjs";
 
 const PORT = Number(process.env.LATERDOG_BOX_PORT || 7070);
 const MAX_DESKTOPS = Number(process.env.LATERDOG_BOX_DESKTOPS || 6);
@@ -173,8 +174,10 @@ async function open(dog, uid) {
   rmSync(`/tmp/.X${display}-lock`, { force: true });
   rmSync(`/tmp/.X11-unix/X${display}`, { force: true });
   const profile = join(dogDir(dog), "chromium");
+  const firstOpen = !existsSync(profile);
   mkdirSync(profile, { recursive: true });
   chownSync(profile, uid, uid);
+  if (firstOpen) await giveSharedLogins(dog, uid, profile);
   const cookie = xauthority(display);
   writeFileSync(desktop.auth, cookie, { mode: 0o600 });
   const own = join(dogHome(dog), ".Xauthority");
@@ -324,6 +327,35 @@ async function unpack(dog, uid, req, expected) {
   } finally { rmSync(file, { force: true }); }
 }
 
+async function giveSharedLogins(dog, uid, profile) {
+  for (const [site, from] of Object.entries(sharedLogins())) {
+    if (from === dog || !DOG.test(from)) continue;
+    const source = join(dogDir(from), "chromium");
+    if (existsSync(source)) await copyCookies(source, site, [{ profile, uid }]);
+  }
+}
+
+async function shareLogin(from, site) {
+  if (!DOG.test(from)) return { status: 400, body: { error: { code: "bad_dog", message: "Name the dog that is signed in." } } };
+  const badSite = checkSite(site);
+  if (badSite) return { status: 400, body: { error: { code: "bad_site", message: badSite } } };
+  const source = join(dogDir(from), "chromium");
+  if (!existsSync(source)) return { status: 404, body: { error: { code: "no_profile", message: "This dog has no browser on the box yet." } } };
+  const targets = [];
+  for (const dog of readdirSync(PROFILES)) {
+    if (dog === from || !DOG.test(dog)) continue;
+    const uid = statSync(dogDir(dog)).uid;
+    if (!validUid(uid)) continue;
+    if (desktops.has(dog)) await close(dog);
+    targets.push({ profile: join(dogDir(dog), "chromium"), uid });
+  }
+  for (const target of targets) { mkdirSync(target.profile, { recursive: true }); chownSync(target.profile, target.uid, target.uid); }
+  const copied = await copyCookies(source, site, targets);
+  if (!copied.ok) return { status: copied.error === "not_signed_in" || copied.error === "no_cookies" ? 409 : 502, body: { error: { code: copied.error, message: copied.error === "not_signed_in" || copied.error === "no_cookies" ? `This dog's browser has no saved sign-in for ${site}. Sign in on its desktop first.` : `The sign-in could not be copied (${copied.error}).` } } };
+  rememberLogin(site, from);
+  return { status: 200, body: { site, from, cookies: copied.cookies, dogs: Object.keys(copied.copied ?? {}).length } };
+}
+
 function profiles() {
   if (!existsSync(PROFILES)) return [];
   return readdirSync(PROFILES).filter((name) => DOG.test(name)).map((dog) => ({ dog, open: desktops.has(dog), changedAt: statSync(join(PROFILES, dog)).mtimeMs }));
@@ -385,6 +417,23 @@ const server = createServer(async (req, res) => {
         const outcome = await unpack(dog, uid, req, expected);
         return outcome === "ok" ? send(res, 200, { restored: dog }) : send(res, 422, { error: { code: outcome, message: `The profile package was refused (${outcome}).` } });
       }
+    }
+    if (url.pathname === "/shared/tools" && req.method === "GET") return send(res, 200, { installed: installedTools(), bin: SHARED_BIN });
+    if (url.pathname === "/shared/tools" && req.method === "POST") {
+      const body = await readBody(req);
+      const done = await installShared(body?.manager, body?.packages);
+      return done.ok ? send(res, 200, done) : send(res, done.status ?? 502, { error: { code: "shared_install", message: done.error } });
+    }
+    if (url.pathname === "/shared/logins" && req.method === "GET") return send(res, 200, { logins: sharedLogins() });
+    if (url.pathname === "/shared/logins" && req.method === "POST") {
+      const body = await readBody(req);
+      const shared = await shareLogin(body?.from, body?.site);
+      return send(res, shared.status, shared.body);
+    }
+    if (url.pathname === "/shared/logins" && req.method === "PUT") {
+      const body = await readBody(req);
+      for (const [site, from] of Object.entries(body?.logins ?? {})) if (!checkSite(site) && DOG.test(String(from))) rememberLogin(site, String(from));
+      return send(res, 200, { logins: sharedLogins() });
     }
     if (url.pathname === "/status" && req.method === "GET") {
       return send(res, 200, { box: { uptimeMs: Date.now() - started, maxDesktops: MAX_DESKTOPS, idleMs: IDLE_MS, memory: memory(), guard: { keyed: true, ...guarded, packageListsAt: packageLists.readyAt, refusedInside: refused.inside, refusedKey: refused.key } }, desktops: [...desktops].map(([dog, desktop]) => view(dog, desktop)) });

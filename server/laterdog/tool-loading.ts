@@ -25,6 +25,7 @@ export const CORE_AGENT_TOOLS: readonly string[] = [
 
 export const RARE_AGENT_TOOLS: readonly string[] = [
   "propose_routine",
+  "box_share",
   "propose_routine_action",
   "list_routines",
   "shared_computer",

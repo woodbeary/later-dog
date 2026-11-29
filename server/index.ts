@@ -936,7 +936,8 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
-import { boxScreenExec, createBoxScreenRoutes, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { boxScreenExec, createBoxScreenRoutes, onBox, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
@@ -15340,6 +15341,13 @@ INTERNAL_ROUTES.push(createVaultSecretRoute({
   by: (senderId) => store.bot(senderId)?.name ?? "a dog",
   list: () => vaultStore.secrets().filter((item) => !isGoogleAccountItem(item.site)).map((item) => ({ name: item.site, ...(item.createdBy ? { createdBy: item.createdBy } : {}), updatedAt: item.updatedAt })),
   save: (name, value, by) => ({ replaced: vaultStore.saveSecret(name, value, by).replaced }),
+}));
+
+INTERNAL_ROUTES.push(createBoxSharedRoutes({
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
+  onBox,
+  ask: (sender, threadId, site, signal) => askPersonFirst(sender, threadId, { tool: "mcp__agents__share_login", input: { url: `https://${site}` } },
+    { id: "deletes-or-shares", ask: shareQuestion(sender.name, site), refusal: `later.dog did not share ${site}: sharing a sign-in always needs the person's yes. Ask them in the chat first.` }, signal),
 }));
 
 INTERNAL_ROUTES.push(createExecutionAdviceRoute({
