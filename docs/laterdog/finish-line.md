@@ -42,7 +42,8 @@ Decisions that hold for every package:
   fix cannot close it, the same bar as [rust-seams.md](../verification/rust-seams.md). That file's Mac
   measurements are still owed and are part of track F.
 - Hosted checks return on GitHub's standard runners for this public repository. Signing, notarizing, releases
-  and device checks stay on the owner's Mac. Until the hosted gate exists, `pnpm gate` on the Mac is the rule.
+  and device checks stay on the owner's Mac. The hosted gate is `pnpm gate --remote <branch>`, which runs on
+  later.dog's own computers service (see [verification/README.md](../verification/README.md)).
 - pnpm stays. No formatter yet. Typecheck moves to TypeScript 7 only after its diagnostics are compared side by
   side with today's.
 
