@@ -283,4 +283,9 @@ async function main() {
   process.exit(exitCode(verdict(results, options).label));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`merge gate: ${error instanceof Error ? error.stack : String(error)}`);
+    process.exit(1);
+  });
+}

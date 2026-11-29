@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
 import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
@@ -31,6 +32,12 @@ describe("remote merge gate", () => {
     expect(two.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
     expect(two.map((part) => part.names.filter((name) => name.startsWith("suite ")).length)).toEqual([4, 4]);
     expect(planParts(steps, 50)).toHaveLength(steps.length);
+  });
+
+  it("starts from pnpm gate --remote: the gate hands over to the remote run instead of waiting on itself", () => {
+    const out = spawnSync(process.execPath, [fileURLToPath(new URL("./merge-gate.mjs", import.meta.url)), "--remote"], { encoding: "utf8", timeout: 20_000 });
+    expect(out.status).toBe(2);
+    expect(out.stderr).toMatch(/--remote needs a branch name/);
   });
 
   it("reads the branch and the number of machines, and refuses anything else", () => {
