@@ -56,6 +56,19 @@ describe("history reads from chat objects", () => {
     expect(reader.state()).toMatchObject({ matched: 1, mismatched: 0 });
   });
 
+  it("counts a chat that is being written to while it is read as still on its way, not as a difference", async () => {
+    let localReads = 0;
+    const { reader, reconciled } = reads({
+      localChat: () => (localReads += 1) === 1 ? chat("a", "b") : chat("a", "b", "c"),
+      pending: () => localReads >= 2,
+      objectChat: async () => chat("a"),
+    });
+    reader.setMode("compare");
+    expect(await reader.read("t1")).toBe("pending");
+    expect(reconciled).toEqual([]);
+    expect(reader.state().mismatched).toBe(0);
+  });
+
   it("finds missing, extra, reordered messages and a different branch end", () => {
     expect(firstDifference(chat("a", "b", "c"), chat("a", "b"))).toBe("object is missing 1 message(s) from c");
     expect(firstDifference(chat("a"), chat("a", "b"))).toBe("object has 1 more message(s) from b");

@@ -128,7 +128,7 @@ export class HistoryReads {
       }
       let difference = firstDifference(this.options.localChat(threadId), remote);
       if (difference) {
-        await this.options.settle(threadId).catch(() => {});
+        if (!this.options.pending(threadId)) await this.options.settle(threadId).catch(() => {});
         if (this.options.pending(threadId)) {
           this.counts.pending += 1;
           return "pending";
@@ -138,6 +138,10 @@ export class HistoryReads {
           difference = firstDifference(this.options.localChat(threadId), remote);
         } catch (error) {
           this.lastError = (error as Error).message;
+        }
+        if (difference && this.options.pending(threadId)) {
+          this.counts.pending += 1;
+          return "pending";
         }
       }
       if (difference) {
