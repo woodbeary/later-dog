@@ -4722,7 +4722,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps Custom bots on Codex when the paired model route changes providers, and moves Full bots with Full access", async () => {
+  it("keeps Full and Custom bots on Codex when the paired model route changes providers, and moves a Full bot's chat to another engine with Full access", async () => {
     const isolatedHome = mkdtempSync(join(tmpdir(), "laterdog-trusted-mode-model-"));
     const isolatedData = join(isolatedHome, ".laterdog");
     const isolatedStatic = join(isolatedHome, "static");
@@ -4791,15 +4791,16 @@ describe("harness HTTP API", () => {
       const claude = instances.find((instance: { instanceId: string }) => instance.instanceId === "claude");
       const targetSelection = { instanceId: claude.instanceId, model: claude.models.default };
 
-      const moved = await isolatedApi("PATCH", `/api/bots/${carried.id}/model`, targetSelection);
+      const moved = await isolatedApi("PATCH", `/api/bots/${carried.id}/tasks/${carried.threadId}`, { modelSelection: targetSelection, updateBotDefault: true });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       const movedBot = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === carried.id);
       expect(movedBot).toMatchObject({ approvalMode: "full", modelSelection: targetSelection });
 
-      for (const seeded of trustedBots.filter((candidate) => candidate.approvalMode === "custom")) {
+      for (const seeded of trustedBots) {
         const rejected = await isolatedApi("PATCH", `/api/bots/${seeded.id}/model`, targetSelection);
         expect(rejected.status, seeded.approvalMode).toBe(400);
         expect(rejected.body.error).toMatch(/requires choosing Ask first/i);
+        if (seeded.approvalMode !== "custom") continue;
         const scoped = await isolatedApi("PATCH", `/api/bots/${seeded.id}/tasks/${seeded.threadId}`, {
           modelSelection: targetSelection, updateBotDefault: true, approvalMode: "ask",
         });
@@ -4838,7 +4839,7 @@ describe("harness HTTP API", () => {
       expect(switched.body.bot).toMatchObject({ modelSelection: targetSelection, approvalMode: "ask", autoApprove: false });
       expect(switched.body.task).toMatchObject({ modelSelection: targetSelection, approvalMode: "ask", alwaysAllow: [] });
       expect(switched.body.bot.tasks.find((task: { threadId: string }) => task.threadId === sibling.threadId))
-        .toMatchObject({ modelSelection: targetSelection, followsBotModel: true, approvalMode: "ask", alwaysAllow: [] });
+        .toMatchObject({ modelSelection: targetSelection, followsBotModel: true, approvalMode: "full", alwaysAllow: [] });
       const created = await isolatedApi("POST", `/api/bots/${full.id}/tasks`, { title: "New defaults" });
       expect(created.body.task).toMatchObject({ modelSelection: targetSelection, approvalMode: "ask" });
       const refusedCustom = trustedBots.find(candidate => candidate.approvalMode === "custom")!;
