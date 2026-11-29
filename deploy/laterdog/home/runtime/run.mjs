@@ -174,7 +174,9 @@ async function main() {
           carry.set(MESSAGES_DB, entry);
           saveExclude = excludingAlso(exclude, MESSAGES_DB);
           carriedMessages = true;
-          log("the last save keeps messages.db as last saved: every chat's object holds what was written since, and the next start brings it back from them");
+          const line = "the last save keeps messages.db as last saved: every chat's object holds what was written since, and the next start brings it back from them";
+          log(line);
+          noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
         }
         const options = { scratch: SCRATCH, memoryScratch: MEMORY_SCRATCH, onCopy: (copy) => void saveStatus.copying(copy), exclude: saveExclude, exactScope, carry: carry.size ? carry : null, app: APP, budgetMs: final ? FINAL_SAVE_BUDGET_MS : SAVE_BUDGET_MS, resumeAfter };
         return snapshot(DATA, store, manifest, { ...options, engine: chosenSaveEngine(HEALTH_DIR), parallel: ENGINE_SAVE_PARALLEL }).catch((error) => {
