@@ -905,7 +905,7 @@ import { createContinueOnRoutes } from "./routes/continue-on.ts";
 import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createFullAccessAllRoutes } from "./routes/full-access-all.ts";
-import { FullAccessAllSwitch, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
+import { FullAccessAllSwitch, fullAccessSweep, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
 import { createComputerChangeRoutes } from "./routes/computer-change.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
@@ -11803,7 +11803,6 @@ startPhases.mark("boot", "webhooks and rooms");
 const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAccessForSource };
 const macApprovals = new MacApprovals({ store, notify, file: join(DATA_DIR, "mac-access.json") });
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
-let fullAccessAllTimer: NodeJS.Timeout | undefined;
 
 function dogSupportsFull(bot: BotRecord): boolean {
   return supportsApprovalMode(bot.modelSelection, "full") &&
@@ -11821,11 +11820,9 @@ function applyFullAccessAll(): void {
   for (const bot of move) store.setAllThreadApprovalMode(bot.id, "full");
 }
 
+const fullAccessAllSweep = fullAccessSweep(applyFullAccessAll);
 function scheduleFullAccessAll(): void {
-  if (!fullAccessAll.enabled()) return;
-  clearTimeout(fullAccessAllTimer);
-  fullAccessAllTimer = setTimeout(applyFullAccessAll, 1_500);
-  fullAccessAllTimer.unref();
+  if (fullAccessAll.enabled()) fullAccessAllSweep.soon();
 }
 
 function fullAccessAllView() {
@@ -19114,7 +19111,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) });
-      if (!CLOUD_HOME || cloudOwnerSession(auth)) scheduleFullAccessAll();
+      if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
