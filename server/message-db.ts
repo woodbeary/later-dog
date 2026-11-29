@@ -36,6 +36,7 @@ export interface MessageWrites {
 
 export interface MessageRows {
   put(threadId: string, message: Message, json: string): void;
+  leaf(threadId: string, leafId: string | null): void;
   drop(threadId: string): void;
 }
 
@@ -423,6 +424,14 @@ function threadHasWaitingAskHere(threadId: string): boolean | null {
 }
 
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
+  if (!indexReads || indexReads.mode === "off") return readThreadTailHere(threadId, legacyFile, limit);
+  return indexReads.answer("tail", [threadId], () => readThreadTailHere(threadId, legacyFile, limit), (index) => {
+    const tail = index.tail(threadId, limit);
+    return tail ? { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf, hasMore: tail.hasMore } : undefined;
+  });
+}
+
+function readThreadTailHere(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
   noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT ?")
     .all(threadId, limit + 1) as Array<{ json: string }>;
@@ -586,6 +595,7 @@ export function setActiveLeaf(threadId: string, leafId: string | null): void {
         "ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id",
     )
     .run(threadId, leafId);
+  rowWatch?.leaf(threadId, leafId);
 }
 
 export function latestMessageAts(threadIds: readonly string[]): Map<string, number> {

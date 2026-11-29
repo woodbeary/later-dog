@@ -1215,6 +1215,9 @@ if (chatIndex && homeIndexReads) {
       try { chatIndex.note(threadId, message, json); } catch (error) { console.warn(`[home-index] could not note ${threadId}: ${(error as Error).message}`); }
       chatIndexFeeder?.touch(threadId);
     },
+    leaf: (threadId, leafId) => {
+      try { chatIndex.setLeaf(threadId, leafId); } catch {}
+    },
     drop: (threadId) => {
       try { chatIndex.forget(threadId); } catch {}
       chatIndexFeeder?.forget(threadId);

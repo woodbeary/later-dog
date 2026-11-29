@@ -34,6 +34,8 @@ export interface ThreadLatestRow {
 
 const ATTACHMENT_URL = /\/api\/attachments\/([^"'\\\s?#)<>]+)/g;
 const HEAD_CHARS = 400;
+const TAIL_ROWS = 200;
+const TAIL_BYTES = 1_000_000;
 
 function attachmentNames(message: IndexedMessage, json: string): Set<string> {
   const names = new Set<string>();
@@ -86,6 +88,18 @@ export class ChatIndex {
         fed INTEGER NOT NULL DEFAULT 0,
         count INTEGER NOT NULL DEFAULT 0,
         bytes INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS tails (
+        thread_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (thread_id, id)
+      );
+      CREATE INDEX IF NOT EXISTS tails_order ON tails (thread_id, seq);
+      CREATE TABLE IF NOT EXISTS leaves (
+        thread_id TEXT PRIMARY KEY,
+        leaf TEXT
       );
       CREATE TABLE IF NOT EXISTS seen (
         thread_id TEXT NOT NULL,
@@ -170,6 +184,8 @@ export class ChatIndex {
       this.statement("INSERT INTO seen (thread_id, id, len) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET len = excluded.len").run(threadId, message.id, len);
       this.statement("UPDATE chats SET count = count + ?, bytes = bytes + ? WHERE thread_id = ?").run(before ? 0 : 1, len - (before?.len ?? 0), threadId);
     }
+    if (before) this.statement("UPDATE tails SET json = ? WHERE thread_id = ? AND id = ?").run(json, threadId, message.id);
+    else this.appendTail(threadId, message.id, json);
     this.mark(threadId, message.id, "waiting", message.needsYou?.status === "waiting");
     this.mark(threadId, message.id, "request", message.role === "user" && message.requestPending === true && message.requestCancelled !== true);
     if (openCard(message)) this.statement("INSERT INTO cards (thread_id, id, json) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json").run(threadId, message.id, json);
@@ -184,30 +200,54 @@ export class ChatIndex {
     }
   }
 
+  private appendTail(threadId: string, id: string, json: string): void {
+    const top = this.statement("SELECT COALESCE(MAX(seq), 0) AS top FROM tails WHERE thread_id = ?").get(threadId) as { top: number };
+    this.statement("INSERT INTO tails (thread_id, seq, id, json) VALUES (?, ?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json").run(threadId, Number(top.top) + 1, id, json);
+    this.trimTail(threadId);
+  }
+
+  private trimTail(threadId: string): void {
+    const rows = this.statement("SELECT seq, LENGTH(json) AS len FROM tails WHERE thread_id = ? ORDER BY seq DESC").all(threadId) as Array<{ seq: number; len: number }>;
+    let bytes = 0;
+    let keep = 0;
+    for (const row of rows) {
+      if (keep >= TAIL_ROWS || (keep > 0 && bytes + Number(row.len) > TAIL_BYTES)) break;
+      bytes += Number(row.len);
+      keep += 1;
+    }
+    if (keep < rows.length) this.statement("DELETE FROM tails WHERE thread_id = ? AND seq <= ?").run(threadId, rows[keep]!.seq);
+  }
+
+  setLeaf(threadId: string, leaf: string | null): void {
+    this.statement("INSERT INTO leaves (thread_id, leaf) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET leaf = excluded.leaf").run(threadId, leaf);
+  }
+
+  replaceTail(threadId: string, rows: ReadonlyArray<{ id: string; json: string }>, leaf: string | null): void {
+    this.within(() => {
+      this.statement("DELETE FROM tails WHERE thread_id = ?").run(threadId);
+      rows.forEach((row, index) => this.statement("INSERT OR REPLACE INTO tails (thread_id, seq, id, json) VALUES (?, ?, ?, ?)").run(threadId, index + 1, row.id, row.json));
+      this.trimTail(threadId);
+      this.setLeaf(threadId, leaf);
+    });
+  }
+
+  tail(threadId: string, limit: number): { rows: string[]; hasMore: boolean; leaf: string | null } | null {
+    const kept = this.statement("SELECT json FROM tails WHERE thread_id = ? ORDER BY seq DESC LIMIT ?").all(threadId, limit) as Array<{ json: string }>;
+    const total = this.stats(threadId).count;
+    if (kept.length < Math.min(limit, total)) return null;
+    const leaf = (this.statement("SELECT leaf FROM leaves WHERE thread_id = ?").get(threadId) as { leaf: string | null } | undefined)?.leaf ?? null;
+    return { rows: kept.reverse().map((row) => row.json), hasMore: total > kept.length, leaf };
+  }
+
   private mark(threadId: string, id: string, mark: string, on: boolean): void {
     if (on) this.statement("INSERT OR IGNORE INTO marks (thread_id, id, mark) VALUES (?, ?, ?)").run(threadId, id, mark);
     else this.statement("DELETE FROM marks WHERE thread_id = ? AND mark = ? AND id = ?").run(threadId, mark, id);
-  }
-
-  replaceChat(threadId: string, rows: ReadonlyArray<{ json: string }>, fed: boolean): void {
-    this.within(() => {
-      this.forgetOne(threadId);
-      for (const row of rows) {
-        const message = JSON.parse(row.json) as IndexedMessage;
-        this.noteOne(threadId, message, row.json);
-      }
-      this.statement("INSERT INTO chats (thread_id, fed) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET fed = MAX(fed, excluded.fed)").run(threadId, fed ? 1 : 0);
-    });
   }
 
   feed(threadId: string, rows: ReadonlyArray<{ json: string }>): void {
     this.within(() => {
       for (const row of rows) this.noteOne(threadId, JSON.parse(row.json) as IndexedMessage, row.json);
     });
-  }
-
-  startFeeding(threadId: string): void {
-    this.within(() => this.forgetOne(threadId));
   }
 
   markFed(threadId: string): void {
@@ -219,7 +259,7 @@ export class ChatIndex {
   }
 
   private forgetOne(threadId: string): void {
-    for (const table of ["chats", "seen", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
+    for (const table of ["chats", "seen", "tails", "leaves", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
   }
 
   isFed(threadId: string): boolean {

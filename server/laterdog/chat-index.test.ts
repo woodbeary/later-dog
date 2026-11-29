@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import {
   answerFromHomeIndex,
+  appendMessage,
   closeMessageDb,
   deleteThread,
   hasPendingRequest,
@@ -15,6 +16,7 @@ import {
   openPermissionCards,
   openRequestCards,
   questionCardsCountingDown,
+  readThreadTail,
   threadHasWaitingAsk,
   threadsReferencing,
   updateMessage,
@@ -29,7 +31,7 @@ const msg = (id: string, at: number, extra: Partial<Message> = {}): Message => (
 function homeIndex(chats: string[]) {
   const index = new ChatIndex(":memory:");
   const reads = new IndexReads({ index, knownChats: () => chats });
-  watchMessageRows({ put: (threadId, message, json) => index.note(threadId, message, json), drop: (threadId) => { index.forget(threadId); reads.fedChanged(); } });
+  watchMessageRows({ put: (threadId, message, json) => index.note(threadId, message, json), leaf: (threadId, leaf) => index.setLeaf(threadId, leaf), drop: (threadId) => { index.forget(threadId); reads.fedChanged(); } });
   answerFromHomeIndex(reads);
   for (const chat of chats) index.markFed(chat);
   reads.fedChanged();
@@ -100,6 +102,21 @@ describe("the home's small chat index", () => {
     expect(reads.state().fellBack).toBeGreaterThan(0);
   });
 
+  it("answers a chat's recent messages from its kept tail, and the home's database when the tail is too short", () => {
+    const { reads } = homeIndex(["t"]);
+    reads.setMode("off");
+    for (let i = 1; i <= 250; i += 1) appendMessage("t", msg(`t${i}`, i, { parentId: i > 1 ? `t${i - 1}` : null } as Partial<Message>));
+    const local50 = readThreadTail("t", "/nope", 50);
+    const local240 = readThreadTail("t", "/nope", 240);
+    reads.setMode("compare");
+    readThreadTail("t", "/nope", 50);
+    expect(reads.state()).toMatchObject({ compared: 1, same: 1, differed: 0 });
+    reads.setMode("on");
+    expect(readThreadTail("t", "/nope", 50)).toEqual(local50);
+    expect(readThreadTail("t", "/nope", 240)).toEqual(local240);
+    expect(reads.state()).toMatchObject({ fromIndex: 1, fellBack: 1 });
+  });
+
   it("answers from the home's database for chats it has not been fed yet, and counts it", () => {
     const index = new ChatIndex(":memory:");
     const reads = new IndexReads({ index, knownChats: () => ["a", "b"] });
@@ -115,7 +132,7 @@ describe("the home's small chat index", () => {
     const reads = new IndexReads({ index, knownChats: () => ["a"] });
     reads.setMode("on");
     const object = [msg("a1", 1), msg("a2", 2, { role: "bot", kind: "options", text: null, card: { requestType: "permission", requestId: "q" } } as unknown as Partial<Message>)]
-      .map((message, ord) => ({ json: JSON.stringify(message), ord: ord + 1 }));
+      .map((message, ord) => ({ id: message.id, json: JSON.stringify(message), ord: ord + 1 }));
     let pages = 0;
     const feeder: ChatIndexFeeder = new ChatIndexFeeder({
       reads,
@@ -126,17 +143,18 @@ describe("the home's small chat index", () => {
         pages += 1;
         if (pages === 1) {
           const answered = { ...JSON.parse(object[1]!.json), card: { requestType: "permission", requestId: "q", answered: "deny" } };
-          object[1] = { json: JSON.stringify(answered), ord: 2 };
+          object[1] = { id: "a2", json: JSON.stringify(answered), ord: 2 };
           index.note("a", answered, object[1].json);
           feeder.touch("a");
         }
-        return { rows: object.filter((row) => row.ord > after), more: false };
+        return { rows: object.filter((row) => row.ord > after), more: false, leaf: "a2" };
       },
     });
     await feeder.run();
     expect(index.isFed("a")).toBe(true);
     expect(pages).toBe(2);
     expect(index.openCards()).toEqual([]);
+    expect(index.tail("a", 5)).toEqual({ rows: object.map((row) => row.json), hasMore: false, leaf: "a2" });
     expect(index.stats("a")).toEqual({ count: 2, bytes: object.reduce((sum, row) => sum + row.json.length, 0) });
   });
 });

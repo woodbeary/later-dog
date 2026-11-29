@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ChatIndex, ChatIndexMode } from "./chat-index.ts";
 
-export type IndexQuestion = "latest" | "person" | "cards" | "waiting" | "request" | "refs" | "said";
+export type IndexQuestion = "latest" | "person" | "cards" | "waiting" | "request" | "refs" | "said" | "tail";
 
 export interface IndexReadsState {
   mode: ChatIndexMode;
@@ -23,6 +23,8 @@ export interface IndexReadsOptions {
   now?: () => number;
   log?: (line: string) => void;
 }
+
+const TAIL_ROWS = 200;
 
 const sameAnswer = (left: unknown, right: unknown) => isDeepStrictEqual(normal(left), normal(right));
 
@@ -72,7 +74,7 @@ export class IndexReads {
     return wanted.every((threadId) => fed.has(threadId));
   }
 
-  answer<T>(question: IndexQuestion, chats: readonly string[] | "all", local: () => T, fromIndex: (index: ChatIndex) => T): T {
+  answer<T>(question: IndexQuestion, chats: readonly string[] | "all", local: () => T, fromIndex: (index: ChatIndex) => T | undefined): T {
     if (this.current === "off") return local();
     this.counts.answered += 1;
     const covered = this.covers(chats);
@@ -80,8 +82,10 @@ export class IndexReads {
       if (covered) {
         try {
           const answer = fromIndex(this.options.index);
-          this.counts.fromIndex += 1;
-          return answer;
+          if (answer !== undefined) {
+            this.counts.fromIndex += 1;
+            return answer;
+          }
         } catch (error) {
           this.options.log?.(`[home-index] ${question} answered from the home's own copy: ${(error as Error).message}`);
         }
@@ -93,6 +97,7 @@ export class IndexReads {
     if (!covered) return mine;
     try {
       const theirs = fromIndex(this.options.index);
+      if (theirs === undefined) return mine;
       this.counts.compared += 1;
       if (sameAnswer(mine, theirs)) this.counts.same += 1;
       else {
@@ -123,7 +128,7 @@ export class IndexReads {
 
 export interface ChatIndexFeederOptions {
   reads: IndexReads;
-  objectPages(threadId: string, after: number): Promise<{ rows: Array<{ json: string; ord: number }>; more: boolean }>;
+  objectPages(threadId: string, after: number): Promise<{ rows: Array<{ id: string; json: string; ord: number }>; more: boolean; leaf: string | null }>;
   pending(threadId: string): boolean;
   settle(): Promise<void>;
   knownChats(): string[];
@@ -162,13 +167,18 @@ export class ChatIndexFeeder {
         if (this.options.pending(threadId)) return false;
         this.touched.delete(threadId);
         let after = 0;
+        let tail: Array<{ id: string; json: string }> = [];
+        let leaf: string | null = null;
         for (;;) {
           const page = await this.options.objectPages(threadId, after);
           if (page.rows.length) index.feed(threadId, page.rows);
+          tail = [...tail, ...page.rows].slice(-TAIL_ROWS);
+          leaf = page.leaf;
           if (!page.more || !page.rows.length) break;
           after = page.rows.at(-1)!.ord;
         }
         if (!this.touched.has(threadId)) {
+          index.replaceTail(threadId, tail, leaf);
           index.markFed(threadId);
           this.options.reads.fedChanged();
           return true;
