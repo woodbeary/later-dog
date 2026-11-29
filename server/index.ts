@@ -1,7 +1,7 @@
 import "./laterdog/file-threads.ts";
 import { homeRuntimeBuild } from "./laterdog/home-runtime-build.ts";
 import { cardNeed, forwardNeedsYou } from "./laterdog/delegated-needs-you.ts";
-import { digestLine, digestTurnText, inboxBusy, needsYouReal, proxyStatus, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
+import { digestLine, digestTurnText, FYI_DETAIL, FYI_IN_GROUP, FYI_SENT, fyiBusy, fyiFeedsContext, heldFyi, inboxBusy, needsYouReal, proxyStatus, sentFyi, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
 import { createExecutionReceiptsRoute } from "./routes/execution-receipts.ts";
 import { ExecutionEvidenceTracker } from "./laterdog/execution-evidence.ts";
 import { createExecutionAdviceRoute } from "./routes/execution-advice.ts";
@@ -39,7 +39,7 @@ import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsI
 import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
 import { CLOUD_COMPUTER_BUSY_ERROR } from "../shared/computer-contention.ts";
-import { failedTurnTool } from "../shared/failed-turn.ts";
+import { failedTurnCause, failedTurnTool } from "../shared/failed-turn.ts";
 import { phonePairingLink } from "../shared/pairing-link.ts";
 import { canWorkOnCloud, type CloudEngine } from "../shared/cloud-computer.ts";
 import {
@@ -153,7 +153,8 @@ import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-w
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createJobWake } from "./laterdog/job-wake.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
-import { ContextCarryOn, afterCompaction } from "./laterdog/compaction-continue.ts";
+import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
+import { createStartFreshRoutes } from "./routes/start-fresh.ts";
 import { DECIDE_YOURSELF, REPLY_FIRST_HELD, TurnShape } from "./laterdog/turn-shape.ts";
 import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.ts";
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
@@ -832,7 +833,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, signedInReading, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, signedInReading, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput } from "./laterdog/carry-on.ts";
@@ -880,7 +881,8 @@ import { pushWorthy } from "./laterdog/push-gate.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
-import { engineWillCompact, rebuildNeedsSummary } from "./laterdog/native-compaction.ts";
+import { engineWillCompact, HARNESS_COMPACTING_DRIVERS, rebuildNeedsSummary } from "./laterdog/native-compaction.ts";
+import { compactIdleChat, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
 import { pickedConversationBackUp, RESUME_REJECTED } from "../shared/resume-pickup.ts";
 import { decodeInjectId } from "./drivers/local-inject.ts";
 import { withDroppedSummary } from "./laterdog/rebuild-summary.ts";
@@ -6489,7 +6491,14 @@ const routedRoomReplies = new Map<string, { botId: string; routedBy: RoutedBy }>
 const turnUsage = new Map<string, { input: number; output: number; cachedInput?: number; cachedWrite?: number }>();
 const turnContext = new Map<string, { tokens?: number; window?: number }>();
 const liveContext = new LiveContext();
-const contextCarry = new ContextCarryOn();
+const contextCarry = new ContextCarryOn(CONTEXT_CARRY_TRIES, { offer: (threadId, requestMessageId) => {
+  if (!store.botByThread(threadId)) return;
+  const row = limitRowToReplace(store.activePath(threadId), requestMessageId);
+  const detail = row?.tool?.detail ?? failedTurnCause(row?.tool?.name ?? "") ?? undefined;
+  const tool = { ...startFreshTool(requestMessageId), ...(detail ? { detail } : {}) };
+  if (row) store.patchMessage(threadId, row.id, { tool });
+  else store.appendMessage(threadId, { role: "bot", kind: "activity", tool });
+} });
 const turnShape = new TurnShape();
 const DOG_SETUP_QUESTIONS_MS = 30 * 60_000;
 const dogRests = new DogRestStore(join(DATA_DIR, "dog-rests.json"));
@@ -8688,12 +8697,13 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
     case "runtime.notice":
       pushMessage({ role: "bot", kind: "activity", tool: { name: `notice: ${event.message.slice(0, 240)}`, ok: true } });
       break;
-    case "runtime.error":
-      pushMessage({
-        role: "bot",
-        kind: "activity",
-        tool: failedTurnTool(event.message, { ...event, who: bot?.name ?? speaker?.name, quota: event.quota && { ...event.quota, instanceId: event.providerInstanceId } }),
-      });
+    case "runtime.error": {
+      const tool = failedTurnTool(event.message, { ...event, who: bot?.name ?? speaker?.name, quota: event.quota && { ...event.quota, instanceId: event.providerInstanceId } });
+      const trouble = bot && event.providerInstanceId ? troubleKind({ quota: event.quota, setup: event.setup, message: event.message }) : undefined;
+      if (trouble) accountBattery.noteTrouble(event.providerInstanceId!, trouble, event.threadId, event.message);
+      const earlier = trouble ? earlierTrouble(store.activePath(event.threadId), event.providerInstanceId!, trouble) : undefined;
+      if (earlier) store.patchMessage(event.threadId, earlier.row.id, { tool: foldedTroubleTool(earlier.row.tool ?? {}) });
+      pushMessage({ role: "bot", kind: "activity", tool: earlier ? { ...tool, repeats: earlier.repeats } : tool });
       if (event.setup && bot) {
         store.setTaskActivity(bot.id, event.threadId, "dead");
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
@@ -8701,6 +8711,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
       if (bot) contextCarry.note(event.threadId, event.message);
       break;
+    }
     case "thread.token-usage.updated":
       turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput, cachedWrite: event.cachedWrite });
       if (event.contextTokens !== undefined || event.contextWindow !== undefined) {
@@ -9084,7 +9095,7 @@ function markTaskContextExternallyUpdated(bot: BotRecord, threadId: string): voi
 }
 
 function isContextMessage(m: Message): boolean {
-  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.kind === "compaction" || m.roomRequest?.phase === "result");
+  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.kind === "compaction" || m.roomRequest?.phase === "result" || fyiFeedsContext(m));
 }
 
 function latestCompaction(messages: readonly Message[]) {
@@ -9121,6 +9132,7 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
       : m.roomRequest?.phase === "result" ? teammateReportContext(m.roomRequest.id, bot.id)
         : m.kind === "digest" && m.digest ? digestPromptLine(m.digest, m.from?.name ?? bot.name)
           : m.peerAsk ? peerMessageText(m.peerAsk.name, m.text ?? "")
+            : fyiFeedsContext(m) ? peerMessageText(m.from?.name ?? "a teammate", `FYI, no reply wanted: ${m.fyi!.text}`)
             : m.role !== "user" && m.from ? peerMessageText(m.from.name, transcriptText(m, messagesById, cfg.profile?.name?.trim() || "User"))
               : transcriptText(m, messagesById, cfg.profile?.name?.trim() || "User"),
     keep: m.roomRequest?.phase === "result" || Boolean(m.peerAsk) || (m.role !== "user" && Boolean(m.from)) || (m.role === "user" && m.via === "api"),
@@ -9172,9 +9184,9 @@ async function carrySessionAcross(botId: string, threadId: string, instance: Non
 async function compactConversation(input: {
   bot: BotRecord; threadId: string; generation: string;
   instance: NonNullable<ReturnType<typeof registry.get>>; model: string;
-  excludedIds: ReadonlySet<string>; manual: boolean;
+  excludedIds: ReadonlySet<string>; manual: boolean; idle?: boolean;
 }): Promise<void> {
-  const { bot, threadId, generation, instance, model, excludedIds, manual } = input;
+  const { bot, threadId, generation, instance, model, excludedIds, manual, idle } = input;
   const task = store.taskByThread(bot.id, threadId);
   if (!task || (!manual && cfg.context?.autoCompact === false)) return;
   const messages = store.activePath(threadId);
@@ -9194,6 +9206,7 @@ async function compactConversation(input: {
     modelKnown: instance.models.options.some(option => option.id === model), injectedModel: decodeInjectId(model) !== null, window });
   const startsFresh = Boolean(task.rewound) || isExternalContextMarker(task.lastInstanceId) || engineIsFresh({ instanceId: instance.instanceId,
     lastInstanceId: task.lastInstanceId, resumeCursors: task.resumeCursors, transcript: context.filter(entry => !excludedIds.has(entry.id)) });
+  if (idle && harness) return void await compactIdleNatively({ bot, threadId, generation, instance, model });
   if (harness && !rebuildNeedsSummary({
     startsFresh,
     droppedFromReplay: selectReplay(context, { budgetBytes: cfg.context?.rebuildBytes ?? DEFAULT_REBUILD_BYTES, excludedIds, compaction: record }).dropped,
@@ -9239,6 +9252,51 @@ async function compactConversation(input: {
     if (compactionControllers.get(threadId)?.generation === generation) compactionControllers.delete(threadId);
   }
 }
+
+async function compactIdleNatively(input: { bot: BotRecord; threadId: string; generation: string; instance: NonNullable<ReturnType<typeof registry.get>>; model: string }): Promise<void> {
+  const { bot, threadId, generation, instance, model } = input;
+  const controller = new AbortController();
+  compactionControllers.set(threadId, { generation, controller });
+  try {
+    const { outcome, ms } = await compactIdleChat(instance.adapter, threadId, controller.signal);
+    console.info(idleCompactionLine(threadId, outcome, ms));
+    if (outcome.kind !== "compacted") return;
+    if (outcome.usage) bookTurnUsage(summaryUsageRow({ bot, threadId, instance }, { model, input: outcome.usage.input, output: outcome.usage.output,
+      ...(outcome.usage.cachedInput !== undefined ? { cachedInput: outcome.usage.cachedInput } : {}), ...(typeof outcome.costUsd === "number" ? { costUsd: outcome.costUsd } : {}) }), true, threadId);
+    if (outcome.postTokens) store.showTaskContext(bot.id, threadId, { tokens: outcome.postTokens });
+  } finally {
+    if (compactionControllers.get(threadId)?.generation === generation) compactionControllers.delete(threadId);
+  }
+}
+
+const idleCompactions = new IdleCompactions({
+  facts: async (botId, threadId) => {
+    const task = store.taskByThread(botId, threadId);
+    const selection = task?.modelSelection ?? store.bot(botId)?.modelSelection;
+    const instance = selection ? registry.get(selection.instanceId) : undefined;
+    if (!task || !selection || !instance || (HARNESS_COMPACTING_DRIVERS.has(instance.driverKind) && !instance.adapter.compactIdle)) return undefined;
+    const context = chatContext(task, selection.model);
+    const nativeCompactAt = await instance.adapter.nativeCompactAt?.();
+    return { tokens: context?.tokens, fullAt: compactBudget(context?.window ?? contextWindowFor(selection.model, instance.models), cfg.context?.compactAt, nativeCompactAt) };
+  },
+  free: (botId, threadId) => cfg.context?.autoCompact !== false && !threadBusy(botId, threadId) && !hasQueuedSteeredMessages(botId, threadId) && !awaitingPickup.has(threadId)
+    && !activeGroupTurnForBot(botId) && !botAtThreadCapacity(botId) && !batteryContinuationPending(threadId) && !limitHold.holds(threadId)
+    && (store.taskByThread(botId, threadId)?.activity ?? "idle") === "idle",
+  compact: (botId, threadId) => new Promise<void>((resolve, reject) => {
+    const unread = store.taskByThread(botId, threadId)?.unread === true;
+    startTurn(botId, "Summarize conversation context", { threadId, compactOnly: "idle", cardContinuation: true, onTurnSettled: resolve })
+      .then(() => { if (unread) store.patchTask(botId, threadId, { unread: true }); }, reject);
+  }),
+  log: (line) => console.info(line),
+});
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.started") idleCompactions.started(event.threadId);
+  else if (event.type === "turn.completed" && event.ok) {
+    const owner = store.botByThread(event.threadId);
+    if (owner) idleCompactions.ended(owner.id, event.threadId);
+  }
+});
+idleCompactions.start();
 
 const handoffs = new Handoffs({
   order: (threadId) => store.activePath(threadId).filter(isContextMessage).map((m) => m.id),
@@ -9756,7 +9814,7 @@ async function startTurn(
     via?: "api" | "call";
     relayed?: boolean;
     onDispatchError?: (message: string) => void;
-    compactOnly?: boolean;
+    compactOnly?: boolean | "idle";
     automaticRecoveryAttempted?: boolean;
     accountBatteryReruns?: number;
     continuationSourceGenerations?: string[];
@@ -10019,7 +10077,7 @@ async function startTurn(
       turnPhases.mark(threadId, "saved logs");
       await carrySessionAcross(bot.id, threadId, instance);
       await compactConversation({ bot, threadId, generation: dispatchClaimId, instance, model,
-        excludedIds: new Set([userMessage.id, ...(opts?.excludeMessageIds ?? [])]), manual: opts?.compactOnly === true });
+        excludedIds: new Set([userMessage.id, ...(opts?.excludeMessageIds ?? [])]), manual: opts?.compactOnly === true, idle: opts?.compactOnly === "idle" });
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped during context setup");
       turnPhases.mark(threadId, "context");
       if (opts?.compactOnly) {
@@ -15111,6 +15169,20 @@ ROUTES.push(createContinueOnRoutes({
     },
   }),
 }));
+ROUTES.push(createStartFreshRoutes({
+  task: requestedTaskBot,
+  refusal: cloudThreadRefusal,
+  busy: threadBusy,
+  path: (threadId) => store.activePath(threadId),
+  startFresh: async ({ id, threadId }, rowId, requestMessageId) => {
+    store.patchMessage(threadId, rowId, { tool: { name: STARTING_FRESH_LINE, ok: true } });
+    contextCarry.startedFresh(threadId, requestMessageId);
+    const rerun = () => startTurn(id, START_FRESH_NOTE, { threadId, cardContinuation: true, ...(requestMessageId ? { requestMessageId } : {}) }).catch((error: unknown) => {
+      if (store.botByThread(threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(`Could not start fresh: ${saidBy(error) || "it did not say why"}`) });
+    });
+    await startTurn(id, "Summarize conversation context", { threadId, compactOnly: true, cardContinuation: true, onTurnSettled: () => { void rerun(); } });
+  },
+}));
 ROUTES.push(createUndoRoutes({
   refusal: (auth, threadId, requestId) => cardAnswerRefusal(auth, threadId, requestId, "allow"),
   undo: (auth, res, threadId, requestId) => withDecisionActor(decisionActorFor(auth), () => undoAppliedChange(res, threadId, requestId)),
@@ -16946,6 +17018,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             rework: z.boolean().default(false),
             urgent: z.boolean().default(false),
             reply: z.enum(["none", "result"]).default("result"),
+            fyi: z.boolean().default(false),
           }).safeParse(await readInternalBody());
           if (!parsed.success) return json(res, 400, { error: "Provide 1-4 distinct botIds and a message of 1-4000 characters." });
           const groupId = parsed.data.groupId ?? source?.id;
@@ -16969,7 +17042,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               : roomHandoffProblem(target, address);
             if (eligibility) return json(res, 403, { error: eligibility });
           }
-          const full = targets.flatMap(target => {
+          if (parsed.data.fyi && destination) return json(res, 400, { error: FYI_IN_GROUP });
+          const full = parsed.data.fyi ? [] : targets.flatMap(target => {
             const waiting = destination ? [] : roomHandoffs.waitingFor(target.botId, target.threadId);
             const busy = inboxBusy(store.bot(target.botId)?.name ?? "That teammate", waiting.length, waiting.filter(node => roomHandoffs.senderOf(node) === internalSender.id).length);
             return busy ? [{ botId: target.botId, ...busy }] : [];
@@ -16989,6 +17063,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               approvals: blocked,
             });
             approvalGranted = true;
+          }
+          if (parsed.data.fyi) {
+            const receipts = targets.map((target) => {
+              const recipient = store.bot(target.botId)!;
+              const busy = fyiBusy(recipient.name, store.activePath(recipient.threadId), internalSender.id);
+              if (busy) return peerDeliveryReceipt({ botId: recipient.id, botName: recipient.name, outcome: "failed", detail: busy.text });
+              store.appendMessage(recipient.threadId, heldFyi(internalSender, parsed.data.message));
+              store.appendMessage(address.threadId, sentFyi(internalSender, recipient.name, parsed.data.message));
+              return peerDeliveryReceipt({ botId: recipient.id, botName: recipient.name, outcome: "queued", detail: FYI_DETAIL, threadId: recipient.threadId });
+            });
+            const sent = receipts.some((receipt) => receipt.outcome !== "failed");
+            return json(res, sent ? 200 : 429, { receipts, ...(sent ? { message: FYI_SENT } : { error: receipts.map((receipt) => receipt.detail).join("; ") }) });
           }
           const requestBatchKey = destination ? randomUUID() : undefined;
           const lender = sharedComputerPrincipal(internalCapability) ?? undefined;

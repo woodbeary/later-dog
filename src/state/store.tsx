@@ -532,6 +532,7 @@ export interface ConfigStatus {
     routed?: Record<string, WireAccountRoute>;
     fromNextMessage?: Record<string, WireAccountRoute>;
     ranModel?: Record<string, string>;
+    troubles?: Record<string, Array<{ kind: "usage_limit" | "sign_in" | "rate_limit" | "overloaded"; count: number; chats: number; since: string; last: string; detail?: string }>>;
   };
   localVm: { mode: "shared" | "per-bot" | "pool"; maxInstances: number; idleTimeoutMinutes?: number };
   opencodeGo?: { configured: boolean; providerKeys?: string[] };

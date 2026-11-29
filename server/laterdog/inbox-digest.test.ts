@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DIGEST_LETTER_CHARS, digestBatch, digestLine, digestTurnText, inboxBusy, needsYouReal, proxyStatus, shownActivity, type DigestNode } from "./inbox-digest.ts";
+import { DIGEST_LETTER_CHARS, FYI_WAITING_LIMIT, digestBatch, fyiBusy, fyiFeedsContext, fyiWaiting, heldFyi, sentFyi, digestLine, digestTurnText, inboxBusy, needsYouReal, proxyStatus, shownActivity, type DigestNode } from "./inbox-digest.ts";
 
 const node = (id: string, extra: Partial<DigestNode> = {}): DigestNode =>
   ({ id, botId: "lead", threadId: "lead-chat", parentId: `p-${id}`, status: "queued", createdAt: Number(id.replace(/\D/g, "")) || 0, ...extra });
@@ -57,5 +57,30 @@ describe("lead inbox digest", () => {
     expect(proxyStatus("waiting", false)).toBe("dismissed");
     expect(proxyStatus("answered", true)).toBe("answered");
     expect(proxyStatus(undefined, true)).toBe("dismissed");
+  });
+});
+
+describe("an FYI between dogs", () => {
+  const pip = { id: "pip", name: "Pip", color: "#123456" };
+  it("is filed in the receiver's chat as a note that feeds its next turn without asking for a reply", () => {
+    const held = heldFyi(pip, "the fields are limitsHit and restingUntil");
+    expect(held).toEqual({ role: "bot", kind: "activity", from: { botId: "pip", name: "Pip", color: "#123456" },
+      fyi: { text: "the fields are limitsHit and restingUntil" }, tool: { name: "FYI from Pip", ok: true } });
+    expect(fyiFeedsContext(held)).toBe(true);
+    const sent = sentFyi(pip, "Quill", "the fields are limitsHit and restingUntil");
+    expect(sent.fyi).toEqual({ text: "the fields are limitsHit and restingUntil", to: "Quill" });
+    expect(fyiFeedsContext(sent)).toBe(false);
+    expect(fyiFeedsContext({})).toBe(false);
+  });
+
+  it("counts only notes held since the receiver's last turn, and refuses past the limit", () => {
+    const fyi = (from: string) => ({ role: "bot", kind: "activity", from: { botId: from }, fyi: { text: "x" } });
+    const read = [fyi("pip"), { role: "bot", kind: "text", turnId: "turn" }];
+    expect(fyiWaiting([...read, fyi("pip"), fyi("rook"), { ...fyi("pip"), fyi: { text: "x", to: "Q" } }], "pip")).toEqual({ waiting: 2, fromSender: 1 });
+    const full = Array.from({ length: FYI_WAITING_LIMIT }, (_, i) => fyi(`dog-${i}`));
+    expect(fyiBusy("Quill", full, "pip")?.why).toBe("inbox_full");
+    const mine = Array.from({ length: Math.floor(FYI_WAITING_LIMIT / 3) }, () => fyi("pip"));
+    expect(fyiBusy("Quill", mine, "pip")?.why).toBe("sender_full");
+    expect(fyiBusy("Quill", read, "pip")).toBeNull();
   });
 });

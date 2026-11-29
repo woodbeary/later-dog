@@ -107,3 +107,60 @@ export function shownActivity<T extends string | undefined>(activity: T, busy: b
   if (activity !== "waiting-on-you" || real) return activity;
   return busy ? "working" : "idle";
 }
+
+export const FYI_WAITING_LIMIT = 20;
+
+export const FYI_SENT =
+  "Sent as an FYI: it is added to their chat and read at the start of their next turn. It does not start a turn and nothing comes back, so carry on or finish.";
+
+export const FYI_DETAIL = "added to their chat as an FYI; they read it at the start of their next turn";
+
+export const FYI_IN_GROUP = "An FYI goes to a dog's own chat. In a group chat everyone already reads what you post, so send it there without fyi.";
+
+export interface FyiSender {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface FyiRow {
+  id?: string;
+  role: string;
+  kind: string;
+  turnId?: string;
+  from?: { botId: string };
+  fyi?: { text: string; to?: string };
+}
+
+export function fyiWaiting(path: readonly FyiRow[], senderId: string): { waiting: number; fromSender: number } {
+  const lastTurn = path.findLastIndex((message) => message.role === "bot" && Boolean(message.turnId));
+  const held = path.slice(lastTurn + 1).filter((message) => message.fyi && !message.fyi.to);
+  return { waiting: held.length, fromSender: held.filter((message) => message.from?.botId === senderId).length };
+}
+
+export function fyiBusy(name: string, path: readonly FyiRow[], senderId: string): InboxBusy | null {
+  const { waiting, fromSender } = fyiWaiting(path, senderId);
+  return inboxBusy(name, waiting, fromSender, FYI_WAITING_LIMIT);
+}
+
+export function heldFyi(sender: FyiSender, text: string) {
+  return {
+    role: "bot" as const, kind: "activity" as const,
+    from: { botId: sender.id, name: sender.name, color: sender.color },
+    fyi: { text },
+    tool: { name: `FYI from ${sender.name}`, ok: true as const },
+  };
+}
+
+export function sentFyi(sender: FyiSender, to: string, text: string) {
+  return {
+    role: "bot" as const, kind: "activity" as const,
+    from: { botId: sender.id, name: sender.name, color: sender.color },
+    fyi: { text, to },
+    tool: { name: `FYI to ${to}`, ok: true as const },
+  };
+}
+
+export function fyiFeedsContext(message: { fyi?: { text: string; to?: string } }): boolean {
+  return Boolean(message.fyi?.text && message.fyi.to === undefined);
+}
