@@ -6,11 +6,11 @@ export interface HistoryChatRows {
   leaf: string | null;
 }
 
-export type HistoryReadOutcome = "local" | "object" | "pending" | "mismatch" | "fallback";
+export type HistoryReadOutcome = "local" | "object" | "pending" | "mismatch" | "fallback" | "kept";
 
 export interface HistoryReadsOptions {
   objectChat(threadId: string): Promise<HistoryChatRows>;
-  localChat(threadId: string): HistoryChatRows;
+  localChat(threadId: string): HistoryChatRows & { unsendable?: number };
   pending(threadId: string): boolean;
   settle(threadId: string): Promise<void>;
   cached(threadId: string): boolean;
@@ -29,6 +29,7 @@ export interface HistoryReadsState {
   mismatched: number;
   pending: number;
   fallbacks: number;
+  kept: number;
   lastMismatch: { threadId: string; at: number; detail: string } | null;
   lastError: string | null;
   objectMs: { p50: number; p95: number; max: number; samples: number };
@@ -58,7 +59,7 @@ export class HistoryReads {
   private readonly log: (line: string) => void;
   private readonly inFlight = new Map<string, Promise<HistoryReadOutcome>>();
   private readonly latencies: number[] = [];
-  private readonly counts = { reads: 0, fromObject: 0, matched: 0, mismatched: 0, pending: 0, fallbacks: 0 };
+  private readonly counts = { reads: 0, fromObject: 0, matched: 0, mismatched: 0, pending: 0, fallbacks: 0, kept: 0 };
   private lastMismatch: HistoryReadsState["lastMismatch"] = null;
   private lastError: string | null = null;
 
@@ -122,11 +123,16 @@ export class HistoryReads {
     }
     this.note(this.now() - started);
     if (this.current === "compare") {
+      const local = this.options.localChat(threadId);
+      if (local.unsendable) {
+        this.counts.kept += 1;
+        return "kept";
+      }
       if (this.options.pending(threadId)) {
         this.counts.pending += 1;
         return "pending";
       }
-      let difference = firstDifference(this.options.localChat(threadId), remote);
+      let difference = firstDifference(local, remote);
       if (difference) {
         if (!this.options.pending(threadId)) await this.options.settle(threadId).catch(() => {});
         if (this.options.pending(threadId)) {

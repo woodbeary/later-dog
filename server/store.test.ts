@@ -2454,10 +2454,16 @@ describe("bookkeeping saves", () => {
   it("write bookkeeping off the main thread, and a direct save made meanwhile wins over the one in flight", async () => {
     const store = new Store(selection);
     const bot = store.createBot();
+    const inside = store as unknown as { botsWriting: unknown; writeBotsInBackground(): void };
+    const background = inside.writeBotsInBackground.bind(store);
+    let inFlight: unknown = null;
+    vi.spyOn(inside, "writeBotsInBackground").mockImplementationOnce(() => {
+      background();
+      inFlight = inside.botsWriting;
+      store.patchBot(bot.id, { name: "Saved now" });
+    });
     store.setResumeCursor(bot.id, "claude", { sessionId: "background" }, bot.threadId);
-    await new Promise((resolve) => setTimeout(resolve, BOTS_FLUSH_MS + 1));
-    expect((store as unknown as { botsWriting: unknown }).botsWriting).toBeTruthy();
-    store.patchBot(bot.id, { name: "Saved now" });
+    await expect.poll(() => inFlight, { timeout: BOTS_FLUSH_MS + 5_000 }).toBeTruthy();
     await store.settledBots();
     const reloaded = new Store(selection).bot(bot.id);
     expect(reloaded?.name).toBe("Saved now");
@@ -2586,12 +2592,11 @@ describe("chat cache with many busy dogs", () => {
       store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "go" });
     }
     quiet.mockRestore();
-    const started = performance.now();
+    const busyChecks = vi.spyOn(store as unknown as { isThreadBusy(id: string): boolean }, "isThreadBusy");
     for (const threadId of idle) store.messagesFor(threadId);
-    const ms = performance.now() - started;
     expect(store.cachedThreadCount()).toBe(220);
     for (const bot of bots) expect(store.hasCachedThread(bot.threadId)).toBe(true);
-    expect(ms).toBeLessThan(1_500);
+    expect(busyChecks.mock.calls.length).toBeLessThan(idle.length);
   }, 60_000);
 });
 

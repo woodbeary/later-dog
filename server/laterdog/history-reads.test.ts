@@ -69,6 +69,15 @@ describe("history reads from chat objects", () => {
     expect(reader.state().mismatched).toBe(0);
   });
 
+  it("keeps serving the local copy of a chat holding a message too large for its chat object", async () => {
+    const { reader, installed, reconciled } = reads({ localChat: () => ({ ...chat("a", "b"), unsendable: 1 }) });
+    reader.setMode("compare");
+    expect(await reader.read("t1")).toBe("kept");
+    expect(installed.size).toBe(0);
+    expect(reconciled).toEqual([]);
+    expect(reader.state().kept).toBe(1);
+  });
+
   it("finds missing, extra, reordered messages and a different branch end", () => {
     expect(firstDifference(chat("a", "b", "c"), chat("a", "b"))).toBe("object is missing 1 message(s) from c");
     expect(firstDifference(chat("a"), chat("a", "b"))).toBe("object has 1 more message(s) from b");
