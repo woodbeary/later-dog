@@ -52,16 +52,16 @@ const MAC_MESSAGE_TOOLS = ["send_text", "read_texts", "send_email"];
 const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"];
 
 const BUDGET_BASELINE: Record<string, number> = {
-  "direct": 44667,
-  "direct+voice": 45408,
-  "direct+shared": 49796,
-  "direct+shared+voice": 50537,
-  "direct+skills": 46720,
-  "direct+skills+voice": 47461,
-  "direct+skills+shared": 51749,
-  "direct+skills+shared+voice": 52490,
-  "direct+skills+shared+voice+cloud-home": 59321,
-  "direct+skills+shared+voice+cloud-home+phone": 63351,
+  "direct": 44978,
+  "direct+voice": 45719,
+  "direct+shared": 50107,
+  "direct+shared+voice": 50848,
+  "direct+skills": 46842,
+  "direct+skills+voice": 47583,
+  "direct+skills+shared": 51971,
+  "direct+skills+shared+voice": 52712,
+  "direct+skills+shared+voice+cloud-home": 58791,
+  "direct+skills+shared+voice+cloud-home+phone": 62821,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';

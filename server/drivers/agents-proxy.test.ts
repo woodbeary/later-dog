@@ -479,6 +479,7 @@ describe("agents-proxy MCP surface", () => {
       "vault_secret",
       "coordinate_bots",
       "start_tasks",
+      "stop_all",
       "list_bots",
       "account_usage",
       "switch_account",

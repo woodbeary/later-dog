@@ -25,6 +25,7 @@ const PHRASES: ReadonlyArray<[RegExp, ToolPhrase]> = [
   [/^(?:post_to_room|create_room|manage_room|list_rooms)$/, { done: "Worked in a group", running: "Working in a group" }],
   [/^(?:create_bot)$/, { done: "Made a new dog", running: "Making a new dog" }],
   [/^(?:start_tasks)$/, { done: "Started tasks", running: "Starting tasks" }],
+  [/^(?:stop_all)$/, { done: "Stopped the work it started", running: "Stopping the work it started" }],
   [/^(?:memory_update|memory_log)$/, { done: "Made a note", running: "Making a note" }],
   [/^(?:session_search|session_read)$/, { done: "Looked back through chats", running: "Looking back through chats" }],
   [/^(?:todowrite|todo_write|update_plan|set_plan)$/, { done: "Updated the plan", running: "Updating the plan" }],
