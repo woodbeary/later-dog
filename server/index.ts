@@ -336,6 +336,9 @@ import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStat
 import { createHomeStateRoutes } from "./routes/home-state.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
+import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
+import { warmExecutable } from "./laterdog/warm-executable.ts";
+const ENGINE_PROGRAMS = ["claude", "codex", "gemini", "grok", "agy", "pi"];
 import { coveredHistory } from "./laterdog/history-outbox-db.ts";
 import { ChatIndex } from "./laterdog/chat-index.ts";
 import { ChatIndexFeeder, IndexReads } from "./laterdog/chat-index-reads.ts";
@@ -23400,6 +23403,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   historyWriter?.setMode(coordinatorSetting.history);
   if (coordinatorSetting.history === "object-writer") historyAudit?.start();
   void prefetchWhileRestoring().catch((error) => console.warn(`[home-state] reading recent chats from their objects failed: ${(error as Error).message}`));
+  if (CLOUD_HOME) void Promise.all([readFolderToolAhead(), ...ENGINE_PROGRAMS.map((program) => warmExecutable(program))]).catch(() => {});
   applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());

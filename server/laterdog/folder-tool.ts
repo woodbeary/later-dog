@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DATA_DIR } from "../config.ts";
 
@@ -27,5 +28,18 @@ export function homeFolderTool(env: NodeJS.ProcessEnv = process.env, dataDir = D
 }
 
 export function nativeFolderToolOn(env: NodeJS.ProcessEnv = process.env, dataDir = DATA_DIR): boolean {
-  return homeFolderTool(env, dataDir) !== undefined;
+  if (folderToolSwitchedOff(dataDir)) return false;
+  const info = statSync(env[FOLDER_TOOL_ENV] || PACKAGED_FOLDER_TOOL, { throwIfNoEntry: false });
+  return Boolean(info?.isFile() && info.size > 0);
+}
+
+export async function readFolderToolAhead(env: NodeJS.ProcessEnv = process.env, dataDir = DATA_DIR): Promise<void> {
+  if (folderToolSwitchedOff(dataDir)) return;
+  const path = env[FOLDER_TOOL_ENV] || PACKAGED_FOLDER_TOOL;
+  const info = statSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.size === 0) return;
+  const version = `${info.mtimeMs}:${info.size}:${info.ino}`;
+  if (loaded?.path === path && loaded.version === version) return;
+  const bytes = await readFile(path);
+  loaded = { path, version, bytes };
 }
