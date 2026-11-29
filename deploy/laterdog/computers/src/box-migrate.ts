@@ -40,7 +40,6 @@ export const LEFT_OUT_NAMES = ["node_modules", "Cache", "Code Cache", "GPUCache"
 export const KEEPER_FILES = ["auth.json", ".credentials.json", "oauth_creds.json", "acp_token.json"] as const;
 export const CACHES_CLEARED_WHEN_FULL = [".cache", ".npm/_cacache"] as const;
 export const ROOM_KEPT_BYTES = 256 * 1024 * 1024;
-export const ROOM_WANTED_BYTES = 1024 * 1024 * 1024;
 
 const LIST_SCRIPT = `import os,sys
 home,out=sys.argv[1],sys.argv[2]
@@ -73,10 +72,9 @@ export function packScript(dog: string): string {
     `find . \\( ${prune} \\) -prune -printf '%P\\0' > ${MOVE_DIR}/left 2>/dev/null || true`,
     `find . \\( ${prune} \\) -prune -o \\( -type f -o -type l \\) -printf '%y\\t%s\\t%P\\0' > ${MOVE_DIR}/all 2>/dev/null || true`,
     `left=$( (cat ${MOVE_DIR}/left; printf '') | du -scb --files0-from=- 2>/dev/null | tail -1 | cut -f1 || echo 0)`,
-    `room=$(df -B1 --output=avail ${MOVE_DIR} | tail -1 | tr -d ' ')`,
-    `freed=0; if [ "$room" -lt ${ROOM_WANTED_BYTES} ]; then for c in ${CACHES_CLEARED_WHEN_FULL.map((path) => `"$HOME/${path}"`).join(" ")}; do [ -d "$c" ] && { b=$(du -sb "$c" | cut -f1); rm -rf "$c" && freed=$((freed+b)); }; done; find "$HOME/.config/chromium" -type d \\( -name Cache -o -name 'Code Cache' -o -name GPUCache -o -name ShaderCache -o -name GrShaderCache \\) -prune -exec rm -rf {} + 2>/dev/null || true; room=$(df -B1 --output=avail ${MOVE_DIR} | tail -1 | tr -d ' '); fi`,
-    `budget=0; [ "$room" -lt ${ROOM_WANTED_BYTES} ] && budget=$(( room > ${ROOM_KEPT_BYTES} ? room - ${ROOM_KEPT_BYTES} : 1 ))`,
+    `room=$(df -B1 --output=avail ${MOVE_DIR} | tail -1 | tr -d ' '); budget=$(( room > ${ROOM_KEPT_BYTES} ? room - ${ROOM_KEPT_BYTES} : 1 )); freed=0`,
     `python3 - "$HOME" ${MOVE_DIR} '${KEEPER_FILES.join(",")}' "$budget" > ${MOVE_DIR}/counts <<'LATERDOG_LIST'\n${LIST_SCRIPT}LATERDOG_LIST`,
+    `if grep -q '^skipped [1-9]' ${MOVE_DIR}/counts; then for c in ${CACHES_CLEARED_WHEN_FULL.map((path) => `"$HOME/${path}"`).join(" ")}; do [ -d "$c" ] && { b=$(du -sb "$c" | cut -f1); rm -rf "$c" && freed=$((freed+b)); }; done; find "$HOME/.config/chromium" -type d \\( -name Cache -o -name 'Code Cache' -o -name GPUCache -o -name ShaderCache -o -name GrShaderCache \\) -prune -exec rm -rf {} + 2>/dev/null || true; room=$(df -B1 --output=avail ${MOVE_DIR} | tail -1 | tr -d ' '); budget=$(( room > ${ROOM_KEPT_BYTES} ? room - ${ROOM_KEPT_BYTES} : 1 )); python3 - "$HOME" ${MOVE_DIR} '${KEEPER_FILES.join(",")}' "$budget" > ${MOVE_DIR}/counts <<'LATERDOG_LIST'\n${LIST_SCRIPT}LATERDOG_LIST\nfi`,
     `[ -s ${MOVE_DIR}/list ] || { echo 'none'; exit 0; }`,
     "profile=$HOME/.config/chromium",
     "sites=$(python3 -c \"import sqlite3,sys,glob\nn=set()\nfor f in glob.glob(sys.argv[1]+'/*/Cookies')+glob.glob(sys.argv[1]+'/*/Network/Cookies'):\n  try:\n    c=sqlite3.connect('file:'+f+'?mode=ro&immutable=1',uri=True)\n    n.update(r[0].lstrip('.') for r in c.execute('select distinct host_key from cookies'))\n  except Exception: pass\nprint(len(n))\" \"$profile\" 2>/dev/null || echo 0)",
