@@ -16,8 +16,7 @@ export const ENGINE_SAVE_PARALLEL = 32;
 
 export class SaveEngineFailed extends Error {}
 
-const remembered = new WeakMap();
-let rememberedFile = null;
+let remembered = null;
 
 async function remember(manifest, output, folder) {
   const kept = join(folder, "..", `laterdog-save-entries-${process.pid}-${Date.now()}.json`);
@@ -26,9 +25,8 @@ async function remember(manifest, output, folder) {
   } catch {
     return;
   }
-  if (rememberedFile) await rm(rememberedFile, { force: true }).catch(() => {});
-  rememberedFile = kept;
-  remembered.set(manifest, kept);
+  if (remembered) await rm(remembered.file, { force: true }).catch(() => {});
+  remembered = { manifest, file: kept };
 }
 
 export function chosenSaveEngine(folder, { engine = SAVE_ENGINE, exists = existsSync, read = readFileSync } = {}) {
@@ -95,7 +93,7 @@ export async function engineSnapshot(root, store, previous, { engine = SAVE_ENGI
   const folder = await mkdtemp(join(work, "laterdog-save-")).catch((error) => { throw new SaveEngineFailed(`the save engine has no room to start: ${failureReason(error)}`); });
   const served = store.pieces ? null : await servedPieces(store);
   try {
-    const known = previous ? remembered.get(previous) : undefined;
+    const known = previous && remembered?.manifest === previous && existsSync(remembered.file) ? remembered.file : undefined;
     const previousFile = previous ? known ?? join(folder, "previous.json") : null;
     const output = join(folder, "entries.json");
     const requestFile = join(folder, "request.json");
