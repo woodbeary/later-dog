@@ -143,7 +143,7 @@ export function archiveScript(dog: string): string {
   ].join("\n");
   return [
     "set -euo pipefail",
-    `rm -rf ${ARCHIVE_DIR} && mkdir -p ${ARCHIVE_DIR}`,
+    `mkdir -p ${ARCHIVE_DIR} && rm -rf ${ARCHIVE_DIR}/*`,
     "cd \"$HOME\"",
     "as=(); sudo -n true 2>/dev/null && as=(sudo -n)",
     `"\${as[@]}" find . \\( ${prune} \\) -prune -printf '%P\\0' > ${ARCHIVE_DIR}/left 2>/dev/null || true`,
@@ -168,11 +168,27 @@ export function archiveScript(dog: string): string {
   ].join("\n");
 }
 
+export const ARCHIVE_ROOM_BYTES = 512 * 1024 * 1024;
+export const ARCHIVE_MEMORY_BYTES = 1024 * 1024 * 1024;
+export const ARCHIVE_PLACES = [ARCHIVE_DIR, ARCHIVE_RUN] as const;
+
+export function archiveRoom(): string {
+  const caches = CACHES_CLEARED_WHEN_FULL.map((path) => `"$HOME/${path}"`).join(" ");
+  return [
+    `[ -f ${ARCHIVE_RUN}/pid ] && kill -- -"$(cat ${ARCHIVE_RUN}/pid)" 2>/dev/null; true`,
+    `rm -rf ${ARCHIVE_PLACES.join(" ")} ${ARCHIVE_PLACES.map((path) => `/dev/shm/${path.split("/").pop()}`).join(" ")}`,
+    `room=$(df -B1 --output=avail /tmp | tail -1 | tr -d ' ')`,
+    `if [ "\${room:-0}" -lt ${ARCHIVE_ROOM_BYTES} ]; then for c in ${caches}; do rm -rf "$c"; done; find "$HOME/.config/chromium" -type d \\( -name Cache -o -name 'Code Cache' -o -name GPUCache -o -name ShaderCache -o -name GrShaderCache \\) -prune -exec rm -rf {} + 2>/dev/null; true; fi`,
+    `memory=$(df -B1 --output=avail /dev/shm 2>/dev/null | tail -1 | tr -d ' ')`,
+    `if [ "\${memory:-0}" -gt ${ARCHIVE_MEMORY_BYTES} ]; then ${ARCHIVE_PLACES.map((path) => `mkdir -p /dev/shm/${path.split("/").pop()} && ln -sfn /dev/shm/${path.split("/").pop()} ${path}`).join(" && ")}; else mkdir -p ${ARCHIVE_PLACES.join(" ")}; fi`,
+  ].join("\n");
+}
+
 export function detachedArchive(dog: string): string {
   return [
-    `rm -rf ${ARCHIVE_RUN} && mkdir -p ${ARCHIVE_RUN}`,
+    archiveRoom(),
     `cat > ${ARCHIVE_RUN}/archive.sh <<'LATERDOG_ARCHIVE'\n${archiveScript(dog)}\nLATERDOG_ARCHIVE`,
-    `nohup setsid bash -c 'bash ${ARCHIVE_RUN}/archive.sh > ${ARCHIVE_RUN}/out 2> ${ARCHIVE_RUN}/err; echo $? > ${ARCHIVE_RUN}/rc' >/dev/null 2>&1 &`,
+    `nohup setsid bash -c 'echo $$ > ${ARCHIVE_RUN}/pid; bash ${ARCHIVE_RUN}/archive.sh > ${ARCHIVE_RUN}/out 2> ${ARCHIVE_RUN}/err; echo $? > ${ARCHIVE_RUN}/rc' >/dev/null 2>&1 &`,
     "echo started",
   ].join("\n");
 }
@@ -398,7 +414,7 @@ async function archiveComputer(input: { computer: MovableComputer; computerId: s
   const stored = await input.bucket.get(key);
   const [hashed, counted] = stored ? stored.body.tee() : [null, null];
   const [check, tar] = hashed && counted ? await Promise.all([digest(hashed), countTar(counted, input.dog).catch(() => null)]) : ["", null];
-  await input.computer.exec({ command: `rm -rf ${ARCHIVE_DIR} ${ARCHIVE_RUN}`, timeoutMs: 60_000 }).catch(() => undefined);
+  await input.computer.exec({ command: `rm -rf ${ARCHIVE_PLACES.join(" ")} ${ARCHIVE_PLACES.map((path) => `/dev/shm/${path.split("/").pop()}`).join(" ")}`, timeoutMs: 60_000 }).catch(() => undefined);
   if (check !== found.sha256 || stored?.size !== found.bytes) {
     await input.bucket.delete(key);
     return failed(502, "checksum_mismatch", "The copied state did not match the computer's checksum and was removed.");

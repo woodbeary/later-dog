@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { ARCHIVE_DIR, archivePart, archiveScript, awake, moveProfile, moveRecordKey, retirementCheck, runArchive, storedPackages, type MovableComputer, type MoveRecord } from "../src/box-migrate";
+import { ARCHIVE_DIR, archivePart, archiveRoom, archiveScript, detachedArchive, awake, moveProfile, moveRecordKey, retirementCheck, runArchive, storedPackages, type MovableComputer, type MoveRecord } from "../src/box-migrate";
 import { bootLimit, PATIENT_BOOT_MS } from "../src/boot-limit";
 import { profileKey } from "../src/box-routes";
 
@@ -31,6 +31,16 @@ describe("copying an already moved computer whole", () => {
     expect(script).toContain("-ge 3 ]; do sleep 1");
     expect(script).toContain("--transform 's,^,dog-1/home/,S'");
     expect(script).not.toContain("rm -rf \"$c\"");
+  });
+
+  it("on a full disk keeps its work files in memory, clears only caches it never copies, and stops an earlier run first", () => {
+    const room = archiveRoom();
+    expect(room).toContain('kill -- -"$(cat /tmp/laterdog-box-archive-run/pid)"');
+    expect(room).toContain(`-lt ${512 * 1024 * 1024} ]; then for c in "$HOME/.cache" "$HOME/.npm/_cacache"; do rm -rf "$c"; done`);
+    expect(room).toContain("ln -sfn /dev/shm/laterdog-box-archive /tmp/laterdog-box-archive");
+    expect(detachedArchive("dog-1").indexOf(room)).toBe(0);
+    expect(detachedArchive("dog-1")).toContain("echo $$ > /tmp/laterdog-box-archive-run/pid");
+    expect(archiveScript("dog-1")).toContain(`mkdir -p ${ARCHIVE_DIR} && rm -rf ${ARCHIVE_DIR}/*`);
   });
 
   it("uploads each part in order as it appears, removes it from the computer, and stops when the packing ends", async () => {
