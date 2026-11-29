@@ -866,7 +866,7 @@ export function searchMessages(query: string, limit = 40, threadId?: string): Se
 
 export async function searchMessagesAsync(query: string, limit = 40, threadId?: string): Promise<SearchHit[]> {
   if (!query.trim()) return [];
-  await whenMessagesMirrorReady();
+  if (!messagesMirrorReady()) await whenMessagesMirrorReady();
   searchWorker ??= new MessageSearchWorker(DB_FILE());
   return searchWorker.search(query, limit, threadId);
 }
@@ -991,7 +991,7 @@ async function readOffThread<T>(read: ReadQuery | null): Promise<T[]> {
 
 async function readAllOffThread(reads: ReadQuery[]): Promise<unknown[][]> {
   if (!reads.length) return [];
-  await whenMessagesMirrorReady();
+  if (!messagesMirrorReady()) await whenMessagesMirrorReady();
   recallWorker ??= new MessageSearchWorker(DB_FILE(), RECALL_BUDGET_MS);
   return recallWorker.read(reads);
 }
@@ -1104,7 +1104,7 @@ export function removeMemoryFile(botId: string, path: string): void {
 
 export async function readForIndex(reads: ReadQuery[]): Promise<unknown[][]> {
   if (!reads.length) return [];
-  await whenMessagesMirrorReady();
+  if (!messagesMirrorReady()) await whenMessagesMirrorReady();
   indexWorker ??= new MessageSearchWorker(DB_FILE(), 10_000);
   return indexWorker.read(reads);
 }
