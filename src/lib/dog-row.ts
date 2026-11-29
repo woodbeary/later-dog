@@ -1,11 +1,9 @@
 import { currentTaskBot, visibleMessages, type AppState, type Bot } from "@/state/store";
-import { helpersLine, stepPhrase, liveStep, type LiveStep } from "../../shared/step-words";
-import type { NativeRun } from "../../shared/native-runs";
-import { workLine } from "./work-line";
+import { helpersLine, stepPhrase, type LiveStep } from "../../shared/step-words";
 import { botShowsUnread } from "./bot-unread";
-import { sidebarWorkLine } from "./work-state";
+import { sidebarWorkLine, somethingRunsFor } from "./work-state";
 
-export type RowDot = "waiting" | "unread";
+export type RowDot = "working" | "waiting" | "unread";
 
 export interface DogRowFacts {
   waiting: boolean;
@@ -26,17 +24,16 @@ function liveStepOf(bot: Bot): LiveStep | null {
   return ((task ?? bot) as Stepped).step ?? null;
 }
 
-export function dogRowFacts(bot: Bot, pendingQueued: AppState["pendingQueued"], run?: NativeRun): DogRowFacts {
+export function dogRowFacts(bot: Bot, pendingQueued: AppState["pendingQueued"]): DogRowFacts {
   const current = currentTaskBot(bot);
   const waiting = current.activity === "waiting-on-you" || visibleMessages(current).some((message) => message.needsYou?.status === "waiting");
   const working = !waiting && (Boolean(current.busy) || current.activity === "working");
   const teammates = !waiting && !working && Boolean(current.waitingForTeammates);
   const queued = Boolean(pendingQueued[bot.threadId]?.length);
   const unread = botShowsUnread(bot);
-  const live = liveStep(run) ?? liveStepOf(bot);
-  const turnKey = `${bot.threadId}:${current.turnStartedAt ?? run?.id ?? "live"}`;
-  const line = workLine({ working, run, step: live, work: current.work, sideJobs: 0, now: Date.now(), turnKey });
+  const live = liveStepOf(bot);
   const helpers = waiting ? null : helpersLine(current.waitingOn ?? []);
+  const busy = !waiting && (working || somethingRunsFor(current));
   return {
     waiting,
     working,
@@ -44,8 +41,8 @@ export function dogRowFacts(bot: Bot, pendingQueued: AppState["pendingQueued"], 
     queued,
     unread,
     work: waiting ? null : sidebarWorkLine(current.work),
-    step: working ? (line?.kind === "step" ? line.phrase : live ? stepPhrase(live.kind, turnKey) : stepPhrase("working", turnKey)) : null,
+    step: working ? (live ? stepPhrase(live.kind, live.id) : stepPhrase("working", "")) : null,
     helperAsk: helpers?.needsYou ? helpers.text : null,
-    dot: waiting || helpers?.needsYou ? "waiting" : unread ? "unread" : null,
+    dot: waiting ? "waiting" : busy ? "working" : unread ? "unread" : null,
   };
 }
