@@ -18,6 +18,7 @@ import {
   openPermissionCards,
   openRequestCards,
   questionCardsCountingDown,
+  readThread,
   readThreadTail,
   threadHasWaitingAsk,
   threadsReferencing,
@@ -118,6 +119,23 @@ describe("the home's small chat index", () => {
     expect(readThreadTail("t", "/nope", 240)).toEqual(local240);
     expect(readThreadTail("t", "/nope", 0)).toEqual(readThreadTail("t", "/nope", 0));
     expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 1 });
+  });
+
+  it("reads a whole chat from its kept tail when the tail holds all of it, and a longer chat from the home's database", () => {
+    const { reads } = homeIndex(["s", "l"]);
+    reads.setMode("off");
+    for (let i = 1; i <= 3; i += 1) appendMessage("s", msg(`s${i}`, i, { parentId: i > 1 ? `s${i - 1}` : null } as Partial<Message>));
+    for (let i = 1; i <= 250; i += 1) appendMessage("l", msg(`l${i}`, i, { parentId: i > 1 ? `l${i - 1}` : null } as Partial<Message>));
+    const small = readThread("s", "/nope");
+    const long = readThread("l", "/nope");
+    reads.setMode("compare");
+    readThread("s", "/nope");
+    expect(reads.state()).toMatchObject({ compared: 1, same: 1, differed: 0 });
+    reads.setMode("on");
+    expect(readThread("s", "/nope")).toEqual(small);
+    expect(readThread("l", "/nope")).toEqual(long);
+    expect(reads.state()).toMatchObject({ fromIndex: 1, fellBack: 1 });
+    expect(reads.state().fellBackBy.whole).toEqual({ notFed: 0, unanswered: 1 });
   });
 
   it("remembers who last wrote in a chat as a person, leaving out dogs' asks", () => {

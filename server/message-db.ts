@@ -520,7 +520,7 @@ function noteMirrorRead(): void {
 
 function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRows {
   const tail = indexReads?.index.isFed(threadId) ? indexReads.index.tail(threadId, limit) : null;
-  if (tail && (limit < Number.MAX_SAFE_INTEGER || !tail.hasMore)) {
+  if (tail && (limit < WHOLE_CHAT || !tail.hasMore)) {
     noteWindowRead(false);
     return { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf, hasMore: tail.hasMore };
   }
@@ -528,8 +528,20 @@ function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRow
   throw new HistoryMirrorRestoring(`this chat is not readable yet: the home is still bringing back its chat history`);
 }
 
+const WHOLE_CHAT = Number.MAX_SAFE_INTEGER;
+
+function wholeChatFromIndex(index: ChatIndex, threadId: string): ThreadRows | undefined {
+  const tail = index.tail(threadId, WHOLE_CHAT);
+  return tail && !tail.hasMore ? { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf } : undefined;
+}
+
 export function readThread(threadId: string, legacyFile: string): ThreadRows {
-  if (db() && mirrorPlace === "window") return wholeChatWhileRestoring(threadId, Number.MAX_SAFE_INTEGER);
+  if (db() && mirrorPlace === "window") return wholeChatWhileRestoring(threadId, WHOLE_CHAT);
+  if (indexReads && indexReads.mode !== "off") return indexReads.answer("whole", [threadId], () => readThreadHere(threadId, legacyFile), (index) => wholeChatFromIndex(index, threadId));
+  return readThreadHere(threadId, legacyFile);
+}
+
+function readThreadHere(threadId: string, legacyFile: string): ThreadRows {
   noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid")
     .all(threadId) as Array<{ json: string }>;

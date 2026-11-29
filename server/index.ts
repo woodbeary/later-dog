@@ -1234,12 +1234,23 @@ const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
   knownChats: () => store.knownThreadIds(),
   log: (line) => console.log(line),
 }) : null;
+const homeIndexWatchFrom = Date.now();
+function startedSinceIndexWatch(threadId: string): boolean {
+  const bot = store.botByThread(threadId);
+  const task = bot ? store.taskByThread(bot.id, threadId) : store.groupByThread(threadId)?.tasks?.find((candidate) => candidate.threadId === threadId);
+  return typeof task?.createdAt === "number" && task.createdAt >= homeIndexWatchFrom;
+}
 if (chatIndex && homeIndexReads) {
   watchMessageRows({
     put: (threadId, message, json) => {
       try { chatIndex.note(threadId, message, json); } catch (error) { console.warn(`[home-index] could not note ${threadId}: ${(error as Error).message}`); }
       chatIndexFeeder?.touch(threadId);
-      if (!chatIndex.isFed(threadId)) chatIndexFeeder?.soon(threadId);
+      if (!chatIndex.isFed(threadId)) {
+        if (startedSinceIndexWatch(threadId)) {
+          chatIndex.markFed(threadId);
+          homeIndexReads.fedChanged();
+        } else chatIndexFeeder?.soon(threadId);
+      }
     },
     leaf: (threadId, leafId) => {
       try { chatIndex.setLeaf(threadId, leafId); } catch {}
