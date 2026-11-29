@@ -47,6 +47,25 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   return { op: "method_not_allowed", allow: ["POST", "DELETE"] };
 }
 
+export const KEEP_OPEN_MS = 20_000;
+
+export function keptOpenJson(answer: Promise<unknown>, everyMs = KEEP_OPEN_MS): Response {
+  const encoder = new TextEncoder();
+  let timer = 0;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      timer = setInterval(() => controller.enqueue(encoder.encode(" ")), everyMs);
+      void answer.then((value) => {
+        clearInterval(timer);
+        controller.enqueue(encoder.encode(JSON.stringify(value)));
+        controller.close();
+      });
+    },
+    cancel() { clearInterval(timer); },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+
 export function personalBox(namespace: DurableObjectNamespace<PersonalBox>, person: string): DurableObjectStub<PersonalBox> {
   return namespace.get(namespace.idFromName(`box:${person}`));
 }
@@ -88,8 +107,10 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     case "move": {
       if (!COMPUTER_ID.test(route.computer)) return apiError(NOT_YOURS);
       if (!(await owner.computers()).some((view) => view.id === route.computer)) return apiError(NOT_YOURS);
-      const moved = await moveProfile({ computer: owner.computer(route.computer), computerId: route.computer, dog: route.dog, person, bucket: place.state });
-      return moved.ok ? json({ moved }) : json({ error: { code: moved.code, message: moved.message } }, moved.status);
+      const moving = moveProfile({ computer: owner.computer(route.computer), computerId: route.computer, dog: route.dog, person, bucket: place.state })
+        .then((moved) => moved.ok ? { moved } : { error: { code: moved.code, message: moved.message, status: moved.status } })
+        .catch((error: unknown) => ({ error: { code: "move_failed", message: error instanceof Error ? error.message : String(error), status: 500 } }));
+      return keptOpenJson(moving);
     }
     case "profiles":
       return json({ profiles: await box.saved() });
