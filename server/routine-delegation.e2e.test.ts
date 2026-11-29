@@ -86,10 +86,13 @@ describe("a routine asking another dog through the isolated harness", () => {
   it("asks a busy dog, waits, resumes the same run, and both conversations show the exchange", async () => {
     const peerThread = await peerThreadId();
     await control(["send", "--bot", peer.id, "--text", "An existing task occupies the peer."]);
-    expect((await dump(peerThread)).systemPrompt).not.toContain("Do this routine now.");
+    const peerLaunch = await dump(peerThread);
+    expect(peerLaunch.systemPrompt).not.toContain("Do this routine now.");
+    expect(JSON.stringify(peerLaunch.prompt ?? "")).not.toContain("Do this routine now.");
     const run = await start();
     const launched = await dump(run.threadId);
-    expect(launched.systemPrompt).toContain("Do this routine now.");
+    expect(JSON.stringify(launched.prompt)).toContain("Do this routine now.");
+    expect(launched.systemPrompt).not.toContain("Do this routine now.");
     expect(launched.systemPrompt).toContain("coordinate_bots");
     const receipt = await coordinate(run.threadId);
     finish(run.threadId);

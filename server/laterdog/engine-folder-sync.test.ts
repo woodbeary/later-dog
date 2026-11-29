@@ -1,6 +1,7 @@
 import { releaseGuestProject } from "./engine-folder-release.ts";
 import {
   existsSync,
+  readdirSync,
   mkdtempSync,
   mkdirSync,
   linkSync,
@@ -340,7 +341,7 @@ describe("assigned working folders on guest computers", () => {
     for (const entry of files) expect(existsSync(join(workspace, entry.path))).toBe(true);
   });
 
-  it("preserves an untracked writable memory conflict without choosing either copy", async () => {
+  it("keeps the durable copy of an untracked writable memory conflict and the computer\u2019s copy beside it, so the folder still opens", async () => {
     const f = await fixture();
     const data = join(f.dir, "data");
     const workspace = join(data, ".laterdog", "workspaces", "dog");
@@ -352,12 +353,17 @@ describe("assigned working folders on guest computers", () => {
     await publishInitialWorkFolder(f.src, store);
     const before = await store.head();
 
-    await expect(syncFolder({ path: workspace, grant }, f.state, undefined, undefined, data)).rejects.toThrow("changed on both");
-    expect(await store.head()).toEqual(before);
-    expect(readFileSync(join(workspace, "MEMORY.md"), "utf8")).toBe("local edit");
+    await syncFolder({ path: workspace, grant }, f.state, undefined, undefined, data);
+    expect((await store.head())?.revision).not.toBe(before?.revision);
+    expect(readFileSync(join(workspace, "MEMORY.md"), "utf8")).toBe("published");
+    const kept = readdirSync(workspace).filter((name) => name.startsWith("MEMORY.md.computer-") && name.endsWith(".preserved"));
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(join(workspace, kept[0]!), "utf8")).toBe("local edit");
+    await syncFolder({ path: workspace, grant }, f.state, undefined, undefined, data);
+    expect(readdirSync(workspace).filter((name) => name.endsWith(".preserved"))).toHaveLength(1);
   });
 
-  it("merges disjoint writers and preserves conflicting working files and durable history across retries", async () => {
+  it("merges disjoint writers, keeps both sides of a conflicting working file, and preserves durable history", async () => {
     const f = await fixture();
     writeFileSync(join(f.src, "same"), "base");
     await publishInitialWorkFolder(f.src, f.store);
@@ -369,11 +375,15 @@ describe("assigned working folders on guest computers", () => {
     expect(readFileSync(join(f.left, "b"), "utf8")).toBe("right");
     writeFileSync(join(f.left, "same"), "from-a");
     writeFileSync(join(f.right, "same"), "from-b");
+    await f.syncA();
+    const merged = await f.syncB();
+    expect(readFileSync(join(f.right, "same"), "utf8")).toBe("from-a");
+    const kept = readdirSync(f.right).filter((name) => name.startsWith("same.computer-") && name.endsWith(".preserved"));
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(join(f.right, kept[0]!), "utf8")).toBe("from-b");
     const winner = await f.syncA();
-    await expect(f.syncB()).rejects.toThrow("both");
-    await expect(f.syncB()).rejects.toThrow("both");
-    expect(readFileSync(join(f.right, "same"), "utf8")).toBe("from-b");
-    expect((await f.store.head())?.revision).toBe(winner.revision);
+    expect(winner.revision).toBe(merged.revision);
+    expect(readFileSync(join(f.left, kept[0]!), "utf8")).toBe("from-b");
     const gone = await fetch(f.base + "/commit", {
       method: "POST",
       headers: { authorization: "Bearer " + f.owner },

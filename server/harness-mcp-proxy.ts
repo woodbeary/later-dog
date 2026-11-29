@@ -1,11 +1,13 @@
 import { pathToFileURL } from "node:url";
 
+import { MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV, tokenFromEnv } from "./laterdog/comms-token-file.ts";
 import { MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_PENDING, failure, harnessMcpRequest, parseHarnessMcpKind, type HarnessMcpKind, type RpcId } from "./harness-mcp-request.ts";
 
 export { harnessMcpRequest, type HarnessMcpKind } from "./harness-mcp-request.ts";
 
 function run(kind: HarnessMcpKind): void {
-  const connection = { url: process.env.LATERDOG_HARNESS_URL ?? "", token: process.env.LATERDOG_MCP_TOKEN ?? "", kind };
+  const token = tokenFromEnv(process.env, MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV);
+  const connection = () => ({ url: process.env.LATERDOG_HARNESS_URL ?? "", token: token(), kind });
   let input = Buffer.alloc(0);
   let pending = 0;
   const output = (message: unknown) => {
@@ -36,7 +38,7 @@ function run(kind: HarnessMcpKind): void {
         continue;
       }
       pending++;
-      void harnessMcpRequest(frame, connection).then(output).finally(() => { pending--; });
+      void harnessMcpRequest(frame, connection()).then(output).finally(() => { pending--; });
     }
     if (input.length > MAX_INPUT_BYTES) { process.stdin.destroy(); process.exitCode = 1; }
   });

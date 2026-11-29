@@ -18,6 +18,16 @@ async function listen(server: Server): Promise<string> {
 }
 
 describe("asking a mounted working folder before touching it", () => {
+  it("answers no at once, without looking, for a folder the mount guard is cooling off", async () => {
+    let probes = 0;
+    const gate = createMountedFolderGate({ probe: async () => { probes += 1; }, active: () => true, unavailable: (path) => path.endsWith("/down") });
+    const began = Date.now();
+    await expect(gate.answers("/data/.laterdog/workspaces/down")).resolves.toBe(false);
+    expect(Date.now() - began).toBeLessThan(50);
+    expect(probes).toBe(0);
+    await expect(gate.answers("/data/.laterdog/workspaces/up")).resolves.toBe(true);
+  });
+
   it("lets a folder that answers through at once", async () => {
     const gate = createMountedFolderGate({ probe: async () => ({}), active: () => true });
     await expect(gate.require("/data/.laterdog/workspaces/a")).resolves.toBeUndefined();

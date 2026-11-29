@@ -515,6 +515,13 @@ const playTurn = async (prompt: JsonValue, late = false) => {
     process.exit(1);
   }
 
+  const killedOnce = process.env.FAKE_CLAUDE_KILLED_ONCE;
+  if (killedOnce && !existsSync(killedOnce)) {
+    writeFileSync(killedOnce, String(process.pid));
+    out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools });
+    await new Promise((resolve) => process.stdout.write("", resolve));
+    process.kill(process.pid, "SIGKILL");
+  }
   if (mode === "exit-early") {
     process.stderr.write("fake-claude: simulated crash before result\n");
     process.exit(3);

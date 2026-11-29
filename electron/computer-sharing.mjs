@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createSharedCua, executeSharedOperation, personalSecretPaths, SCREEN_FRAME, SHARED_ACTIONS, sharedComputerError, stopSharedCommands, warmSharedCommands } from "./shared-computer-access.mjs";
 import { createLendingActivity, describeSharedOperation } from "./lending-activity.mjs";
-import { droppedPollRetryMs } from "./lending-poll.mjs";
+import { deliverResult, droppedPollRetryMs, LEASE_BLIP_MS, linkBlip } from "./lending-poll.mjs";
 import { cuaOffReason } from "./cua-grant.mjs";
 import { withConsentCheck } from "./mac-consent.mjs";
 
@@ -353,15 +353,23 @@ export function createComputerSharing({
             const jobAbort = new AbortController();
             const jobSignal = AbortSignal.any([signal, jobAbort.signal]);
             let leasing = false;
+            let leaseLostAt = 0;
             let control;
             const lease = async () => {
               if (leasing) return;
               leasing = true;
               try {
                 await gate();
-                if (!(await call("lease", { jobId: job.id })).active) jobAbort.abort();
-                await control?.renew();
-              } catch { jobAbort.abort(); }
+                const { active: still } = await call("lease", { jobId: job.id });
+                leaseLostAt = 0;
+                if (!still) jobAbort.abort();
+              } catch (error) {
+                if (error instanceof Paused || !linkBlip(error)) jobAbort.abort();
+                else if (!leaseLostAt) leaseLostAt = Date.now();
+                else if (Date.now() - leaseLostAt > LEASE_BLIP_MS) jobAbort.abort();
+              }
+              try { if (!jobAbort.signal.aborted) await control?.renew(); }
+              catch { jobAbort.abort(); }
               finally { leasing = false; }
             };
             const firstLease = lease().finally(polledAgain);
@@ -404,7 +412,7 @@ export function createComputerSharing({
               env, action: job.operation.action, detail: describeSharedOperation(grant, job.operation), ok: result?.isError !== true,
               error: result?.isError === true ? result?.content?.[0]?.text : undefined,
             });
-            await call("result", { jobId: job.id, result }).catch(() => {});
+            await deliverResult(() => call("result", { jobId: job.id, result }), signal, ms => delay(ms, undefined, { signal }));
           };
           while (!signal.aborted) {
             await gate();

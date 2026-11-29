@@ -12,11 +12,11 @@ import { parseTakeoverInput, takeoverRequestedText } from "../laterdog/takeover.
 import { groupChatMadeText, groupChatsText } from "../laterdog/group-chats.ts";
 import { LONGEST_WAIT_MINUTES } from "../laterdog/run-wait.ts";
 import { WAIT_IN_ONE_CALL_MS } from "../laterdog/computer-runs.ts";
+import { sharedCredentialText } from "../laterdog/shared-needs.ts";
 
 export interface ToolCallContext {
   botId: string;
   threadId: string;
-  depth: number;
   sharedComputers: boolean;
   client: HarnessClient;
   toolUseId?: string;
@@ -34,7 +34,6 @@ export function toolCallContextFromEnv(env: NodeJS.ProcessEnv): ToolCallContext 
   return {
     botId: profile.botId,
     threadId: env.LATERDOG_THREAD_ID ?? "",
-    depth: Number(env.LATERDOG_TURN_DEPTH ?? "0") || 0,
     sharedComputers: profile.sharedComputers,
     client: harnessClientFromEnv(env),
   };
@@ -617,6 +616,9 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     });
     if (r.alreadyConfigured) {
       return { text: `${r.label ?? CREDENTIAL_TARGETS[credentialId].label} is already configured. Continue the task.` };
+    }
+    if (typeof r.sharedWith === "string") {
+      return { text: sharedCredentialText(String(r.label ?? CREDENTIAL_TARGETS[credentialId].label), r.sharedWith) };
     }
     return {
       text: `A secure ${r.label ?? CREDENTIAL_TARGETS[credentialId].label} request is ready. The desktop app shows its secure entry card, and the phone app shows it too or says to finish on the Mac. End this turn; later.dog will resume the task after the person saves or declines. Never ask them to paste the key into chat.`,
