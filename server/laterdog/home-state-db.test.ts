@@ -15,6 +15,7 @@ import {
   moveHomeStateBack,
   readCommandReceipt,
   readThread,
+  reclaimFreePages,
   saveChatFollowup,
   setActiveLeaf,
   whenMessagesMirrorReady,
@@ -151,5 +152,23 @@ describe("the home's own state lives apart from the chat history", () => {
       expect(inMessages).not.toContain(table);
     }
     expect(inMessages).toEqual(expect.arrayContaining(["messages", "thread_state", "memory_files"]));
+  });
+});
+
+describe("giving freed space in messages.db back to the disk", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    delete process.env[MESSAGES_LATER_ENV];
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    mkdirSync(DATA_DIR, { recursive: true });
+  });
+
+  it("leaves freed pages for SQLite to reuse while the disk has room, and compacts the file only when the disk runs short", () => {
+    const big = "x".repeat(4_000);
+    for (let i = 0; i < 400; i += 1) appendMessage("gone", said(`g${i}`, big, i));
+    deleteThread("gone");
+    expect(reclaimFreePages(10 * 1024 ** 3, 1024 * 1024)).toBe(0);
+    expect(reclaimFreePages(2 * 1024 ** 3, 1024 * 1024)).toBeGreaterThan(1024 * 1024);
+    expect(reclaimFreePages(2 * 1024 ** 3, 1024 * 1024)).toBe(0);
   });
 });

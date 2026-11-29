@@ -1179,8 +1179,10 @@ export function closeMessageDb(): void {
 }
 
 export const VACUUM_MIN_FREE_BYTES = 64 * 1024 * 1024;
+export const VACUUM_ONLY_BELOW_DISK_FREE_BYTES = 3 * 1024 ** 3;
 
-export function reclaimFreePages(diskFreeBytes: number, minFree = VACUUM_MIN_FREE_BYTES): number {
+export function reclaimFreePages(diskFreeBytes: number, minFree = VACUUM_MIN_FREE_BYTES, onlyBelow = VACUUM_ONLY_BELOW_DISK_FREE_BYTES): number {
+  if (diskFreeBytes >= onlyBelow) return 0;
   const database = db();
   if (mirrorPlace !== "messages") return 0;
   const pageSize = Number((statement(database, "PRAGMA mirror.page_size").get() as { page_size: number }).page_size);
