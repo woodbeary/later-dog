@@ -16,6 +16,7 @@ import { type ComputerOp, type PoolOp, type TaskLineOp, type TrialOp, route } fr
 import type { PoolLine } from "./pool-line";
 import { parseEngineSpec } from "./pool-policy";
 import { BOX_DOGS_PER_BOX, boxRequest, boxRoute } from "./box-routes";
+import { knownHomeKeys } from "./home-keys";
 import type { TaskLine } from "./task-line";
 import { machinesMax, parseSettings, parseTicketRequest, parseWaitSeconds } from "./task-line-policy";
 import { LINE_HEADER, chooseLine } from "./task-lines";
@@ -135,17 +136,20 @@ async function identify(request: Request, env: Env, via: Via): Promise<Identifie
   }
   const token = bearerToken(request.headers.get("authorization"));
   if (token !== null && TRIAL_TOKEN.test(token) && !request.headers.has("origin")) {
-    if (!(await allowed(env.TRIAL_API_LIMIT, networkKey(request)))) return { ok: false, response: apiError(TOO_MANY) };
     const keySha256 = await sha256Hex(token);
+    if (!homeKeys.known(keySha256) && !(await allowed(env.TRIAL_API_LIMIT, networkKey(request)))) return { ok: false, response: apiError(TOO_MANY) };
     const holder = await trials(env).holder(keySha256);
     if (!holder) return { ok: false, response: apiError(NO_TRIAL, CHALLENGE) };
     const { trial, fullAllowance, home } = holder;
+    homeKeys.note(keySha256, Boolean(home));
     return { ok: true, caller: { registry: registry(env, trialListing(trial.id)), trial, keySha256, ...(fullAllowance ? { fullAllowance } : {}), ...(home ? { home } : {}) } };
   }
   const refusal = await refuseApiRequest(request.headers, env.COMPUTERS_KEY_SHA256);
   if (refusal) return { ok: false, response: apiError(refusal, refusal.status === 401 ? CHALLENGE : {}) };
   return { ok: true, caller: { registry: registry(env) } };
 }
+
+const homeKeys = knownHomeKeys();
 
 type Body = { ok: true; value: unknown } | { ok: false; response: Response };
 

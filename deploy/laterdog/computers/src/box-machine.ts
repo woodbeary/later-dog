@@ -105,3 +105,43 @@ export function readUsage(text: string): BoxUsage {
   if (Number(processes) > 0) usage.processes = Number(processes);
   return usage;
 }
+
+export const REAP_EVERY_MS = 5 * 60_000;
+
+export function reapScript(beforeEpochSeconds: number): string {
+  return `python3 - ${Math.floor(beforeEpochSeconds)} <<'LATERDOG_REAP'
+import os,signal,sys
+before=int(sys.argv[1])
+boot=int([l.split()[1] for l in open('/proc/stat') if l.startswith('btime')][0])
+tick=os.sysconf('SC_CLK_TCK')
+def stat(pid):
+  s=open('/proc/%s/stat'%pid).read()
+  rest=s[s.rindex(')')+2:].split()
+  return int(rest[1]),boot+int(rest[19])//tick
+pids=[p for p in os.listdir('/proc') if p.isdigit()]
+info={}
+for p in pids:
+  try:
+    ppid,start=stat(p)
+    uid=os.stat('/proc/%s'%p).st_uid
+    cmd=open('/proc/%s/cmdline'%p,'rb').read()
+    info[int(p)]=(ppid,start,uid,cmd)
+  except Exception: pass
+agents={p for p,v in info.items() if p!=1 and b'box-agent.mjs' in v[3]}
+mine=set()
+p=os.getpid()
+while p in info and p not in mine: mine.add(p); p=info[p][0]
+def under_agent(p):
+  seen=set()
+  while p in info and p not in seen:
+    if p in agents: return True
+    seen.add(p); p=info[p][0]
+  return False
+killed=0
+for p,(ppid,start,uid,cmd) in info.items():
+  if uid==1000 and start<before and p not in mine and not under_agent(p):
+    try: os.kill(p,signal.SIGKILL); killed+=1
+    except Exception: pass
+print('reaped',killed)
+LATERDOG_REAP`;
+}
