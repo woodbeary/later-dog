@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { HISTORY_MODES, type HistoryMode } from "./history-writer.ts";
 import { HISTORY_READ_MODES, type HistoryReadMode } from "./history-reads.ts";
+import { CHAT_INDEX_MODES, type ChatIndexMode } from "./chat-index.ts";
 
 export const CAPABILITY_MODES = ["random", "signed"] as const;
 export const QUEUE_MODES = ["container", "object"] as const;
@@ -11,7 +12,7 @@ export const ADMISSION_MODES = ["container", "edge"] as const;
 export type AdmissionMode = (typeof ADMISSION_MODES)[number];
 export type DogPartMode = (typeof DOG_PART_MODES)[number];
 
-export { HISTORY_MODES, HISTORY_READ_MODES, type HistoryMode, type HistoryReadMode };
+export { CHAT_INDEX_MODES, HISTORY_MODES, HISTORY_READ_MODES, type ChatIndexMode, type HistoryMode, type HistoryReadMode };
 export type CapabilityMode = (typeof CAPABILITY_MODES)[number];
 export type QueueMode = (typeof QUEUE_MODES)[number];
 export const EVERY_DOG = "*";
@@ -21,6 +22,7 @@ export interface CoordinatorSetting {
   queue: Record<string, QueueMode>;
   history: HistoryMode;
   historyReads: HistoryReadMode;
+  homeIndex: ChatIndexMode;
   routines: Record<string, DogPartMode>;
   inbox: Record<string, DogPartMode>;
   historyDogs: string[];
@@ -35,13 +37,14 @@ export const coordinatorSettingSchema = z.object({
   queue: z.record(z.string().regex(DOG_KEY), z.enum(QUEUE_MODES).nullable()).optional(),
   history: z.enum(HISTORY_MODES).optional(),
   historyReads: z.enum(HISTORY_READ_MODES).optional(),
+  homeIndex: z.enum(CHAT_INDEX_MODES).optional(),
   routines: z.record(z.string().regex(DOG_KEY), z.enum(DOG_PART_MODES).nullable()).optional(),
   inbox: z.record(z.string().regex(DOG_KEY), z.enum(DOG_PART_MODES).nullable()).optional(),
   historyDogs: z.array(z.string().regex(DOG_KEY)).min(1).max(500).optional(),
   admission: z.record(z.string().regex(DOG_KEY), z.enum(ADMISSION_MODES).nullable()).optional(),
 }).strict();
 
-export const OFF: CoordinatorSetting = { capabilities: "random", queue: {}, history: "off", historyReads: "local", routines: {}, inbox: {}, historyDogs: [EVERY_DOG], admission: {} };
+export const OFF: CoordinatorSetting = { capabilities: "random", queue: {}, history: "off", historyReads: "local", homeIndex: "off", routines: {}, inbox: {}, historyDogs: [EVERY_DOG], admission: {} };
 
 export function readCoordinatorSetting(dataDir: string): CoordinatorSetting {
   const file = join(dataDir, FILE);
@@ -70,6 +73,7 @@ export function mergeCoordinatorSetting(current: CoordinatorSetting, change: z.i
     queue: mergeDogModes(current.queue, change.queue),
     history: change.history ?? current.history,
     historyReads: change.historyReads ?? current.historyReads ?? "local",
+    homeIndex: change.homeIndex ?? current.homeIndex ?? "off",
     routines: mergeDogModes(current.routines ?? {}, change.routines),
     inbox: mergeDogModes(current.inbox ?? {}, change.inbox),
     historyDogs: change.historyDogs ?? current.historyDogs ?? [EVERY_DOG],

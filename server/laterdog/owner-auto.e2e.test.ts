@@ -97,7 +97,19 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
   const offline = `data:text/javascript,${encodeURIComponent('const real = globalThis.fetch; globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response("offline fixture", { status: 503 });')}`;
-  child = spawn(process.execPath, ["--import", offline, join(SERVER_DIR, "index.ts")], {
+  const healthyDisk = `data:text/javascript,${encodeURIComponent(`
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const statfs = fs.statfsSync;
+fs.statfsSync = (...args) => {
+  const stats = statfs(...args);
+  if (String(args[0]) !== process.env.LATERDOG_HOME) return stats;
+  const n = typeof stats.bsize === "bigint" ? BigInt : Number;
+  return Object.assign(stats, { bsize: n(4096), blocks: n(26214400), bavail: n(13107200), bfree: n(13107200) });
+};
+syncBuiltinESMExports();
+`)}`;
+  child = spawn(process.execPath, ["--import", offline, "--import", healthyDisk, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
       PATH: process.env.PATH, HOME: home, USERPROFILE: home, LATERDOG_HOME: dataDir, LATERDOG_SERVER_PORT: String(port), LATERDOG_WEBHOOK_PORT: String(port + 1),
