@@ -42,6 +42,7 @@ export const CLOUD_COMPUTER_TOOLS = [
 export function computerToolsFor(cfg: AppConfig): typeof CLOUD_COMPUTER_TOOLS {
   return pageToolsEnabled(cfg) ? [...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS] : CLOUD_COMPUTER_TOOLS;
 }
+export const BOX_VAULT_UNAVAILABLE = "Vault items can't be passed to a command on the personal box yet. This call was not performed. Use request_secure_form for sign-ins, or run the command without vault items.";
 export const CLOUD_COMPUTER_NOT_READY = "The cloud computer is not ready. This call was not performed. Take a fresh screenshot in a moment.";
 const SECURE_FORMS_UNAVAILABLE = "Secure Forms are not available in this conversation. Ask the person with request_takeover instead.";
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
@@ -135,6 +136,7 @@ export async function runCloudComputerTool(
     case "exec": {
       command = commandCwd ? "cd -- " + quote(commandCwd) + " || exit 1\n" + String(a.command) : String(a.command);
       if (a.vault === undefined && a.vault_capture === undefined) break;
+      if (ownExec) return { isError: true, content: [{ type: "text", text: BOX_VAULT_UNAVAILABLE }] };
       return execWithVault(cfg, boxId, { ...a, command }, signal, vault);
     }
     default: return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool." }] };
@@ -240,7 +242,7 @@ export async function cloudComputerRpc(
     const answered = deps.secureForms.result(formId, result, said);
     return { ...(answered.ok ? {} : { isError: true }), content: [{ type: "text", text: answered.text }] };
   }
-  const onScreen = deps.screen && params.name !== "exec" ? deps.screen : undefined;
+  const onScreen = deps.screen;
   const gate = onScreen && deps.screenGate ? deps.screenGate : deps.gate;
   const control = await gate();
   deps.assertActive();
@@ -260,7 +262,7 @@ export async function cloudComputerRpc(
     deps.assertActive();
     return now.held ? now.blockedReason || CONTROL_REFUSAL_PLAIN : null;
   };
-  const folder = params.name === "exec" ? await deps.workingFolder?.(boxId) : undefined;
+  const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
   try {
     if (folder) deps.assertActive();
     const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, args as Record<string, unknown>, deps.signal,

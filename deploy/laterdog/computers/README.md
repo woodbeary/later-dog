@@ -410,9 +410,11 @@ by the same count.
 Sleep takes a snapshot of the disk, not of memory; wake starts the container from it, so the desktop starts fresh.
 Before it syncs and snapshots, `DogComputer.sleep()` asks the dog's Chromium to quit (`SIGTERM`, then waits up to 6 s;
 `src/quit-browser.ts`), so Chromium writes its cookies and its session to disk. A Chromium that does not quit in time
-is logged and the computer sleeps anyway. `container/chromium-policy.json` (installed as a managed policy) sets
-`RestoreOnStartup` to "continue where you left off", so the Browser icon, or any `chromium` a dog starts, reopens the
-last session.
+is logged and the computer sleeps anyway. `container/chromium-flags` adds `--restore-last-session`
+to every windowed `chromium`, so the Browser icon, or any windowed `chromium` a dog starts, reopens the last session. A
+headless `chromium` gets neither that flag nor the shared debugging port: Chromium 156 never runs `--dump-dom`,
+`--screenshot` or `--print-to-pdf` when it is told to restore a session, so a headless run from a shell hung until it
+was killed. The managed policy no longer sets `RestoreOnStartup` for the same reason.
 
 Checked locally with `docker commit` of a running computer (a disk-only snapshot of live processes), then a new
 container from it, with no wait between setting the cookie and the snapshot:

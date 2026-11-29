@@ -2,7 +2,7 @@ import type { Refusal } from "./auth";
 import { apiError, json } from "./http";
 import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
-import { inventoryRow, moveProfile, retirementCheck, type MovableComputer } from "./box-migrate";
+import { inventoryRow, moveProfile, moveRecords, retirementCheck, type MovableComputer } from "./box-migrate";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -79,12 +79,12 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
       await box.stop();
       return json({ stopped: true });
     case "inventory": {
-      const saved = new Map((await box.saved().catch(() => [])).map((profile) => [profile.dog, profile]));
+      const moved = new Map((await moveRecords(place.state, person)).map((record) => [record.computer, record]));
       const computers = await owner.computers();
-      return json({ computers: computers.map((view) => inventoryRow(view, null)), packaged: [...saved.values()] });
+      return json({ computers: computers.map((view) => { const record = moved.get(view.id); return inventoryRow(view, record ? { bytes: record.bytes, sha256: record.sha256, savedAt: record.movedAt } : null); }), packaged: await box.saved().catch(() => []) });
     }
     case "retirement":
-      return json({ computers: retirementCheck(await owner.computers(), await box.saved().catch(() => [])), deletes: "none: this only reports" });
+      return json({ computers: retirementCheck(await owner.computers(), await moveRecords(place.state, person)), deletes: "none: this only reports" });
     case "move": {
       if (!COMPUTER_ID.test(route.computer)) return apiError(NOT_YOURS);
       if (!(await owner.computers()).some((view) => view.id === route.computer)) return apiError(NOT_YOURS);

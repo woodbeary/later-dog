@@ -109,7 +109,7 @@ describe("task machines", () => {
 
   it("starts three machines for five tickets at cap 3, and a released slot saves and stops its machine for the first in line", async () => {
     const w = await world();
-    await w.fetch(apiRequest("PUT", "/v1/task-line/settings", OWNER_KEY, { body: { cap: 3 } }));
+    await w.fetch(apiRequest("PUT", "/v1/task-line/settings", OWNER_KEY, { body: { cap: 3, ceiling: 3 } }));
     const tickets = [];
     for (let i = 1; i <= 5; i++) tickets.push(await take(w, `t${i}`));
     expect(tickets.map((t) => t.state)).toEqual(["admitted", "admitted", "admitted", "queued", "queued"]);

@@ -8,6 +8,7 @@ import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { ChangedCodexCheckpoint, codexCheckpoint } from "./codex-checkpoint.ts";
 import { codexExternalAccount } from "./codex-external-auth.ts";
+import { writeCodexFullAccessRules } from "./codex-full-access-rules.ts";
 import { MissingCodexSession, validatedCodexRollout } from "./codex-rollout.ts";
 import { realFolderPath } from "./dog-mounts.ts";
 import { botFolderPresent, botFolderRoot, engineCliPackage, REMOTE_ENGINE_BASE, type EngineOpener, type PlacedEnginePlan } from "./engine-placement.ts";
@@ -32,7 +33,7 @@ export async function codexComputerWorkspace(dataDir: string, bot: string, threa
 export interface CodexPlacement {
   dataDir: string; botId: string; threadId: string; instanceId: string; cli: string; cwd: string;
   env: NodeJS.ProcessEnv; cursor?: string; opener: EngineOpener; guardShell: boolean;
-  required?: boolean; images?: TurnImageInput[]; fresh?: boolean;
+  required?: boolean; images?: TurnImageInput[]; fresh?: boolean; fullAccess?: boolean;
   refresh(): Promise<unknown>;
   recover?(cursor: string): Promise<{ name: string; bytes: Buffer } | null>;
 }
@@ -90,11 +91,12 @@ export async function planCodexRemote(input: CodexPlacement) {
     ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ"].includes(e[0]) && typeof e[1] === "string"));
   const hookEnv = { ...proxyEnv, LATERDOG_HOOK_URL: input.env.LATERDOG_HOOK_URL ?? "", LATERDOG_HOOK_TOKEN_FILE: input.env.LATERDOG_HOOK_TOKEN_FILE ?? "", LATERDOG_REQUIRE_HOOK_REPLY: "1" };
   const mcp: Record<string, StdioSpec> = Object.create(null);
+  const configFiles = ["config.toml"];
   const plan: PlacedEnginePlan = {
     cli, threadId: input.threadId, stagingDir, mkdirs: [cwd, sessions],
     launch: {
       cli: `${bin}/codex`, args: [], cwd, env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`, HOME: "/home/dog", CODEX_HOME: stagingDir },
-      roots: [{ id: "workspace", path: cwd, writable: true, streamedTree: input.required }, { id: "config", path: stagingDir, writable: false, files: ["config.toml"] }, { id: "sessions", path: sessions, writable: true, transcript: true, files: bound ? [bound.path] : [] }],
+      roots: [{ id: "workspace", path: cwd, writable: true, streamedTree: input.required }, { id: "config", path: stagingDir, writable: false, files: configFiles }, { id: "sessions", path: sessions, writable: true, transcript: true, files: bound ? [bound.path] : [] }],
       outputIds: ["workspace", "sessions"], requireCompleteCheckpoint: true, ephemeralCodexHome: stagingDir, mcp, hookEnv, proxyEnv,
       hooks: input.guardShell ? [`${quoted(process.execPath)} ${quoted(SPAWNED_PROXIES.hook)}`] : [],
       socketPath, stateFile: `${remoteBase}/state/${binding.key}.json`, lockFile: `${remoteBase}/locks/${binding.key}.lock`,
@@ -109,6 +111,7 @@ export async function planCodexRemote(input: CodexPlacement) {
   try {
     mkdirSync(sessions, { recursive: true, mode: 0o700 });
     writeFileSync(join(stagingDir, "config.toml"), 'cli_auth_credentials_store = "ephemeral"\n', { mode: 0o600 });
+    if (input.fullAccess) configFiles.push(writeCodexFullAccessRules(stagingDir));
     if (input.images?.length) {
       const root = { id: "images", path: join(stagingDir, "images"), writable: false, readOnly: true, files: [] as string[] };
       mkdirSync(root.path, { mode: 0o700 });
