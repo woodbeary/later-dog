@@ -905,7 +905,7 @@ import { createContinueOnRoutes } from "./routes/continue-on.ts";
 import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createFullAccessAllRoutes } from "./routes/full-access-all.ts";
-import { FullAccessAllSwitch, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
+import { FullAccessAllSwitch, fullAccessSweep, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
 import { createComputerChangeRoutes } from "./routes/computer-change.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
@@ -982,6 +982,7 @@ import { machineWaitingText, saveTaskMachineSetting, TASK_MACHINE_RESOURCE, task
 import { createTaskMachineRoutes } from "./routes/task-machines.ts";
 import { taskMachineLoss } from "./laterdog/task-machine-loss.ts";
 import { NEW_TASK_MS, publishNewTaskFolders } from "./laterdog/task-machine-folders.ts";
+import { seedNewDogFolder, type NewDogFolderSeed } from "./laterdog/new-folder-seed.ts";
 import { claudeSignInRefresh } from "./laterdog/claude-sign-in-refresh.ts";
 import { poolChosen, poolEngineOpener, poolService, poolSetting, savePoolSetting } from "./laterdog/pool-opener.ts";
 import { createEnginePoolRoutes } from "./routes/engine-pool.ts";
@@ -992,6 +993,8 @@ const projectAccess = mountedFolderLayout ? new ProjectAccessController(mountedF
 const changingProjectMembers = new Set<string>();
 const projectSelectionLocks = new Set<string>();
 if (projectAccess?.layout.projects.length) await projectAccess.refresh();
+const newDogFolderSeed: NewDogFolderSeed = { origin: process.env.LATERDOG_PUBLIC_URL ?? "", bootstrap: folderBootstrap ?? "",
+  computerRunning: async (botId) => (await boat.jobComputer(botId)).state === "running", report: (line) => notePlacement(DATA_DIR, line) };
 const engineFolderOptions: { workFolders?: EngineWorkFolders } = mountedFolderLayout ? {
   workFolders: async input => {
     if (changingProjectMembers.has(input.botId)) throw new Error("This dog's shared project access is being updated.");
@@ -9988,6 +9991,7 @@ async function startTurn(
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       } else if (worksInWorkspace) {
         await prepareTurnFolders({ workspace: workspaceDir(bot.id), task: taskWorkspacePath(bot.id, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
+          ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }) } : {}),
           gate: mountedFolderGate, active: mountedFoldersActive(), onWait: (wait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) });
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the computer woke");
         if (!mountedFoldersActive()) await ensureWorkspaceReady(bot.id);
@@ -11806,7 +11810,6 @@ startPhases.mark("boot", "webhooks and rooms");
 const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAccessForSource };
 const macApprovals = new MacApprovals({ store, notify, file: join(DATA_DIR, "mac-access.json") });
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
-let fullAccessAllTimer: NodeJS.Timeout | undefined;
 
 function dogSupportsFull(bot: BotRecord): boolean {
   return supportsApprovalMode(bot.modelSelection, "full") &&
@@ -11824,11 +11827,9 @@ function applyFullAccessAll(): void {
   for (const bot of move) store.setAllThreadApprovalMode(bot.id, "full");
 }
 
+const fullAccessAllSweep = fullAccessSweep(applyFullAccessAll);
 function scheduleFullAccessAll(): void {
-  if (!fullAccessAll.enabled()) return;
-  clearTimeout(fullAccessAllTimer);
-  fullAccessAllTimer = setTimeout(applyFullAccessAll, 1_500);
-  fullAccessAllTimer.unref();
+  if (fullAccessAll.enabled()) fullAccessAllSweep.soon();
 }
 
 function fullAccessAllView() {
@@ -19118,7 +19119,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) });
-      if (!CLOUD_HOME || cloudOwnerSession(auth)) scheduleFullAccessAll();
+      if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
