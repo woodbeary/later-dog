@@ -1222,6 +1222,7 @@ if (chatIndex && homeIndexReads) {
     put: (threadId, message, json) => {
       try { chatIndex.note(threadId, message, json); } catch (error) { console.warn(`[home-index] could not note ${threadId}: ${(error as Error).message}`); }
       chatIndexFeeder?.touch(threadId);
+      if (!chatIndex.isFed(threadId)) chatIndexFeeder?.soon(threadId);
     },
     leaf: (threadId, leafId) => {
       try { chatIndex.setLeaf(threadId, leafId); } catch {}
@@ -1909,10 +1910,15 @@ function attestCloudRoutineRun(run: RoutineRun): void {
   }));
 }
 
+const ownerOnlyDecision = (threadId: string, thread: readonly Message[]): boolean =>
+  ownerOnlyConversation(thread, cloudProvenOwnerPerson, cloudCardAnswerer, undefined, ownersOwnDogs(threadId)) && !thread.some((line) => cloudReportFromOthers(line, threadId));
 const ownerOnlyCache = new OwnerOnlyThreads({
   lastMessage: (threadId) => store.messagesTail(threadId, 1).messages.at(-1),
   wholeThread: (threadId) => store.messagesWithoutCaching(threadId),
-  decide: (threadId, thread) => ownerOnlyConversation(thread, cloudProvenOwnerPerson, cloudCardAnswerer, undefined, ownersOwnDogs(threadId)) && !thread.some((line) => cloudReportFromOthers(line, threadId)),
+  decide: ownerOnlyDecision,
+  answer: (threadId, whole): boolean => homeIndexReads
+    ? homeIndexReads.answer<boolean>("owner", [threadId], whole, (index) => ownerOnlyDecision(threadId, index.ownerLines(threadId).map((json) => JSON.parse(json) as Message)))
+    : whole(),
 });
 function ownersOwnDogs(threadId: string): boolean {
   const bot = store.botByThread(threadId);
