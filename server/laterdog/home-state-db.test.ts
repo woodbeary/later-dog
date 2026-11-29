@@ -20,6 +20,7 @@ import {
   reclaimFreePages,
   watchMessageRows,
   saveChatFollowup,
+  threadHasWaitingAsk,
   setActiveLeaf,
   whenMessagesMirrorReady,
   withCommandReceipt,
@@ -140,6 +141,8 @@ describe("the home's own state lives apart from the chat history", () => {
       expect(readThread("short", legacy("short")).messages.map((message) => message.id)).toEqual(["s1"]);
       expect(readThreadTail("empty", legacy("empty"), 0).messages).toEqual([]);
       expect(() => readThread("unknown", legacy("unknown"))).toThrow(HistoryMirrorRestoring);
+      expect(readThreadTail("unknown", legacy("unknown"), 0)).toEqual({ messages: [], activeLeafId: null, hasMore: true });
+      expect(threadHasWaitingAsk("unknown")).toBe(false);
     } finally {
       answerFromHomeIndex(null);
       watchMessageRows(null);

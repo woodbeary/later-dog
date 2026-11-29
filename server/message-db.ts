@@ -528,6 +528,10 @@ function noteMirrorRead(): void {
 }
 
 function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRows {
+  if (limit === 0) {
+    noteWindowRead(false);
+    return { messages: [], activeLeafId: indexReads?.index.tailWithoutLeaf(threadId, 0)?.leaf ?? null, hasMore: true };
+  }
   const tail = indexReads ? indexReads.index.tailWithoutLeaf(threadId, limit) : null;
   if (tail && (limit < WHOLE_CHAT || !tail.hasMore)) {
     noteWindowRead(false);
@@ -583,6 +587,11 @@ function hasPendingRequestHere(threadId: string, legacyFile: string): boolean {
 }
 
 export function threadHasWaitingAsk(threadId: string): boolean | null {
+  const answer = threadHasWaitingAskAnswer(threadId);
+  return answer === null && db() && mirrorPlace === "window" ? false : answer;
+}
+
+function threadHasWaitingAskAnswer(threadId: string): boolean | null {
   return indexReads ? indexReads.answer("waiting", [threadId], () => threadHasWaitingAskHere(threadId), (index) => index.has(threadId, "waiting") ? true : index.latestAts([threadId]).size ? false : null) : threadHasWaitingAskHere(threadId);
 }
 
