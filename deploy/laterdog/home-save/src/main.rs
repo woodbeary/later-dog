@@ -591,6 +591,7 @@ struct Save<'a> {
     database_moved: Condvar,
     big_reading: Mutex<usize>,
     big_moved: Condvar,
+    big_buffers: Mutex<Vec<Vec<u8>>>,
     outcome: Mutex<Outcome>,
     deadline: Option<f64>,
     ask_clock: bool,
@@ -624,21 +625,26 @@ impl<'a> Save<'a> {
 
     fn hashed(&self, item: &Waiting, file: &Path, buffer: &mut Vec<u8>) -> bool {
         let big = self.listed[item.index].size > BIG_FILE_BYTES;
-        if big {
+        let read = if big {
             let mut reading = self.big_reading.lock().unwrap();
             while *reading >= BIG_FILES_AT_ONCE {
                 reading = self.big_moved.wait(reading).unwrap();
             }
             *reading += 1;
-        }
-        let read = self.pieces.chunks_of(file, buffer);
-        if buffer.capacity() > BIG_FILE_BYTES as usize {
-            *buffer = Vec::new();
-        }
-        if big {
+            drop(reading);
+            let mut shared = self.big_buffers.lock().unwrap().pop().unwrap_or_default();
+            let read = self.pieces.chunks_of(file, &mut shared);
+            self.big_buffers.lock().unwrap().push(shared);
             *self.big_reading.lock().unwrap() -= 1;
             self.big_moved.notify_one();
-        }
+            read
+        } else {
+            let read = self.pieces.chunks_of(file, buffer);
+            if buffer.capacity() > BIG_FILE_BYTES as usize {
+                *buffer = Vec::new();
+            }
+            read
+        };
         match read {
             Ok(chunks) => {
                 *self.slots[item.index].lock().unwrap() = Some(Slot::Text(self.listed[item.index].saved(&item.stamp, &json!(chunks).to_string())));
@@ -849,6 +855,7 @@ fn main() {
         database_moved: Condvar::new(),
         big_reading: Mutex::new(0),
         big_moved: Condvar::new(),
+        big_buffers: Mutex::new(Vec::new()),
         outcome: Mutex::new(Outcome { uploaded: 0, unsaved: Vec::new(), unsaved_reason: None }),
         deadline: request.get("deadline").and_then(Value::as_f64),
         ask_clock: request.get("clock").and_then(Value::as_str) == Some("ask"),
