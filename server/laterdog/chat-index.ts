@@ -306,12 +306,12 @@ export class ChatIndex {
     });
   }
 
-  tailWithoutLeaf(threadId: string, limit: number): { rows: string[]; hasMore: boolean; leaf: string | null } | null {
+  tailWithoutLeaf(threadId: string, limit: number, partial = false): { rows: string[]; hasMore: boolean; leaf: string | null } | null {
     if (!this.isFed(threadId)) return null;
     const total = this.stats(threadId).count;
     const known = this.statement("SELECT leaf FROM leaves WHERE thread_id = ?").get(threadId) as { leaf: string | null } | undefined;
     const kept = this.statement("SELECT json FROM tails WHERE thread_id = ? ORDER BY seq DESC LIMIT ?").all(threadId, limit) as Array<{ json: string }>;
-    if (kept.length < Math.min(limit, total)) return null;
+    if (!partial && kept.length < Math.min(limit, total)) return null;
     return { rows: kept.reverse().map((row) => row.json), hasMore: total > kept.length, leaf: known?.leaf ?? null };
   }
 

@@ -142,6 +142,8 @@ describe("the home's own state lives apart from the chat history", () => {
       expect(readThreadTail("empty", legacy("empty"), 0).messages).toEqual([]);
       expect(() => readThread("unknown", legacy("unknown"))).toThrow(HistoryMirrorRestoring);
       expect(readThreadTail("unknown", legacy("unknown"), 0)).toEqual({ messages: [], activeLeafId: null, hasMore: true });
+      expect(readThreadTail("unknown", legacy("unknown"), 60)).toEqual({ messages: [], activeLeafId: null, hasMore: true });
+      expect(readThreadTail("short", legacy("short"), 60).messages.map((message) => message.id)).toEqual(["s1"]);
       expect(threadHasWaitingAsk("unknown")).toBe(false);
     } finally {
       answerFromHomeIndex(null);

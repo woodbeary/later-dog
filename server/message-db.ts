@@ -121,16 +121,16 @@ export function homeStateStatus() {
   };
 }
 
-function callerKey(): string {
-  const names = (new Error().stack ?? "").split("\n").slice(3, 8)
+function callerKey(depth = 3): string {
+  const names = (new Error().stack ?? "").split("\n").slice(3, 3 + depth + 2)
     .map((line) => /^\s*at (?:async )?([^\s(]+)/.exec(line)?.[1] ?? "?");
-  return names.slice(0, 3).join(" < ").slice(0, 160) || "unknown";
+  return names.slice(0, depth).join(" < ").slice(0, 300) || "unknown";
 }
 
 function noteWindowRead(refused: boolean): void {
   if (refused) homeState.windowRefused += 1;
   else homeState.windowReads += 1;
-  const key = callerKey();
+  const key = callerKey(refused ? 7 : 3);
   if (homeState.windowCallers.size < 200 || homeState.windowCallers.has(key)) homeState.windowCallers.set(key, (homeState.windowCallers.get(key) ?? 0) + 1);
 }
 
@@ -532,10 +532,15 @@ function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRow
     noteWindowRead(false);
     return { messages: [], activeLeafId: indexReads?.index.tailWithoutLeaf(threadId, 0)?.leaf ?? null, hasMore: true };
   }
-  const tail = indexReads ? indexReads.index.tailWithoutLeaf(threadId, limit) : null;
-  if (tail && (limit < WHOLE_CHAT || !tail.hasMore)) {
+  const whole = limit === WHOLE_CHAT;
+  const tail = indexReads ? indexReads.index.tailWithoutLeaf(threadId, limit, !whole) : null;
+  if (tail && (!whole || !tail.hasMore)) {
     noteWindowRead(false);
     return { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf, hasMore: tail.hasMore };
+  }
+  if (!whole) {
+    noteWindowRead(false);
+    return { messages: [], activeLeafId: null, hasMore: true };
   }
   noteWindowRead(true);
   throw new HistoryMirrorRestoring(`this chat is not readable yet: the home is still bringing back its chat history`);
