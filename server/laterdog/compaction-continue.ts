@@ -48,19 +48,28 @@ export interface CarryOnSteps {
 
 export class ContextCarryOn {
   readonly #tries = new Map<string, number>();
+  readonly #overflowed = new Set<string>();
   readonly #max: number;
 
   constructor(max = CONTEXT_CARRY_TRIES) {
     this.#max = max;
   }
 
+  note(threadId: string, message: string | null | undefined): void {
+    if (contextOverflowed(message)) this.#overflowed.add(threadId);
+  }
+
   carries(event: EndedTurn, kept: KeptTurn | undefined, stopped: boolean | undefined): boolean {
-    if (event.type !== "turn.completed" || event.ok !== false || stopped || !kept?.rerun) return false;
-    return contextOverflowed(event.stopReason) && this.#used(event.threadId, kept) < this.#max;
+    if (event.type !== "turn.completed") return false;
+    const carries = event.ok === false && !stopped && Boolean(kept?.rerun) && this.#overflow(event) && this.#used(event.threadId, kept!) < this.#max;
+    if (!carries) this.#overflowed.delete(event.threadId);
+    return carries;
   }
 
   resume(event: EndedTurn, steps: CarryOnSteps): boolean {
-    if (event.type !== "turn.completed" || event.ok !== false || !contextOverflowed(event.stopReason)) return false;
+    const overflowed = event.type === "turn.completed" && event.ok === false && this.#overflow(event);
+    this.#overflowed.delete(event.threadId);
+    if (!overflowed) return false;
     const kept = steps.take();
     const used = kept ? this.#used(event.threadId, kept) : this.#max;
     if (!kept?.rerun || used >= this.#max) return false;
@@ -72,6 +81,10 @@ export class ContextCarryOn {
     steps.notice("notice: The chat outgrew the model's context, so later.dog summarized it and carried on with the same job.");
     void kept.rerun(CONTINUE_AFTER_CONTEXT).catch(steps.failed);
     return true;
+  }
+
+  #overflow(event: EndedTurn): boolean {
+    return this.#overflowed.has(event.threadId) || contextOverflowed(event.stopReason);
   }
 
   #key(threadId: string, kept: KeptTurn): string {

@@ -39,13 +39,12 @@ it("carries a chat that outgrew the model's context on by itself: fresh session,
       const rows = await messages();
       return rows.slice(rows.findIndex(m => m.role === "user" && m.text === "SECOND part of the job") + 1);
     };
-    await expect.poll(async () => (await afterSecond()).findLast(m => m.role === "bot" && m.kind === "text" && m.turnTerminal)?.turnSucceeded,
-      { timeout: 90_000, interval: 500 }).toBe(true);
+    await expect.poll(async () => (await afterSecond()).filter(m => m.kind === "digest").length, { timeout: 90_000, interval: 500 }).toBe(2);
+    expect((await cli("wait", "--bot", bot.id, "--task", thread, "--timeout", "40")).status).toBe("settled");
     const after = await afterSecond();
     expect(after.filter(m => m.role === "user")).toEqual([]);
-    expect(after.some(m => m.kind === "activity" && /^notice: .*summarized it and carried on with the same job/.test(m.tool?.name ?? ""))).toBe(true);
-    const finished = after.filter(m => m.role === "bot" && m.kind === "text" && m.turnTerminal);
-    expect(finished.at(-1)?.turnSucceeded).toBe(true);
+    expect(after.filter(m => m.kind === "activity" && m.tool?.ok === false)).toEqual([]);
+    expect(after.filter(m => m.kind === "activity").map(m => m.tool?.name)).toEqual([expect.stringMatching(/^notice: .*summarized it and carried on with the same job/)]);
     const bots = JSON.parse(readFileSync(join(session.info.dataDir, "bots.json"), "utf8"));
     const task = bots.find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
     expect(task.rewound).not.toBe(true);

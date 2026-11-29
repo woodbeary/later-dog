@@ -8496,6 +8496,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
       }
       if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
+      if (bot) contextCarry.note(event.threadId, event.message);
       break;
     case "thread.token-usage.updated":
       turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput, cachedWrite: event.cachedWrite });
@@ -8623,7 +8624,11 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           if (nextAccount) continueOnNextAccount(event.threadId, completedTurnId, generation, nextAccount);
           else if (backoff) retryAfterBackoff(event.threadId, completedTurnId, generation, backoff);
           else if (carryingOn) contextCarry.resume(event, { take: () => accountBattery.takeTurn(event.threadId, generation), rewind: () => markRewound(bot.id, event.threadId),
-            notice: (name) => store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name, ok: true } }), failed: (error) => console.warn(`[context-carry] ${event.threadId} ${String(error)}`) });
+            notice: (name) => {
+              const failed = store.activePath(event.threadId).slice(-6).findLast((m) => m.kind === "activity" && m.tool?.ok === false);
+              if (failed) store.patchMessage(event.threadId, failed.id, { tool: { name, ok: true } });
+              else store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name, ok: true } });
+            }, failed: (error) => console.warn(`[context-carry] ${event.threadId} ${String(error)}`) });
           if (resumeQueued) {
             drainQueuedSends();
             drainConnectorResumes();

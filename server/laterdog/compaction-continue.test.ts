@@ -53,4 +53,16 @@ describe("a turn that reaches the model's context", () => {
     expect(carry.resume(ended("usage_limit"), { take, rewind: vi.fn(), notice: vi.fn(), failed: vi.fn() })).toBe(false);
     expect(take).not.toHaveBeenCalled();
   });
+
+  it("hears the context-limit error the engine reports before the turn ends, and forgets it once that turn is over", () => {
+    const carry = new ContextCarryOn();
+    const kept = { requestMessageId: "ask", rerun: async () => undefined };
+    carry.note("t", "API Error: 400 prompt is too long: 1000412 tokens > 1000000 maximum");
+    expect(carry.carries(ended("error"), kept, false)).toBe(true);
+    carry.note("t", "Prompt is too long");
+    expect(carry.carries(ended("error", true), kept, false)).toBe(false);
+    expect(carry.carries(ended("error"), kept, false)).toBe(false);
+    carry.note("t", "API Error: 529 Overloaded");
+    expect(carry.carries(ended("error"), kept, false)).toBe(false);
+  });
 });
