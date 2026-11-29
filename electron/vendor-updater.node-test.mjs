@@ -245,9 +245,11 @@ test("Electron relaunch waits for deferred cleanup and the replacement acquires 
   const replacement = `
     const { writeFileSync } = require("node:fs");
     (async () => {
+      const parent = Number(process.env.LATERDOG_UPDATER_TEST_PARENT);
       let parentAlive = true;
-      try { process.kill(Number(process.env.LATERDOG_UPDATER_TEST_PARENT), 0); }
+      try { process.kill(parent, 0); }
       catch (error) { if (error.code === "ESRCH") parentAlive = false; else throw error; }
+      try { if (parentAlive && require("node:fs").readFileSync("/proc/" + parent + "/stat", "utf8").replace(/^.*\\) /s, "").startsWith("Z")) parentAlive = false; } catch {}
       const { acquireDataDirLease } = await import(${JSON.stringify(leaseModule)});
       const lease = acquireDataDirLease(${JSON.stringify(join(workspace, "data"))});
       lease.release();
