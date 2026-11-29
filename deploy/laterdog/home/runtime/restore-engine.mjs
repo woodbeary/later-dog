@@ -17,6 +17,7 @@ const CACHES = /^(?:\.local\/|\.config\/\.wrangler\/|\.laterdog\/attachments\/|\
 const RUNS = ".laterdog/computer-runs/";
 const NEEDLE = /^[A-Za-z0-9_.-]{8,200}$/;
 
+export const BOOT_RESTORE_PARALLEL = 96;
 export const MESSAGES_DB = ".laterdog/messages.db";
 export const HOME_STATE_DB = ".laterdog/home-state.db";
 

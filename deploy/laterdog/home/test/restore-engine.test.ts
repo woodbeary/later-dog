@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MESSAGES_DB, addressed, messagesCanComeLater, restore, restoredFirst, restorePlan, restoresLater, startRestore } from "../runtime/restore-engine.mjs";
+import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, addressed, messagesCanComeLater, restore, restoredFirst, restorePlan, restoresLater, startRestore } from "../runtime/restore-engine.mjs";
 import { takesMessagesLater } from "../runtime/archive-capability.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { parseManifest, snapshot } from "../runtime/sync.mjs";
@@ -299,6 +299,10 @@ describe("a home whose queues and receipts live outside messages.db", () => {
     expect(messagesCanComeLater(manifest)).toBe(false);
     const plan = restorePlan(manifest, { later: restoresLater(NOW, { messagesLater: messagesCanComeLater(manifest) }) });
     expect(plan.boot.files.map((entry: { path: string }) => entry.path)).toContain(MESSAGES_DB);
+  });
+
+  it("brings back the thousands of small files a home needs to start with more reads at once than the engine's default of 32", () => {
+    expect(BOOT_RESTORE_PARALLEL).toBe(96);
   });
 
   it("starts only a server that says it can wait for messages.db before it does", async () => {

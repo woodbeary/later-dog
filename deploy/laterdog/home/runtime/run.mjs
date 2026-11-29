@@ -14,7 +14,7 @@ import { seedIncluded } from "./included.mjs";
 import { SAVE_STATUS_PATH, saveRecorder, slowCopies, writeSaveStatus } from "./save-status.mjs";
 import { RESTORE_POINTS, appRelease, upgradeFrom, upgradeKeeper } from "./restore-points.mjs";
 import { FINAL_SAVE_MS, collectGarbageWithin, createHttpStore, settleWithin, snapshot } from "./sync.mjs";
-import { MESSAGES_DB, messagesCanComeLater, restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
+import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, messagesCanComeLater, restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
 import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
@@ -36,6 +36,7 @@ const FINAL_SAVE_BUDGET_MS = FINAL_SAVE_MS - 30_000;
 const GC_EVERY_SAVES = Number(process.env.LATERDOG_GC_EVERY_SAVES || 30);
 const CLEANUP_BUDGET_MS = 15_000;
 const KEPT_RESTORE_POINTS = Number(process.env.LATERDOG_RESTORE_POINTS || RESTORE_POINTS);
+const RESTORE_PARALLEL = Number(process.env.LATERDOG_RESTORE_PARALLEL || BOOT_RESTORE_PARALLEL);
 const APP = appRelease();
 
 function log(message) {
@@ -73,7 +74,7 @@ async function main() {
     const read = await restoreUntilDone(async () => ({ manifest: await restoreStore.manifest() }), { log });
     manifest = read.manifest;
     messagesLater = messagesCanComeLater(manifest);
-    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, log }) : null;
+    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
     const booted = restoring ? await restoring.boot : null;
     const servingFrom = Date.now();
     if (restoring?.pending().has(MESSAGES_DB)) {
