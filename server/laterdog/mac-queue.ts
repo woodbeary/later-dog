@@ -230,7 +230,7 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     line.freedAt = now();
     line.finished = [...line.finished, now() - holder.since].slice(-10);
     log(`mac queue: ${holder.dog} finished a long Mac command after ${minutes(now() - holder.since)} min`);
-    for (const wake of [...line.heavyWake]) wake();
+    for (const wake of Array.from(line.heavyWake)) wake();
   };
 
   const typical = (line: MacLine): number | null => {
@@ -324,7 +324,7 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     if (!line || !operation.command_id) return;
     const report = reportOf(result);
     const ended = operation.action === "command_stop" || report?.running === false;
-    for (const holder of [...line.heavy.values()]) {
+    for (const holder of Array.from(line.heavy.values())) {
       if (holder.commandId !== operation.command_id) continue;
       holder.seen = now();
       if (ended) releaseHeavy(line, holder.key);

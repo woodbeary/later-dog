@@ -288,7 +288,7 @@ function forgetBaseline(botId: string): void {
 function keepBaselinesBounded(): void {
   if (baselines.size <= MAX_BASELINE_BOTS && baselineTotal <= MAX_BASELINE_BYTES) return;
   const open = openTurnBots();
-  for (const botId of [...baselines.keys()]) {
+  for (const botId of Array.from(baselines.keys())) {
     if (baselines.size <= MAX_BASELINE_BOTS && baselineTotal <= MAX_BASELINE_BYTES) return;
     if (!open.has(botId)) forgetBaseline(botId);
   }

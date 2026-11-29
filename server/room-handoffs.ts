@@ -155,7 +155,7 @@ export class RoomHandoffs {
     return Boolean(parent && (parent.status === "source" || parent.status === "running") && parent.threadId === n.threadId);
   }
   private settleFolded(): void {
-    for (const n of [...this.nodes.values()]) {
+    for (const n of Array.from(this.nodes.values())) {
       if (!n.foldedInto || n.status !== "running") continue;
       const lead = this.nodes.get(n.foldedInto);
       if (lead && !terminal(lead)) continue;
