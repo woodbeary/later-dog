@@ -75,7 +75,8 @@ when the next step goes to a fresh helper, as the instructions now say.
 - `server/routes/computer-run.test.ts`: the route stops waiting once the call hangs up.
 - `server/laterdog/helper-turn-notice.e2e.test.ts`: through the real server and the
   fake engine, a helper doing 95 calls for a teammate is never told to stop.
-- `server/laterdog/compaction-continue.test.ts` and `compaction-continue.e2e.test.ts`:
+- `server/laterdog/compaction-continue.test.ts` and
+  `server/laterdog/compaction-continue.e2e.test.ts`:
   the carry-on line after every summary, and a chat whose engine fails with "prompt is
   too long" carrying on by itself in a fresh session.
 

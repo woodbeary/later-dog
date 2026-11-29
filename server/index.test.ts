@@ -5726,6 +5726,7 @@ describe("harness HTTP API", () => {
     const requestCredential = async (
       botId: string,
       threadId: string,
+      credentialId = "openaiImageApiKey",
     ): Promise<{ messageId: string }> => {
       const token = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, botId, threadId);
       const response = await fetch(`http://127.0.0.1:${isolatedPort}/api/internal/request-credential`, {
@@ -5737,7 +5738,7 @@ describe("harness HTTP API", () => {
         body: JSON.stringify({
           fromBotId: botId,
           fromThreadId: threadId,
-          credentialId: "openaiImageApiKey",
+          credentialId,
           reason: "needed for this task",
         }),
       });
@@ -5791,7 +5792,7 @@ describe("harness HTTP API", () => {
         const state = (await isolatedApi("GET", "/api/bots?messages=0")).body;
         return state.bots.find((bot: { id: string }) => bot.id === direct.id)?.busy;
       }).toBe(false);
-      const groupRequest = await requestCredential(channelOwner.id, groupOriginalThread);
+      const groupRequest = await requestCredential(channelOwner.id, groupOriginalThread, "xaiApiKey");
 
       const state = (await isolatedApi("GET", "/api/bots?messages=20")).body;
       const directState = state.bots.find((bot: { id: string }) => bot.id === direct.id);
@@ -5826,7 +5827,7 @@ describe("harness HTTP API", () => {
         botId: channelOwner.id,
         threadId: groupOriginalThread,
         messageId: groupRequest.messageId,
-        target: "openaiImageApiKey",
+        target: "xaiApiKey",
         requestKey: groupCard.secret.requestKey,
       }, "sk-test-channel");
       const provide = (botId: string, messageId: string, envelope: PhoneSecretContext) => fetch(
@@ -5845,7 +5846,7 @@ describe("harness HTTP API", () => {
       );
       const raceBot = await createBot();
       const raceThread = raceBot.threadId as string;
-      const supersededRequest = await requestCredential(raceBot.id, raceThread);
+      const supersededRequest = await requestCredential(raceBot.id, raceThread, "ttsKey");
       const raceCard = async (messageId: string) => (await isolatedApi("GET", "/api/bots?messages=20")).body.bots
         .find((bot: { id: string }) => bot.id === raceBot.id).messages
         .find((message: { id: string }) => message.id === messageId);
@@ -5856,12 +5857,12 @@ describe("harness HTTP API", () => {
         botId: raceBot.id,
         threadId: raceThread,
         messageId: supersededRequest.messageId,
-        target: "openaiImageApiKey",
+        target: "ttsKey",
         requestKey: (await raceCard(supersededRequest.messageId)).secret.requestKey,
       }, "sk-test-superseded");
       const supersededProvide = provide(raceBot.id, supersededRequest.messageId, supersededEnvelope);
       await expect.poll(() => readdirSync(isolatedGate).filter((name) => name.endsWith(".started")).length).toBe(1);
-      const freshRequest = await requestCredential(raceBot.id, raceThread);
+      const freshRequest = await requestCredential(raceBot.id, raceThread, "ttsKey");
       writeFileSync(releaseFile, "release");
       const rejected = await supersededProvide;
       expect(rejected.status).toBe(409);
@@ -5875,7 +5876,7 @@ describe("harness HTTP API", () => {
         botId: raceBot.id,
         threadId: raceThread,
         messageId: freshRequest.messageId,
-        target: "openaiImageApiKey",
+        target: "ttsKey",
         requestKey: (await raceCard(freshRequest.messageId)).secret.requestKey,
       }, "sk-test-fresh-card");
       const freshProvide = await provide(raceBot.id, freshRequest.messageId, freshEnvelope);
@@ -8276,9 +8277,9 @@ describe("harness HTTP API", () => {
 
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "open a browser and check my calendar" })).status).toBe(202);
-      const dispatched = (await readJsonFileWhenReady<{ systemPrompt: string }>(fakeClaudeDump, 15_000)).systemPrompt;
-      expect(dispatched).toContain("\"Works on\" setting is Off");
-      expect(dispatched).not.toContain("browser_navigate");
+      const launch = await readJsonFileWhenReady<{ systemPrompt: string; prompt: unknown }>(fakeClaudeDump, 15_000);
+      expect(JSON.stringify(launch.prompt)).toContain("\\\"Works on\\\" setting is Off");
+      expect(launch.systemPrompt).not.toContain("browser_navigate");
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`);
       await api("DELETE", `/api/bots/${bot.id}`);

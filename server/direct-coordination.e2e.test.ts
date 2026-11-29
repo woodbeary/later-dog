@@ -343,8 +343,10 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
   const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
   expect(leadTurns.map((turn: any) => turn.threadId)).toEqual([main, main, main]);
   for (const [index, brief] of briefs.entries()) expect(leadTurns[index].prompt.message.content).toContain(brief);
-  expect(leadTurns.every((turn: any) => turn.system.includes("Do the request below in this conversation"))).toBe(true);
-  expect(leadTurns.every((turn: any) => turn.system.includes("A no from the person stays a no."))).toBe(true);
+  for (const rule of ["Do the request below in this conversation", "A no from the person stays a no."]) {
+    expect(told(leadTurns[0])).toContain(rule);
+    expect(leadTurns.slice(1).every((turn: any) => told(turn).includes(rule) || told(turn).includes("sections not listed here still hold as last given"))).toBe(true);
+  }
   expect(leadTurns.every((turn: any) => turn.snapshotMode === "off")).toBe(true);
   for (const brief of briefs) expect(leadTurns.every((turn: any) => !turn.system.includes(brief))).toBe(true);
   const receipts = sendReceipts(f, f.chief.id);
