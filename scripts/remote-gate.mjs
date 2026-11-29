@@ -20,6 +20,10 @@ export const RESULTS_FILE = "results.json";
 export const UNREAD_LIMIT = 20;
 export const UI_TESTS_ON = "LATERDOG_UI_E2E";
 export const MACHINE_PACKAGES = { edge: ["cargo"] };
+export const MACHINE_PREP = [
+  `sudo -n chown 0:0 / || exit 28`,
+];
+export const WITHOUT_PRIVILEGES = "setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all --";
 
 const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "control-plane": 90, computers: 150 };
 const SUITE_SECONDS = 900;
@@ -88,12 +92,13 @@ export function partScript({ repository, head, main, mergedAt, names, run, part,
     `work="$HOME/gate/${run}-${part}" && rm -rf "$work" && mkdir -p "$work/logs" && cd "$work" || exit 20`,
     `started=$(date +%s)`,
     `command -v pnpm > /dev/null || npm install -g --prefix "$HOME/.local" pnpm@10 > /dev/null 2>&1 || exit 21`,
+    ...MACHINE_PREP,
     ...checkoutLines({ repository, head, main, mergedAt }),
     `pnpm install --frozen-lockfile > ../logs/00-install.log 2>&1 || { tail -20 ../logs/00-install.log; exit 22; }`,
     ...tools,
     ...installs,
     `say "installed in $(( $(date +%s) - started ))s"`,
-    `${env.join(" ")} node scripts/merge-gate.mjs --only ${shellQuote(names.join(","))}`,
+    `${WITHOUT_PRIVILEGES} env ${env.join(" ")} node scripts/merge-gate.mjs --only ${shellQuote(names.join(","))}`,
     `code=$?`,
     `cat /sys/fs/cgroup/cpu.stat 2>/dev/null | sed -n 's/^usage_usec /[remote] cpu_usec /p'`,
     `say "part finished in $(( $(date +%s) - started ))s"`,
@@ -397,4 +402,4 @@ export function resultsFromVerdict(text, names, logs = {}) {
   return { results, ...(commits ? { commits: { head: commits[1], base: commits[2], offline: false } } : {}) };
 }
 
-export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}`, 27: "the machine's packages could not be installed" };
+export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}`, 27: "the machine's packages could not be installed", 28: "the machine's root folder could not be given to root" };
