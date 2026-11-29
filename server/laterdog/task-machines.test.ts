@@ -32,7 +32,7 @@ function fakeLine(cap: number) {
   const running = () => rows.filter((row) => row.state === "admitted").length;
   const settle = () => {
     for (const row of rows) if (row.state === "queued" && running() < cap) { row.state = "admitted"; row.machine = `cmp_${row.thread}`; }
-    for (const wake of [...waiters]) wake();
+    for (const wake of Array.from(waiters)) wake();
   };
   const view = (row: Row): TicketView => {
     const queued = rows.filter((other) => other.state === "queued");

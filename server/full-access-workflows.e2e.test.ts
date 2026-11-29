@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 it("applies requested Full Access workflows through MCP without duplicate approvals, while exact Ask tasks still wait", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
@@ -152,7 +153,7 @@ it("applies requested Full Access workflows through MCP without duplicate approv
       .toEqual(["schedule_routine:auto-approved:full-access", "stage_skill:auto-approved:full-access", "update_profile:auto-approved:full-access"]);
 
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-    const lateToken = dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+    const lateToken = agentsToken(dump.mcpConfig.mcpServers.agents);
     await api("POST", "/api/internal/profile-requests", { fromBotId: chief.id, fromThreadId: chief.activeTaskId, changes: { title: "Must not apply" }, reason: "Late fixture token" }, 401, lateToken);
 
     await run(chief, chief.activeTaskId, "Update the named monthly skill and pause the report.", [

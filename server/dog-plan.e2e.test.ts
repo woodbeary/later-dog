@@ -58,7 +58,7 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
     expect(loaded._meta?.["anthropic/alwaysLoad"]).not.toBe(false);
     expect(stepResults(dog.id)).toEqual(["Plan recorded: 0 of 2 done, now “Fix the login”, 1 not started. The person sees it in the app."]);
     expect((await wirePlan(dog)).items).toEqual(first);
-    expect(stream.frames.some((frame: any) => frame.kind === "bot" && frame.bot?.id === dog.id && frame.bot.tasks?.some((task: any) => task.plan?.items?.[0]?.status === "in_progress"))).toBe(true);
+    await expect.poll(() => stream.frames.some((frame: any) => frame.kind === "bot" && frame.bot?.id === dog.id && frame.bot.tasks?.some((task: any) => task.plan?.items?.[0]?.status === "in_progress")), { timeout: 5_000 }).toBe(true);
 
     await waitForExit(session.child, { signal: "SIGTERM" });
     const log = openSync(session.info.logPath, "a", 0o600);

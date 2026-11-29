@@ -40,6 +40,22 @@ describe("coalesced broadcasts", () => {
     }
   });
 
+  it("send one dog at once, and only once, when asked now while it waits", () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const broadcasts = coalescedBroadcasts(100, (id) => sent.push(id));
+      broadcasts.soon("a");
+      broadcasts.soon("b");
+      broadcasts.now("a");
+      expect(sent).toEqual(["a"]);
+      vi.advanceTimersByTime(100);
+      expect(sent).toEqual(["a", "b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("send everything at once when flushed", () => {
     let clock = 0;
     const resumes: Array<() => void> = [];

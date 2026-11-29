@@ -482,7 +482,7 @@ it("leaves a message for a signed-out account to its own engine when only anothe
   });
 }, 90_000);
 
-it("runs with Ask on another engine when a Full access dog's accounts are switched off, since Full access never moves engines unconfirmed", async () => {
+it("keeps Full access on another engine when a Full access dog's accounts are switched off, since a Full access dog decides instead of asking", async () => {
   await withBatteryFixture({ crossProvider: true }, async (fixture) => {
     const { api, dataDir } = fixture;
     const chat = await batteryBot(fixture, "Full access off");
@@ -499,8 +499,8 @@ it("runs with Ask on another engine when a Full access dog's accounts are switch
     await expect.poll(async () => lastReply(await chat.messages())?.text, { timeout: 20_000, interval: 250 }).toBe("Finished on Codex");
     const starts = fixture.codexCalls().filter((call) => call.method === "thread/start" || call.method === "thread/resume");
     expect(starts.length).toBeGreaterThan(0);
-    expect(starts.map((call) => call.params?.approvalPolicy)).not.toContain("never");
-    expect(starts.map((call) => call.params?.sandbox)).not.toContain("danger-full-access");
+    expect(starts.map((call) => call.params?.approvalPolicy)).toEqual(starts.map(() => "never"));
+    expect(starts.map((call) => call.params?.sandbox)).toEqual(starts.map(() => "danger-full-access"));
   });
 }, 90_000);
 
