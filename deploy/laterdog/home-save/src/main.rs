@@ -27,6 +27,8 @@ const RESTORING_PREFIX: &str = ".laterdog-restoring-";
 const LOCK_DIRECTORY_SUFFIX: &str = ".lock";
 const DATABASE_SUFFIXES: [&str; 3] = [".sqlite", ".sqlite3", ".db"];
 const REASON_HEADER: &str = "laterdog-reason";
+const BIG_FILE_BYTES: u64 = 1024 * 1024;
+const BIG_FILES_AT_ONCE: usize = 8;
 
 fn js_order(left: &str, right: &str) -> Order {
     left.encode_utf16().cmp(right.encode_utf16())
@@ -587,6 +589,8 @@ struct Save<'a> {
     picking: Mutex<Picking>,
     database_turn: Mutex<usize>,
     database_moved: Condvar,
+    big_reading: Mutex<usize>,
+    big_moved: Condvar,
     outcome: Mutex<Outcome>,
     deadline: Option<f64>,
     ask_clock: bool,
@@ -619,7 +623,23 @@ impl<'a> Save<'a> {
     }
 
     fn hashed(&self, item: &Waiting, file: &Path, buffer: &mut Vec<u8>) -> bool {
-        match self.pieces.chunks_of(file, buffer) {
+        let big = self.listed[item.index].size > BIG_FILE_BYTES;
+        if big {
+            let mut reading = self.big_reading.lock().unwrap();
+            while *reading >= BIG_FILES_AT_ONCE {
+                reading = self.big_moved.wait(reading).unwrap();
+            }
+            *reading += 1;
+        }
+        let read = self.pieces.chunks_of(file, buffer);
+        if buffer.capacity() > BIG_FILE_BYTES as usize {
+            *buffer = Vec::new();
+        }
+        if big {
+            *self.big_reading.lock().unwrap() -= 1;
+            self.big_moved.notify_one();
+        }
+        match read {
             Ok(chunks) => {
                 *self.slots[item.index].lock().unwrap() = Some(Slot::Text(self.listed[item.index].saved(&item.stamp, &json!(chunks).to_string())));
                 self.outcome.lock().unwrap().uploaded += 1;
@@ -827,6 +847,8 @@ fn main() {
         picking: Mutex::new(Picking { next: 0, started: 0, deferred: 0, last_started: None, database_tickets: 0 }),
         database_turn: Mutex::new(0),
         database_moved: Condvar::new(),
+        big_reading: Mutex::new(0),
+        big_moved: Condvar::new(),
         outcome: Mutex::new(Outcome { uploaded: 0, unsaved: Vec::new(), unsaved_reason: None }),
         deadline: request.get("deadline").and_then(Value::as_f64),
         ask_clock: request.get("clock").and_then(Value::as_str) == Some("ask"),

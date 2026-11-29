@@ -157,6 +157,14 @@ describe.skipIf(!ENGINE)("the Rust saver against the home's own saver", () => {
     expect(result.engine.peakMemoryBytes).toBeLessThan(CHUNK_BYTES * 6);
   });
 
+  it("holds at most eight large files in memory at once, however many uploads run together", async () => {
+    const root = folder();
+    for (let index = 0; index < 64; index += 1) writeFileSync(join(root, `part-${index}.bin`), Buffer.alloc(3 * 1024 * 1024, index));
+    const result = await engineSnapshot(root, memoryStore(), null, { engine: ENGINE, parallel: 32 });
+    expect(result.uploaded).toBe(64);
+    expect(result.engine.peakMemoryBytes).toBeLessThan(80 * 1024 * 1024);
+  });
+
   it("says the saver could not run, so the home saves in its own process instead, when the engine is missing or dies", async () => {
     const root = folder();
     writeFileSync(join(root, "a.md"), "a");
