@@ -1,4 +1,5 @@
 import { relative, isAbsolute, dirname } from "node:path";
+import { nativeFolderToolOn } from "./folder-tool.ts";
 import { engineComputer, ENGINE_BOOT_BUDGET_MS } from "../computers.ts";
 import {
   ENGINE_PREPARE_BUDGET_MS,
@@ -157,7 +158,7 @@ export async function syncComputerWorkFolder(
       link.on("line", (line: string) => {
         const frame = JSON.parse(line);
         if (frame.type === "ready")
-          link.send(JSON.stringify({ type: "guest_folder_once", id: 1, action, workFolders: folders }));
+          link.send(JSON.stringify({ type: "guest_folder_once", id: 1, action, workFolders: folders, nativeFolders: nativeFolderToolOn() }));
         if (frame.type === "reply" && frame.id === 1) {
           if (frame.body?.saved === true) ok();
           else fail(new Error(frame.body?.error || "Working folder synchronization failed"));

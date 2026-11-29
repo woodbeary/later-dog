@@ -1,4 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { capabilitySecret, verifyCapabilitySync } from "./signed-capability-node.ts";
 import { ensureHistoryOutbox, isCovered, markCovered, noteHistoryChat, noteHistoryMessage, outboxSize } from "./history-outbox-db.ts";
@@ -253,6 +256,109 @@ describe("history writer", () => {
     instance.setMode("shadow");
     await instance.idle();
     expect((await remote.chatFor(HOME, "chat-g").stats()).count).toBe(2);
+  });
+});
+
+describe("history writer after a crash", () => {
+  function restoredFrom(database: DatabaseSync): DatabaseSync {
+    const folder = mkdtempSync(join(tmpdir(), "history-restore-"));
+    try {
+      database.exec(`VACUUM INTO '${join(folder, "saved.db")}'`);
+      const saved = new DatabaseSync(join(folder, "saved.db"));
+      const copy = new DatabaseSync(":memory:");
+      copy.exec(`ATTACH DATABASE '${join(folder, "saved.db")}' AS saved`);
+      for (const { name, sql } of saved.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string; sql: string }>) {
+        copy.exec(sql);
+        copy.exec(`INSERT INTO main.${name} SELECT * FROM saved.${name}`);
+      }
+      copy.exec("DETACH DATABASE saved");
+      saved.close();
+      return copy;
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+  const ids = (database: DatabaseSync, threadId: string) =>
+    (database.prepare("SELECT id FROM messages WHERE thread_id = ? ORDER BY rowid").all(threadId) as Array<{ id: string }>).map((row) => row.id);
+
+  it("brings back, in order, what the chat object took after the last save, when the home restarts from that save", async () => {
+    const remote = objects();
+    const live = localDatabase();
+    const first = writer(live, remote, ["chat-r"]);
+    write(live, "chat-r", "m1", "one", 101);
+    write(live, "chat-r", "m2", "two, still being written", 102);
+    first.instance.setMode("object-writer");
+    await first.instance.idle();
+    await first.instance.reconcileAll("record");
+    const saved = restoredFrom(live);
+    write(live, "chat-r", "m2", "two, finished", 102);
+    write(live, "chat-r", "m3", "three", 103);
+    write(live, "chat-r", "m4", "four", 104);
+    await first.instance.idle();
+
+    const after = writer(saved, remote, ["chat-r"]);
+    after.instance.setMode("object-writer");
+    await after.instance.verify();
+    expect(ids(saved, "chat-r")).toEqual(["m1", "m2", "m3", "m4"]);
+    expect((saved.prepare("SELECT text FROM messages WHERE id = 'm2'").get() as { text: string }).text).toBe("two, finished");
+    expect((saved.prepare("SELECT active_leaf_id FROM thread_state WHERE thread_id = 'chat-r'").get() as { active_leaf_id: string }).active_leaf_id).toBe("m4");
+    expect((await remote.chatFor(HOME, "chat-r").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(after.instance.state().verify).toMatchObject({ checked: 1, repaired: 1, failures: 0 });
+  });
+
+  it("never writes the home's older copy over the chat object, and sets aside what the object no longer holds", async () => {
+    const remote = objects();
+    const live = localDatabase();
+    const first = writer(live, remote, ["chat-s"]);
+    for (let i = 1; i <= 3; i += 1) write(live, "chat-s", `m${i}`, `t${i}`, 100 + i);
+    first.instance.setMode("object-writer");
+    await first.instance.idle();
+    await first.instance.reconcileAll("record");
+    const saved = restoredFrom(live);
+    await remote.chatFor(HOME, "chat-s").write([{ op: "del", id: "m2" }], { id: "m3" });
+
+    const after = writer(saved, remote, ["chat-s"]);
+    after.instance.setMode("object-writer");
+    await after.instance.verify();
+    expect((await remote.chatFor(HOME, "chat-s").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m3"]);
+    expect(ids(saved, "chat-s")).toEqual(["m1", "m3"]);
+    expect(saved.prepare("SELECT id FROM history_set_aside").all()).toEqual([{ id: "m2" }]);
+    expect(after.instance.state().setAside).toBe(1);
+  });
+
+  it("keeps a write the object has not taken yet in its place while bringing the rest back", async () => {
+    const remote = objects();
+    const live = localDatabase();
+    const first = writer(live, remote, ["chat-t"]);
+    write(live, "chat-t", "m1", "one", 101);
+    first.instance.setMode("object-writer");
+    await first.instance.idle();
+    await first.instance.reconcileAll("record");
+    const saved = restoredFrom(live);
+    write(live, "chat-t", "m2", "two", 102);
+    await first.instance.idle();
+    write(saved, "chat-t", "m9", "written after the restart, not sent yet", 109);
+
+    const after = writer(saved, remote, ["chat-t"]);
+    await after.instance.reconcile("chat-t", "record");
+    expect(ids(saved, "chat-t")).toEqual(["m1", "m2", "m9"]);
+    after.instance.setMode("object-writer");
+    await after.instance.idle();
+    expect((await remote.chatFor(HOME, "chat-t").pageBefore(null, 10)).rows.map((row) => row.id)).toEqual(["m1", "m2", "m9"]);
+  });
+
+  it("sends a new write to the chat object within a few tens of milliseconds once the object is the record", async () => {
+    const remote = objects();
+    const database = localDatabase();
+    const { instance } = writer(database, remote, []);
+    instance.setMode("object-writer");
+    await instance.idle();
+    const started = Date.now();
+    write(database, "chat-u", "m1", "quick", 1);
+    instance.wake();
+    for (let i = 0; i < 100 && (await remote.chatFor(HOME, "chat-u").stats()).count === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await remote.chatFor(HOME, "chat-u").stats()).count).toBe(1);
+    expect(Date.now() - started).toBeLessThan(200);
   });
 });
 

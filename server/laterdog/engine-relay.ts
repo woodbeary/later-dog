@@ -1,4 +1,4 @@
-import { runFolderCommand } from "./engine-folder-process.ts";
+import { GUEST_FOLDER_TOOL, runFolderCommand } from "./engine-folder-process.ts";
 import { ENGINE_FOLDER_STATE, guestFolderDir, type EngineWorkFolder } from "./engine-folder-sync.ts";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -21,8 +21,16 @@ let workFolders: EngineWorkFolder[] = [];
 const fileAbort = new AbortController();
 const folderState = TEST_ROOT ? join(TEST_ROOT, ".folder-state") : ENGINE_FOLDER_STATE;
 const CHECKED_OUT_FRESH_MS = 30_000;
+let nativeFolders = false;
+function noteFolderTool(frame: { nativeFolders?: unknown }) {
+  if (typeof frame.nativeFolders === "boolean") nativeFolders = frame.nativeFolders;
+}
+function folderTool(): string | undefined {
+  if (!nativeFolders) return undefined;
+  return TEST_ROOT ? process.env.LATERDOG_ENGINE_FOLDER_TEST_TOOL || undefined : GUEST_FOLDER_TOOL;
+}
 async function syncWorkFolders(action: "hydrate" | "checkpoint") {
-  for (const target of workFolders) await runFolderCommand(action, target, {signal:fileAbort.signal, onProgress:()=>{void send({type:"file_progress"}).catch(fail);}, ...(TEST_ROOT ? {entry:process.env.LATERDOG_ENGINE_FOLDER_TEST_CLI,state:folderState} : {})});
+  for (const target of workFolders) await runFolderCommand(action, target, {signal:fileAbort.signal, native:folderTool(), onProgress:()=>{void send({type:"file_progress"}).catch(fail);}, ...(TEST_ROOT ? {entry:process.env.LATERDOG_ENGINE_FOLDER_TEST_CLI,state:folderState} : {})});
 }
 function checkedOutJustNow(): boolean {
   return workFolders.every(target => {
@@ -374,6 +382,7 @@ async function launch(frame: any): Promise<void> {
 async function handle(frame: any): Promise<void> {
   switch (frame.type) {
     case "refresh_folders":
+      noteFolderTool(frame);
       if(!child)throw new Error("Cannot refresh a working folder without an active engine");
       try {await afterCheckpoint(() => checkedOutJustNow() ? Promise.resolve() : syncWorkFolders("hydrate"));await reply(frame.id,{ready:true});}
       catch(error){await reply(frame.id,{error:(error as Error).message});}
@@ -381,6 +390,7 @@ async function handle(frame: any): Promise<void> {
     case "guest_folder_once": {
       if (receiver || child || workFolders.length || !Array.isArray(frame.workFolders) || !["hydrate","checkpoint"].includes(frame.action)) throw new Error("Invalid standalone folder request");
       workFolders = frame.workFolders;
+      noteFolderTool(frame);
       try {await syncWorkFolders(frame.action);await reply(frame.id,{saved:true});}
       catch (error) {await reply(frame.id,{error:(error as Error).message});}
       return;
@@ -389,6 +399,7 @@ async function handle(frame: any): Promise<void> {
       if (receiver || child) throw new Error("Engine already configured");
       if (!await takeLockWithin(frame.lockFile, PREVIOUS_RELAY_WAIT_MS)) { await reply(frame.id, { refused: "busy" }); return; }
       stateFile = frame.stateFile;
+      noteFolderTool(frame);
       deflateChunks = frame.deflate === true;
       const bindings: EngineWorkFolder[] = frame.workFolders ?? [];
       homeRoots = [...frame.roots.map((root: EngineFileRoot) => root.path), ...bindings.map(folder => folder.path)];

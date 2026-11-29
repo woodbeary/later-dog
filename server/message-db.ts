@@ -11,6 +11,8 @@ import { ReplyDiskReserve } from "./laterdog/reply-disk-reserve.ts";
 import { rollbackQuietly } from "./laterdog/safe-rollback.ts";
 import { ensureNativeRuns, deleteNativeRuns } from "./laterdog/native-run-store.ts";
 import { ensureHistoryOutbox, noteHistoryChat, noteHistoryMessage } from "./laterdog/history-outbox-db.ts";
+import type { IndexReads } from "./laterdog/chat-index-reads.ts";
+import type { ChatIndex } from "./laterdog/chat-index.ts";
 import { MessageSearchWorker, WITHIN_BUDGET, type ReadQuery } from "./message-search-worker.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import { ftsQuery, rangeClause, type RecallRange, type SearchMode } from "../shared/search-index-query.ts";
@@ -32,7 +34,28 @@ export interface MessageWrites {
   memory(botId: string, path: string): void;
 }
 
+export interface MessageRows {
+  put(threadId: string, message: Message, json: string): void;
+  leaf(threadId: string, leafId: string | null): void;
+  drop(threadId: string): void;
+}
+
 let writes: MessageWrites | null = null;
+let rowWatch: MessageRows | null = null;
+
+export function watchMessageRows(next: MessageRows | null): void {
+  rowWatch = next;
+}
+
+let indexReads: IndexReads | null = null;
+
+export function answerFromHomeIndex(next: IndexReads | null): void {
+  indexReads = next;
+}
+
+const cardOf = (json: string): Message => JSON.parse(json) as Message;
+const unanswered = (card: NonNullable<Message["card"]>) => (card as { answered?: unknown }).answered === undefined || (card as { answered?: unknown }).answered === null;
+const flagged = (value: unknown) => value !== undefined && value !== null && value !== false && value !== 0;
 let historyOutbox = false;
 
 export function keepHistoryOutbox(on: boolean): void {
@@ -342,7 +365,24 @@ export interface ThreadRows {
   activeLeafId: string | null;
 }
 
+let mirrorThreadReads = 0;
+const mirrorReadCallers = new Map<string, number>();
+
+export function historyMirrorReads(): { count: number; from: Array<[string, number]> } {
+  return { count: mirrorThreadReads, from: [...mirrorReadCallers].sort((a, b) => b[1] - a[1]).slice(0, 8) };
+}
+
+function noteMirrorRead(): void {
+  mirrorThreadReads += 1;
+  const names = (new Error().stack ?? "").split("\n").slice(3, 9)
+    .map((line) => /^\s*at (?:async )?([^\s(]+)/.exec(line)?.[1] ?? "?")
+    .filter((name) => !/^(?:Store\.)?(?:thread|cacheThread|messagesTail|messagesFor|messagesWithoutCaching|activePath|activeLeaf|readThread|readThreadTail|Object\.<anonymous>)$/.test(name));
+  const key = names.slice(0, 3).join(" < ").slice(0, 160) || "unknown";
+  if (mirrorReadCallers.size < 200 || mirrorReadCallers.has(key)) mirrorReadCallers.set(key, (mirrorReadCallers.get(key) ?? 0) + 1);
+}
+
 export function readThread(threadId: string, legacyFile: string): ThreadRows {
+  noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid")
     .all(threadId) as Array<{ json: string }>;
   if (rows.length) {
@@ -358,6 +398,10 @@ export interface ThreadTailRows extends ThreadRows {
 }
 
 export function hasPendingRequest(threadId: string, legacyFile: string): boolean {
+  return indexReads ? indexReads.answer("request", [threadId], () => hasPendingRequestHere(threadId, legacyFile), (index) => index.has(threadId, "request")) : hasPendingRequestHere(threadId, legacyFile);
+}
+
+function hasPendingRequestHere(threadId: string, legacyFile: string): boolean {
   const database = db();
   const pending = database.prepare(
     "SELECT 1 FROM messages WHERE thread_id = ? AND role = 'user' " +
@@ -370,12 +414,25 @@ export function hasPendingRequest(threadId: string, legacyFile: string): boolean
 }
 
 export function threadHasWaitingAsk(threadId: string): boolean | null {
+  return indexReads ? indexReads.answer("waiting", [threadId], () => threadHasWaitingAskHere(threadId), (index) => index.has(threadId, "waiting") ? true : index.latestAts([threadId]).size ? false : null) : threadHasWaitingAskHere(threadId);
+}
+
+function threadHasWaitingAskHere(threadId: string): boolean | null {
   const database = db();
   if (statement(database, "SELECT 1 FROM messages WHERE thread_id = ? AND json_extract(json, '$.needsYou.status') = 'waiting' LIMIT 1").get(threadId)) return true;
   return statement(database, "SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(threadId) ? false : null;
 }
 
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
+  if (!indexReads || indexReads.mode === "off") return readThreadTailHere(threadId, legacyFile, limit);
+  return indexReads.answer("tail", [threadId], () => readThreadTailHere(threadId, legacyFile, limit), (index) => {
+    const tail = index.tail(threadId, limit);
+    return tail ? { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf, hasMore: tail.hasMore } : undefined;
+  });
+}
+
+function readThreadTailHere(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
+  noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT ?")
     .all(threadId, limit + 1) as Array<{ json: string }>;
   if (rows.length) {
@@ -426,9 +483,11 @@ function importLegacy(threadId: string, legacyFile: string): ThreadRows {
 
 export function insertMessage(threadId: string, message: Message): void {
   const database = db();
+  const json = JSON.stringify(message);
   statement(database, UPSERT_MESSAGE)
-    .run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, JSON.stringify(message));
+    .run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, json);
   if (historyOutbox) noteHistoryMessage(database, threadId, message.id);
+  rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);
 }
 
@@ -457,16 +516,30 @@ export function appendMessage(threadId: string, message: Message): void {
 }
 
 export function updateMessage(threadId: string, message: Message): void {
+  const json = JSON.stringify(message);
+  let changed = false;
   writeMessage(message, () => {
     const database = db();
-    statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
-      .run(message.at, message.role, message.kind, message.text ?? null, JSON.stringify(message), threadId, message.id);
+    changed = Number(statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
+      .run(message.at, message.role, message.kind, message.text ?? null, json, threadId, message.id).changes) > 0;
     if (historyOutbox) noteHistoryMessage(database, threadId, message.id);
   });
+  if (changed) rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);
 }
 
+function cardsFromIndex(keep: (card: Record<string, unknown>) => boolean) {
+  return (index: ChatIndex) => index.openCards()
+    .map((row) => ({ threadId: row.threadId, message: cardOf(row.json) }))
+    .filter((row) => row.message.kind === "options" && row.message.card && keep(row.message.card as unknown as Record<string, unknown>));
+}
+
 export function openPermissionCards(): Array<{ threadId: string; message: Message }> {
+  const keep = (card: Record<string, unknown>) => card.requestType === "permission" && unanswered(card as never) && !flagged(card.dismissed) && !flagged(card.expired);
+  return indexReads ? indexReads.answer("cards", "all", openPermissionCardsHere, cardsFromIndex(keep)) : openPermissionCardsHere();
+}
+
+function openPermissionCardsHere(): Array<{ threadId: string; message: Message }> {
   const rows = db()
     .prepare(
       "SELECT thread_id, json FROM messages " +
@@ -481,6 +554,11 @@ export function openPermissionCards(): Array<{ threadId: string; message: Messag
 
 export function openRequestCards(tools: readonly string[]): Array<{ threadId: string; message: Message }> {
   if (!tools.length) return [];
+  const keep = (card: Record<string, unknown>) => tools.includes(card.tool as string) && typeof card.requestId === "string" && card.requestId !== "" && unanswered(card as never) && !flagged(card.dismissed);
+  return indexReads ? indexReads.answer("cards", "all", () => openRequestCardsHere(tools), cardsFromIndex(keep)) : openRequestCardsHere(tools);
+}
+
+function openRequestCardsHere(tools: readonly string[]): Array<{ threadId: string; message: Message }> {
   const rows = db()
     .prepare(
       "SELECT thread_id, json FROM messages " +
@@ -494,6 +572,11 @@ export function openRequestCards(tools: readonly string[]): Array<{ threadId: st
 }
 
 export function questionCardsCountingDown(): Array<{ threadId: string; message: Message }> {
+  const keep = (card: Record<string, unknown>) => card.autoAnswerAt !== undefined && card.autoAnswerAt !== null;
+  return indexReads ? indexReads.answer("cards", "all", questionCardsCountingDownHere, cardsFromIndex(keep)) : questionCardsCountingDownHere();
+}
+
+function questionCardsCountingDownHere(): Array<{ threadId: string; message: Message }> {
   const rows = db()
     .prepare(
       "SELECT thread_id, json FROM messages " +
@@ -512,14 +595,17 @@ export function setActiveLeaf(threadId: string, leafId: string | null): void {
         "ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id",
     )
     .run(threadId, leafId);
+  rowWatch?.leaf(threadId, leafId);
 }
 
 export function latestMessageAts(threadIds: readonly string[]): Map<string, number> {
-  return latestAtsWhere(threadIds, "");
+  const local = () => latestAtsWhere(threadIds, "");
+  return indexReads ? indexReads.answer("latest", threadIds, local, (index) => index.latestAts(threadIds)) : local();
 }
 
 export function latestPersonMessageAts(threadIds: readonly string[]): Map<string, number> {
-  return latestAtsWhere(threadIds, "AND role = 'user' AND kind = 'text' AND json_extract(json, '$.peerAsk') IS NULL");
+  const local = () => latestAtsWhere(threadIds, "AND role = 'user' AND kind = 'text' AND json_extract(json, '$.peerAsk') IS NULL");
+  return indexReads ? indexReads.answer("person", threadIds, local, (index) => index.latestAts(threadIds, true)) : local();
 }
 
 function latestAtsWhere(threadIds: readonly string[], condition: string): Map<string, number> {
@@ -547,6 +633,7 @@ export function deleteThread(threadId: string): void {
     statement(connection, "DELETE FROM thread_state WHERE thread_id = ?").run(threadId);
     if (historyOutbox) noteHistoryChat(connection, threadId, true);
   });
+  rowWatch?.drop(threadId);
   writes?.chat(threadId);
 }
 
@@ -562,6 +649,10 @@ export const nativeRunDatabase = {
 
 export function threadsReferencing(fragment: string): string[] {
   if (!fragment) return [];
+  return indexReads ? indexReads.answer("refs", "all", () => threadsReferencingHere(fragment), (index) => index.referencing(fragment)) : threadsReferencingHere(fragment);
+}
+
+function threadsReferencingHere(fragment: string): string[] {
   const rows = statement(db(), "SELECT DISTINCT thread_id FROM messages WHERE instr(json, ?) > 0").all(fragment) as Array<{ thread_id: string }>;
   return rows.map((row) => row.thread_id);
 }
@@ -618,6 +709,23 @@ export function readMessageText(
     role: row.role,
     text: row.text,
     ...(row.from_name ? { from: row.from_name } : {}),
+    ...(peer ? { peer } : {}),
+  };
+}
+
+export function messageTextOf(
+  threadId: string,
+  message: Message,
+): { threadId: string; messageId: string; at: number; role: string; text: string; from?: string; peer?: string } | null {
+  if (message.kind !== "text" || typeof message.text !== "string") return null;
+  const peer = peerAuthor(message.peerAsk?.name ?? null, message.text);
+  return {
+    threadId,
+    messageId: message.id,
+    at: message.at,
+    role: message.role,
+    text: message.text,
+    ...(message.from?.name ? { from: message.from.name } : {}),
     ...(peer ? { peer } : {}),
   };
 }
@@ -744,6 +852,11 @@ export interface ThreadLatest {
 
 export function latestSaidByBot(threadIds: readonly string[], botId: string, since: number, limit = 20): ThreadLatest[] {
   if (!threadIds.length) return [];
+  const local = () => latestSaidByBotHere(threadIds, botId, since, limit);
+  return indexReads ? indexReads.answer("said", threadIds, local, (index) => index.latestSaidByBot(threadIds, botId, since, limit)) : local();
+}
+
+function latestSaidByBotHere(threadIds: readonly string[], botId: string, since: number, limit: number): ThreadLatest[] {
   const placeholders = threadIds.map(() => "?").join(", ");
   const rows = statement(db(),
       "SELECT thread_id, id, at, head FROM (" +

@@ -1,4 +1,5 @@
 import type { EngineWorkFolder } from "./engine-folder-sync.ts";
+import { nativeFolderToolOn } from "./folder-tool.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -234,7 +235,7 @@ export class RemoteSession extends EventEmitter {
     mark = this.#step("files listed", mark);
     try {
       this.#inventory = { resident: [], previous: [] };
-      configured = await this.#request({ type: "configure", deflate: this.#deflate, stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
+      configured = await this.#request({ type: "configure", nativeFolders: nativeFolderToolOn(), deflate: this.#deflate, stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
     } catch (error) { throw new NotDispatched((error as Error).message); }
     if (configured.refused && configured.refused !== "busy") throw new NotDispatched(configured.refused);
     if (configured.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
@@ -320,7 +321,7 @@ export class RemoteSession extends EventEmitter {
         let message;
         try { message = JSON.parse(bytes.toString()); } catch {}
         if (message?.type === "user" || message?.method === "turn/start" || message?.request?.op === "send" || message?.request?.op === "generate") {
-          const receipt = await this.#request({type:"refresh_folders"},SYNC_REPLY_MS,true);
+          const receipt = await this.#request({type:"refresh_folders",nativeFolders:nativeFolderToolOn()},SYNC_REPLY_MS,true);
           if (!receipt?.ready) throw new Error(receipt?.error ?? "The working folder could not be refreshed before the turn");
         }
       }

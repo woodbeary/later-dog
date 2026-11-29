@@ -1,5 +1,6 @@
 import { guestCliPreparation } from "./guest-cli-runtime.ts";
-import { GUEST_FOLDER_HELPER } from "./engine-folder-process.ts";
+import { GUEST_FOLDER_HELPER, GUEST_FOLDER_TOOL, GUEST_FOLDER_TOOL_OFF, folderToolShell } from "./engine-folder-process.ts";
+import { homeFolderTool } from "./folder-tool.ts";
 import { pinnedFolderHelper } from "./engine-folder-helper-source.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -76,18 +77,30 @@ export async function prepareEngineFolderTools(box: EngineBox, folders: readonly
     if (made.exitCode !== 0) throw new Error("The assigned guest working folder could not be safely prepared");
   }
   const helper = pinnedFolderHelper() ?? builtFolderHelper();
+  const native = homeFolderTool();
   const checksum = createHash("sha256").update(helper).digest("hex");
+  const nativeChecksum = native ? createHash("sha256").update(native).digest("hex") : undefined;
   const dir = dirname(GUEST_FOLDER_HELPER);
-  const ready = await box.exec(`umask 077; mkdir -p ${quote(dir)} && test -f ${quote(GUEST_FOLDER_HELPER)} && test "$(sha256sum ${quote(GUEST_FOLDER_HELPER)} | cut -d' ' -f1)" = ${quote(checksum)}`, ENGINE_STEP_BUDGET_MS);
+  const verified = (path: string, sum: string) => `test -f ${quote(path)} && test "$(sha256sum ${quote(path)} | cut -d' ' -f1)" = ${quote(sum)}`;
+  const switchLine = nativeChecksum ? `rm -f ${quote(GUEST_FOLDER_TOOL_OFF)}` : `touch ${quote(GUEST_FOLDER_TOOL_OFF)}`;
+  const ready = await box.exec(`umask 077; mkdir -p ${quote(dir)} && ${switchLine} && ${verified(GUEST_FOLDER_HELPER, checksum)}${nativeChecksum ? ` && ${verified(GUEST_FOLDER_TOOL, nativeChecksum)}` : ""}`, ENGINE_STEP_BUDGET_MS);
   if (ready.exitCode === 0) return;
   const tmp = `${dir}/install-${randomUUID()}.mjs`;
   await box.write(tmp, helper);
   const installed = await box.exec(`set -e; trap 'rm -f ${tmp}' EXIT; test "$(sha256sum ${quote(tmp)} | cut -d' ' -f1)" = ${quote(checksum)}; chmod 600 ${quote(tmp)}; mv -f ${quote(tmp)} ${quote(GUEST_FOLDER_HELPER)}`, ENGINE_STEP_BUDGET_MS);
   if (installed.exitCode !== 0) throw new Error("Could not install the guest working folder synchronizer");
+  if (!native || !nativeChecksum) return;
+  const staged = `${dir}/install-${randomUUID()}.bin`;
+  await box.write(staged, native);
+  const placed = await box.exec(`set -e; trap 'rm -f ${staged}' EXIT; test "$(sha256sum ${quote(staged)} | cut -d' ' -f1)" = ${quote(nativeChecksum)}; chmod 700 ${quote(staged)}; mv -f ${quote(staged)} ${quote(GUEST_FOLDER_TOOL)}`, ENGINE_STEP_BUDGET_MS);
+  if (placed.exitCode !== 0) {
+    await box.exec(`touch ${quote(GUEST_FOLDER_TOOL_OFF)}`, ENGINE_STEP_BUDGET_MS);
+    console.warn("The folder tool could not be installed on this computer; its folder calls run on node");
+  }
 }
 
 export function guestWorkFolderCommand(action:"hydrate"|"checkpoint", path:string) {
-  return `exec node ${quote(GUEST_FOLDER_HELPER)} ${action} ${quote(path)}`;
+  return folderToolShell([action, path], homeFolderTool() !== undefined);
 }
 
 export const ENGINE_STEP_BUDGET_MS = 60_000;

@@ -4,12 +4,13 @@ import {
   chatsAwaitingClear,
   clearCoverageOutside,
   coveredHistory,
-  fillFromObject,
   isCovered,
   localHistoryPage,
   localHistoryStats,
   localHistoryThreads,
   markCovered,
+  mirrorObject,
+  setAsideCount,
   outboxHolds,
   outboxSize,
   settleOutbox,
@@ -22,6 +23,7 @@ export const HISTORY_MODES = ["off", "shadow", "object-writer"] as const;
 export type HistoryMode = (typeof HISTORY_MODES)[number];
 
 const FLUSH_MS = 300;
+const RECORD_FLUSH_MS = 25;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 const CALL_MS = 20_000;
 const TOKEN_MS = 10 * 60_000;
@@ -30,6 +32,7 @@ const FLUSH_MESSAGES = 200;
 const PARALLEL = 16;
 const RECONCILE_PAGE = 200;
 const ENSURE_MS = 5_000;
+const VERIFY_SLICE = 16;
 
 export interface HistoryDatabase {
   read<T>(read: (database: DatabaseSync) => T): T;
@@ -45,6 +48,9 @@ export interface HistoryWriterOptions {
   ownerOf(threadId: string): string | null;
   knownChats(): string[];
   filled?(threadId: string): void;
+  mirrored?(threadId: string, rows: ReadonlyArray<{ json: string }>): void;
+  checked?(threadId: string, stats: HistoryStats): void;
+  localStats?(threadIds: string[]): Promise<Map<string, { count: number; bytes: number; leaf: string | null }>>;
   inScope?(threadId: string): boolean;
   fetch?: typeof fetch;
   now?: () => number;
@@ -65,6 +71,8 @@ export interface HistoryWriterState {
   mismatched: string[];
   lastError: string | null;
   pass: { started: number; finished: number | null; chats: number } | null;
+  setAside: number;
+  verify: { started: number; finished: number | null; chats: number; checked: number; repaired: number; failures: number } | null;
 }
 
 const DOG_CLAIM = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -76,6 +84,7 @@ export class HistoryWriter {
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly locked = new Map<string, Promise<boolean>>();
+  private readonly sending = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private passing: Promise<void> | null = null;
@@ -85,6 +94,7 @@ export class HistoryWriter {
   private readonly mismatched = new Set<string>();
   private lastError: string | null = null;
   private pass: HistoryWriterState["pass"] = null;
+  private verifying: HistoryWriterState["verify"] = null;
 
   constructor(options: HistoryWriterOptions) {
     this.options = options;
@@ -117,7 +127,9 @@ export class HistoryWriter {
       return;
     }
     this.wake();
-    if (before !== mode) void this.reconcileAll(mode === "object-writer" ? "record" : "copy");
+    if (before === mode) return;
+    const pass = this.reconcileAll(mode === "object-writer" ? "record" : "copy");
+    if (mode === "object-writer") void pass.then(() => this.verify()).catch(() => {});
   }
 
   state(): HistoryWriterState {
@@ -131,12 +143,14 @@ export class HistoryWriter {
       mismatched: [...this.mismatched].slice(0, 20),
       lastError: this.lastError,
       pass: this.pass,
+      setAside: db.read(setAsideCount),
+      verify: this.verifying,
     };
   }
 
   wake(backlog = false): void {
     if (this.current === "off" || this.timer || this.flushing) return;
-    const delay = this.attempt ? RETRY_MS[Math.min(this.attempt - 1, RETRY_MS.length - 1)]! : backlog ? 0 : FLUSH_MS;
+    const delay = this.attempt ? RETRY_MS[Math.min(this.attempt - 1, RETRY_MS.length - 1)]! : backlog ? 0 : this.current === "object-writer" ? RECORD_FLUSH_MS : FLUSH_MS;
     this.timer = setTimeout(() => {
       this.timer = null;
       let moved = 0;
@@ -160,6 +174,15 @@ export class HistoryWriter {
     }
   }
 
+  async settleChat(threadId: string): Promise<void> {
+    for (let round = 0; round < 4 && this.current !== "off" && this.pendingFor(threadId); round += 1) {
+      const held = this.locked.get(threadId) ?? this.sending.get(threadId);
+      if (held) { await held.catch(() => false); continue; }
+      const batch = this.options.database.read((db) => takeOutbox(db, 1, FLUSH_MESSAGES, new Set(), threadId));
+      for (const chat of batch) await this.sendChat(chat);
+    }
+  }
+
   private covers(threadId: string): boolean {
     return historyIdOk(threadId) && (this.options.inScope?.(threadId) ?? true);
   }
@@ -175,6 +198,10 @@ export class HistoryWriter {
 
   async pageBefore(threadId: string, before: number | null, limit: number): Promise<HistoryPage> {
     return await this.call(threadId, { op: "before", before, limit: Math.min(limit, HISTORY_PAGE_MAX) }) as unknown as HistoryPage;
+  }
+
+  async pageAfter(threadId: string, after: number, limit: number): Promise<HistoryPage> {
+    return await this.call(threadId, { op: "after", after, limit: Math.min(limit, HISTORY_PAGE_MAX) }) as unknown as HistoryPage;
   }
 
   async objectChat(threadId: string): Promise<{ rows: Array<{ id: string; at: number; json: string }>; leaf: string | null }> {
@@ -213,10 +240,10 @@ export class HistoryWriter {
 
   private async flush(): Promise<number> {
     if (this.current === "off") return 0;
-    const batch = this.options.database.read((db) => takeOutbox(db, FLUSH_CHATS, FLUSH_MESSAGES, new Set(this.locked.keys())));
+    const batch = this.options.database.read((db) => takeOutbox(db, FLUSH_CHATS, FLUSH_MESSAGES, new Set([...this.locked.keys(), ...this.sending.keys()])));
     let failed = false;
     for (let i = 0; i < batch.length; i += PARALLEL) {
-      const results = await Promise.allSettled(batch.slice(i, i + PARALLEL).map((chat) => this.flushChat(chat)));
+      const results = await Promise.allSettled(batch.slice(i, i + PARALLEL).map((chat) => this.sendChat(chat)));
       for (const result of results) {
         if (result.status === "rejected") {
           failed = true;
@@ -228,6 +255,14 @@ export class HistoryWriter {
     this.attempt = failed ? this.attempt + 1 : 0;
     if (failed && this.attempt === 1) this.log(`[history] outbox send failed, retrying: ${this.lastError}`);
     return batch.length;
+  }
+
+  private sendChat(chat: OutboxChat): Promise<void> {
+    const held = this.sending.get(chat.threadId);
+    if (held) return held;
+    const run = this.flushChat(chat).finally(() => this.sending.delete(chat.threadId));
+    this.sending.set(chat.threadId, run);
+    return run;
   }
 
   private async flushChat(chat: OutboxChat): Promise<void> {
@@ -298,6 +333,36 @@ export class HistoryWriter {
     return this.passing;
   }
 
+  async verify(): Promise<void> {
+    if (this.current !== "object-writer") return;
+    await this.idle();
+    const chats = [...this.options.database.read(coveredHistory).keys()].filter((id) => this.covers(id));
+    const state = { started: this.now(), finished: null as number | null, chats: chats.length, checked: 0, repaired: 0, failures: 0 };
+    this.verifying = state;
+    this.log(`[history] checking ${chats.length} chat(s) against their chat objects`);
+    for (let start = 0; start < chats.length && this.current === "object-writer"; start += VERIFY_SLICE) {
+      const slice = chats.slice(start, start + VERIFY_SLICE);
+      const local = this.options.localStats ? await this.options.localStats(slice).catch(() => null) : null;
+      await Promise.all(slice.map(async (threadId) => {
+        try {
+          const remote = await this.objectStats(threadId);
+          this.options.checked?.(threadId, remote);
+          const mine = local?.get(threadId) ?? this.localStats(threadId);
+          state.checked += 1;
+          if (remote.count === mine.count && remote.bytes === mine.bytes && remote.leaf === mine.leaf) return;
+          if (this.pendingFor(threadId)) return;
+          if (await this.reconcile(threadId, "record")) state.repaired += 1;
+        } catch (error) {
+          state.failures += 1;
+          this.lastError = (error as Error).message;
+        }
+      }));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    state.finished = this.now();
+    this.log(`[history] checked ${state.checked} chat(s): ${state.repaired} brought back from their chat objects, ${state.failures} failed`);
+  }
+
   reconcile(threadId: string, kind: "copy" | "record" | "reverse"): Promise<boolean> {
     const held = this.locked.get(threadId);
     if (held) return held;
@@ -310,17 +375,23 @@ export class HistoryWriter {
   }
 
   private async reconcileChat(threadId: string, kind: "copy" | "record" | "reverse"): Promise<boolean> {
+    await this.sending.get(threadId)?.catch(() => {});
     const db = this.options.database;
     const remote = await this.objectStats(threadId);
     let rows = remote.count > 0 ? await this.objectRows(threadId) : [];
     if (this.matches(threadId, rows)) return this.covered(threadId, this.localStats(threadId));
+    const record = kind !== "copy" && db.read((database) => isCovered(database, threadId));
     if (kind !== "copy" && rows.length) {
-      const { added, replaced } = db.write((database) => fillFromObject(database, threadId, rows, remote.leaf));
-      this.counts.filled += added + replaced;
-      if (added || replaced) this.options.filled?.(threadId);
+      const result = db.write((database) => mirrorObject(database, threadId, rows, remote.leaf, { setAsideLocalOnly: record, at: this.now() }));
+      this.counts.filled += result.added + result.replaced;
+      if (result.added || result.replaced || result.rewritten) {
+        this.options.filled?.(threadId);
+        this.options.mirrored?.(threadId, rows);
+      }
+      if (result.setAside) this.log(`[history] ${threadId}: set aside ${result.setAside} message(s) its chat object no longer holds`);
       if (this.matches(threadId, rows)) return this.covered(threadId, this.localStats(threadId));
     }
-    if (kind === "reverse") {
+    if (kind === "reverse" || record) {
       this.mismatched.add(threadId);
       return false;
     }

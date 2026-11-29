@@ -7,7 +7,8 @@ import { rememberProjectAccess, mountedWorkFolders, folderGrant, linkedProjects,
 import { WorkFolderNamespace, folderError } from "./laterdog/work-folder-namespace.ts";
 import { openGuestFolder, type FsRequest } from "./laterdog/work-folder-guest-fs.ts";
 import { WorkFolderMountRouter } from "./laterdog/work-folder-mount-router.ts";
-import { GUEST_FOLDER_HELPER } from "./laterdog/engine-folder-process.ts";
+import { folderToolShell } from "./laterdog/engine-folder-process.ts";
+import { nativeFolderToolOn } from "./laterdog/folder-tool.ts";
 import { guestFolderDir } from "./laterdog/engine-folder-sync.ts";
 import { jobComputer } from "./computers.ts";
 import { coldViews, readsFromStorage } from "./laterdog/cold-views.ts";
@@ -79,7 +80,7 @@ async function main() {
       if (owned.state !== "running" || owned.box.computerId !== guest.box.computerId) throw folderError("EBUSY");
       const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
       const lock = guestFolderDir(scope.path) + "/checkout.lock";
-      const result = await owned.box.exec("flock -w 125 " + quote(lock) + " node " + quote(GUEST_FOLDER_HELPER) + " retire-empty " + quote(scope.path), 150_000);
+      const result = await owned.box.exec("flock -w 125 " + quote(lock) + " sh -c " + quote(folderToolShell(["retire-empty", scope.path], nativeFolderToolOn())), 150_000);
       const row = result.stdout.trim().split("\n").at(-1);
       if (result.exitCode !== 0 || !row) throw folderError("EIO");
       const receipt = JSON.parse(row);

@@ -332,7 +332,9 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { historyDatabase, indexCoverageTable, indexOutbox, keepHistoryOutbox, readForIndex, watchMessageWrites } from "./message-db.ts";
+import { answerFromHomeIndex, historyDatabase, historyMirrorReads, indexCoverageTable, indexOutbox, keepHistoryOutbox, readForIndex, watchMessageRows, watchMessageWrites } from "./message-db.ts";
+import { ChatIndex } from "./laterdog/chat-index.ts";
+import { ChatIndexFeeder, IndexReads } from "./laterdog/chat-index-reads.ts";
 import { HistoryWriter } from "./laterdog/history-writer.ts";
 import { HistoryReads } from "./laterdog/history-reads.ts";
 import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index-wiring.ts";
@@ -350,7 +352,7 @@ import { OwnerOnlyThreads } from "./laterdog/owner-only-threads.ts";
 import { ObjectInbox } from "./laterdog/object-inbox.ts";
 import { turnCapabilitySigner } from "./laterdog/turn-capability-signer.ts";
 import { SkillsPromptCache, skillsPromptWorker } from "./skills-prompt-cache.ts";
-import { readMessageText, recallMemoryOffThread, recallMessagesOffThread, recentMessagesOffThread, searchMessagesAsync, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, openPermissionCards, questionCardsCountingDown, latestMessageAts, reclaimFreePages } from "./message-db.ts";
+import { messageTextOf, readMessageText, recallMemoryOffThread, recallMessagesOffThread, recentMessagesOffThread, searchMessagesAsync, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, openPermissionCards, questionCardsCountingDown, latestMessageAts, reclaimFreePages } from "./message-db.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
 import { parseSince, parseUntil, recentWork, recentWorkPrompt, turnOutcomeLine } from "./recent-work.ts";
 import { IncidentLedger, incidentChip, type Incident, type IncidentKind } from "./incidents.ts";
@@ -1134,6 +1136,8 @@ const macQueue = createMacQueue({ redirectPortable: CLOUD_HOME !== null });
 const phoneDesk = new PhoneDesk(id => sessions.isLive(id), { file: join(DATA_DIR, "known-phones.json") });
 const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
+const CHAT_INDEX_FILE = "chat-index.db";
+const CHAT_INDEX_FEED_MS = 2 * 60_000;
 if (CLOUD_HOME) sessions.requireAdmin(CLOUD_PERSONAL_REFUSAL);
 const lendingEnabled = () => sharedComputersEnabled(cfg) || CLOUD_HOME !== null;
 const CLOUD_HOME_LENDER = "cloud-home";
@@ -1164,6 +1168,24 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   ownerOf: (threadId) => store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null),
   knownChats: () => store.knownThreadIds(),
   filled: (threadId) => store.forgetCachedThread(threadId),
+  mirrored: (threadId, rows) => { try { chatIndex?.feed(threadId, rows); } catch {} },
+  checked: (threadId, stats) => {
+    if (!chatIndex || !chatIndex.isFed(threadId) || historyWriter?.pendingFor(threadId)) return;
+    const mine = chatIndex.stats(threadId);
+    if (mine.count === stats.count && mine.bytes === stats.bytes) return;
+    chatIndex.unfeed(threadId);
+    homeIndexReads?.fedChanged();
+  },
+  localStats: async (threadIds) => {
+    const rows = await readForIndex(threadIds.map((threadId) => ({
+      sql: "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(json)), 0) AS bytes, (SELECT active_leaf_id FROM thread_state WHERE thread_id = ?) AS leaf FROM messages WHERE thread_id = ?",
+      params: [threadId, threadId],
+    })));
+    return new Map(threadIds.map((threadId, index) => {
+      const row = (rows[index]?.[0] ?? {}) as { count?: number; bytes?: number; leaf?: string | null };
+      return [threadId, { count: Number(row.count ?? 0), bytes: Number(row.bytes ?? 0), leaf: row.leaf ?? null }];
+    }));
+  },
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
   log: (line) => console.log(line),
 }) : null;
@@ -1171,12 +1193,46 @@ const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
   localChat: (threadId) => historyWriter.localChat(threadId),
   pending: (threadId) => historyWriter.pendingFor(threadId),
-  settle: () => historyWriter.idle(),
+  settle: (threadId) => historyWriter.settleChat(threadId),
   cached: (threadId) => store.hasCachedThread(threadId),
   install: (threadId, chat) => { store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf }); },
   reconcile: (threadId) => { void historyWriter.reconcile(threadId, "record").catch(() => false); },
   log: (line) => console.log(line),
 }) : null;
+const chatIndex = CLOUD_HOME ? new ChatIndex(join(DATA_DIR, CHAT_INDEX_FILE)) : null;
+const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), log: (line) => console.log(line) }) : null;
+const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
+  reads: homeIndexReads,
+  objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, 500),
+  pending: (threadId) => historyWriter.pendingFor(threadId),
+  settle: () => historyWriter.idle(),
+  knownChats: () => store.knownThreadIds(),
+  log: (line) => console.log(line),
+}) : null;
+if (chatIndex && homeIndexReads) {
+  watchMessageRows({
+    put: (threadId, message, json) => {
+      try { chatIndex.note(threadId, message, json); } catch (error) { console.warn(`[home-index] could not note ${threadId}: ${(error as Error).message}`); }
+      chatIndexFeeder?.touch(threadId);
+    },
+    leaf: (threadId, leafId) => {
+      try { chatIndex.setLeaf(threadId, leafId); } catch {}
+    },
+    drop: (threadId) => {
+      try { chatIndex.forget(threadId); } catch {}
+      chatIndexFeeder?.forget(threadId);
+      homeIndexReads.fedChanged();
+    },
+  });
+  answerFromHomeIndex(homeIndexReads);
+}
+function applyHomeIndexMode(feed = true): void {
+  if (!homeIndexReads) return;
+  homeIndexReads.setMode(coordinatorSetting.history === "off" ? "off" : coordinatorSetting.homeIndex);
+  if (feed && homeIndexReads.mode !== "off") void chatIndexFeeder?.run();
+}
+applyHomeIndexMode(false);
+if (chatIndexFeeder) setInterval(() => { if (homeIndexReads?.mode !== "off") void chatIndexFeeder.run(); }, CHAT_INDEX_FEED_MS).unref();
 const historyReadMode = (): HistoryReadMode => coordinatorSetting.history === "off" ? "local" : coordinatorSetting.historyReads;
 async function readChatHistory(threadId: string): Promise<void> {
   await historyWriter?.ensureChat(threadId);
@@ -14766,7 +14822,7 @@ ROUTES.push(createSearchIndexRoutes({
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
 ROUTES.push(createCoordinatorRoutes({
   available: () => Boolean(CLOUD_HOME),
-  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? historyReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
+  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? { ...historyReads.state(), mirrorThreadReads: historyMirrorReads() } : null, homeIndexReader: homeIndexReads ? homeIndexReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
   change: async (change) => {
     const before = coordinatorSetting;
     coordinatorSetting = mergeCoordinatorSetting(coordinatorSetting, change);
@@ -14782,6 +14838,7 @@ ROUTES.push(createCoordinatorRoutes({
     if (change.historyDogs && historyWriter?.mode === coordinatorSetting.history) historyWriter.rescope();
     historyWriter?.setMode(coordinatorSetting.history);
     historyReads?.setMode(historyReadMode());
+    applyHomeIndexMode();
     edgeArrivals?.refresh();
     return coordinatorSetting;
   },
@@ -16651,6 +16708,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!own && (threadId === from.threadId || store.taskByThread(from.id, threadId) || !crossDogRecallAllowed(from, fromThreadId))) {
           return json(res, 404, { error: "no such message in your conversations" });
         }
+        await readChatHistory(threadId);
         if (!own) {
           const dogs = store.bots.filter((bot) => !bot.hidden);
           const chat = crossDogChats(dogs.map(recallDog), store.groups, new Set(dogs.map((dog) => dog.id))).get(threadId);
@@ -16666,7 +16724,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             text: text.length > SESSION_READ_MAX_CHARS ? `${text.slice(0, SESSION_READ_MAX_CHARS)}…` : text,
           });
         }
-        const message = readMessageText(threadId, messageId);
+        const fromCache = historyReadMode() !== "local" && store.hasCachedThread(threadId);
+        const cachedRow = fromCache ? store.messagesFor(threadId).find((candidate) => candidate.id === messageId) : undefined;
+        const message = fromCache ? (cachedRow ? messageTextOf(threadId, cachedRow) : null) : readMessageText(threadId, messageId);
         if (!message) return json(res, 404, { error: "no such message in your conversations" });
         const readInRoom = Boolean(store.groupByThread(fromThreadId));
         const readCrossed = readInRoom && threadId !== fromThreadId;
@@ -23250,6 +23310,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   for (const turn of leftoverTurns) if (queuesInObject(turn.botId)) awaitingPickup.add(turn.threadId);
   followupsReady = true;
   historyWriter?.setMode(coordinatorSetting.history);
+  applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());
   limitHold.restorePeople();
