@@ -1413,7 +1413,7 @@ export class DogComputer extends DurableObject<Env> {
   }
 
   private async flushWorkFolders(): Promise<void> {
-    const script = 'set -eu; d=/home/dog/.laterdog-engine/work-folders; if test -d "$d" && compgen -G "$d/*/grant.json" >/dev/null; then exec node "$d/helper.mjs" flush-all; fi';
+    const script = 'set -u; d=/home/dog/.laterdog-engine/work-folders; if test -d "$d" && compgen -G "$d/*/grant.json" >/dev/null; then if test -x "$d/helper-native" && ! test -e "$d/helper-native.off"; then "$d/helper-native" flush-all; c=$?; if test $c -le 1; then exit $c; fi; echo "folder tool stopped with exit $c; this save runs on node" >&2; fi; exec node "$d/helper.mjs" flush-all; fi';
     const child = await this.container().exec(["bash", "-c", script], {env:DOG_ENV,user:DOG,cwd:DOG_HOME});
     const stdout = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
     let activeAt = Date.now();

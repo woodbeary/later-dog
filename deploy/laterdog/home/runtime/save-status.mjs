@@ -69,6 +69,7 @@ export function saveRecorder({ write, now = Date.now }) {
         uploaded: result.uploaded ?? 0,
         deferred: result.deferred ?? 0,
         unsaved: { count: result.unsaved?.length ?? 0, paths: (result.unsaved ?? []).slice(0, LISTED_UNSAVED), ...(result.unsavedReason ? { reason: result.unsavedReason } : {}) },
+        engine: result.engine ?? { name: "node" },
       });
     },
     failed(error) {

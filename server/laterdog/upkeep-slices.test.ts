@@ -75,7 +75,7 @@ describe("the home's 10-minute upkeep at 200 busy dogs", () => {
     const root = mkdtempSync(join(tmpdir(), "tasks-slices-"));
     for (const [dog, chat] of [["a", "1"], ["a", "2"], ["b", "3"]]) mkdirSync(join(root, dog!, chat!), { recursive: true });
     let passes = 0;
-    const tasks = await workspaceTasksInSlices(root, (dog, chat) => ({ exists: chat !== "3", busy: chat === "1", closed: false, lastActiveAt: Number(chat) }), async () => { passes += 1; });
+    const tasks = await workspaceTasksInSlices(root, (_dog, chat) => ({ exists: chat !== "3", busy: chat === "1", closed: false, lastActiveAt: Number(chat) }), async () => { passes += 1; });
     expect(tasks.sort((x, y) => x.dir.localeCompare(y.dir))).toEqual([
       { dir: join(root, "a/1"), busy: true, closed: false, lastActiveAt: 1 },
       { dir: join(root, "a/2"), busy: false, closed: false, lastActiveAt: 2 },
