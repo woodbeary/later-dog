@@ -31,7 +31,7 @@ describe("a dog's machine on the personal box", () => {
     expect(calls[0]!.options.cwd).toBe("/home/dog/box/dog-1/home");
     expect(calls[0]!.options.env).toMatchObject({ HOME: "/home/dog/box/dog-1/home", USER: "dog", LATERDOG_BOX_DOG: "dog-1" });
     expect(machineEnv("dog-2").HOME).toBe(boxHome("dog-2"));
-    expect(homeScript("dog-1")).toBe("install -d -o 1000 -g 1000 -m 700 '/home/dog/box' '/home/dog/box/dog-1' '/home/dog/box/dog-1/home'");
+    expect(homeScript("dog-1")).toBe("install -d -o 1000 -g 1000 -m 700 '/home/dog/box' '/home/dog/box/dog-1' '/home/dog/box/dog-1/home' && { [ -d /data ] || install -d -o 1000 -g 1000 -m 755 /data; }");
   });
 
   it("reads and writes files like a computer, refusing missing files and directories", async () => {

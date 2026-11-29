@@ -23,7 +23,7 @@ export function machineEnv(dog: string): Record<string, string> {
 
 export const MACHINE_READ_SCRIPT = `f=$1; [ -f "$f" ] || exit 44; size=$(stat -c %s -- "$f") || exit 1; [ "$size" -le ${FILE_MAX_BYTES} ] || exit 45; exec cat -- "$f"`;
 export const MACHINE_WRITE_SCRIPT = `f=$1; [ ! -d "$f" ] || exit 48; mkdir -p -- "$(dirname -- "$f")" || exit 47; cat > "$f"`;
-export const homeScript = (dog: string): string => `install -d -o 1000 -g 1000 -m 700 '${BOX_PROFILES}' '${BOX_PROFILES}/${dog}' '${boxHome(dog)}'`;
+export const homeScript = (dog: string): string => `install -d -o 1000 -g 1000 -m 700 '${BOX_PROFILES}' '${BOX_PROFILES}/${dog}' '${boxHome(dog)}' && { [ -d /data ] || install -d -o 1000 -g 1000 -m 755 /data; }`;
 
 export interface MachineAnswer { status: number; body?: unknown; bytes?: Uint8Array }
 
