@@ -144,7 +144,7 @@ describe("SwarmBook", () => {
 
 type Turn = { botId: string; text: string; threadId: string; settle?: () => void; card?: boolean };
 
-function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }) {
+function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false) {
   saveSwarmSetting(dataDir, { enabled: true, ...swarm });
   const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" } };
   const tasks = new Map<string, { busy: boolean; messages: { role: string; kind: string; text?: string; at: number }[]; openedBy?: unknown }>();
@@ -157,6 +157,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     bot: (id: string) => (id === dog.id ? dog : null),
     projectBotForTask: () => null,
     taskByThread: (_bot: string, threadId: string) => tasks.get(threadId),
+    tasks: () => [...tasks.keys()].map((threadId) => ({ threadId })),
     createTask: (_bot: string, _title: string, _activate: boolean, _project: unknown, openedBy: unknown) => {
       const threadId = `part-${(next += 1)}`;
       tasks.set(threadId, { busy: false, messages: [], openedBy });
@@ -174,6 +175,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     batteryAccounts: () => [account("a"), account("b")],
     openerFrom: () => undefined,
     startTurn: async (botId, text, opts) => {
+      if (refuse(opts.threadId)) throw Object.assign(new Error("this dog has reached its limit of parallel threads"), { status: 409 });
       const task = tasks.get(opts.threadId)!;
       task.busy = true;
       peak = Math.max(peak, running());
@@ -182,6 +184,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     threadBusy: (_bot, threadId) => tasks.get(threadId)?.busy === true,
     markInternalTurn: () => undefined,
     capabilityActive: () => true,
+    dogThreadLimit: () => dogLimit,
   });
   const finish = (turn: Turn, reply?: string) => {
     const task = tasks.get(turn.threadId)!;
@@ -232,6 +235,40 @@ describe("installSwarm", () => {
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     expect(home.wiring.book.open()[0]!.parts[0]).toMatchObject({ state: "failed", error: "it stopped without a reply" });
     expect(home.running()).toBe(12);
+    home.wiring.stop();
+  });
+
+  it("keeps two of the dog's parallel chats free for the person and never runs more parts than the dog's limit allows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 20 }, 10);
+    home.wiring.book.create("dog", "main", input(60));
+    home.wiring.pump();
+    expect(home.running()).toBe(8);
+    for (let round = 0; round < 20 && home.running() > 0; round += 1) {
+      for (const turn of home.busyTurns()) home.finish(turn, "fine");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(home.running()).toBeLessThanOrEqual(8);
+    }
+    expect(home.peak()).toBe(8);
+    expect(home.turns.filter((turn) => turn.threadId === "main")).toHaveLength(1);
+    expect(home.turns.find((turn) => turn.threadId === "main")!.text).toContain("60 of 60 parts done");
+    home.wiring.stop();
+  });
+
+  it("puts a part refused for a full dog back in line and starts it in the same task later instead of failing it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    let refusing = true;
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 4 }, 100, (threadId) => refusing && threadId === "part-2");
+    home.wiring.book.create("dog", "main", input(4));
+    home.wiring.pump();
+    await vi.advanceTimersByTimeAsync(0);
+    const record = home.wiring.book.open()[0]!;
+    expect(record.parts[1]).toMatchObject({ state: "waiting", threadId: "part-2", tries: 1 });
+    expect(record.parts.filter((part) => part.state === "failed")).toHaveLength(0);
+    refusing = false;
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(record.parts[1]).toMatchObject({ state: "running", threadId: "part-2" });
+    expect(home.turns.filter((turn) => turn.threadId === "part-2")).toHaveLength(1);
     home.wiring.stop();
   });
 });

@@ -15020,7 +15020,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
     run: (taskThreadId, instruction) => startTurn(sender.id, instruction, { threadId: taskThreadId }),
   }),
 }));
-installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability) });
+installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg) });
 function accountUsageInputs(): AccountUsageInput[] {
   const plans = new Map(planAccountsFromInstances(instanceConfigs(cfg)).map((account) => [account.id, account]));
   const accounts = batteryAccounts();

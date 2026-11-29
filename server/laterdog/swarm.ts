@@ -29,6 +29,8 @@ export const SWARM_WATCH_MS = 30_000;
 export const SWARM_SETTLE_RETRIES_MS: readonly number[] = [500, 3_000, 10_000];
 export const QUIET_PART_MS = 2 * 60_000;
 export const UNMEASURED_ROOM = 50;
+export const MAX_START_TRIES = 30;
+export const KEPT_FOR_PERSON = 2;
 
 export const startSwarmInput = z.object({
   goal: z.string().trim().min(1).max(400),
@@ -77,6 +79,7 @@ export interface SwarmPart {
   title: string;
   state: PartState;
   instruction?: string;
+  tries?: number;
   machine?: MachineSize;
   threadId?: string;
   instanceId?: string;
@@ -129,7 +132,7 @@ export function partSelection(input: SpreadInput): ModelSelection {
   return selectionOnAccount(input.parent, account, input.accounts, input.preferred);
 }
 
-export interface Limits { home: number; perSwarm: number }
+export interface Limits { home: number; perSwarm: number; room?: (botId: string) => number }
 
 export function nextLaunches(records: readonly SwarmRecord[], limits: Limits): { record: SwarmRecord; index: number }[] {
   const open = records.filter((record) => record.gatheredAt === undefined);
@@ -140,11 +143,17 @@ export function nextLaunches(records: readonly SwarmRecord[], limits: Limits): {
     waiting: record.parts.flatMap((part, index) => (part.state === "waiting" ? [index] : [])),
   })).filter((lane) => lane.waiting.length).sort((a, b) => a.record.startedAt - b.record.startedAt);
   const picked: { record: SwarmRecord; index: number }[] = [];
+  const room = new Map<string, number>();
+  const roomOfDog = (botId: string) => {
+    if (!room.has(botId)) room.set(botId, limits.room ? Math.max(0, limits.room(botId)) : Number.POSITIVE_INFINITY);
+    return room.get(botId)!;
+  };
   while (running < limits.home) {
-    const lane = lanes.filter((entry) => entry.running < limits.perSwarm && entry.waiting.length)
+    const lane = lanes.filter((entry) => entry.running < limits.perSwarm && entry.waiting.length && roomOfDog(entry.record.botId) > 0)
       .reduce<(typeof lanes)[number] | undefined>((best, entry) => (!best || entry.running < best.running ? entry : best), undefined);
     if (!lane) break;
     picked.push({ record: lane.record, index: lane.waiting.shift()! });
+    room.set(lane.record.botId, roomOfDog(lane.record.botId) - 1);
     lane.running += 1;
     running += 1;
   }
@@ -190,7 +199,7 @@ export function gatherLine(records: readonly SwarmRecord[]): string {
 }
 
 export function startedSwarmWords(record: SwarmRecord, limits: Limits): string {
-  const now = Math.min(record.parts.length, limits.perSwarm, limits.home);
+  const now = Math.max(1, Math.min(record.parts.length, limits.perSwarm, limits.home, limits.room ? limits.room(record.botId) + record.parts.filter((part) => part.state === "running").length : Number.POSITIVE_INFINITY));
   const queued = record.parts.length - now;
   return `Started a swarm of ${record.parts.length} parts for "${record.goal}". ` +
     (queued > 0 ? `Up to ${now} run at once and the other ${queued} start as earlier ones finish. ` : "They all run at once. ") +
@@ -255,8 +264,24 @@ export class SwarmBook {
     part.threadId = threadId;
     part.instanceId = instanceId;
     part.launchedAt = this.now();
-    delete part.instruction;
     this.save();
+  }
+
+  requeue(threadId: string, error: string): "waiting" | "failed" | undefined {
+    const part = this.open().flatMap((record) => record.parts).find((entry) => entry.threadId === threadId && entry.state === "running");
+    if (!part) return undefined;
+    part.tries = (part.tries ?? 0) + 1;
+    delete part.quietSince;
+    if (part.tries >= MAX_START_TRIES || !part.instruction) {
+      part.state = "failed";
+      part.error = `it couldn't start: ${error}`;
+      part.endedAt = this.now();
+      delete part.instruction;
+    } else {
+      part.state = "waiting";
+    }
+    this.save();
+    return part.state;
   }
 
   failedToStart(record: SwarmRecord, index: number, error: string): void {
@@ -276,6 +301,7 @@ export class SwarmBook {
     part.state = state;
     part.endedAt = this.now();
     delete part.quietSince;
+    delete part.instruction;
     if (reply) part.reply = cut(reply, PART_REPLY_MAX);
     if (error) part.error = error;
     this.save();

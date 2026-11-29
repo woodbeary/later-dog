@@ -11,12 +11,13 @@ import { startedFromTask } from "./dog-tasks.ts";
 import type { MachineSizeBook } from "./machine-size.ts";
 import { notePlacement } from "./engine-placement.ts";
 import {
-  gatherLine, gatherText, nextLaunches, OPEN_SWARMS_PER_DOG, partSelection, QUIET_PART_MS, saveSwarmSetting, startedSwarmWords, SwarmBook,
+  gatherLine, gatherText, KEPT_FOR_PERSON, nextLaunches, OPEN_SWARMS_PER_DOG, partSelection, QUIET_PART_MS, saveSwarmSetting, startedSwarmWords, SwarmBook,
   swarmChosen, swarmSetting, SWARM_SETTLE_RETRIES_MS, SWARM_TOO_MANY, SWARM_WATCH_MS, type Limits, type SwarmRecord,
 } from "./swarm.ts";
 import { taskLineService, taskMachineSetting } from "./task-machines.ts";
 
 const CAP_FRESH_MS = 60_000;
+const RETRY_START_MS = 5_000;
 
 export interface SwarmWiring {
   dataDir: string;
@@ -30,6 +31,7 @@ export interface SwarmWiring {
   threadBusy: (botId: string, threadId: string) => boolean;
   markInternalTurn: (threadId: string) => void;
   capabilityActive: (capability: unknown) => boolean;
+  dogThreadLimit: () => number;
   now?: () => number;
 }
 
@@ -62,7 +64,12 @@ export function installSwarm(deps: SwarmWiring) {
       readCap();
       if (lineCap) home = Math.min(home, lineCap.cap);
     }
-    return { home, perSwarm: Math.min(setting.perSwarm, home) };
+    return { home, perSwarm: Math.min(setting.perSwarm, home), room: dogRoom };
+  };
+
+  const dogRoom = (botId: string) => {
+    const busy = store.tasks(botId).filter((task) => deps.threadBusy(botId, task.threadId)).length;
+    return deps.dogThreadLimit() - busy - KEPT_FOR_PERSON;
   };
 
   const resting = (accounts: readonly BatteryAccount[]) => (account: BatteryAccount, model: string) =>
@@ -81,19 +88,34 @@ export function installSwarm(deps: SwarmWiring) {
   const launch = (record: SwarmRecord, index: number) => {
     const part = record.parts[index]!;
     const sender = store.bot(record.botId);
-    const selection = selectionFor(record, index);
-    if (!sender || !selection || !part.instruction) { book.failedToStart(record, index, "the dog or its instruction is gone"); return; }
-    const sameAsDog = selection.instanceId === sender.modelSelection.instanceId && selection.model === sender.modelSelection.model;
-    const task = store.createTask(sender.id, part.title, false, undefined,
-      { botId: sender.id, name: sender.name, kind: "work", threadId: record.parentThreadId, at: now() }, undefined, sameAsDog ? undefined : selection);
-    if (!task) { book.failedToStart(record, index, "it couldn't be opened"); return; }
-    if (part.machine) deps.machineSizes.setTaskSize(sender.id, task.threadId, part.machine);
-    deps.threadStarters.set(task.threadId, deps.openerFrom(record.parentThreadId));
-    const instruction = part.instruction;
-    book.launched(record, index, task.threadId, selection.instanceId);
-    note(`${record.id.slice(0, 8)} part ${index + 1}/${record.parts.length} on ${selection.instanceId} in ${task.threadId.slice(0, 8)}`);
-    void deps.startTurn(sender.id, instruction, { threadId: task.threadId, onTurnSettled: () => settledSoon(task.threadId) }).catch((error: Error) => {
-      book.ended(task.threadId, "failed", undefined, `it couldn't start: ${error.message}`);
+    if (!sender || !part.instruction) { book.failedToStart(record, index, "the dog or its instruction is gone"); return; }
+    let threadId = part.threadId;
+    let instanceId = part.instanceId;
+    if (!threadId || !store.taskByThread(sender.id, threadId)) {
+      const selection = selectionFor(record, index);
+      if (!selection) { book.failedToStart(record, index, "the dog is gone"); return; }
+      const sameAsDog = selection.instanceId === sender.modelSelection.instanceId && selection.model === sender.modelSelection.model;
+      const task = store.createTask(sender.id, part.title, false, undefined,
+        { botId: sender.id, name: sender.name, kind: "work", threadId: record.parentThreadId, at: now() }, undefined, sameAsDog ? undefined : selection);
+      if (!task) { book.failedToStart(record, index, "it couldn't be opened"); return; }
+      if (part.machine) deps.machineSizes.setTaskSize(sender.id, task.threadId, part.machine);
+      deps.threadStarters.set(task.threadId, deps.openerFrom(record.parentThreadId));
+      threadId = task.threadId;
+      instanceId = selection.instanceId;
+    }
+    const partThread = threadId;
+    book.launched(record, index, partThread, instanceId ?? sender.modelSelection.instanceId);
+    note(`${record.id.slice(0, 8)} part ${index + 1}/${record.parts.length} on ${instanceId} in ${partThread.slice(0, 8)}${part.tries ? ` (try ${part.tries + 1})` : ""}`);
+    void deps.startTurn(sender.id, part.instruction, { threadId: partThread, onTurnSettled: () => settledSoon(partThread) }).catch((error: Error & { status?: number }) => {
+      const began = store.activePath(partThread).some((message) => message.role === "user");
+      if (error.status === 409 && !began) {
+        const state = book.requeue(partThread, error.message);
+        note(`${record.id.slice(0, 8)} part ${index + 1} ${state === "waiting" ? "waits to start again" : "gave up"}: ${error.message}`);
+        if (state === "failed") after();
+        else setTimeout(pump, RETRY_START_MS).unref?.();
+        return;
+      }
+      book.ended(partThread, "failed", undefined, `it couldn't start: ${error.message}`);
       after();
     });
   };
