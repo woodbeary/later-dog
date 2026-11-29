@@ -1,5 +1,6 @@
 
 import { DETACHED_JOB_PROBE } from "./detached-jobs";
+import { PATIENT_BOOT_MS, bootLimit } from "./boot-limit";
 import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
 import { DESKTOP_LINK_TTL_SECONDS, signDesktopToken, verifyDesktopToken } from "./desktop-token";
@@ -113,6 +114,7 @@ interface ComputerRecord {
   environment?: RecordEnvironment;
   maintenance?: Maintenance & { at: number; ms: number; exitCode: number };
   builder?: BuildJob;
+  bootWaitMs?: number;
 }
 
 interface RecordEnvironment {
@@ -148,8 +150,6 @@ const DOG_ENV: Record<string, string> = {
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
   NO_AT_BRIDGE: "1",
 };
-const BOOT_TIMEOUT_MS = 5 * MINUTE;
-const START_LOST_MS = BOOT_TIMEOUT_MS + MINUTE;
 export const START_LOST = "The computer did not finish starting.";
 const STOPPED_GRACE_MS = 30_000;
 const VIEWER_HOLD_MS = 20_000;
@@ -431,7 +431,7 @@ export class DogComputer extends DurableObject<Env> {
     return ok(view(record));
   }
 
-  async wake(input: { fullAllowance?: boolean; repository?: string } = {}): Promise<Result<ComputerView>> {
+  async wake(input: { fullAllowance?: boolean; repository?: string; patientBoot?: boolean } = {}): Promise<Result<ComputerView>> {
     return this.serially(async () => {
       await this.recoverStart();
       const found = this.load();
@@ -440,6 +440,10 @@ export class DogComputer extends DurableObject<Env> {
       if ((record.state === "running" || record.state === "starting") && this.ctx.container?.running) {
         return ok(view(this.markActive()!));
       }
+      this.update((r) => {
+        if (input.patientBoot) r.bootWaitMs = PATIENT_BOOT_MS;
+        else delete r.bootWaitMs;
+      });
       await this.offerEnvironment(input.repository);
       const booted = await this.boot();
       return booted.ok ? ok(view(this.load()!)) : booted;
@@ -813,7 +817,7 @@ export class DogComputer extends DurableObject<Env> {
   private async recoverStart(): Promise<void> {
     const record = this.load();
     if (!record || this.deleting || record.state !== "starting" || this.watchingStart) return;
-    if (Date.now() - (record.awakeSince ?? record.createdAt) > START_LOST_MS) {
+    if (Date.now() - (record.awakeSince ?? record.createdAt) > bootLimit(record) + MINUTE) {
       await this.failBoot(record.generation, START_LOST);
       return;
     }
@@ -829,7 +833,7 @@ export class DogComputer extends DurableObject<Env> {
       const record = this.load();
       if (!record || this.deleting || record.generation !== generation || record.state !== "starting") return;
       const elapsed = Date.now() - begun;
-      if (elapsed > BOOT_TIMEOUT_MS) return this.failBoot(generation, `The desktop did not become ready within ${BOOT_TIMEOUT_MS / MINUTE} minutes.`);
+      if (elapsed > bootLimit(record)) return this.failBoot(generation, `The desktop did not become ready within ${bootLimit(record) / MINUTE} minutes.`);
       if (!container.running && elapsed > STOPPED_GRACE_MS) {
         return this.failBoot(generation, record.snapshot ? "The computer stopped while restoring its snapshot." : "The computer stopped while starting.");
       }
