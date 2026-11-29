@@ -7,7 +7,7 @@ import type { PlanProviderRow } from "../plan-usage.ts";
 import type { BatteryAccount } from "./account-battery.ts";
 import { markedRead } from "./read-text.ts";
 import {
-  GATHER_MAX, gatherText, nextLaunches, partSelection, saveSwarmSetting, startSwarmInput, SwarmBook, swarmChosen, swarmSetting,
+  GATHER_MAX, gatherText, nextLaunches, PART_STOPPED, partSelection, saveSwarmSetting, startSwarmInput, SwarmBook, swarmChosen, swarmSetting,
   type StartSwarmInput, type SwarmRecord,
 } from "./swarm.ts";
 import { installSwarm } from "./swarm-wiring.ts";
@@ -198,7 +198,51 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
   return { wiring, turns, finish, note, busyTurns, peak: () => peak, running, main: tasks.get("main")! };
 }
 
+describe("SwarmBook.stopFrom", () => {
+  it("ends only the swarms a chat started: running parts stopped, waiting parts never start, done parts kept, nothing left to gather", () => {
+    const book = new SwarmBook(join(temp(), "swarms.json"));
+    const record = book.create("dog", "lead", input(5));
+    const other = book.create("dog", "elsewhere", input(2));
+    book.launched(record, 0, "p0", "a");
+    book.launched(record, 1, "p1", "a");
+    book.launched(record, 2, "p2", "a");
+    book.ended("p0", "done", "page fine");
+    expect(book.stopFrom("other-dog", "lead")).toEqual([]);
+    const [stopped] = book.stopFrom("dog", "lead");
+    expect(stopped).toEqual({ id: record.id, goal: "check every page", total: 5, done: 1, stopped: 2, unstarted: 2, threads: ["p1", "p2"] });
+    const after = book.list().find((entry) => entry.id === record.id)!;
+    expect(after.parts.map((part) => part.state)).toEqual(["done", "failed", "failed", "unstarted", "unstarted"]);
+    expect(after.parts[1]!.error).toBe(PART_STOPPED);
+    expect(after.parts.every((part) => part.instruction === undefined)).toBe(true);
+    expect(after.stoppedAt).toBeDefined();
+    expect(after.gatheredAt).toBeDefined();
+    expect(book.due().map((entry) => entry.id)).not.toContain(record.id);
+    expect(book.ended("p1", "done", "late reply")).toBeUndefined();
+    expect(book.open().map((entry) => entry.id)).toEqual([other.id]);
+    expect(book.stopFrom("dog", "lead")).toEqual([]);
+  });
+});
+
 describe("installSwarm", () => {
+  it("stops a chat's swarm on request: running parts are handed back to stop, the rest never launch and no gather turn starts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 3 });
+    const record = home.wiring.book.create("dog", "main", input(8));
+    home.wiring.pump();
+    expect(home.turns).toHaveLength(3);
+    expect(home.wiring.runningFrom("main")).toBe(3);
+    expect(home.wiring.runningFrom("part-1")).toBe(0);
+    const [stopped] = home.wiring.stopFrom("dog", "main");
+    expect(stopped).toMatchObject({ id: record.id, total: 8, done: 0, stopped: 3, unstarted: 5 });
+    expect(stopped!.threads).toEqual(home.turns.map((turn) => turn.threadId));
+    expect(home.wiring.runningFrom("main")).toBe(0);
+    for (const turn of home.busyTurns()) home.finish(turn, "finished anyway");
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(home.turns).toHaveLength(3);
+    expect(home.turns.filter((turn) => turn.threadId === "main")).toHaveLength(0);
+    home.wiring.stop();
+  });
+
   it("runs a 60-part swarm a bounded number at a time and gathers every result in one turn", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const home = fakeHome(temp(), { parallel: 24, perSwarm: 10 });
