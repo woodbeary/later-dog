@@ -20395,6 +20395,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         if (!fromLocalTools(auth)) stopJobsForPerson(askedTask.threadId);
         await stopThreadTurn(bot.id, askedTask.threadId, fromLocalTools(auth) ? "api" : "person");
+        pickupStops.settled(askedTask.threadId);
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
