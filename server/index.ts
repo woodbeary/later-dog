@@ -1156,6 +1156,7 @@ const ownerStartedRoutineRuns = new Set<string>();
 const ownerRunNowScope = createOwnerRunNowScope();
 const asOwnerRunNow = <T>(invoke: () => T): T => ownerRunNowScope.within(invoke);
 if (CLOUD_HOME) readMemoryOnlyFromRegularFiles();
+if (CLOUD_HOME) void Promise.all([readFolderToolAhead(), ...ENGINE_PROGRAMS.map((program) => warmExecutable(program))]).catch(() => {});
 const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootstrapSecret, sessions }) : null;
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
@@ -23403,7 +23404,6 @@ server.listen(PORT, "127.0.0.1", async () => {
   historyWriter?.setMode(coordinatorSetting.history);
   if (coordinatorSetting.history === "object-writer") historyAudit?.start();
   void prefetchWhileRestoring().catch((error) => console.warn(`[home-state] reading recent chats from their objects failed: ${(error as Error).message}`));
-  if (CLOUD_HOME) void Promise.all([readFolderToolAhead(), ...ENGINE_PROGRAMS.map((program) => warmExecutable(program))]).catch(() => {});
   applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());
