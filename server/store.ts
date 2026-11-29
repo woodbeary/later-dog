@@ -1396,6 +1396,12 @@ export class Store {
     this.threads.delete(threadId);
   }
 
+  installThread(threadId: string, rows: mdb.ThreadRows): boolean {
+    if (this.threads.has(threadId)) return false;
+    this.cacheThread(threadId, rows);
+    return true;
+  }
+
   hasCachedThread(threadId: string): boolean {
     return this.threads.has(threadId);
   }

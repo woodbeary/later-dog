@@ -1,0 +1,306 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ModelSelection } from "../../shared/wire.ts";
+import type { PlanProviderRow } from "../plan-usage.ts";
+import type { BatteryAccount } from "./account-battery.ts";
+import { markedRead } from "./read-text.ts";
+import {
+  GATHER_MAX, gatherText, nextLaunches, partSelection, saveSwarmSetting, startSwarmInput, SwarmBook, swarmChosen, swarmSetting,
+  type StartSwarmInput, type SwarmRecord,
+} from "./swarm.ts";
+import { installSwarm } from "./swarm-wiring.ts";
+
+const dirs: string[] = [];
+const temp = () => { const dir = mkdtempSync(join(tmpdir(), "swarm-")); dirs.push(dir); return dir; };
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); vi.useRealTimers(); });
+
+const input = (count: number, reply = ""): StartSwarmInput => ({
+  goal: "check every page",
+  parts: Array.from({ length: count }, (_, index) => ({ title: `Page ${index + 1}`, instruction: `PART-${index + 1} ${reply}` })),
+  gather: "List the broken pages.",
+});
+
+const account = (instanceId: string, extra: Partial<BatteryAccount> = {}): BatteryAccount =>
+  ({ instanceId, driverKind: "claudeAgent", enabled: true, eligible: true, signedIn: true, models: ["claude-haiku-5-5"], ...extra });
+
+const row = (id: string, used: number): PlanProviderRow => ({
+  id, name: id, driver: "claude", plan: "max", ok: true, error: null, extra: [], models: [],
+  fiveHour: { available: true, usedPercent: used, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
+  weekly: { available: true, usedPercent: used, resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
+} as unknown as PlanProviderRow);
+
+describe("swarm input", () => {
+  it("takes 2 to 100 parts", () => {
+    expect(startSwarmInput.safeParse(input(1)).success).toBe(false);
+    expect(startSwarmInput.safeParse(input(60)).success).toBe(true);
+    expect(startSwarmInput.safeParse(input(100)).success).toBe(true);
+    expect(startSwarmInput.safeParse(input(101)).success).toBe(false);
+  });
+});
+
+describe("swarm setting", () => {
+  it("is off until turned on, keeps other placement settings, and bounds parallel", () => {
+    const dir = temp();
+    expect(swarmSetting(dir).enabled).toBe(false);
+    writeFileSync(join(dir, "remote-engines.json"), JSON.stringify({ taskMachines: { enabled: true } }));
+    saveSwarmSetting(dir, { enabled: true, bots: ["a", "a"], parallel: 500, perSwarm: 0 });
+    const saved = swarmSetting(dir);
+    expect(saved).toEqual({ enabled: true, bots: ["a"], parallel: 100, perSwarm: 1 });
+    expect(swarmChosen(saved, "a")).toBe(true);
+    expect(swarmChosen(saved, "b")).toBe(false);
+  });
+});
+
+describe("nextLaunches", () => {
+  const records = (count: number, parts: number, at = 0): SwarmRecord[] => Array.from({ length: count }, (_, index) => {
+    const book = new SwarmBook(undefined, () => at + index);
+    return book.create(`dog-${index}`, `thread-${index}`, input(parts));
+  });
+
+  it("starts no more than the per-swarm limit of one 60-part swarm", () => {
+    expect(nextLaunches(records(1, 60), { home: 24, perSwarm: 12 })).toHaveLength(12);
+  });
+
+  it("shares the home limit fairly between several swarms and counts parts already running", () => {
+    const three = records(3, 60);
+    const first = nextLaunches(three, { home: 24, perSwarm: 12 });
+    expect(first).toHaveLength(24);
+    expect(three.map((record) => first.filter((pick) => pick.record === record).length)).toEqual([8, 8, 8]);
+    for (const pick of first) pick.record.parts[pick.index]!.state = "running";
+    expect(nextLaunches(three, { home: 24, perSwarm: 12 })).toHaveLength(0);
+    three[0]!.parts.filter((part) => part.state === "running").slice(0, 5).forEach((part) => { part.state = "done"; });
+    const refill = nextLaunches(three, { home: 24, perSwarm: 12 });
+    expect(refill).toHaveLength(5);
+    expect(refill.every((pick) => pick.record === three[0])).toBe(true);
+  });
+});
+
+describe("partSelection", () => {
+  const parent: ModelSelection = { instanceId: "a", model: "claude-haiku-5-5" };
+  const accounts = [account("a"), account("b"), account("c"), account("d", { driverKind: "codex", models: ["gpt"] }), account("e", { signedIn: false }), account("f", { enabled: false })];
+  const usage = (id: string) => ({ a: row("a", 20), b: row("b", 60), c: row("c", 10), e: row("e", 0), f: row("f", 0) } as Record<string, PlanProviderRow>)[id];
+
+  it("spreads parts over the same engine's free accounts in proportion to room left", () => {
+    const counts: Record<string, number> = {};
+    for (let index = 0; index < 600; index += 1) {
+      const picked = partSelection({ parent, key: `swarm:${index}`, accounts, usage, resting: (candidate) => candidate.instanceId === "c", now: Date.now() });
+      counts[picked.instanceId] = (counts[picked.instanceId] ?? 0) + 1;
+    }
+    expect(Object.keys(counts).sort()).toEqual(["a", "b"]);
+    expect(counts.a! / 600).toBeGreaterThan(0.55);
+    expect(counts.b! / 600).toBeGreaterThan(0.2);
+  });
+
+  it("stays on the dog's account when it is the only free one, and on unmeasured accounts spreads evenly", () => {
+    expect(partSelection({ parent, key: "k", accounts: [account("a")], resting: () => false, now: Date.now() }).instanceId).toBe("a");
+    const seen = new Set<string>();
+    for (let index = 0; index < 60; index += 1) seen.add(partSelection({ parent, key: `even:${index}`, accounts: [account("a"), account("b")], resting: () => false, now: Date.now() }).instanceId);
+    expect([...seen].sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("gatherText", () => {
+  it("keeps 100 long replies inside the gather budget and the fence intact", () => {
+    const book = new SwarmBook(undefined);
+    const record = book.create("dog", "thread", input(100));
+    record.parts.forEach((part, index) => { part.state = "done"; part.threadId = `t${index}`; part.reply = `${"x".repeat(5_000)} END-${index}`; });
+    const text = gatherText([record], Date.now());
+    expect(text.length).toBeLessThan(GATHER_MAX);
+    const fenced = markedRead(text.slice(text.indexOf("<read_text")));
+    expect(fenced?.source).toBe("your tasks");
+    const parts = JSON.parse(fenced!.body) as { title: string; reply: string }[];
+    expect(parts).toHaveLength(100);
+    expect(parts.every((part) => part.reply.endsWith("…"))).toBe(true);
+  });
+
+  it("names parts that never started at the deadline", () => {
+    const book = new SwarmBook(undefined, () => 0);
+    const record = book.create("dog", "thread", input(3));
+    record.parts[0]!.state = "done";
+    record.parts[0]!.reply = "fine";
+    record.parts[1]!.state = "running";
+    expect(gatherText([record], record.deadline)).toContain("1 of 3 parts done, 0 failed, 2 still working or never started");
+  });
+});
+
+describe("SwarmBook", () => {
+  it("survives a restart, keeps open swarms past the kept limit, and marks waiting parts unstarted when gathered", () => {
+    const file = join(temp(), "swarms.json");
+    const book = new SwarmBook(file);
+    const record = book.create("dog", "thread", input(4));
+    book.launched(record, 0, "t0", "a");
+    for (let index = 0; index < 250; index += 1) book.gathered(book.create("dog", `old-${index}`, input(2)).id);
+    const again = new SwarmBook(file);
+    expect(again.open().map((entry) => entry.id)).toEqual([record.id]);
+    expect(again.list().length).toBeLessThanOrEqual(200);
+    expect(again.ended("t0", "done", "ok")?.id).toBe(record.id);
+    expect(again.ended("t0", "done", "again")).toBeUndefined();
+    again.gathered(record.id);
+    expect(again.list().find((entry) => entry.id === record.id)!.parts.map((part) => part.state)).toEqual(["done", "unstarted", "unstarted", "unstarted"]);
+  });
+});
+
+type Turn = { botId: string; text: string; threadId: string; settle?: () => void; card?: boolean };
+
+function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false) {
+  saveSwarmSetting(dataDir, { enabled: true, ...swarm });
+  const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" } };
+  const tasks = new Map<string, { busy: boolean; messages: { role: string; kind: string; text?: string; at: number }[]; openedBy?: unknown }>();
+  tasks.set("main", { busy: false, messages: [] });
+  let next = 0;
+  const turns: Turn[] = [];
+  let peak = 0;
+  const running = () => [...tasks.entries()].filter(([id, task]) => id !== "main" && task.busy).length;
+  const store = {
+    bot: (id: string) => (id === dog.id ? dog : null),
+    projectBotForTask: () => null,
+    taskByThread: (_bot: string, threadId: string) => tasks.get(threadId),
+    tasks: () => [...tasks.keys()].map((threadId) => ({ threadId })),
+    createTask: (_bot: string, _title: string, _activate: boolean, _project: unknown, openedBy: unknown) => {
+      const threadId = `part-${(next += 1)}`;
+      tasks.set(threadId, { busy: false, messages: [], openedBy });
+      return { threadId };
+    },
+    activePath: (threadId: string) => tasks.get(threadId)?.messages ?? [],
+    appendMessage: (threadId: string, message: { role: string; kind: string; text?: string }) => { tasks.get(threadId)!.messages.push({ ...message, at: Date.now() }); },
+  };
+  const wiring = installSwarm({
+    dataDir,
+    store: store as never,
+    machineSizes: { setTaskSize: () => undefined } as never,
+    threadStarters: { set: () => undefined } as never,
+    accountBattery: { route: (selection: ModelSelection) => selection, preferredFor: () => undefined, restOf: () => undefined } as never,
+    batteryAccounts: () => [account("a"), account("b")],
+    openerFrom: () => undefined,
+    startTurn: async (botId, text, opts) => {
+      if (refuse(opts.threadId)) throw Object.assign(new Error("this dog has reached its limit of parallel threads"), { status: 409 });
+      const task = tasks.get(opts.threadId)!;
+      if (lazyBusy) await Promise.resolve();
+      task.busy = true;
+      peak = Math.max(peak, running());
+      turns.push({ botId, text, threadId: opts.threadId, ...(opts.onTurnSettled ? { settle: opts.onTurnSettled } : {}), ...(opts.cardContinuation ? { card: true } : {}) });
+    },
+    threadBusy: (_bot, threadId) => tasks.get(threadId)?.busy === true,
+    markInternalTurn: () => undefined,
+    capabilityActive: () => true,
+    dogThreadLimit: () => dogLimit,
+  });
+  const finish = (turn: Turn, reply?: string) => {
+    const task = tasks.get(turn.threadId)!;
+    if (reply) task.messages.push({ role: "bot", kind: "text", text: reply, at: Date.now() });
+    task.busy = false;
+    turn.settle?.();
+  };
+  const busyTurns = () => turns.filter((turn) => turn.threadId !== "main" && tasks.get(turn.threadId)?.busy);
+  const note = (threadId: string, text: string) => { tasks.get(threadId)!.messages.push({ role: "bot", kind: "activity", text, at: Date.now() }); };
+  return { wiring, turns, finish, note, busyTurns, peak: () => peak, running, main: tasks.get("main")! };
+}
+
+describe("installSwarm", () => {
+  it("runs a 60-part swarm a bounded number at a time and gathers every result in one turn", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 10 });
+    const record = home.wiring.book.create("dog", "main", input(60));
+    home.wiring.pump();
+    expect(home.turns).toHaveLength(10);
+    for (let round = 0; round < 20 && home.running() > 0; round += 1) {
+      for (const turn of home.busyTurns()) home.finish(turn, `reply for ${turn.text.split(" ")[0]}`);
+      await vi.advanceTimersByTimeAsync(600);
+    }
+    expect(home.peak()).toBe(10);
+    const parts = home.turns.filter((turn) => turn.threadId !== "main");
+    expect(parts).toHaveLength(60);
+    const gathers = home.turns.filter((turn) => turn.threadId === "main");
+    expect(gathers).toHaveLength(1);
+    expect(gathers[0]!.card).toBe(true);
+    expect(gathers[0]!.text).toContain("60 of 60 parts done");
+    expect(gathers[0]!.text).toContain("reply for PART-60");
+    expect(home.main.messages.at(-1)?.kind).toBe("activity");
+    expect(home.wiring.book.list().find((entry) => entry.id === record.id)?.gatheredAt).toBeDefined();
+    home.wiring.stop();
+  });
+
+  it("shares the home limit across several dogs' swarms and fails a part that stops without a reply", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 12, perSwarm: 12 });
+    for (let index = 0; index < 3; index += 1) home.wiring.book.create("dog", "main", input(20));
+    home.wiring.pump();
+    expect(home.turns).toHaveLength(12);
+    const counts = home.wiring.book.open().map((record) => record.parts.filter((part) => part.state === "running").length);
+    expect(counts).toEqual([4, 4, 4]);
+    const silent = home.turns[0]!;
+    home.finish(silent);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(home.wiring.book.open()[0]!.parts[0]).toMatchObject({ state: "failed", error: "it stopped without a reply" });
+    expect(home.running()).toBe(12);
+    home.wiring.stop();
+  });
+
+  it("keeps two of the dog's parallel chats free for the person and never runs more parts than the dog's limit allows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 20 }, 10);
+    home.wiring.book.create("dog", "main", input(60));
+    home.wiring.pump();
+    expect(home.running()).toBe(8);
+    for (let round = 0; round < 20 && home.running() > 0; round += 1) {
+      for (const turn of home.busyTurns()) home.finish(turn, "fine");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(home.running()).toBeLessThanOrEqual(8);
+    }
+    expect(home.peak()).toBe(8);
+    expect(home.turns.filter((turn) => turn.threadId === "main")).toHaveLength(1);
+    expect(home.turns.find((turn) => turn.threadId === "main")!.text).toContain("60 of 60 parts done");
+    home.wiring.stop();
+  });
+
+  it("puts a part refused for a full dog back in line and starts it in the same task later instead of failing it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    let refusing = true;
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 4 }, 100, (threadId) => refusing && threadId === "part-2");
+    home.wiring.book.create("dog", "main", input(4));
+    home.wiring.pump();
+    await vi.advanceTimersByTimeAsync(0);
+    const record = home.wiring.book.open()[0]!;
+    expect(record.parts[1]).toMatchObject({ state: "waiting", threadId: "part-2", tries: 1 });
+    expect(record.parts.filter((part) => part.state === "failed")).toHaveLength(0);
+    refusing = false;
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(record.parts[1]).toMatchObject({ state: "running", threadId: "part-2" });
+    expect(home.turns.filter((turn) => turn.threadId === "part-2")).toHaveLength(1);
+    home.wiring.stop();
+  });
+
+  it("counts parts whose turns are still starting against the dog's limit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 20 }, 10, () => false, true);
+    home.wiring.book.create("dog", "main", input(30));
+    home.wiring.pump();
+    home.wiring.pump();
+    home.wiring.pump();
+    expect(home.wiring.book.open()[0]!.parts.filter((part) => part.state === "running")).toHaveLength(8);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(home.running()).toBe(8);
+    home.wiring.stop();
+  });
+
+  it("does not count a part as stopped while its chat keeps showing activity, such as a rate-limit retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    const waiting = home.turns[0]!;
+    home.finish(waiting);
+    for (let minute = 0; minute < 10; minute += 1) {
+      home.note(waiting.threadId, "recovery: trying again soon");
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    home.wiring.stop();
+  });
+});
