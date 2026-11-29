@@ -3,6 +3,9 @@ import type { ExecInput } from "./inputs";
 import { profileKey } from "./box-routes";
 
 export const MOVE_DIR = "/tmp/laterdog-box-move";
+export const PACK_RUN = "/tmp/laterdog-box-pack";
+export const PACK_LIMIT_MS = 45 * 60_000;
+export const PACK_POLL_MS = 15_000;
 export const MOVE_PART_BYTES = 15 * 1024 * 1024;
 export const SNAPSHOT_LIFE_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
@@ -91,6 +94,34 @@ export function packScript(dog: string): string {
     "echo \"cli ${cli[*]}\"",
     "ls part.* | tr '\\n' ' '",
   ].join("\n");
+}
+
+export function detachedPack(dog: string): string {
+  return [
+    `rm -rf ${PACK_RUN} && mkdir -p ${PACK_RUN}`,
+    `cat > ${PACK_RUN}/pack.sh <<'LATERDOG_PACK'\n${packScript(dog)}\nLATERDOG_PACK`,
+    `nohup setsid bash -c 'bash ${PACK_RUN}/pack.sh > ${PACK_RUN}/out 2> ${PACK_RUN}/err; echo $? > ${PACK_RUN}/rc' >/dev/null 2>&1 &`,
+    "echo started",
+  ].join("\n");
+}
+
+export async function runPack(computer: MovableComputer, dog: string, wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), limitMs = PACK_LIMIT_MS): Promise<{ ok: true; exitCode: number; stdout: string; stderr: string } | { ok: false; status: number; code: string; message: string }> {
+  const begun = await computer.exec({ command: detachedPack(dog), timeoutMs: 60_000 });
+  if (!begun.ok) return { ok: false, ...begun.refusal };
+  if (begun.value.exitCode !== 0) return { ok: false, status: 502, code: "pack_failed", message: `Packing could not start: ${begun.value.stderr.slice(0, 300)}` };
+  const until = Date.now() + limitMs;
+  while (Date.now() < until) {
+    await wait(PACK_POLL_MS);
+    const done = await computer.exec({ command: `cat ${PACK_RUN}/rc 2>/dev/null || true`, timeoutMs: 30_000 });
+    if (!done.ok) continue;
+    const rc = done.value.stdout.trim();
+    if (!/^\d+$/.test(rc)) continue;
+    const read = await computer.exec({ command: `cat ${PACK_RUN}/out; printf '\\n<<laterdog-pack-err>>\\n'; tail -c 2000 ${PACK_RUN}/err`, timeoutMs: 60_000 });
+    if (!read.ok) return { ok: false, ...read.refusal };
+    const [stdout = "", stderr = ""] = read.value.stdout.split("\n<<laterdog-pack-err>>\n");
+    return { ok: true, exitCode: Number(rc), stdout: stdout.replace(/\n$/, ""), stderr };
+  }
+  return { ok: false, status: 504, code: "pack_timeout", message: `Packing the computer's state took longer than ${Math.round(limitMs / 60_000)} minutes.` };
 }
 
 export interface Packed { sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cli: string[]; parts: string[]; skipped: number; skippedBytes: number; freed: number }
@@ -204,13 +235,13 @@ export function storedMatches(packed: Packed, stored: TarCount): boolean {
   return stored.outside === 0 && stored.files === packed.files && stored.content === packed.content && stored.links === packed.links;
 }
 
-export async function moveProfile(input: { computer: MovableComputer; computerId: string; dog: string; person: string; bucket: R2Bucket; wakeMs?: number }): Promise<MoveOutcome> {
+export async function moveProfile(input: { computer: MovableComputer; computerId: string; dog: string; person: string; bucket: R2Bucket; wakeMs?: number; wait?: (ms: number) => Promise<void> }): Promise<MoveOutcome> {
   const started = Date.now();
   if (!(await awake(input.computer, input.wakeMs ?? 6 * 60_000))) return failed(503, "computer_asleep", "The dog's computer did not wake.");
-  const packed = await input.computer.exec({ command: packScript(input.dog), timeoutMs: 10 * 60_000 });
-  if (!packed.ok) return failed(packed.refusal.status, packed.refusal.code, packed.refusal.message);
-  if (packed.value.exitCode !== 0) return failed(502, "pack_failed", `Packing the computer's state failed: ${packed.value.stderr.slice(0, 300)}`);
-  const found = readPacked(packed.value.stdout);
+  const packed = await runPack(input.computer, input.dog, input.wait);
+  if (!packed.ok) return failed(packed.status, packed.code, packed.message);
+  if (packed.exitCode !== 0) return failed(502, "pack_failed", `Packing the computer's state failed: ${packed.stderr.slice(0, 300)}`);
+  const found = readPacked(packed.stdout);
   if (found === "none") return failed(404, "no_profile", "The dog's computer has no files outside caches to move.");
   if (!found) return failed(502, "pack_unreadable", "The packed state could not be read.");
   const key = profileKey(input.person, input.dog);
@@ -231,7 +262,7 @@ export async function moveProfile(input: { computer: MovableComputer; computerId
   const stored = await input.bucket.get(key);
   const [hashed, counted] = stored ? stored.body.tee() : [null, null];
   const [check, tar] = hashed && counted ? await Promise.all([digest(hashed), countTar(counted, input.dog).catch(() => null)]) : ["", null];
-  await input.computer.exec({ command: `rm -rf ${MOVE_DIR}`, timeoutMs: 60_000 }).catch(() => undefined);
+  await input.computer.exec({ command: `rm -rf ${MOVE_DIR} ${PACK_RUN}`, timeoutMs: 60_000 }).catch(() => undefined);
   if (check !== found.sha256 || stored?.size !== found.bytes) {
     await input.bucket.delete(key);
     return failed(502, "checksum_mismatch", "The copied state did not match the computer's checksum and was removed.");
