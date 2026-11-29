@@ -1138,6 +1138,7 @@ const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
 const CHAT_INDEX_FILE = "chat-index.db";
 const CHAT_INDEX_FEED_MS = 2 * 60_000;
+const CHAT_INDEX_PAGE = 100;
 if (CLOUD_HOME) sessions.requireAdmin(CLOUD_PERSONAL_REFUSAL);
 const lendingEnabled = () => sharedComputersEnabled(cfg) || CLOUD_HOME !== null;
 const CLOUD_HOME_LENDER = "cloud-home";
@@ -1203,7 +1204,7 @@ const chatIndex = CLOUD_HOME ? new ChatIndex(join(DATA_DIR, CHAT_INDEX_FILE)) : 
 const homeIndexReads = chatIndex ? new IndexReads({ index: chatIndex, knownChats: () => store.knownThreadIds(), log: (line) => console.log(line) }) : null;
 const chatIndexFeeder = homeIndexReads && historyWriter ? new ChatIndexFeeder({
   reads: homeIndexReads,
-  objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, 500),
+  objectPages: (threadId, after) => historyWriter.pageAfter(threadId, after, CHAT_INDEX_PAGE),
   pending: (threadId) => historyWriter.pendingFor(threadId),
   settle: () => historyWriter.idle(),
   knownChats: () => store.knownThreadIds(),
