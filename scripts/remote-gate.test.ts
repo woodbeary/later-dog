@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
 import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
-import { GATE_LINE, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts } from "./remote-gate.mjs";
+import { GATE_LINE, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts, resultsFromVerdict } from "./remote-gate.mjs";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -85,6 +85,28 @@ describe("remote merge gate", () => {
     const plan = [{ part: 1, names: gateSteps().map((step) => step.name), seconds: 0 }];
     const combined = combineResults([{ ...plan[0], ...saved }]);
     expect(verdict(combined.results).failing).toContain("lint");
+  });
+
+  it("reads a machine's verdict when the gate it ran keeps no results file, as on a branch from before the remote gate", () => {
+    const shown = [
+      base(),
+      ok("typecheck", "check"),
+      { ...ok("suite 3/8"), code: 1, failed: true, failing: ["server/a.test.ts", "server/b.test.ts"], skippedNoBrowser: ["scripts/testing/x-ui.e2e.test.ts"], note: "Test Files 2 failed | 9 passed (11); Tests 2 failed | 40 passed (42)" },
+      { name: "edge", kind: "vitest", code: null, failed: true, failing: ["edge (deploy/laterdog/home/node_modules is missing)"], skippedNoBrowser: [], note: "deploy/laterdog/home/node_modules is missing" },
+    ];
+    const text = formatVerdict(shown, { commits: commits() });
+    const read = resultsFromVerdict(text, ["typecheck", "suite 3/8", "edge"], { "03-suite-3-8.log": " FAIL  server/a.test.ts > x\n FAIL  server/b.test.ts > y\n" });
+    expect(read.commits).toEqual(commits());
+    expect(read.results.map((result) => [result.name, result.code, result.failed])).toEqual([["origin/main merged", 0, false], ["typecheck", 0, false], ["suite 3/8", 1, true], ["edge", null, true]]);
+    expect(read.results[2].failing).toEqual(["server/a.test.ts", "server/b.test.ts"]);
+    expect(read.results[2].skippedNoBrowser).toEqual(["scripts/testing/x-ui.e2e.test.ts"]);
+    expect(read.results[3].failing).toEqual(["edge (deploy/laterdog/home/node_modules is missing)"]);
+    const plan = planParts(gateSteps(), 8);
+    const parts = partsFor(plan).map((part) => (part.names.includes("suite 3/8") ? { ...part, names: ["typecheck", "suite 3/8", "edge"], ...read } : { ...part, results: part.results.filter((result) => !["typecheck", "edge"].includes(result.name)) }));
+    const joined = verdict(combineResults(parts).results);
+    expect(joined.label).toBe("FAIL");
+    expect(joined.failing).toEqual(["server/a.test.ts", "server/b.test.ts", "edge (deploy/laterdog/home/node_modules is missing)"]);
+    expect(joined.skippedNoBrowser).toEqual(["scripts/testing/x-ui.e2e.test.ts"]);
   });
 
   it("merges main the same way on every machine, so every part tests one commit", () => {

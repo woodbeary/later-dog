@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DETACHED_JOB_PROBE, detachedJobStart, detachedJobState, shellQuote } from "../deploy/laterdog/computers/src/detached-jobs.ts";
@@ -320,15 +320,69 @@ async function drivePart(part, { call, say, script, logs, now }) {
     writeFileSync(join(local, "logs.tgz"), archive);
     spawnSync("tar", ["xzf", join(local, "logs.tgz"), "-C", local]);
   }
-  const resultsFile = join(local, "logs", RESULTS_FILE);
-  if (existsSync(resultsFile)) {
-    const saved = JSON.parse(readFileSync(resultsFile, "utf8"));
-    part.results = saved.results;
-    part.commits = saved.commits;
-  }
+  Object.assign(part, readPartLogs(join(local, "logs"), part.names));
   if (![0, 1, 3, 4].includes(exit) || !part.results) return fail(`the part stopped before its steps finished (exit ${exit}${SETUP_EXITS[exit] ? `: ${SETUP_EXITS[exit]}` : ""}); see ${join(local, "console.log")}`);
   part.done = true;
   return { exit };
+}
+
+export function readPartLogs(dir, names) {
+  const resultsFile = join(dir, RESULTS_FILE);
+  if (existsSync(resultsFile)) {
+    const saved = JSON.parse(readFileSync(resultsFile, "utf8"));
+    return { results: saved.results, commits: saved.commits };
+  }
+  const verdictFile = join(dir, "verdict.txt");
+  if (!existsSync(verdictFile)) return {};
+  const logs = Object.fromEntries(readdirSync(dir).filter((file) => file.endsWith(".log")).map((file) => [file, readFileSync(join(dir, file), "utf8")]));
+  return resultsFromVerdict(readFileSync(verdictFile, "utf8"), names, logs);
+}
+
+const slug = (name) => name.replace(/[^a-z0-9]+/gi, "-");
+
+export function resultsFromVerdict(text, names, logs = {}) {
+  const lines = text.split("\n");
+  const known = [BASE_STEP, ...names];
+  const kinds = new Map([[BASE_STEP, "base"], ...gateSteps().map((step) => [step.name, step.kind])]);
+  const results = [];
+  for (const line of lines) {
+    const mark = /^(ok  |FAIL|skip) (.*)$/.exec(line);
+    if (!mark) continue;
+    const name = known.find((candidate) => mark[2] === candidate || mark[2].startsWith(`${candidate} `));
+    if (!name) continue;
+    const rest = mark[2].slice(name.length);
+    const exit = /^ exit (-?\d+)/.exec(rest);
+    const note = rest.replace(/^ exit -?\d+/, "").replace(/^ {1,2}/, "");
+    const notRun = mark[1] === "skip";
+    results.push({ name, kind: kinds.get(name), code: exit ? Number(exit[1]) : null, failed: mark[1] === "FAIL", failing: [], skippedNoBrowser: [], ...(notRun ? { notRun } : {}), note });
+  }
+  const block = (title) => {
+    const at = lines.findIndex((line) => line.startsWith(title));
+    if (at === -1) return [];
+    const items = [];
+    for (const line of lines.slice(at + 1)) {
+      if (!line.startsWith("  ")) break;
+      items.push(line.trim());
+    }
+    return items;
+  };
+  const failing = block("Failing:");
+  const skipped = block("Skipped without a browser:");
+  const failed = results.filter((result) => result.failed);
+  const logOf = (name) => Object.entries(logs).find(([file]) => file.replace(/^\d+-/, "").replace(/\.log$/, "") === slug(name))?.[1] ?? "";
+  const placed = new Set();
+  for (const result of failed) {
+    const log = logOf(result.name);
+    result.failing = failing.filter((item) => item === result.name || item.startsWith(`${result.name} (`) || (log && log.includes(item)));
+    for (const item of result.failing) placed.add(item);
+  }
+  const rest = failing.filter((item) => !placed.has(item));
+  if (failed.length) failed[0].failing.push(...rest);
+  for (const result of failed) if (!result.failing.length) result.failing.push(result.name);
+  const vitest = results.find((result) => result.kind === "vitest" && !result.notRun);
+  if (vitest) vitest.skippedNoBrowser = skipped;
+  const commits = /^VERDICT: .*? {2}head (\S+), origin\/main (\S+?)(?:;|$)/m.exec(text);
+  return { results, ...(commits ? { commits: { head: commits[1], base: commits[2], offline: false } } : {}) };
 }
 
 export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}` };
