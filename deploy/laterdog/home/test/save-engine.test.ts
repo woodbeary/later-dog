@@ -86,7 +86,9 @@ function change(root: string) {
   db.close();
 }
 
-const withoutTime = (manifest: { createdAt: number }) => JSON.stringify({ ...manifest, createdAt: 0 });
+const DATABASE_FOLDERS = new Set([".laterdog"]);
+const withoutTime = (manifest: { createdAt: number; entries: Array<{ path: string; type: string; mtimeMs: number }> }) =>
+  JSON.stringify({ ...manifest, createdAt: 0, entries: manifest.entries.map((entry) => (entry.type === "dir" && DATABASE_FOLDERS.has(entry.path) ? { ...entry, mtimeMs: 0 } : entry)) });
 
 describe.skipIf(!ENGINE)("the Rust saver against the home's own saver", () => {
   it("writes the same manifest, byte for byte, and stores the same pieces, on a first save and on the save after a change", async () => {
