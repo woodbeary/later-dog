@@ -218,7 +218,7 @@ export function logArchiveBridge(url: string, token: string): LoopbackArchiveBri
       body: JSON.stringify(payload), signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error(`archive service refused: ${response.status}`);
-    return await response.json() as { archived: number; bytes: number; failed?: number; skipped?: ArchiveSkip[] };
+    return await response.json() as { archived: number; bytes: number; failed?: number; reason?: string; skipped?: ArchiveSkip[] };
   };
   return {
     archive: (paths, bytes) => call("archive", { paths }, archiveCallMs(bytes)),
@@ -234,11 +234,11 @@ export function logArchiveBridge(url: string, token: string): LoopbackArchiveBri
     },
     async restore(paths) {
       const result = await call("restore-logs", { paths });
-      if (result.failed !== 0) throw new Error("saved logs are not restored yet");
+      if (result.failed !== 0) throw new Error(typeof result.reason === "string" ? result.reason : "saved logs are not restored yet");
     },
     async restoreSessions(sessions) {
       const result = await call("restore-sessions", { sessions });
-      if (result.failed !== 0) throw new Error("saved engine sessions are not restored yet");
+      if (result.failed !== 0) throw new Error(typeof result.reason === "string" ? result.reason : "saved engine sessions are not restored yet");
     },
   };
 }

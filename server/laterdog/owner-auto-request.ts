@@ -31,7 +31,7 @@ export async function settleOwnerAutoPermission(
 ): Promise<OwnerAutoSettlement> {
   const found = await ownerGuard(request, deps.guard);
   const listed = alwaysAsks(request, () => deps.guard);
-  const refusal = found?.ask && !listed && deps.ownerAllows?.(found) ? null : found;
+  const refusal = found?.ask && !listed && (deps.guard.fullAccess === true || deps.ownerAllows?.(found)) ? null : found;
   if (refusal?.ask && deps.hold) {
     if (!deps.isCurrent()) return "stale";
     deps.hold(refusal.ask, refusal);

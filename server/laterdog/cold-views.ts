@@ -1,5 +1,11 @@
 export const ASLEEP_REUSE_MS = 3_000;
 
+export type GuestState = "running" | "asleep" | "gone" | "unsure";
+
+export function readsFromStorage(state: GuestState): boolean {
+  return state !== "running";
+}
+
 type Checked<T> = { at: number; view: T | null };
 
 export function coldViews<S extends { path: string }, T>(

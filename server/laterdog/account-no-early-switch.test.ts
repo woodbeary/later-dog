@@ -26,8 +26,9 @@ function battery() {
 }
 
 describe("an account that is low but has not hit its limit", () => {
-  it("keeps the dog on its own account with no notice", () => {
+  it("keeps a dog that is working on its own account with no notice", () => {
     const kept = battery();
+    kept.trackTurn("dog", { generation: "g0", instanceId: "jacob" });
     expect(kept.route(ON_JACOB, ACCOUNTS, "dog")).toBe(ON_JACOB);
     expect(kept.arrive("dog", ON_JACOB, "jacob", ACCOUNTS)).toBeUndefined();
   });

@@ -1,3 +1,4 @@
+import { MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV, tokenFromEnv } from "./comms-token-file.ts";
 import { MAX_INPUT_BYTES, MAX_PENDING, failure, harnessMcpRequest, type HarnessMcpKind, type RpcId } from "../harness-mcp-request.ts";
 
 export interface HarnessMcpSession {
@@ -6,7 +7,8 @@ export interface HarnessMcpSession {
 }
 
 export function harnessMcpSession(env: Record<string, string | undefined>, kind: HarnessMcpKind, send: (msg: unknown) => void, request = harnessMcpRequest): HarnessMcpSession {
-  const connection = { url: env.LATERDOG_HARNESS_URL ?? "", token: env.LATERDOG_MCP_TOKEN ?? "", kind };
+  const token = tokenFromEnv(env, MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV);
+  const connection = () => ({ url: env.LATERDOG_HARNESS_URL ?? "", token: token(), kind });
   let pending = 0;
   let closed = false;
   const reply = (message: unknown) => { if (!closed && message !== undefined) send(message); };
@@ -23,7 +25,7 @@ export function harnessMcpSession(env: Record<string, string | undefined>, kind:
         return;
       }
       pending++;
-      void request(frame, connection).then(reply, () => {}).finally(() => { pending--; });
+      void request(frame, connection()).then(reply, () => {}).finally(() => { pending--; });
     },
     close() { closed = true; },
   };

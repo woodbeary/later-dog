@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHomeServerLog, installHomeServerLog, maskHomeLogLine, parseHomeLogQuery, readHomeLog, segmentName } from "./home-server-log.ts";
+import { FOLDER_SERVICE_LOG_PREFIX, createHomeServerLog, installHomeServerLog, maskHomeLogLine, parseHomeLogQuery, readHomeLog, segmentName } from "./home-server-log.ts";
 
 const made: string[] = [];
 const folder = () => {
@@ -177,6 +177,29 @@ describe("reading the home log", () => {
     expect(await readHomeLog(dir, { contains: "archive" })).toBe("2026-11-25T10:01:00.000Z two archive\n2026-11-25T10:02:00.000Z three archive\n");
     expect(await readHomeLog(dir, { since: "2026-11-25T10:02:00.000Z" })).toContain("three archive");
     expect(await readHomeLog(dir, { since: "2026-11-25T10:02:00.000Z" })).not.toContain("two");
+  });
+
+  it("includes the folder service's own lines in time order with the server's", async () => {
+    const dir = folder();
+    fill(dir);
+    const service = createHomeServerLog({ dir, now: clock(Date.parse("2026-11-25T10:01:29.000Z")), prefix: FOLDER_SERVICE_LOG_PREFIX });
+    service.write("folder service: Work folder connection to dogs/lab was lost (relay exited 1); the next look reconnects\n", "stderr");
+    await service.flush();
+    expect(readdirSync(dir).filter((name) => name.startsWith("folders-"))).toEqual(["folders-1.log"]);
+    expect(segments(dir)).toEqual([segmentName(1), segmentName(2)]);
+    expect(await readHomeLog(dir, { lines: 3 })).toBe(
+      "2026-11-25T10:01:30.000Z folder service: Work folder connection to dogs/lab was lost (relay exited 1); the next look reconnects\n" +
+      `2026-11-25T10:02:00.000Z three archive\n2026-11-25T10:03:00.000Z four Bearer «redacted 30 chars»\n`);
+    expect(await readHomeLog(dir, { contains: "folder service" })).toContain("dogs/lab was lost");
+  });
+
+  it("never makes the data folder above the log folder when it writes as another owner", async () => {
+    const dir = join(folder(), "missing-data", "logs");
+    const log = createHomeServerLog({ dir, now: clock(), prefix: FOLDER_SERVICE_LOG_PREFIX, owner: { uid: process.getuid!(), gid: process.getgid!() } });
+    log.write("folder service: started\n", "stderr");
+    await log.flush();
+    expect(log.dropped()).toBe(1);
+    expect(readdirSync(join(dir, "..", "..")).includes("missing-data")).toBe(false);
   });
 
   it("answers nothing when there is no log yet", async () => {

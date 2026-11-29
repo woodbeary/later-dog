@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { archivable, createArchiver, parseIndex, serveArchive } from "../runtime/archive.mjs";
+import { archivable, createArchiver, MAX_HISTORY, NO_ROOM_TO_RESTORE, parseIndex, serveArchive } from "../runtime/archive.mjs";
 
 const made: string[] = [];
 const folder = () => { const root = mkdtempSync(join(tmpdir(), "laterdog-archive-")); made.push(root); return root; };
@@ -27,6 +27,35 @@ function memory() {
     async deleteArchived(hash: string) { blobs.delete(hash); },
   };
 }
+
+describe("archive room and size", () => {
+  it("keeps files in storage instead of filling the disk, and says why", async () => {
+    const root = folder();
+    const store = memory();
+    put(root);
+    expect(await createArchiver({ root, store }).archive([PATH])).toMatchObject({ archived: 1 });
+    const lines: string[] = [];
+    const full = createArchiver({ root, store, log: (line: string) => lines.push(line), freeBytes: async () => 100 * 1024 * 1024 });
+    expect(await full.restore(["thread-123456"])).toMatchObject({ restored: 0, failed: 1, refused: 1, reason: NO_ROOM_TO_RESTORE });
+    expect(existsSync(join(root, PATH))).toBe(false);
+    expect(lines.join("\n")).toMatch(/too full to bring them back/);
+    const roomy = createArchiver({ root, store, freeBytes: async () => 4 * 1024 ** 3 });
+    expect(await roomy.restore(["thread-123456"])).toMatchObject({ restored: 1, failed: 0 });
+    expect(readFileSync(join(root, PATH), "utf8")).toBe("original transcript");
+  });
+
+  it("keeps only the last few earlier versions of a file archived again and again", async () => {
+    const root = folder();
+    const store = memory();
+    const archive = createArchiver({ root, store });
+    for (let round = 0; round < MAX_HISTORY + 4; round += 1) {
+      put(root, PATH, `version ${round}`);
+      expect(await archive.archive([PATH])).toMatchObject({ archived: 1 });
+    }
+    const index = parseIndex(await store.archiveIndex());
+    expect(index.entries[PATH].history).toHaveLength(MAX_HISTORY);
+  });
+});
 
 describe("verified cold archive", () => {
   it("round-trips the exact bytes after an archiver restart and preserves the remote copy", async () => {
