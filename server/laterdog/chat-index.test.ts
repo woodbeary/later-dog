@@ -19,6 +19,7 @@ import {
   openRequestCards,
   questionCardsCountingDown,
   readThread,
+  readShownTail,
   readThreadTail,
   threadHasWaitingAsk,
   threadsReferencing,
@@ -27,6 +28,7 @@ import {
 } from "../message-db.ts";
 import { Store, type Message } from "../store.ts";
 import { ChatIndex } from "./chat-index.ts";
+import { shownPageReached, shownPageStart } from "../message-pages.ts";
 import { ChatIndexFeeder, IndexReads } from "./chat-index-reads.ts";
 
 const msg = (id: string, at: number, extra: Partial<Message> = {}): Message => ({ id, role: "user", kind: "text", text: `text ${id}`, at, ...extra } as Message);
@@ -118,6 +120,31 @@ describe("the home's small chat index", () => {
     expect(readThreadTail("t", "/nope", 50)).toEqual(local50);
     expect(readThreadTail("t", "/nope", 240)).toEqual(local240);
     expect(readThreadTail("t", "/nope", 0)).toEqual(readThreadTail("t", "/nope", 0));
+    expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 1 });
+  });
+
+  it("answers recent messages of a chat whose messages are big, and a page of shown messages from a tail shorter than the page cap", () => {
+    const { reads } = homeIndex(["big", "acts"]);
+    reads.setMode("off");
+    const body = "x".repeat(40_000);
+    for (let i = 1; i <= 120; i += 1) appendMessage("big", msg(`g${i}`, i, { text: `${i} ${body}`, parentId: i > 1 ? `g${i - 1}` : null } as Partial<Message>));
+    for (let i = 1; i <= 400; i += 1) {
+      const shown = i % 4 === 0;
+      appendMessage("acts", msg(`a${i}`, i, { ...(shown ? {} : { role: "bot", kind: "activity", text: null, tool: { name: "read_file", ok: true } }), parentId: i > 1 ? `a${i - 1}` : null } as unknown as Partial<Message>));
+    }
+    const big60 = readThreadTail("big", "/nope", 60);
+    const big120 = readThreadTail("big", "/nope", 200);
+    const shownLocal = readThreadTail("acts", "/nope", 1_000);
+    reads.setMode("on");
+    expect(readThreadTail("big", "/nope", 60)).toEqual(big60);
+    expect(readThreadTail("big", "/nope", 200)).toEqual(big120);
+    const enough = (messages: readonly Message[], complete: boolean) => complete || shownPageReached(messages, 30);
+    const shown = readShownTail("acts", "/nope", 1_000, enough);
+    expect(shown.messages.length).toBe(200);
+    expect(shown.hasMore).toBe(true);
+    expect(shown.messages.slice(shownPageStart(shown.messages, shown.messages.length, 30))).toEqual(shownLocal.messages.slice(shownPageStart(shownLocal.messages, shownLocal.messages.length, 30)));
+    expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 0 });
+    expect(readShownTail("acts", "/nope", 1_000, (messages, complete) => complete || shownPageReached(messages, 80))).toEqual(shownLocal);
     expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 1 });
   });
 

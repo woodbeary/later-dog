@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ChatIndex, ChatIndexMode } from "./chat-index.ts";
 
-export type IndexQuestion = "latest" | "person" | "cards" | "waiting" | "request" | "refs" | "said" | "tail" | "sender" | "owner" | "whole" | "open";
+export type IndexQuestion = "latest" | "person" | "cards" | "waiting" | "request" | "refs" | "said" | "tail" | "shown" | "sender" | "owner" | "whole" | "open";
 
 export interface IndexReadsState {
   mode: ChatIndexMode;

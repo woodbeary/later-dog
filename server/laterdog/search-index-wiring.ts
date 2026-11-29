@@ -1,4 +1,4 @@
-import type { IndexFeedBatch, IndexRecallHit } from "../../shared/search-index-protocol.ts";
+import { INDEX_SCOPE_MAX, type IndexFeedBatch, type IndexRecallHit, type IndexSearchHit } from "../../shared/search-index-protocol.ts";
 import type { RecallRange, SearchMode } from "../../shared/search-index-query.ts";
 import { SearchIndexFeed, chatOf, type FeedEntry, type FeedKey, type SearchIndexClient } from "./search-index-feed.ts";
 import {
@@ -31,6 +31,7 @@ const SCAN_SLICE = 200;
 const SAMPLES = 20;
 const TIMINGS = 500;
 export const PROMPT_SNAPSHOT_WAIT_MS = 1_500;
+export const SEARCH_LOCAL_CHATS = 200;
 export const SHADOW_INDEX_BUDGETS = { recall: 10_000, recent: 10_000, memory: 10_000, has: 10_000 } as const;
 
 export interface CoverageStore {
@@ -84,6 +85,13 @@ export interface MemoryAsk {
   mode?: SearchMode;
 }
 
+export interface PersonSearchAsk {
+  query: string;
+  limit: number;
+  chats: readonly string[];
+  scoped: boolean;
+}
+
 export type LocalMemoryHit = { file: string; snippet: string; at: number };
 
 type Outcome = "same" | "ranked" | "mismatch" | "unavailable" | "refused" | "skipped";
@@ -94,6 +102,7 @@ export interface SearchIndexStatus {
   backfill: { running: boolean; chatsCovered: number; chatsQueued: number; lastScanAt: number | null; current: string | null };
   shadow: Record<Outcome, number> & { compared: number; samples: Array<Record<string, unknown>> };
   remote: { answered: number; fellBack: number };
+  search: { index: number; mixed: number; local: number };
   prompt: { snapshot: number; index: number; local: number; mountReadsAvoided: number; shadowMountReads: number };
   timings: Record<string, { n: number; p50: number | null; p95: number | null }>;
 }
@@ -118,6 +127,7 @@ export class SearchIndexWiring {
   private generation = 0;
   private readonly shadow: SearchIndexStatus["shadow"] = { compared: 0, same: 0, ranked: 0, mismatch: 0, unavailable: 0, refused: 0, skipped: 0, samples: [] };
   private readonly remote = { answered: 0, fellBack: 0 };
+  private readonly searches = { index: 0, mixed: 0, local: 0 };
   private readonly prompt = { snapshot: 0, index: 0, local: 0, mountReadsAvoided: 0, shadowMountReads: 0 };
   private readonly timings = new Map<string, number[]>();
   private readonly lastWrite = new Map<string, number>();
@@ -433,6 +443,43 @@ export class SearchIndexWiring {
     }), ask.limit);
   }
 
+  async search(ask: PersonSearchAsk, local: (chats?: readonly string[]) => Promise<IndexSearchHit[]>): Promise<IndexSearchHit[]> {
+    const feed = this.feed;
+    if (this.modeNow !== "remote" || !feed || feed.failing) return local();
+    const unready = () => ask.chats.filter((chat) => this.missing(chat, [PERSON_TARGET]).length > 0 || feed.busy([chat]));
+    const before = unready();
+    if (before.length > SEARCH_LOCAL_CHATS || ask.chats.length - before.length > INDEX_SCOPE_MAX) {
+      this.ready(before, PERSON_TARGET, false);
+      this.searches.local += 1;
+      return local();
+    }
+    const skipped = new Set(before);
+    const request = { query: ask.query, limit: ask.limit, ...(ask.scoped || skipped.size ? { chats: ask.chats.filter((chat) => !skipped.has(chat)) } : {}) };
+    const found = request.chats?.length === 0 ? [] : await this.timed("search", this.deps.client.search(request));
+    if (!found) {
+      this.searches.local += 1;
+      this.remote.fellBack += 1;
+      return local();
+    }
+    const late = unready().filter((chat) => !skipped.has(chat));
+    for (const chat of late) skipped.add(chat);
+    this.ready([...skipped], PERSON_TARGET, false);
+    this.remote.answered += 1;
+    if (!skipped.size) {
+      this.searches.index += 1;
+      return found;
+    }
+    this.searches.mixed += 1;
+    const fresh = await local([...skipped]);
+    return [...found.filter((hit) => !skipped.has(hit.threadId)), ...fresh]
+      .sort((left, right) => right.at - left.at)
+      .slice(0, ask.limit);
+  }
+
+  indexSearch(query: string, limit: number, chats?: readonly string[]): Promise<IndexSearchHit[] | null> {
+    return this.deps.client.search({ query, limit, ...(chats ? { chats: [...chats] } : {}) });
+  }
+
   async memory(ask: MemoryAsk, local: () => Promise<LocalMemoryHit[][]>): Promise<LocalMemoryHit[][]> {
     const target = ask.shard ?? PERSON_TARGET;
     const chats = ask.dogs.map((dog) => `${MEMORY_CHAT}${dog}`);
@@ -604,6 +651,7 @@ export class SearchIndexWiring {
       },
       shadow: { ...this.shadow, samples: [...this.shadow.samples] },
       remote: { ...this.remote },
+      search: { ...this.searches },
       prompt: { ...this.prompt },
       timings: Object.fromEntries([...this.timings].map(([op, list]) => [op, { n: list.length, p50: percentile(list, 0.5), p95: percentile(list, 0.95) }])),
     };

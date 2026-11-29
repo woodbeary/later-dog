@@ -134,7 +134,7 @@ import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
 import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
-import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageStart, type PageView } from "./message-pages.ts";
+import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageReached, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
 import { helperSelection, startedFromTask } from "./laterdog/dog-tasks.ts";
 import { createSharedJoins } from "./laterdog/shared-join.ts";
@@ -347,6 +347,7 @@ import { HistoryReads } from "./laterdog/history-reads.ts";
 import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index-wiring.ts";
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
+import { PERSON_SEARCH_MAX_CHARS, compareSearches, sampleNeedles } from "./laterdog/person-search-compare.ts";
 import { createSearchIndexRoutes } from "./routes/search-index.ts";
 import { createCoordinatorRoutes } from "./routes/coordinator.ts";
 import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broadcasts.ts";
@@ -6085,7 +6086,9 @@ function slimMessage(stored: Message): Message | Record<string, unknown> {
 function messagePage(threadId: string, limit: number, before?: string | null, view: PageView = {}) {
   const slim = (message: Message) => slimMessage(view.brief ? briefStep(message) : message);
   if (!before) {
-    const tail = store.messagesTail(threadId, view.shown ? SHOWN_PAGE_ROW_CAP : limit);
+    const tail = view.shown
+      ? store.shownTail(threadId, SHOWN_PAGE_ROW_CAP, (messages, complete) => complete || shownPageReached(messages, limit))
+      : store.messagesTail(threadId, limit);
     const start = view.shown ? shownPageStart(tail.messages, tail.messages.length, limit) : 0;
     return { messages: tail.messages.slice(start).map(slim), hasMore: start > 0 || tail.hasMore, activeLeafId: tail.activeLeafId };
   }
@@ -18226,6 +18229,20 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return res.end(attachment.bytes);
     }
 
+    if (method === "POST" && path === "/api/search/compare") {
+      if (!auth.scopes.includes("admin") || !searchIndex) return json(res, 403, { error: "Only the owner can compare searches." });
+      const body = await readBody(req) as { queries?: unknown; sample?: unknown; limits?: unknown };
+      const queries = Array.isArray(body?.queries) ? body.queries.filter((query): query is string => typeof query === "string").slice(0, 500) : [];
+      const limits = Array.isArray(body?.limits) ? body.limits.filter((value): value is number => Number.isInteger(value) && value > 0 && value <= 1_000).slice(0, 4) : [];
+      const sample = Number.isInteger(body?.sample) ? Math.min(Math.max(Number(body.sample), 0), 500) : 0;
+      const index = searchIndex;
+      return json(res, 200, await compareSearches({
+        local: (query, limit) => searchMessagesAsync(query, limit),
+        index: (query, limit) => index.indexSearch(query, limit),
+        sample: (count) => sampleNeedles(readForIndex, count),
+      }, { queries, sample, limits }));
+    }
+
     if (method === "GET" && path === "/api/search") {
       const q = url.searchParams.get("q") ?? "";
       const rawLimit = url.searchParams.get("limit");
@@ -18240,7 +18257,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((m) => m.id))));
         return ids.has(messageId);
       };
-      const found = await searchMessagesAsync(q, visible.everything ? limit : Math.min(limit * 10, 1_000), threadId);
+      const searchLimit = visible.everything ? limit : Math.min(limit * 10, 1_000);
+      const found = searchIndex && q.trim() && q.trim().length <= PERSON_SEARCH_MAX_CHARS
+        ? await searchIndex.search({ query: q, limit: searchLimit, chats: threadId ? [threadId] : store.knownThreadIds(), scoped: Boolean(threadId) }, (chats) => searchMessagesAsync(q, searchLimit, threadId, chats))
+        : await searchMessagesAsync(q, searchLimit, threadId);
       if (HOSTED_WORKSPACE && auth.kind === "session") {
         const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth)
           : { status: 503, error: "Workspace sign-in is unavailable." };

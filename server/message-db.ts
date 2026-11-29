@@ -618,6 +618,16 @@ export function readKeptTail(threadId: string, limit: number): { messages: Messa
   return { messages: kept.rows.map((json) => rowToMessage({ json })), complete: kept.rows.length >= Math.min(limit, index.stats(threadId).count) };
 }
 
+export function readShownTail(threadId: string, legacyFile: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean): ThreadTailRows {
+  if (!indexReads || indexReads.mode === "off") return readThreadTailHere(threadId, legacyFile, cap);
+  return indexReads.answer("shown", [threadId], () => readThreadTailHere(threadId, legacyFile, cap), (index) => {
+    const tail = index.tail(threadId, cap, true);
+    if (!tail) return undefined;
+    const messages = tail.rows.map((json) => rowToMessage({ json }));
+    return enough(messages, !tail.hasMore || messages.length >= cap) ? { messages, activeLeafId: tail.leaf, hasMore: tail.hasMore } : undefined;
+  });
+}
+
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
   if (!indexReads || indexReads.mode === "off") return readThreadTailHere(threadId, legacyFile, limit);
   return indexReads.answer("tail", [threadId], () => readThreadTailHere(threadId, legacyFile, limit), (index) => {
@@ -864,11 +874,11 @@ export function searchMessages(query: string, limit = 40, threadId?: string): Se
   return searchMessagesInDatabase(mirrorForRead(), query, limit, threadId);
 }
 
-export async function searchMessagesAsync(query: string, limit = 40, threadId?: string): Promise<SearchHit[]> {
-  if (!query.trim()) return [];
+export async function searchMessagesAsync(query: string, limit = 40, threadId?: string, chats?: readonly string[]): Promise<SearchHit[]> {
+  if (!query.trim() || (chats && !chats.length)) return [];
   if (!messagesMirrorReady()) await whenMessagesMirrorReady();
   searchWorker ??= new MessageSearchWorker(DB_FILE());
-  return searchWorker.search(query, limit, threadId);
+  return searchWorker.search(query, limit, threadId, chats);
 }
 
 export interface RecallHit {
