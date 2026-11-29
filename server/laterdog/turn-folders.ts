@@ -16,6 +16,7 @@ export interface TurnFolders {
   writeNew?: (path: string, text: string) => Promise<unknown>;
   exists?: (path: string) => Promise<boolean>;
   seedDirect?: () => Promise<boolean>;
+  report?: (steps: string) => void;
   noticeMs?: number;
   retryMs?: number;
   now?: () => number;
@@ -66,19 +67,27 @@ export async function prepareTurnFolders(input: TurnFolders): Promise<void> {
   };
   let opened = false;
   try {
+    const steps: string[] = [];
+    let last = now();
+    const step = (label: string) => { const at = now(); steps.push(`${label} ${((at - last) / 1000).toFixed(1)} s`); last = at; };
     await input.gate.wait(input.workspace, Math.max(0, deadline - now()));
+    step("answer");
     const present = input.exists ?? exists;
     const look = (path: string) => {
       let found = false;
       return within(path, async () => { found = await present(path); }).then(() => found);
     };
+    const task = input.task;
+    const chatFolder = (task ? look(task).then((found) => found ? undefined : within(task, () => make(task))) : Promise.resolve()).then(() => null, (error: unknown) => error);
     const memory = join(input.workspace, "memory");
     const seedPath = input.seed ? join(input.workspace, input.seed.name) : undefined;
     const missing = !(await look(memory)) || (seedPath !== undefined && !(await look(seedPath)));
+    step("look");
     let seeded = false;
     if (missing && input.seedDirect) {
       if (!(await look(input.workspace))) await within(input.workspace, () => make(input.workspace));
       seeded = await input.seedDirect().catch(() => false);
+      step(seeded ? "seeded in storage" : "seed refused");
     }
     if (missing && !seeded) {
       await within(input.workspace, () => make(memory));
@@ -86,8 +95,12 @@ export async function prepareTurnFolders(input: TurnFolders): Promise<void> {
         const seed = input.seed;
         await within(input.workspace, () => (input.writeNew ?? writeNew)(seedPath!, seed.text));
       }
+      step("written through the folder");
     }
-    if (input.task && !(await look(input.task))) await within(input.task, () => make(input.task!));
+    const failed = await chatFolder;
+    if (failed) throw failed;
+    step("chat folder");
+    input.report?.(steps.join(", "));
     opened = true;
   } finally {
     clearTimeout(notice);

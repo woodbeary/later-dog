@@ -10010,7 +10010,8 @@ async function startTurn(
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       } else if (worksInWorkspace) {
         await prepareTurnFolders({ workspace: workspaceDir(bot.id), task: taskWorkspacePath(bot.id, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
-          ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }) } : {}),
+          ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+            report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${threadId.slice(0, 8)} turn folders: ${steps}`) } : {}),
           gate: mountedFolderGate, active: mountedFoldersActive(), onWait: (wait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) });
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the computer woke");
         if (!mountedFoldersActive()) await ensureWorkspaceReady(bot.id);
