@@ -55,7 +55,7 @@ describe("bringing messages.db back from the chat objects", () => {
     const file = join(dir, "messages.db");
     const page = async (): Promise<ObjectPage> => {
       writeFileSync(file, "");
-      return { rows: [message("x", 1)], more: false, leaf: "x" };
+      return { rows: [{ ...message("x", 1), ord: 1 }], more: false, leaf: "x" };
     };
     await expect(rebuildMessages({ file, open: openMessagesFile, chats: () => ["c"], page })).rejects.toBeInstanceOf(MessagesRebuildStopped);
     expect(existsSync(rebuildingFile(file))).toBe(false);
@@ -65,7 +65,7 @@ describe("bringing messages.db back from the chat objects", () => {
     const flaky = async (): Promise<ObjectPage> => {
       calls += 1;
       if (calls === 1) throw new Error("history after answered 503");
-      return { rows: [message("y", 2)], more: false, leaf: "y" };
+      return { rows: [{ ...message("y", 2), ord: 1 }], more: false, leaf: "y" };
     };
     const done = await rebuildUntilDone({ file, open: openMessagesFile, chats: () => ["c"], page: flaky }, async (ms) => { waits.push(ms); });
     expect(done).toMatchObject({ messages: 1, placed: true });
