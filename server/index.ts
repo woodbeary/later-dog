@@ -154,7 +154,7 @@ import { createJobWake } from "./laterdog/job-wake.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { ContextCarryOn, afterCompaction } from "./laterdog/compaction-continue.ts";
 import { DECIDE_YOURSELF, REPLY_FIRST_HELD, TurnShape } from "./laterdog/turn-shape.ts";
-import { DOG_PURGE_AFTER_MS, DogRestStore, findRest, purgeDue, REST_REFUSALS, restRefusal } from "./laterdog/dog-rest.ts";
+import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.ts";
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
 import { MachineSizeBook } from "./laterdog/machine-size.ts";
@@ -959,6 +959,8 @@ import { ChatContextBreakdowns } from "./laterdog/chat-context-breakdowns.ts";
 import { homeToolSizes } from "./laterdog/context-tool-sizes.ts";
 import { createDeviceRoutes } from "./routes/devices.ts";
 import { dispatchInternalRoutes, INTERNAL_ROUTES } from "./routes/internal.ts";
+import { createDogRestRoute } from "./routes/dog-rest.ts";
+import { createThreadHistoryRoutes } from "./routes/thread-history.ts";
 import { createDesktopViewer, desktopViewerUrl } from "./routes/desktop-viewer.ts";
 import { localDesktopTarget, localVmViewerStatus, viewerTargetId } from "./desktop-viewer-targets.ts";
 import { createAntigravityLeftoverRoutes } from "./routes/antigravity-leftovers.ts";
@@ -2398,6 +2400,13 @@ onConfigSaved((before, after) => {
   for (const row of configChangeRows(before, after)) appendAdminAction(DATA_DIR, { ...row, actor: scope.actor });
 });
 
+const ACCOUNT_ADD_PATHS: ReadonlyMap<string, string> = new Map([
+  ["/api/instances/claude-accounts", "claude"],
+  ["/api/instances/chatgpt-accounts", "chatgpt"],
+  ["/api/instances/antigravity-accounts", "antigravity"],
+  ["/api/instances/gemini-accounts", "gemini"],
+]);
+
 interface AuditPlan {
   config: boolean;
   botId?: string;
@@ -2431,10 +2440,8 @@ function adminAuditPlan(method: string, path: string): AuditPlan | null {
   if (m && method === "PATCH") plan.roomId = m[1];
   m = /^\/api\/instances\/([\w.-]+)\/(install|auth\/complete|auth\/sign-out|claude-update|leftover-files\/remove)$/.exec(path);
   if (m && method === "POST") plan.engineAction = { id: m[1]!, action: m[2]!.replace("/", "-") };
-  if (method === "POST" && path === "/api/instances/claude-accounts") plan.engineAction = { id: "claude", action: "account-add" };
-  if (method === "POST" && path === "/api/instances/chatgpt-accounts") plan.engineAction = { id: "chatgpt", action: "account-add" };
-  if (method === "POST" && path === "/api/instances/antigravity-accounts") plan.engineAction = { id: "antigravity", action: "account-add" };
-  if (method === "POST" && path === "/api/instances/gemini-accounts") plan.engineAction = { id: "gemini", action: "account-add" };
+  const addsAccountTo = method === "POST" ? ACCOUNT_ADD_PATHS.get(path) : undefined;
+  if (addsAccountTo) plan.engineAction = { id: addsAccountTo, action: "account-add" };
   return plan.config || plan.botId || plan.createsBots || plan.deletesBot || plan.createsWebhook || plan.webhookId || plan.sessionId || plan.pairing || plan.engineAction || plan.roomId ? plan : null;
 }
 
@@ -14744,6 +14751,13 @@ ROUTES.push(createCoordinatorRoutes({
   },
 }));
 ROUTES.push(createStreamWatchRoutes({ clients: () => sseClients }));
+ROUTES.push(createThreadHistoryRoutes({
+  known: (threadId) => Boolean(store.botByThread(threadId) || store.groupByThread(threadId)),
+  kept: () => Boolean(historyWriter && historyWriter.mode !== "off"),
+  pageBefore: (threadId, before, limit) => historyWriter!.pageBefore(threadId, before, limit),
+  message: (json) => slimMessage(JSON.parse(json) as Message),
+  defaultPage: DEFAULT_PAGE,
+}));
 ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), clean: () => runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
 ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null) }));
 ROUTES.push(createLinkPreviewRoutes());
@@ -15149,6 +15163,15 @@ INTERNAL_ROUTES.push(createExecutionAdviceRoute({
       effortLevels: model.effortLevels, restingUntil: accountBattery.restingUntil(instance.instanceId, accounts, model.id),
     })));
   },
+}));
+INTERNAL_ROUTES.push(createDogRestRoute({
+  ownsThread: (sender, threadId) => Boolean(connectorThread(sender.id, threadId)) && !cloudGuestDriven(threadId),
+  fullAccess: (sender, threadId) => approvalModeFor(store.projectBotForTask(sender.id, threadId) ?? sender) === "full",
+  rests: () => dogRests.list(),
+  restore: (botId) => restoreDog(botId),
+  dog: (id) => store.bot(id) ?? null,
+  mainBotId: () => store.mainBotId(),
+  rest: restDog,
 }));
 INTERNAL_ROUTES.push(createDogAccountsRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
@@ -16839,29 +16862,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           });
         }
       }
-      if (method === "POST" && (path === "/api/internal/delete-bot" || path === "/api/internal/restore-bot")) {
-        const body = await readInternalBody();
-        const fromThreadId = internalCapability.threadId;
-        if (!connectorThread(internalSender.id, fromThreadId) || cloudGuestDriven(fromThreadId)) {
-          return json(res, 403, { error: "source conversation does not belong to sender" });
-        }
-        if (path === "/api/internal/restore-bot") {
-          const wanted = String(body.targetId ?? "").trim();
-          if (!wanted) return json(res, 200, { deleted: dogRests.list().map((rest) => ({ id: rest.botId, name: rest.name, at: rest.at })) });
-          const rest = findRest(dogRests.list(), wanted);
-          if (!rest) return json(res, 404, { error: "no dog by that name or id is in Recently deleted" });
-          const restored = restoreDog(rest.botId);
-          return restored ? json(res, 200, { ok: true, name: restored.name }) : json(res, 404, { error: "that dog was deleted for good" });
-        }
-        if (approvalModeFor(store.projectBotForTask(internalSender.id, fromThreadId) ?? internalSender) !== "full") {
-          return json(res, 403, { error: "deleting a dog needs Full access; the person can turn it on in Settings or delete the dog from the sidebar" });
-        }
-        const target = store.bot(String(body.targetId ?? "")) ?? null;
-        const refusal = restRefusal({ target, caller: internalSender.id, main: store.mainBotId(), resting: Boolean(target && dogRests.get(target.id)) });
-        if (refusal) return json(res, refusal === "missing" ? 404 : 409, { error: REST_REFUSALS[refusal] });
-        await restDog(target!, internalSender.id);
-        return json(res, 200, { ok: true, name: target!.name, restorable: true });
-      }
       if (method === "POST" && path === "/api/internal/create-bot") {
         const body = await readInternalBody();
         const creator = internalSender;
@@ -17780,24 +17780,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const view = pageViewOf(url.searchParams);
       return json(res, 200, { ...messagePage(threadId, limit ?? DEFAULT_PAGE, before, view), activeLeafId: store.activeLeaf(threadId),
         versions: branchVersions(store.messagesFor(threadId), store.activeLeaf(threadId)) });
-    }
-
-    m = path.match(/^\/api\/threads\/([\w-]+)\/history$/);
-    if (m && method === "GET") {
-      const threadId = m[1];
-      if (!store.botByThread(threadId) && !store.groupByThread(threadId)) return json(res, 404, { error: "no such conversation" });
-      if (!historyWriter || historyWriter.mode === "off") return json(res, 409, { error: "chat history is not kept in the chat object on this home" });
-      const before = url.searchParams.get("before");
-      const cursor = before === null ? null : Number(before);
-      if (cursor !== null && !Number.isSafeInteger(cursor)) return json(res, 400, { error: "before must be a whole number" });
-      const limit = requestedPageSize(url.searchParams.get("limit")) ?? DEFAULT_PAGE;
-      try {
-        const page = await historyWriter.pageBefore(threadId, cursor, limit);
-        return json(res, 200, { source: "chat-object", more: page.more, activeLeafId: page.leaf,
-          messages: page.rows.map((row) => ({ ...slimMessage(JSON.parse(row.json) as Message), ord: row.ord })) });
-      } catch (error) {
-        return json(res, 503, { error: `chat history is unavailable right now: ${(error as Error).message}` });
-      }
     }
 
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/image$/);
@@ -20625,6 +20607,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         if (!fromLocalTools(auth)) stopJobsForPerson(askedTask.threadId);
         await stopThreadTurn(bot.id, askedTask.threadId, fromLocalTools(auth) ? "api" : "person");
+        pickupStops.settled(askedTask.threadId);
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);

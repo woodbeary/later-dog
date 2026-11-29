@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { callTool } from "./drivers/agents-call.ts";
 import { createHarnessClient } from "./drivers/agents-client.ts";
+import { commsTokenFromEnv } from "./laterdog/comms-token-file.ts";
 import { readUsage, appendUsage, flushUsageLedger } from "./usage-ledger.ts";
 
 it("a dog consults advice through its real tool capability without changing its selected model", async () => {
@@ -25,7 +26,7 @@ it("a dog consults advice through its real tool capability without changing its 
     }, { timeout: 15_000 }).toBeDefined();
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
     const env = dump.mcpConfig.mcpServers.agents.env;
-    const client = createHarnessClient(url, env.LATERDOG_COMMS_TOKEN);
+    const client = createHarnessClient(url, commsTokenFromEnv(env));
     await appendUsage(dataDir, { botId: "another-dog", botName: "Private", threadId: "private-thread", instanceId: "claude", driverKind: "claudeAgent", model: initial.modelSelection.model, input: 10, output: 10, costUsd: 1, trigger: { kind: "owner" } });
     await flushUsageLedger(dataDir);
     const reply = await callTool("execution_advice", { task: "Inspect account controls" }, { botId: initial.id, threadId: initial.threadId, sharedComputers: false, client });
