@@ -35,41 +35,140 @@ export function inventoryRow(view: ComputerView, packaged: InventoryRow["package
 }
 
 export const CLI_LOGINS = [".config/gh", ".ssh", ".npmrc", ".gitconfig", ".git-credentials", ".netrc", ".docker/config.json"] as const;
+export const LEFT_OUT_DIRS = [".cache", "box", ".laterdog-engine/cli", ".laterdog-engine/run", ".laterdog-engine/locks", ".laterdog-engine/fs-tools", ".npm", ".pnpm-store", ".local/share/pnpm"] as const;
+export const LEFT_OUT_NAMES = ["node_modules", "Cache", "Code Cache", "GPUCache", "CacheStorage"] as const;
+export const KEEPER_FILES = ["auth.json", ".credentials.json", "oauth_creds.json", "acp_token.json"] as const;
+
+const LIST_SCRIPT = `import os,sys
+home,out=sys.argv[1],sys.argv[2]
+keeper=set(sys.argv[3].split(","))
+raw=open(out+"/all","rb").read().split(b"\\0")
+keep=[];files=content=links=unreadable=signins=0
+for entry in raw:
+  if not entry: continue
+  kind,size,path=entry.split(b"\\t",2)
+  name=path.rsplit(b"/",1)[-1].decode("utf-8","replace")
+  if name.startswith("Singleton"): continue
+  if path.startswith(b".laterdog-engine/") and name in keeper: signins+=1; continue
+  full=os.path.join(home.encode(),path)
+  if kind==b"l": links+=1; keep.append(path); continue
+  if not os.access(full,os.R_OK): unreadable+=1; continue
+  files+=1; content+=int(size); keep.append(path)
+open(out+"/list","wb").write(b"\\0".join(keep)+(b"\\0" if keep else b""))
+print("files",files);print("content",content);print("links",links);print("unreadable",unreadable);print("signins",signins)
+`;
 
 export function packScript(dog: string): string {
+  const prune = [...LEFT_OUT_DIRS.map((path) => `-path './${path}'`), ...LEFT_OUT_NAMES.map((name) => `-name '${name}'`)].join(" -o ");
   const cli = CLI_LOGINS.map((path) => `[ -e "$HOME/${path}" ] && cli+=("${path}")`).join("; ");
   return [
     "set -euo pipefail",
-    `rm -rf ${MOVE_DIR} && mkdir -p ${MOVE_DIR} && cd ${MOVE_DIR}`,
+    `rm -rf ${MOVE_DIR} && mkdir -p ${MOVE_DIR}`,
+    "cd \"$HOME\"",
+    `find . \\( ${prune} \\) -prune -printf '%P\\0' > ${MOVE_DIR}/left 2>/dev/null || true`,
+    `find . \\( ${prune} \\) -prune -o \\( -type f -o -type l \\) -printf '%y\\t%s\\t%P\\0' > ${MOVE_DIR}/all 2>/dev/null || true`,
+    `python3 - "$HOME" ${MOVE_DIR} '${KEEPER_FILES.join(",")}' > ${MOVE_DIR}/counts <<'LATERDOG_LIST'\n${LIST_SCRIPT}LATERDOG_LIST`,
+    `[ -s ${MOVE_DIR}/list ] || { echo 'none'; exit 0; }`,
+    `left=$( (cat ${MOVE_DIR}/left; printf '') | du -scb --files0-from=- 2>/dev/null | tail -1 | cut -f1 || echo 0)`,
     "profile=$HOME/.config/chromium",
-    `cli=(); ${cli}; true`,
-    "[ -d \"$profile\" ] || [ ${#cli[@]} -gt 0 ] || { echo 'none'; exit 0; }",
     "sites=$(python3 -c \"import sqlite3,sys,glob\nn=set()\nfor f in glob.glob(sys.argv[1]+'/*/Cookies')+glob.glob(sys.argv[1]+'/*/Network/Cookies'):\n  try:\n    c=sqlite3.connect('file:'+f+'?mode=ro&immutable=1',uri=True)\n    n.update(r[0].lstrip('.') for r in c.execute('select distinct host_key from cookies'))\n  except Exception: pass\nprint(len(n))\" \"$profile\" 2>/dev/null || echo 0)",
-    "parts=(); [ -d \"$profile\" ] && parts+=(-C \"$HOME/.config\" chromium); [ ${#cli[@]} -gt 0 ] && parts+=(-C \"$HOME\" \"${cli[@]}\")",
-    `tar -czf profile.tgz --warning=no-file-changed --ignore-failed-read --exclude='Singleton*' --exclude='*/Cache' --exclude='*/Code Cache' --exclude='*/GPUCache' --exclude='*/Service Worker/CacheStorage' --transform 's,^chromium,${dog}/chromium,' --transform 's,^\\.,${dog}/home/.,' "\${parts[@]}" || [ $? -le 1 ]`,
-    `split -b ${MOVE_PART_BYTES} -d -a 3 profile.tgz part.`,
+    `cli=(); ${cli}; true`,
+    `tar -czf ${MOVE_DIR}/profile.tgz --no-recursion --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list`,
+    `cd ${MOVE_DIR} && split -b ${MOVE_PART_BYTES} -d -a 3 profile.tgz part.`,
     "echo \"sha256 $(sha256sum profile.tgz | cut -d' ' -f1)\"",
     "echo \"bytes $(stat -c %s profile.tgz)\"",
+    "cat counts",
+    "echo \"leftout ${left:-0}\"",
     "echo \"sites $sites\"",
     "echo \"cli ${cli[*]}\"",
     "ls part.* | tr '\\n' ' '",
   ].join("\n");
 }
 
-export interface Packed { sha256: string; bytes: number; sites: number; cli: string[]; parts: string[] }
+export interface Packed { sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cli: string[]; parts: string[] }
 
 export function readPacked(stdout: string): Packed | "none" | null {
   if (stdout.trim() === "none") return "none";
   const line = (name: string) => stdout.split("\n").find((entry) => entry.startsWith(`${name} `))?.slice(name.length + 1).trim() ?? "";
+  const count = (name: string) => { const text = line(name); const value = text === "" ? NaN : Number(text); return Number.isSafeInteger(value) && value >= 0 ? value : NaN; };
   const sha256 = line("sha256");
-  const bytes = Number(line("bytes"));
+  const bytes = count("bytes");
   const parts = stdout.trim().split("\n").at(-1)!.trim().split(/\s+/).filter((part) => /^part\.\d{3}$/.test(part));
-  if (!SHA256.test(sha256) || !Number.isSafeInteger(bytes) || bytes <= 0 || !parts.length) return null;
-  return { sha256, bytes, sites: Number(line("sites")) || 0, cli: line("cli").split(/\s+/).filter(Boolean), parts };
+  const files = count("files");
+  const content = count("content");
+  const links = count("links");
+  if (!SHA256.test(sha256) || !(bytes > 0) || !parts.length || [files, content, links].some(Number.isNaN)) return null;
+  return { sha256, bytes, files, content, links, unreadable: count("unreadable") || 0, signins: count("signins") || 0, leftOut: count("leftout") || 0, sites: Number(line("sites")) || 0, cli: line("cli").split(/\s+/).filter(Boolean), parts };
 }
 
+export interface TarCount { files: number; content: number; links: number; outside: number }
+
+const octal = (field: Uint8Array): number => {
+  if (field[0]! & 0x80) { let value = 0; for (const byte of field.subarray(1)) value = value * 256 + byte; return value; }
+  const text = new TextDecoder().decode(field).replace(/\0.*$/s, "").trim();
+  return text ? parseInt(text, 8) : 0;
+};
+
+export async function countTar(stream: ReadableStream<Uint8Array>, dog: string): Promise<TarCount> {
+  const count: TarCount = { files: 0, content: 0, links: 0, outside: 0 };
+  const reader = stream.pipeThrough(new DecompressionStream("gzip")).getReader();
+  let buffer = new Uint8Array(0);
+  let skip = 0;
+  let longName: string | null = null;
+  let collectLong = 0;
+  let longBytes: Uint8Array[] = [];
+  const prefix = `${dog}/`;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const joined = new Uint8Array(buffer.length + value.length);
+    joined.set(buffer); joined.set(value, buffer.length);
+    buffer = joined;
+    let offset = 0;
+    for (;;) {
+      if (skip > 0) {
+        const take = Math.min(skip, buffer.length - offset);
+        if (collectLong > 0) { const used = Math.min(take, collectLong); longBytes.push(buffer.slice(offset, offset + used)); collectLong -= used; if (collectLong === 0) longName = new TextDecoder().decode(concat(longBytes)).replace(/\0.*$/s, ""); }
+        skip -= take; offset += take;
+        if (skip > 0) break;
+        continue;
+      }
+      if (buffer.length - offset < 512) break;
+      const header = buffer.subarray(offset, offset + 512);
+      offset += 512;
+      if (header.every((byte) => byte === 0)) continue;
+      const size = octal(header.subarray(124, 136));
+      const type = String.fromCharCode(header[156]!);
+      const padded = Math.ceil(size / 512) * 512;
+      if (type === "L") { collectLong = size; longBytes = []; skip = padded; continue; }
+      if (type === "x" || type === "g") { skip = padded; continue; }
+      const short = new TextDecoder().decode(header.subarray(0, 100)).replace(/\0.*$/s, "");
+      const ustarPrefix = new TextDecoder().decode(header.subarray(345, 500)).replace(/\0.*$/s, "");
+      const name = longName ?? (ustarPrefix ? `${ustarPrefix}/${short}` : short);
+      longName = null;
+      if (!name.startsWith(prefix)) count.outside++;
+      if (type === "0" || type === "\0" || type === "7") { count.files++; count.content += size; }
+      else if (type === "2") count.links++;
+      skip = padded;
+    }
+    buffer = buffer.slice(offset);
+  }
+  return count;
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
+}
+
+export const moveRecordKey = (person: string, computer: string): string => `box/${person}/moves/${computer}.json`;
+
+export interface MoveRecord { dog: string; computer: string; movedAt: string; sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cliLogins: string[]; stored: TarCount }
+
 export type MoveOutcome =
-  | { ok: true; dog: string; computer: string; bytes: number; sha256: string; sites: number; cliLogins: string[]; seconds: number }
+  | ({ ok: true; seconds: number } & MoveRecord)
   | { ok: false; status: number; code: string; message: string };
 
 const failed = (status: number, code: string, message: string): MoveOutcome => ({ ok: false, status, code, message });
@@ -93,17 +192,22 @@ async function digest(stream: ReadableStream<Uint8Array>): Promise<string> {
   return [...new Uint8Array(await hasher.digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+export function storedMatches(packed: Packed, stored: TarCount): boolean {
+  return stored.outside === 0 && stored.files === packed.files && stored.content === packed.content && stored.links === packed.links;
+}
+
 export async function moveProfile(input: { computer: MovableComputer; computerId: string; dog: string; person: string; bucket: R2Bucket; wakeMs?: number }): Promise<MoveOutcome> {
   const started = Date.now();
   if (!(await awake(input.computer, input.wakeMs ?? 6 * 60_000))) return failed(503, "computer_asleep", "The dog's computer did not wake.");
   const packed = await input.computer.exec({ command: packScript(input.dog), timeoutMs: 10 * 60_000 });
   if (!packed.ok) return failed(packed.refusal.status, packed.refusal.code, packed.refusal.message);
-  if (packed.value.exitCode !== 0) return failed(502, "pack_failed", `Packing the browser profile failed: ${packed.value.stderr.slice(0, 300)}`);
+  if (packed.value.exitCode !== 0) return failed(502, "pack_failed", `Packing the computer's state failed: ${packed.value.stderr.slice(0, 300)}`);
   const found = readPacked(packed.value.stdout);
-  if (found === "none") return failed(404, "no_profile", "The dog's computer has no browser profile or command-line logins.");
-  if (!found) return failed(502, "pack_unreadable", "The packed profile could not be read.");
+  if (found === "none") return failed(404, "no_profile", "The dog's computer has no files outside caches to move.");
+  if (!found) return failed(502, "pack_unreadable", "The packed state could not be read.");
   const key = profileKey(input.person, input.dog);
-  const upload = await input.bucket.createMultipartUpload(key, { customMetadata: { sha256: found.sha256, savedAt: new Date().toISOString(), movedAt: new Date().toISOString(), from: input.computerId, sites: String(found.sites) } });
+  const movedAt = new Date().toISOString();
+  const upload = await input.bucket.createMultipartUpload(key, { customMetadata: { sha256: found.sha256, savedAt: movedAt, movedAt, from: input.computerId, sites: String(found.sites), files: String(found.files), content: String(found.content) } });
   try {
     const parts: R2UploadedPart[] = [];
     for (const [index, name] of found.parts.entries()) {
@@ -114,45 +218,76 @@ export async function moveProfile(input: { computer: MovableComputer; computerId
     await upload.complete(parts);
   } catch (error) {
     await upload.abort().catch(() => undefined);
-    return failed(502, "copy_failed", `Copying the profile failed: ${error instanceof Error ? error.message : String(error)}`);
+    return failed(502, "copy_failed", `Copying the state failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   const stored = await input.bucket.get(key);
-  const check = stored ? await digest(stored.body) : "";
+  const [hashed, counted] = stored ? stored.body.tee() : [null, null];
+  const [check, tar] = hashed && counted ? await Promise.all([digest(hashed), countTar(counted, input.dog).catch(() => null)]) : ["", null];
   await input.computer.exec({ command: `rm -rf ${MOVE_DIR}`, timeoutMs: 60_000 }).catch(() => undefined);
   if (check !== found.sha256 || stored?.size !== found.bytes) {
     await input.bucket.delete(key);
-    return failed(502, "checksum_mismatch", "The copied profile did not match the computer's checksum and was removed.");
+    return failed(502, "checksum_mismatch", "The copied state did not match the computer's checksum and was removed.");
   }
-  return { ok: true, dog: input.dog, computer: input.computerId, bytes: found.bytes, sha256: found.sha256, sites: found.sites, cliLogins: found.cli, seconds: Math.round((Date.now() - started) / 1000) };
+  if (!tar || !storedMatches(found, tar)) {
+    await input.bucket.delete(key);
+    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files and ${tar?.content ?? "?"} bytes; the computer listed ${found.files} files and ${found.content} bytes. It was removed.`);
+  }
+  const record: MoveRecord = { dog: input.dog, computer: input.computerId, movedAt, sha256: found.sha256, bytes: found.bytes, files: found.files, content: found.content, links: found.links, unreadable: found.unreadable, signins: found.signins, leftOut: found.leftOut, sites: found.sites, cliLogins: found.cli, stored: tar };
+  await input.bucket.put(moveRecordKey(input.person, input.computerId), JSON.stringify(record), { httpMetadata: { contentType: "application/json" } });
+  return { ok: true, ...record, seconds: Math.round((Date.now() - started) / 1000) };
+}
+
+export async function moveRecords(bucket: R2Bucket, person: string): Promise<MoveRecord[]> {
+  const records: MoveRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await bucket.list({ prefix: `box/${person}/moves/`, ...(cursor ? { cursor } : {}) });
+    for (const object of listed.objects) {
+      const body = await bucket.get(object.key);
+      if (body) records.push(await body.json<MoveRecord>());
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  return records;
 }
 
 export const RETIRE_AFTER_QUIET_DAYS = 14;
-
-export interface MovedPackage { dog: string; from?: string; movedAt?: string; savedAt: string; sha256: string }
+export const MOVE_SETTLE_MS = 5 * 60_000;
 
 export interface RetirementRow {
   computer: string;
   name: string;
   dog: string | null;
+  state: string;
+  lastActiveAt: string;
+  movedAt: string | null;
+  copied: { files: number; bytes: number; storedFiles: number; storedBytes: number; links: number; unreadable: number; signinsLeftWithKeeper: number; cacheBytesLeftOut: number; sha256: string } | null;
+  copiedComplete: boolean;
+  untouchedSinceMove: boolean;
   retirable: boolean;
   reason: string;
   quietSince: string | null;
   retirableFrom: string | null;
 }
 
-export function retirementCheck(views: ComputerView[], packages: MovedPackage[], now = Date.now()): RetirementRow[] {
+export function retirementCheck(views: ComputerView[], records: MoveRecord[], now = Date.now()): RetirementRow[] {
   return views.map((view) => {
-    const moved = packages.filter((entry) => entry.from === view.id).sort((a, b) => Date.parse(b.movedAt ?? b.savedAt) - Date.parse(a.movedAt ?? a.savedAt))[0];
-    const row = { computer: view.id, name: view.name, dog: moved?.dog ?? null, quietSince: null as string | null, retirableFrom: null as string | null };
-    if (!moved) return { ...row, retirable: false, reason: "Its logins have not been moved to the box." };
-    const movedAt = Date.parse(moved.movedAt ?? moved.savedAt);
+    const moved = records.filter((entry) => entry.computer === view.id).sort((a, b) => Date.parse(b.movedAt) - Date.parse(a.movedAt))[0];
+    const base = { computer: view.id, name: view.name, dog: moved?.dog ?? null, state: view.state, lastActiveAt: view.lastActiveAt, movedAt: moved?.movedAt ?? null, quietSince: null as string | null, retirableFrom: null as string | null };
+    if (!moved) return { ...base, copied: null, copiedComplete: false, untouchedSinceMove: false, retirable: false, reason: "Its state has not been moved to the box." };
+    const copied = { files: moved.files, bytes: moved.content, storedFiles: moved.stored.files, storedBytes: moved.stored.content, links: moved.links, unreadable: moved.unreadable, signinsLeftWithKeeper: moved.signins, cacheBytesLeftOut: moved.leftOut, sha256: moved.sha256 };
+    const copiedComplete = moved.unreadable === 0 && moved.stored.outside === 0 && moved.stored.files === moved.files && moved.stored.content === moved.content;
+    const movedAt = Date.parse(moved.movedAt);
     const lastActive = Date.parse(view.lastActiveAt);
+    const woke = Number.isFinite(lastActive) && lastActive > movedAt + MOVE_SETTLE_MS;
+    const untouchedSinceMove = view.state === "sleeping" && !woke;
     const quietSince = Math.max(movedAt, Number.isFinite(lastActive) ? lastActive : movedAt);
     const from = quietSince + RETIRE_AFTER_QUIET_DAYS * DAY_MS;
-    const timed = { ...row, quietSince: new Date(quietSince).toISOString(), retirableFrom: new Date(from).toISOString() };
-    if (view.state !== "sleeping") return { ...timed, retirable: false, reason: `It is ${view.state}, not asleep.` };
-    if (Number.isFinite(lastActive) && lastActive > movedAt) return { ...timed, retirable: false, reason: "It woke after its logins were moved; move them again first." };
-    if (now < from) return { ...timed, retirable: false, reason: `It has to stay asleep until ${new Date(from).toISOString().slice(0, 10)}.` };
-    return { ...timed, retirable: true, reason: `Asleep for ${RETIRE_AFTER_QUIET_DAYS}+ days since its logins moved; its package stays in storage for 90 days.` };
+    const row = { ...base, copied, copiedComplete, untouchedSinceMove, quietSince: new Date(quietSince).toISOString(), retirableFrom: new Date(from).toISOString() };
+    if (!copiedComplete) return { ...row, retirable: false, reason: moved.unreadable ? `${moved.unreadable} of its files could not be read, so they were not copied.` : "The stored copy does not match the computer's file list." };
+    if (view.state !== "sleeping") return { ...row, retirable: false, reason: `It is ${view.state}, not asleep.` };
+    if (woke) return { ...row, retirable: false, reason: "It woke after its state was moved; move it again first." };
+    if (now < from) return { ...row, retirable: false, reason: `It has to stay asleep until ${new Date(from).toISOString().slice(0, 10)}.` };
+    return { ...row, retirable: true, reason: `Asleep for ${RETIRE_AFTER_QUIET_DAYS}+ days since its state moved; its package stays in storage.` };
   });
 }

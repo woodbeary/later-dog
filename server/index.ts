@@ -333,6 +333,7 @@ import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts"
 import { getOrCreateChannel } from "./comms-visibility.ts";
 import { historyDatabase, indexCoverageTable, indexOutbox, keepHistoryOutbox, readForIndex, watchMessageWrites } from "./message-db.ts";
 import { HistoryWriter } from "./laterdog/history-writer.ts";
+import { HistoryReads } from "./laterdog/history-reads.ts";
 import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index-wiring.ts";
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
@@ -342,7 +343,7 @@ import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broa
 import { chatTailMemo } from "./laterdog/chat-tail-memo.ts";
 import { loopTurns } from "./laterdog/loop-turns.ts";
 import { EdgeArrivals } from "./laterdog/edge-arrivals.ts";
-import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting } from "./laterdog/coordinator-setting.ts";
+import { edgeAdmissionDogs, historyCovers, readCoordinatorSetting, saveCoordinatorSetting, mergeCoordinatorSetting, queueModeFor, dogPartModeFor, type CoordinatorSetting, type HistoryReadMode } from "./laterdog/coordinator-setting.ts";
 import { DogObjectCalls, ObjectRoutines } from "./laterdog/object-routines.ts";
 import { OwnerOnlyThreads } from "./laterdog/owner-only-threads.ts";
 import { ObjectInbox } from "./laterdog/object-inbox.ts";
@@ -618,7 +619,7 @@ import { OutboundRequestService } from "./outbound-requests.ts";
 import { connectorCallsIn } from "../shared/outbound.ts";
 import { TurnToolkits, connectorAllowKey, connectorSendDecision, toolkitOf } from "./laterdog/connector-ask.ts";
 import { bindThreadLogCapProvider } from "./thread-log-rotation.ts";
-import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, DISK_CHECK_MS, diskUse, isLowDisk, JANITOR_EVERY_MS, runJanitor, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
+import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, DISK_CHECK_MS, diskUse, isLowDisk, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
 import { TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
 import { TabKeeper } from "./laterdog/tab-keeper.ts";
 import { computerUpkeepScript } from "./laterdog/computer-upkeep.ts";
@@ -837,7 +838,7 @@ import { personInRequest } from "./laterdog/person-in-request.ts";
 import { roomWorkFor } from "./laterdog/room-work.ts";
 import { WorkSignals } from "./laterdog/work-signals.ts";
 import { turnReceipt } from "./laterdog/turn-receipt.ts";
-import { terminalTurnPatch, turnResults } from "./laterdog/turn-results.ts";
+import { terminalTurnPatch, turnOutcome, turnResults } from "./laterdog/turn-results.ts";
 import { branchVersions, isPersonText } from "./laterdog/rewind.ts";
 import { answerRewind, createRewindRoutes, type RewindRouteDeps } from "./routes/rewind.ts";
 import { TurnTouches } from "./laterdog/turn-touches.ts";
@@ -924,6 +925,7 @@ import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterd
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
 import { boxScreenExec, createBoxScreenRoutes, screensOnBox } from "./laterdog/box-screen.ts";
+import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
 import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
@@ -1157,6 +1159,24 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   inScope: (threadId) => historyCovers(coordinatorSetting, store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null)),
   log: (line) => console.log(line),
 }) : null;
+const historyReads = historyWriter ? new HistoryReads({
+  objectChat: (threadId) => historyWriter.objectChat(threadId),
+  localChat: (threadId) => historyWriter.localChat(threadId),
+  pending: (threadId) => historyWriter.pendingFor(threadId),
+  settle: () => historyWriter.idle(),
+  cached: (threadId) => store.hasCachedThread(threadId),
+  install: (threadId, chat) => { store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf }); },
+  reconcile: (threadId) => { void historyWriter.reconcile(threadId, "record").catch(() => false); },
+  log: (line) => console.log(line),
+}) : null;
+const historyReadMode = (): HistoryReadMode => coordinatorSetting.history === "off" ? "local" : coordinatorSetting.historyReads;
+async function readChatHistory(threadId: string): Promise<void> {
+  await historyWriter?.ensureChat(threadId);
+  if (!historyReads) return;
+  historyReads.setMode(historyReadMode());
+  const read = historyReads.read(threadId);
+  if (!store.hasCachedThread(threadId)) await read;
+}
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
 function edgeReplaySession(req: IncomingMessage): SessionRecord | null {
@@ -6988,6 +7008,7 @@ async function scheduleTurnDigest(input: {
   isCurrent: () => boolean;
   usage?: { input: number; output: number; cachedInput?: number; costUsd?: number | null };
   succeeded?: boolean;
+  moved?: boolean;
 }): Promise<void> {
   const at = Date.now();
   const startedAt = turnStartedAt.get(input.threadId);
@@ -7019,7 +7040,7 @@ async function scheduleTurnDigest(input: {
         digest,
         turnId: input.turnId,
         requestMessageId: activities.find(message => message.turnId === input.turnId && message.requestMessageId)?.requestMessageId,
-        turnSucceeded: input.succeeded,
+        ...(input.succeeded === undefined ? {} : turnOutcome(input.succeeded, input.moved === true)),
         ...(input.from ? { from: input.from } : {}),
       }, { kind: "digest.append", key: `${input.threadId}:${input.turnId}` });
     if (input.instanceId && !input.from) {
@@ -8608,7 +8629,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         const ran = execution ? turnReceipt(execution, (instanceId) => registry.get(instanceId)?.displayName) : undefined;
-        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId)));
+        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId), carryingOn));
       }
       const reply = lastReply.get(event.threadId) ?? "";
       lastReply.delete(event.threadId);
@@ -8724,6 +8745,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             threadId: event.threadId,
             turnId: completedTurnId,
             succeeded: event.ok,
+            moved: carryingOn || Boolean(nextAccount),
             driverKind: registry.get(ranOn)?.driverKind,
             instanceId: ranOn,
             reply,
@@ -9605,7 +9627,7 @@ async function startTurn(
   const profile = store.bot(botId);
   if (!profile) throw Object.assign(new Error("no such bot"), { status: 404 });
   const threadId = opts?.threadId ?? profile.threadId;
-  await historyWriter?.ensureChat(threadId);
+  await readChatHistory(threadId);
   const continuingRoutine = opts?.cardContinuation ? routineRunContinuedBy(threadId, opts.routineRunId, opts.requestMessageId) : null;
   if (continuingRoutine) {
     const onDispatchError = opts?.onDispatchError;
@@ -14734,7 +14756,7 @@ ROUTES.push(createSearchIndexRoutes({
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
 ROUTES.push(createCoordinatorRoutes({
   available: () => Boolean(CLOUD_HOME),
-  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
+  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? historyReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
   change: async (change) => {
     const before = coordinatorSetting;
     coordinatorSetting = mergeCoordinatorSetting(coordinatorSetting, change);
@@ -14749,6 +14771,7 @@ ROUTES.push(createCoordinatorRoutes({
     saveCoordinatorSetting(DATA_DIR, coordinatorSetting);
     if (change.historyDogs && historyWriter?.mode === coordinatorSetting.history) historyWriter.rescope();
     historyWriter?.setMode(coordinatorSetting.history);
+    historyReads?.setMode(historyReadMode());
     edgeArrivals?.refresh();
     return coordinatorSetting;
   },
@@ -14935,6 +14958,7 @@ ROUTES.push(createMacAccountRoutes({
   reload: reloadProviderInstance,
 }));
 ROUTES.push(createBoxScreenRoutes({ file: BOX_SCREENS_FILE, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth), dogExists: (id) => Boolean(store.bot(id)) }));
+ROUTES.push(createBoxOwnerRoutes({ allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
 ROUTES.push(createSignInRoutes({ keeper: accountKeeper, file: ACCOUNT_KEEPER_FILE, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
 ROUTES.push(createHomeAccountRoutes({
   cloudHome: Boolean(CLOUD_HOME),
@@ -17766,7 +17790,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!store.botByThread(threadId) && !store.groupByThread(threadId)) {
         return json(res, 404, { error: "no such conversation" });
       }
-      await historyWriter?.ensureChat(threadId);
+      await readChatHistory(threadId);
       const limit = requestedPageSize(url.searchParams.get("limit"));
       if (limit === null) return json(res, 400, { error: "limit must be a non-negative whole number" });
       const before = url.searchParams.get("before");
@@ -23026,21 +23050,39 @@ let homeUpkeep: ReturnType<typeof startHomeUpkeep> | null = null;
 const diskBreakdown = createDiskBreakdown({ dataDir: DATA_DIR, remotePaths: mountedHomePaths, home: CLOUD_HOME ? homedir() : null, scratch: CLOUD_HOME ? [tmpdir()] : [], dogName: (id) => store.bot(id)?.name ?? null });
 let janitorRunning = false;
 
+function janitorDeps(workspaceTasks: () => WorkspaceTask[]): JanitorDeps {
+  return {
+    dataDir: DATA_DIR,
+    logDirs: logArchive ? [] : [EVENTS_DIR, NATIVE_DIR],
+    logMaxBytes: threadLogCap(),
+    sweepRetention: sweepThreadEventLogsNow,
+    toolResultsDir: TOOL_RESULTS_DIR,
+    workspaceTasks,
+    reap: () => mountedHomePaths.length ? 0 : reapStrays({ roots: [TASK_WORKSPACES_DIR], thread: janitorThread, orphanIdleHours: orphanIdleHours(readMemoryPressure()) }).length,
+    vacuum: () => reclaimFreePages(diskUse(DATA_DIR)?.freeBytes ?? 0),
+    makeSpace: () => makeSpace({ home: homedir(), workspacesDir: TASK_WORKSPACES_DIR, remotePaths: mountedHomePaths, busyDirs: workspaceTasks().filter((task) => task.busy).map((task) => task.dir) }).freed,
+  };
+}
+
+async function runJanitorInSlicesNow(reason: JanitorRun["reason"]): Promise<JanitorRun | null> {
+  if (janitorRunning) return null;
+  janitorRunning = true;
+  try {
+    const tasks = mountedHomePaths.length ? [] : await workspaceTasksInSlices(TASK_WORKSPACES_DIR, janitorThread);
+    const run = await runJanitorInSlices(janitorDeps(() => tasks), reason);
+    lastJanitorRun = run;
+    if (run.freedBytes > 0 || run.reaped > 0) console.log(`[janitor] ${reason}: freed ${Math.round(run.freedBytes / 1024 / 1024)} MB, stopped ${run.reaped} stray process(es)`);
+    return run;
+  } finally {
+    janitorRunning = false;
+  }
+}
+
 function runJanitorNow(reason: JanitorRun["reason"]): JanitorRun | null {
   if (janitorRunning) return null;
   janitorRunning = true;
   try {
-    const run = runJanitor({
-      dataDir: DATA_DIR,
-      logDirs: logArchive ? [] : [EVENTS_DIR, NATIVE_DIR],
-      logMaxBytes: threadLogCap(),
-      sweepRetention: sweepThreadEventLogsNow,
-      toolResultsDir: TOOL_RESULTS_DIR,
-      workspaceTasks: janitorWorkspaces,
-      reap: () => mountedHomePaths.length ? 0 : reapStrays({ roots: [TASK_WORKSPACES_DIR], thread: janitorThread, orphanIdleHours: orphanIdleHours(readMemoryPressure()) }).length,
-      vacuum: () => reclaimFreePages(diskUse(DATA_DIR)?.freeBytes ?? 0),
-      makeSpace: () => makeSpace({ home: homedir(), workspacesDir: TASK_WORKSPACES_DIR, remotePaths: mountedHomePaths, busyDirs: janitorWorkspaces().filter((task) => task.busy).map((task) => task.dir) }).freed,
-    }, reason);
+    const run = runJanitor(janitorDeps(janitorWorkspaces), reason);
     lastJanitorRun = run;
     if (run.freedBytes > 0 || run.reaped > 0) console.log(`[janitor] ${reason}: freed ${Math.round(run.freedBytes / 1024 / 1024)} MB, stopped ${run.reaped} stray process(es)`);
     return run;
@@ -23063,7 +23105,7 @@ if (logArchive) {
 if (CLOUD_HOME) {
   setTimeout(() => { runJanitorNow("startup"); if (!diskBreakdown.last()) diskBreakdown.measure(); }, 2 * 60_000).unref();
   setInterval(() => { runJanitorNow("scheduled"); diskBreakdown.measure(); }, JANITOR_EVERY_MS).unref();
-  setInterval(() => { if (isLowDisk(diskUse(DATA_DIR))) runJanitorNow("low-disk"); }, DISK_CHECK_MS).unref();
+  setInterval(() => { if (isLowDisk(diskUse(DATA_DIR))) void runJanitorInSlicesNow("low-disk"); }, DISK_CHECK_MS).unref();
   setInterval(() => {
     const pressure = readMemoryPressure();
     if (mountedHomePaths.length || !underMemoryPressure(pressure)) return;
@@ -23075,6 +23117,7 @@ if (CLOUD_HOME) {
     atWork: threadAtWork,
     remoteWorkFolders: mountedHomePaths.length > 0,
     chats: () => mountedHomePaths.length ? [] : workFolderChats({ workspacesDir: TASK_WORKSPACES_DIR, bots: store.bots, groups: store.groups, damaged: store.damaged, thread: janitorThread, atWork: threadAtWork }),
+    chatsInSlices: async () => mountedHomePaths.length ? [] : workFolderChatsInSlices({ workspacesDir: TASK_WORKSPACES_DIR, bots: store.bots, groups: store.groups, damaged: store.damaged, thread: janitorThread, atWork: threadAtWork }),
     dataDir: DATA_DIR,
     home: homedir(),
     workspacesDir: TASK_WORKSPACES_DIR,
