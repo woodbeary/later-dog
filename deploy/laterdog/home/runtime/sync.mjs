@@ -326,12 +326,12 @@ export async function chunksOf(path, store, { opened = open, keep = storedPieces
   return chunks;
 }
 
-async function databaseStamp(path, entry) {
+export async function databaseStamp(path, entry) {
   const wal = await lstat(`${path}-wal`).catch(() => null);
   return `${entry.size}:${entry.mtimeMs}:${wal?.size ?? 0}:${wal ? Math.floor(wal.mtimeMs) : 0}`;
 }
 
-async function diskFree(path) {
+export async function diskFree(path) {
   const stats = await statfs(path);
   return stats.bavail * stats.bsize;
 }
@@ -352,7 +352,7 @@ export async function memoryAvailable() {
   return Number.isFinite(kilobytes) ? kilobytes * 1024 : process.availableMemory();
 }
 
-async function usableFolder(folder) {
+export async function usableFolder(folder) {
   try {
     await mkdir(folder, { recursive: true, mode: 0o700 });
     if (((await stat(folder)).mode & 0o222) === 0) return false;
@@ -403,7 +403,7 @@ async function databaseCopy(path, scratch) {
   return copy;
 }
 
-async function copiedSomewhere(path, places, onCopy, entryPath) {
+export async function copiedSomewhere(path, places, onCopy, entryPath) {
   let failure = null;
   for (const target of places) {
     if (target.check && !(await target.check(target.bytes))) break;
@@ -437,7 +437,13 @@ export function resumeOrder(waiting, resumeAfter) {
   return start <= 0 ? waiting : [...waiting.slice(start), ...waiting.slice(0, start)];
 }
 
-export async function snapshot(root, store, previous, { scratch, memoryScratch, now = Date.now, clock = () => performance.now(), app, budgetMs = Infinity, freeBytes = diskFree, availableMemory = memoryAvailable, memoryMarginBytes = MEMORY_MARGIN_BYTES, onCopy, resumeAfter, parallel = SAVE_PARALLEL, exclude, exactScope, carry } = {}) {
+export async function snapshot(root, store, previous, options = {}) {
+  const engine = options.engine ?? process.env.LATERDOG_SAVE_ENGINE;
+  if (engine && engine !== "node") return (await import("./save-engine.mjs")).engineSnapshot(root, store, previous, { ...options, engine });
+  return nodeSnapshot(root, store, previous, options);
+}
+
+async function nodeSnapshot(root, store, previous, { scratch, memoryScratch, now = Date.now, clock = () => performance.now(), app, budgetMs = Infinity, freeBytes = diskFree, availableMemory = memoryAvailable, memoryMarginBytes = MEMORY_MARGIN_BYTES, onCopy, resumeAfter, parallel = SAVE_PARALLEL, exclude, exactScope, carry } = {}) {
   const known = new Map((previous?.entries ?? []).filter((entry) => entry.type === "file").map((entry) => [entry.path, entry]));
   const unsaved = [];
   let unsavedReason;
@@ -535,7 +541,10 @@ export async function snapshot(root, store, previous, { scratch, memoryScratch, 
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(parallel, order.length)) }, worker));
-  const entries = slots.filter(Boolean);
+  return finishSnapshot(store, previous, { entries: slots.filter(Boolean), uploaded, unsaved, unsavedReason, deferred, lastStarted, copies, heldOnDiskBytes, heldInMemoryBytes, carry, app, now });
+}
+
+export async function finishSnapshot(store, previous, { entries, uploaded, unsaved, unsavedReason, deferred, lastStarted, copies, heldOnDiskBytes, heldInMemoryBytes, carry, app, now }) {
   if (carry?.size) {
     const present = new Set(entries.map((entry) => entry.path));
     for (const [path, entry] of carry) if (!present.has(path)) entries.push(entry);
@@ -556,7 +565,7 @@ export function settleWithin(work, ms) {
   return Promise.race([work.then(() => "done", () => "failed"), late]).finally(() => clearTimeout(timer));
 }
 
-function changedShape(before, after) {
+export function changedShape(before, after) {
   for (let index = 0; index < after.length; index += 1) {
     const left = before[index];
     const right = after[index];
