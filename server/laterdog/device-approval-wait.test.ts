@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceApprovalCardData } from "../../shared/device-approval.ts";
 import {
+  deviceApprovalAnswer,
   DEVICE_APPROVAL_UNANSWERED_MAX,
   deviceApprovalHeldText,
   deviceApprovalHold,
@@ -59,5 +60,15 @@ describe("a sign-in code the person has not used", () => {
     expect(deviceApprovalRenewable(card({ status: "expired", renew: "offered" }))).toBe(true);
     expect(deviceApprovalRenewable(card({ status: "expired", renew: "asked" }))).toBe(false);
     expect(deviceApprovalRenewable(card({ status: "ended" }))).toBe(false);
+  });
+});
+
+describe("deciding a sign-in ask from a chat's last messages", () => {
+  it("knows when the messages it has are enough to answer and when it needs earlier ones", () => {
+    const person = { id: "p", role: "user", kind: "text", text: "hi" } as never;
+    const reply = { id: "r", role: "bot", kind: "text", text: "hello" } as never;
+    expect(deviceApprovalAnswer([person, reply])).toEqual({ decided: true, value: undefined });
+    expect(deviceApprovalAnswer([reply, reply])).toEqual({ decided: false, value: undefined });
+    expect(deviceApprovalNeedsYou([reply])).toBeUndefined();
   });
 });

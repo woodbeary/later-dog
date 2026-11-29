@@ -549,7 +549,7 @@ function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRow
 const WHOLE_CHAT = Number.MAX_SAFE_INTEGER;
 
 function wholeChatFromIndex(index: ChatIndex, threadId: string): ThreadRows | undefined {
-  const tail = index.tail(threadId, WHOLE_CHAT);
+  const tail = index.tailWithoutLeaf(threadId, WHOLE_CHAT);
   return tail && !tail.hasMore ? { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf } : undefined;
 }
 
@@ -608,6 +608,14 @@ function threadHasWaitingAskHere(threadId: string): boolean | null {
 
 export function openInTail(threadId: string, limit: number, local: () => boolean): boolean {
   return indexReads && indexReads.mode !== "off" ? indexReads.answer("open", [threadId], local, (index) => index.openInLast(threadId, limit)) : local();
+}
+
+export function readKeptTail(threadId: string, limit: number): { messages: Message[]; complete: boolean } | null {
+  if (!indexReads || indexReads.mode !== "on") return null;
+  const index = indexReads.index;
+  const kept = index.tailWithoutLeaf(threadId, limit, true);
+  if (!kept) return null;
+  return { messages: kept.rows.map((json) => rowToMessage({ json })), complete: kept.rows.length >= Math.min(limit, index.stats(threadId).count) };
 }
 
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {

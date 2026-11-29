@@ -122,7 +122,7 @@ describe("the home's small chat index", () => {
   });
 
   it("reads a whole chat from its kept tail when the tail holds all of it, and a longer chat from the home's database", () => {
-    const { reads } = homeIndex(["s", "l"]);
+    const { reads } = homeIndex(["s", "l", "e"]);
     reads.setMode("off");
     for (let i = 1; i <= 3; i += 1) appendMessage("s", msg(`s${i}`, i, { parentId: i > 1 ? `s${i - 1}` : null } as Partial<Message>));
     for (let i = 1; i <= 250; i += 1) appendMessage("l", msg(`l${i}`, i, { parentId: i > 1 ? `l${i - 1}` : null } as Partial<Message>));
@@ -136,6 +136,7 @@ describe("the home's small chat index", () => {
     expect(readThread("l", "/nope")).toEqual(long);
     expect(reads.state()).toMatchObject({ fromIndex: 1, fellBack: 1 });
     expect(reads.state().fellBackBy.whole).toEqual({ notFed: 0, unanswered: 1 });
+    expect(readThread("e", "/nope")).toEqual({ messages: [], activeLeafId: null });
   });
 
   it("answers whether a chat has a card waiting on someone among its last messages, the same as reading those messages", () => {

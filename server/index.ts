@@ -960,7 +960,7 @@ import {
   type PendingGoogleAuth,
 } from "./laterdog/google.ts";
 import { DeviceApprovalWatcher, deviceApprovalOutcome, deviceApprovalResumePrompt } from "./laterdog/device-approval.ts";
-import { deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
+import { deviceApprovalAnswer, deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
 import { isOpenDeviceApproval, type DeviceApprovalCardData, type DeviceApprovalEndedBy } from "../shared/device-approval.ts";
 import { createSecureFormRoutes } from "./routes/secure-forms.ts";
 import { createVaultRoutes } from "./routes/vault.ts";
@@ -4490,7 +4490,13 @@ const workSignals = new WorkSignals();
 let exchangeLookup: ExchangeLookup | undefined;
 let waitingOnPerson = (_threadId: string): boolean => false;
 let stallFacts = (_threadId: string): StallFacts => ({});
-const signInAsks = chatTailMemo((threadId) => deviceApprovalNeedsYou(store.messagesTail(threadId, 60).messages));
+const SIGN_IN_TAIL = 60;
+const signInAsks = chatTailMemo((threadId) => {
+  const kept = store.keptTail(threadId, SIGN_IN_TAIL);
+  const answer = kept ? deviceApprovalAnswer(kept.messages) : null;
+  if (answer && (answer.decided || kept!.complete)) return answer.value;
+  return deviceApprovalNeedsYou(store.messagesTail(threadId, SIGN_IN_TAIL).messages);
+});
 store.onChange((change) => signInAsks.changed(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);

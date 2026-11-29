@@ -1466,6 +1466,11 @@ export class Store {
     return messages;
   }
 
+  keptTail(threadId: string, limit: number): { messages: Message[]; complete: boolean } | null {
+    if (this.threads.has(threadId)) return { messages: this.messagesTail(threadId, limit).messages, complete: true };
+    return mdb.readKeptTail(threadId, limit);
+  }
+
   openInTail(threadId: string, limit: number): boolean {
     const local = () => this.messagesTail(threadId, limit).messages.some(openForWork);
     return this.threads.has(threadId) ? local() : mdb.openInTail(threadId, limit, local);
