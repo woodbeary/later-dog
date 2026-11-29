@@ -472,7 +472,8 @@ pub fn release(bot: &str, cwd: &str, pin: &str) {
         return;
     }
     let git = Git::new(&shadow, &worktree);
-    if let Err(e) = git.run(&["update-ref", "-d", &live_ref(pin)], None) {
+    let pinned = live_ref(pin);
+    if let Err(e) = git.run(&["update-ref", "-d", &pinned], None) {
         warn(&format!("checkpoint pin not released for bot {bot}: {}", e.message));
     }
 }
