@@ -48,7 +48,7 @@ const FILE_LIMIT = 1024 * 1024;
 const REASON: Record<SignInState, string | undefined> = {
   fresh: undefined,
   renewed: undefined,
-  missing: "No sign-in is saved for this account on your Cloud.",
+  missing: "No sign-in is saved for this account on My Cloud.",
   failing: "Renewing this sign-in failed once. later.dog tries again before it counts it as signed out.",
   "signed-out": "This sign-in could not be renewed twice in a row. Sign in to this account again.",
 };

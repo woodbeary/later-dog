@@ -234,10 +234,14 @@ export class WorkFolderArchive {
     return join(this.deps.dataDir, WORK_FOLDER_RECORDS);
   }
 
+  private homeTarget: string | null = null;
+
   private safeDir(dir: string, make = false): void {
     const home = resolve(this.deps.home);
     const path = relative(home, resolve(dir));
-    if (realpathSync(home) !== home || isAbsolute(path) || path.split(sep).some(part => part === "..")) throw new Error("unsafe work folder path");
+    const target = realpathSync(home);
+    this.homeTarget ??= target;
+    if (target !== this.homeTarget || isAbsolute(path) || path.split(sep).some(part => part === "..")) throw new Error("unsafe work folder path");
     let at = home;
     for (const part of path.split(sep).filter(Boolean)) {
       at = join(at, part);

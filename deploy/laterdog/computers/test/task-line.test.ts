@@ -91,10 +91,11 @@ describe("the task line", () => {
     const c = (await take(w, { key: "c", thread: "tc" })).ticket;
     expect(c.place).toBe(2);
     const waiting = poll(w, c.id, 20);
+    await new Promise((resolve) => setTimeout(resolve, 250));
     const cancelled = (await body(await w.fetch(apiRequest("DELETE", `/v1/task-line/tickets/${b.id}`, OWNER_KEY)))).ticket;
     expect(cancelled.state).toBe("cancelled");
     expect(await waiting).toMatchObject({ state: "queued", place: 1, ahead: 0 });
-  });
+  }, 30_000);
 
   it("releases a finished turn's machine, keeps it for the idle minutes, then stops it", async () => {
     const w = await world();

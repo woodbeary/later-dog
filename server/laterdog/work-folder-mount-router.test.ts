@@ -121,3 +121,79 @@ it("keeps an idle dog folder open after saving it, so the next look does not reo
     await router.close();
   } finally { vi.useRealTimers(); }
 });
+
+it("reconnects a dog folder whose computer connection was lost instead of answering EIO until the home restarts, and saves what was written before the loss", async () => {
+  vi.useFakeTimers();
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "folder-mount-"));
+    folders.push(dir);
+    const names = new WorkFolderNamespace(layout, dir, join(dir, "visible"));
+    const sessions: { closed: boolean; reason?: string; checkpoint: ReturnType<typeof vi.fn> }[] = [];
+    const open = vi.fn(async () => {
+      const session = { closed: false, reason: undefined as string | undefined, checkpoint: vi.fn(async () => {}) };
+      sessions.push(session);
+      const channel = {
+        get closed() { return session.closed; },
+        get reason() { return session.reason; },
+        close: vi.fn(),
+        call: async (request: { op: string }) => request.op === "mkdir" ? { ok: true, attr: { ino: "9", mode: 0o40700, size: "0" } } : { ok: true, attr: { ino: "7", mode: 0o100600, size: "1" } },
+      };
+      return { channel, checkpoint: session.checkpoint };
+    });
+    const said: string[] = [];
+    const router = new WorkFolderMountRouter(names, open as never, vi.fn(async () => {}), 1000, 1000, message => said.push(message), async () => null);
+    const send = (op: string, path: string) => router.dispatch({ op, path, root: "work-folders", mode: 0o700 });
+    await send("mkdir", "dogs/lab/notes");
+    expect(open).toHaveBeenCalledOnce();
+    sessions[0]!.closed = true;
+    sessions[0]!.reason = "relay exited 1: computer went to sleep";
+    expect((await send("mkdir", "dogs/lab/memory")).ok).toBe(true);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(said.join("\n")).toContain("relay exited 1: computer went to sleep");
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(sessions[0]!.checkpoint).not.toHaveBeenCalled();
+    expect(sessions[1]!.checkpoint).toHaveBeenCalled();
+    expect((await send("getattr", "dogs/lab/memory")).ok).toBe(true);
+    expect(open).toHaveBeenCalledTimes(2);
+    await router.close();
+  } finally { vi.useRealTimers(); }
+});
+
+it("drops a lost idle connection without waking the computer, and saves its unsaved changes through a new one when a save is asked for", async () => {
+  vi.useFakeTimers();
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "folder-mount-"));
+    folders.push(dir);
+    const names = new WorkFolderNamespace(layout, dir, join(dir, "visible"));
+    const sessions: { closed: boolean; checkpoint: ReturnType<typeof vi.fn> }[] = [];
+    const open = vi.fn(async () => {
+      const session = { closed: false, checkpoint: vi.fn(async () => { if (session.closed) throw Object.assign(new Error("closed"), { code: "EIO" }); }) };
+      sessions.push(session);
+      return { channel: { get closed() { return session.closed; }, reason: "process stream closed", close: vi.fn(), call: async () => ({ ok: true, attr: { ino: "9", mode: 0o40700, size: "0" } }) }, checkpoint: session.checkpoint };
+    });
+    const said: string[] = [];
+    const router = new WorkFolderMountRouter(names, open as never, vi.fn(async () => {}), 1000, 1000, message => said.push(message), async () => null);
+    await router.dispatch({ op: "mkdir", path: "dogs/lab/notes", root: "work-folders", mode: 0o700 });
+    sessions[0]!.closed = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(open).toHaveBeenCalledOnce();
+    expect(said.filter(line => line.includes("checkpoint pending"))).toEqual([]);
+    expect(said.filter(line => line.includes("was lost"))).toHaveLength(1);
+    await router.checkpoint();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(sessions[1]!.checkpoint).toHaveBeenCalledOnce();
+    await router.close();
+  } finally { vi.useRealTimers(); }
+});
+
+it("says why a guest folder connection closed, with what the helper printed", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { GuestFsChannel } = await import("./work-folder-guest-fs.ts");
+  const link = Object.assign(new EventEmitter(), { send: vi.fn(), close: vi.fn() });
+  const channel = new GuestFsChannel(link);
+  link.emit("diagnostic", "open /data/.laterdog/workspaces/lab: no such file or directory\n");
+  link.emit("close", "relay exited 1");
+  await expect(channel.ready).rejects.toHaveProperty("code", "EIO");
+  expect(channel.closed).toBe(true);
+  expect(channel.reason).toBe("relay exited 1: open /data/.laterdog/workspaces/lab: no such file or directory");
+});

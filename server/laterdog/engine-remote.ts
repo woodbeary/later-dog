@@ -262,20 +262,20 @@ export class RemoteSession extends EventEmitter {
       const key = engineFileKey(receipt);
       const local = this.#receiver.baseline.get(key);
       const guest = remote.get(key);
-      if (local?.hash === guest?.hash || guest?.hash === receipt.before?.hash) continue;
-      const computerNewer = Boolean(local && guest && local.size < guest.size && (await this.#request({ type: "transcript_prefix", root: root.id, path: receipt.path, size: local.size }, SYNC_REPLY_MS, true))?.hash === local.hash);
+      if (!guest || local?.hash === guest.hash || guest.hash === receipt.before?.hash) continue;
+      const computerNewer = Boolean(local && local.size < guest.size && (await this.#request({ type: "transcript_prefix", root: root.id, path: receipt.path, size: local.size }, SYNC_REPLY_MS, true))?.hash === local.hash);
       if (local?.hash !== receipt.before?.hash && !computerNewer) {
-        if (!guest || local && guest.size <= local.size && await runFileWork(fileHash(root, receipt.path, guest.size), this.#fileAbort.signal) === guest.hash) continue;
+        if (local && guest.size <= local.size && await runFileWork(fileHash(root, receipt.path, guest.size), this.#fileAbort.signal) === guest.hash) continue;
         const aside = await this.#request({ type: "set_aside_transcript", root: root.id, path: receipt.path, hash: guest.hash }, SYNC_REPLY_MS, true);
         if (typeof aside?.setAside !== "string") throw new Error("Native transcript changed on both the home and computer. Both copies were preserved.");
         remote.delete(key);
         this.emit("notice", `This chat's conversation on its computer had changed apart from the home's copy, so the home's copy continues and the computer's is kept beside it as ${aside.setAside.split("/").at(-1)}.`);
         continue;
       }
-      const recovery = await this.#request({ type: "recover_transcript", root: root.id, path: receipt.path, hash: guest?.hash }, SYNC_REPLY_MS, true);
-      if (!recovery?.recovered || this.#receiver.baseline.get(key)?.hash !== guest?.hash) throw new Error("The newer computer transcript could not be recovered. Both copies were preserved.");
+      const recovery = await this.#request({ type: "recover_transcript", root: root.id, path: receipt.path, hash: guest.hash }, SYNC_REPLY_MS, true);
+      if (!recovery?.recovered || this.#receiver.baseline.get(key)?.hash !== guest.hash) throw new Error("The newer computer transcript could not be recovered. Both copies were preserved.");
       home = home.filter(file => engineFileKey(file) !== key);
-      if (guest) home.push(guest);
+      home.push(guest);
     }
     const present = new Set(home.map(engineFileKey));
     try {

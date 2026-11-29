@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -8,7 +8,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 it("the timed sweep builds its chat list in slices instead of in one block", async () => {
-  const root = mkdtempSync(join(tmpdir(), "work-folder-slices-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "work-folder-slices-")));
   dirs.push(root);
   mkdirSync(join(root, "data", "task-workspaces"), { recursive: true });
   let sliced = 0;

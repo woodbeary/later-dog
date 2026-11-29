@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coldViews } from "./cold-views.ts";
+import { coldViews, readsFromStorage } from "./cold-views.ts";
 
 describe("reading a sleeping dog's folder from storage", () => {
   it("asks whether the computer sleeps once for a burst of lookups and keeps one view, with its caches, across them", async () => {
@@ -33,4 +33,11 @@ describe("reading a sleeping dog's folder from storage", () => {
     at += 5_000;
     expect(await view(scope)).toEqual({ id: 2 });
   });
+});
+
+it("reads a dog's folder from storage while its computer is starting or stopping, so a new dog's first look does not wait for a computer to boot", () => {
+  expect(readsFromStorage("unsure")).toBe(true);
+  expect(readsFromStorage("gone")).toBe(true);
+  expect(readsFromStorage("asleep")).toBe(true);
+  expect(readsFromStorage("running")).toBe(false);
 });
