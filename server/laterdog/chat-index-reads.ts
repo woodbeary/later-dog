@@ -194,6 +194,7 @@ export class ChatIndexFeeder {
     const state = this.options.reads.feeding;
     const fed = this.options.reads.index.fedChats();
     const chats = this.options.knownChats().filter((threadId) => !fed.has(threadId));
+    if (!chats.length) return;
     state.running = true;
     state.left = chats.length;
     this.options.log?.(`[home-index] feeding ${chats.length} chat(s) from their chat objects`);
@@ -213,6 +214,6 @@ export class ChatIndexFeeder {
     };
     await Promise.all(Array.from({ length: this.options.parallel ?? 4 }, worker));
     state.running = false;
-    this.options.log?.(`[home-index] fed ${state.done} chat(s), ${state.failures} failed`);
+    this.options.log?.(`[home-index] fed ${chats.length - state.left} of ${chats.length} chat(s), ${state.failures} failed so far`);
   }
 }
