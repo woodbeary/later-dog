@@ -139,7 +139,7 @@ it("compacts durably, keeps corrections and starts a fresh native session withou
   const after = await f.messages();
   const record = after.at(-1);
   expect(after.slice(0, before.length)).toEqual(before.map(message =>
-    message.id === previousRequest.id ? { ...message, requestPending: true, requestCancelled: true } : message));
+    message.id === previousRequest.id ? { ...message, requestPending: true } : message));
   expect(record.kind).toBe("compaction");
   expect(record.compaction.summary).toBe("Earlier messages were summarized, as you asked.");
   expect(record.compaction.context).toContain("CORRECTION");

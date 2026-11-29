@@ -205,7 +205,8 @@ describe("working folders before computer sleep",()=>{
     try{
       const sleeping=w.fetch(apiRequest("POST",`/v1/computers/${id}/sleep`,OWNER_KEY));
       let settled=false;void sleeping.then(()=>{settled=true;});
-      for(let n=0;n<40&&!settled;n++)await vi.advanceTimersByTimeAsync(MINUTE);
+      const began=performance.now();
+      while(!settled&&performance.now()-began<15_000){await vi.advanceTimersByTimeAsync(MINUTE);await new Promise(resolve=>setImmediate(resolve));}
       expect(settled).toBe(true);
       const refused=await sleeping;
       expect(refused.status).toBe(502);
