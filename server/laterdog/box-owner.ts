@@ -21,7 +21,9 @@ const ALLOWED: Array<{ method: BoxOwnerCall["method"]; pattern: RegExp; timeoutM
   { method: "DELETE", pattern: new RegExp(`^/desktops/${DOG}$`), timeoutMs: CALL_TIMEOUT_MS * 3 },
   { method: "POST", pattern: new RegExp(`^/desktops/${DOG}/save$`), timeoutMs: CALL_TIMEOUT_MS * 3 },
   { method: "GET", pattern: new RegExp(`^/desktops/${DOG}/screenshot$`), timeoutMs: CALL_TIMEOUT_MS },
+  { method: "POST", pattern: new RegExp(`^/desktops/${DOG}/run$`), timeoutMs: CALL_TIMEOUT_MS * 3 },
 ];
+const RUN_BODY_LIMIT = 70_000;
 
 export function boxOwnerCall(method: string, path: string): BoxOwnerCall | undefined {
   const match = /^\/api\/laterdog\/box(\/.*)?$/.exec(path);
@@ -33,19 +35,22 @@ export function boxOwnerCall(method: string, path: string): BoxOwnerCall | undef
 
 export function createBoxOwnerRoutes(deps: { allowed(auth: RequestAuth): boolean; send?: typeof fetch }): RouteHandler {
   const send = deps.send ?? fetch;
-  return async ({ res, path, method, auth, json }) => {
+  return async ({ req, res, path, method, auth, json, readBody }) => {
     if (!/^\/api\/laterdog\/box(\/|$)/.test(path)) return PASS;
     if (!deps.allowed(auth)) return json(res, 403, { error: "Only the owner can manage the personal box." });
     res.setHeader("cache-control", "no-store");
     const call = boxOwnerCall(method, path);
     if (!call) return json(res, 404, { error: "No such personal box action." });
+    const body = call.path.endsWith("/run") ? await readBody(req, RUN_BODY_LIMIT).catch(() => null) : undefined;
+    if (body === null) return json(res, 400, { error: "Send a JSON body with a command." });
     const connection = computersConnection();
     if (!connection) return json(res, 409, { error: "later.dog's own cloud computers are not set up on this installation." });
     let response: Response;
     try {
       response = await send(`${connection.api}${call.path}`, {
         method: call.method,
-        headers: { authorization: `Bearer ${computersKey(connection)}`, accept: "application/json" },
+        headers: { authorization: `Bearer ${computersKey(connection)}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(call.timeoutMs),
       });
     } catch (error) {
@@ -58,8 +63,8 @@ export function createBoxOwnerRoutes(deps: { allowed(auth: RequestAuth): boolean
       return;
     }
     const text = (await response.text()).slice(0, ANSWER_LIMIT);
-    let body: unknown;
-    try { body = JSON.parse(text); } catch { body = { error: text.slice(0, 500) }; }
-    return json(res, response.status, body);
+    let answer: unknown;
+    try { answer = JSON.parse(text); } catch { answer = { error: text.slice(0, 500) }; }
+    return json(res, response.status, answer);
   };
 }
