@@ -1,19 +1,18 @@
-import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ARCHIVE_DIR, archivePart, archiveScript, awake, moveProfile, moveRecordKey, retirementCheck, runArchive, storedPackages, type MovableComputer, type MoveRecord } from "../src/box-migrate";
 import { bootLimit, PATIENT_BOOT_MS } from "../src/boot-limit";
 import { profileKey } from "../src/box-routes";
 
 beforeAll(() => {
-  const webCrypto = globalThis.crypto as unknown as { DigestStream?: unknown };
+  const webCrypto = (globalThis as unknown as { crypto: { DigestStream?: unknown } }).crypto;
   if (webCrypto.DigestStream) return;
   webCrypto.DigestStream = class extends WritableStream<Uint8Array> {
     digest: Promise<ArrayBuffer>;
     constructor() {
-      const hash = createHash("sha256");
+      const chunks: Uint8Array[] = [];
       let done!: (value: ArrayBuffer) => void;
       const digest = new Promise<ArrayBuffer>((resolve) => { done = resolve; });
-      super({ write(chunk) { hash.update(chunk); }, close() { const out = hash.digest(); done(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)); } });
+      super({ write(chunk) { chunks.push(new Uint8Array(chunk)); }, async close() { done(await crypto.subtle.digest("SHA-256", joined(chunks))); } });
       this.digest = digest;
     }
   };
@@ -90,8 +89,8 @@ describe("copying an already moved computer whole", () => {
       { name: "dog-1/home/notes.txt", body: new Uint8Array(700).fill(3) },
       { name: "dog-1/home/big.bin", body: new Uint8Array(20_000).fill(9) },
     ]));
-    const sha = createHash("sha256").update(await package_).digest("hex");
     const bytes = await package_;
+    const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const half = Math.ceil(bytes.length / 2);
     const pieces = [bytes.slice(0, half), bytes.slice(half)];
     const bucket = memoryBucket();
@@ -141,13 +140,7 @@ function memoryBucket() {
       const parts = new Map<number, Uint8Array>();
       return {
         async uploadPart(number: number, value: Uint8Array) { parts.set(number, new Uint8Array(value)); return { partNumber: number, etag: String(number) }; },
-        async complete(done: Array<{ partNumber: number }>) {
-          const ordered = done.map((part) => parts.get(part.partNumber)!);
-          const body = new Uint8Array(ordered.reduce((sum, part) => sum + part.length, 0));
-          let at = 0;
-          for (const part of ordered) { body.set(part, at); at += part.length; }
-          objects.set(key, { body, customMetadata: options?.customMetadata });
-        },
+        async complete(done: Array<{ partNumber: number }>) { objects.set(key, { body: joined(done.map((part) => parts.get(part.partNumber)!)), customMetadata: options?.customMetadata }); },
         async abort() {},
       };
     },
@@ -167,9 +160,13 @@ function tar(entries: Array<{ name: string; body: Uint8Array }>): Uint8Array {
     blocks.push(header, padded);
   }
   blocks.push(new Uint8Array(1024));
-  const out = new Uint8Array(blocks.reduce((sum, block) => sum + block.length, 0));
+  return joined(blocks);
+}
+
+function joined(chunks: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0));
   let at = 0;
-  for (const block of blocks) { out.set(block, at); at += block.length; }
+  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length; }
   return out;
 }
 
