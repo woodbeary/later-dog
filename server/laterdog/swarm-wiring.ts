@@ -212,6 +212,7 @@ export function installSwarm(deps: SwarmWiring) {
     read: () => swarmSetting(dataDir),
     save: (setting) => { const saved = saveSwarmSetting(dataDir, setting); pump(); return saved; },
     open: () => book.open(),
+    recent: () => book.list().filter((record) => record.gatheredAt !== undefined).slice(-10),
   }));
 
   return { book, pump, watch, stop: () => clearInterval(timer) };

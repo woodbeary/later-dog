@@ -46,11 +46,14 @@ export interface SwarmSettingDeps {
   read(): SwarmSetting;
   save(setting: SwarmSetting): SwarmSetting;
   open(): readonly SwarmRecord[];
+  recent(): readonly SwarmRecord[];
 }
 
 const summary = (record: SwarmRecord) => ({
   id: record.id, botId: record.botId, goal: record.goal, startedAt: record.startedAt, deadline: record.deadline,
   parts: record.parts.reduce<Record<string, number>>((counts, part) => ({ ...counts, [part.state]: (counts[part.state] ?? 0) + 1 }), {}),
+  ...(record.gatheredAt === undefined ? {} : { gatheredAt: record.gatheredAt }),
+  failed: record.parts.filter((part) => part.state === "failed").slice(0, 10).map((part) => ({ title: part.title, error: part.error ?? "no reply" })),
 });
 
 export function createSwarmSettingRoutes(deps: SwarmSettingDeps): RouteHandler {
@@ -64,6 +67,6 @@ export function createSwarmSettingRoutes(deps: SwarmSettingDeps): RouteHandler {
       const current = deps.read();
       deps.save({ ...current, ...parsed.data, ...(parsed.data.bots ? {} : { bots: undefined }) });
     }
-    return json(res, 200, { ...deps.read(), swarms: deps.open().map(summary) });
+    return json(res, 200, { ...deps.read(), swarms: deps.open().map(summary), recent: deps.recent().map(summary) });
   };
 }

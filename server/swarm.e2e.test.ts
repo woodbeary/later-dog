@@ -43,6 +43,7 @@ it("runs two dogs' swarms of 24 parts each a bounded number at a time and gather
     let peak = 0;
     let perSwarmPeak = 0;
     const lastText = async (threadId: string) => (await api(`/api/threads/${threadId}/messages`)).messages.findLast((message: any) => message.role === "bot" && message.kind === "text")?.text;
+    const failures = async () => JSON.stringify((await api("/api/swarm")).recent.map((swarm: any) => swarm.failed));
     await expect.poll(async () => {
       const state = await api("/api/swarm");
       const running = state.swarms.map((swarm: any) => swarm.parts.running ?? 0);
@@ -64,7 +65,7 @@ it("runs two dogs' swarms of 24 parts each a bounded number at a time and gather
       const partTurn = turns.find((turn: any) => turn.threadId === tasks[0].threadId);
       expect(partTurn.evidence[0].result.tools.map((tool: { name: string }) => tool.name)).not.toContain("start_swarm");
       const messages = (await api(`/api/threads/${chat}/messages`)).messages;
-      expect(messages.filter((message: any) => message.kind === "activity" && String(message.tool?.name).startsWith("Swarm results in:")).map((message: any) => message.tool.name))
+      expect(messages.filter((message: any) => message.kind === "activity" && String(message.tool?.name).startsWith("Swarm results in:")).map((message: any) => message.tool.name), await failures())
         .toEqual([`Swarm results in: ${PARTS} of ${PARTS} parts done, writing the answer`]);
       const gather = turns.filter((turn: any) => turn.threadId === chat).at(-1);
       expect(JSON.stringify(gather)).toContain(`${marker} page fine.`);
