@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countTar, inventoryRow, packScript, readPacked, retirementCheck, storedMatches, type MoveRecord } from "../src/box-migrate";
-import { boxRequest } from "../src/box-routes";
+import { boxRequest, keptOpenJson } from "../src/box-routes";
 
 const DAY = 24 * 60 * 60_000;
 
@@ -71,6 +71,18 @@ describe("moving a dog's browser profile to the box", () => {
     expect(rows[1]).toMatchObject({ untouchedSinceMove: false, reason: expect.stringMatching(/woke after/) });
     expect(rows[4]?.reason).toMatch(/not been moved/);
     expect(rows[5]).toMatchObject({ copiedComplete: false, reason: expect.stringMatching(/does not match/) });
+  });
+
+  it("keeps a long move's answer open with spaces until the result is ready, so a caller's header wait never runs out", async () => {
+    let finish!: (value: unknown) => void;
+    const response = keptOpenJson(new Promise((resolve) => { finish = resolve; }), 5);
+    expect(response.status).toBe(200);
+    const reading = response.text();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    finish({ moved: { ok: true, files: 3 } });
+    const text = await reading;
+    expect(text.startsWith(" ")).toBe(true);
+    expect(JSON.parse(text)).toEqual({ moved: { ok: true, files: 3 } });
   });
 
   it("only moves computers that belong to the caller", async () => {

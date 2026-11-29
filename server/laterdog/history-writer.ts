@@ -188,14 +188,18 @@ export class HistoryWriter {
     }
   }
 
-  localChat(threadId: string): { rows: Array<{ id: string; json: string }>; leaf: string | null } {
+  localChat(threadId: string): { rows: Array<{ id: string; json: string }>; leaf: string | null; unsendable: number } {
     const rows: Array<{ id: string; json: string }> = [];
+    let unsendable = 0;
     let after = Number.MIN_SAFE_INTEGER;
     for (;;) {
       const page = this.options.database.read((database) => localHistoryPage(database, threadId, after, RECONCILE_PAGE));
-      if (!page.length) return { rows, leaf: this.localStats(threadId).leaf };
+      if (!page.length) return { rows, leaf: this.localStats(threadId).leaf, unsendable };
       after = page.at(-1)!.rowid;
-      for (const row of page) if (sendable(row)) rows.push({ id: row.id, json: row.json });
+      for (const row of page) {
+        if (sendable(row)) rows.push({ id: row.id, json: row.json });
+        else unsendable += 1;
+      }
     }
   }
 
