@@ -115,6 +115,10 @@ export class CodexRpcError extends Error {
   }
 }
 
+class CodexComputerSessionLost extends Error {
+  constructor() { super("The computer's engine could not find this chat's saved session."); }
+}
+
 export function missingNativeCodexThread(error: unknown, cursor: string): boolean {
   if (!(error instanceof CodexRpcError) || error.code !== -32600) return false;
   const message = error.message.trim();
@@ -747,6 +751,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let stopRequested = false;
       let promptSubmitted = false;
       let recoveredMissingSession = false;
+      let freshOnComputer = false;
       const stopSignal = new AbortController();
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
@@ -790,7 +795,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const remoteChoice = !homeOnly && placement?.computer && !unavailable && opener && turn.cwd &&
             (required || (!turn.guestConfined && !turn.images?.length))
           ? await planCodexRemote({ dataDir: DATA_DIR, botId: turn.botId!, threadId, instanceId, cli: config.cli, cwd: turn.cwd, env,
-            cursor: typeof turn.resumeCursor === "string" ? turn.resumeCursor : undefined, opener, required, images: turn.images,
+            cursor: typeof turn.resumeCursor === "string" ? turn.resumeCursor : undefined, opener, required, images: turn.images, fresh: freshOnComputer,
             guardShell: turn.integrations?.hooks?.guardShell === true,
             refresh: async () => { if (!await renewCodex(config.cli, env)) throw new Error("The home could not refresh the selected account."); },
             recover: (cursor) => recoverCodexRollout(turn.botId!, join(DATA_DIR, "engine-launch"), cursor) }) : undefined;
@@ -1753,11 +1758,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             });
             if (recoveredMissingSession || stopRequested || state.settled ||
                 !turn.recoveryText?.trim() || !missingNativeCodexThread(error, cursor) || !mayReplay(failure)) throw error;
-            recoveredMissingSession = true;
             if (remote) {
-              remote.resumeRefused();
-              emit({ ...base(threadId, turnId), type: "runtime.notice", message: "The earlier engine session for this chat was not found, so it continues in a fresh session with the conversation so far." });
+              if (freshOnComputer) throw error;
+              throw new CodexComputerSessionLost();
             }
+            recoveredMissingSession = true;
             const rebuild = recoveryPromptFor({ recoveryText: turn.recoveryText, currentText: turn.text, failure });
             rebuiltFromReplay = rebuild.replayed;
             promptText = rebuild.text;
@@ -1831,6 +1836,16 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         recordEngineTurn(DATA_DIR, DRIVER_KIND, instanceId, turn, turnId, acceptedEnginePlacement(child));
         if (commitVolatile && !compacted) commitVolatile();
       } catch (e) {
+        if (e instanceof CodexComputerSessionLost && !state.settled && !abandoned && !stopRequested) {
+          freshOnComputer = true;
+          abandoned = true;
+          if (!await terminate()) {
+            void settle(false, "shutdown_timeout");
+            return;
+          }
+          void launchAttempt(attempt, homeOnly).catch(failOpening);
+          return;
+        }
         const failure = e instanceof Error ? e : { text: String(e) };
         const raw = e instanceof Error ? e.message : String(e);
         const refused = chatgptTurn && loginMark() !== null && codexSignInRefused({ message: raw });
