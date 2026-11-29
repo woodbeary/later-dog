@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
-import { GATE_LINE, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts } from "./remote-gate.mjs";
+import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
+import { GATE_LINE, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts } from "./remote-gate.mjs";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -97,7 +98,7 @@ describe("remote merge gate", () => {
     });
     expect(merged[0]).toMatch(/^[0-9a-f]{40}$/);
     expect(merged[1]).toBe(merged[0]);
-    expect(sh(origin, `git merge-base --is-ancestor ${main} ${merged[0]} && git merge-base --is-ancestor ${head} ${merged[0]} && echo both`)).toBe("both");
+    expect(sh(join(root, "machine-1", "repo"), `git merge-base --is-ancestor ${main} ${merged[0]} && git merge-base --is-ancestor ${head} ${merged[0]} && echo both`)).toBe("both");
   });
 
   it("stops a part whose merge conflicts, naming the files", () => {
@@ -119,14 +120,14 @@ describe("remote merge gate", () => {
   it("runs the steps it was given with the browser tests on, or names the gap when told there is no browser", () => {
     const common = { repository: "https://example.invalid/r.git", head: "a".repeat(40), main: "b".repeat(40), mergedAt: 1, names: ["suite 1/8", "edge"], run: "0a1b2c3d", part: 1, unavailable: [] };
     const script = partScript({ ...common, noBrowser: false });
-    expect(script).toContain("LATERDOG_UI_E2E=1");
+    expect(script).toContain(`${UI_TESTS_ON}=1`);
     expect(script).not.toContain("LATERDOG_GATE_NO_BROWSER");
     expect(script).toContain("node scripts/merge-gate.mjs --only 'suite 1/8,edge'");
     expect(script).toContain("(cd 'deploy/laterdog/home' && pnpm install --ignore-workspace --frozen-lockfile)");
     expect(script).not.toContain("deploy/laterdog/computers");
     const without = partScript({ ...common, noBrowser: true });
     expect(without).toContain("LATERDOG_GATE_NO_BROWSER=1");
-    expect(without).not.toContain("LATERDOG_UI_E2E");
+    expect(without).not.toContain(UI_TESTS_ON);
   });
 
   it("asks the computers service for machines on the gate line, never the home's", async () => {
@@ -139,6 +140,21 @@ describe("remote merge gate", () => {
     expect(answer).toEqual({ status: 201, value: { ticket: { id: "tkt_x" } } });
     expect(seen[0].headers["laterdog-line"]).toBe(GATE_LINE);
     expect(seen[0].headers.authorization).toBe("Bearer ldc_test");
+  });
+
+  it.skipIf(!["linux", "darwin"].includes(process.platform))("runs a part detached on the machine, keeping its group, its output and its exit code", async () => {
+    const home = mkdtempSync(join(tmpdir(), "detached-"));
+    scratch.push(home);
+    const env = { ...process.env, HOME: home };
+    const start = detachedJobStart("00c0ffee", "echo out; exit 7");
+    const shell = process.platform === "linux" ? start : start.replace("setsid nohup", "nohup");
+    expect(execFileSync("bash", ["-c", shell], { env, encoding: "utf8" }).trim()).toBe("started");
+    const logs = join(home, "runs/.logs");
+    for (let i = 0; i < 100 && !existsSync(join(logs, "00c0ffee.exit")); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(readFileSync(join(logs, "00c0ffee.exit"), "utf8").trim()).toBe("7");
+    expect(readFileSync(join(logs, "00c0ffee.log"), "utf8")).toBe("out\n");
+    expect(readFileSync(join(logs, "00c0ffee.pgid"), "utf8")).toMatch(/^\d+$/);
+    expect(execFileSync("bash", ["-c", detachedJobState("00c0ffee")], { env, encoding: "utf8" }).trim()).toBe("7");
   });
 
   it("prices a machine by its memory and disk while up and its processors as used", () => {

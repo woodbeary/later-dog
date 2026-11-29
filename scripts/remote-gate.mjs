@@ -18,6 +18,7 @@ export const BOOT_TIMEOUT_MS = 10 * 60_000;
 export const PART_TIMEOUT_MS = 3 * 60 * 60_000;
 export const RESULTS_FILE = "results.json";
 export const UNREAD_LIMIT = 20;
+export const UI_TESTS_ON = "LATERDOG_UI_E2E";
 
 const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "control-plane": 90, computers: 150 };
 const SUITE_SECONDS = 900;
@@ -74,7 +75,7 @@ export function partScript({ repository, head, main, mergedAt, names, run, part,
   const installs = steps.filter((step) => step.install).map((step) => `(cd ${shellQuote(step.cwd)} && ${step.install}) >> ../logs/00-install-more.log 2>&1 || { tail -20 ../logs/00-install-more.log; exit 22; }`);
   const env = [
     `LATERDOG_GATE_LOGS="$PWD/../logs"`,
-    ...(noBrowser ? ["LATERDOG_GATE_NO_BROWSER=1"] : ["LATERDOG_UI_E2E=1"]),
+    ...(noBrowser ? ["LATERDOG_GATE_NO_BROWSER=1"] : [`${UI_TESTS_ON}=1`]),
     ...(unavailable.length ? [`LATERDOG_GATE_UNAVAILABLE=${shellQuote(unavailable.join(","))}`] : []),
   ];
   return [
