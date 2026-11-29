@@ -30,6 +30,7 @@ import {
   phoneSecretAAD,
   type PhoneSecretContext,
 } from "./phone-secret.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -2395,11 +2396,11 @@ describe("harness HTTP API", () => {
       const dump = z.object({
         mcpConfig: z.object({
           mcpServers: z.object({
-            agents: z.object({ env: z.object({ LATERDOG_COMMS_TOKEN: z.string() }) }),
+            agents: z.object({ env: z.record(z.string(), z.string()) }),
           }),
         }),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      expect(dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(dump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${chief.id}/interrupt`)).status).toBe(200);
 
       const createOperator = async (fromThreadId: string, name: string, fromBotId = chief.id) => {
@@ -4721,7 +4722,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps Full and Custom bots on Codex when the paired model route changes providers", async () => {
+  it("keeps Custom bots on Codex when the paired model route changes providers, and moves Full bots with Full access", async () => {
     const isolatedHome = mkdtempSync(join(tmpdir(), "laterdog-trusted-mode-model-"));
     const isolatedData = join(isolatedHome, ".laterdog");
     const isolatedStatic = join(isolatedHome, "static");
@@ -4751,7 +4752,8 @@ describe("harness HTTP API", () => {
       approvalMode,
       autoApprove: false,
     }));
-    writeFileSync(join(isolatedData, "bots.json"), JSON.stringify(trustedBots));
+    const carried = { ...trustedBots[0]!, id: "full-carried", threadId: "full-carried-thread", name: "full carried", createdAt: 3 };
+    writeFileSync(join(isolatedData, "bots.json"), JSON.stringify([...trustedBots, carried]));
 
     let isolatedStderr = "";
     const isolatedChild = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
@@ -4789,14 +4791,19 @@ describe("harness HTTP API", () => {
       const claude = instances.find((instance: { instanceId: string }) => instance.instanceId === "claude");
       const targetSelection = { instanceId: claude.instanceId, model: claude.models.default };
 
-      for (const seeded of trustedBots) {
+      const moved = await isolatedApi("PATCH", `/api/bots/${carried.id}/model`, targetSelection);
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      const movedBot = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === carried.id);
+      expect(movedBot).toMatchObject({ approvalMode: "full", modelSelection: targetSelection });
+
+      for (const seeded of trustedBots.filter((candidate) => candidate.approvalMode === "custom")) {
         const rejected = await isolatedApi("PATCH", `/api/bots/${seeded.id}/model`, targetSelection);
         expect(rejected.status, seeded.approvalMode).toBe(400);
         expect(rejected.body.error).toMatch(/requires choosing Ask first/i);
         const scoped = await isolatedApi("PATCH", `/api/bots/${seeded.id}/tasks/${seeded.threadId}`, {
           modelSelection: targetSelection, updateBotDefault: true, approvalMode: "ask",
         });
-        expect(scoped.status, seeded.approvalMode).toBe(seeded.approvalMode === "custom" ? 403 : 400);
+        expect(scoped.status, seeded.approvalMode).toBe(403);
         expect(scoped.body.error).toMatch(/Custom approval|resetApprovalToAsk/i);
         const unchanged = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots.find(
           (candidate: { id: string }) => candidate.id === seeded.id,
@@ -5398,9 +5405,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "stay active" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      const token = dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+      const token = agentsToken(dump.mcpConfig.mcpServers.agents);
       const requested = await fetch(`${BASE}/api/internal/request-credential`, {
         method: "POST",
         headers: {
@@ -9426,9 +9433,9 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "start the lead" })).status).toBe(202);
       const firstDump = await readJsonFileWhenReady<{
         pid: number;
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      expect(firstDump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(firstDump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintTestCapability(BASE, second.id, room.threadId);
 
       const requested = await fetch(`${BASE}/api/internal/request-credential`, {
@@ -9531,9 +9538,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "prepare a routine" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      expect(dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(dump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots")).body;
@@ -9968,9 +9975,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "prepare a skill" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      expect(dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(dump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintTestCapability(BASE, bot.id, bot.threadId, { skillAuthoring: true });
       const internalHeaders = {
         authorization: `Bearer ${token}`,
@@ -11038,7 +11045,7 @@ describe("bot memory API", () => {
       })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
         systemPrompt?: string;
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
       expect(dump.systemPrompt ?? "").toContain("session_search");
       expect(dump.systemPrompt ?? "").toContain("search its chats there instead of asking it");
@@ -12061,6 +12068,7 @@ describe("resumable event stream", () => {
       expect(hello.resumed).toBe(false);
 
       await nudge(botId);
+      await stream.until((f) => f.kind === "bot");
       await nudge(botId);
       await stream.until(() => stream.frames.filter((f) => f.kind === "bot").length >= 2);
       const bots = stream.frames.filter((f) => f.kind === "bot");
@@ -12104,17 +12112,26 @@ describe("resumable event stream", () => {
     first.close();
     const cursor = `${hello.cursor.split(":")[0]}:${seen.seq}`;
 
-    await nudge(botId);
-    await nudge(botId);
-    await nudge(botId);
+    const watcher = await openSse(`${BASE}/api/events`);
+    const missed: number[] = [];
+    try {
+      await watcher.until((f) => f.kind === "hello");
+      for (let round = 0; round < 3; round += 1) {
+        await nudge(botId);
+        const frame = await watcher.until((f) => f.kind === "bot" && f.bot?.id === botId && f.seq > (missed.at(-1) ?? seen.seq));
+        missed.push(frame.seq);
+      }
+    } finally {
+      watcher.close();
+    }
 
     const resumed = await openSse(`${BASE}/api/events?since=${encodeURIComponent(cursor)}`);
     try {
       const back = await resumed.until((f) => f.kind === "hello");
       expect(back.resumed).toBe(true);
-      await resumed.until((f) => f.kind === "bot" && f.seq === seen.seq + 3);
-      const replayed = resumed.frames.filter((f) => f.kind === "bot").map((f) => f.seq);
-      expect(replayed).toEqual([seen.seq + 1, seen.seq + 2, seen.seq + 3]);
+      await resumed.until((f) => f.kind === "bot" && f.seq === missed.at(-1));
+      const replayed = resumed.frames.filter((f) => f.kind === "bot" && f.bot?.id === botId).map((f) => f.seq);
+      expect(replayed).toEqual(missed);
     } finally {
       resumed.close();
     }
