@@ -41,14 +41,23 @@ it("runs a screen command on the dog's own desktop in the box", async () => {
   delete process.env.LATERDOG_COMPUTERS_KEY_FILE;
 });
 
-it("sends screen tools to the box past the dog's own computer, and keeps exec on the dog's computer", async () => {
+it("sends a switched dog's screen tools and commands to its box desktop, never waking its own computer", async () => {
   const commands: string[] = [];
-  const screen = async (command: string) => { commands.push(command); return { ok: true, exitCode: 0, stdout: "", stderr: "" }; };
-  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: true, blockedReason: "the dog's own computer did not start" }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen };
+  const screen = async (command: string) => { commands.push(command); return { ok: true, exitCode: 0, stdout: "here", stderr: "" }; };
+  let folderAsked = false;
+  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: true, blockedReason: "the dog's own computer did not start" }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen, workingFolder: async () => { folderAsked = true; return { cwd: "/x", save: async () => {} }; } };
   const clicked = await cloudComputerRpc({ method: "tools/call", params: { name: "click", arguments: { x: 10, y: 20 } } }, deps);
   expect("isError" in clicked && clicked.isError).toBeFalsy();
   expect(commands[0]).toContain("xdotool");
   const ran = await cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "ls" } } }, deps);
+  expect("isError" in ran && ran.isError).toBeFalsy();
+  expect(commands).toHaveLength(2);
+  expect(commands[1]).toContain("ls");
+  expect(folderAsked).toBe(false);
+});
+
+it("keeps exec on the dog's own computer while the dog is not on the box", async () => {
+  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: true, blockedReason: "the dog's own computer did not start" }), assertActive: () => {}, signal: new AbortController().signal };
+  const ran = await cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "ls" } } }, deps);
   expect(ran).toMatchObject({ isError: true, content: [{ text: "the dog's own computer did not start" }] });
-  expect(commands).toHaveLength(1);
 });
