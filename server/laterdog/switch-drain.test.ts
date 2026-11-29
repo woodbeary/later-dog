@@ -13,7 +13,7 @@ function clock() {
     },
     advance(ms: number) {
       state.at += ms;
-      for (const timer of [...state.timers]) if (timer.live && timer.at <= state.at) { timer.live = false; timer.run(); }
+      for (const timer of Array.from(state.timers)) if (timer.live && timer.at <= state.at) { timer.live = false; timer.run(); }
     },
   };
 }

@@ -46,7 +46,7 @@ export function cloudHomeLendingRefusal(turn: CloudLendingTurn, mac = false): Cl
       run!.ownerAuthored && (run!.triggerSource !== "manual" || run!.ownerStarted);
     if (!owners) return "not-owner";
   }
-  if (turn.guestDriven || (!mac && turn.reportsFromOthers)) return "someone-else";
+  if (turn.guestDriven || turn.reportsFromOthers) return "someone-else";
   if (turn.starters?.some((person) => person !== undefined && !turn.ownerPerson(person))) return "someone-else";
   if (!mac) {
     const clean = ownerOnlyConversation(turn.thread, turn.ownerPerson, turn.cardAnswerer,

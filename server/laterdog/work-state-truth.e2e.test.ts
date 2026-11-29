@@ -123,6 +123,8 @@ beforeAll(async () => {
   mkdirSync(remote, { recursive: true });
   mkdirSync(join(home, "site"), { recursive: true });
   writeFileSync(join(home, "site", "page.txt"), "page\n");
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "fixture-access-token", refreshToken: "fixture-refresh-token", expiresAt: Date.now() + 365 * 24 * 3_600_000 } }), { mode: 0o600 });
   writeFileSync(join(dataDir, "computers-key"), `ldc_${randomBytes(16).toString("hex")}`);
   const cli = join(home, "claude.mjs");
   writeFileSync(cli, `#!/usr/bin/env node

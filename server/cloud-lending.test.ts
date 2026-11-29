@@ -27,7 +27,6 @@ describe("who may use a Mac lent to a Cloud home (review: guests, webhooks)", ()
   it.each([
     { thread: [said("m1", OWNER), said("p1", undefined, { peerAsk: { botId: "aide" } })] },
     { thread: [said("m1", OWNER), said("p1")] },
-    { reportsFromOthers: true },
     { thread: [said("m1", OWNER), { id: "c1", role: "bot", card: { answered: "answer", answeredText: "Continue", answeredBy: { kind: "auto" } } }] },
   ])("dog messages and automated records do not introduce a different human: %j", extra => {
     expect(cloudHomeMacLendingRefusal(turn(extra))).toBeNull();
@@ -37,6 +36,7 @@ describe("who may use a Mac lent to a Cloud home (review: guests, webhooks)", ()
     { thread: [said("g1", GUEST, { peerAsk: { botId: "aide" } }), said("m1", OWNER)] },
     { thread: [said("m1", OWNER), { id: "c1", role: "bot", card: { answered: "allow", answeredBy: { kind: "session", person: GUEST } } }] },
     { guestDriven: true },
+    { reportsFromOthers: true },
     { starters: [GUEST] },
     { request: request("m1", { stopped: true }) },
     { handoff: { ownerSent: false } },
