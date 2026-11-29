@@ -25,6 +25,11 @@ export const MACHINE_READ_SCRIPT = `f=$1; [ -f "$f" ] || exit 44; size=$(stat -c
 export const MACHINE_WRITE_SCRIPT = `f=$1; [ ! -d "$f" ] || exit 48; mkdir -p -- "$(dirname -- "$f")" || exit 47; cat > "$f"`;
 export const homeScript = (dog: string): string => `install -d -o 1000 -g 1000 -m 700 '${BOX_PROFILES}' '${BOX_PROFILES}/${dog}' '${boxHome(dog)}' && { [ -d /data ] || install -d -o 1000 -g 1000 -m 755 /data; }`;
 
+export const ROOM_FOR_A_COMMAND_KB = 1024 * 1024;
+export const ROOM_WAIT_S = 120;
+export const withRoom = (command: string, waitS = ROOM_WAIT_S): string =>
+  `w=0; while [ "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" -lt ${ROOM_FOR_A_COMMAND_KB} ] && [ $w -lt ${waitS} ]; do sleep 1; w=$((w+1)); done\n${command}`;
+
 export interface MachineAnswer { status: number; body?: unknown; bytes?: Uint8Array }
 
 type Exec = Container["exec"];
@@ -44,7 +49,7 @@ async function ran(exec: Exec, argv: string[], options: { env: Record<string, st
 export async function machineExec(exec: Exec, dog: string, input: ExecInput): Promise<MachineAnswer> {
   const env = commandEnv(machineEnv(dog), input.env);
   try {
-    const result = await ran(exec, ["bash", "-lc", input.command], { env, cwd: input.cwd ?? boxHome(dog), timeoutMs: input.timeoutMs, cap: MACHINE_OUTPUT_CAP });
+    const result = await ran(exec, ["bash", "-lc", withRoom(input.command, Math.min(ROOM_WAIT_S, Math.floor(input.timeoutMs / 2000)))], { env, cwd: input.cwd ?? boxHome(dog), timeoutMs: input.timeoutMs, cap: MACHINE_OUTPUT_CAP });
     return { status: 200, body: { exitCode: result.exitCode, stdout: outputText(result.stdout), stderr: outputText(result.stderr), timedOut: result.timedOut } };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
