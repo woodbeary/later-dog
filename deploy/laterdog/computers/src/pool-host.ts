@@ -61,6 +61,7 @@ export function agentEnv(env: Env): Record<string, string> {
   const pairs: Array<[string, string | undefined]> = [
     ["LATERDOG_POOL_IDLE_SECONDS", env.POOL_IDLE_SECONDS],
     ["LATERDOG_POOL_BUDGET_PERCENT", env.POOL_BUDGET_PERCENT],
+    ["LATERDOG_POOL_CUT_SECONDS", env.POOL_CUT_SECONDS],
   ];
   return Object.fromEntries(pairs.filter((pair): pair is [string, string] => typeof pair[1] === "string" && /^\d{1,6}$/.test(pair[1])));
 }
@@ -165,10 +166,13 @@ export class PoolHost extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    const chat = new URL(request.url).searchParams.get("chat");
+    const asked = new URL(request.url).searchParams;
+    const chat = asked.get("chat");
     const container = this.ctx.container;
     if (!chat || !container?.running) return Response.json({ error: { code: "not_warm", message: "No warm engine for that chat." } }, { status: 404 });
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
-    return container.getTcpPort(AGENT_PORT).fetch(`http://pool/engines/${encodeURIComponent(chat)}/stream`, { headers: request.headers });
+    const from = asked.get("from");
+    const resume = from !== null && /^\d{1,20}$/.test(from) ? `?from=${from}` : "";
+    return container.getTcpPort(AGENT_PORT).fetch(`http://pool/engines/${encodeURIComponent(chat)}/stream${resume}`, { headers: request.headers });
   }
 }

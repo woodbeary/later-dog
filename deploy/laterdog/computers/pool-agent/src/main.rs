@@ -1,6 +1,7 @@
 mod engines;
 mod memory;
 mod policy;
+mod replay;
 mod server;
 mod shell;
 
@@ -31,7 +32,8 @@ fn config() -> Config {
         command_seconds: number("LATERDOG_POOL_COMMAND_SECONDS", 60),
         command_bytes: number("LATERDOG_POOL_COMMAND_MB", 512) * MIB,
         max_engines: number("LATERDOG_POOL_MAX_ENGINES", 40).clamp(1, 500) as u32,
-        buffer_bytes: (number("LATERDOG_POOL_BUFFER_KB", 1024) * 1024) as usize,
+        buffer_bytes: (number("LATERDOG_POOL_BUFFER_KB", 4096) * 1024) as usize,
+        cut_ms: number("LATERDOG_POOL_CUT_SECONDS", 0) * 1000,
     }
 }
 
