@@ -9,7 +9,7 @@ import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, matchingTranscriptPrefix, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
+import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, matchingTranscriptPrefix, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
 
 const TEST_ROOT = process.env.LATERDOG_ENGINE_TEST_ROOT ?? "";
 let homeRoots: string[] = [];
@@ -40,6 +40,7 @@ let stdoutWork = Promise.resolve();
 let checkpointWork = Promise.resolve();
 let sequence = 0;
 let pendingFileBytes = 0;
+let deflateChunks = false;
 const acknowledgements = new Map<number, (reason?: string) => void>();
 const sockets = new Map<string, Socket>();
 const names = new Set<string>();
@@ -127,8 +128,9 @@ async function sendFile(file: EngineFile, before = baseline.get(engineFileKey(fi
   await send({ type: "file_begin", file, prefix });
   pendingFileBytes += 256 + Buffer.byteLength(file.path);
   for (const bytes of engineFileChunks(root, file.path, ENGINE_FRAME_BYTES, prefix?.size, file.size)) {
-    await send({ type: "file_chunk", data: bytes.toString("base64") });
-    pendingFileBytes += bytes.length;
+    const chunk = encodeEngineChunk(bytes, deflateChunks);
+    await send({ type: "file_chunk", ...chunk });
+    pendingFileBytes += wireBytes(chunk);
     if (pendingFileBytes >= ENGINE_WINDOW_BYTES) {
       await acknowledged("file_window", required);
       pendingFileBytes = 0;
@@ -387,6 +389,7 @@ async function handle(frame: any): Promise<void> {
       if (receiver || child) throw new Error("Engine already configured");
       if (!await takeLockWithin(frame.lockFile, PREVIOUS_RELAY_WAIT_MS)) { await reply(frame.id, { refused: "busy" }); return; }
       stateFile = frame.stateFile;
+      deflateChunks = frame.deflate === true;
       const bindings: EngineWorkFolder[] = frame.workFolders ?? [];
       homeRoots = [...frame.roots.map((root: EngineFileRoot) => root.path), ...bindings.map(folder => folder.path)];
       workFolders = bindings.map(folder => ({...folder,path:mirrored(folder.path)}));
@@ -477,7 +480,7 @@ async function handle(frame: any): Promise<void> {
         catch (error) { await reply(frame.id, { error: (error as Error).message }); }
       } else receiver.begin(frame.file, frame.prefix);
       return;
-    case "file_chunk": receiver.chunk(decodeEngineChunk(frame.data)); return;
+    case "file_chunk": receiver.chunk(decodeEngineChunk(frame.data, frame.z)); return;
     case "file_end": receiver.end(); return;
     case "file_window": await reply(frame.id, { received: true }); return;
     case "file_remove": receiver.remove(frame.file); return;
@@ -524,4 +527,4 @@ process.stdin.on("error", fail);
 process.stdout.on("error", fail);
 process.on("SIGTERM", fail);
 process.on("SIGINT", fail);
-void send({ type: "ready", working: true });
+void send({ type: "ready", working: true, deflate: true });

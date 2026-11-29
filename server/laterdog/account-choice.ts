@@ -2,7 +2,7 @@ import type { ModelSelection, WireAccountRoute } from "../../shared/wire.ts";
 import type { PlanProviderRow } from "../plan-usage.ts";
 import { creditsSpendable } from "../../shared/spendable-credits.ts";
 import { activeRest, percentLeft, selectionOnAccount, type BatteryAccount, type Rest } from "./account-battery.ts";
-import { NEARLY_EMPTY_PERCENT } from "./account-spread.ts";
+import { NEARLY_EMPTY_PERCENT, SPREAD_GAP_PERCENT, spreadPick } from "./account-spread.ts";
 
 export type Blocked = "limit" | "signIn" | "signedOut" | "off";
 
@@ -20,11 +20,14 @@ export interface AccountChoiceInput {
   pinned?: boolean;
   stay?: string;
   pastPlan?: boolean;
+  spread?: string;
+  warm?: boolean;
 }
 
 export type AccountChoice =
   | { kind: "chosen"; run: ModelSelection }
   | { kind: "staying"; run: ModelSelection; chosen: string }
+  | { kind: "spreading"; run: ModelSelection; chosen: string }
   | { kind: "covering"; run: ModelSelection; chosen: string; blocked: Blocked; until?: string; byHand?: true }
   | { kind: "waiting"; run: ModelSelection; chosen: string; blocked: Blocked; until?: string };
 
@@ -112,6 +115,22 @@ function staysOn(input: AccountChoiceInput, own: BatteryAccount): ModelSelection
   return { ...input.chosen, instanceId: stay.instanceId };
 }
 
+function spreadsTo(input: AccountChoiceInput, own: BatteryAccount): BatteryAccount | undefined {
+  if (!input.spread || input.warm || input.pinned || input.pastPlan) return undefined;
+  const left = (account: BatteryAccount) => {
+    const room = roomOf(input.usage?.(account.instanceId), input.now);
+    return roomRank(room) === PLAN_ROOM ? room.left : undefined;
+  };
+  if (roomOf(input.usage?.(own.instanceId), input.now).left === undefined) return undefined;
+  const pool = [own, ...sameEngineCovers(input)].filter((account) => left(account) !== undefined);
+  const pick = spreadPick(input.spread, pool.map((account) => ({ id: account.instanceId, left: left(account)! })));
+  const target = pool.find((account) => account.instanceId === pick);
+  if (!target) return undefined;
+  const kept = pool.find((account) => account.instanceId === input.current) ?? pool.find((account) => account === own);
+  const settled = kept && (kept === target || left(target)! - left(kept)! < SPREAD_GAP_PERCENT) ? kept : target;
+  return settled === own ? undefined : settled;
+}
+
 export function rankByRoom(candidates: readonly BatteryAccount[], input: Pick<AccountChoiceInput, "usage" | "now" | "order">): BatteryAccount[] {
   const order = input.order ?? [];
   const position = (id: string) => { const at = order.indexOf(id); return at === -1 ? order.length : at; };
@@ -131,7 +150,9 @@ export function decideAccount(input: AccountChoiceInput): AccountChoice {
   const blocked = blockedBy(own, rest);
   if (!blocked) {
     const stay = staysOn(input, own);
-    return stay ? { kind: "staying", run: stay, chosen: own.instanceId } : { kind: "chosen", run: chosen };
+    if (stay) return { kind: "staying", run: stay, chosen: own.instanceId };
+    const spread = spreadsTo(input, own);
+    return spread ? { kind: "spreading", run: { ...chosen, instanceId: spread.instanceId }, chosen: own.instanceId } : { kind: "chosen", run: chosen };
   }
   const until = rest && Date.parse(rest.until) > now ? { until: rest.until } : {};
   const hand = handAccount(input, own);

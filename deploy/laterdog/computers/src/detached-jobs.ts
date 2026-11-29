@@ -22,3 +22,22 @@ for process in os.scandir("/proc"):
             break
     except (OSError, ValueError):
         continue`;
+
+export const DETACHED_JOB_ID = /^[0-9a-f]{8}$/;
+export const DETACHED_JOB_LOGS = "$HOME/runs/.logs";
+
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+export function detachedJobStart(id: string, script: string): string {
+  if (!DETACHED_JOB_ID.test(id)) throw new Error(`a detached job id is 8 lowercase hex digits, not ${JSON.stringify(id)}`);
+  const at = `${DETACHED_JOB_LOGS}/${id}`;
+  const inner = `ps -o pgid= -p $$ | tr -cd 0-9 > "${at}.pgid"; ( ${script} ) > "${at}.log" 2>&1; echo $? > "${at}.exit"`;
+  return `mkdir -p "${DETACHED_JOB_LOGS}" && exec 9> "${at}.lock" || exit 1; setsid nohup bash -lc ${shellQuote(inner)} > /dev/null 2>&1 < /dev/null & echo started`;
+}
+
+export function detachedJobState(id: string): string {
+  if (!DETACHED_JOB_ID.test(id)) throw new Error(`a detached job id is 8 lowercase hex digits, not ${JSON.stringify(id)}`);
+  return `cat "${DETACHED_JOB_LOGS}/${id}.exit" 2>/dev/null || echo running`;
+}

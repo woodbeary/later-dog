@@ -28,17 +28,18 @@ turn re-sends its whole context on every tool call. Three changes keep that smal
   one call until it ends, but if a person is waiting on you, wait in short calls
   and answer between them (so a helper waits and a dog with a person stays free to
   answer);
-  read the part of a file you need, not the whole file again; when a long step is
-  done and the chat is long, note where things stand and hand the next step to a
-  fresh helper. A dog cannot compact or restart its own chat mid-turn; a fresh
-  helper starts small.
-- A helper dog doing a teammate request (never the dog that took the person's
-  request, even when it resumes after its helpers) is told, through the engine's
-  `PostToolUse` hook, to finish its step and end its turn with a report that
-  begins with partly done, once its turn reaches 80 tool calls or 160,000 tokens
-  of context, and again every 10 calls after (`server/laterdog/turn-budget.ts`).
-  The dog that asked sends the rest as a new request. It is a notice, not a hard
-  stop, so the helper still writes its report.
+  read the part of a file you need, not the whole file again; a long chat is
+  summarized as it fills, so keep going until the job is done and never stop or
+  hand work off because the chat is long.
+- Nothing tells a dog to end its turn because of its length. Until Nov 28 a helper
+  doing a teammate request was told, at 80 tool calls or 160,000 tokens, to stop and
+  report partly done; on his home that ended 25 jobs in one week mid-way
+  (`server/laterdog/compaction-continue.ts` replaces it). The engine compacts the chat
+  itself inside the turn (Claude Code at the window later.dog picks, Codex at its
+  own), and right after each summary the dog is told to carry on with the same job in
+  the same turn. If an engine still fails with a context-limit error, later.dog
+  rebuilds the chat from a summary in a fresh session and runs the same request again
+  with a carry-on note, at most twice per request, without the person resending it.
 
 ## Numbers
 
@@ -73,8 +74,11 @@ when the next step goes to a fresh helper, as the instructions now say.
   before), and hangs up when cancelled.
 - `server/routes/computer-run.test.ts`: the route stops waiting once the call hangs up.
 - `server/laterdog/helper-turn-notice.e2e.test.ts`: through the real server and the
-  fake engine, a helper is told at calls 80 and 90; a dog talking to its person and
-  a dog resumed after its helper are never told.
+  fake engine, a helper doing 95 calls for a teammate is never told to stop.
+- `server/laterdog/compaction-continue.test.ts` and
+  `server/laterdog/compaction-continue.e2e.test.ts`:
+  the carry-on line after every summary, and a chat whose engine fails with "prompt is
+  too long" carrying on by itself in a fresh session.
 
 - `server/laterdog/run-wait.test.ts`: a job ending after 50 minutes takes 13
   calls with the 4-minute window and one with `wait_minutes`; a still-running
@@ -83,8 +87,6 @@ when the next step goes to a fresh helper, as the instructions now say.
   gets its whole 30 minutes.
 - `server/laterdog/dog-guidance.test.ts`: the three sentences for every engine,
   and the existing size cap.
-- `server/laterdog/turn-budget.test.ts`: the notice at call 80 and every 10 after,
-  at 160,000 tokens, never on a dog's own turn, and only on `PostToolUse`.
 
 ## Not proven
 

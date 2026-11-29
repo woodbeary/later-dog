@@ -6,6 +6,7 @@ import { createArchiver, serveArchive } from "../runtime/archive.mjs";
 import {
   CALM_SWEEP, FIRST_SWEEP_MS, LEAST_IDLE_MS, PLENTY_FREE_BYTES, PRESSURE_SWEEPS, ROOM_KEPT_FREE_BYTES, SAVE_COPY_RESERVE_BYTES, STEADY_WINDOW_MS, SWEEP_CHECK_MS, archiveSweep, pressureRung,
   roomFor, roomToRestore, savesHold, startArchiveSweeps, steadyDisk,
+  diskPressure, pressureLine,
 } from "../../../../server/laterdog/archive-pressure.ts";
 import { DISK_RUNGS } from "../../../../server/laterdog/disk-ladder.ts";
 import { SAVE_STATUS_FRESH_MS, freshSaveStatus, readSaveStatus, savesForStorage, type SaveStatus } from "../../../../server/laterdog/save-status.ts";
@@ -465,6 +466,40 @@ it("sweeps within seconds of starting when the home wakes with a nearly full dis
   await vi.advanceTimersByTimeAsync(10 * MINUTE);
   expect(most).toBe(1);
   expect(scans).toBeGreaterThanOrEqual(3);
-  expect(warned).toEqual(["[log archive] scan deferred"]);
+  expect(warned.filter((line) => line.startsWith("[log archive]"))).toEqual(["[log archive] scan deferred"]);
+  expect(warned.filter((line) => line.includes("hard pressure"))).toHaveLength(1);
   stop();
+});
+
+it("watches the home disk at two levels: soft from 5 GB or a quarter free, hard from 2 GB or a tenth free", () => {
+  const home = (freeGb: number) => ({ totalBytes: 19.2 * GB, freeBytes: freeGb * GB });
+  expect(diskPressure(home(6.4))).toBe("ok");
+  expect(diskPressure(home(4.9))).toBe("soft");
+  expect(archiveSweep(home(4.9))).toBe(PRESSURE_SWEEPS[0]!.sweep);
+  expect(diskPressure(home(2.1))).toBe("soft");
+  expect(diskPressure(home(1.95))).toBe("hard");
+  expect(diskPressure({ totalBytes: 100 * GB, freeBytes: 9 * GB })).toBe("ok");
+  expect(diskPressure(null)).toBe("ok");
+  expect(pressureLine("hard", home(1.95))).toMatch(/hard pressure \(1\.9 GB free of 19\.2 GB\); heavy work on the home is refused/);
+});
+
+it("says once when the disk pressure changes and sweeps at once", async () => {
+  vi.useFakeTimers();
+  let free = 6.4;
+  let scans = 0;
+  const warned: string[] = [];
+  const stop = startArchiveSweeps({ disk: () => ({ totalBytes: 19.2 * GB, freeBytes: free * GB }), warn: (line) => warned.push(line), scan: async () => { scans += 1; } });
+  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
+  expect(warned).toEqual([]);
+  const calm = scans;
+  free = 4.5;
+  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
+  expect(scans).toBe(calm + 1);
+  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS * 3);
+  expect(warned.filter((line) => line.includes("soft pressure"))).toHaveLength(1);
+  free = 7;
+  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
+  expect(warned.at(-1)).toMatch(/pressure is over/);
+  stop();
+  vi.useRealTimers();
 });

@@ -52,6 +52,7 @@ describe("addressed room request tree", () => {
     hooks.run = vi.fn(() => new Promise<HandoffRunResult>(resolve => { release = () => resolve({ ok: true, text: "done" }); }));
     const target = { botId: "builder", threadId: "builder-chat" };
     const first = engine.enqueue({ botId: "chief", threadId: "chief-chat" }, "turn-1", undefined, target, "one", "First").node;
+    engine.tick(); await flush();
     const second = engine.enqueue({ botId: "scout", threadId: "scout-chat" }, "turn-2", undefined, target, "two", "Second").node;
     engine.tick(); await flush();
     expect(hooks.run).toHaveBeenCalledTimes(1);
@@ -59,6 +60,35 @@ describe("addressed room request tree", () => {
     release(); await flush(); engine.tick(); await flush();
     expect(hooks.run).toHaveBeenCalledTimes(2);
     expect(second.status).toBe("running");
+  }));
+  it("reads every message already waiting for a chat in one digest turn and gives each sender the outcome", () => fixture(async (engine, hooks) => {
+    let release: () => void = () => {};
+    hooks.run = vi.fn(() => new Promise<HandoffRunResult>(resolve => { release = () => resolve({ ok: true, text: "all three handled" }); }));
+    const lead = { botId: "lead", threadId: "lead-chat" };
+    const senders = ["drawer", "speed", "cushion"].map(name => ({ botId: name, threadId: `${name}-chat` }));
+    const letters = senders.map((sender, index) => engine.enqueue(sender, `turn-${index}`, undefined, lead, `r${index}`, `Report ${index}`, false, false, "", undefined, undefined, undefined, undefined, false, index === 1 ? "none" : "result").node);
+    engine.tick(); await flush();
+    expect(hooks.run).toHaveBeenCalledTimes(1);
+    expect(hooks.run).toHaveBeenCalledWith(letters[0], false, expect.anything());
+    expect(letters.map(letter => letter.status)).toEqual(["running", "running", "running"]);
+    expect(engine.folded(letters[0]!.id).map(letter => letter.id)).toEqual([letters[1]!.id, letters[2]!.id]);
+    expect(engine.delivery(letters[2]!.id)).toBe("started");
+    release(); await flush(); engine.tick(); await flush(); engine.tick();
+    expect(hooks.run).toHaveBeenCalledTimes(1);
+    expect(letters.map(letter => [letter.status, letter.result])).toEqual(Array(3).fill(["completed", "all three handled"]));
+    for (const [index, letter] of letters.entries()) expect(hooks.report).toHaveBeenCalledWith(letter, engine.nodes.get(`turn-${index}`));
+  }));
+  it("ends every message read in a digest with that turn when the turn fails", () => fixture(async (engine, hooks) => {
+    let finish: (result: HandoffRunResult) => void = () => {};
+    hooks.run = vi.fn(() => new Promise<HandoffRunResult>(resolve => { finish = resolve; }));
+    const lead = { botId: "lead", threadId: "lead-chat" };
+    const a = engine.enqueue({ botId: "a", threadId: "a-chat" }, "turn-a", undefined, lead, "a", "From a").node;
+    const b = engine.enqueue({ botId: "b", threadId: "b-chat" }, "turn-b", undefined, lead, "b", "From b").node;
+    engine.tick(); await flush();
+    expect(b.foldedInto).toBe(a.id);
+    finish({ ok: false, text: "engine broke" }); await flush(); engine.tick(); await flush(); engine.tick();
+    expect([a.status, b.status]).toEqual(["failed", "failed"]);
+    expect(b.result).toBe(a.result);
   }));
   it("starts independent work before its author settles, but resumes only after settlement", () => fixture(async (engine, hooks) => {
     const source = { botId: "chief", threadId: "chief-chat" };
@@ -104,6 +134,20 @@ describe("addressed room request tree", () => {
     expect(engine.nodes.get("turn")?.lender).toBeUndefined();
     expect(new RoomHandoffs(file, hooks).nodes.get(child.id)?.lender).toBe("cloud-home");
     expect(new RoomHandoffs(file, hooks).nodes.get("turn")?.lender).toBeUndefined();
+  }));
+  it.each(["cloud-home", null])("persists separate Mac authority without broadening owner authority: %s", macLender => fixture((engine, hooks, file) => {
+    const chief = { botId: "chief", threadId: "chief-chat" };
+    const child = engine.enqueue(chief, "turn", undefined, { botId: "patch", threadId: "patch-chat" }, "fix", "Fix it",
+      false, false, "", undefined, undefined, undefined, undefined, false, "result", macLender).node;
+    expect(child.lender).toBeUndefined();
+    expect(child.macLender).toBe(macLender);
+    const restored = new RoomHandoffs(file, hooks);
+    expect(restored.nodes.get(child.id)?.lender).toBeUndefined();
+    expect(restored.nodes.get(child.id)?.macLender).toBe(macLender);
+    expect(restored.nodes.get("turn")?.macLender).toBe(macLender);
+    engine.enqueue(chief, "turn", undefined, { botId: "scout", threadId: "scout-chat" }, "look", "Look",
+      false, false, "", undefined, undefined, undefined, undefined, false, "result", null);
+    expect(new RoomHandoffs(file, hooks).nodes.get("turn")?.macLender).toBeNull();
   }));
   it("keeps same-room work queued until the current speaker settles", () => fixture(async (engine, hooks) => {
     const child = engine.enqueue(addr("A"), "turn", undefined, { ...addr("A"), botId: "peer" }, "review", "Review it").node;
@@ -655,15 +699,17 @@ describe("room handoff continue", () => {
       expect(engine.continuable("stop")).toBe(false);
     }, () => nowMs);
   });
-  it("resumes the same work: finished answers carry over and only the unfinished request goes out again", async () => {
+  it.each(["cloud-home", null])("resumes the same work with its separate Mac authority: %s", async macLender => {
     let nowMs = 0;
-    await fixture(async (engine, hooks) => {
+    await fixture(async (engine, hooks, file) => {
       const { slow, done, source } = await timedOut(engine, hooks, ms => { nowMs = ms; });
       expect(engine.continuable("turn")).toBe(true);
       hooks.run = vi.fn(async node => ({ ok: true, text: `${node.key} finished` }));
       nowMs += MIN;
       slow.lender = "cloud-home";
+      slow.macLender = macLender;
       engine.nodes.get("turn")!.lender = "cloud-home";
+      engine.nodes.get("turn")!.macLender = macLender;
       const result = engine.continueTree("turn");
       expect(result).toMatchObject({ resent: 1, kept: 1 });
       const root = engine.nodes.get(result.rootId)!;
@@ -675,6 +721,9 @@ describe("room handoff continue", () => {
       expect(again.text).toContain("Build it");
       expect(again.text).toContain("Continuing");
       expect(again.lender).toBe("cloud-home");
+      expect(again.macLender).toBe(macLender);
+      expect(root.macLender).toBe(macLender);
+      expect(new RoomHandoffs(file, hooks).nodes.get(again.id)?.macLender).toBe(macLender);
       expect(copies.find(n => n.key === "scout")?.result).toBe(done.result);
       expect(engine.nodes.get("turn")?.continuedAs).toBe(root.id);
       expect(engine.continuable("turn")).toBe(false);
@@ -1023,7 +1072,7 @@ describe("managing a dog's queue for the owner", () => {
     hooks.run = vi.fn(async (n) => { ran.push(n.text); busy.on = true; return { ok: true, text: "done" }; });
     engine.tick(); await flush();
     expect(ran).toEqual(["New scope"]);
-    expect(later.status).toBe("queued");
+    expect(later.foldedInto).toBe(fresh.id);
     expect(hooks.report).not.toHaveBeenCalledWith(expect.objectContaining({ id: old.id }), expect.anything());
   }, now));
 

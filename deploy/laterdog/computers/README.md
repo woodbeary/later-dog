@@ -171,6 +171,10 @@ which wait. It keeps the books only: starting, stopping and saving a task machin
 - **Expiry.** A queued ticket nobody polled for 60 s is dropped; an admitted ticket whose lease ran out turns its machine
   idle. An alarm every 30 s, while anything waits or runs, does both.
 
+- **Named lines.** A request with the header `laterdog-line: gate` uses a second line of the same home, with its own
+  cap, settings, tickets and machines, so merge-gate runs (`pnpm gate --remote <branch>`) never take a place from the
+  home's own tasks. Any other value is refused with 400 `invalid_line`; free-trial keys are refused as on the home's line.
+
 ### Warm engine pool
 
 A chat's engine runs on a pool host that stays on, so a reply never waits for a dog's computer to wake. One `PoolLine`

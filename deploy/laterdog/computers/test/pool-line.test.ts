@@ -194,6 +194,18 @@ describe("the warm engine pool", () => {
     expect(third.body.scaledOut).toBe(true);
   });
 
+  it("at its largest size packs another chat onto a host with room instead of refusing it as full", async () => {
+    const w = await world({ POOL_HOSTS_MAX: "1" });
+    const made = agents(w, () => new FakeAgent(12288 * MIB, 400 * MIB, 300 * MIB));
+    for (let n = 0; n < ENGINES_PER_HOST; n++) expect((await open(w, `busy-${n}`)).status).toBe(201);
+    for (const engine of [...made.values()][0]!.engines.values()) engine.attached = true;
+    await tick(w, 31_000);
+    const extra = await open(w, "one-more");
+    expect(extra.status).toBe(201);
+    expect(made.size).toBe(1);
+    expect([...made.values()][0]!.engines.size).toBe(ENGINES_PER_HOST + 1);
+  });
+
   it("spreads a burst of new chats over enough new hosts instead of piling them onto the one that is starting", async () => {
     const w = await world();
     const made = agents(w);

@@ -255,7 +255,20 @@ export function validateFolderHardlinks(tree: FolderTree): void {
   }
 }
 
-export function mergeFolder(base: FolderTree | undefined, local: FolderTree, remote: FolderTree): FolderTree {
+export function clashingFiles(base: FolderTree | undefined, local: FolderTree, remote: FolderTree): string[] {
+  const clashes: string[] = [];
+  for (const key of local.entries.keys()) {
+    const before = base?.entries.get(key),
+      a = local.entries.get(key),
+      b = remote.entries.get(key);
+    if (a?.kind !== "file" || b?.kind !== "file" || a.hardlink !== undefined) continue;
+    if (sameFolderEntry(a, b) || sameFolderEntry(a, before) || sameFolderEntry(b, before)) continue;
+    clashes.push(key);
+  }
+  return clashes;
+}
+
+export function mergeFolder(base: FolderTree | undefined, local: FolderTree, remote: FolderTree, takeRemote: ReadonlySet<string> = new Set()): FolderTree {
   const entries = new Map<string, WorkFolderEntry>();
   for (const key of new Set([...(base?.entries.keys() ?? []), ...local.entries.keys(), ...remote.entries.keys()])) {
     const before = base?.entries.get(key),
@@ -266,6 +279,7 @@ export function mergeFolder(base: FolderTree | undefined, local: FolderTree, rem
       chosen = { ...a, mtimeMs: Math.max(a.mtimeMs ?? -Infinity, b.mtimeMs ?? -Infinity) };
     else if (sameFolderEntry(a, b) || sameFolderEntry(a, before)) chosen = b;
     else if (sameFolderEntry(b, before)) chosen = a;
+    else if (takeRemote.has(key) && a?.kind === "file" && b?.kind === "file") chosen = b;
     else throw new Error("Working folder changed on both the computer and durable storage: " + key);
     if (chosen) {
       if (chosen.mtimeMs === -Infinity) delete chosen.mtimeMs;

@@ -1500,6 +1500,31 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(statSync(first.env.LATERDOG_COMMS_TOKEN_FILE).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps the same engine when only the turn's computer and browser tokens change, and hands each turn its tokens through files", async () => {
+    await create();
+    const dump = join(scratch, "tool-token.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const send = async (text: string, token: string) => {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({ threadId: "t-tool-token", text, system: "You are Testy.", systemStable: "You are Testy.",
+        integrations: {
+          localComputer: { command: process.execPath, args: ["computer-fixture"], env: { LATERDOG_MCP_TOKEN: `computer-${token}` } },
+          browser: { command: process.execPath, args: ["browser-fixture"], env: { LATERDOG_MCP_TOKEN: `browser-${token}` } },
+        } });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      const servers = seen.mcpConfig.mcpServers;
+      return { pid: seen.pid, servers, computer: readFileSync(servers.computer.env.LATERDOG_MCP_TOKEN_FILE, "utf8"), browser: readFileSync(servers.browser.env.LATERDOG_MCP_TOKEN_FILE, "utf8") };
+    };
+    const first = await send("one", "one");
+    expect(first.servers.computer.env.LATERDOG_MCP_TOKEN).toBeUndefined();
+    expect([first.computer, first.browser]).toEqual(["computer-one", "browser-one"]);
+    const second = await send("two", "two");
+    expect(second.pid).toBe(first.pid);
+    expect([second.computer, second.browser]).toEqual(["computer-two", "browser-two"]);
+    expect(statSync(first.servers.computer.env.LATERDOG_MCP_TOKEN_FILE).mode & 0o777).toBe(0o600);
+  });
+
   it("still relaunches when the stable half of the prompt changes", async () => {
     await create();
     const dump = join(scratch, "stable.json");
@@ -2887,7 +2912,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     }));
   });
 
-  it.each([false, true])("ends a stopped turn once, with one plain notice, when Claude Code's programs cannot be confirmed closed (retained: %s)", async (retained) => {
+  it.each([false, true])("rechecks an unconfirmed stop before the next turn, with one plain notice (retained: %s)", async (retained) => {
     const gate = join(scratch, "unconfirmed-stop.gate");
     await create("slow", { FAKE_CLAUDE_SLOW_FINISH_GATE: gate });
     const threadId = `t-unconfirmed-stop-${retained}`;
@@ -2910,6 +2935,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       expect(done).toMatchObject({ ok: false, stopReason: "interrupted" });
       expect(instance.adapter.hasSession(threadId)).toBe(false);
       await instance.adapter.interruptTurn(threadId);
+      await expect(instance.adapter.sendTurn({ threadId, text: "retry while the stop is unconfirmed" }))
+        .rejects.toThrow("The previous engine stop was not confirmed.");
     } finally {
       unconfirmed.mockRestore();
     }
