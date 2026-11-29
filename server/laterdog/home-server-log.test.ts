@@ -193,6 +193,15 @@ describe("reading the home log", () => {
     expect(await readHomeLog(dir, { contains: "folder service" })).toContain("dogs/lab was lost");
   });
 
+  it("never makes the data folder above the log folder when it writes as another owner", async () => {
+    const dir = join(folder(), "missing-data", "logs");
+    const log = createHomeServerLog({ dir, now: clock(), prefix: FOLDER_SERVICE_LOG_PREFIX, owner: { uid: process.getuid!(), gid: process.getgid!() } });
+    log.write("folder service: started\n", "stderr");
+    await log.flush();
+    expect(log.dropped()).toBe(1);
+    expect(readdirSync(join(dir, "..", "..")).includes("missing-data")).toBe(false);
+  });
+
   it("answers nothing when there is no log yet", async () => {
     expect(await readHomeLog(join(folder(), "missing"))).toBe("");
   });

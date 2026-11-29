@@ -157,8 +157,10 @@ export function createHomeServerLog(options: HomeServerLogOptions): HomeServerLo
   const drain = async () => {
     while (queue.length) {
       try {
-        await mkdir(dir, { recursive: true, mode: 0o700 });
-        if (owner) await chown(dir, owner.uid, owner.gid);
+        if (owner) {
+          await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+          await chown(dir, owner.uid, owner.gid);
+        } else await mkdir(dir, { recursive: true, mode: 0o700 });
         current ??= await startSegment();
         const batch = nextBatch(current);
         if (!batch.length) {
