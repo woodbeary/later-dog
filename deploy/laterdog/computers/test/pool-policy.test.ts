@@ -15,12 +15,23 @@ function host(id: string, state: PoolHostRecord["state"], hostLoad?: HostLoad, e
 describe("placing a chat on the pool", () => {
   it("returns a chat to the host where its engine is still warm, even when another host has more room", () => {
     const hosts = [host("a", "ready", load(5, ["chat-1"])), host("b", "ready", load(1))];
-    expect(place(hosts, "chat-1", "a")).toEqual({ host: "a", sticky: true, scaleOut: false });
+    expect(place(hosts, "chat-1", "a")).toEqual({ host: "a", sticky: true, scaleOut: false, warm: true });
   });
 
-  it("places a cold chat on the host with the most room when its warm engine is gone", () => {
+  it("returns a chat to its last host whenever that host has room, even after its engine there closed", () => {
     const hosts = [host("a", "ready", load(5, [])), host("b", "ready", load(1))];
-    expect(place(hosts, "chat-1", "a")).toEqual({ host: "b", sticky: false, scaleOut: false });
+    expect(place(hosts, "chat-1", "a")).toEqual({ host: "a", sticky: true, scaleOut: false });
+    const packedRoom = { ...load(4, Array.from({ length: ENGINES_PER_HOST }, (_, n) => `w-${n}`)), limitBytes: 12 * GIB, budgetBytes: 9 * GIB, cpuShare: 0.2 };
+    expect(place([host("a", "ready", packedRoom), host("b", "ready", load(1))], "chat-1", "a")).toEqual({ host: "a", sticky: true, scaleOut: true });
+  });
+
+  it("moves a chat off its last host only when that host has no room, is draining or was skipped", () => {
+    const full = [host("a", "ready", load(5.9, [])), host("b", "ready", load(1))];
+    expect(place(full, "chat-1", "a")).toEqual({ host: "b", sticky: false, scaleOut: false });
+    const draining = [host("a", "draining", load(1)), host("b", "ready", load(1))];
+    expect(place(draining, "chat-1", "a")).toEqual({ host: "b", sticky: false, scaleOut: false });
+    const skipped = [host("a", "ready", load(1)), host("b", "ready", load(2))];
+    expect(place(skipped, "chat-1", "a", new Set(["a"]))).toEqual({ host: "b", sticky: false, scaleOut: false });
   });
 
   it("asks for a new host when every host is full, but still tries one whose idle engines it can close", () => {

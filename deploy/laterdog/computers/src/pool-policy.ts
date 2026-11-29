@@ -54,6 +54,7 @@ export interface Placement {
   host?: string;
   sticky: boolean;
   scaleOut: boolean;
+  warm?: boolean;
 }
 
 export interface ScalePlan {
@@ -87,13 +88,19 @@ function byRoom(a: PoolHostRecord, b: PoolHostRecord): number {
   return roomFor(b.load) - roomFor(a.load) || a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 }
 
+function hasRoom(host: PoolHostRecord, engines: number): boolean {
+  return Boolean(host.load) && host.load!.engines < engines && roomFor(host.load) >= host.load!.estimateBytes;
+}
+
 export function place(hosts: PoolHostRecord[], chat: string, stickyHost: string | undefined, skip: ReadonlySet<string> = new Set()): Placement {
   const sticky = stickyHost ? hosts.find((host) => host.id === stickyHost && host.state !== "starting" && !skip.has(host.id)) : undefined;
-  if (sticky && sticky.load?.warm.includes(chat)) return { host: sticky.id, sticky: true, scaleOut: false };
+  if (sticky && sticky.load?.warm.includes(chat)) return { host: sticky.id, sticky: true, scaleOut: false, warm: true };
+  if (sticky?.state === "ready" && hasRoom(sticky, ENGINES_PER_HOST)) return { host: sticky.id, sticky: true, scaleOut: false };
+  if (sticky?.state === "ready" && hasRoom(sticky, PACKED_ENGINES_PER_HOST) && (sticky.load!.cpuShare ?? 1) < PACKED_CPU_SHARE) return { host: sticky.id, sticky: true, scaleOut: true };
   const ready = hosts.filter((host) => host.state === "ready" && !skip.has(host.id) && host.load).sort(byRoom);
-  const fits = ready.find((host) => host.load!.engines < ENGINES_PER_HOST && roomFor(host.load) >= host.load!.estimateBytes);
+  const fits = ready.find((host) => hasRoom(host, ENGINES_PER_HOST));
   if (fits) return { host: fits.id, sticky: false, scaleOut: false };
-  const packed = ready.find((host) => host.load!.engines < PACKED_ENGINES_PER_HOST && roomFor(host.load) >= host.load!.estimateBytes && (host.load!.cpuShare ?? 1) < PACKED_CPU_SHARE);
+  const packed = ready.find((host) => hasRoom(host, PACKED_ENGINES_PER_HOST) && (host.load!.cpuShare ?? 1) < PACKED_CPU_SHARE);
   if (packed) return { host: packed.id, sticky: false, scaleOut: true };
   const evictable = ready.find((host) => host.load!.engines > host.load!.busy);
   if (evictable) return { host: evictable.id, sticky: false, scaleOut: true };
