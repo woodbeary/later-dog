@@ -433,6 +433,7 @@ import {
   parseConnectorTools,
   roomResponders,
   sectionKey,
+  CLOUD_HOME_THREAD_CACHE,
   Store,
   type BotRecord,
   type GroupDefaultResponder,
@@ -1280,6 +1281,25 @@ async function readChatHistory(threadId: string): Promise<void> {
   if (!store.hasCachedThread(threadId) && historyWriter && !messagesMirrorReady()) await installWhileRestoring(threadId);
 }
 const RESTORING_READ_MS = 30_000;
+const RESTORING_PREFETCH_CHATS = 400;
+const RESTORING_PREFETCH_PARALLEL = 8;
+async function prefetchWhileRestoring(): Promise<void> {
+  if (!historyWriter || !chatIndex || messagesMirrorReady()) return;
+  const known = store.knownThreadIds();
+  const recent = [...chatIndex.latestAts(known)].sort((left, right) => right[1] - left[1]).slice(0, RESTORING_PREFETCH_CHATS).map(([threadId]) => threadId);
+  let next = 0;
+  let installed = 0;
+  const worker = async () => {
+    while (next < recent.length && !messagesMirrorReady()) {
+      const threadId = recent[next++]!;
+      if (store.hasCachedThread(threadId)) continue;
+      await installWhileRestoring(threadId);
+      if (store.hasCachedThread(threadId)) installed += 1;
+    }
+  };
+  await Promise.all(Array.from({ length: RESTORING_PREFETCH_PARALLEL }, worker));
+  console.log(`[home-state] read ${installed} recently used chat(s) from their chat objects while messages.db came back`);
+}
 async function installWhileRestoring(threadId: string): Promise<void> {
   if (!historyWriter) return;
   try {
@@ -4345,6 +4365,7 @@ const store = new Store(
   (selection) => withNewBotEffort(selection, cfg.newBots?.effort, offeredEffortLevels(registry.get(selection.instanceId), selection.model)),
   (instanceId) => registry.cliTarget(instanceId)?.driverKind,
   () => newDogComputer(Boolean(CLOUD_HOME)),
+  CLOUD_HOME ? CLOUD_HOME_THREAD_CACHE : {},
 );
 startPhases.mark("boot", "chats loaded");
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
@@ -23174,15 +23195,13 @@ function threadAtWork(threadId: string): boolean {
 }
 
 const OPEN_CARD_TAIL = 40;
-const openCard = (message: Message) => requestNeedsInput(message) || message.needsYou?.status === "waiting"
-  || Boolean(message.kind === "options" && message.card && !message.card.answered && !message.card.dismissed && !message.card.expired);
 
 function chatInUse(botId: string, threadId: string): boolean {
   return threadAtWork(threadId) || threadBusy(botId, threadId) || directTurnDispatchClaims.has(threadId)
     || hasQueuedSteeredMessages(botId, threadId) || limitHold.holds(threadId) || pendingComputerResumes.has(threadId)
     || store.hasPendingRequest(threadId) || roomHandoffs.activeDirect(threadId) || roomHandoffs.handedOut(threadId).length > 0
     || registry.instances().some(instance => instance.adapter.hasSession(threadId))
-    || store.messagesTail(threadId, OPEN_CARD_TAIL).messages.some(openCard);
+    || store.openInTail(threadId, OPEN_CARD_TAIL);
 }
 
 let lastJanitorRun: JanitorRun | null = null;
@@ -23378,6 +23397,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   followupsReady = true;
   historyWriter?.setMode(coordinatorSetting.history);
   if (coordinatorSetting.history === "object-writer") historyAudit?.start();
+  void prefetchWhileRestoring().catch((error) => console.warn(`[home-state] reading recent chats from their objects failed: ${(error as Error).message}`));
   applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());

@@ -583,6 +583,10 @@ function threadHasWaitingAskHere(threadId: string): boolean | null {
   return statement(database, "SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(threadId) ? false : null;
 }
 
+export function openInTail(threadId: string, limit: number, local: () => boolean): boolean {
+  return indexReads && indexReads.mode !== "off" ? indexReads.answer("open", [threadId], local, (index) => index.openInLast(threadId, limit)) : local();
+}
+
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
   if (!indexReads || indexReads.mode === "off") return readThreadTailHere(threadId, legacyFile, limit);
   return indexReads.answer("tail", [threadId], () => readThreadTailHere(threadId, legacyFile, limit), (index) => {
