@@ -15,6 +15,7 @@ export interface CatalogProfile {
   phone?: boolean;
   memoryEnabled?: boolean;
   insideTask?: boolean;
+  swarm?: boolean;
   poolFolder?: boolean;
   botId: string;
 }
@@ -28,6 +29,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     emailMe: env.LATERDOG_EMAIL_ME === "1",
     phone: env.LATERDOG_PHONE === "1",
     insideTask: env.LATERDOG_IN_TASK === "1",
+    swarm: env.LATERDOG_SWARM === "1",
     poolFolder: env.LATERDOG_POOL_FOLDER === "1",
     memoryEnabled: env.LATERDOG_MEMORY_ENABLED !== "0",
     botId: env.LATERDOG_BOT_ID ?? "",
@@ -337,6 +339,19 @@ const TOOL_DEFINITIONS = [
         machine: { type: "string", enum: [...MACHINE_SIZES], description: MACHINE_SIZE_HINT },
       }, required: ["title", "instruction"] } },
     }, required: ["tasks"] },
+  },
+  {
+    name: "start_swarm",
+    description: "Only when the person asks for a swarm or for one job split many ways: fan it out into 2-100 parts, each a task on its own machine, spread across the person's accounts; a bounded number run at once and the rest start as earlier ones finish. Each part sees only its instruction. Every part's result comes back here in one message; then answer.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      goal: { type: "string", minLength: 1, maxLength: 400 },
+      parts: { type: "array", minItems: 2, maxItems: 100, items: { type: "object", additionalProperties: false, properties: {
+        title: { type: "string", minLength: 1, maxLength: 60 },
+        instruction: { type: "string", minLength: 1, maxLength: 4000 },
+        machine: { type: "string", enum: ["small", "large"] },
+      }, required: ["title", "instruction"] } },
+      gather: { type: "string", minLength: 1, maxLength: 2000 },
+    }, required: ["goal", "parts", "gather"] },
   },
   {
     name: "list_bots",
@@ -986,6 +1001,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     (profile.insideTask !== true || tool.name !== "start_tasks") &&
+    (profile.swarm === true || tool.name !== "start_swarm") &&
     (profile.poolFolder === true || tool.name !== "folder"));
   const AUTHORING_TOOLS = profile.skillAuthoring
     ? BOT_SCOPED_TOOLS

@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync, statfsSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { trimThreadLog } from "../thread-log-rotation.ts";
+import { scanYielding } from "./yielding-scan.ts";
 
 import { BUILD_OUTPUT_DIRS, SCRATCH_CHILD, SCRATCH_PARENT } from "./build-output-path.ts";
 export { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./build-output-path.ts";
@@ -180,6 +181,52 @@ export interface JanitorDeps {
   vacuum(): number;
   makeSpace?: () => number;
   now?: () => number;
+}
+
+const nextTurn = () => new Promise<void>((resolve) => { setImmediate(resolve); });
+
+export interface ChatState {
+  exists: boolean;
+  busy: boolean;
+  closed: boolean;
+  lastActiveAt: number | null;
+}
+
+export async function workspaceTasksInSlices(dir: string, thread: (botId: string, threadId: string) => ChatState, pass: () => Promise<void> = nextTurn): Promise<WorkspaceTask[]> {
+  const keys: Array<[string, string]> = [];
+  for (const botId of filesIn(dir)) {
+    for (const threadId of filesIn(join(dir, botId))) keys.push([botId, threadId]);
+  }
+  const tasks: WorkspaceTask[] = [];
+  await scanYielding(keys, ([botId, threadId]) => {
+    const state = thread(botId, threadId);
+    tasks.push({ dir: join(dir, botId, threadId), busy: state.busy, closed: !state.exists || state.closed, lastActiveAt: state.lastActiveAt });
+  }, { pass });
+  return tasks;
+}
+
+export async function runJanitorInSlices(deps: JanitorDeps, reason: JanitorRun["reason"], pass: () => Promise<void> = nextTurn): Promise<JanitorRun> {
+  const now = deps.now?.() ?? Date.now();
+  const freeBefore = diskUse(deps.dataDir)?.freeBytes ?? null;
+  const steps: Record<string, number> = {};
+  const step = async (name: string, work: () => number) => {
+    await pass();
+    try { steps[name] = work(); } catch (error) {
+      steps[name] = 0;
+      console.warn(`[janitor] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  await step("logs", () => (deps.logMaxBytes ? capThreadLogs(deps.logDirs, deps.logMaxBytes) : 0));
+  await step("oldLogs", () => { deps.sweepRetention(); return 0; });
+  await step("toolResults", () => pruneOldFiles(deps.toolResultsDir, TOOL_RESULT_MAX_AGE_DAYS, now));
+  await step("buildOutput", () => clearBuildOutput(deps.workspaceTasks(), now).freed);
+  await step("database", () => deps.vacuum());
+  if (deps.makeSpace && isLowDisk(diskUse(deps.dataDir))) await step("space", deps.makeSpace);
+  let reaped = 0;
+  await step("processes", () => { reaped = deps.reap(); return 0; });
+  const freeAfter = diskUse(deps.dataDir)?.freeBytes ?? null;
+  const freedBytes = Object.values(steps).reduce((sum, bytes) => sum + bytes, 0);
+  return { at: now, reason, freedBytes, steps, freeBefore, freeAfter, reaped };
 }
 
 export function runJanitor(deps: JanitorDeps, reason: JanitorRun["reason"]): JanitorRun {

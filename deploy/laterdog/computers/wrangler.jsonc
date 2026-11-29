@@ -13,8 +13,8 @@
       "class_name": "DogComputer",
       "scheduling_policy": "durable_object",
       "images": {
-        "desktop": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-dogcomputer-desktop@sha256:6c9a67f6e9c0f00b3237cba334c6aea633715b414787dce5bbc616514b6dc7a3" },
-        "task": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:65d6513b9a24cf7ec4f36bdc8fd5f213e472bc1805e430b0e236c7b544d185cb" }
+        "desktop": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-dogcomputer-desktop@sha256:dc52058711f10e908bc02e81b089c83ca3e91f4854270b7ff367a12725118088" },
+        "task": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:945bf5eef5203f4320176f4814b5c9892db5c3c6669db011b7fa54e4ab507220" }
       },
       "observability": { "enabled": true }
     },
@@ -22,7 +22,7 @@
       "class_name": "PoolHost",
       "scheduling_policy": "durable_object",
       "images": {
-        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:65d6513b9a24cf7ec4f36bdc8fd5f213e472bc1805e430b0e236c7b544d185cb" }
+        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:945bf5eef5203f4320176f4814b5c9892db5c3c6669db011b7fa54e4ab507220" }
       },
       "observability": { "enabled": true }
     },

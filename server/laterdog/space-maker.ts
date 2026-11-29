@@ -1,6 +1,6 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { buildOutputProject, findBuildOutput, sizeOf } from "./janitor.ts";
 import { isEngineProcess, readProcesses, type ProcessInfo } from "./process-reaper.ts";
 
@@ -69,6 +69,18 @@ export function pruneCaches(deps: Pick<SpaceMakerDeps, "home" | "processes"> & {
   const before = sizeOf(storeDir);
   try { (deps.pruneStore ?? (() => pnpmStorePrune(deps.home)))(); } catch {}
   return { freed: caches.freed + Math.max(0, before - sizeOf(storeDir)), cleared: caches.cleared };
+}
+
+export const STORE_PRUNE_TIMEOUT_MS = 120_000;
+
+export function pruneCachesInBackground(deps: Pick<SpaceMakerDeps, "home" | "processes"> & { pruneStore?: (done: () => void) => void }, done: (cleared: number) => void = () => {}, live = liveWork(deps)): { freed: number; cleared: string[] } | null {
+  if (installing(live)) return null;
+  const caches = clearRebuiltCaches(deps.home, live);
+  const prune = deps.pruneStore ?? ((finished: () => void) => {
+    execFile("pnpm", ["store", "prune"], { cwd: deps.home, timeout: STORE_PRUNE_TIMEOUT_MS, env: { ...process.env, HOME: deps.home } }, () => finished());
+  });
+  try { prune(() => done(caches.freed)); } catch { done(caches.freed); }
+  return caches;
 }
 
 export function makeSpace(deps: SpaceMakerDeps): { freed: number; cleared: string[] } {
