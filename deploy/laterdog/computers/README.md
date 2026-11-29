@@ -205,7 +205,20 @@ The engine command must start a program installed under `/home/dog/.laterdog-eng
 output are the stream. The stream speaks WebSocket frames: binary frames from the client are the engine's input; binary
 frames to the client start with `1` (output) or `2` (errors); text frames are `{ channel: "attached" }`, `{ channel:
 "exit", code }`, `{ channel: "closed", reason }` (`idle`, `memory`, `scratch_full`, `replaced`, `closed`), and a client
-may send `{ channel: "detach" }`. Output written while nobody is attached is kept (up to 1 MB) and sent on the next attach.
+may send `{ channel: "detach" }`.
+
+A stream opened with `?from=N` is numbered, and survives a dropped link with nothing lost, repeated or reordered. The
+agent numbers every output frame from 1 (`[channel][8-byte number][bytes]`) and keeps what it sent, up to 4 MB per
+engine (`LATERDOG_POOL_BUFFER_KB`), until the client confirms it with `{ channel: "ack", output: N }`; attaching again
+with `?from=N`, the last frame the client read, replays everything after it. The client numbers its input the same way
+(`[8-byte number][bytes]`); the agent writes each number once, answers `{ channel: "ack", input: N }`, ignores a repeat
+and drops the stream on a gap so the client attaches again and resends. A numbered attach says `{ channel: "attached",
+numbered: true, engine, input, missed }`: `engine` names the engine process, so a client never resumes onto a different
+one; `input` is the last input frame written, so the client resends only what came after; `missed` counts output frames
+already let go, which only happens when a client stays away past the 4 MB. Without `from`, frames are plain
+(`[channel][bytes]`) and the output since the last attachment is replayed, as before. `POOL_CUT_SECONDS` (test pools
+only) makes the agent cut each stream at a random moment 0.5 to 1.5 times that long after it attached, right after
+sending output, to prove the resume under load.
 
 ### The pool agent
 
