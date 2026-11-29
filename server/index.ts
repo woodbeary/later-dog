@@ -1466,6 +1466,18 @@ const searchIndex = CLOUD_HOME ? new SearchIndexWiring({
     if (bot) return [bot.id];
     return store.groupByThread(chat)?.memberIds ?? [];
   },
+  ownersByChat: () => {
+    const owners = new Map<string, readonly string[]>();
+    for (const group of store.groups) {
+      owners.set(group.threadId, group.memberIds);
+      for (const task of group.tasks ?? []) owners.set(task.threadId, group.memberIds);
+    }
+    for (const bot of store.bots) {
+      owners.set(bot.threadId, [bot.id]);
+      for (const task of bot.tasks ?? []) owners.set(task.threadId, [bot.id]);
+    }
+    return owners;
+  },
   log: (line) => console.log(line),
 }) : null;
 if (searchIndex || historyWriter) {
