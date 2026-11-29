@@ -2454,9 +2454,16 @@ describe("bookkeeping saves", () => {
   it("write bookkeeping off the main thread, and a direct save made meanwhile wins over the one in flight", async () => {
     const store = new Store(selection);
     const bot = store.createBot();
+    const inside = store as unknown as { botsWriting: unknown; writeBotsInBackground(): void };
+    const background = inside.writeBotsInBackground.bind(store);
+    let inFlight: unknown = null;
+    vi.spyOn(inside, "writeBotsInBackground").mockImplementationOnce(() => {
+      background();
+      inFlight = inside.botsWriting;
+      store.patchBot(bot.id, { name: "Saved now" });
+    });
     store.setResumeCursor(bot.id, "claude", { sessionId: "background" }, bot.threadId);
-    await expect.poll(() => (store as unknown as { botsWriting: unknown }).botsWriting, { interval: 1, timeout: BOTS_FLUSH_MS + 5_000 }).toBeTruthy();
-    store.patchBot(bot.id, { name: "Saved now" });
+    await expect.poll(() => inFlight, { timeout: BOTS_FLUSH_MS + 5_000 }).toBeTruthy();
     await store.settledBots();
     const reloaded = new Store(selection).bot(bot.id);
     expect(reloaded?.name).toBe("Saved now");
