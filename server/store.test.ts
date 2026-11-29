@@ -2586,12 +2586,11 @@ describe("chat cache with many busy dogs", () => {
       store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "go" });
     }
     quiet.mockRestore();
-    const started = performance.now();
+    const busyChecks = vi.spyOn(store as unknown as { isThreadBusy(id: string): boolean }, "isThreadBusy");
     for (const threadId of idle) store.messagesFor(threadId);
-    const ms = performance.now() - started;
     expect(store.cachedThreadCount()).toBe(220);
     for (const bot of bots) expect(store.hasCachedThread(bot.threadId)).toBe(true);
-    expect(ms).toBeLessThan(1_500);
+    expect(busyChecks.mock.calls.length).toBeLessThan(idle.length);
   }, 60_000);
 });
 
