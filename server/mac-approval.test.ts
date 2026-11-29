@@ -356,6 +356,20 @@ describe("Mac approval gate", () => {
       expect(await second).toEqual({ ok: false, status: 403, error: MAC_DENIED });
     });
 
+    it("asks on its own card before a command that sends a message, on a Mac set to Always, and lets other commands run", async () => {
+      gate.update({ computers: { [MAC_ID]: "always" } });
+      await expect(ask({ action: "run_command", command: `osascript -e 'tell application "Messages" to get name of every chat'` }, { ownerSends: true })).resolves.toEqual({ ok: true });
+      expect(openCards()).toHaveLength(0);
+      const sending = ask({ action: "run_command", command: `osascript -e 'tell application "Messages" to send "hi" to buddy "+15550104477"'` }, { ownerSends: true, personSaidYes: true });
+      expect(openCards()).toHaveLength(1);
+      const card = openCards()[0]!.card!;
+      expect(card.subtitle).toBe("To +15550104477\n\nhi");
+      expect(card.options).toEqual(["Allow", "Deny"]);
+      expect(notes).toHaveLength(1);
+      gate.resolve(card.requestId!, "deny");
+      expect(await sending).toEqual({ ok: false, status: 403, error: MAC_DENIED });
+    });
+
     it("still asks when the person set that Mac to Ask every time, and offers Always allow in a group chat", async () => {
       asking();
       const other = store.patchBot(store.createBot().id, { name: "Scout" })!;

@@ -32,7 +32,9 @@ export class SharedNeeds {
       this.open.delete(key);
       return null;
     }
-    return need.threadId === threadId ? null : need;
+    if (need.threadId === threadId) return null;
+    const { botId, threadId: holder, ref, dogName } = need;
+    return { botId, threadId: holder, ref, dogName };
   }
 
   wait(key: string, waiter: NeedWaiter): boolean {

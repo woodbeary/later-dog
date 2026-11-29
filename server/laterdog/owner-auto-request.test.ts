@@ -30,10 +30,11 @@ describe("a Full access dog deleting outside its workspace", () => {
   it("still asks on a card when the dog is not on Full access", async () => {
     const asked = await settle("rm -rf /data/v3work", false);
     expect(asked.settled).toBe("held");
-    expect(asked.calls).toEqual(["always card: delete-outside-workspace"]);
+    expect(asked.calls).toEqual(["card: This deletes /data/v3work and everything in it, outside this dog's workspace and /tmp. Allow only if you want it gone."]);
     const unreadable = await settle('for d in /data/a /data/b; do rm -rf "$d"; done', false);
     expect(unreadable.settled).toBe("held");
-    expect(unreadable.calls[0]).toMatch(/^(?:card: This deletes|always card: delete-outside-workspace)/);
+    expect(unreadable.calls).toHaveLength(1);
+    expect(unreadable.calls[0]).toMatch(/^card: This deletes .* and everything in it/);
   });
 
   it("still refuses a force-push to the default branch, with no card", async () => {
