@@ -159,7 +159,7 @@ it("reconnects a dog folder whose computer connection was lost instead of answer
   } finally { vi.useRealTimers(); }
 });
 
-it("drops a lost idle connection on its own and saves its unsaved changes through a new one", async () => {
+it("drops a lost idle connection without waking the computer, and saves its unsaved changes through a new one when a save is asked for", async () => {
   vi.useFakeTimers();
   try {
     const dir = mkdtempSync(join(tmpdir(), "folder-mount-"));
@@ -175,11 +175,13 @@ it("drops a lost idle connection on its own and saves its unsaved changes throug
     const router = new WorkFolderMountRouter(names, open as never, vi.fn(async () => {}), 1000, 1000, message => said.push(message), async () => null);
     await router.dispatch({ op: "mkdir", path: "dogs/lab/notes", root: "work-folders", mode: 0o700 });
     sessions[0]!.closed = true;
-    await vi.advanceTimersByTimeAsync(6_000);
-    expect(open).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(6_000);
-    expect(sessions[1]!.checkpoint).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(open).toHaveBeenCalledOnce();
     expect(said.filter(line => line.includes("checkpoint pending"))).toEqual([]);
+    expect(said.filter(line => line.includes("was lost"))).toHaveLength(1);
+    await router.checkpoint();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(sessions[1]!.checkpoint).toHaveBeenCalledOnce();
     await router.close();
   } finally { vi.useRealTimers(); }
 });

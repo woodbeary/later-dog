@@ -15,6 +15,7 @@ const changed = new Set(["write", "mkdir", "create", "unlink", "rmdir", "rename"
 
 export class WorkFolderMountRouter {
   private channels = new Map<string, Channel>();
+  private unsaved = new Map<string, { scope: FolderScope; changes: number }>();
   private handles = new Map<string, Cursor>();
   private mutations = 0;
   private rootChanges = new Set<string>();
@@ -83,11 +84,7 @@ export class WorkFolderMountRouter {
     const unsaved = channel.dirty - channel.saved;
     channel.saved = channel.dirty;
     this.report(`Work folder connection to ${channel.scope.path} was lost (${channel.opened?.channel.reason ?? "closed"}); the next look reconnects${unsaved ? ` and saves ${unsaved} change${unsaved === 1 ? "" : "s"} made before the loss` : ""}`);
-    if (unsaved) {
-      const next = this.getChannel(channel.scope);
-      next.dirty += unsaved;
-      this.idle(next);
-    }
+    if (unsaved) this.unsaved.set(channel.scope.path, { scope: channel.scope, changes: (this.unsaved.get(channel.scope.path)?.changes ?? 0) + unsaved });
   }
   private getChannel(scope: FolderScope): Channel {
     let channel = this.channels.get(scope.path);
@@ -96,10 +93,13 @@ export class WorkFolderMountRouter {
       channel = this.channels.get(scope.path);
     }
     if (!channel) {
-      const next: Channel = { scope, handles: 0, writers: 0, active: 0, dirty: 0, saved: 0, access: this.open(scope) };
+      const carried = this.unsaved.get(scope.path)?.changes ?? 0;
+      this.unsaved.delete(scope.path);
+      const next: Channel = { scope, handles: 0, writers: 0, active: 0, dirty: carried, saved: 0, access: this.open(scope) };
       this.channels.set(scope.path, next);
       void next.access.then(access => { next.opened = access; }, (error: unknown) => {
         if (this.channels.get(scope.path) === next) this.channels.delete(scope.path);
+        if (next.dirty > next.saved) this.unsaved.set(scope.path, { scope, changes: (this.unsaved.get(scope.path)?.changes ?? 0) + next.dirty - next.saved });
         const code = (error as NodeJS.ErrnoException)?.code;
         this.report(`Work folder ${scope.path} could not be opened on its computer (${code ? code + " " : ""}${error instanceof Error ? error.message : String(error)})`.replace(/Bearer [^ ]+|https?:\/\/[^ )]+/gi, "[remote]").slice(0, 400));
       });
@@ -158,6 +158,8 @@ export class WorkFolderMountRouter {
   }
   async checkpoint(): Promise<void> {
     if (this.reloading || this.checkpointing || this.mutations || [...this.channels.values()].some(channel => channel.writers)) throw folderError("EBUSY");
+    for (const channel of this.channels.values()) if (this.lost(channel)) this.replaceLost(channel);
+    for (const { scope } of this.unsaved.values()) this.getChannel(scope);
     this.checkpointing = true;
     try {
       await Promise.all([...this.channels.values()].map(channel => this.save(channel)));
