@@ -837,7 +837,7 @@ import { personInRequest } from "./laterdog/person-in-request.ts";
 import { roomWorkFor } from "./laterdog/room-work.ts";
 import { WorkSignals } from "./laterdog/work-signals.ts";
 import { turnReceipt } from "./laterdog/turn-receipt.ts";
-import { terminalTurnPatch, turnResults } from "./laterdog/turn-results.ts";
+import { terminalTurnPatch, turnOutcome, turnResults } from "./laterdog/turn-results.ts";
 import { branchVersions, isPersonText } from "./laterdog/rewind.ts";
 import { answerRewind, createRewindRoutes, type RewindRouteDeps } from "./routes/rewind.ts";
 import { TurnTouches } from "./laterdog/turn-touches.ts";
@@ -6985,6 +6985,7 @@ async function scheduleTurnDigest(input: {
   isCurrent: () => boolean;
   usage?: { input: number; output: number; cachedInput?: number; costUsd?: number | null };
   succeeded?: boolean;
+  moved?: boolean;
 }): Promise<void> {
   const at = Date.now();
   const startedAt = turnStartedAt.get(input.threadId);
@@ -7016,7 +7017,7 @@ async function scheduleTurnDigest(input: {
         digest,
         turnId: input.turnId,
         requestMessageId: activities.find(message => message.turnId === input.turnId && message.requestMessageId)?.requestMessageId,
-        turnSucceeded: input.succeeded,
+        ...(input.succeeded === undefined ? {} : turnOutcome(input.succeeded, input.moved === true)),
         ...(input.from ? { from: input.from } : {}),
       }, { kind: "digest.append", key: `${input.threadId}:${input.turnId}` });
     if (input.instanceId && !input.from) {
@@ -8605,7 +8606,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         const ran = execution ? turnReceipt(execution, (instanceId) => registry.get(instanceId)?.displayName) : undefined;
-        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId)));
+        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId), carryingOn));
       }
       const reply = lastReply.get(event.threadId) ?? "";
       lastReply.delete(event.threadId);
@@ -8721,6 +8722,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             threadId: event.threadId,
             turnId: completedTurnId,
             succeeded: event.ok,
+            moved: carryingOn || Boolean(nextAccount),
             driverKind: registry.get(ranOn)?.driverKind,
             instanceId: ranOn,
             reply,
