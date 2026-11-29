@@ -14,6 +14,7 @@ import { openFakeChain } from "./fake-claude-chain.ts";
 import { answerControlRequest, fakeContextFrame, fakeContextMode, fakeRequestUsage } from "./fake-claude-context.ts";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
+if (process.env.FAKE_CLAUDE_STARTS && process.argv.includes("--input-format")) appendFileSync(process.env.FAKE_CLAUDE_STARTS, `${process.pid}\n`);
 
 {
   const spawner = process.ppid;

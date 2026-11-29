@@ -969,6 +969,10 @@ import { askFirstRules } from "../shared/ask-first.ts";
 import { createDogActivityRoutes } from "./routes/dog-activity.ts";
 import { createScreenGoalRoutes } from "./routes/screen-goals.ts";
 import { createChatContextRoutes } from "./routes/chat-context.ts";
+import { createWarmIntentRoutes } from "./routes/warm-on-intent.ts";
+import { createWarmOnIntent } from "./laterdog/warm-on-intent.ts";
+import { announcePlaces, ENGINE_COMPUTER_RESOURCE, engineRoomText, type EngineRoomWait } from "./laterdog/engine-waiting.ts";
+import { engineRoomLine } from "./admission.ts";
 import { ChatContextBreakdowns } from "./laterdog/chat-context-breakdowns.ts";
 import { homeToolSizes } from "./laterdog/context-tool-sizes.ts";
 import { createDeviceRoutes } from "./routes/devices.ts";
@@ -15187,6 +15191,30 @@ ROUTES.push(createChatContextRoutes({ breakdown: (threadId) => {
   const bot = store.botByThread(threadId);
   return bot ? contextBreakdowns.read(threadId, store.taskByThread(bot.id, threadId)?.usage?.context) : undefined;
 } }));
+const warmOnIntent = createWarmOnIntent({ log: (line) => notePlacement(DATA_DIR, line), warm: (botId, threadId) => {
+  const bot = store.projectBotForTask(botId, threadId);
+  const adapter = bot ? registry.get(bot.modelSelection.instanceId)?.adapter : undefined;
+  return bot && adapter?.warm && !threadBusy(botId, threadId) && !hasQueuedSteeredMessages(botId, threadId) ? adapter.warm(threadId) : null;
+} });
+ROUTES.push(createWarmIntentRoutes({ intent: (person, botId, threadId) => warmOnIntent.intent(person, botId, threadId), target: (auth, botId, threadId) => {
+  if (!store.projectBotForTask(botId, threadId)) return { status: 404, error: "no such task" };
+  const refusal = cloudGuestSendRefusal(auth, threadId) ?? directThreadRefusal(botId, threadId)?.body.error;
+  if (refusal) return { status: 403, error: String(refusal) };
+  return { botId, threadId, person: auth.kind === "session" ? auth.session.userId ?? auth.session.email ?? auth.session.id : "this computer" };
+} }));
+const engineRoomShown = new Map<string, number>();
+const poolRoomShown = new Map<string, number>();
+const sayEngineRoom = (threadId: string, wait: EngineRoomWait) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: engineRoomText(wait) } });
+onSteeredQueueChange(() => announcePlaces(engineRoomShown, engineRoomLine(Object.entries(queuedSteerSnapshot(() => true)).flatMap(([threadId, items]) => {
+  const botId = store.botByThread(threadId)?.id;
+  return botId ? [{ botId, threadId, reasons: items.map((item) => item.reason) }] : [];
+}), (botId) => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length, maxConcurrentBotThreads(cfg)), sayEngineRoom));
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.wait_ended" && event.resource === ENGINE_COMPUTER_RESOURCE) poolRoomShown.delete(event.threadId);
+  if (event.type !== "turn.wait_started" || event.resource !== ENGINE_COMPUTER_RESOURCE || !event.position || poolRoomShown.get(event.threadId) === event.position) return;
+  poolRoomShown.set(event.threadId, event.position);
+  sayEngineRoom(event.threadId, { place: event.position });
+});
 ROUTES.push(createDeviceRoutes({ sessions }));
 ROUTES.push(createPhonePushRoutes({ push: phonePush }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
