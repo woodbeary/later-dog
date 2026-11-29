@@ -54,7 +54,7 @@ export interface TaskLineService {
   ticket(id: string, waitSeconds: number, signal?: AbortSignal): Promise<TicketView | null>;
   drop(id: string): Promise<void>;
   line(): Promise<unknown>;
-  configure(settings: { cap?: number; idleMinutes?: number }): Promise<unknown>;
+  configure(settings: { cap?: number; ceiling?: number; idleMinutes?: number }): Promise<unknown>;
 }
 
 export function taskLineService(): TaskLineService | null {

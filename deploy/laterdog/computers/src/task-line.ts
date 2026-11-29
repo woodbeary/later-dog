@@ -85,7 +85,7 @@ type MachineRow = {
   ticket_id: string | null;
 };
 
-type SettingsRow = { home: string | null; cap: number; idle_minutes: number; sizes: string };
+type SettingsRow = { home: string | null; cap: number; ceiling: number | null; idle_minutes: number; sizes: string };
 
 function ticketFrom(row: TicketRow): Ticket {
   return {
@@ -140,6 +140,7 @@ export class TaskLine extends DurableObject<Env> {
       idle_minutes INTEGER NOT NULL,
       sizes TEXT NOT NULL
     )`);
+    if (!sql.exec<{ name: string }>("PRAGMA table_info(settings)").toArray().some((column) => column.name === "ceiling")) sql.exec("ALTER TABLE settings ADD COLUMN ceiling INTEGER");
     sql.exec(`CREATE TABLE IF NOT EXISTS tickets (
       id TEXT PRIMARY KEY,
       key TEXT NOT NULL UNIQUE,
@@ -169,9 +170,10 @@ export class TaskLine extends DurableObject<Env> {
   }
 
   private settings(): TaskLineSettings {
-    const row = this.ctx.storage.sql.exec<SettingsRow>("SELECT home, cap, idle_minutes, sizes FROM settings WHERE id = 1").toArray()[0];
-    if (!row) return defaultSettings(this.max);
-    return clampSettings({ cap: row.cap, idleMinutes: row.idle_minutes, sizes: { ...defaultSettings(this.max).sizes, ...JSON.parse(row.sizes) } }, this.max);
+    const row = this.ctx.storage.sql.exec<SettingsRow>("SELECT home, cap, ceiling, idle_minutes, sizes FROM settings WHERE id = 1").toArray()[0];
+    const initial = defaultSettings(this.max);
+    if (!row) return initial;
+    return clampSettings({ cap: row.cap, ceiling: row.ceiling ?? Math.max(row.cap, initial.ceiling), idleMinutes: row.idle_minutes, sizes: { ...initial.sizes, ...JSON.parse(row.sizes) } }, this.max);
   }
 
   private home(home: string): void {
@@ -181,7 +183,7 @@ export class TaskLine extends DurableObject<Env> {
     if (row) sql.exec("UPDATE settings SET home = ? WHERE id = 1", home);
     else {
       const initial = defaultSettings(this.max);
-      sql.exec("INSERT INTO settings (id, home, cap, idle_minutes, sizes) VALUES (1, ?, ?, ?, ?)", home, initial.cap, initial.idleMinutes, JSON.stringify(initial.sizes));
+      sql.exec("INSERT INTO settings (id, home, cap, ceiling, idle_minutes, sizes) VALUES (1, ?, ?, ?, ?, ?)", home, initial.cap, initial.ceiling, initial.idleMinutes, JSON.stringify(initial.sizes));
     }
   }
 
@@ -218,7 +220,7 @@ export class TaskLine extends DurableObject<Env> {
       ...(place === undefined ? {} : { place, ahead: place - 1 }),
       ...(machine ? { machine: { id: machine.id, size: machine.size, computerSize: settings.sizes[machine.size], reused: row.reused === 1 } } : {}),
       ...(ticket.state === "admitted" && ticket.leaseUntil !== undefined ? { leaseUntil: iso(ticket.leaseUntil) } : {}),
-      cap: settings.cap,
+      cap: settings.ceiling,
       running: running.length,
     };
   }
@@ -323,8 +325,8 @@ export class TaskLine extends DurableObject<Env> {
   async configure(home: string, settings: TaskLineSettings): Promise<LineView> {
     this.home(home);
     const next = clampSettings(settings, this.max);
-    this.ctx.storage.sql.exec("UPDATE settings SET cap = ?, idle_minutes = ?, sizes = ? WHERE id = 1", next.cap, next.idleMinutes, JSON.stringify(next.sizes));
-    console.log(`laterdog computers: [task-line] settings cap ${next.cap} idle ${next.idleMinutes} min`);
+    this.ctx.storage.sql.exec("UPDATE settings SET cap = ?, ceiling = ?, idle_minutes = ?, sizes = ? WHERE id = 1", next.cap, next.ceiling, next.idleMinutes, JSON.stringify(next.sizes));
+    console.log(`laterdog computers: [task-line] settings cap ${next.cap} ceiling ${next.ceiling} idle ${next.idleMinutes} min`);
     return this.line(home);
   }
 

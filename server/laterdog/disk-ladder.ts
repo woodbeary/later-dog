@@ -158,6 +158,7 @@ export interface LadderDeps {
   live(): ProcessInfo[];
   tracked?: (path: string) => boolean;
   sweepTemp(): { removed: string[]; freed: number };
+  prepare?: () => Promise<void>;
   pruneCaches(): number | null;
   dropDeleted?: () => number;
   log(line: string): void;
@@ -253,11 +254,14 @@ export function startDiskLadder(deps: LadderDeps, everyMs = DISK_CHECK_MS, onRun
   const timer = setInterval(() => {
     if (climbing) return;
     climbing = true;
-    try { onRun(ladder.climb()); } catch (error) {
+    void (async () => {
+      if (deps.prepare && diskRung(deps.disk()) >= 1) await deps.prepare();
+      onRun(ladder.climb());
+    })().catch((error: unknown) => {
       console.warn(`laterdog home: disk upkeep failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
+    }).finally(() => {
       climbing = false;
-    }
+    });
   }, everyMs);
   timer.unref();
   return () => clearInterval(timer);
