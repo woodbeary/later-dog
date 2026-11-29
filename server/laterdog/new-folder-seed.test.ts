@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { handleWorkFolder, type WorkFolderBucket } from "../../deploy/laterdog/home/src/work-folder-store.ts";
 import { workFolderAuthority, type WorkFolderGrant } from "../../shared/work-folder-store.ts";
-import { FolderStore } from "./engine-folder-store.ts";
 import { publishInitialWorkFolder } from "./engine-folder-files.ts";
 import { syncFolder } from "./engine-folder-sync.ts";
 import { ownerFolderStore, seedEmptyFolder, seedNewDogFolder } from "./new-folder-seed.ts";
