@@ -25,20 +25,28 @@ export async function ownerFolderStore(origin: string, bootstrap: string, owner:
   return new FolderStore(grant, () => {});
 }
 
-export async function seedEmptyFolder(store: FolderStore, seed: FolderSeed): Promise<SeedOutcome> {
+async function emptyHead(store: FolderStore) {
   const head = await store.head();
-  if (!head) return "no-root";
-  if (head.state !== "live" || !head.manifest) return "not-empty";
+  if (!head) return "no-root" as const;
+  if (head.state !== "live" || !head.manifest) return "not-empty" as const;
   const current = await store.tree(head.manifest);
-  if (current.entries.size) return "not-empty";
+  return current.entries.size ? "not-empty" as const : { revision: head.revision, mode: current.mode };
+}
+
+export async function seedEmptyFolder(store: FolderStore, seed: FolderSeed): Promise<SeedOutcome> {
   const staging = await mkdtemp(join(tmpdir(), "laterdog-new-folder-"));
   try {
-    for (const dir of seed.dirs) await mkdir(join(staging, dir), { recursive: true, mode: 0o700 });
-    for (const file of seed.files) await writeFile(join(staging, file.name), file.text, { mode: 0o600 });
-    const visit = await visitFolder(staging);
-    visit.tree.mode = current.mode;
-    await uploadChanged(store, staging, visit, visit.tree, { mode: visit.tree.mode, entries: new Map() });
-    return await store.publish(visit.tree, head.revision) ? "seeded" : "raced";
+    const uploaded = (async () => {
+      for (const dir of seed.dirs) await mkdir(join(staging, dir), { recursive: true, mode: 0o700 });
+      for (const file of seed.files) await writeFile(join(staging, file.name), file.text, { mode: 0o600 });
+      const visit = await visitFolder(staging);
+      await uploadChanged(store, staging, visit, visit.tree, { mode: visit.tree.mode, entries: new Map() });
+      return visit.tree;
+    })();
+    const [empty, tree] = await Promise.all([emptyHead(store), uploaded]);
+    if (typeof empty === "string") return empty;
+    tree.mode = empty.mode;
+    return await store.publish(tree, empty.revision) ? "seeded" : "raced";
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
