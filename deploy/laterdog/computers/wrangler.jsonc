@@ -23,7 +23,7 @@
       "class_name": "PoolHost",
       "scheduling_policy": "durable_object",
       "images": {
-        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:ebd4e5e36ada84231bf7852c3dd9d4e1fb112699ce448e85288eeb70dce36943" }
+        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:92c280d11ac279e742db6e37a242d9be55d64c4b3d13b29824a49c8b6d50acdd" }
       },
       "observability": { "enabled": true }
     },
@@ -31,7 +31,7 @@
       "class_name": "PersonalBox",
       "scheduling_policy": "durable_object",
       "images": {
-        "box": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-box@sha256:060e8d69a8376c56e2dc0cd7ce930477738831e315afa86db00999f7fd722bd5" }
+        "box": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-box@sha256:b445a2af7553d222c6c6096d18c48ca7d4d3c7162f6990128e591f613ab6f3ec" }
       },
       "observability": { "enabled": true }
     }
