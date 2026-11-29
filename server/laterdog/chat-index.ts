@@ -1,6 +1,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { requestNeedsInput } from "../guarded-requests.ts";
 
 export const CHAT_INDEX_MODES = ["off", "compare", "on"] as const;
 export type ChatIndexMode = (typeof CHAT_INDEX_MODES)[number];
@@ -19,6 +20,9 @@ export interface IndexedMessage {
   sender?: { id?: string } | null;
   card?: object | null;
   attachments?: Array<{ path?: string }>;
+  webhookPost?: boolean;
+  ownersRoutine?: boolean;
+  routineRun?: object | null;
 }
 
 export interface IndexedCard {
@@ -60,6 +64,33 @@ function codePoints(text: string): number {
 
 function personText(message: IndexedMessage): boolean {
   return message.role === "user" && message.kind === "text" && (message.peerAsk === undefined || message.peerAsk === null);
+}
+
+function answeredCard(message: IndexedMessage): boolean {
+  const card = message.card as { answered?: unknown; answeredText?: unknown } | null | undefined;
+  return Boolean(card) && (Boolean(card!.answered) || Boolean(card!.answeredText));
+}
+
+export function ownerLine(message: IndexedMessage, json: string): string | null {
+  if (message.kind === "routine.run") return json;
+  if (message.role !== "user" && !answeredCard(message) && !message.webhookPost) return null;
+  return JSON.stringify({
+    id: message.id,
+    at: message.at,
+    role: message.role,
+    kind: message.kind,
+    ...(message.peerAsk !== undefined && message.peerAsk !== null ? { peerAsk: message.peerAsk ? true : message.peerAsk } : {}),
+    ...(message.sender ? { sender: message.sender } : {}),
+    ...(message.ownersRoutine !== undefined ? { ownersRoutine: message.ownersRoutine } : {}),
+    ...(message.webhookPost !== undefined ? { webhookPost: message.webhookPost } : {}),
+    ...(message.card && answeredCard(message) ? { card: message.card } : {}),
+  });
+}
+
+export function openForWork(message: IndexedMessage): boolean {
+  const card = message.card as { answered?: unknown; dismissed?: unknown; expired?: unknown } | null | undefined;
+  return requestNeedsInput(message as never) || message.needsYou?.status === "waiting" ||
+    Boolean(message.kind === "options" && card && !card.answered && !card.dismissed && !card.expired);
 }
 
 function openCard(message: IndexedMessage): boolean {
@@ -133,6 +164,18 @@ export class ChatIndex {
         thread_id TEXT NOT NULL,
         PRIMARY KEY (name, thread_id)
       );
+      CREATE TABLE IF NOT EXISTS open_lines (
+        thread_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        ord INTEGER NOT NULL,
+        PRIMARY KEY (thread_id, id)
+      );
+      CREATE TABLE IF NOT EXISTS owner_lines (
+        thread_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (thread_id, id)
+      );
       CREATE TABLE IF NOT EXISTS bot_said (
         thread_id TEXT NOT NULL,
         from_bot TEXT NOT NULL,
@@ -142,11 +185,11 @@ export class ChatIndex {
         PRIMARY KEY (thread_id, from_bot)
       );
     `);
-    const shape = `tail:${TAIL_ROWS}:${TAIL_BYTES}`;
+    const shape = `tail:${TAIL_ROWS}:${TAIL_BYTES}:owner-lines:open-lines`;
     const kept = (this.database.prepare("SELECT value FROM meta WHERE key = 'shape'").get() as { value: string } | undefined)?.value;
     if (kept !== shape) {
       const held = this.database.prepare("SELECT 1 FROM tails LIMIT 1").get() !== undefined;
-      this.database.exec("DELETE FROM tails; DELETE FROM leaves; UPDATE chats SET fed = 0");
+      this.database.exec("DELETE FROM tails; DELETE FROM leaves; DELETE FROM owner_lines; DELETE FROM open_lines; UPDATE chats SET fed = 0");
       this.database.prepare("INSERT INTO meta (key, value) VALUES ('shape', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(shape);
       if (held) this.database.exec("VACUUM");
     }
@@ -212,6 +255,13 @@ export class ChatIndex {
     if (openCard(message)) this.statement("INSERT INTO cards (thread_id, id, json) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json").run(threadId, message.id, json);
     else this.statement("DELETE FROM cards WHERE thread_id = ? AND id = ?").run(threadId, message.id);
     for (const name of attachmentNames(message, json)) this.statement("INSERT OR IGNORE INTO refs (name, thread_id) VALUES (?, ?)").run(name, threadId);
+    if (openForWork(message)) {
+      const ord = Number((this.statement("SELECT count FROM chats WHERE thread_id = ?").get(threadId) as { count: number } | undefined)?.count ?? 0);
+      this.statement("INSERT INTO open_lines (thread_id, id, ord) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO NOTHING").run(threadId, message.id, ord);
+    } else if (before) this.statement("DELETE FROM open_lines WHERE thread_id = ? AND id = ?").run(threadId, message.id);
+    const owner = ownerLine(message, json);
+    if (owner) this.statement("INSERT INTO owner_lines (thread_id, id, json) VALUES (?, ?, ?) ON CONFLICT(thread_id, id) DO UPDATE SET json = excluded.json").run(threadId, message.id, owner);
+    else if (before) this.statement("DELETE FROM owner_lines WHERE thread_id = ? AND id = ?").run(threadId, message.id);
     if (message.role === "bot" && message.kind === "text" && typeof message.text === "string") {
       const fromBot = typeof message.from?.botId === "string" ? message.from.botId : "";
       this.statement(
@@ -285,7 +335,7 @@ export class ChatIndex {
   }
 
   private forgetOne(threadId: string): void {
-    for (const table of ["chats", "seen", "tails", "leaves", "senders", "marks", "cards", "refs", "bot_said"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
+    for (const table of ["chats", "seen", "tails", "leaves", "senders", "marks", "cards", "refs", "bot_said", "owner_lines", "open_lines"]) this.statement(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId);
   }
 
   isFed(threadId: string): boolean {
@@ -323,6 +373,15 @@ export class ChatIndex {
   openCards(): IndexedCard[] {
     return (this.statement("SELECT thread_id, json FROM cards ORDER BY rowid").all() as Array<{ thread_id: string; json: string }>)
       .map((row) => ({ threadId: row.thread_id, json: row.json }));
+  }
+
+  openInLast(threadId: string, limit: number): boolean {
+    const count = this.stats(threadId).count;
+    return this.statement("SELECT 1 FROM open_lines WHERE thread_id = ? AND ord > ? LIMIT 1").get(threadId, count - limit) !== undefined;
+  }
+
+  ownerLines(threadId: string): string[] {
+    return (this.statement("SELECT json FROM owner_lines WHERE thread_id = ? ORDER BY rowid").all(threadId) as Array<{ json: string }>).map((row) => row.json);
   }
 
   referencing(name: string): string[] {

@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
@@ -11,6 +11,7 @@ import { ReplyDiskReserve } from "./laterdog/reply-disk-reserve.ts";
 import { rollbackQuietly } from "./laterdog/safe-rollback.ts";
 import { ensureNativeRuns, deleteNativeRuns } from "./laterdog/native-run-store.ts";
 import { ensureHistoryOutbox, noteHistoryChat, noteHistoryMessage } from "./laterdog/history-outbox-db.ts";
+import { HOME_STATE_FILE, MESSAGES_WINDOW_FILE, ensureStateMeta, mergeWindow, messagesComeLater, moveStateBack, moveStateIn, noteWindowDrop, type MirrorPlace, type MovedRows, type WindowMerge } from "./laterdog/home-state-db.ts";
 import type { IndexReads } from "./laterdog/chat-index-reads.ts";
 import type { ChatIndex } from "./laterdog/chat-index.ts";
 import { MessageSearchWorker, WITHIN_BUDGET, type ReadQuery } from "./message-search-worker.ts";
@@ -67,18 +68,104 @@ export function watchMessageWrites(next: MessageWrites | null): void {
 }
 let closingSearch: Promise<void> = Promise.resolve();
 
-function open(): DatabaseSync {
-  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  const file = DB_FILE();
-  closeSync(openSync(file, "a", 0o600));
+const STATE_FILE = () => join(DATA_DIR, HOME_STATE_FILE);
+const WINDOW_FILE = () => join(DATA_DIR, MESSAGES_WINDOW_FILE);
+
+let mirrorPlace: MirrorPlace = "messages";
+let windowOpenedAt: number | null = null;
+let windowWatch: ReturnType<typeof setInterval> | null = null;
+let arrived: (() => void) | null = null;
+let mirrorArrival: Promise<void> = Promise.resolve();
+const homeState = {
+  moved: null as MovedRows | null,
+  merged: null as (WindowMerge & { at: number; windowMs: number }) | null,
+  windowReads: 0,
+  windowRefused: 0,
+  windowCallers: new Map<string, number>(),
+  lastError: null as string | null,
+};
+
+export class HistoryMirrorRestoring extends Error {
+  readonly status = 503;
+}
+
+export function messagesMirrorReady(): boolean {
+  db();
+  return mirrorPlace === "messages";
+}
+
+export function whenMessagesMirrorReady(): Promise<void> {
+  db();
+  return mirrorArrival;
+}
+
+export function homeStateStatus() {
+  return {
+    mirror: mirrorPlace,
+    windowSince: windowOpenedAt,
+    moved: homeState.moved,
+    merged: homeState.merged,
+    windowReads: homeState.windowReads,
+    windowRefused: homeState.windowRefused,
+    windowCallers: [...homeState.windowCallers].sort((a, b) => b[1] - a[1]).slice(0, 8),
+    lastError: homeState.lastError,
+  };
+}
+
+function callerKey(): string {
+  const names = (new Error().stack ?? "").split("\n").slice(3, 8)
+    .map((line) => /^\s*at (?:async )?([^\s(]+)/.exec(line)?.[1] ?? "?");
+  return names.slice(0, 3).join(" < ").slice(0, 160) || "unknown";
+}
+
+function noteWindowRead(refused: boolean): void {
+  if (refused) homeState.windowRefused += 1;
+  else homeState.windowReads += 1;
+  const key = callerKey();
+  if (homeState.windowCallers.size < 200 || homeState.windowCallers.has(key)) homeState.windowCallers.set(key, (homeState.windowCallers.get(key) ?? 0) + 1);
+}
+
+function mirrorForRead(): DatabaseSync {
+  const database = db();
+  if (mirrorPlace === "window") noteWindowRead(false);
+  return database;
+}
+
+function watchForMessages(): void {
+  if (windowWatch) return;
+  mirrorArrival = new Promise<void>((resolve) => { arrived = resolve; });
+  windowWatch = setInterval(() => {
+    if (!existsSync(DB_FILE()) || transactionDepth > 0) return;
+    try {
+      takeArrivedMessages();
+    } catch (error) {
+      homeState.lastError = (error as Error).message;
+    }
+  }, 500);
+  windowWatch.unref?.();
+}
+
+function takeArrivedMessages(): void {
+  if (windowWatch) clearInterval(windowWatch);
+  windowWatch = null;
+  const since = windowOpenedAt;
   try {
-    chmodSync(file, 0o600);
+    handle?.close();
   } catch {}
-  const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA synchronous = NORMAL");
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS messages (
+  handle = null;
+  handlePath = null;
+  db();
+  if (homeState.merged && since !== null) homeState.merged.windowMs = Date.now() - since;
+  windowOpenedAt = null;
+  arrived?.();
+  arrived = null;
+}
+
+function ensureMirrorTables(database: DatabaseSync): void {
+  database.exec("PRAGMA mirror.journal_mode = WAL");
+  database.exec("PRAGMA mirror.synchronous = NORMAL");
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS mirror.messages (
       thread_id TEXT NOT NULL,
       id TEXT NOT NULL,
       at INTEGER NOT NULL,
@@ -88,14 +175,30 @@ function open(): DatabaseSync {
       json TEXT NOT NULL,
       PRIMARY KEY (thread_id, id)
     );
-    CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
-    CREATE INDEX IF NOT EXISTS messages_cards ON messages(thread_id) WHERE kind = 'options';
-    CREATE INDEX IF NOT EXISTS messages_waiting_ask ON messages(thread_id) WHERE json_extract(json, '$.needsYou.status') = 'waiting';
-    CREATE TABLE IF NOT EXISTS thread_state (
+    CREATE INDEX IF NOT EXISTS mirror.messages_thread ON messages(thread_id);
+    CREATE INDEX IF NOT EXISTS mirror.messages_cards ON messages(thread_id) WHERE kind = 'options';
+    CREATE INDEX IF NOT EXISTS mirror.messages_waiting_ask ON messages(thread_id) WHERE json_extract(json, '$.needsYou.status') = 'waiting';
+    CREATE TABLE IF NOT EXISTS mirror.thread_state (
       thread_id TEXT PRIMARY KEY,
       active_leaf_id TEXT
     );
-    CREATE TABLE IF NOT EXISTS chat_followups (
+  `);
+  ensureRecallIndex(database);
+  ensureMemoryIndex(database);
+}
+
+function open(): DatabaseSync {
+  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  const file = STATE_FILE();
+  closeSync(openSync(file, "a", 0o600));
+  try {
+    chmodSync(file, 0o600);
+  } catch {}
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA synchronous = NORMAL");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS main.chat_followups (
       id TEXT PRIMARY KEY,
       kind TEXT NOT NULL,
       owner_id TEXT NOT NULL,
@@ -104,20 +207,20 @@ function open(): DatabaseSync {
       status TEXT NOT NULL,
       payload TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS chat_followups_receipt ON chat_followups(kind, owner_id, thread_id, send_id);
-    CREATE TABLE IF NOT EXISTS search_index_outbox (
+    CREATE INDEX IF NOT EXISTS main.chat_followups_receipt ON chat_followups(kind, owner_id, thread_id, send_id);
+    CREATE TABLE IF NOT EXISTS main.search_index_outbox (
       kind TEXT NOT NULL,
       a TEXT NOT NULL,
       b TEXT NOT NULL,
       PRIMARY KEY (kind, a, b)
     );
-    CREATE TABLE IF NOT EXISTS search_index_coverage (
+    CREATE TABLE IF NOT EXISTS main.search_index_coverage (
       home TEXT NOT NULL,
       chat TEXT NOT NULL,
       target TEXT NOT NULL,
       PRIMARY KEY (home, chat, target)
     );
-    CREATE TABLE IF NOT EXISTS command_receipts (
+    CREATE TABLE IF NOT EXISTS main.command_receipts (
       kind TEXT NOT NULL,
       key TEXT NOT NULL,
       at INTEGER NOT NULL,
@@ -125,16 +228,50 @@ function open(): DatabaseSync {
       PRIMARY KEY (kind, key)
     );
   `);
-  ensureRecallIndex(db);
-  ensureMemoryIndex(db);
   ensureNativeRuns(db);
   ensureHistoryOutbox(db);
+  ensureStateMeta(db);
+  const later = messagesComeLater(process.env, DB_FILE());
+  if (later) {
+    mirrorPlace = "window";
+    windowOpenedAt ??= Date.now();
+    db.prepare("ATTACH DATABASE ? AS mirror").run(WINDOW_FILE());
+    ensureMirrorTables(db);
+    watchForMessages();
+    return db;
+  }
+  closeSync(openSync(DB_FILE(), "a", 0o600));
+  try {
+    chmodSync(DB_FILE(), 0o600);
+  } catch {}
+  db.prepare("ATTACH DATABASE ? AS mirror").run(DB_FILE());
+  ensureMirrorTables(db);
+  if (existsSync(WINDOW_FILE())) {
+    const merge = mergeWindow(DB_FILE(), WINDOW_FILE(), file);
+    homeState.merged = { ...merge, at: Date.now(), windowMs: homeState.merged?.windowMs ?? 0 };
+    console.log(`[home-state] the chats written while messages.db came back are in it now: ${merge.messages} message(s), ${merge.chats} chat(s), ${merge.memoryFiles} memory file(s), ${merge.drops} removal(s)`);
+  }
+  const moved = moveStateIn(db, "mirror");
+  if (moved.rows) {
+    homeState.moved = moved;
+    console.log(`[home-state] moved ${moved.rows} row(s) of ${moved.tables} queue, receipt and run table(s) out of messages.db into ${HOME_STATE_FILE}`);
+  }
+  mirrorPlace = "messages";
   return db;
+}
+
+export function moveHomeStateBack(): MovedRows {
+  const database = db();
+  if (mirrorPlace !== "messages") throw new HistoryMirrorRestoring("messages.db is still coming back");
+  const moved = moveStateBack(database, "mirror");
+  database.prepare("DELETE FROM main.state_meta WHERE key = 'moved'").run();
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(`${STATE_FILE()}${suffix}`, { force: true });
+  return moved;
 }
 
 function ensureMemoryIndex(db: DatabaseSync): void {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS memory_files (
+    CREATE TABLE IF NOT EXISTS mirror.memory_files (
       bot_id TEXT NOT NULL,
       path TEXT NOT NULL,
       text TEXT NOT NULL,
@@ -142,16 +279,16 @@ function ensureMemoryIndex(db: DatabaseSync): void {
       bytes INTEGER NOT NULL,
       PRIMARY KEY (bot_id, path)
     );
-    CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+    CREATE VIRTUAL TABLE IF NOT EXISTS mirror.memory_fts USING fts5(
       text, content='memory_files', content_rowid='rowid', tokenize='unicode61'
     );
-    CREATE TRIGGER IF NOT EXISTS memory_fts_ai AFTER INSERT ON memory_files BEGIN
+    CREATE TRIGGER IF NOT EXISTS mirror.memory_fts_ai AFTER INSERT ON memory_files BEGIN
       INSERT INTO memory_fts(rowid, text) VALUES (new.rowid, new.text);
     END;
-    CREATE TRIGGER IF NOT EXISTS memory_fts_ad AFTER DELETE ON memory_files BEGIN
+    CREATE TRIGGER IF NOT EXISTS mirror.memory_fts_ad AFTER DELETE ON memory_files BEGIN
       INSERT INTO memory_fts(memory_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
     END;
-    CREATE TRIGGER IF NOT EXISTS memory_fts_au AFTER UPDATE ON memory_files BEGIN
+    CREATE TRIGGER IF NOT EXISTS mirror.memory_fts_au AFTER UPDATE ON memory_files BEGIN
       INSERT INTO memory_fts(memory_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
       INSERT INTO memory_fts(rowid, text) VALUES (new.rowid, new.text);
     END;
@@ -169,11 +306,11 @@ export function describeMissingFts5(error: unknown): Error | null {
 
 function ensureRecallIndex(db: DatabaseSync): void {
   const existed = db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'")
+    .prepare("SELECT 1 FROM mirror.sqlite_master WHERE type = 'table' AND name = 'messages_fts'")
     .get();
   try {
     db.exec(`
-      CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+      CREATE VIRTUAL TABLE IF NOT EXISTS mirror.messages_fts USING fts5(
         text, content='messages', content_rowid='rowid', tokenize='unicode61'
       );
     `);
@@ -181,18 +318,18 @@ function ensureRecallIndex(db: DatabaseSync): void {
     throw describeMissingFts5(error) ?? error;
   }
   db.exec(`
-    CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+    CREATE TRIGGER IF NOT EXISTS mirror.messages_fts_ai AFTER INSERT ON messages BEGIN
       INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
     END;
-    CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+    CREATE TRIGGER IF NOT EXISTS mirror.messages_fts_ad AFTER DELETE ON messages BEGIN
       INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
     END;
-    CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE ON messages BEGIN
+    CREATE TRIGGER IF NOT EXISTS mirror.messages_fts_au AFTER UPDATE ON messages BEGIN
       INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
       INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
     END;
   `);
-  if (!existed) db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
+  if (!existed) db.exec("INSERT INTO mirror.messages_fts(messages_fts) VALUES ('rebuild')");
 }
 
 const UPSERT_MESSAGE =
@@ -210,14 +347,14 @@ function statement(database: DatabaseSync, sql: string): StatementSync {
 }
 
 function db(): DatabaseSync {
-  if (handle && handlePath === DB_FILE() && existsSync(DB_FILE())) return handle;
+  if (handle && handlePath === STATE_FILE() && existsSync(STATE_FILE()) && (mirrorPlace === "window" || existsSync(DB_FILE()))) return handle;
   try {
     handle?.close();
   } catch {}
   replyReserve.close();
   handle = open();
   replyReserve.prepare(DATA_DIR);
-  handlePath = DB_FILE();
+  handlePath = STATE_FILE();
   return handle;
 }
 
@@ -381,7 +518,30 @@ function noteMirrorRead(): void {
   if (mirrorReadCallers.size < 200 || mirrorReadCallers.has(key)) mirrorReadCallers.set(key, (mirrorReadCallers.get(key) ?? 0) + 1);
 }
 
+function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRows {
+  const tail = indexReads?.index.isFed(threadId) ? indexReads.index.tail(threadId, limit) : null;
+  if (tail && (limit < WHOLE_CHAT || !tail.hasMore)) {
+    noteWindowRead(false);
+    return { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf, hasMore: tail.hasMore };
+  }
+  noteWindowRead(true);
+  throw new HistoryMirrorRestoring(`this chat is not readable yet: the home is still bringing back its chat history`);
+}
+
+const WHOLE_CHAT = Number.MAX_SAFE_INTEGER;
+
+function wholeChatFromIndex(index: ChatIndex, threadId: string): ThreadRows | undefined {
+  const tail = index.tail(threadId, WHOLE_CHAT);
+  return tail && !tail.hasMore ? { messages: tail.rows.map((json) => rowToMessage({ json })), activeLeafId: tail.leaf } : undefined;
+}
+
 export function readThread(threadId: string, legacyFile: string): ThreadRows {
+  if (db() && mirrorPlace === "window") return wholeChatWhileRestoring(threadId, WHOLE_CHAT);
+  if (indexReads && indexReads.mode !== "off") return indexReads.answer("whole", [threadId], () => readThreadHere(threadId, legacyFile), (index) => wholeChatFromIndex(index, threadId));
+  return readThreadHere(threadId, legacyFile);
+}
+
+function readThreadHere(threadId: string, legacyFile: string): ThreadRows {
   noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid")
     .all(threadId) as Array<{ json: string }>;
@@ -402,7 +562,7 @@ export function hasPendingRequest(threadId: string, legacyFile: string): boolean
 }
 
 function hasPendingRequestHere(threadId: string, legacyFile: string): boolean {
-  const database = db();
+  const database = mirrorForRead();
   const pending = database.prepare(
     "SELECT 1 FROM messages WHERE thread_id = ? AND role = 'user' " +
     "AND json_extract(json, '$.requestPending') = 1 AND json_extract(json, '$.requestCancelled') IS NOT 1 LIMIT 1",
@@ -418,9 +578,13 @@ export function threadHasWaitingAsk(threadId: string): boolean | null {
 }
 
 function threadHasWaitingAskHere(threadId: string): boolean | null {
-  const database = db();
+  const database = mirrorForRead();
   if (statement(database, "SELECT 1 FROM messages WHERE thread_id = ? AND json_extract(json, '$.needsYou.status') = 'waiting' LIMIT 1").get(threadId)) return true;
   return statement(database, "SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(threadId) ? false : null;
+}
+
+export function openInTail(threadId: string, limit: number, local: () => boolean): boolean {
+  return indexReads && indexReads.mode !== "off" ? indexReads.answer("open", [threadId], local, (index) => index.openInLast(threadId, limit)) : local();
 }
 
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
@@ -432,6 +596,7 @@ export function readThreadTail(threadId: string, legacyFile: string, limit: numb
 }
 
 function readThreadTailHere(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
+  if (db() && mirrorPlace === "window") return wholeChatWhileRestoring(threadId, limit);
   noteMirrorRead();
   const rows = statement(db(), "SELECT json FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT ?")
     .all(threadId, limit + 1) as Array<{ json: string }>;
@@ -486,12 +651,13 @@ export function insertMessage(threadId: string, message: Message): void {
   const json = JSON.stringify(message);
   statement(database, UPSERT_MESSAGE)
     .run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, json);
-  if (historyOutbox) noteHistoryMessage(database, threadId, message.id);
+  if (historyOutbox) noteHistoryMessage(database, threadId, message.id, json, message.at);
   rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);
 }
 
 export function importThread(threadId: string, messages: Message[], activeLeafId: string | null): void {
+  if (db() && mirrorPlace === "window") throw new HistoryMirrorRestoring("chats can be imported once the home has brought back its chat history");
   transaction((database) => {
     if (statement(database, "SELECT 1 FROM messages WHERE thread_id = ? LIMIT 1").get(threadId) ||
         statement(database, "SELECT 1 FROM thread_state WHERE thread_id = ?").get(threadId)) {
@@ -520,9 +686,11 @@ export function updateMessage(threadId: string, message: Message): void {
   let changed = false;
   writeMessage(message, () => {
     const database = db();
-    changed = Number(statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
-      .run(message.at, message.role, message.kind, message.text ?? null, json, threadId, message.id).changes) > 0;
-    if (historyOutbox) noteHistoryMessage(database, threadId, message.id);
+    changed = mirrorPlace === "window"
+      ? Number(statement(database, UPSERT_MESSAGE).run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, json).changes) > 0
+      : Number(statement(database, "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
+        .run(message.at, message.role, message.kind, message.text ?? null, json, threadId, message.id).changes) > 0;
+    if (historyOutbox && changed) noteHistoryMessage(database, threadId, message.id, json, message.at);
   });
   if (changed) rowWatch?.put(threadId, message, json);
   writes?.message(threadId, message.id);
@@ -540,7 +708,7 @@ export function openPermissionCards(): Array<{ threadId: string; message: Messag
 }
 
 function openPermissionCardsHere(): Array<{ threadId: string; message: Message }> {
-  const rows = db()
+  const rows = mirrorForRead()
     .prepare(
       "SELECT thread_id, json FROM messages " +
       "WHERE kind = 'options' AND json_extract(json, '$.card.requestType') = 'permission' " +
@@ -559,7 +727,7 @@ export function openRequestCards(tools: readonly string[]): Array<{ threadId: st
 }
 
 function openRequestCardsHere(tools: readonly string[]): Array<{ threadId: string; message: Message }> {
-  const rows = db()
+  const rows = mirrorForRead()
     .prepare(
       "SELECT thread_id, json FROM messages " +
       `WHERE kind = 'options' AND json_extract(json, '$.card.tool') IN (${tools.map(() => "?").join(", ")}) ` +
@@ -577,7 +745,7 @@ export function questionCardsCountingDown(): Array<{ threadId: string; message: 
 }
 
 function questionCardsCountingDownHere(): Array<{ threadId: string; message: Message }> {
-  const rows = db()
+  const rows = mirrorForRead()
     .prepare(
       "SELECT thread_id, json FROM messages " +
       "WHERE kind = 'options' AND json_extract(json, '$.card.autoAnswerAt') IS NOT NULL",
@@ -612,10 +780,11 @@ function latestAtsWhere(threadIds: readonly string[], condition: string): Map<st
   const ids = [...new Set(threadIds.filter((id) => id.length > 0))];
   const out = new Map<string, number>();
   const chunk = 400;
+  const database = mirrorForRead();
   for (let i = 0; i < ids.length; i += chunk) {
     const slice = ids.slice(i, i + chunk);
     const placeholders = slice.map(() => "?").join(", ");
-    const rows = db()
+    const rows = database
       .prepare(`SELECT thread_id, MAX(at) AS at FROM messages WHERE thread_id IN (${placeholders}) ${condition} GROUP BY thread_id`)
       .all(...slice) as Array<{ thread_id: string; at: number }>;
     for (const row of rows) {
@@ -631,6 +800,7 @@ export function deleteThread(threadId: string): void {
     statement(connection, "DELETE FROM chat_followups WHERE thread_id = ?").run(threadId);
     statement(connection, "DELETE FROM messages WHERE thread_id = ?").run(threadId);
     statement(connection, "DELETE FROM thread_state WHERE thread_id = ?").run(threadId);
+    if (mirrorPlace === "window") noteWindowDrop(connection, "chat", threadId);
     if (historyOutbox) noteHistoryChat(connection, threadId, true);
   });
   rowWatch?.drop(threadId);
@@ -653,17 +823,17 @@ export function threadsReferencing(fragment: string): string[] {
 }
 
 function threadsReferencingHere(fragment: string): string[] {
-  const rows = statement(db(), "SELECT DISTINCT thread_id FROM messages WHERE instr(json, ?) > 0").all(fragment) as Array<{ thread_id: string }>;
+  const rows = statement(mirrorForRead(), "SELECT DISTINCT thread_id FROM messages WHERE instr(json, ?) > 0").all(fragment) as Array<{ thread_id: string }>;
   return rows.map((row) => row.thread_id);
 }
 
 export function searchMessages(query: string, limit = 40, threadId?: string): SearchHit[] {
-  return searchMessagesInDatabase(db(), query, limit, threadId);
+  return searchMessagesInDatabase(mirrorForRead(), query, limit, threadId);
 }
 
-export function searchMessagesAsync(query: string, limit = 40, threadId?: string): Promise<SearchHit[]> {
-  if (!query.trim()) return Promise.resolve([]);
-  db();
+export async function searchMessagesAsync(query: string, limit = 40, threadId?: string): Promise<SearchHit[]> {
+  if (!query.trim()) return [];
+  await whenMessagesMirrorReady();
   searchWorker ??= new MessageSearchWorker(DB_FILE());
   return searchWorker.search(query, limit, threadId);
 }
@@ -691,7 +861,7 @@ export function readMessageText(
   threadId: string,
   messageId: string,
 ): { threadId: string; messageId: string; at: number; role: string; text: string; from?: string; peer?: string } | null {
-  const row = db()
+  const row = mirrorForRead()
     .prepare(
       "SELECT at, role, text, json_extract(json, '$.from.name') AS from_name, " +
         "json_extract(json, '$.peerAsk.name') AS peer_name FROM messages " +
@@ -776,7 +946,7 @@ function recallHits(rows: RecallRow[]): RecallHit[] {
 }
 
 function readHere<T>(read: ReadQuery | null): T[] {
-  return read ? db().prepare(read.sql).all(...read.params) as T[] : [];
+  return read ? mirrorForRead().prepare(read.sql).all(...read.params) as T[] : [];
 }
 
 export const RECALL_BUDGET_MS = 3_000;
@@ -786,9 +956,9 @@ async function readOffThread<T>(read: ReadQuery | null): Promise<T[]> {
   return (await readAllOffThread([read]))[0] as T[];
 }
 
-function readAllOffThread(reads: ReadQuery[]): Promise<unknown[][]> {
-  if (!reads.length) return Promise.resolve([]);
-  db();
+async function readAllOffThread(reads: ReadQuery[]): Promise<unknown[][]> {
+  if (!reads.length) return [];
+  await whenMessagesMirrorReady();
   recallWorker ??= new MessageSearchWorker(DB_FILE(), RECALL_BUDGET_MS);
   return recallWorker.read(reads);
 }
@@ -858,7 +1028,7 @@ export function latestSaidByBot(threadIds: readonly string[], botId: string, sin
 
 function latestSaidByBotHere(threadIds: readonly string[], botId: string, since: number, limit: number): ThreadLatest[] {
   const placeholders = threadIds.map(() => "?").join(", ");
-  const rows = statement(db(),
+  const rows = statement(mirrorForRead(),
       "SELECT thread_id, id, at, head FROM (" +
         "SELECT m.thread_id, m.id, m.at, substr(m.text, 1, 400) AS head, " +
         "ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC) AS rn " +
@@ -893,13 +1063,15 @@ export function indexMemoryFile(botId: string, path: string, text: string, stat:
 }
 
 export function removeMemoryFile(botId: string, path: string): void {
-  statement(db(), "DELETE FROM memory_files WHERE bot_id = ? AND path = ?").run(botId, path);
+  const database = db();
+  statement(database, "DELETE FROM memory_files WHERE bot_id = ? AND path = ?").run(botId, path);
+  if (mirrorPlace === "window") noteWindowDrop(database, "memory", botId, path);
   writes?.memory(botId, path);
 }
 
-export function readForIndex(reads: ReadQuery[]): Promise<unknown[][]> {
-  if (!reads.length) return Promise.resolve([]);
-  db();
+export async function readForIndex(reads: ReadQuery[]): Promise<unknown[][]> {
+  if (!reads.length) return [];
+  await whenMessagesMirrorReady();
   indexWorker ??= new MessageSearchWorker(DB_FILE(), 10_000);
   return indexWorker.read(reads);
 }
@@ -938,7 +1110,7 @@ export const indexCoverageTable = {
 };
 
 export function indexedMemoryFiles(botId: string): MemoryFileStat[] {
-  const rows = statement(db(), "SELECT path, mtime_ms, bytes FROM memory_files WHERE bot_id = ?")
+  const rows = statement(mirrorForRead(), "SELECT path, mtime_ms, bytes FROM memory_files WHERE bot_id = ?")
     .all(botId) as Array<{ path: string; mtime_ms: number; bytes: number }>;
   return rows.map((row) => ({ path: row.path, mtimeMs: row.mtime_ms, bytes: row.bytes }));
 }
@@ -990,6 +1162,13 @@ export async function closeMessageSearch(): Promise<void> {
 }
 
 export function closeMessageDb(): void {
+  if (windowWatch) clearInterval(windowWatch);
+  windowWatch = null;
+  arrived?.();
+  arrived = null;
+  mirrorArrival = Promise.resolve();
+  mirrorPlace = "messages";
+  windowOpenedAt = null;
   replyReserve.close();
   void closeMessageSearch();
   try {
@@ -1003,11 +1182,12 @@ export const VACUUM_MIN_FREE_BYTES = 64 * 1024 * 1024;
 
 export function reclaimFreePages(diskFreeBytes: number, minFree = VACUUM_MIN_FREE_BYTES): number {
   const database = db();
-  const pageSize = Number((statement(database, "PRAGMA page_size").get() as { page_size: number }).page_size);
-  const pages = Number((statement(database, "PRAGMA page_count").get() as { page_count: number }).page_count);
-  const free = Number((statement(database, "PRAGMA freelist_count").get() as { freelist_count: number }).freelist_count);
+  if (mirrorPlace !== "messages") return 0;
+  const pageSize = Number((statement(database, "PRAGMA mirror.page_size").get() as { page_size: number }).page_size);
+  const pages = Number((statement(database, "PRAGMA mirror.page_count").get() as { page_count: number }).page_count);
+  const free = Number((statement(database, "PRAGMA mirror.freelist_count").get() as { freelist_count: number }).freelist_count);
   const reclaimable = free * pageSize;
   if (reclaimable < minFree || diskFreeBytes < pages * pageSize) return 0;
-  database.exec("VACUUM");
+  database.exec("VACUUM mirror");
   return reclaimable;
 }

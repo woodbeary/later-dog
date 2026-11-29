@@ -18,13 +18,14 @@ import {
   openPermissionCards,
   openRequestCards,
   questionCardsCountingDown,
+  readThread,
   readThreadTail,
   threadHasWaitingAsk,
   threadsReferencing,
   updateMessage,
   watchMessageRows,
 } from "../message-db.ts";
-import type { Message } from "../store.ts";
+import { Store, type Message } from "../store.ts";
 import { ChatIndex } from "./chat-index.ts";
 import { ChatIndexFeeder, IndexReads } from "./chat-index-reads.ts";
 
@@ -118,6 +119,39 @@ describe("the home's small chat index", () => {
     expect(readThreadTail("t", "/nope", 240)).toEqual(local240);
     expect(readThreadTail("t", "/nope", 0)).toEqual(readThreadTail("t", "/nope", 0));
     expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 1 });
+  });
+
+  it("reads a whole chat from its kept tail when the tail holds all of it, and a longer chat from the home's database", () => {
+    const { reads } = homeIndex(["s", "l"]);
+    reads.setMode("off");
+    for (let i = 1; i <= 3; i += 1) appendMessage("s", msg(`s${i}`, i, { parentId: i > 1 ? `s${i - 1}` : null } as Partial<Message>));
+    for (let i = 1; i <= 250; i += 1) appendMessage("l", msg(`l${i}`, i, { parentId: i > 1 ? `l${i - 1}` : null } as Partial<Message>));
+    const small = readThread("s", "/nope");
+    const long = readThread("l", "/nope");
+    reads.setMode("compare");
+    readThread("s", "/nope");
+    expect(reads.state()).toMatchObject({ compared: 1, same: 1, differed: 0 });
+    reads.setMode("on");
+    expect(readThread("s", "/nope")).toEqual(small);
+    expect(readThread("l", "/nope")).toEqual(long);
+    expect(reads.state()).toMatchObject({ fromIndex: 1, fellBack: 1 });
+    expect(reads.state().fellBackBy.whole).toEqual({ notFed: 0, unanswered: 1 });
+  });
+
+  it("answers whether a chat has a card waiting on someone among its last messages, the same as reading those messages", () => {
+    const { reads } = homeIndex(["w"]);
+    reads.setMode("off");
+    appendMessage("w", msg("w1", 1, { role: "bot", kind: "options", text: null, card: { requestId: "r1", tool: "mac_run" } } as unknown as Partial<Message>));
+    for (let i = 2; i <= 50; i += 1) appendMessage("w", msg(`w${i}`, i, { parentId: `w${i - 1}` } as Partial<Message>));
+    const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+    const local = [store.openInTail("w", 40), store.openInTail("w", 60)];
+    expect(local).toEqual([false, true]);
+    reads.setMode("on");
+    const fresh = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+    expect([fresh.openInTail("w", 40), fresh.openInTail("w", 60)]).toEqual(local);
+    updateMessage("w", msg("w1", 1, { role: "bot", kind: "options", text: null, card: { requestId: "r1", tool: "mac_run", answered: "allow" } } as unknown as Partial<Message>));
+    expect(new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" })).openInTail("w", 60)).toBe(false);
+    expect(reads.state().fellBackBy.open).toBeUndefined();
   });
 
   it("remembers who last wrote in a chat as a person, leaving out dogs' asks", () => {

@@ -153,6 +153,53 @@ it("runs a chosen dog's Claude turn on its computer with the same model and sess
   await instance.dispose?.();
 }, 60_000);
 
+it("replays the kept conversation on a computer the turn must run on instead of forking a session only the home holds, and forks on the home", async () => {
+  ensureDirs();
+  const base = realpathSync(mkdtempSync("/tmp/ldclaude-fork-"));
+  scratch.push(base);
+  const cwd = join(base, "work"); const config = join(base, "config"); const remoteRoot = join(base, "remote"); const remoteBase = join(base, "rb");
+  for (const dir of [cwd, config, remoteRoot]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(config, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3600_000 } }));
+  const cli = fakePackage(join(base, "lib"));
+  const remoteBin = join(remoteBase, "cli", "claude-code-2.1.316", "node_modules", ".bin");
+  mkdirSync(remoteBin, { recursive: true });
+  writeFileSync(join(remoteBin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CLI}" "$@"\n`);
+  chmodSync(join(remoteBin, "claude"), 0o755);
+  symlinkSync(process.execPath, join(remoteBin, "node"));
+  const opened: string[] = [];
+  setEngineOpener({ proxyPath: PROXY, remoteBase, open: async (botId, plan) => { opened.push(botId); return fakeRelay(plan, remoteRoot); } });
+  vi.spyOn(placement, "remoteEngineChoice").mockImplementation((_dir, botId) => botId === "dog-required"
+    ? { botId, computer: true, fromEnvironment: false, required: true }
+    : { botId, computer: true, fromEnvironment: false });
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const instance = await ClaudeDriver.create({ instanceId: "claude-fork-placement", displayName: "Claude", enabled: true,
+    environment: { CLAUDE_CONFIG_DIR: config, FAKE_CLAUDE_VERSION: "2.1.316" }, config: { cli, permissionMode: "acceptEdits" } });
+  onTestFinished(() => instance.dispose());
+  const recorder = recordEvents(instance.adapter);
+  const fork = { session: "33333333-2222-4333-8444-555555555555", at: "kept-entry" };
+
+  const remoteDump = join(base, "remote-dump.json");
+  process.env.FAKE_CLAUDE_DUMP = remoteDump;
+  await instance.adapter.sendTurn({ threadId: "required-thread", botId: "dog-required", text: "edited ask", sessionReset: true, fork, recoveryText: "KEPT CONVERSATION then edited ask", cwd });
+  expect(await recorder.until((event) => event.type === "turn.completed" && event.threadId === "required-thread")).toMatchObject({ ok: true });
+  const remote = JSON.parse(readFileSync(remoteDump, "utf8"));
+  expect(opened).toEqual(["dog-required"]);
+  expect(remote.cwd).toBe(`${remoteRoot}${cwd}`);
+  expect(remote.argv).not.toContain("--fork-session");
+  expect(remote.argv).not.toContain("--resume");
+  expect(remote.prompt.message.content).toBe("KEPT CONVERSATION then edited ask");
+
+  const homeDump = join(base, "home-dump.json");
+  process.env.FAKE_CLAUDE_DUMP = homeDump;
+  await instance.adapter.sendTurn({ threadId: "chosen-thread", botId: "dog-chosen", text: "edited ask", sessionReset: true, fork, recoveryText: "KEPT CONVERSATION then edited ask", cwd });
+  await recorder.until((event) => event.type === "turn.completed" && event.threadId === "chosen-thread");
+  const home = JSON.parse(readFileSync(homeDump, "utf8"));
+  expect(opened).toEqual(["dog-required"]);
+  expect(home.cwd).toBe(cwd);
+  expect(home.argv.slice(home.argv.indexOf("--resume"), home.argv.indexOf("--resume") + 3)).toEqual(["--resume", fork.session, "--fork-session"]);
+  expect(home.argv[home.argv.indexOf("--resume-session-at") + 1]).toBe("kept-entry");
+}, 60_000);
+
 it("places a dog launched by bare name through PATH, as on a Linux Cloud home, and moves a warm engine when its placement changes", async () => {
   ensureDirs();
   const base = realpathSync(mkdtempSync("/tmp/ldclaude-"));

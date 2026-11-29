@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { ARCHIVE_CAPABILITY, WORK_FOLDER_PROGRAMS } from "../deploy/laterdog/home/runtime/archive-capability.mjs";
+import { ARCHIVE_CAPABILITY, MESSAGES_LATER_CAPABILITY, WORK_FOLDER_PROGRAMS } from "../deploy/laterdog/home/runtime/archive-capability.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
@@ -89,6 +89,7 @@ if (existsSync(join(root, "enterprise", "server", "index.ts"))) {
 const bundleHash = name => createHash("sha256").update(readFileSync(join(root, "dist-server", name))).digest("hex");
 writeFileSync(join(root, "dist-server", "cloud-home-capabilities.json"), JSON.stringify({
   logArchive: ARCHIVE_CAPABILITY,
+  messagesLater: MESSAGES_LATER_CAPABILITY,
   workFolders: 1,
   workFolderHashes: Object.fromEntries(WORK_FOLDER_PROGRAMS.map(name => [name, bundleHash(name)])),
   launcherSha256: bundleHash("cloud-home-start.js"),

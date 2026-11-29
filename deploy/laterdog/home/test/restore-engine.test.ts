@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { addressed, restore, restoredFirst, restorePlan, restoresLater, startRestore } from "../runtime/restore-engine.mjs";
+import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, addressed, messagesCanComeLater, restore, restoredFirst, restorePlan, restoresLater, startRestore } from "../runtime/restore-engine.mjs";
+import { takesMessagesLater } from "../runtime/archive-capability.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { parseManifest, snapshot } from "../runtime/sync.mjs";
 
@@ -276,5 +277,41 @@ describe("reaching the store from the engine", () => {
     expect(await addressed("http://state.r2/blobs/", resolve)).toEqual({ url: "http://172.16.0.9/blobs/", host: "state.r2" });
     expect(await addressed("http://127.0.0.1:4100/", resolve)).toEqual({ url: "http://127.0.0.1:4100/" });
     expect(looked).toEqual(["state.r2"]);
+  });
+});
+
+describe("a home whose queues and receipts live outside messages.db", () => {
+  it("starts without waiting for messages.db, which comes back first among the rest", async () => {
+    const source = home();
+    const state = new DatabaseSync(join(source, ".laterdog", "home-state.db"));
+    state.exec("create table chat_followups (id); insert into chat_followups values ('queued')");
+    state.close();
+    const { manifest } = await snapshot(source, memoryStore(), null, { scratch: folder() });
+    expect(messagesCanComeLater(manifest)).toBe(true);
+    const plan = restorePlan(manifest, { later: restoresLater(NOW, { messagesLater: true }) });
+    expect(plan.boot.files.map((entry: { path: string }) => entry.path)).not.toContain(MESSAGES_DB);
+    expect(plan.boot.files.map((entry: { path: string }) => entry.path)).toContain(".laterdog/home-state.db");
+    expect(plan.later.files[0].path).toBe(MESSAGES_DB);
+  });
+
+  it("keeps messages.db among the files needed to start for a home saved before the move", async () => {
+    const { manifest } = await savedHome();
+    expect(messagesCanComeLater(manifest)).toBe(false);
+    const plan = restorePlan(manifest, { later: restoresLater(NOW, { messagesLater: messagesCanComeLater(manifest) }) });
+    expect(plan.boot.files.map((entry: { path: string }) => entry.path)).toContain(MESSAGES_DB);
+  });
+
+  it("brings back the thousands of small files a home needs to start with more reads at once than the engine's default of 32", () => {
+    expect(BOOT_RESTORE_PARALLEL).toBe(96);
+  });
+
+  it("starts only a server that says it can wait for messages.db before it does", async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "cloud-home-start.js"), "");
+    expect(await takesMessagesLater(join(dir, "cloud-home-start.js"))).toBe(false);
+    writeFileSync(join(dir, "cloud-home-capabilities.json"), JSON.stringify({ logArchive: 4 }));
+    expect(await takesMessagesLater(join(dir, "cloud-home-start.js"))).toBe(false);
+    writeFileSync(join(dir, "cloud-home-capabilities.json"), JSON.stringify({ logArchive: 4, messagesLater: 1 }));
+    expect(await takesMessagesLater(join(dir, "cloud-home-start.js"))).toBe(true);
   });
 });
