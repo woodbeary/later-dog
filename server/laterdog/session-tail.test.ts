@@ -19,7 +19,7 @@ function chatObject() {
   } });
   const appended: number[] = [];
   const kinds: string[] = [];
-  const fetch = (async (_url: string, init: RequestInit) => {
+  const answer = (async (_url: string, init: RequestInit): Promise<Response> => {
     const token = String(new Headers(init.headers).get("authorization")).replace(/^Bearer /, "");
     const check = verifyCapabilitySync(capabilitySecret(SECRET), token, { home: HOME, now: Date.now() });
     if (!check.ok) return Response.json({ error: "capability" }, { status: 401 });
@@ -29,8 +29,8 @@ function chatObject() {
     appended.push(body.from);
     const result = await store.appendSession({ name: body.name, from: body.from, bytes: Buffer.from(body.data, "base64"), prefixHash: body.prefixHash, size: body.size, hash: body.hash });
     return Response.json(result, { status: result.ok ? 200 : 409 });
-  }) as typeof fetch;
-  return { store, fetch, appended, kinds };
+  }) as typeof globalThis.fetch;
+  return { store, fetch: answer, appended, kinds };
 }
 
 describe("keeping a chat's session tail with the chat", () => {
