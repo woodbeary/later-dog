@@ -1,10 +1,15 @@
 import { historyIdOk, jsonBytes, MAX_HISTORY_MESSAGE_BYTES } from "../../shared/history-object.ts";
-import { firstDifference, type HistoryChatRows } from "./history-reads.ts";
+
+export interface AuditRow {
+  id: string;
+  json: string;
+}
 
 export interface HistoryAuditOptions {
   chats(): string[];
-  objectChat(threadId: string): Promise<HistoryChatRows>;
-  localChat(threadId: string): Promise<HistoryChatRows>;
+  objectPage(threadId: string, after: number): Promise<{ rows: Array<AuditRow & { ord: number }>; more: boolean; leaf: string | null }>;
+  localPage(threadId: string, after: number): Promise<Array<AuditRow & { rowid: number }>>;
+  localLeaf(threadId: string): Promise<string | null>;
   pending(threadId: string): boolean;
   settle(threadId: string): Promise<void>;
   ready(): Promise<void>;
@@ -42,9 +47,7 @@ export interface HistoryAuditState {
 
 const KEPT_DIFFERENCES = 20;
 
-function sendableRows(chat: HistoryChatRows): HistoryChatRows {
-  return { rows: chat.rows.filter((row) => historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES), leaf: chat.leaf };
-}
+const sendable = (row: AuditRow) => historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES;
 
 export class HistoryAudit {
   private readonly options: HistoryAuditOptions;
@@ -125,24 +128,73 @@ export class HistoryAudit {
     for (let round = 0; round < 3; round += 1) {
       if (this.options.pending(threadId)) await this.options.settle(threadId).catch(() => {});
       if (this.options.pending(threadId)) continue;
-      const local = sendableRows(await this.options.localChat(threadId));
-      const remote = await this.options.objectChat(threadId);
+      const compared = await this.compare(threadId);
       if (this.options.pending(threadId)) continue;
-      const difference = firstDifference(local, remote);
-      if (difference && round < 2) continue;
+      if (compared.difference && round < 2) continue;
       pass.checked += 1;
-      pass.messages += local.rows.length;
+      pass.messages += compared.messages;
       this.totals.chatsChecked += 1;
-      this.totals.messagesCompared += local.rows.length;
-      if (!difference) {
+      this.totals.messagesCompared += compared.messages;
+      if (!compared.difference) {
         pass.same += 1;
         return;
       }
       pass.differed += 1;
       this.totals.differed += 1;
-      if (pass.differences.length < KEPT_DIFFERENCES) pass.differences.push({ threadId, detail: difference });
+      if (pass.differences.length < KEPT_DIFFERENCES) pass.differences.push({ threadId, detail: compared.difference });
       return;
     }
     pass.skipped += 1;
+  }
+
+  private async compare(threadId: string): Promise<{ messages: number; difference: string | null }> {
+    let local: AuditRow[] = [];
+    let remote: AuditRow[] = [];
+    let localAfter = Number.MIN_SAFE_INTEGER;
+    let remoteAfter = 0;
+    let localDone = false;
+    let remoteDone = false;
+    let remoteLeaf: string | null = null;
+    let lastLocal: string | null = null;
+    let lastRemote: string | null = null;
+    let messages = 0;
+    for (;;) {
+      if (!localDone && (local.length < 200 || remoteDone)) {
+        const page = await this.options.localPage(threadId, localAfter);
+        if (!page.length) localDone = true;
+        else {
+          localAfter = page.at(-1)!.rowid;
+          local = local.concat(page.filter(sendable));
+        }
+      }
+      if (!remoteDone && (remote.length < 200 || localDone)) {
+        const page = await this.options.objectPage(threadId, remoteAfter);
+        remoteLeaf = page.leaf;
+        if (page.rows.length) {
+          remoteAfter = page.rows.at(-1)!.ord;
+          remote = remote.concat(page.rows);
+        }
+        if (!page.more || !page.rows.length) remoteDone = true;
+      }
+      const pairs = Math.min(local.length, remote.length);
+      for (let index = 0; index < pairs; index += 1) {
+        const mine = local[index]!;
+        const theirs = remote[index]!;
+        if (mine.id !== theirs.id) return { messages, difference: `message ${messages + 1} is ${mine.id} here and ${theirs.id} in the object` };
+        if (mine.json !== theirs.json) return { messages, difference: `message ${mine.id} differs` };
+        messages += 1;
+        lastLocal = mine.id;
+        lastRemote = theirs.id;
+      }
+      local = local.slice(pairs);
+      remote = remote.slice(pairs);
+      if (localDone && remoteDone) break;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    if (remote.length) return { messages, difference: `object has ${remote.length} more message(s) from ${remote[0]!.id}` };
+    if (local.length) return { messages, difference: `object is missing ${local.length} message(s) from ${local[0]!.id}` };
+    const localLeaf = (await this.options.localLeaf(threadId)) ?? lastLocal;
+    const objectLeaf = remoteLeaf ?? lastRemote;
+    return { messages, difference: localLeaf === objectLeaf ? null : `active branch ends at ${localLeaf} here and ${objectLeaf} in the object` };
   }
 }

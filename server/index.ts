@@ -1199,16 +1199,14 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   log: (line) => console.log(line),
 }) : null;
 if (historyWriter) void whenMessagesMirrorReady().then(() => historyWriter.wake(true));
+const HISTORY_AUDIT_PAGE = 200;
 const historyAudit = historyWriter ? new HistoryAudit({
   chats: () => [...historyDatabase.read(coveredHistory).keys()],
-  objectChat: (threadId) => historyWriter.objectChat(threadId),
-  localChat: async (threadId) => {
-    const [rows, leaves] = await readForIndex([
-      { sql: "SELECT id, json FROM messages WHERE thread_id = ? ORDER BY rowid", params: [threadId] },
-      { sql: "SELECT active_leaf_id AS leaf FROM thread_state WHERE thread_id = ?", params: [threadId] },
-    ]) as [Array<{ id: string; json: string }>, Array<{ leaf: string | null }>];
-    return { rows, leaf: leaves[0]?.leaf ?? null };
-  },
+  objectPage: (threadId, after) => historyWriter.pageAfter(threadId, after, HISTORY_AUDIT_PAGE),
+  localPage: async (threadId, after) => ((await readForIndex([
+    { sql: "SELECT rowid, id, json FROM messages WHERE thread_id = ? AND rowid > ? ORDER BY rowid LIMIT ?", params: [threadId, after, HISTORY_AUDIT_PAGE] },
+  ]))[0] ?? []) as Array<{ rowid: number; id: string; json: string }>,
+  localLeaf: async (threadId) => (((await readForIndex([{ sql: "SELECT active_leaf_id AS leaf FROM thread_state WHERE thread_id = ?", params: [threadId] }]))[0] ?? [])[0] as { leaf?: string | null } | undefined)?.leaf ?? null,
   pending: (threadId) => historyWriter.pendingFor(threadId),
   settle: (threadId) => historyWriter.settleChat(threadId),
   ready: whenMessagesMirrorReady,

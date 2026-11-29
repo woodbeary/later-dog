@@ -5,11 +5,17 @@ import type { HistoryChatRows } from "./history-reads.ts";
 
 const row = (id: string, text = id) => ({ id, json: JSON.stringify({ id, text }) });
 
+const PAGE = 2;
+
 function audit(local: Record<string, HistoryChatRows>, remote: Record<string, HistoryChatRows>, pending = new Set<string>()) {
   return new HistoryAudit({
     chats: () => Object.keys(local),
-    objectChat: async (threadId) => remote[threadId]!,
-    localChat: async (threadId) => local[threadId]!,
+    objectPage: async (threadId, after) => {
+      const rows = remote[threadId]!.rows.map((row, index) => ({ ...row, ord: index + 1 })).filter((row) => row.ord > after);
+      return { rows: rows.slice(0, PAGE), more: rows.length > PAGE, leaf: remote[threadId]!.leaf };
+    },
+    localPage: async (threadId, after) => local[threadId]!.rows.map((row, index) => ({ ...row, rowid: index + 1 })).filter((row) => row.rowid > after).slice(0, PAGE),
+    localLeaf: async (threadId) => local[threadId]!.leaf,
     pending: (threadId) => pending.has(threadId),
     settle: async () => {},
     ready: async () => {},
@@ -30,7 +36,7 @@ describe("comparing the home's copy with the chat objects message by message", (
       short: { rows: [row("e"), row("f")], leaf: "f" },
     };
     const pass = await audit(local, remote).full();
-    expect(pass).toMatchObject({ kind: "full", chats: 3, checked: 3, messages: 5, same: 1, differed: 2, skipped: 0, failures: 0 });
+    expect(pass).toMatchObject({ kind: "full", chats: 3, checked: 3, messages: 4, same: 1, differed: 2, skipped: 0, failures: 0 });
     expect(pass.differences).toEqual([
       { threadId: "edited", detail: "message d differs" },
       { threadId: "short", detail: "object has 1 more message(s) from f" },
@@ -43,6 +49,16 @@ describe("comparing the home's copy with the chat objects message by message", (
     const remote = { busy: { rows: [], leaf: null }, big: { rows: [row("b")], leaf: "b" } };
     const pass = await audit(local, remote, new Set(["busy"])).full();
     expect(pass).toMatchObject({ checked: 1, same: 1, skipped: 1, differed: 0 });
+  });
+
+  it("compares a long chat a page at a time and finds a difference far into it", async () => {
+    const rows = Array.from({ length: 450 }, (_, index) => row(`p${index}`));
+    const changed = rows.map((item, index) => index === 431 ? row(item.id, "edited") : item);
+    const pass = await audit({ long: { rows, leaf: "p449" } }, { long: { rows: changed, leaf: "p449" } }).full();
+    expect(pass).toMatchObject({ checked: 1, differed: 1, messages: 431 });
+    expect(pass.differences).toEqual([{ threadId: "long", detail: "message p431 differs" }]);
+    const same = await audit({ long: { rows, leaf: "p449" } }, { long: { rows, leaf: "p449" } }).full();
+    expect(same).toMatchObject({ checked: 1, same: 1, messages: 450 });
   });
 
   it("samples a few chats at a time and goes round all of them", async () => {
