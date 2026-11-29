@@ -334,6 +334,8 @@ import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts"
 import { getOrCreateChannel } from "./comms-visibility.ts";
 import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
+import { HistoryAudit } from "./laterdog/history-audit.ts";
+import { coveredHistory } from "./laterdog/history-outbox-db.ts";
 import { ChatIndex } from "./laterdog/chat-index.ts";
 import { ChatIndexFeeder, IndexReads } from "./laterdog/chat-index-reads.ts";
 import { HistoryWriter } from "./laterdog/history-writer.ts";
@@ -1195,6 +1197,21 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   log: (line) => console.log(line),
 }) : null;
 if (historyWriter) void whenMessagesMirrorReady().then(() => historyWriter.wake(true));
+const historyAudit = historyWriter ? new HistoryAudit({
+  chats: () => [...historyDatabase.read(coveredHistory).keys()],
+  objectChat: (threadId) => historyWriter.objectChat(threadId),
+  localChat: async (threadId) => {
+    const [rows, leaves] = await readForIndex([
+      { sql: "SELECT id, json FROM messages WHERE thread_id = ? ORDER BY rowid", params: [threadId] },
+      { sql: "SELECT active_leaf_id AS leaf FROM thread_state WHERE thread_id = ?", params: [threadId] },
+    ]) as [Array<{ id: string; json: string }>, Array<{ leaf: string | null }>];
+    return { rows, leaf: leaves[0]?.leaf ?? null };
+  },
+  pending: (threadId) => historyWriter.pendingFor(threadId),
+  settle: (threadId) => historyWriter.settleChat(threadId),
+  ready: whenMessagesMirrorReady,
+  log: (line) => console.log(line),
+}) : null;
 if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
 const historyReads = historyWriter ? new HistoryReads({
   objectChat: (threadId) => historyWriter.objectChat(threadId),
@@ -1370,6 +1387,7 @@ async function reconcileQueueObjects(): Promise<void> {
       .map((slot) => ({ botId: bot.id, threadId: slot.chat, since: slot.since, planned: slot.planned })));
     const known = new Set<string>();
     for (const [threadId, rows] of Object.entries(restored.chats)) {
+      if (store.taskByThread(bot.id, threadId) && !messagesMirrorReady()) await readChatHistory(threadId);
       const messages = store.taskByThread(bot.id, threadId) ? store.messagesFor(threadId) : [];
       const view = {
         owned: Boolean(store.taskByThread(bot.id, threadId)),
@@ -14850,10 +14868,17 @@ ROUTES.push(createSearchIndexRoutes({
   },
 }));
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
-ROUTES.push(createHomeStateRoutes({ status: () => homeStateStatus(), moveBack: () => ({ moved: moveHomeStateBack() }) }));
+ROUTES.push(createHomeStateRoutes({
+  status: () => ({ ...homeStateStatus(), audit: historyAudit?.state() ?? null }),
+  moveBack: () => ({ moved: moveHomeStateBack() }),
+  audit: () => {
+    if (historyAudit) void historyAudit.full();
+    return { audit: historyAudit?.state() ?? null };
+  },
+}));
 ROUTES.push(createCoordinatorRoutes({
   available: () => Boolean(CLOUD_HOME),
-  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? { ...historyReads.state(), mirrorThreadReads: historyMirrorReads() } : null, homeState: homeStateStatus(), homeIndexReader: homeIndexReads ? homeIndexReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
+  read: () => ({ ...coordinatorSetting, routineClient: objectRoutines ? objectRoutines.state : null, inboxClient: objectInbox ? { pending: objectInbox.pending(), ...objectInbox.state } : null, historyWriter: historyWriter ? historyWriter.state() : null, historyReader: historyReads ? { ...historyReads.state(), mirrorThreadReads: historyMirrorReads() } : null, homeState: homeStateStatus(), historyAudit: historyAudit?.state() ?? null, homeIndexReader: homeIndexReads ? homeIndexReads.state() : null, queueClient: objectQueue ? { pending: objectQueue.pending(), ...objectQueue.state } : null, edgeArrivals: edgeArrivals ? edgeArrivals.state : null }),
   change: async (change) => {
     const before = coordinatorSetting;
     coordinatorSetting = mergeCoordinatorSetting(coordinatorSetting, change);
@@ -23341,6 +23366,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   for (const turn of leftoverTurns) if (queuesInObject(turn.botId)) awaitingPickup.add(turn.threadId);
   followupsReady = true;
   historyWriter?.setMode(coordinatorSetting.history);
+  if (coordinatorSetting.history === "object-writer") historyAudit?.start();
   applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());
