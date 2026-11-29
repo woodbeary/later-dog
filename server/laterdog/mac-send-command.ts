@@ -80,7 +80,9 @@ export function commandSendWords(send: CommandSend, command: string): string {
 const SEGMENT_END = /[;&|\n]|\$\(|`/;
 const SYSTEM_PLACES = /^(?:\/usr\/bin|\/bin|\/usr\/sbin|\/sbin|\/usr\/libexec|\/opt\/homebrew\/(?:s?bin|opt)|\/usr\/local\/(?:s?bin|opt)|\/System|\/Library\/Apple)\//;
 const INTERPRETERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "python2", "node", "nodejs", "ruby", "perl", "php", "swift", "deno", "bun", "tsx", "ts-node", "osascript", "Rscript", "lua"]);
-const INLINE_FLAGS = new Set(["-c", "-e", "-E", "-r", "--eval", "--print", "-p", "--command"]);
+const INLINE_FLAGS = new Set(["-c", "-e", "-E", "-r", "-m", "--eval", "--print", "-p", "--command"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "osascript"]);
+const SCRIPT_EXTENSION = /\.(?:sh|bash|zsh|fish|py|pyw|js|mjs|cjs|ts|mts|cts|rb|pl|php|swift|lua|r|applescript|scpt|jxa|command|tool)$/i;
 const LEADERS = new Set(["sudo", "env", "exec", "command", "nohup", "time", "nice", "caffeinate", "arch", "xcrun", "open"]);
 const SCRIPT_FILE = /\.(?:scpt|scptd|applescript|jxa|workflow|shortcut)$/i;
 const READ_ONLY_SHORTCUT = /^(?:get|show|list|read|find|check|count|search|look\s?up|what|which|how|view)\b/i;
@@ -129,7 +131,8 @@ function scriptRun(segment: string): string | null {
   if (INTERPRETERS.has(base)) {
     if (rest.some((word) => INLINE_FLAGS.has(word) || /^-[a-zA-Z]*[ce]$/.test(word))) return null;
     if (/<<-?\s*["']?\w+/.test(segment)) return null;
-    const operand = rest.find((word) => !word.startsWith("-") && !/^\d/.test(word));
+    const operands = rest.filter((word) => !word.startsWith("-") && !/^\d/.test(word));
+    const operand = SHELLS.has(base) ? operands[0] : operands.find((word) => word.includes("/") || SCRIPT_EXTENSION.test(word));
     if (operand && operand !== "-") return `runs the script ${operand}`;
     if (base === "osascript" && (/<\s*\S/.test(segment) || operand === "-")) return "runs an AppleScript from a file";
     return null;
