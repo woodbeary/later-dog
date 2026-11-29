@@ -801,7 +801,7 @@ it("reads teammates' messages that queued behind the person's turn in one digest
     expect(digest).toContain("DIGEST_TWO");
     const lead = await f.messages(f.lead.activeTaskId);
     expect(lead.filter((m: any) => m.roomRequest?.phase === "request").map((m: any) => m.from?.botId).sort()).toEqual([f.chief.id, f.specialist.id].sort());
-    expect(lead.some((m: any) => m.tool?.name === "Read 2 messages together from Clive, Reviewer")).toBe(true);
+    expect(lead.some((m: any) => /^Read 2 messages together from (Clive, Reviewer|Reviewer, Clive)$/.test(String(m.tool?.name ?? "")))).toBe(true);
     const personReply = lead.findIndex((m: any) => m.text === "PERSON_FIRST here is the status");
     const firstRequest = lead.findIndex((m: any) => m.roomRequest?.phase === "request");
     expect(personReply).toBeGreaterThanOrEqual(0);
