@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { within } from "./http";
-import { BOX_DESKTOPS, profileKey, validDog } from "./box-routes";
+import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
+import { homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, USAGE_SCRIPT, type BoxUsage, type MachineAnswer } from "./box-machine";
+import type { ExecInput } from "./inputs";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-3";
@@ -14,6 +16,10 @@ const KEEP_AWAKE_MS = 30_000;
 const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
 const SHA256 = /^[0-9a-f]{64}$/;
+const PLACEMENT = "placement";
+const HOME_READY_MS = 60_000;
+const ROOT_ENV = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/root" };
+
 
 
 export interface SavedProfile { dog: string; bytes: number; sha256: string; savedAt: string; from?: string; movedAt?: string }
@@ -34,7 +40,7 @@ export interface BoxDesktop {
 }
 
 export interface BoxStatus {
-  box: { uptimeMs: number; maxDesktops: number; idleMs: number; memory: { totalBytes: number; availableBytes: number } | null };
+  box: { uptimeMs: number; maxDesktops: number; idleMs: number; memory: { totalBytes: number; availableBytes: number } | null; streams?: number } & BoxUsage;
   desktops: BoxDesktop[];
 }
 
@@ -43,7 +49,12 @@ export interface BoxAnswer {
   body: { desktop?: BoxDesktop; profile?: "present" | "restored" | "none"; closed?: boolean; done?: boolean; error?: { code: string; message: string } };
 }
 
+const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } };
+
 export class PersonalBox extends DurableObject<Env> {
+  private homes = new Map<string, Promise<boolean>>();
+  private streams = 0;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const container = ctx.container;
@@ -92,6 +103,7 @@ export class PersonalBox extends DurableObject<Env> {
       () => console.error(`laterdog computers: [box] generation ${next.generation} stopped after ${Date.now() - started} ms`),
       (error: unknown) => console.error(`laterdog computers: [box] generation ${next.generation} failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`),
     );
+    this.homes.clear();
     console.log(`laterdog computers: [box] start generation ${next.generation}`);
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
     return { started: true, generation: next.generation };
@@ -124,7 +136,20 @@ export class PersonalBox extends DurableObject<Env> {
 
   async status(): Promise<BoxStatus | undefined> {
     const response = await this.agent("/status");
-    return response?.status === 200 ? ((await response.json()) as BoxStatus) : undefined;
+    if (response?.status !== 200) return undefined;
+    const status = (await response.json()) as BoxStatus;
+    return { ...status, box: { ...status.box, streams: this.streams, ...(await this.usage()) } };
+  }
+
+  private async usage(): Promise<BoxUsage> {
+    try {
+      const child = await this.container().exec(["/bin/sh", "-c", USAGE_SCRIPT], { env: ROOT_ENV });
+      const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
+      return readUsage(out);
+    } catch (error) {
+      console.error(`laterdog computers: [box] usage failed: ${error instanceof Error ? error.message : String(error)}`);
+      return {};
+    }
   }
 
   private person(): string {
@@ -210,6 +235,53 @@ export class PersonalBox extends DurableObject<Env> {
     return { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
   }
 
+  place(dog: string, perBox: number): number {
+    const placed = placeIn(this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} }, dog, perBox);
+    this.ctx.storage.kv.put(PLACEMENT, placed.placement);
+    return placed.shard;
+  }
+
+  placements(): Placement {
+    return this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} };
+  }
+
+  private dogHome(dog: string): Promise<boolean> {
+    let ready = this.homes.get(dog);
+    if (!ready) {
+      ready = (async () => {
+        if (!(await this.agentUp(AGENT_START_MS))) return false;
+        const restored = await this.restore(dog).catch(() => "refused" as const);
+        const child = await this.container().exec(["/bin/bash", "-c", homeScript(dog)], { env: ROOT_ENV });
+        const code = await within(child.exitCode, HOME_READY_MS);
+        if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
+        return code === 0 && restored !== "refused";
+      })();
+      this.homes.set(dog, ready);
+      void ready.then((done) => { if (!done) this.homes.delete(dog); }, () => this.homes.delete(dog));
+    }
+    return ready;
+  }
+
+  private async machine(person: string, dog: string): Promise<boolean> {
+    await this.ensure(person);
+    return this.dogHome(dog);
+  }
+
+  async machineExec(person: string, dog: string, input: ExecInput): Promise<MachineAnswer> {
+    if (!(await this.machine(person, dog))) return NO_MACHINE;
+    return machineExec((argv, options) => this.container().exec(argv, options), dog, input);
+  }
+
+  async machineRead(person: string, dog: string, path: string): Promise<MachineAnswer> {
+    if (!(await this.machine(person, dog))) return NO_MACHINE;
+    return machineRead((argv, options) => this.container().exec(argv, options), dog, path);
+  }
+
+  async machineWrite(person: string, dog: string, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
+    if (!(await this.machine(person, dog))) return NO_MACHINE;
+    return machineWrite((argv, options) => this.container().exec(argv, options), dog, path, bytes);
+  }
+
   async stop(): Promise<void> {
     if (this.ctx.container?.running) await this.ctx.container.destroy().catch(() => undefined);
     await this.ctx.storage.deleteAlarm();
@@ -231,6 +303,12 @@ export class PersonalBox extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const dog = url.searchParams.get("dog") ?? "";
+    if (url.pathname === "/process") {
+      const person = url.searchParams.get("person") ?? "";
+      if (!validDog(dog) || !person) return Response.json({ error: { code: "invalid_dog", message: "Name the dog." } }, { status: 400 });
+      if (!(await this.machine(person, dog))) return Response.json((NO_MACHINE.body), { status: NO_MACHINE.status });
+      return machineProcess((argv, options) => this.container().exec(argv, options), dog, request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } });
+    }
     const container = this.ctx.container;
     if (!validDog(dog) || !container?.running) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });

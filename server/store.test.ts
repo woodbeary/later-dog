@@ -2455,15 +2455,10 @@ describe("bookkeeping saves", () => {
     const store = new Store(selection);
     const bot = store.createBot();
     const inside = store as unknown as { botsWriting: unknown; writeBotsInBackground(): void };
-    const background = inside.writeBotsInBackground.bind(store);
-    let inFlight: unknown = null;
-    vi.spyOn(inside, "writeBotsInBackground").mockImplementationOnce(() => {
-      background();
-      inFlight = inside.botsWriting;
-      store.patchBot(bot.id, { name: "Saved now" });
-    });
     store.setResumeCursor(bot.id, "claude", { sessionId: "background" }, bot.threadId);
-    await expect.poll(() => inFlight, { timeout: BOTS_FLUSH_MS + 5_000 }).toBeTruthy();
+    inside.writeBotsInBackground();
+    expect(inside.botsWriting).toBeTruthy();
+    store.patchBot(bot.id, { name: "Saved now" });
     await store.settledBots();
     const reloaded = new Store(selection).bot(bot.id);
     expect(reloaded?.name).toBe("Saved now");

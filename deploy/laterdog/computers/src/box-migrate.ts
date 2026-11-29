@@ -38,24 +38,29 @@ export const CLI_LOGINS = [".config/gh", ".ssh", ".npmrc", ".gitconfig", ".git-c
 export const LEFT_OUT_DIRS = [".cache", "box", ".laterdog-engine/cli", ".laterdog-engine/run", ".laterdog-engine/locks", ".laterdog-engine/fs-tools", ".npm", ".pnpm-store", ".local/share/pnpm"] as const;
 export const LEFT_OUT_NAMES = ["node_modules", "Cache", "Code Cache", "GPUCache", "CacheStorage"] as const;
 export const KEEPER_FILES = ["auth.json", ".credentials.json", "oauth_creds.json", "acp_token.json"] as const;
+export const CACHES_CLEARED_WHEN_FULL = [".cache", ".npm/_cacache"] as const;
+export const ROOM_KEPT_BYTES = 256 * 1024 * 1024;
+export const ROOM_WANTED_BYTES = 1024 * 1024 * 1024;
 
 const LIST_SCRIPT = `import os,sys
 home,out=sys.argv[1],sys.argv[2]
 keeper=set(sys.argv[3].split(","))
+budget=int(sys.argv[4])
 raw=open(out+"/all","rb").read().split(b"\\0")
-keep=[];files=content=links=unreadable=signins=0
-for entry in raw:
-  if not entry: continue
-  kind,size,path=entry.split(b"\\t",2)
+keep=[];files=content=links=unreadable=signins=skipped=skippedbytes=0
+rows=[entry.split(b"\\t",2) for entry in raw if entry]
+if budget>0: rows.sort(key=lambda row:int(row[1]))
+for kind,size,path in rows:
   name=path.rsplit(b"/",1)[-1].decode("utf-8","replace")
   if name.startswith("Singleton"): continue
   if path.startswith(b".laterdog-engine/") and name in keeper: signins+=1; continue
   full=os.path.join(home.encode(),path)
   if kind==b"l": links+=1; keep.append(path); continue
   if not os.access(full,os.R_OK): unreadable+=1; continue
+  if budget>0 and content+int(size)>budget: skipped+=1; skippedbytes+=int(size); continue
   files+=1; content+=int(size); keep.append(path)
 open(out+"/list","wb").write(b"\\0".join(keep)+(b"\\0" if keep else b""))
-print("files",files);print("content",content);print("links",links);print("unreadable",unreadable);print("signins",signins)
+print("files",files);print("content",content);print("links",links);print("unreadable",unreadable);print("signins",signins);print("skipped",skipped);print("skippedbytes",skippedbytes)
 `;
 
 export function packScript(dog: string): string {
@@ -67,16 +72,21 @@ export function packScript(dog: string): string {
     "cd \"$HOME\"",
     `find . \\( ${prune} \\) -prune -printf '%P\\0' > ${MOVE_DIR}/left 2>/dev/null || true`,
     `find . \\( ${prune} \\) -prune -o \\( -type f -o -type l \\) -printf '%y\\t%s\\t%P\\0' > ${MOVE_DIR}/all 2>/dev/null || true`,
-    `python3 - "$HOME" ${MOVE_DIR} '${KEEPER_FILES.join(",")}' > ${MOVE_DIR}/counts <<'LATERDOG_LIST'\n${LIST_SCRIPT}LATERDOG_LIST`,
-    `[ -s ${MOVE_DIR}/list ] || { echo 'none'; exit 0; }`,
     `left=$( (cat ${MOVE_DIR}/left; printf '') | du -scb --files0-from=- 2>/dev/null | tail -1 | cut -f1 || echo 0)`,
+    `room=$(df -B1 --output=avail ${MOVE_DIR} | tail -1 | tr -d ' ')`,
+    `freed=0; if [ "$room" -lt ${ROOM_WANTED_BYTES} ]; then for c in ${CACHES_CLEARED_WHEN_FULL.map((path) => `"$HOME/${path}"`).join(" ")}; do [ -d "$c" ] && { b=$(du -sb "$c" | cut -f1); rm -rf "$c" && freed=$((freed+b)); }; done; find "$HOME/.config/chromium" -type d \\( -name Cache -o -name 'Code Cache' -o -name GPUCache -o -name ShaderCache -o -name GrShaderCache \\) -prune -exec rm -rf {} + 2>/dev/null || true; room=$(df -B1 --output=avail ${MOVE_DIR} | tail -1 | tr -d ' '); fi`,
+    `budget=0; [ "$room" -lt ${ROOM_WANTED_BYTES} ] && budget=$(( room > ${ROOM_KEPT_BYTES} ? room - ${ROOM_KEPT_BYTES} : 1 ))`,
+    `python3 - "$HOME" ${MOVE_DIR} '${KEEPER_FILES.join(",")}' "$budget" > ${MOVE_DIR}/counts <<'LATERDOG_LIST'\n${LIST_SCRIPT}LATERDOG_LIST`,
+    `[ -s ${MOVE_DIR}/list ] || { echo 'none'; exit 0; }`,
     "profile=$HOME/.config/chromium",
     "sites=$(python3 -c \"import sqlite3,sys,glob\nn=set()\nfor f in glob.glob(sys.argv[1]+'/*/Cookies')+glob.glob(sys.argv[1]+'/*/Network/Cookies'):\n  try:\n    c=sqlite3.connect('file:'+f+'?mode=ro&immutable=1',uri=True)\n    n.update(r[0].lstrip('.') for r in c.execute('select distinct host_key from cookies'))\n  except Exception: pass\nprint(len(n))\" \"$profile\" 2>/dev/null || echo 0)",
     `cli=(); ${cli}; true`,
-    `tar -czf ${MOVE_DIR}/profile.tgz --no-recursion --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list`,
-    `cd ${MOVE_DIR} && split -b ${MOVE_PART_BYTES} -d -a 3 profile.tgz part.`,
-    "echo \"sha256 $(sha256sum profile.tgz | cut -d' ' -f1)\"",
-    "echo \"bytes $(stat -c %s profile.tgz)\"",
+    `tar -cz --no-recursion --hard-dereference --transform 's,^,${dog}/home/,S' --transform 's,^${dog}/home/\\.config/chromium,${dog}/chromium,S' -C "$HOME" --null -T ${MOVE_DIR}/list | tee >(sha256sum | cut -d' ' -f1 > ${MOVE_DIR}/sum) | (cd ${MOVE_DIR} && split -b ${MOVE_PART_BYTES} -d -a 3 - part.)`,
+    `cd ${MOVE_DIR}`,
+    "for i in $(seq 1 50); do [ -s sum ] && break; sleep 0.1; done",
+    "echo \"sha256 $(cat sum)\"",
+    "echo \"bytes $(cat part.* | wc -c)\"",
+    "echo \"freed ${freed:-0}\"",
     "cat counts",
     "echo \"leftout ${left:-0}\"",
     "echo \"sites $sites\"",
@@ -85,7 +95,7 @@ export function packScript(dog: string): string {
   ].join("\n");
 }
 
-export interface Packed { sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cli: string[]; parts: string[] }
+export interface Packed { sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cli: string[]; parts: string[]; skipped: number; skippedBytes: number; freed: number }
 
 export function readPacked(stdout: string): Packed | "none" | null {
   if (stdout.trim() === "none") return "none";
@@ -98,7 +108,7 @@ export function readPacked(stdout: string): Packed | "none" | null {
   const content = count("content");
   const links = count("links");
   if (!SHA256.test(sha256) || !(bytes > 0) || !parts.length || [files, content, links].some(Number.isNaN)) return null;
-  return { sha256, bytes, files, content, links, unreadable: count("unreadable") || 0, signins: count("signins") || 0, leftOut: count("leftout") || 0, sites: Number(line("sites")) || 0, cli: line("cli").split(/\s+/).filter(Boolean), parts };
+  return { sha256, bytes, files, content, links, unreadable: count("unreadable") || 0, signins: count("signins") || 0, leftOut: count("leftout") || 0, sites: Number(line("sites")) || 0, cli: line("cli").split(/\s+/).filter(Boolean), parts, skipped: count("skipped") || 0, skippedBytes: count("skippedbytes") || 0, freed: count("freed") || 0 };
 }
 
 export interface TarCount { files: number; content: number; links: number; outside: number }
@@ -141,7 +151,7 @@ export async function countTar(stream: ReadableStream<Uint8Array>, dog: string):
       const type = String.fromCharCode(header[156]!);
       const padded = Math.ceil(size / 512) * 512;
       if (type === "L") { collectLong = size; longBytes = []; skip = padded; continue; }
-      if (type === "x" || type === "g") { skip = padded; continue; }
+      if (type === "x" || type === "g" || type === "K") { skip = padded; continue; }
       const short = new TextDecoder().decode(header.subarray(0, 100)).replace(/\0.*$/s, "");
       const ustarPrefix = new TextDecoder().decode(header.subarray(345, 500)).replace(/\0.*$/s, "");
       const name = longName ?? (ustarPrefix ? `${ustarPrefix}/${short}` : short);
@@ -165,7 +175,7 @@ function concat(parts: Uint8Array[]): Uint8Array {
 
 export const moveRecordKey = (person: string, computer: string): string => `box/${person}/moves/${computer}.json`;
 
-export interface MoveRecord { dog: string; computer: string; movedAt: string; sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cliLogins: string[]; stored: TarCount }
+export interface MoveRecord { dog: string; computer: string; movedAt: string; sha256: string; bytes: number; files: number; content: number; links: number; unreadable: number; signins: number; leftOut: number; sites: number; cliLogins: string[]; stored: TarCount; skipped?: number; skippedBytes?: number; cachesFreed?: number }
 
 export type MoveOutcome =
   | ({ ok: true; seconds: number } & MoveRecord)
@@ -230,9 +240,9 @@ export async function moveProfile(input: { computer: MovableComputer; computerId
   }
   if (!tar || !storedMatches(found, tar)) {
     await input.bucket.delete(key);
-    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files and ${tar?.content ?? "?"} bytes; the computer listed ${found.files} files and ${found.content} bytes. It was removed.`);
+    return failed(502, "count_mismatch", `The stored package holds ${tar?.files ?? "?"} files, ${tar?.content ?? "?"} bytes and ${tar?.links ?? "?"} links (${tar?.outside ?? "?"} outside the dog's folder); the computer listed ${found.files} files, ${found.content} bytes and ${found.links} links. It was removed.`);
   }
-  const record: MoveRecord = { dog: input.dog, computer: input.computerId, movedAt, sha256: found.sha256, bytes: found.bytes, files: found.files, content: found.content, links: found.links, unreadable: found.unreadable, signins: found.signins, leftOut: found.leftOut, sites: found.sites, cliLogins: found.cli, stored: tar };
+  const record: MoveRecord = { dog: input.dog, computer: input.computerId, movedAt, sha256: found.sha256, bytes: found.bytes, files: found.files, content: found.content, links: found.links, unreadable: found.unreadable, signins: found.signins, leftOut: found.leftOut, sites: found.sites, cliLogins: found.cli, stored: tar, ...(found.skipped ? { skipped: found.skipped, skippedBytes: found.skippedBytes } : {}), ...(found.freed ? { cachesFreed: found.freed } : {}) };
   await input.bucket.put(moveRecordKey(input.person, input.computerId), JSON.stringify(record), { httpMetadata: { contentType: "application/json" } });
   return { ok: true, ...record, seconds: Math.round((Date.now() - started) / 1000) };
 }
@@ -276,7 +286,7 @@ export function retirementCheck(views: ComputerView[], records: MoveRecord[], no
     const base = { computer: view.id, name: view.name, dog: moved?.dog ?? null, state: view.state, lastActiveAt: view.lastActiveAt, movedAt: moved?.movedAt ?? null, quietSince: null as string | null, retirableFrom: null as string | null };
     if (!moved) return { ...base, copied: null, copiedComplete: false, untouchedSinceMove: false, retirable: false, reason: "Its state has not been moved to the box." };
     const copied = { files: moved.files, bytes: moved.content, storedFiles: moved.stored.files, storedBytes: moved.stored.content, links: moved.links, unreadable: moved.unreadable, signinsLeftWithKeeper: moved.signins, cacheBytesLeftOut: moved.leftOut, sha256: moved.sha256 };
-    const copiedComplete = moved.unreadable === 0 && moved.stored.outside === 0 && moved.stored.files === moved.files && moved.stored.content === moved.content;
+    const copiedComplete = moved.unreadable === 0 && !moved.skipped && moved.stored.outside === 0 && moved.stored.files === moved.files && moved.stored.content === moved.content;
     const movedAt = Date.parse(moved.movedAt);
     const lastActive = Date.parse(view.lastActiveAt);
     const woke = Number.isFinite(lastActive) && lastActive > movedAt + MOVE_SETTLE_MS;
@@ -284,7 +294,7 @@ export function retirementCheck(views: ComputerView[], records: MoveRecord[], no
     const quietSince = Math.max(movedAt, Number.isFinite(lastActive) ? lastActive : movedAt);
     const from = quietSince + RETIRE_AFTER_QUIET_DAYS * DAY_MS;
     const row = { ...base, copied, copiedComplete, untouchedSinceMove, quietSince: new Date(quietSince).toISOString(), retirableFrom: new Date(from).toISOString() };
-    if (!copiedComplete) return { ...row, retirable: false, reason: moved.unreadable ? `${moved.unreadable} of its files could not be read, so they were not copied.` : "The stored copy does not match the computer's file list." };
+    if (!copiedComplete) return { ...row, retirable: false, reason: moved.skipped ? `${moved.skipped} of its files (${Math.round((moved.skippedBytes ?? 0) / 1048576)} MB) did not fit on its full disk to be packed, so they stay only on the computer.` : moved.unreadable ? `${moved.unreadable} of its files could not be read, so they were not copied.` : "The stored copy does not match the computer's file list." };
     if (view.state !== "sleeping") return { ...row, retirable: false, reason: `It is ${view.state}, not asleep.` };
     if (woke) return { ...row, retirable: false, reason: "It woke after its state was moved; move it again first." };
     if (now < from) return { ...row, retirable: false, reason: `It has to stay asleep until ${new Date(from).toISOString().slice(0, 10)}.` };

@@ -22,12 +22,14 @@ describe("moving a dog's browser profile to the box", () => {
     expect(script).toContain("select distinct host_key from cookies");
     expect(script).not.toMatch(/select[^\n]*value/);
     expect(script).toContain("--null -T /tmp/laterdog-box-move/list");
+    expect(script).toContain("--hard-dereference");
   });
 
   it("reads what the computer reported and refuses anything partial", () => {
     const sha = "a".repeat(64);
     const report = `sha256 ${sha}\nbytes 1234\nfiles 3\ncontent 900\nlinks 1\nunreadable 0\nsignins 2\nleftout 5000\nsites 17\ncli .config/gh .npmrc\npart.000 part.001 `;
-    expect(readPacked(report)).toEqual({ sha256: sha, bytes: 1234, files: 3, content: 900, links: 1, unreadable: 0, signins: 2, leftOut: 5000, sites: 17, cli: [".config/gh", ".npmrc"], parts: ["part.000", "part.001"] });
+    expect(readPacked(report)).toEqual({ sha256: sha, bytes: 1234, files: 3, content: 900, links: 1, unreadable: 0, signins: 2, leftOut: 5000, sites: 17, cli: [".config/gh", ".npmrc"], parts: ["part.000", "part.001"], skipped: 0, skippedBytes: 0, freed: 0 });
+    expect(readPacked(report.replace("sites 17", "sites 17\nskipped 4\nskippedbytes 9000\nfreed 77"))).toMatchObject({ skipped: 4, skippedBytes: 9000, freed: 77 });
     expect(readPacked("none\n")).toBe("none");
     expect(readPacked(report.replace(sha, "nope"))).toBeNull();
     expect(readPacked(report.replace("files 3\n", ""))).toBeNull();
@@ -39,12 +41,13 @@ describe("moving a dog's browser profile to the box", () => {
       { name: "dog-1/home/Downloads/report.pdf", type: "0", body: new Uint8Array(1500).fill(7) },
       { name: `dog-1/home/${"deep/".repeat(30)}note.txt`, type: "0", body: new TextEncoder().encode("hello") },
       { name: "dog-1/home/link", type: "2", body: new Uint8Array(0) },
+      { name: "dog-1/home/far-link", type: "2", body: new Uint8Array(0), linkTarget: `/opt/${"long/".repeat(30)}target` },
       { name: "dog-1/chromium/Default/Cookies", type: "0", body: new Uint8Array(0) },
     ];
     const counted = await countTar(gzip(tar(entries)), "dog-1");
-    expect(counted).toEqual({ files: 3, content: 1505, links: 1, outside: 0 });
-    expect(storedMatches({ files: 3, content: 1505, links: 1 } as never, counted)).toBe(true);
-    expect(storedMatches({ files: 3, content: 1506, links: 1 } as never, counted)).toBe(false);
+    expect(counted).toEqual({ files: 3, content: 1505, links: 2, outside: 0 });
+    expect(storedMatches({ files: 3, content: 1505, links: 2 } as never, counted)).toBe(true);
+    expect(storedMatches({ files: 3, content: 1506, links: 2 } as never, counted)).toBe(false);
     expect((await countTar(gzip(tar([{ name: "other/x", type: "0", body: new Uint8Array(1) }])), "dog-1")).outside).toBe(1);
   });
 
@@ -59,14 +62,17 @@ describe("moving a dog's browser profile to the box", () => {
       view("cmp_awake", "running", "2026-11-27T10:00:00Z"),
       view("cmp_never", "sleeping", "2026-11-01T00:00:00Z"),
       view("cmp_short", "sleeping", "2026-11-27T10:00:00Z"),
+      view("cmp_full", "sleeping", "2026-11-27T10:00:00Z"),
     ], [
       record("a", "cmp_old", "2026-11-27T12:00:00Z"),
       record("b", "cmp_woke", "2026-11-27T12:00:00Z"),
       record("c", "cmp_recent", "2026-12-15T00:00:00Z"),
       record("d", "cmp_awake", "2026-11-27T12:00:00Z"),
       record("e", "cmp_short", "2026-11-27T12:00:00Z", { stored: { files: 3, content: 90, links: 0, outside: 0 } }),
+      record("f", "cmp_full", "2026-11-27T12:00:00Z", { skipped: 12, skippedBytes: 5 * 1048576 }),
     ], now);
-    expect(rows.map((row) => [row.computer, row.retirable])).toEqual([["cmp_old", true], ["cmp_woke", false], ["cmp_recent", false], ["cmp_awake", false], ["cmp_never", false], ["cmp_short", false]]);
+    expect(rows.map((row) => [row.computer, row.retirable])).toEqual([["cmp_old", true], ["cmp_woke", false], ["cmp_recent", false], ["cmp_awake", false], ["cmp_never", false], ["cmp_short", false], ["cmp_full", false]]);
+    expect(rows[6]).toMatchObject({ copiedComplete: false, reason: "12 of its files (5 MB) did not fit on its full disk to be packed, so they stay only on the computer." });
     expect(rows[0]).toMatchObject({ copiedComplete: true, untouchedSinceMove: true, copied: { files: 4, storedFiles: 4, bytes: 100, storedBytes: 100, signinsLeftWithKeeper: 1 } });
     expect(rows[1]).toMatchObject({ untouchedSinceMove: false, reason: expect.stringMatching(/woke after/) });
     expect(rows[4]?.reason).toMatch(/not been moved/);
@@ -93,7 +99,7 @@ describe("moving a dog's browser profile to the box", () => {
   });
 });
 
-function tar(entries: Array<{ name: string; type: string; body: Uint8Array }>): Uint8Array {
+function tar(entries: Array<{ name: string; type: string; body: Uint8Array; linkTarget?: string }>): Uint8Array {
   const blocks: Uint8Array[] = [];
   const header = (name: string, type: string, size: number) => {
     const block = new Uint8Array(512);
@@ -105,6 +111,10 @@ function tar(entries: Array<{ name: string; type: string; body: Uint8Array }>): 
   };
   const padded = (body: Uint8Array) => { const out = new Uint8Array(Math.ceil(body.length / 512) * 512); out.set(body); return out; };
   for (const entry of entries) {
+    if (entry.linkTarget) {
+      const target = new TextEncoder().encode(`${entry.linkTarget}\0`);
+      blocks.push(header("././@LongLink", "K", target.length), padded(target));
+    }
     if (entry.name.length > 99) {
       const long = new TextEncoder().encode(`${entry.name}\0`);
       blocks.push(header("././@LongLink", "L", long.length), padded(long));
