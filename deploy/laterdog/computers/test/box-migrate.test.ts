@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countTar, inventoryRow, packScript, readPacked, retirementCheck, storedMatches, type MoveRecord } from "../src/box-migrate";
+import { countTar, detachedPack, inventoryRow, packScript, readPacked, retirementCheck, runPack, storedMatches, type MoveRecord } from "../src/box-migrate";
 import { boxRequest, keptOpenJson } from "../src/box-routes";
 
 const DAY = 24 * 60 * 60_000;
@@ -96,6 +96,43 @@ describe("moving a dog's browser profile to the box", () => {
     const owner = { person: "registry", trial: false, computers: async () => [], computer: () => never };
     const refused = await boxRequest({ op: "move", dog: "dog-1", computer: "cmp_other" }, new Request("https://x"), { boxes: { idFromName: () => "id", get: () => ({}) } as never, state: never }, owner);
     expect(refused.status).toBe(404);
+  });
+});
+
+
+describe("packing a big computer", () => {
+  it("packs in the background and waits for it, however long it takes", async () => {
+    const commands: string[] = [];
+    let polls = 0;
+    const computer = {
+      describe: async () => ({ ok: true as const, value: {} as never }),
+      wake: async () => ({ ok: true as const, value: {} as never }),
+      readFile: async () => ({ ok: true as const, value: new Uint8Array() }),
+      exec: async (input: { command: string }) => {
+        commands.push(input.command);
+        if (input.command.includes("echo started")) return { ok: true as const, value: { exitCode: 0, stdout: "started\n", stderr: "", timedOut: false } };
+        if (input.command.startsWith("cat /tmp/laterdog-box-pack/rc")) return { ok: true as const, value: { exitCode: 0, stdout: ++polls < 3 ? "" : "0\n", stderr: "", timedOut: false } };
+        return { ok: true as const, value: { exitCode: 0, stdout: "sha256 x\nbytes 1\n<<laterdog-pack-err>>\nwarning", stderr: "", timedOut: false } };
+      },
+    };
+    const waited: number[] = [];
+    const packed = await runPack(computer, "dog-1", async (ms) => { waited.push(ms); });
+    expect(packed).toEqual({ ok: true, exitCode: 0, stdout: "sha256 x\nbytes 1", stderr: "warning" });
+    expect(polls).toBe(3);
+    expect(waited).toEqual([15_000, 15_000, 15_000]);
+    expect(commands[0]).toContain("nohup setsid bash -c 'bash /tmp/laterdog-box-pack/pack.sh");
+    expect(detachedPack("dog-1")).toContain(packScript("dog-1"));
+  });
+
+  it("gives up after its limit instead of waiting forever", async () => {
+    const computer = {
+      describe: async () => ({ ok: true as const, value: {} as never }),
+      wake: async () => ({ ok: true as const, value: {} as never }),
+      readFile: async () => ({ ok: true as const, value: new Uint8Array() }),
+      exec: async () => ({ ok: true as const, value: { exitCode: 0, stdout: "", stderr: "", timedOut: false } }),
+    };
+    const packed = await runPack(computer, "dog-1", async () => {}, 0);
+    expect(packed).toMatchObject({ ok: false, code: "pack_timeout" });
   });
 });
 

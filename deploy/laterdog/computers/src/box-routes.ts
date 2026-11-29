@@ -21,16 +21,25 @@ const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "
 const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files)?$/;
 export const BOX_DOGS_PER_BOX = 200;
 
-export interface Placement { dogs: Record<string, number> }
+export interface Placement { dogs: Record<string, number>; used?: Record<string, number> }
+export const PLACEMENT_QUIET_MS = 14 * 24 * 60 * 60_000;
+export const PLACEMENT_TOUCH_MS = 60 * 60_000;
 
-export function placeIn(placement: Placement, dog: string, perBox: number): { shard: number; placement: Placement } {
+export function placeIn(placement: Placement, dog: string, perBox: number, now = Date.now()): { shard: number; placement: Placement; changed: boolean } {
+  const used = placement.used ?? {};
   const known = placement.dogs[dog];
-  if (known !== undefined) return { shard: known, placement };
+  if (known !== undefined) {
+    if (now - (used[dog] ?? 0) < PLACEMENT_TOUCH_MS) return { shard: known, placement, changed: false };
+    return { shard: known, placement: { dogs: placement.dogs, used: { ...used, [dog]: now } }, changed: true };
+  }
   const counts: number[] = [];
-  for (const shard of Object.values(placement.dogs)) counts[shard] = (counts[shard] ?? 0) + 1;
+  for (const [other, shard] of Object.entries(placement.dogs)) {
+    if (now - (used[other] ?? now) >= PLACEMENT_QUIET_MS) continue;
+    counts[shard] = (counts[shard] ?? 0) + 1;
+  }
   let shard = 0;
   while ((counts[shard] ?? 0) >= Math.max(1, perBox)) shard += 1;
-  return { shard, placement: { dogs: { ...placement.dogs, [dog]: shard } } };
+  return { shard, placement: { dogs: { ...placement.dogs, [dog]: shard }, used: { ...used, [dog]: now } }, changed: true };
 }
 
 export const shardName = (person: string, shard: number): string => shard === 0 ? `box:${person}` : `box:${person}#${shard}`;

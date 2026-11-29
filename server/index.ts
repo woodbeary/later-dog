@@ -847,6 +847,7 @@ import { WorkSignals } from "./laterdog/work-signals.ts";
 import { turnReceipt } from "./laterdog/turn-receipt.ts";
 import { terminalTurnPatch, turnOutcome, turnResults } from "./laterdog/turn-results.ts";
 import { branchVersions, isPersonText } from "./laterdog/rewind.ts";
+import { EngineForks } from "./laterdog/engine-forks.ts";
 import { answerRewind, createRewindRoutes, type RewindRouteDeps } from "./routes/rewind.ts";
 import { TurnTouches } from "./laterdog/turn-touches.ts";
 import { carryOnAfterRestart } from "./laterdog/carry-on-restart.ts";
@@ -4466,6 +4467,7 @@ try {
 if (browserCleanupReferencesReconciled) browserCleanup.startPending();
 
 let activeCoordinationForThread = (_threadId: string): boolean => false;
+let sentWorkOpen = (_threadId: string): boolean => false;
 let teammatesAwaited = (_threadId: string): WireWaitingOn[] => [];
 let liveStatusLine = (_threadId: string): string | undefined => undefined;
 let helpersWorkingIn = (_threadId: string): number => 0;
@@ -4530,6 +4532,7 @@ const planChanged = (threadId: string) => {
   if (bot) botBroadcasts.soon(bot.id);
 };
 forgetDeletedChats(store, dogPlans);
+const engineForks = new EngineForks(join(DATA_DIR, "engine-forks.json"));
 const planAnchor = (threadId: string) => store.activePath(threadId).findLast(isPersonText)?.id;
 const markRewound = (botId: string, threadId: string) => {
   store.patchTask(botId, threadId, { rewound: true });
@@ -4546,7 +4549,7 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection): WireTask => {
   const statusLine = liveStatusLine(task.threadId);
   const busy = Boolean(task.busy);
   const activity = delegatedNeedsYou(task.threadId) ? "waiting-on-you" as const : base.activity;
-  const handoff = handoffWait(busy, activeCoordinationForThread(task.threadId), () => teammatesAwaited(task.threadId));
+  const handoff = handoffWait(busy, activeCoordinationForThread(task.threadId), sentWorkOpen(task.threadId), () => teammatesAwaited(task.threadId));
   const work = chatWork(task.threadId, busy, activity, handoff.waitingOn, base.modelSelection ?? botModel);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
   const coordinated = { ...base, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(task.threadId)), ...(statusLine ? { statusLine } : {}), ...planOf(task.threadId), work, step: liveSteps.step(task.threadId) };
@@ -4561,7 +4564,7 @@ const wireBot = (bot: BotRecord): WireBot => {
     : rest;
   const busy = threadBusy(bot.id, bot.threadId) || Boolean(activeGroupTurnForBot(bot.id));
   const activity = delegatedNeedsYou(bot.threadId) ? "waiting-on-you" as const : visible.activity;
-  const handoff = handoffWait(busy, activeCoordinationForThread(bot.threadId), () => teammatesAwaited(bot.threadId));
+  const handoff = handoffWait(busy, activeCoordinationForThread(bot.threadId), sentWorkOpen(bot.threadId), () => teammatesAwaited(bot.threadId));
   const work = chatWork(bot.threadId, busy, activity, handoff.waitingOn, bot.modelSelection);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
   return { ...visible, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(bot.threadId)),
@@ -5736,7 +5739,8 @@ function syncDelegatedNeedsYou(node: RoomHandoff): boolean {
   });
 }
 activeCoordinationForThread = threadId => roomHandoffs.activeDirect(threadId);
-teammatesAwaited = threadId => waitingOn(roomHandoffs.outstandingDirect(threadId), (botId) => store.bot(botId)?.name, (node) => {
+sentWorkOpen = threadId => roomHandoffs.sentStillOpen(threadId).length > 0;
+teammatesAwaited = threadId => waitingOn(roomHandoffs.sentStillOpen(threadId), (botId) => store.bot(botId)?.name, (node) => {
   const task = node.threadId ? store.taskByThread(node.botId, node.threadId) : undefined;
   if (task?.activity === "waiting-on-you") return `${store.bot(node.botId)?.name ?? "A teammate"} has a question for you`;
   return personAsk((node as { result?: string }).result, cfg.profile?.name);
@@ -8777,6 +8781,10 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const ran = execution ? turnReceipt(execution, (instanceId) => registry.get(instanceId)?.displayName) : undefined;
         if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId), carryingOn));
       }
+      if (bot && event.ok && event.forkPoint && event.providerInstanceId) {
+        engineForks.record(event.threadId, event.providerInstanceId, event.forkPoint, store.activePath(event.threadId),
+          store.taskByThread(bot.id, event.threadId)?.handedMessages?.[event.providerInstanceId]);
+      }
       const reply = lastReply.get(event.threadId) ?? "";
       lastReply.delete(event.threadId);
       const lazyClaimAlreadyReported = event.stopReason === "exit_before_result" &&
@@ -10085,11 +10093,15 @@ async function startTurn(
         opts?.replyTo,
         cfg.profile?.name?.trim() || "User",
       );
+      const keptForFork = rewound && !contextReset && !externalContextMarker
+        ? engineForks.pointFor(threadId, instanceId, activeMessages.filter((m) => !skipTranscript.has(m.id))) : undefined;
+      const forking = keptForFork && await instance.adapter.forksAtPoint?.().catch(() => false) === true ? keptForFork : undefined;
+      const cursorBeforeDispatch = task.resumeCursors[instanceId];
       const decideContext = (config: string) => {
         const effortHeld = !effort && typeof handed?.effort === "string";
         const handedStale = Boolean(handed && (!unseen || effortHeld || (externalUpdate && handed.config !== config)));
         const { block: unseenBlock, placed } = unseen && !handedStale ? renderUnseen(unseen) : { block: "", placed: [] };
-        const { turnText: contextTurnText, resume } = buildTurnContext({
+        const replayed = buildTurnContext({
           text: userTurnText,
           transcript,
           rewound,
@@ -10097,20 +10109,23 @@ async function startTurn(
           externallyUpdated: Boolean(externalContextMarker) || handedStale,
           replaysNatively: replaysTranscript(instance.adapter.capabilities),
         });
+        const { resume } = replayed;
+        const contextTurnText = forking ? userTurnText : replayed.turnText;
         const resumeCursor = resume ? task.resumeCursors[instanceId] : undefined;
         const recoveryIsReplay = resumeCursor !== undefined && externalUpdate && transcript.length > 0;
-        const recoveryText = resumeCursor === undefined ? undefined : recoveryIsReplay
-          ? buildTurnContext({ text: userTurnText, transcript, rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false }).turnText
-          : buildRecoveryText({ text: userTurnText, transcript });
+        const recoveryText = forking ? (replayed.turnText !== userTurnText ? replayed.turnText : undefined)
+          : resumeCursor === undefined ? undefined : recoveryIsReplay
+            ? buildTurnContext({ text: userTurnText, transcript, rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false }).turnText
+            : buildRecoveryText({ text: userTurnText, transcript });
         const carried = [...skipTranscript];
-        const windowIds = selection.representedIds;
+        const windowIds = forking ? contextOrder.filter((id) => !skipTranscript.has(id)) : selection.representedIds;
         return {
           turnText: withUnseenMessages(unseenBlock, contextTurnText),
-          resumeCursor, sessionReset: !resume, recoveryText, recoveryIsReplay,
+          resumeCursor, sessionReset: !resume, recoveryText, recoveryIsReplay, fork: forking,
           handoff: strictResume ? {
             botId: bot.id, instanceId, config, resumeCursor: typeof resumeCursor === "string" ? resumeCursor : undefined,
             ...(instance.driverKind === "codex" ? { effort: effort ?? null } : {}),
-            started: sessionStart(contextOrder, contextTurnText !== userTurnText ? windowIds : [], carried),
+            started: sessionStart(contextOrder, forking || contextTurnText !== userTurnText ? windowIds : [], carried),
             recovery: sessionStart(contextOrder, recoveryText !== undefined ? windowIds : [], carried),
             resumed: sessionStart(contextOrder, [], [...placed, ...carried]),
             placed, carried, own: [userMessage.id, ...(opts?.excludeMessageIds ?? [])],
@@ -10676,6 +10691,7 @@ async function startTurn(
         sessionReset: dispatchContext.sessionReset,
         ...(dispatchContext.recoveryText !== undefined ? { recoveryText: dispatchContext.recoveryText } : {}),
         ...(dispatchContext.recoveryIsReplay ? { recoveryIsReplay: true } : {}),
+        ...(dispatchContext.fork ? { fork: dispatchContext.fork } : {}),
         transcript,
         system: prompt.text,
         systemStable: prompt.stable,
@@ -10710,7 +10726,10 @@ async function startTurn(
         settleDirectFollowup(dispatchClaimId);
       }
       clearDirectTurnDispatch(threadId, dispatchClaimId);
-      if (rewound) store.patchTask(bot.id, threadId, { rewound: false, resumeCursors: {} });
+      if (rewound) {
+        const started = store.taskByThread(bot.id, threadId)?.resumeCursors[instanceId];
+        store.patchTask(bot.id, threadId, { rewound: false, resumeCursors: started !== undefined && started !== cursorBeforeDispatch ? { [instanceId]: started } : {} });
+      }
       if (contextReset && record) store.patchTask(bot.id, threadId, { appliedCompactionId: record.id, contextFloor: undefined });
       if (!isExternalContextMarker(task.lastInstanceId) || task.lastInstanceId === externalContextMarker) {
         store.markTaskDispatched(bot.id, threadId, instanceId);
