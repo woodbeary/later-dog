@@ -1,6 +1,6 @@
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chownSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
@@ -15,6 +15,10 @@ const DOG = /^[\w-]{1,64}$/;
 const ENTER_DOG = "/usr/local/lib/laterdog/enter-dog";
 const ENGINE_ROOT = "/home/dog/.laterdog-engine";
 const X_AUTH = "/run/laterdog/x";
+const X_SOCKETS = "/run/laterdog/x11";
+const DOG_NETWORK = "10.201.0.0/16";
+const dogNet = (uid) => `/run/netns/ldbox${uid}`;
+const inDogNet = (uid, argv) => ["nsenter", `--net=${dogNet(uid)}`, ...argv];
 const KEY_HEADER = "x-laterdog-box-key";
 const UID_HEADER = "x-laterdog-uid";
 const validUid = (uid) => Number.isInteger(uid) && uid >= 30001 && uid <= 39999;
@@ -36,7 +40,8 @@ function insideAddresses() {
   for (const list of Object.values(networkInterfaces())) for (const item of list ?? []) found.add(plainAddress(item.address));
   return found;
 }
-const fromInside = (address) => { const plain = plainAddress(address); return !plain || plain.startsWith("127.") || insideAddresses().has(plain); };
+const fromDogNetwork = (plain) => /^10\.201\.\d+\.\d+$/.test(plain);
+const fromInside = (address) => { const plain = plainAddress(address); return !plain || plain.startsWith("127.") || fromDogNetwork(plain) || insideAddresses().has(plain); };
 
 const NFT_RULES = `table inet laterdog_box
 delete table inet laterdog_box
@@ -49,10 +54,29 @@ table inet laterdog_box {
     oifname "lo" meta skuid != 0 tcp dport 9300-9399 tcp dport . meta skuid != @browser drop
   }
 }
+table inet laterdog_dognet
+delete table inet laterdog_dognet
+table inet laterdog_dognet {
+  chain post {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr ${DOG_NETWORK} oifname != "ldh*" masquerade
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    iifname "ldh*" oifname "ldh*" drop
+    oifname "ldh*" ct state established,related accept
+    oifname "ldh*" drop
+  }
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "ldh*" ct state established,related accept
+    iifname "ldh*" drop
+  }
+}
 `;
 
 function guard() {
-  const done = { engineSealed: false, hiddenProcesses: [], firewall: false };
+  const done = { engineSealed: false, hiddenProcesses: [], firewall: false, dogNetworks: false };
   try {
     mkdirSync(ENGINE_ROOT, { recursive: true });
     execFileSync("chown", ["-R", "-h", "0:0", ENGINE_ROOT]);
@@ -70,11 +94,32 @@ function guard() {
     try { execFileSync("mount", ["-o", "remount,hidepid=invisible", target]); done.hiddenProcesses.push(target); } catch (error) { process.stderr.write(`laterdog box: could not hide other users' processes under ${target}: ${error.message}\n`); }
   }
   try { execFileSync("nft", ["-f", "-"], { input: NFT_RULES }); done.firewall = true; } catch (error) { process.stderr.write(`laterdog box: the per-dog firewall did not load: ${error.message}\n`); }
+  try {
+    writeFileSync("/proc/sys/net/ipv4/ip_forward", "1");
+    execFileSync("ip", ["netns", "list"], { stdio: "ignore" });
+    done.dogNetworks = done.firewall;
+  } catch (error) { process.stderr.write(`laterdog box: dogs' own networks are not available: ${error.message}\n`); }
   try { mkdirSync(X_AUTH, { recursive: true, mode: 0o700 }); } catch {}
+  try {
+    mkdirSync("/tmp/.X11-unix", { recursive: true });
+    chmodSync("/tmp/.X11-unix", 0o1777);
+    mkdirSync(X_SOCKETS, { recursive: true, mode: 0o755 });
+    chmodSync("/run/laterdog", 0o711);
+    chmodSync(X_SOCKETS, 0o755);
+  } catch (error) { process.stderr.write(`laterdog box: the screens' socket folder could not be made: ${error.message}\n`); }
   return done;
 }
 
 const guarded = guard();
+const packageLists = { readyAt: null, failures: 0 };
+function refreshPackageLists() {
+  execFile("apt-get", ["-qq", "update"], { timeout: 300_000 }, (error) => {
+    if (error) { packageLists.failures += 1; process.stderr.write(`laterdog box: the package lists did not refresh: ${String(error.message).slice(0, 300)}\n`); }
+    else packageLists.readyAt = Date.now();
+  });
+}
+refreshPackageLists();
+setInterval(refreshPackageLists, 24 * 60 * 60_000).unref();
 
 function browserRule(action, port, uid) {
   try { execFileSync("nft", [action, "element", "inet", "laterdog_box", "browser", `{ ${port} . ${uid} }`], { stdio: "ignore" }); return true; } catch { return false; }
@@ -89,7 +134,7 @@ function xauthority(display) {
 
 const dogDir = (dog) => join(PROFILES, dog);
 const dogHome = (dog) => join(dogDir(dog), "home");
-const dogEnv = (desktop) => ({ HOME: dogHome(desktop.dog), USER: "dog", LOGNAME: "dog", PATH: process.env.PATH, DISPLAY: `:${desktop.display}`, XAUTHORITY: join(dogHome(desktop.dog), ".Xauthority"), NO_AT_BRIDGE: "1", LANG: "C.UTF-8" });
+const dogEnv = (desktop) => ({ HOME: dogHome(desktop.dog), USER: "dog", LOGNAME: "dog", DISPLAY: `:${desktop.display}`, XAUTHORITY: join(dogHome(desktop.dog), ".Xauthority"), NO_AT_BRIDGE: "1", LANG: "C.UTF-8" });
 const asDog = (desktop, command, extra = {}) => [ENTER_DOG, desktop.dog, String(desktop.uid), "env", ...Object.entries({ ...dogEnv(desktop), ...extra }).map(([key, value]) => `${key}=${value}`), ...command];
 const rootX = (desktop) => ({ ...process.env, DISPLAY: `:${desktop.display}`, XAUTHORITY: desktop.auth });
 
@@ -144,7 +189,7 @@ async function open(dog, uid) {
   launch(desktop, ["laterdog-websockify", `0.0.0.0:${desktop.wsPort}`, `localhost:${desktop.vncPort}`]);
   launch(desktop, asDog(desktop, ["xfwm4"]));
   launch(desktop, asDog(desktop, ["chromium", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--disable-dev-shm-usage", "--hide-crash-restore-bubble", "--start-maximized", `--remote-debugging-port=${desktop.debugPort}`, "--remote-debugging-address=127.0.0.1"]));
-  await waitFor(["curl", "-sf", "-o", "/dev/null", `http://127.0.0.1:${desktop.debugPort}/json/version`], 20_000);
+  await waitFor(inDogNet(uid, ["curl", "-sf", "-o", "/dev/null", `http://127.0.0.1:${desktop.debugPort}/json/version`]), 20_000);
   return view(dog, desktop);
 }
 
@@ -154,17 +199,18 @@ const exited = (child, ms) => new Promise((resolve) => {
   child.once("exit", () => { clearTimeout(timer); resolve(true); });
 });
 
-async function quitBrowser(port) {
-  try {
-    const version = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(3000) })).json();
-    const socket = new WebSocket(version.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; setTimeout(reject, 3000); });
-    socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
-    return true;
-  } catch {
-    return false;
-  }
-}
+const QUIT_BROWSER = `const port = process.argv[1];
+const version = await (await fetch("http://127.0.0.1:" + port + "/json/version", { signal: AbortSignal.timeout(3000) })).json();
+const socket = new WebSocket(version.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; setTimeout(reject, 3000); });
+socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+await new Promise((resolve) => setTimeout(resolve, 200));
+process.exit(0);`;
+
+const quitBrowser = (desktop) => new Promise((resolve) => {
+  const argv = inDogNet(desktop.uid, [process.execPath, "--input-type=module", "-e", QUIT_BROWSER, String(desktop.debugPort)]);
+  execFile(argv[0], argv.slice(1), { timeout: 8000 }, (error) => resolve(!error));
+});
 
 function browserMains(profile) {
   const pids = [];
@@ -192,7 +238,7 @@ async function close(dog) {
   if (!desktop) return false;
   desktops.delete(dog);
   const profile = join(PROFILES, dog, "chromium");
-  const quit = await quitBrowser(desktop.debugPort);
+  const quit = await quitBrowser(desktop);
   if (!quit || !(await browserGone(profile, 20_000))) for (const pid of browserMains(profile)) { try { process.kill(pid, "SIGTERM"); } catch {} }
   if (!(await browserGone(profile, 20_000))) await run("pkill", ["-KILL", "-f", "--", `--user-data-dir=${profile}`]);
   for (const child of [...desktop.children].reverse()) {
@@ -247,7 +293,7 @@ async function input(desktop, body) {
   return false;
 }
 
-const PACK_EXCLUDES = ["--exclude=Cache", "--exclude=Code Cache", "--exclude=GPUCache", "--exclude=GrShaderCache", "--exclude=ShaderCache", "--exclude=Singleton*", "--exclude=*.tmp", "--exclude=.Xauthority"];
+const PACK_EXCLUDES = ["--exclude=home/.cache/laterdog-apt", "--exclude=home/.cache/laterdog-apt.lock", "--exclude=Cache", "--exclude=Code Cache", "--exclude=GPUCache", "--exclude=GrShaderCache", "--exclude=ShaderCache", "--exclude=Singleton*", "--exclude=*.tmp", "--exclude=.Xauthority"];
 
 const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 300_000, maxBuffer: 1024 * 1024 }, (error) => resolve(!error)));
 const fileSha256 = async (file) => { const hash = createHash("sha256"); await pipeline(createReadStream(file), hash); return hash.digest("hex"); };
@@ -341,7 +387,7 @@ const server = createServer(async (req, res) => {
       }
     }
     if (url.pathname === "/status" && req.method === "GET") {
-      return send(res, 200, { box: { uptimeMs: Date.now() - started, maxDesktops: MAX_DESKTOPS, idleMs: IDLE_MS, memory: memory(), guard: { keyed: true, ...guarded, refusedInside: refused.inside, refusedKey: refused.key } }, desktops: [...desktops].map(([dog, desktop]) => view(dog, desktop)) });
+      return send(res, 200, { box: { uptimeMs: Date.now() - started, maxDesktops: MAX_DESKTOPS, idleMs: IDLE_MS, memory: memory(), guard: { keyed: true, ...guarded, packageListsAt: packageLists.readyAt, refusedInside: refused.inside, refusedKey: refused.key } }, desktops: [...desktops].map(([dog, desktop]) => view(dog, desktop)) });
     }
     if (!match || !DOG.test(match[1])) return send(res, 404, { error: { code: "not_found", message: "No such box route." } });
     const dog = match[1];

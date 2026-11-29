@@ -147,6 +147,7 @@ pub struct Gate {
     pub key: Key,
     pub refusals: Refusals,
     pub hidden: Vec<String>,
+    pub networks: bool,
 }
 
 impl Gate {
@@ -154,6 +155,7 @@ impl Gate {
         json!({
             "keyed": true,
             "hiddenProcesses": self.hidden,
+            "chatNetworks": self.networks,
             "refusedInside": self.refusals.inside.load(Ordering::Relaxed),
             "refusedKey": self.refusals.key.load(Ordering::Relaxed),
         })
@@ -317,13 +319,13 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
     engines::detach(&shared, &chat, attached.id);
 }
 
-pub fn listen(shared: Shared, key: Key, hidden: Vec<String>, port: u16) {
+pub fn listen(shared: Shared, key: Key, hidden: Vec<String>, networks: bool, port: u16) {
     let listener = guard::listen(port).unwrap_or_else(|error| {
         eprintln!("laterdog pool: could not listen on {port}: {error}");
         std::process::exit(1)
     });
     eprintln!("laterdog pool: listening on {port}; only the home's link with this host's key is served");
-    let gate = Arc::new(Gate { key, refusals: Refusals::default(), hidden });
+    let gate = Arc::new(Gate { key, refusals: Refusals::default(), hidden, networks });
     accept(listener, shared, gate);
 }
 
@@ -359,7 +361,7 @@ mod tests {
     }
 
     fn gate() -> Arc<Gate> {
-        Arc::new(Gate { key: Key::new(&key()).unwrap(), refusals: Refusals::default(), hidden: Vec::new() })
+        Arc::new(Gate { key: Key::new(&key()).unwrap(), refusals: Refusals::default(), hidden: Vec::new(), networks: false })
     }
 
     static AGENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

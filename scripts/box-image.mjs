@@ -14,15 +14,25 @@ export const FILES = [
   { from: "box-agent.mjs", to: "usr/local/lib/laterdog/box-agent.mjs", mode: 0o644 },
   { from: "enter-dog", to: "usr/local/lib/laterdog/enter-dog", mode: 0o755 },
   { from: "dog-sudo", to: "usr/local/lib/laterdog/dog-sudo", mode: 0o755 },
+  { from: "dog-start", to: "usr/local/lib/laterdog/dog-start", mode: 0o755 },
+  { from: "dog-env.sh", to: "usr/local/lib/laterdog/dog-env.sh", mode: 0o644 },
+  { from: "dog-env.sh", to: "etc/profile.d/laterdog-dog.sh", mode: 0o644 },
+  { from: "dog-apt", to: "usr/local/lib/laterdog/dog-apt", mode: 0o755 },
+  { from: "dog-bin/apt", to: "usr/local/lib/laterdog/bin/apt", mode: 0o755 },
+  { from: "dog-bin/apt-get", to: "usr/local/lib/laterdog/bin/apt-get", mode: 0o755 },
 ];
 
-export const FIREWALL_PACKAGES = [
+export const NETWORK_PACKAGES = [
   { file: "pool/main/n/nftables/nftables_1.1.3-1_amd64.deb", sha256: "2ddfa61baaf3a76e2c499db9e521ba6affb226f85af0b6fef739f346ac5f0c39" },
   { file: "pool/main/n/nftables/libnftables1_1.1.3-1_amd64.deb", sha256: "c7cbee3dce8452ae5c3c4269f6f52e96b896d36a46ea3c490e0e11e8ff359896" },
   { file: "pool/main/libn/libnftnl/libnftnl11_1.2.9-1_amd64.deb", sha256: "1b3eae46bfb9c6ab44e404797fb45278045f926d73974a84097ad47a3e27d983" },
   { file: "pool/main/libm/libmnl/libmnl0_1.0.5-3_amd64.deb", sha256: "4ec9c1096e0b954e3bdb03a62314ee7f49999045d3d55be3e4ded520ffc9baf5" },
   { file: "pool/main/j/jansson/libjansson4_2.14-2+b3_amd64.deb", sha256: "60707a62fe6c1228c3389b12a13ca4efd76defc5532473e547a29e99cf7d2a6e" },
   { file: "pool/main/i/iptables/libxtables12_1.8.11-2_amd64.deb", sha256: "4de5aa59faef5e98d6ba9f5f521a915be5641f224f597862f8d29e8319e8db16" },
+  { file: "pool/main/i/iproute2/iproute2_6.15.0-1_amd64.deb", sha256: "7b2dcade4a83ded723fcab21c5a53c47f29352c9c5e1661a089a1e481b3fb48a" },
+  { file: "pool/main/libb/libbpf/libbpf1_1.5.0-3_amd64.deb", sha256: "04c96ead3024888d80d08c8d08cc8cf4589f4614627acc69519f87ffb5adc1c2" },
+  { file: "pool/main/libt/libtirpc/libtirpc3t64_1.3.6+ds-1_amd64.deb", sha256: "ef4536c09bf5063554310e22d586ae90990100ba66d2fe7c35660e9e658913b6" },
+  { file: "pool/main/libt/libtirpc/libtirpc-common_1.3.6+ds-1_all.deb", sha256: "300f582e2c9151a8d329568c705cadc76252c417147312fe331c4560d2c7a6c3" },
 ];
 
 function run(command, args, options = {}) {
@@ -51,11 +61,11 @@ export function parseArgs(argv) {
 
 export function checked(bytes, sha256) {
   const found = createHash("sha256").update(bytes).digest("hex");
-  if (found !== sha256) throw new Error(`a firewall package did not match its checksum (${found}, expected ${sha256})`);
+  if (found !== sha256) throw new Error(`a network package did not match its checksum (${found}, expected ${sha256})`);
   return bytes;
 }
 
-async function unpackPackage(item, work, stage) {
+export async function unpackPackage(item, work, stage) {
   const response = await fetch(MIRROR + item.file, { signal: AbortSignal.timeout(120_000) });
   if (!response.ok) throw new Error(`${item.file}: ${response.status}`);
   const deb = path.join(work, path.basename(item.file));
@@ -74,7 +84,7 @@ export async function main(argv) {
   try {
     const stage = path.join(work, "root");
     fs.mkdirSync(stage);
-    for (const item of FIREWALL_PACKAGES) await unpackPackage(item, work, stage);
+    for (const item of NETWORK_PACKAGES) await unpackPackage(item, work, stage);
     for (const file of FILES) {
       fs.mkdirSync(path.join(stage, path.dirname(file.to)), { recursive: true });
       fs.copyFileSync(path.join(CONTAINER, file.from), path.join(stage, file.to));
