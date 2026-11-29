@@ -104,6 +104,10 @@ it("prepares the saved session and only the supplied image for a required comput
   expect(readFileSync(join(sessions.path, name))).toEqual(readFileSync(path));
   expect(placed.selectedRollout(cursor, join(sessions.path, name))).toEqual({ name, needsSelection: false });
   expect(() => placed.selectedRollout(randomUUID(), join(sessions.path, name))).toThrow();
+  placed.resumeRefused();
+  const freshCursor = randomUUID();
+  const freshName = `2026/11/29/rollout-2026-11-29T01-00-00-${freshCursor}.jsonl`;
+  expect(placed.selectedRollout(freshCursor, join(sessions.path, freshName))).toEqual({ name: freshName, needsSelection: true });
   expect(readFileSync(placed.imagePaths[0]!, "utf8")).toBe("image");
   expect(placed.plan.launch.roots.find(root => root.id === "images")).toMatchObject({ files: ["0.png"], readOnly: true, writable: false });
   expect(JSON.stringify(placed.plan)).not.toContain("only-home");

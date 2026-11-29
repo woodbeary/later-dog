@@ -129,6 +129,9 @@ export async function planCodexRemote(input: CodexPlacement) {
   let selectedPath: string | undefined;
   return {
     plan, binding, imagePaths, fresh,
+    resumeRefused() {
+      bound = null;
+    },
     selectedRollout(cursor: string, nativePath: string) {
       const name = validatedCodexRollout(relative(sessions, nativePath), cursor);
       if (nativePath !== join(sessions, name)) throw new Error("The native Codex checkpoint path is not canonical.");

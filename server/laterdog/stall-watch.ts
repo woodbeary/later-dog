@@ -19,7 +19,7 @@ export const NO_PROGRESS_MS = 45_000;
 const NUDGE_EVERY_MS = 7_000;
 const NUDGE_TRIES = 12;
 
-const INTERRUPTED = /exited \S+ before result|stop was not confirmed|did not finish closing|no longer idle|did not answer in time|\bEIO\b|ETIMEDOUT|ECONNRESET|socket hang up|is not answering|waiting for its computer to wake|session is missing|relay closed|stream closed|lost mid-turn|connection (?:closed|dropped)|incomplete checkpoint|checkpoint (?:could not|was unavailable)|no activity for \d+ minutes|engine was gone/i;
+const INTERRUPTED = /exited \S+ before result|stop was not confirmed|did not finish closing|no longer idle|did not answer in time|\bEIO\b|ETIMEDOUT|ECONNRESET|socket hang up|is not answering|waiting for its computer to wake|session is missing|no rollout found|relay closed|stream closed|lost mid-turn|connection (?:closed|dropped)|incomplete checkpoint|checkpoint (?:could not|was unavailable)|no activity for \d+ minutes|engine was gone/i;
 
 export function interruption(cause: string): boolean {
   return INTERRUPTED.test(cause);

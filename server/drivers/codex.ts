@@ -1751,9 +1751,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               promptSubmitted,
               producedOutput: state.sawStreamDelta,
             });
-            if (remote || recoveredMissingSession || stopRequested || state.settled ||
+            if (recoveredMissingSession || stopRequested || state.settled ||
                 !turn.recoveryText?.trim() || !missingNativeCodexThread(error, cursor) || !mayReplay(failure)) throw error;
             recoveredMissingSession = true;
+            if (remote) {
+              remote.resumeRefused();
+              emit({ ...base(threadId, turnId), type: "runtime.notice", message: "The earlier engine session for this chat was not found, so it continues in a fresh session with the conversation so far." });
+            }
             const rebuild = recoveryPromptFor({ recoveryText: turn.recoveryText, currentText: turn.text, failure });
             rebuiltFromReplay = rebuild.replayed;
             promptText = rebuild.text;

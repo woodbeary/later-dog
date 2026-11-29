@@ -362,6 +362,7 @@ describe("an interruption ends within seconds", () => {
     "The saved Codex session is missing from its selected account.",
     "no activity for 20 minutes — the turn was stopped",
     "The turn ended because its engine was gone",
+    "no rollout found for thread id 01a224dc-718a-7262-bb95-c3b84ea6feaf",
   ])("treats %s as an interruption", (cause) => {
     const path = [ask(T0), row(T0 + 1, { kind: "activity", tool: { name: `error: ${cause}`, ok: false } })];
     expect(owedWork(path)?.interrupted).toBe(true);
