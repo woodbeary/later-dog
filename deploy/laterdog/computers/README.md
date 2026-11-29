@@ -294,6 +294,16 @@ engines, folder helpers and desktops, so it keeps them apart:
   download cache is left out). `apt list --installed` and `apt-get remove` cover the dog's own packages. `npm -g`
   installs into `~/.local` and `pip install --user` is allowed. Packages that need their install scripts to run, or a
   service started as root, are not supported.
+- **Shared tools.** `POST /v1/box/shared/tools` `{ manager: "apt" | "npm", packages }` installs listed tools once for
+  every dog on every one of the person's boxes, from a fixed list in `container/box-shared.mjs` (command-line tools such
+  as jq, ripgrep, ffmpeg, pandoc, gh; npm tools such as typescript and pnpm). apt tools go onto the box itself as root,
+  npm tools into `/opt/box-shared`; both are read-only to dogs and on every dog's `PATH`. The box object keeps the list
+  and installs it again when a box starts. Dogs ask for it with the `box_share` tool's `install_tool`.
+- **Shared sign-ins.** `POST /v1/box/desktops/:dog/share-login` `{ site }` copies that one site's cookies (the site and
+  its subdomains) from the dog's browser profile to every other dog's on the same box, closing their open desktops first
+  so the sign-in takes, and records the site so a dog that joins later gets it when its browser first opens. Nothing
+  else of the dog's crosses. The home calls it only after the person taps Allow on a card for that dog and site, whatever
+  the dog's approval setting (`box_share` with `share_login`, `server/laterdog/box-shared-logins.ts`).
 - **Moving to a new box program.** A box started by an earlier version (no key) or on an older image restarts on its
   next use, after saving every dog on it.
 
