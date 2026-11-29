@@ -52,7 +52,6 @@ describe.skipIf(process.platform === "win32")("a question from a dog on Full acc
     rmSync(dump, { force: true });
     const created = await api("POST", "/api/bots", {
       name: "Asker",
-      approvalMode: how.approvalMode,
       modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
       requireAvailableModel: true,
     });
@@ -62,6 +61,18 @@ describe.skipIf(process.platform === "win32")("a question from a dog on Full acc
       ? ((await api("POST", `/api/bots/${made.id}/tasks`, { title: "Address fix" })).body.bot.tasks as { title: string; threadId: string }[]).find((task) => task.title === "Address fix")!.threadId
       : made.threadId;
     const bot = { id: made.id, threadId };
+    if (how.approvalMode === "full") {
+      await stopServer("SIGTERM");
+      const file = join(home, ".laterdog", "bots.json");
+      const saved = JSON.parse(readFileSync(file, "utf8")) as any[];
+      for (const entry of saved.filter((candidate) => candidate.id === bot.id)) {
+        entry.approvalMode = "full";
+        entry.autoApprove = false;
+        for (const task of entry.tasks ?? []) { task.approvalMode = "full"; task.autoApprove = false; }
+      }
+      writeFileSync(file, JSON.stringify(saved, null, 2));
+      await startServer();
+    }
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Fix the address, then tell me.", threadId })).status).toBe(202);
     await waitFor(() => busy(bot.id), "the dog to start working");
     const launch = await waitFor(async () => {

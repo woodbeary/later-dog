@@ -8250,7 +8250,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           },
         });
       }
-      const questionWait = !permission && asker ? questionWaitMs({ fullAccess: effectiveApprovalMode === "full", asker, threadId: event.threadId, personStarted: !isInternalTurn(event.threadId), now: Date.now(), waitMs: QUESTION_AUTOPICK_MS }) : QUESTION_AUTOPICK_MS;
+      const questionWait = !permission && asker ? questionWaitMs({ fullAccess: effectiveApprovalMode === "full", asker: { createdAt: asker.createdAt, threadId: store.bot(asker.id)?.threadId ?? asker.threadId }, threadId: event.threadId, personStarted: !isInternalTurn(event.threadId), now: Date.now(), waitMs: QUESTION_AUTOPICK_MS }) : QUESTION_AUTOPICK_MS;
       const showCard = (ownerHold?: string, ownerAllowKey?: string, alwaysRule?: string) => {
         const heldContext = { source: ownerHold === undefined ? verdict?.source : undefined, permission };
         const questions = event.questions?.length ? event.questions : undefined;

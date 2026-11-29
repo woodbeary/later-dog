@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
 const PORT = 18800 + Math.floor(Math.random() * 10_000);
 const BASE = `http://127.0.0.1:${PORT}`;
+const CAPABILITY_KEY = "shared-credential-fixture-capability";
 
 describe.skipIf(process.platform === "win32")("two dogs that need the same key", () => {
   let child: ChildProcess;
@@ -38,21 +39,16 @@ describe.skipIf(process.platform === "win32")("two dogs that need the same key",
   const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages`)).body.messages;
 
   const working = async (name: string) => {
-    rmSync(dump, { force: true });
     const created = await api("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
     expect(created.status).toBe(201);
     const bot = created.body.bot as { id: string; threadId: string; name: string };
-    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Set up the image step." })).status).toBe(202);
-    await waitFor(() => busy(bot.id), `${name} to start working`);
-    const launch = await waitFor(async () => {
-      if (!existsSync(dump)) return null;
-      try {
-        return JSON.parse(readFileSync(dump, "utf8")) as { mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } } };
-      } catch {
-        return null;
-      }
-    }, `${name}'s launch files`);
-    return { ...bot, token: launch.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN };
+    const minted = await fetch(`${BASE}/api/testing/internal-capability`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-laterdog-test-capability": CAPABILITY_KEY },
+      body: JSON.stringify({ botId: bot.id, threadId: bot.threadId, kind: "agents", skillAuthoring: false }),
+    });
+    expect(minted.status).toBe(201);
+    return { ...bot, token: ((await minted.json()) as { token: string }).token };
   };
   const requestKey = (dog: { id: string; threadId: string; token: string }) => fetch(`${BASE}/api/internal/request-credential`, {
     method: "POST",
@@ -75,6 +71,7 @@ describe.skipIf(process.platform === "win32")("two dogs that need the same key",
         USERPROFILE: home,
         LATERDOG_SERVER_PORT: String(PORT),
         LATERDOG_WEBHOOK_PORT: String(PORT + 1),
+        LATERDOG_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -143,7 +140,6 @@ describe.skipIf(process.platform === "win32")("two dogs that need the same key",
     expect(secondChat.filter((m) => m.kind === "secret")).toEqual([]);
     expect(secondChat.find((m) => m.kind === "activity" && m.tool?.name === "Waiting on the OpenAI API key card in Painter's chat")).toBeTruthy();
 
-    await settle(first.id, second.id);
     expect(await busy(second.id)).toBe(false);
 
     const dismissed = await api("POST", `/api/bots/${first.id}/secret-cards/${messageId}/dismiss`, { threadId: first.threadId });
@@ -158,6 +154,5 @@ describe.skipIf(process.platform === "win32")("two dogs that need the same key",
     const asked = await requestKey(third);
     expect(asked.status).toBe(201);
     expect((await messages(third.threadId)).filter((m) => m.kind === "secret")).toHaveLength(1);
-    await settle(third.id);
   }, 60_000);
 });
