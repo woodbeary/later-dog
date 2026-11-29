@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n";
 import { SettingRow, SettingsRows, Switch } from "./SettingsPrimitives";
 
 export interface MachineLineView {
-  settings: { cap: number; idleMinutes: number };
+  settings: { cap: number; ceiling?: number; idleMinutes: number };
   max: number;
   running: Array<{ id: string; size: "small" | "large"; busy: boolean }>;
   waiting: Array<{ id: string }>;
@@ -46,13 +46,13 @@ export function MachinesPanel() {
     return () => clearInterval(timer);
   }, [load]);
 
-  const save = (change: { enabled?: boolean; cap?: number; idleMinutes?: number }) => {
+  const save = (change: { enabled?: boolean; ceiling?: number; idleMinutes?: number }) => {
     if (!view) return;
     setSaving(true);
     setFailed(null);
     api<TaskMachinesView>("/api/task-machines", {
       method: "PUT",
-      body: JSON.stringify({ enabled: change.enabled ?? view.enabled, ...(view.bots ? { bots: view.bots } : {}), ...(change.cap === undefined ? {} : { cap: change.cap }), ...(change.idleMinutes === undefined ? {} : { idleMinutes: change.idleMinutes }) }),
+      body: JSON.stringify({ enabled: change.enabled ?? view.enabled, ...(view.bots ? { bots: view.bots } : {}), ...(change.ceiling === undefined ? {} : { ceiling: change.ceiling }), ...(change.idleMinutes === undefined ? {} : { idleMinutes: change.idleMinutes }) }),
     })
       .then(setView)
       .catch((error: Error) => setFailed(error.message))
@@ -60,7 +60,7 @@ export function MachinesPanel() {
   };
 
   if (!view) return null;
-  const cap = view.line?.settings.cap;
+  const cap = view.line ? view.line.settings.ceiling ?? view.line.settings.cap : undefined;
   const idle = view.line?.settings.idleMinutes;
   const max = view.line?.max ?? 100;
   return (
@@ -79,7 +79,7 @@ export function MachinesPanel() {
               value={cap}
               disabled={saving}
               aria-label={t("machines.cap")}
-              onChange={(event) => save({ cap: Number(event.target.value) })}
+              onChange={(event) => save({ ceiling: Number(event.target.value) })}
               className="min-h-8 w-full max-w-[240px] rounded-lg border border-hairline/40 bg-inset px-2.5 py-1.5 text-[13px] text-ink focus:border-focus disabled:cursor-wait disabled:opacity-50"
             >
               {[...new Set([...CAPS.filter((value) => value <= max), ...(cap ? [cap] : [])])].sort((a, b) => a - b).map((value) => (

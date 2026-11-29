@@ -8,7 +8,7 @@ import { openPaths, readHomeProcesses } from "./home-processes.ts";
 import { diskUse, type DiskUse, type WorkspaceTask } from "./janitor.ts";
 import { readProcesses } from "./process-reaper.ts";
 import { REPO_CACHE_ROOT, sweepUnsharedCaches } from "./shared-clones.ts";
-import { pruneCaches } from "./space-maker.ts";
+import { pruneCachesInBackground } from "./space-maker.ts";
 import { endLeftovers, LEFTOVER_MODE } from "./turn-leftovers.ts";
 import { turnUpkeep } from "./turn-upkeep.ts";
 
@@ -16,6 +16,7 @@ export interface HomeUpkeepDeps {
   subscribe(listener: (event: { type: string; threadId: string }) => void): void;
   atWork(threadId: string): boolean;
   chats(): WorkspaceTask[];
+  chatsInSlices?: () => Promise<WorkspaceTask[]>;
   dataDir: string;
   home: string;
   workspacesDir: string;
@@ -55,16 +56,22 @@ export function startHomeUpkeep(deps: HomeUpkeepDeps): { warning(): string | nul
   const floor = floorWatch();
   const aside = join(deps.dataDir, DELETED_CHAT_FOLDERS);
   startDeletedChatFolders({ changes: deps.remoteWorkFolders ? () => {} : deps.storeChanges, workspaces: deps.workspacesDir, aside, log });
+  let sliced: WorkspaceTask[] | null = null;
   startDiskLadder({
     disk: () => diskUse(deps.dataDir),
-    chats: () => deps.chats().map((chat) => ({ ...chat, busy: chat.busy || deps.atWork(basename(chat.dir)) })),
+    prepare: deps.chatsInSlices ? async () => { sliced = await deps.chatsInSlices!(); } : undefined,
+    chats: () => {
+      const ready = sliced;
+      sliced = null;
+      return ready ?? deps.chats().map((chat) => ({ ...chat, busy: chat.busy || deps.atWork(basename(chat.dir)) }));
+    },
     live: () => readProcesses(),
     sweepTemp: () => {
       const temp = sweepChatTemps(root, liveTempSweep(deps.atWork));
       const caches = sweepUnsharedCaches(REPO_CACHE_ROOT());
       return { removed: [...temp.removed, ...caches.removed], freed: temp.freed + caches.freed };
     },
-    pruneCaches: () => pruneCaches({ home: deps.home })?.freed ?? null,
+    pruneCaches: () => pruneCachesInBackground({ home: deps.home })?.freed ?? null,
     dropDeleted: () => removeDeletedChatFolders(aside, Date.now(), 0).freed,
     log,
     store: fileLadderStore(join(deps.dataDir, "disk-ladder.json")),

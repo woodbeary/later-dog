@@ -67,6 +67,10 @@ export function outboxSize(database: DatabaseSync): number {
   return Number(row.n);
 }
 
+export function outboxHolds(database: DatabaseSync, threadId: string): boolean {
+  return database.prepare("SELECT 1 FROM history_outbox WHERE thread_id = ? UNION ALL SELECT 1 FROM history_outbox_chats WHERE thread_id = ? LIMIT 1").get(threadId, threadId) !== undefined;
+}
+
 export function takeOutbox(database: DatabaseSync, maxChats: number, maxMessages: number, skip: ReadonlySet<string>): OutboxChat[] {
   const chats = new Map<string, OutboxChat>();
   const chatOf = (threadId: string) => chats.get(threadId) ?? chats.set(threadId, { threadId, messages: [], chat: null }).get(threadId)!;
