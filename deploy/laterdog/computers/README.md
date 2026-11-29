@@ -226,7 +226,13 @@ sending output, to prove the resume under load.
 port 7171 and keeps one engine per chat warm:
 
 - **One user per engine.** Each engine runs as its own user (uid 20001 and up, no sudo) in its own scratch folder,
-  `/pool/slot-N` (`home`, `work`, `tmp`), wiped when the engine closes.
+  `/pool/slot-N` (`home`, `work`, `tmp`), wiped when the engine closes. `/proc` is remounted with `hidepid=invisible`,
+  so an engine sees only its own processes, never another's command line or environment.
+- **Only the home's link.** Each start of a host gets a fresh 32-byte key from its `PoolHost` object
+  (`LATERDOG_POOL_KEY`, removed from the agent's environment once read); the agent answers every call, the stream
+  included, only with that key in `x-laterdog-pool-key` (401 otherwise), and closes any connection whose source is an
+  address of its own machine (loopback or its interface addresses) before reading a byte, so a chat's shell cannot
+  reach port 7171 at all. `/status` reports both counts under `guard`.
 - **Memory.** An engine's memory is the proportional set size of every process its user runs, sampled every 3 s. The
   host's use is its cgroup working set. Engines are closed least recently used first while the host is above 75% of its
   memory, and before a new engine starts when it would not fit; an engine attached to a stream is never closed. When
@@ -249,6 +255,31 @@ an hour. The 60-second and 512 MB command limits and the scratch limit were not 
 `node scripts/pool-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
 agent for `x86_64-unknown-linux-musl` (cargo with `rust-lld`, no other toolchain) and appends it to the task image as one
 layer. `cargo test` in `pool-agent/` runs its own tests.
+
+### The personal box
+
+One always-on machine per person (`PersonalBox`, more once one holds `BOX_DOGS_PER_BOX` dogs) runs many dogs' commands,
+engines, folder helpers and desktops, so it keeps them apart:
+
+- **One user per dog.** The box object gives each dog its own uid (30001 and up, kept for the life of the box) and
+  every command, file read and write, process stream and desktop program goes through `container/enter-dog`, which
+  enters a private mount namespace and drops to that uid with no capabilities and `no_new_privs`. Inside it the dog is
+  `dog` (its own `/etc/passwd` and `/etc/group`), `sudo` runs the command as the dog itself, and `/data`, `/tmp`,
+  `/etc/codex` and `/home/dog/.laterdog-engine` are its own: the last is an overlay whose lower layer is the image's
+  engines, owned by root and read-only, so a dog writes only its own copy and never what another dog runs. A dog's
+  home and browser profile (`/home/dog/box/<dog>`, mode 700) are what is saved to storage and restored, owned by the
+  dog's uid; its other places live in `/var/lib/laterdog/dogs/<dog>`, owned by root, so a dog cannot swap them.
+- **Nothing to see or reach.** `/proc` is mounted with `hidepid=invisible`. The box program on port 7070 answers only
+  the box object's per-start key (`x-laterdog-box-key`) and drops any connection from inside the box. An nftables
+  table drops every non-root connection to 7070, to the screens' VNC and viewer ports (5900 to 6199), and to the
+  browsers' debugging ports (9300 to 9399) except a dog's own (added when its desktop opens, removed when it closes).
+  Each display has its own X cookie, given only to its dog.
+- **Moving to a new box program.** A box started by an earlier version (no key) or on an older image restarts on its
+  next use, after saving every dog on it.
+
+`node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
+box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,
+`enter-dog`, `dog-sudo` and nftables, unpacked from Debian packages checked against pinned sha256 sums.
 
 ### MCP
 
@@ -834,8 +865,11 @@ charges the trial back while it waits, and what the snapshots of trial computers
 - If the platform stops a container without our snapshot (a host restart, the inactivity backstop), changes since the
   last sleep are lost. The computer shows `error` until woken.
 - No Docker inside a computer: containers are not privileged.
-- The `dog` user is not a security boundary. In `durable_object` containers every process has root's capabilities. The
-  boundary is the VM each computer runs in.
+- On a dog's own computer and a task machine the `dog` user is not a security boundary: it has sudo, and the boundary
+  is the VM each computer runs in, which holds one dog's (or one thread's) work only. The pool and the personal box,
+  which hold many dogs, separate them by user instead (see the pool agent and the personal box).
+- On the personal box a dog has no root: `sudo` runs the command as the dog itself, so installing system packages
+  there fails; ports a dog's own programs open on the box are reachable by the other dogs on that box.
 - Chromium keeps its own sandbox on Cloudflare (user namespaces work there). Where they are refused, it runs without it
   (`container/chromium-flags`).
 - A desktop link gives full control until it expires or the computer sleeps. An open viewer keeps the computer awake,

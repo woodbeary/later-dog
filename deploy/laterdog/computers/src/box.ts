@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
-import { homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, type BoxUsage, type MachineAnswer } from "./box-machine";
+import { FIRST_DOG_UID, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 
 export const BOX_AGENT_PORT = 7070;
@@ -17,6 +17,13 @@ const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
+const USERS = "dog-users";
+export const BOX_KEY_HEADER = "x-laterdog-box-key";
+export const BOX_UID_HEADER = "x-laterdog-uid";
+
+export function newBoxKey(): string {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 const HOME_READY_MS = 60_000;
 const ROOT_ENV = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/root" };
 
@@ -28,6 +35,8 @@ interface BoxRecord {
   person: string;
   generation: number;
   startedAt: number;
+  key?: string;
+  image?: string;
 }
 
 export interface BoxDesktop {
@@ -83,20 +92,27 @@ export class PersonalBox extends DurableObject<Env> {
   async ensure(person: string): Promise<{ started: boolean; generation: number }> {
     const container = this.container();
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
-    if (container.running) {
+    const image = container.images.box;
+    if (!image) throw new Error('No "box" image is configured for this Worker.');
+    if (container.running && record.key && record.image === image) {
       this.ctx.storage.kv.put(RECORD, record);
       return { started: false, generation: record.generation };
     }
-    const image = container.images.box;
-    if (!image) throw new Error('No "box" image is configured for this Worker.');
-    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now() };
+    if (container.running) {
+      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${record.key ? "new image" : "started without a key"}); saving its dogs first`);
+      const saved = await this.saveAll();
+      console.log(`laterdog computers: [box] saved ${saved.saved} of ${saved.present} dogs before the restart`);
+      await container.destroy().catch(() => undefined);
+      this.homes.clear();
+    }
+    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image };
     this.ctx.storage.kv.put(RECORD, next);
     container.start({
       image,
       instance: BOX_INSTANCE,
       enableInternet: true,
       entrypoint: AGENT,
-      env: { LATERDOG_BOX_PORT: String(BOX_AGENT_PORT), LATERDOG_BOX_DESKTOPS: String(BOX_DESKTOPS) },
+      env: { LATERDOG_BOX_PORT: String(BOX_AGENT_PORT), LATERDOG_BOX_DESKTOPS: String(BOX_DESKTOPS), LATERDOG_BOX_KEY: next.key },
       labels: { box: person, generation: String(next.generation) },
     });
     await container.setInactivityTimeout(ALWAYS_ON_MS);
@@ -111,11 +127,21 @@ export class PersonalBox extends DurableObject<Env> {
     return { started: true, generation: next.generation };
   }
 
+  dog(name: string): BoxDog {
+    const placed = userFor(this.ctx.storage.kv.get<DogUsers>(USERS) ?? { next: FIRST_DOG_UID, dogs: {} }, name);
+    if (placed.changed) this.ctx.storage.kv.put(USERS, placed.users);
+    return { name, uid: placed.uid };
+  }
+
   private async agent(path: string, init?: RequestInit, timeoutMs = AGENT_TIMEOUT_MS): Promise<Response | undefined> {
     const container = this.ctx.container;
     if (!container?.running) return undefined;
+    const headers = new Headers(init?.headers);
+    headers.delete(BOX_KEY_HEADER);
+    const key = this.record()?.key;
+    if (key) headers.set(BOX_KEY_HEADER, key);
     try {
-      return await within(container.getTcpPort(BOX_AGENT_PORT).fetch(`http://box${path}`, init), timeoutMs);
+      return await within(container.getTcpPort(BOX_AGENT_PORT).fetch(`http://box${path}`, { ...init, headers }), timeoutMs);
     } catch {
       return undefined;
     }
@@ -179,6 +205,14 @@ export class PersonalBox extends DurableObject<Env> {
     return { dog, bytes, sha256, savedAt };
   }
 
+  private async saveAll(): Promise<{ present: number; saved: number }> {
+    const listed = await this.agent("/profiles");
+    const dogs = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.map((profile) => profile.dog) : [];
+    let saved = 0;
+    for (const dog of dogs) if (await this.save(dog).catch(() => undefined)) saved += 1;
+    return { present: dogs.length, saved };
+  }
+
   async restore(dog: string): Promise<"present" | "restored" | "none" | "refused"> {
     const listed = await this.agent("/profiles");
     const present = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.some((profile) => profile.dog === dog) : false;
@@ -189,7 +223,7 @@ export class PersonalBox extends DurableObject<Env> {
     if (!SHA256.test(sha256)) { await saved.body.cancel(); return "refused"; }
     const sized = new FixedLengthStream(saved.size);
     const piping = saved.body.pipeTo(sized.writable);
-    const answer = await this.agent(`/profiles/${encodeURIComponent(dog)}`, { method: "PUT", headers: { "x-laterdog-sha256": sha256, "content-length": String(saved.size) }, body: sized.readable }, RUN_TIMEOUT_MS);
+    const answer = await this.agent(`/profiles/${encodeURIComponent(dog)}`, { method: "PUT", headers: { "x-laterdog-sha256": sha256, [BOX_UID_HEADER]: String(this.dog(dog).uid), "content-length": String(saved.size) }, body: sized.readable }, RUN_TIMEOUT_MS);
     await piping.catch(() => undefined);
     return answer?.status === 200 ? "restored" : "refused";
   }
@@ -201,9 +235,10 @@ export class PersonalBox extends DurableObject<Env> {
 
   async open(dog: string): Promise<BoxAnswer | undefined> {
     if (!(await this.agentUp(AGENT_START_MS))) return undefined;
+    if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
     const restored = await this.restore(dog);
     if (restored === "refused") return { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved profile failed its checksum and was not opened." } } };
-    const opened = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "POST" });
+    const opened = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uid: this.dog(dog).uid }) });
     return opened?.body.desktop ? { ...opened, body: { ...opened.body, profile: restored } } : opened;
   }
 
@@ -253,7 +288,7 @@ export class PersonalBox extends DurableObject<Env> {
       ready = (async () => {
         if (!(await this.agentUp(AGENT_START_MS))) return false;
         const restored = await this.restore(dog).catch(() => "refused" as const);
-        const child = await this.container().exec(["/bin/bash", "-c", homeScript(dog)], { env: ROOT_ENV });
+        const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog))], { env: ROOT_ENV });
         const code = await within(child.exitCode, HOME_READY_MS);
         if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
         return code === 0 && restored !== "refused";
@@ -271,17 +306,17 @@ export class PersonalBox extends DurableObject<Env> {
 
   async machineExec(person: string, dog: string, input: ExecInput): Promise<MachineAnswer> {
     if (!(await this.machine(person, dog))) return NO_MACHINE;
-    return machineExec((argv, options) => this.container().exec(argv, options), dog, input);
+    return machineExec((argv, options) => this.container().exec(argv, options), this.dog(dog), input);
   }
 
   async machineRead(person: string, dog: string, path: string): Promise<MachineAnswer> {
     if (!(await this.machine(person, dog))) return NO_MACHINE;
-    return machineRead((argv, options) => this.container().exec(argv, options), dog, path);
+    return machineRead((argv, options) => this.container().exec(argv, options), this.dog(dog), path);
   }
 
   async machineWrite(person: string, dog: string, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
     if (!(await this.machine(person, dog))) return NO_MACHINE;
-    return machineWrite((argv, options) => this.container().exec(argv, options), dog, path, bytes);
+    return machineWrite((argv, options) => this.container().exec(argv, options), this.dog(dog), path, bytes);
   }
 
   async stop(): Promise<void> {
@@ -319,7 +354,7 @@ export class PersonalBox extends DurableObject<Env> {
       const person = url.searchParams.get("person") ?? "";
       if (!validDog(dog) || !person) return Response.json({ error: { code: "invalid_dog", message: "Name the dog." } }, { status: 400 });
       if (!(await this.machine(person, dog))) return Response.json((NO_MACHINE.body), { status: NO_MACHINE.status });
-      return machineProcess((argv, options) => this.container().exec(argv, options), dog, request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } });
+      return machineProcess((argv, options) => this.container().exec(argv, options), this.dog(dog), request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } });
     }
     const container = this.ctx.container;
     if (!validDog(dog) || !container?.running) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
