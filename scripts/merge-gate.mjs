@@ -30,8 +30,8 @@ export function gateSteps(shards = SHARDS) {
 export function selectSteps(steps, argv) {
   const at = argv.indexOf("--only");
   const extra = argv.filter((word, index) => index !== at && index !== at + 1);
-  if (at === -1 && argv.length) return { error: `unknown argument${argv.length === 1 ? "" : "s"}: ${argv.join(" ")}; the only option is --only <steps>` };
-  if (at !== -1 && extra.length) return { error: `unknown argument${extra.length === 1 ? "" : "s"}: ${extra.join(" ")}; the only option is --only <steps>` };
+  if (at === -1 && argv.length) return { error: `unknown argument${argv.length === 1 ? "" : "s"}: ${argv.join(" ")}; the options are --only <steps>, or --remote <branch> as the first argument` };
+  if (at !== -1 && extra.length) return { error: `unknown argument${extra.length === 1 ? "" : "s"}: ${extra.join(" ")}; the options are --only <steps>, or --remote <branch> as the first argument` };
   if (at === -1) return { steps, partial: false };
   const value = argv[at + 1];
   if (!value || value.startsWith("--")) return { error: "--only needs step names separated by commas" };
@@ -160,6 +160,15 @@ export function verdict(results, { noBrowser = false, partial = false, offline =
   return { pass: label === "PASS", label, failing, skippedNoBrowser, notRun, gaps };
 }
 
+export function savedResults(results, options) {
+  const label = verdict(results, options).label;
+  return {
+    label,
+    commits: options.commits,
+    results: results.map(({ name, kind, code, failed, failing, skippedNoBrowser, notRun, note }) => ({ name, kind, code, failed, failing, skippedNoBrowser: skippedNoBrowser ?? [], ...(notRun ? { notRun } : {}), note: note ?? "" })),
+  };
+}
+
 export function exitCode(label) {
   return { PASS: 0, PARTIAL: 3, "PASS WITH GAPS": 4 }[label] ?? 1;
 }
@@ -223,6 +232,12 @@ async function main() {
     console.error(`merge gate: Node ${process.versions.node} is too old; later.dog needs Node 24 or newer`);
     process.exit(2);
   }
+  if (process.argv[2] === "--remote") {
+    const { runRemote } = await import("./remote-gate.mjs");
+    const outcome = await runRemote(process.argv.slice(3));
+    if (outcome.message) console.error(outcome.message);
+    process.exit(outcome.code);
+  }
   const wrapper = wrapperFrom(process.env.LATERDOG_GATE_WRAP);
   const chosen = selectSteps(gateSteps(), process.argv.slice(2));
   if (chosen.error) {
@@ -263,6 +278,7 @@ async function main() {
   }
   const report = formatVerdict(results, options);
   writeFileSync(join(logs, "verdict.txt"), `${report}\n`);
+  writeFileSync(join(logs, "results.json"), `${JSON.stringify(savedResults(results, options), null, 2)}\n`);
   console.log(`\n${report}\nwhole gate ${Math.round((Date.now() - started) / 60_000)} min; logs in ${logs}`);
   process.exit(exitCode(verdict(results, options).label));
 }

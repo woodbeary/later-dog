@@ -1,0 +1,148 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
+import { GATE_LINE, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts } from "./remote-gate.mjs";
+
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const ok = (name: string, kind = "vitest") => ({ name, kind, code: 0, failed: false, failing: [], skippedNoBrowser: [], note: "" });
+const base = (head = "abc1234", main = "def5678") => ({ ...ok("origin/main merged", "base"), note: `head ${head}; origin/main ${main} is merged in; the tree matches the commit` });
+const commits = (head = "abc1234", main = "def5678") => ({ head, base: main, offline: false });
+
+function partsFor(plan: ReturnType<typeof planParts>, change: (name: string) => Record<string, unknown> = () => ({})) {
+  return plan.map((part) => ({ ...part, commits: commits(), results: [base(), ...part.names.map((name) => ({ ...ok(name), ...change(name) }))] }));
+}
+
+describe("remote merge gate", () => {
+  it("deals every gate step to exactly one machine, one suite part to each of eight machines", () => {
+    const steps = gateSteps();
+    const plan = planParts(steps, 8);
+    expect(plan).toHaveLength(8);
+    expect(plan.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
+    for (const part of plan) expect(part.names.filter((name) => name.startsWith("suite "))).toHaveLength(1);
+    const two = planParts(steps, 2);
+    expect(two.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
+    expect(two.map((part) => part.names.filter((name) => name.startsWith("suite ")).length)).toEqual([4, 4]);
+    expect(planParts(steps, 50)).toHaveLength(steps.length);
+  });
+
+  it("reads the branch and the number of machines, and refuses anything else", () => {
+    expect(parseRemoteArgs(["claude/x"]).options).toMatchObject({ target: "claude/x", machines: 8 });
+    expect(parseRemoteArgs(["claude/x", "--machines", "4"]).options).toMatchObject({ machines: 4 });
+    expect(parseRemoteArgs([]).error).toMatch(/needs a branch/);
+    expect(parseRemoteArgs(["--machines", "4"]).error).toMatch(/needs a branch/);
+    expect(parseRemoteArgs(["x", "--machines", "0"]).error).toMatch(/unknown or incomplete/);
+    expect(parseRemoteArgs(["x", "--only", "lint"]).error).toMatch(/unknown or incomplete/);
+  });
+
+  it("passes only when every machine passed every step it was given, on the same commits", () => {
+    const plan = planParts(gateSteps(), 8);
+    const good = combineResults(partsFor(plan));
+    expect(good.results.map((result) => result.name)).toEqual(["origin/main merged", ...gateSteps().map((step) => step.name)]);
+    expect(good.commits).toEqual(commits());
+    expect(verdict(good.results, { commits: good.commits }).label).toBe("PASS");
+    expect(formatVerdict(good.results, { commits: good.commits }).split("\n").at(-1)).toBe("VERDICT: PASS  head abc1234, origin/main def5678");
+
+    const broken = combineResults(partsFor(plan, (name) => (name === "suite 3/8" ? { failed: true, failing: ["server/x.test.ts"] } : {})));
+    expect(verdict(broken.results).label).toBe("FAIL");
+    expect(verdict(broken.results).failing).toEqual(["server/x.test.ts"]);
+
+    const lost = partsFor(plan);
+    lost[2] = { ...lost[2], results: undefined, commits: undefined, problem: "machine cmp_x stopped answering" } as never;
+    const missing = combineResults(lost);
+    expect(verdict(missing.results).label).toBe("FAIL");
+    for (const name of plan[2].names) expect(verdict(missing.results).failing).toContain(`${name} (machine cmp_x stopped answering)`);
+    expect(verdict(missing.results).failing).toContain("origin/main merged");
+
+    const split = partsFor(plan);
+    split[1] = { ...split[1], commits: commits("fff0000") };
+    expect(combineResults(split).results[0]).toMatchObject({ failed: true });
+    expect(combineResults(split).results[0].note).toMatch(/different commits/);
+
+    const browserless = partsFor(plan, (name) => (name === "suite 5/8" ? { skippedNoBrowser: ["scripts/testing/a-ui.e2e.test.ts"] } : {}));
+    expect(verdict(combineResults(browserless).results).label).toBe("FAIL");
+    expect(verdict(combineResults(browserless).results, { noBrowser: true }).label).toBe("PASS WITH GAPS");
+  });
+
+  it("keeps what a machine saved: the gate's own results file round-trips into the combined verdict", () => {
+    const results = [base(), { ...ok("lint", "check"), failed: true, failing: ["lint"] }];
+    const saved = JSON.parse(JSON.stringify(savedResults(results, { partial: true, commits: commits() })));
+    expect(saved.label).toBe("FAIL");
+    const plan = [{ part: 1, names: gateSteps().map((step) => step.name), seconds: 0 }];
+    const combined = combineResults([{ ...plan[0], ...saved }]);
+    expect(verdict(combined.results).failing).toContain("lint");
+  });
+
+  it("merges main the same way on every machine, so every part tests one commit", () => {
+    const root = mkdtempSync(join(tmpdir(), "remote-gate-"));
+    scratch.push(root);
+    const origin = join(root, "origin");
+    const sh = (cwd: string, command: string) => execFileSync("bash", ["-c", command], { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+    execFileSync("git", ["init", "-q", "-b", "main", origin]);
+    writeFileSync(join(origin, "a"), "1\n");
+    sh(origin, "git add a && git commit -qm one && git checkout -qb topic && echo 2 > b && git add b && git commit -qm two && git checkout -q main && echo 3 > c && git add c && git commit -qm three");
+    const head = sh(origin, "git rev-parse topic");
+    const main = sh(origin, "git rev-parse main");
+    const merged = [1, 2].map((n) => {
+      const machine = join(root, `machine-${n}`);
+      execFileSync("mkdir", ["-p", machine]);
+      const script = ["say() { echo \"$*\"; }", "started=$(date +%s)", ...checkoutLines({ repository: origin, head, main, mergedAt: 1_800_000_000 }), "git rev-parse HEAD"].join("\n");
+      return sh(machine, script).split("\n").at(-1);
+    });
+    expect(merged[0]).toMatch(/^[0-9a-f]{40}$/);
+    expect(merged[1]).toBe(merged[0]);
+    expect(sh(origin, `git merge-base --is-ancestor ${main} ${merged[0]} && git merge-base --is-ancestor ${head} ${merged[0]} && echo both`)).toBe("both");
+  });
+
+  it("stops a part whose merge conflicts, naming the files", () => {
+    const root = mkdtempSync(join(tmpdir(), "remote-gate-"));
+    scratch.push(root);
+    const origin = join(root, "origin");
+    const sh = (cwd: string, command: string) => spawnSync("bash", ["-c", command], { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+    execFileSync("git", ["init", "-q", "-b", "main", origin]);
+    sh(origin, "echo 1 > a && git add a && git commit -qm one && git checkout -qb topic && echo 2 > a && git commit -qam two && git checkout -q main && echo 3 > a && git commit -qam three");
+    const head = sh(origin, "git rev-parse topic").stdout.trim();
+    const main = sh(origin, "git rev-parse main").stdout.trim();
+    const machine = join(root, "machine");
+    execFileSync("mkdir", ["-p", machine]);
+    const out = sh(machine, ["say() { echo \"$*\"; }", "started=$(date +%s)", ...checkoutLines({ repository: origin, head, main, mergedAt: 1_800_000_000 })].join("\n"));
+    expect(out.status).toBe(26);
+    expect(out.stdout).toMatch(/merge conflict with origin\/main:\na\n/);
+  });
+
+  it("runs the steps it was given with the browser tests on, or names the gap when told there is no browser", () => {
+    const common = { repository: "https://example.invalid/r.git", head: "a".repeat(40), main: "b".repeat(40), mergedAt: 1, names: ["suite 1/8", "edge"], run: "0a1b2c3d", part: 1, unavailable: [] };
+    const script = partScript({ ...common, noBrowser: false });
+    expect(script).toContain("LATERDOG_UI_E2E=1");
+    expect(script).not.toContain("LATERDOG_GATE_NO_BROWSER");
+    expect(script).toContain("node scripts/merge-gate.mjs --only 'suite 1/8,edge'");
+    expect(script).toContain("(cd 'deploy/laterdog/home' && pnpm install --ignore-workspace --frozen-lockfile)");
+    expect(script).not.toContain("deploy/laterdog/computers");
+    const without = partScript({ ...common, noBrowser: true });
+    expect(without).toContain("LATERDOG_GATE_NO_BROWSER=1");
+    expect(without).not.toContain("LATERDOG_UI_E2E");
+  });
+
+  it("asks the computers service for machines on the gate line, never the home's", async () => {
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const call = client({ base: "https://computers.invalid/v1", key: "ldc_test" }, (async (url: string, init: { headers: Record<string, string> }) => {
+      seen.push({ url, headers: init.headers });
+      return new Response(JSON.stringify({ ticket: { id: "tkt_x" } }), { status: 201 });
+    }) as never);
+    const answer = await call("POST", "/task-line/tickets", { body: { key: "k" } });
+    expect(answer).toEqual({ status: 201, value: { ticket: { id: "tkt_x" } } });
+    expect(seen[0].headers["laterdog-line"]).toBe(GATE_LINE);
+    expect(seen[0].headers.authorization).toBe("Bearer ldc_test");
+  });
+
+  it("prices a machine by its memory and disk while up and its processors as used", () => {
+    expect(machineCost({ seconds: 3600, cpuSeconds: 4 * 3600 })).toBe(0.401);
+    expect(machineCost({ seconds: 3600, cpuSeconds: 0 })).toBe(0.113);
+  });
+});
