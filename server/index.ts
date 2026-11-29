@@ -1169,7 +1169,7 @@ const historyWriter = CLOUD_HOME ? new HistoryWriter({
   ownerOf: (threadId) => store.botByThread(threadId)?.id ?? (store.groupByThread(threadId) ? `room-${store.groupByThread(threadId)!.id}` : null),
   knownChats: () => store.knownThreadIds(),
   filled: (threadId) => store.forgetCachedThread(threadId),
-  mirrored: (threadId, rows) => { try { chatIndex?.feed(threadId, rows); } catch {} },
+  mirrored: (threadId, rows, leaf) => { try { chatIndex?.feed(threadId, rows); chatIndex?.setLeaf(threadId, leaf); } catch {} },
   checked: (threadId, stats) => {
     if (!chatIndex || !chatIndex.isFed(threadId) || historyWriter?.pendingFor(threadId)) return;
     const mine = chatIndex.stats(threadId);

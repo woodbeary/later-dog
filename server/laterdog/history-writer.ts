@@ -48,7 +48,7 @@ export interface HistoryWriterOptions {
   ownerOf(threadId: string): string | null;
   knownChats(): string[];
   filled?(threadId: string): void;
-  mirrored?(threadId: string, rows: ReadonlyArray<{ json: string }>): void;
+  mirrored?(threadId: string, rows: ReadonlyArray<{ json: string }>, leaf: string | null): void;
   checked?(threadId: string, stats: HistoryStats): void;
   localStats?(threadIds: string[]): Promise<Map<string, { count: number; bytes: number; leaf: string | null }>>;
   inScope?(threadId: string): boolean;
@@ -384,10 +384,9 @@ export class HistoryWriter {
     if (kind !== "copy" && rows.length) {
       const result = db.write((database) => mirrorObject(database, threadId, rows, remote.leaf, { objectOrder: record }));
       this.counts.filled += result.added + result.replaced;
-      if (result.added || result.replaced || result.rewritten) {
-        this.options.filled?.(threadId);
-        this.options.mirrored?.(threadId, rows);
-      }
+      const changed = result.added || result.replaced || result.rewritten;
+      if (changed) this.options.filled?.(threadId);
+      this.options.mirrored?.(threadId, changed ? rows : [], this.localStats(threadId).leaf);
       if (result.requeued) {
         this.counts.requeued += result.requeued;
         this.log(`[history] ${threadId}: ${result.requeued} message(s) its chat object never got are sent again`);
