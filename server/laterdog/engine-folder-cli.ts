@@ -49,6 +49,7 @@ async function runLocked(path: string, state: string, input: string, waitMs = LO
 
 async function main() {
   const [, , action, path, state = ENGINE_FOLDER_STATE] = process.argv;
+  const dataRoot = process.env.LATERDOG_FOLDER_DATA_ROOT ?? "/data";
   if (action === "release-member" && path) {
     const expected = JSON.parse(Buffer.from(process.argv[5] ?? "", "base64url").toString("utf8")) as { uri:string; guest:string };
     for (const binding of projectDependents(path,state)) await runLocked(binding.path,state,JSON.stringify(binding));
@@ -100,7 +101,7 @@ async function main() {
     if (!input && (!existsSync(file) || !lstatSync(path, { throwIfNoEntry: false }) && await retireEmptyGuestFolder(path, state, true))) return;
     const payload = input ? JSON.parse(input) : undefined;
     if (payload?.release) {
-      await releaseGuestProject(path,state,payload.release.uri,payload.release.guest);
+      await releaseGuestProject(path,state,payload.release.uri,payload.release.guest,undefined,dataRoot);
       process.stdout.write(JSON.stringify({released:true})+"\n");
       return;
     }
@@ -118,7 +119,7 @@ async function main() {
         process.stderr.write("folder-progress\n");
         last = Date.now();
       }
-    }, "/data", action === "save-locked" ? "save" : "checkout");
+    }, dataRoot, action === "save-locked" ? "save" : "checkout");
     process.stdout.write(JSON.stringify(result) + "\n");
   } else await runLocked(path, state, input);
 }

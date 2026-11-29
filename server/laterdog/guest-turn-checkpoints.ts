@@ -2,7 +2,8 @@ import type { GuestCheckpoint } from "./engine-turn-files.ts";
 import { stripVTControlCharacters } from "node:util";
 import { engineComputer, jobComputer } from "../computers.ts";
 import * as local from "../checkpoints.ts";
-import { GUEST_FOLDER_HELPER } from "./engine-folder-process.ts";
+import { folderToolShell } from "./engine-folder-process.ts";
+import { nativeFolderToolOn } from "./folder-tool.ts";
 import { guestFolderDir } from "./engine-folder-sync.ts";
 import type { managedJobFolders } from "./managed-job-folders.ts";
 import type { RunBox } from "./computer-runs.ts";
@@ -14,8 +15,9 @@ const machineHash = /^(cmp_[A-Za-z0-9_-]+)\.([a-f0-9]{40})$/;
 async function call(box: RunBox, request: GuestCheckpoint) {
   const encoded = Buffer.from(JSON.stringify(request)).toString("base64url");
   const path = guestFolderDir(request.root) + "/turn-files.lock";
+  const launch = folderToolShell(["turn-files", encoded], nativeFolderToolOn());
   const result = await box.exec("LATERDOG_HOME=/home/dog/.laterdog-engine/turn-file-history flock -w 125 '" + path +
-    "' node '" + GUEST_FOLDER_HELPER + "' turn-files " + encoded, 150_000);
+    "' sh -c '" + launch.replace(/'/g, "'\\''") + "'", 150_000);
   if (result.exitCode !== 0) throw new Error("The assigned computer could not check its working folder changes");
   const line = stripVTControlCharacters(result.stdout).trim().split("\n").at(-1);
   if (!line) throw new Error("Missing working folder change receipt");
