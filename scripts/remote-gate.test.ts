@@ -109,6 +109,17 @@ describe("remote merge gate", () => {
     expect(joined.skippedNoBrowser).toEqual(["scripts/testing/x-ui.e2e.test.ts"]);
   });
 
+  it("reads the commits from a machine's partial verdict, so the joined verdict names the head and main it tested", () => {
+    const text = formatVerdict([base(), ok("suite 1/8"), ok("edge")], { partial: true, commits: commits("e2279270", "051dc229") });
+    expect(text.split("\n").at(-1)).toMatch(/^VERDICT: PARTIAL  head e2279270, origin\/main 051dc229 \(ran only/);
+    const read = resultsFromVerdict(text, ["suite 1/8", "edge"]);
+    expect(read.commits).toEqual(commits("e2279270", "051dc229"));
+    const plan = planParts(gateSteps(), 8);
+    const parts = partsFor(plan).map((part) => ({ ...part, commits: commits("e2279270", "051dc229") }));
+    const joined = combineResults(parts);
+    expect(formatVerdict(joined.results, { commits: joined.commits }).split("\n").at(-1)).toBe("VERDICT: PASS  head e2279270, origin/main 051dc229");
+  });
+
   it("merges main the same way on every machine, so every part tests one commit", () => {
     const root = mkdtempSync(join(tmpdir(), "remote-gate-"));
     scratch.push(root);

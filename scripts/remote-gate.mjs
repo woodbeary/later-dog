@@ -398,7 +398,7 @@ export function resultsFromVerdict(text, names, logs = {}) {
   for (const result of failed) if (!result.failing.length) result.failing.push(result.name);
   const vitest = results.find((result) => result.kind === "vitest" && !result.notRun);
   if (vitest) vitest.skippedNoBrowser = skipped;
-  const commits = /^VERDICT: .*? {2}head (\S+), origin\/main (\S+?)(?:;|$)/m.exec(text);
+  const commits = /^VERDICT: .*? {2}head (\S+), origin\/main ([^\s;]+)/m.exec(text);
   return { results, ...(commits ? { commits: { head: commits[1], base: commits[2], offline: false } } : {}) };
 }
 
