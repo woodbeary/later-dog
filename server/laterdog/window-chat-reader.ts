@@ -113,7 +113,7 @@ export class WindowChatReader {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    for (const pending of [...this.byId.values()]) pending.settle({ id: pending.id, chat: pending.chat, error: "the chat reader stopped" });
+    for (const pending of this.byId.values()) pending.settle({ id: pending.id, chat: pending.chat, error: "the chat reader stopped" });
     this.port?.close();
     void this.worker?.terminate();
     this.worker = null;
@@ -185,7 +185,7 @@ export class WindowChatReader {
       this.worker = null;
       this.port?.close();
       this.port = null;
-      for (const pending of [...this.byId.values()]) pending.settle({ id: pending.id, chat: pending.chat, error: why });
+      for (const pending of this.byId.values()) pending.settle({ id: pending.id, chat: pending.chat, error: why });
     };
     this.worker.once("error", (error: Error) => lost(`the chat reader failed: ${error.message}`));
     this.worker.once("exit", (code) => { if (!this.closed) lost(`the chat reader exited with code ${code}`); });

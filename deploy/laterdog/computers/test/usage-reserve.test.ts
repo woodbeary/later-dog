@@ -96,7 +96,7 @@ describe("reserving free AI tokens before the call", () => {
   it("gives the whole reservation back when no model answers", async () => {
     const { w, key, keySha256 } = await setup();
     (w.env.AI as { run: () => Promise<unknown> }).run = async () => Promise.reject(new Error("3040: Capacity temporarily exceeded"));
-    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(502);
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(503);
     expect(usedToday(w, keySha256, "ai_tokens")).toBe(0);
   });
 
