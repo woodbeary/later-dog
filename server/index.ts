@@ -18424,7 +18424,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       };
       const searchLimit = visible.everything ? limit : Math.min(limit * 10, 1_000);
       const found = searchIndex && q.trim() && q.trim().length <= PERSON_SEARCH_MAX_CHARS
-        ? await searchIndex.search({ query: q, limit: searchLimit, chats: threadId ? [threadId] : store.knownThreadIds(), scoped: Boolean(threadId) }, (chats) => searchMessagesAsync(q, searchLimit, threadId, chats))
+        ? await searchIndex.search({ query: q, limit: searchLimit, chats: threadId ? [threadId] : store.knownThreadIds(), scoped: Boolean(threadId), localReady: messagesMirrorReady() }, (chats) => searchMessagesAsync(q, searchLimit, threadId, chats))
         : await searchMessagesAsync(q, searchLimit, threadId);
       if (HOSTED_WORKSPACE && auth.kind === "session") {
         const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth)
