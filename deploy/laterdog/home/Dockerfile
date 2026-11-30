@@ -37,6 +37,8 @@ RUN if [ -n "$LATERDOG_BUILD" ]; then printf '%s\n' "$LATERDOG_BUILD" > /app/clo
  && node --check /app/cloud/runtime/restore-until-done.mjs \
  && node --check /app/cloud/runtime/restore-engine.mjs \
  && node --check /app/cloud/runtime/launcher-switch.mjs \
+ && node --check /app/cloud/runtime/start-order.mjs \
+ && node --check /app/cloud/runtime/server-recovery.mjs \
  && node --check /app/cloud/runtime/restore-signals.mjs \
  && node --check /app/cloud/runtime/dev-code.mjs \
  && node --check /app/cloud/runtime/archive.mjs \

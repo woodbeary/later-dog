@@ -23,6 +23,7 @@ import { MESSAGES_REBUILDING, excludingAlso, mayCarryMessages, mayLeaveMessagesO
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
 import { machineUptimeSeconds, startTiming, whenServerAnswers } from "./start-timing.mjs";
 import { mountsBesideRestore } from "./start-order.mjs";
+import { failedPushedCode, rememberFailedPushedCode, serverRecovery } from "./server-recovery.mjs";
 
 const DATA = process.env.HOME || "/data";
 const SCRATCH = "/tmp/laterdog-sync";
@@ -60,8 +61,9 @@ async function main() {
   const url = process.env.LATERDOG_STATE_URL;
   const token = process.env.LATERDOG_STATE_TOKEN;
   const store = url && token ? createHttpStore(url, token) : null;
+  const recovery = serverRecovery({ image: LAUNCHER, failed: await failedPushedCode(HEALTH_DIR) });
   const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
-    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next),
+    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next), refuse: (hash) => recovery.refuses(hash),
       idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
       drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
       undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
@@ -177,6 +179,7 @@ async function main() {
   if (offered && !pushed) log("the pushed server cannot serve the active home storage format; using this image");
   if (pushed) log(`running pushed server code ${pushed.hash.slice(0, 12)}${pushed.label ? ` (${pushed.label})` : ""}`);
   let launcher = pushed?.launcher ?? LAUNCHER;
+  let launcherHash = pushed?.hash ?? null;
   timing.mark("checking the pushed server");
   const { folders: folderMount, ms: mountedMs } = await early.mounted;
   timing.mark("waiting for the work folders");
@@ -307,23 +310,39 @@ async function main() {
   process.on("SIGINT", forward("SIGINT"));
   let startedAt = 0;
   const stderrTail = outputTail();
+  let answered = false;
   const stopped = async (code, signal) => {
     if (reloading) return;
-    if (launcher !== LAUNCHER && shouldFallBackFromPushed({ stopping, code, signal, elapsedMs: Date.now() - startedAt, graceMs: PUSHED_CODE_GRACE_MS })) {
-      const said = pushedCodeFellBack({ code, signal, tail: stderrTail.text() });
+    const plan = recovery.after({ stopping, code, signal, launcher, hash: launcherHash, answered });
+    if (plan.action === "restart") {
+      const said = plan.launcher === LAUNCHER && launcher !== LAUNCHER && shouldFallBackFromPushed({ stopping, code, signal, elapsedMs: Date.now() - startedAt, graceMs: PUSHED_CODE_GRACE_MS })
+        ? pushedCodeFellBack({ code, signal, tail: stderrTail.text() })
+        : plan.line;
       log(said);
       noteHomeHealth(HEALTH_DIR, said, { owner: dogOwner(), home: DATA });
-      launcher = LAUNCHER;
+      if (plan.failedHash) await rememberFailedPushedCode(HEALTH_DIR, plan.failedHash).catch(() => {});
+      if (plan.launcher !== launcher) void pinHelper(plan.launcher);
+      launcher = plan.launcher;
+      launcherHash = plan.hash;
       start();
       return;
     }
-    log(`the launcher stopped (exit code ${code ?? "none"}, signal ${signal ?? "none"})`);
+    log(`the launcher stopped (exit code ${code ?? "none"}, signal ${signal ?? "none"})${plan.why ? `; ${plan.why}` : ""}`);
     await shutdown(code, signal);
   };
   const start = () => {
     startedAt = Date.now();
     stderrTail.clear();
-    child = spawn(process.execPath, [launcher], { stdio: ["inherit", "inherit", "pipe", "ipc"], env: environment });
+    answered = false;
+    const mine = spawn(process.execPath, [launcher], { stdio: ["inherit", "inherit", "pipe", "ipc"], env: environment });
+    child = mine;
+    const running = launcher;
+    const runningHash = launcherHash;
+    void whenServerAnswers(SERVER_PORT, { alive: () => child === mine && mine.exitCode === null && mine.signalCode === null }).then((ok) => {
+      if (!ok || child !== mine) return;
+      answered = true;
+      recovery.answered(running, runningHash);
+    });
     child.stderr.on("data", (chunk) => {
       process.stderr.write(chunk);
       stderrTail.push(chunk);
@@ -346,6 +365,7 @@ async function main() {
         letNewTurnsStart(SWITCH_DRAIN_FILE);
         void pinHelper(next.launcher);
         launcher = next.launcher;
+        launcherHash = next.hash;
         reloading = false;
         log(`running pushed server code ${next.hash.slice(0, 12)}${next.label ? ` (${next.label})` : ""}`);
         start();
