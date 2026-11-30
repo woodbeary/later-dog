@@ -90,6 +90,7 @@ const homeState = {
   merged: null as (WindowMerge & { at: number; windowMs: number }) | null,
   windowReads: 0,
   windowRefused: 0,
+  windowFetched: 0,
   windowCallers: new Map<string, number>(),
   lastError: null as string | null,
 };
@@ -116,6 +117,7 @@ export function homeStateStatus() {
     merged: homeState.merged,
     windowReads: homeState.windowReads,
     windowRefused: homeState.windowRefused,
+    windowFetched: homeState.windowFetched,
     windowCallers: [...homeState.windowCallers].sort((a, b) => b[1] - a[1]).slice(0, 8),
     lastError: homeState.lastError,
   };
@@ -549,8 +551,43 @@ function wholeChatWhileRestoring(threadId: string, limit: number): ThreadTailRow
     noteWindowRead(false);
     return { messages: [], activeLeafId: null, hasMore: true };
   }
+  const fetched = wholeFromObject?.(threadId) ?? null;
+  if (fetched) {
+    noteWindowRead(false);
+    homeState.windowFetched += 1;
+    return withWindowWrites(threadId, fetched);
+  }
   noteWindowRead(true);
   throw new HistoryMirrorRestoring(`this chat is not readable yet: the home is still bringing back its chat history`);
+}
+
+export type WholeChatFromObject = (threadId: string) => { rows: ReadonlyArray<{ id: string; json: string }>; leaf: string | null } | null;
+let wholeFromObject: WholeChatFromObject | null = null;
+
+export function readWholeChatsFromObjects(next: WholeChatFromObject | null): void {
+  wholeFromObject = next;
+}
+
+export function withWindowWrites(threadId: string, object: { rows: ReadonlyArray<{ id: string; json: string }>; leaf: string | null }): ThreadRows {
+  const database = db();
+  if (mirrorPlace !== "window") return { messages: object.rows.map(rowToMessage), activeLeafId: object.leaf };
+  const dropped = tableHere(database, "main", "mirror_window_drops") && Boolean(database.prepare("SELECT 1 FROM main.mirror_window_drops WHERE kind = 'c' AND a = ? LIMIT 1").get(threadId));
+  const written = statement(database, "SELECT id, json FROM mirror.messages WHERE thread_id = ? ORDER BY rowid").all(threadId) as Array<{ id: string; json: string }>;
+  const leaf = (statement(database, "SELECT active_leaf_id FROM mirror.thread_state WHERE thread_id = ?").get(threadId) as { active_leaf_id: string | null } | undefined)?.active_leaf_id;
+  const rows = dropped ? [] : object.rows.map((row) => ({ id: row.id, json: row.json }));
+  const at = new Map(rows.map((row, index) => [row.id, index]));
+  for (const row of written) {
+    const index = at.get(row.id);
+    if (index === undefined) {
+      at.set(row.id, rows.length);
+      rows.push(row);
+    } else rows[index] = row;
+  }
+  return { messages: rows.map(rowToMessage), activeLeafId: leaf !== undefined ? leaf : dropped ? null : object.leaf };
+}
+
+function tableHere(database: DatabaseSync, schema: string, name: string): boolean {
+  return Boolean(database.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(name));
 }
 
 const WHOLE_CHAT = Number.MAX_SAFE_INTEGER;
