@@ -143,6 +143,28 @@ describe("a home that serves while the rest comes back", () => {
     await served.close();
   });
 
+  it("leaves the rest until the server answers, and starts it at once when something in it is asked for", async () => {
+    const { store, manifest } = await savedHome();
+    const served = await piecesServer(store);
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const restoring = startRestore({ root: folder(), manifest, pieces: served.pieces, later: restoresLater(NOW), laterAfter: answered, scratch: folder() });
+    expect((await restoring.boot).files).toBe(4);
+    await pause(300);
+    expect(restoring.pending().size).toBe(46);
+    answer();
+    expect((await restoring.done).files).toBe(50);
+    const asked = startRestore({ root: folder(), manifest, pieces: served.pieces, later: restoresLater(NOW), laterAfter: new Promise(() => {}), scratch: folder() });
+    await asked.boot;
+    await asked.want([LATER_LOG]);
+    expect(asked.pending().has(LATER_LOG)).toBe(false);
+    await asked.done;
+    const stopped = startRestore({ root: folder(), manifest, pieces: served.pieces, later: restoresLater(NOW), laterAfter: new Promise(() => {}), scratch: folder() });
+    await stopped.boot;
+    await stopped.stop();
+    await served.close();
+  });
+
   it("fetches a dog's thread log first when a turn asks for it mid-restore, without waiting for the rest", async () => {
     const { store, manifest } = await savedHome();
     const served = await piecesServer(store, 150);
