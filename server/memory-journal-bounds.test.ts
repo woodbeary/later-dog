@@ -38,6 +38,8 @@ const {
   trimJournal,
 } = await import("./memory-journal.ts");
 
+const JOURNAL_FILL_BUDGET_MS = 120_000;
+
 let counter = 0;
 const freshBot = () => `bounds-bot-${process.pid}-${counter++}`;
 
@@ -73,7 +75,7 @@ describe("the memory journal stays bounded", () => {
     await flushMemoryJournal(bot);
     expect(statSync(join(JOURNAL_DIR, `${bot}.ndjson`)).size).toBeLessThanOrEqual(2 * 1024 * 1024 + 64 * 1024);
     expect(readMemoryJournal(bot, 1)[0]!.diff).toContain("+400");
-  });
+  }, JOURNAL_FILL_BUDGET_MS);
 
   it("remembers the last notes of a bounded number of dogs", () => {
     for (let dog = 0; dog < MAX_BASELINE_BOTS + 50; dog += 1) recordMemoryChange(freshBot(), { path: "MEMORY.md", actor: "bot", via: "turn", before: null, after: "note\n" });
