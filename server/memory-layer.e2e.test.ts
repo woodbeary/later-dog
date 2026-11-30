@@ -102,7 +102,8 @@ it("recalls, captures, suggests, forgets and tidies a bot's memory", async () =>
     expect((await memoryFile(bot.id)).text).not.toContain("The person is vegetarian");
     await api(`/api/bots/${bot.id}`, "PATCH", { memoryUpkeep: false, browser: "invalid" }, 400);
     expect(await api(`/api/bots/${bot.id}/memory/upkeep`)).toMatchObject({ enabled: true });
-    await expect.poll(async () => (await memoryFile(bot.id)).text, { timeout: 20_000 }).toContain("The person is vegetarian");
+    await expect.poll(async () => (await api(`/api/bots/${bot.id}/memory/upkeep`)).lastCapture, { timeout: 20_000 })
+      .toMatchObject({ added: 3, topics: 1, aboutMe: 1 });
     await api("/api/config", "PUT", { memory: { captureQuietMs: 1_000 } });
     const captured = (await memoryFile(bot.id)).text;
     expect(captured).toMatch(/- \d{4}-\d{2}-\d{2} · from chat "[^"]*" \(noticed\) · The person is vegetarian/);
