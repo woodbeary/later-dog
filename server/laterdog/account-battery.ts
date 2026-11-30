@@ -119,6 +119,123 @@ export interface BatteryStatus {
   fromNextMessage: Record<string, WireAccountRoute>;
   ranModel: Record<string, string>;
   googleKeys?: Record<string, GoogleKeyUse>;
+  troubles?: Record<string, AccountTrouble[]>;
+}
+
+export type TroubleKind = "usage_limit" | "sign_in" | "rate_limit" | "overloaded";
+
+export interface AccountTrouble {
+  kind: TroubleKind;
+  count: number;
+  chats: number;
+  since: string;
+  last: string;
+  detail?: string;
+}
+
+export const TROUBLE_KEYS_MAX = 200;
+export const TROUBLE_CHATS_MAX = 500;
+
+const SIGN_IN_TROUBLE = /sign(?:ing|ed)? ?in again|not signed in|isn't signed in|needs signing in|log(?:ged)? ?in again|authenticat|unauthori[sz]ed|\b401\b|token (?:has )?expired|oauth/i;
+const RATE_TROUBLE = /rate[ _-]?limit|too many requests|\b429\b|sending too fast/i;
+const BUSY_TROUBLE = /overloaded|\b529\b|model is busy|capacity/i;
+
+export function troubleKind(input: { quota?: unknown; setup?: boolean; message?: string }): TroubleKind | undefined {
+  if (input.quota) return "usage_limit";
+  const text = input.message ?? "";
+  if (input.setup || SIGN_IN_TROUBLE.test(text)) return "sign_in";
+  if (RATE_TROUBLE.test(text)) return "rate_limit";
+  if (BUSY_TROUBLE.test(text)) return "overloaded";
+  return undefined;
+}
+
+export interface TroubleRepeats {
+  count: number;
+  since: number;
+  kind: TroubleKind;
+  instanceId: string;
+}
+
+export interface TroubleRow {
+  id: string;
+  role: string;
+  kind: string;
+  at: number;
+  turnSucceeded?: boolean;
+  tool?: { name?: string; ok?: boolean; quota?: { instanceId?: string }; repeats?: { count: number; since: number; kind: string; instanceId: string } };
+}
+
+export function earlierTrouble<M extends TroubleRow>(path: readonly M[], instanceId: string, kind: TroubleKind): { row: M; repeats: TroubleRepeats } | undefined {
+  const succeeded = path.findLastIndex((message) => message.role === "bot" && message.turnSucceeded === true);
+  const row = path.slice(succeeded + 1).findLast((message) => message.role === "bot" && message.kind === "activity" && message.tool?.ok === false &&
+    (message.tool.name ?? "").startsWith("error:") && (message.tool.repeats
+      ? message.tool.repeats.instanceId === instanceId && message.tool.repeats.kind === kind
+      : kind === "usage_limit" && message.tool.quota?.instanceId === instanceId));
+  if (!row) return undefined;
+  const before = row.tool?.repeats;
+  return { row, repeats: { count: (before?.count ?? 1) + 1, since: before?.since ?? row.at, kind, instanceId } };
+}
+
+export function foldedTroubleTool(tool: { name?: string; detail?: string }): { name: string; ok: true; statusLine: "folded"; detail?: string } {
+  return { name: (tool.name ?? "").replace(/^error:\s*/, ""), ok: true, statusLine: "folded", ...(tool.detail ? { detail: tool.detail } : {}) };
+}
+
+interface TroubleEntry {
+  instanceId: string;
+  kind: TroubleKind;
+  count: number;
+  chats: Set<string>;
+  since: number;
+  last: number;
+  detail?: string;
+}
+
+export class AccountTroubles {
+  readonly #entries = new Map<string, TroubleEntry>();
+  readonly #now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now;
+  }
+
+  note(instanceId: string, kind: TroubleKind, threadId: string, detail?: string): AccountTrouble {
+    const key = `${instanceId}\u0000${kind}`;
+    const now = this.#now();
+    const entry = this.#entries.get(key) ?? { instanceId, kind, count: 0, chats: new Set<string>(), since: now, last: now };
+    this.#entries.delete(key);
+    entry.count += 1;
+    entry.last = now;
+    if (entry.chats.size < TROUBLE_CHATS_MAX) entry.chats.add(threadId);
+    if (detail?.trim()) entry.detail = detail.trim().slice(0, 300);
+    this.#entries.set(key, entry);
+    while (this.#entries.size > TROUBLE_KEYS_MAX) this.#entries.delete(this.#entries.keys().next().value!);
+    return shownTrouble(entry);
+  }
+
+  clear(instanceId: string, kinds?: readonly TroubleKind[]): boolean {
+    let cleared = false;
+    for (const [key, entry] of this.#entries) {
+      if (entry.instanceId !== instanceId || (kinds && !kinds.includes(entry.kind))) continue;
+      this.#entries.delete(key);
+      cleared = true;
+    }
+    return cleared;
+  }
+
+  any(): boolean {
+    return this.#entries.size > 0;
+  }
+
+  shown(): Record<string, AccountTrouble[]> {
+    const out: Record<string, AccountTrouble[]> = {};
+    for (const entry of this.#entries.values()) (out[entry.instanceId] ??= []).push(shownTrouble(entry));
+    return out;
+  }
+}
+
+function shownTrouble(entry: TroubleEntry): AccountTrouble {
+  return { kind: entry.kind, count: entry.count, chats: entry.chats.size, since: new Date(entry.since).toISOString(), last: new Date(entry.last).toISOString(),
+    ...(entry.detail ? { detail: entry.detail } : {}) };
 }
 
 export interface ModelRestShown {
@@ -659,6 +776,7 @@ export interface AccountBatteryOptions {
 
 export class AccountBattery {
   private state: BatteryState;
+  readonly troubles: AccountTroubles;
   private readonly turns = new Map<string, BatteryTurn>();
   private readonly lastTurn = new Map<string, number>();
   private readonly now: () => number;
@@ -670,6 +788,7 @@ export class AccountBattery {
   constructor(options: AccountBatteryOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
+    this.troubles = new AccountTroubles(this.now);
     this.state = readState(options.file);
   }
 
@@ -799,7 +918,14 @@ export class AccountBattery {
     } catch {}
   }
 
+  noteTrouble(instanceId: string, kind: TroubleKind, threadId: string, detail?: string): AccountTrouble {
+    const entry = this.troubles.note(instanceId, kind, threadId, detail);
+    this.options.onChange?.();
+    return entry;
+  }
+
   recovered(instanceId: string, startedAt?: number, model?: string): boolean {
+    if (this.troubles.clear(instanceId)) this.options.onChange?.();
     const keys = model === undefined ? [instanceId] : [instanceId, modelRestKey(instanceId, model)];
     const ended = keys.filter((key) => {
       const rest = this.state.resting[key];
@@ -905,7 +1031,7 @@ export class AccountBattery {
     this.shownOrder = JSON.stringify({ order, sequence });
     this.shownResting = this.limitsKey(accounts);
     return { enabled: batteryEnabled(config, accounts), auto: config?.auto === true, order,
-      sequence, resting, modelResting, routed, fromNextMessage, ranModel, ...(config?.googleKeys && Object.keys(config.googleKeys).length ? { googleKeys: config.googleKeys } : {}) };
+      sequence, resting, modelResting, routed, fromNextMessage, ranModel, troubles: this.troubles.shown(), ...(config?.googleKeys && Object.keys(config.googleKeys).length ? { googleKeys: config.googleKeys } : {}) };
   }
 
   noteReadings(accounts: readonly BatteryAccount[]): void {

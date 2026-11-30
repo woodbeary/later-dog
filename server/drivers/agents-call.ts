@@ -449,7 +449,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       && typeof canonical.message === "string" && canonical.message.trim().length > 0;
     if (!usable) {
       return {
-        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, rework, urgent and reply are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
+        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, rework, urgent, reply and fyi are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
         isError: true,
       };
     }
@@ -458,6 +458,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       rework: canonical.rework,
       ...(canonical.urgent === true ? { urgent: true } : {}),
       ...(canonical.reply === "none" || canonical.reply === "result" ? { reply: canonical.reply } : {}),
+      ...(canonical.fyi === true ? { fyi: true } : {}),
     }) });
     return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
   }
@@ -494,6 +495,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       dog: args.dog, action: args.action, requestId: args.request_id, message: args.message, force: args.force,
     }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
+  }
+  if (name === "box_share") {
+    if (args.action !== "share_login" && args.action !== "install_tool") return { text: "box_share takes action share_login or install_tool.", isError: true };
+    const share = args.action === "share_login";
+    const { ok, body } = await apiResponse(share ? "/api/internal/share-login" : "/api/internal/box-tools", {
+      method: "POST",
+      body: JSON.stringify(share ? { site: args.site } : { manager: args.manager, packages: args.packages }),
+    });
+    if (!ok || typeof body.text !== "string") return { text: String(body.error ?? "The personal box did not answer."), isError: true };
+    return { text: body.text, ...(body.isError ? { isError: true } : {}) };
   }
   if (name === "vault_secret") {
     const r = await api("/api/internal/vault-secret", { method: "POST", body: JSON.stringify({ action: args.action, name: args.name, length: args.length, charset: args.charset }) });

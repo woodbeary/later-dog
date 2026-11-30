@@ -1,11 +1,12 @@
 {
   "direct": {
-    "bytes": 44137,
-    "sha256": "835e33c31dbcdb0c7fa4223da787b74a5178a73bdc5fc2b33efb2f8dc683df5c",
+    "bytes": 45082,
+    "sha256": "a6ed432211847eb52cc029422f3c0512e8c2d22fbb5f991b9748f0a94c523961",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -39,12 +40,13 @@
     ]
   },
   "direct+voice": {
-    "bytes": 44878,
-    "sha256": "eaa504e1d13f10a975e7653071bae060901f2adcb402edd7b23810a781c8f69b",
+    "bytes": 45823,
+    "sha256": "219fb3f010fc80151bb1b4adcc65887c1f5537ecd8ad09701feb636562902768",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -79,14 +81,15 @@
     ]
   },
   "direct+shared": {
-    "bytes": 49266,
-    "sha256": "55382a30cfc6f3a8e4f4615012ea9dc900c260dde9cb1d58d524a1e76092bb88",
+    "bytes": 50211,
+    "sha256": "6013f6a59e882a9c69115dd573e7d0d8449dfd237d0641474fe4a4e600836862",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -120,14 +123,15 @@
     ]
   },
   "direct+shared+voice": {
-    "bytes": 50007,
-    "sha256": "033f49b969d6ca6e104a98ca1fd388d0b0ddb0d21888ed0748b19d44898b01bd",
+    "bytes": 50952,
+    "sha256": "0b31dc82343b76295829211635885a664da7d05523b6fef431fe7c0a8fa88f28",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -162,12 +166,13 @@
     ]
   },
   "direct+skills": {
-    "bytes": 46001,
-    "sha256": "76a1d4232d5395d0609508637162226cf960d2c1d006aee7bbbe408feeac32da",
+    "bytes": 46946,
+    "sha256": "35fe9db10426935e994afab6ad399663e9f8864e62aef2a312451eb99da75591",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -203,12 +208,13 @@
     ]
   },
   "direct+skills+voice": {
-    "bytes": 46742,
-    "sha256": "b3b9e99b4fb4827325c6635021adb5b5199b984b337d74deb632295fa3a02bcf",
+    "bytes": 47687,
+    "sha256": "022a7ca4f84811b3f3741c4b9194868fa79595d78c563e244e1f0487ac7b4d9a",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -245,14 +251,15 @@
     ]
   },
   "direct+skills+shared": {
-    "bytes": 51130,
-    "sha256": "49f20ac3b4fa390d17616927c4998fc7b5337ac4a7c983c6915dff8a3de41ca1",
+    "bytes": 52075,
+    "sha256": "ca4c5ff2afa5f1737054edf483cf81f72eb5b62c802b94cd09715b8db94e71bc",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -288,14 +295,15 @@
     ]
   },
   "direct+skills+shared+voice": {
-    "bytes": 51871,
-    "sha256": "66d66679bb4d7fd9835699b75370ac6f6c0288fe5f5d2e85c9fb9faa33208ffa",
+    "bytes": 52816,
+    "sha256": "1d67a98fef397c0f8f8fb2e9fdafe785452782611ea5546b7fef8728090bccad",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
@@ -332,14 +340,15 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 58791,
-    "sha256": "ce4f243396a7efbc786580c48f2f00c9d2678ab5369b287be2256ef7b9313310",
+    "bytes": 59736,
+    "sha256": "c58f0465aab0258a588b4a49cf38b2d3a69077eb28b8c44c2700f2395b5a9b98",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "send_text",
       "read_texts",
       "send_email",
@@ -384,14 +393,15 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 62821,
-    "sha256": "d7f2b96d9aff0b2d0317c4bb4e3d4298f6653e7db4a82a3580c76a11c280f62b",
+    "bytes": 63766,
+    "sha256": "a75efe9a426e682901d12b3bb9be5ebe2198c8300ed96228112ea844425269d2",
     "tools": [
       "execution_advice",
       "tool_result_read",
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "send_text",
       "read_texts",
       "send_email",

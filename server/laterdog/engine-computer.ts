@@ -49,6 +49,7 @@ export interface EngineBox {
   computerId?: string;
   exec(command: string, timeoutMs: number): Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
   write(path: string, bytes: Uint8Array): Promise<unknown>;
+  installCodexGuard?(files: ReadonlyArray<{ path: string; bytes: Uint8Array }>): Promise<boolean>;
 }
 
 let bundledFolderHelper: Buffer | undefined;
@@ -135,11 +136,15 @@ ${prepare}
   ].join("\n");
 }
 
-export function codexGuardInstall(): string {
-  const files = [
+export function codexGuardFiles(): ReadonlyArray<readonly [string, Buffer]> {
+  return [
     [`${CODEX_MANAGED_HOOKS}/guard.cjs`, readFileSync(join(SERVER_ROOT, "laterdog", "codex-computer-guard.cjs"))],
     ["/etc/codex/requirements.toml", Buffer.from(CODEX_GUARD_REQUIREMENTS)],
-  ] as const;
+  ];
+}
+
+export function codexGuardInstall(): string {
+  const files = codexGuardFiles();
   return [
     "set -eu",
     `sudo -n mkdir -p ${quote(CODEX_MANAGED_HOOKS)}`,
@@ -164,8 +169,10 @@ export async function prepareEngineComputer(box: EngineBox, plan: ClaudeRemotePl
   if (prepared.exitCode === FOLDERS_NOT_MADE) throw new Error("The mirrored folders could not be made on the cloud computer.");
   if (prepared.exitCode !== 0) throw new Error("The cloud computer could not be prepared for the engine.");
   if (plan.cli.name === "@openai/codex" && plan.launch.hooks.length) {
-    const guarded = await box.exec(codexGuardInstall(), ENGINE_STEP_BUDGET_MS);
-    if (guarded.exitCode !== 0) throw new Error("The computer could not install the native Codex shell guard.");
+    const installed = box.installCodexGuard
+      ? await box.installCodexGuard(codexGuardFiles().map(([path, bytes]) => ({ path, bytes })))
+      : (await box.exec(codexGuardInstall(), ENGINE_STEP_BUDGET_MS)).exitCode === 0;
+    if (!installed) throw new Error("The computer could not install the native Codex shell guard.");
   }
   if (prepared.stdout.split(/\r?\n/).includes(RELAY_PRESENT)) return;
   for (const file of relay.files) await box.write(`${relay.dir}/${file.name}`, file.bytes);
