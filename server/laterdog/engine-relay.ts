@@ -54,6 +54,39 @@ const sockets = new Map<string, Socket>();
 const names = new Set<string>();
 let server: ReturnType<typeof createServer> | null = null;
 
+const FETCH_PROGRESS_BYTES = 4 * 1024 * 1024;
+const FETCH_SILENCE_MS = 60_000;
+async function fetchFile(frame: any): Promise<void> {
+  if (!receiver || child) throw new Error("Engine file fetch outside preparation");
+  if (typeof frame.url !== "string" || !/^(https:\/\/|http:\/\/127\.0\.0\.1:\d+\/)/.test(frame.url) || typeof frame.token !== "string") { await reply(frame.id, { error: "Invalid engine file fetch" }); return; }
+  let begun = false;
+  try {
+    const root = outputs.find(entry => entry.id === frame.file?.root);
+    if (!root || !selectedTranscript(root, frame.file.path)) throw new Error("Only a chat's native transcript can be fetched");
+    receiver.begin(frame.file, frame.prefix);
+    begun = true;
+    const quiet = new AbortController();
+    let timer = setTimeout(() => quiet.abort(), FETCH_SILENCE_MS);
+    const response = await fetch(frame.url, { headers: { authorization: `Bearer ${frame.token}` }, signal: quiet.signal, redirect: "error" });
+    if (!response.ok || !response.body) throw new Error(`the chat's kept session answered ${response.status}`);
+    let since = 0;
+    for await (const piece of response.body as AsyncIterable<Uint8Array>) {
+      clearTimeout(timer);
+      timer = setTimeout(() => quiet.abort(), FETCH_SILENCE_MS);
+      receiver.chunk(Buffer.from(piece));
+      since += piece.byteLength;
+      if (since >= FETCH_PROGRESS_BYTES) { since = 0; await send({ type: "file_progress" }); }
+    }
+    clearTimeout(timer);
+    receiver.end();
+    begun = false;
+    await reply(frame.id, { fetched: true });
+  } catch (error) {
+    if (begun) receiver.close();
+    await reply(frame.id, { error: (error as Error).message });
+  }
+}
+
 async function send(frame: unknown): Promise<void> {
   if (transportLost) throw new Error("Engine transport ended");
   if (!process.stdout.write(`${JSON.stringify(frame)}\n`)) await once(process.stdout, "drain");
@@ -491,6 +524,7 @@ async function handle(frame: any): Promise<void> {
         catch (error) { await reply(frame.id, { error: (error as Error).message }); }
       } else receiver.begin(frame.file, frame.prefix);
       return;
+    case "file_fetch": await fetchFile(frame); return;
     case "file_chunk": receiver.chunk(decodeEngineChunk(frame.data, frame.z)); return;
     case "file_end": receiver.end(); return;
     case "file_window": await reply(frame.id, { received: true }); return;

@@ -1365,6 +1365,44 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(sent[1].message.content.endsWith("two")).toBe(true);
   });
 
+  it("starts a returning chat's engine ahead of its next message and hands that message to it, without a second launch", async () => {
+    await create();
+    const dump = join(scratch, "ahead.json");
+    const starts = join(scratch, "ahead-starts.txt");
+    const prompts = join(scratch, "ahead-prompts.jsonl");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    process.env.FAKE_CLAUDE_STARTS = starts;
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const launched = () => readFileSync(starts, "utf8").trim().split("\n").map(Number);
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const turn = { threadId: "t-ahead", system: "You are Testy.", systemStable: "You are Testy.", systemVolatile: "" };
+
+    expect(await instance.adapter.warm!("t-ahead")).toBe("unknown");
+    await instance.adapter.sendTurn({ ...turn, text: "one" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const [first] = launched();
+    process.kill(first!, "SIGTERM");
+    await vi.waitFor(() => expect(alive(first!)).toBe(false), { timeout: 5_000 });
+    await vi.waitFor(async () => expect(await instance.adapter.warm!("t-elsewhere")).toBe("unknown"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const firstArgv: string[] = JSON.parse(readFileSync(dump, "utf8")).argv;
+    const sessionId = firstArgv[firstArgv.indexOf("--session-id") + 1];
+
+    recorder.events.length = 0;
+    expect(await instance.adapter.warm!("t-ahead")).toBe("started");
+    await vi.waitFor(() => expect(launched()).toHaveLength(2), { timeout: 5_000 });
+    expect(recorder.events.filter((e) => e.type === "turn.started")).toEqual([]);
+    expect(await instance.adapter.warm!("t-ahead")).toBe("warm");
+
+    await instance.adapter.sendTurn({ ...turn, text: "two", resumeCursor: sessionId });
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(launched()).toHaveLength(2);
+    expect(JSON.parse(readFileSync(dump, "utf8")).pid).toBe(launched()[1]);
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(sent.map((prompt) => String(prompt.message.content).endsWith("two") || String(prompt.message.content).endsWith("one"))).toEqual([true, true]);
+    delete process.env.FAKE_CLAUDE_STARTS;
+  });
+
   it("sends only the volatile sections that changed to a live session", async () => {
     await create();
     const dump = join(scratch, "sections.json");

@@ -1,6 +1,9 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
@@ -231,6 +234,65 @@ it("runs a chat on a pool slot with home-held tools and credentials, keeps the w
   expect(three.sessionLines).toBe(3);
   expect(readFileSync(w.sessionFile, "utf8").trim().split("\n")).toHaveLength(3);
   second.engine.stdin.end();
+}, 60_000);
+
+it("fetches a returning chat's session from the chat instead of sending it from the home when it lands on a slot that does not hold it", async () => {
+  const w = world();
+  const pool = fakePool(w.poolRoot);
+  const first = await poolEngine(w, pool, false);
+  await turn(first.engine, "hello");
+  await turn(first.engine, "again");
+  first.engine.stdin.end();
+  await new Promise((resolve) => first.engine.once("close", resolve));
+  const kept = readFileSync(w.sessionFile);
+  const asked: string[] = [];
+  const server = createServer((request, response) => {
+    asked.push(`${request.headers.authorization} ${request.url}`);
+    const from = Number(new URL(request.url!, "http://x").searchParams.get("from"));
+    response.end(kept.subarray(from));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stops.push(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const hash = createHash("sha256").update(kept).digest("hex");
+  const plan = w.plan(true);
+  plan.launch.sessionFetch = { root: "session", path: `${SESSION}.jsonl`, size: kept.byteLength, hash, token: "pass-1", url: (from) => `http://127.0.0.1:${port}/session?from=${from}` };
+  let steps = "";
+  const engine = spawnPlacedEngine(plan, async (value, signal) => {
+    const opened = await openOnPool(pool.service, "bot-1", value, engineScripts().proxy, signal, { root: w.poolRoot, engineBase: w.engineBase });
+    value.launch.env.FAKE_ENGINE_SLUG = claudeProjectSlug(`${w.poolRoot}/slot-${opened.slot}/tmp/m${w.cwd}`);
+    return opened.link;
+  }, undefined, (_where, _why, said) => { steps = said ?? ""; });
+  stops.push(() => engine.kill());
+  expect((await turn(engine, "back again")).sessionLines).toBe(3);
+  expect(asked).toEqual(["Bearer pass-1 /session?from=0"]);
+  expect(steps).toMatch(new RegExp(`fetched from the chat`));
+  expect(readFileSync(w.sessionFile, "utf8").trim().split("\n")).toHaveLength(3);
+  engine.stdin.end();
+}, 60_000);
+
+it("sends the session from the home as before when the chat's copy cannot be fetched", async () => {
+  const w = world();
+  const pool = fakePool(w.poolRoot);
+  const first = await poolEngine(w, pool, false);
+  await turn(first.engine, "hello");
+  first.engine.stdin.end();
+  await new Promise((resolve) => first.engine.once("close", resolve));
+  const kept = readFileSync(w.sessionFile);
+  const server = createServer((_request, response) => { response.statusCode = 404; response.end(); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stops.push(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const plan = w.plan(true);
+  plan.launch.sessionFetch = { root: "session", path: `${SESSION}.jsonl`, size: kept.byteLength, hash: createHash("sha256").update(kept).digest("hex"), token: "pass-1", url: (from) => `http://127.0.0.1:${port}/session?from=${from}` };
+  const engine = spawnPlacedEngine(plan, async (value, signal) => {
+    const opened = await openOnPool(pool.service, "bot-1", value, engineScripts().proxy, signal, { root: w.poolRoot, engineBase: w.engineBase });
+    value.launch.env.FAKE_ENGINE_SLUG = claudeProjectSlug(`${w.poolRoot}/slot-${opened.slot}/tmp/m${w.cwd}`);
+    return opened.link;
+  }, undefined);
+  stops.push(() => engine.kill());
+  expect((await turn(engine, "back again")).sessionLines).toBe(2);
+  engine.stdin.end();
 }, 60_000);
 
 function fakeSocket() {
