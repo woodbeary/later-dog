@@ -25,4 +25,13 @@ describe("UnreadSteers", () => {
     expect(steers.count).toBe(0);
     expect(lines).toEqual([]);
   });
+
+  it("withdraws what the person stopped, so their stop is not undone", () => {
+    const lines: string[] = [];
+    const steers = new UnreadSteers((line) => lines.push(line));
+    steers.accepted("chat", ["m1"]);
+    steers.withdraw("chat");
+    expect(steers.turnEnded("chat", "interrupted", () => { throw new Error("a stopped message came back"); })).toEqual([]);
+    expect(lines).toEqual([expect.stringContaining("withdrawn by the person's stop")]);
+  });
 });

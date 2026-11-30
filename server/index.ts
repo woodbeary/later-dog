@@ -3661,6 +3661,7 @@ async function stopThreadTurn(botId: string, threadId: string, by: "person" | "a
     return;
   }
   if (by === "person") handoffs.stoppedByPerson(threadId);
+  if (by === "person") unreadSteers.withdraw(threadId);
   if (by === "person") workSignals.stopRequested(threadId);
   await interruptDirectThread(botId, threadId, { by });
 }
@@ -9190,7 +9191,9 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
 const unreadSteers = new UnreadSteers();
 bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) {
-    unreadSteers.turnEnded(event.threadId, event.ok ? "ok" : event.stopReason ?? "failed", (ids) => rescueUnreadSteers(event.threadId, ids));
+    const engineKeeps = (event.providerInstanceId ? registry.get(event.providerInstanceId) : undefined)?.adapter.capabilities.replaysTranscript !== true;
+    const outcome = `${event.ok ? "ok" : event.stopReason ?? "failed"}${engineKeeps ? ", left with the engine, which keeps its own session" : ""}`;
+    unreadSteers.turnEnded(event.threadId, outcome, (ids) => engineKeeps ? 0 : rescueUnreadSteers(event.threadId, ids));
   }
 });
 
@@ -20649,6 +20652,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (snapshot.phase === "settled") throw requestConflict("This request has already settled");
       owner.stopped = true;
       handoffs.stoppedByPerson(threadId);
+      unreadSteers.withdraw(threadId);
       await interruptDirectThread(m[1], threadId, { by: "person" });
       return json(res, 200, { ok: true, outcome: "stopped" });
     }
@@ -21123,6 +21127,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 409, { error: "the dog switched tasks before it could be interrupted" });
       }
       if (!fromLocalTools(auth)) handoffs.stoppedByPerson(expectedThreadId ?? bot.threadId);
+      if (!fromLocalTools(auth)) unreadSteers.withdraw(expectedThreadId ?? bot.threadId);
       if (!fromLocalTools(auth)) stopJobsForPerson(expectedThreadId ?? bot.threadId);
       await interruptDirectThread(bot.id, expectedThreadId ?? bot.threadId, { by: fromLocalTools(auth) ? "api" : "person" });
       return json(res, 200, { ok: true });

@@ -33,6 +33,14 @@ export class UnreadSteers {
     return ids;
   }
 
+  withdraw(threadId: string): void {
+    const set = this.waiting.get(threadId);
+    if (!set?.size) return;
+    this.waiting.delete(threadId);
+    const ids = [...set].flatMap((entry) => entry.messageIds);
+    this.report(`[steer] ${threadId}: ${ids.length} message(s) accepted mid-turn and not yet read were withdrawn by the person's stop: ${ids.join(", ")}`);
+  }
+
   get count(): number {
     return this.missed;
   }

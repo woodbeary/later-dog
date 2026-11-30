@@ -130,22 +130,32 @@ it("a second message sent two seconds after a chat engine's first reply gets its
   expect(plumAsks() - before).toBe(1);
 }, 120_000);
 
-it.each([
-  ["fails", "fail" as HeldMode, async () => held.release?.()],
-  ["is stopped", "hold" as HeldMode, async (botId: string) => { await control(["interrupt", "--bot", botId]); }],
-])("a message accepted mid-turn becomes the next turn when that turn %s before reading it", async (_label, mode, end) => {
-  held.mode = mode;
+it("a message accepted mid-turn becomes the next turn when that turn fails before reading it", async () => {
+  held.mode = "fail";
   asked.splice(0);
-  const dog = await freshDog(`Rescue fixture ${mode}`);
+  const dog = await freshDog("Rescue fixture");
   await dog.send("first, pear");
   await dog.until(() => asked.some((text) => text.includes("pear")), "the turn never reached the provider");
-  const second = await dog.send("second, plum");
-  expect(second).toMatchObject({ ok: true, steered: true });
-  await end(dog.bot.id);
+  expect(await dog.send("second, plum")).toMatchObject({ ok: true, steered: true });
+  held.release?.();
   await dog.until(async () => (await dog.said()).includes("bot: answer to plum"), "the accepted message was never answered", 45_000);
   const said = await dog.said();
   expect(said.filter((line) => line === "user: second, plum")).toHaveLength(1);
   expect(said.filter((line) => line === "bot: answer to plum")).toHaveLength(1);
   expect(said.at(-1)).toBe("bot: answer to plum");
   expect(plumAsks()).toBe(1);
+}, 120_000);
+
+it("a message steered into a turn the person then stops is withdrawn with it, not run later", async () => {
+  held.mode = "hold";
+  asked.splice(0);
+  const dog = await freshDog("Withdraw fixture");
+  await dog.send("first, pear");
+  await dog.until(() => asked.some((text) => text.includes("pear")), "the turn never reached the provider");
+  expect(await dog.send("second, plum")).toMatchObject({ ok: true, steered: true });
+  await control(["interrupt", "--bot", dog.bot.id]);
+  expect((await control(["wait", "--bot", dog.bot.id, "--timeout", "30"])).status).not.toBe("timed-out");
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(plumAsks()).toBe(0);
+  expect(await dog.said()).toEqual(["user: first, pear", "user: second, plum"]);
 }, 120_000);
