@@ -83,11 +83,21 @@ const progressButtons = `document.querySelectorAll('button[aria-label="See progr
 const progressTimer = async (handle: string): Promise<string | null> =>
   (await ui("eval", handle, "--js", `${progressDialog}?.querySelector('span.tabular-nums')?.textContent ?? null`)).result;
 
+const PROGRESS_CLICKS = 3;
+
 async function openProgress(handle: string): Promise<string> {
   await waitUntil(async () => (await ui("eval", handle, "--js", `${progressButtons}.length > 0`)).result, 15_000, "the progress button to appear");
   expect((await ui("eval", handle, "--js", `${progressButtons}.length`)).result).toBe(1);
-  await ui("click", handle, "--name", "See progress");
-  await waitUntil(async () => (await ui("eval", handle, "--js", `Boolean(${progressDialog}) && Boolean(document.querySelector('button[aria-label="See progress"][aria-expanded="true"]'))`)).result, 10_000, "the named progress dialog to open");
+  const opened = async () => (await ui("eval", handle, "--js", `Boolean(${progressDialog}) && Boolean(document.querySelector('button[aria-label="See progress"][aria-expanded="true"]'))`)).result;
+  for (let click = 1; ; click += 1) {
+    await ui("click", handle, "--name", "See progress");
+    try {
+      await waitUntil(opened, click < PROGRESS_CLICKS ? 4_000 : 10_000, "the named progress dialog to open");
+      break;
+    } catch (error) {
+      if (click >= PROGRESS_CLICKS || (await ui("eval", handle, "--js", `document.querySelector('button[aria-label="See progress"]')?.getAttribute('aria-expanded')`)).result === "true") throw error;
+    }
+  }
   return await waitUntil(() => progressTimer(handle), 15_000, "the progress timer to appear") as string;
 }
 

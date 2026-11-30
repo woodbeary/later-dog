@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb,
@@ -20,6 +20,7 @@ import { closeMessageDb,
   recallMessages,
   searchMessages,
   setActiveLeaf,
+  threadHasWaitingAsk,
   updateMessage, describeMissingFts5 } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
 import type { ModelSelection } from "./contracts.ts";
@@ -35,11 +36,54 @@ const msg = (id: string, text: string, extra: Partial<Message> = {}): Message =>
   ...extra,
 });
 
+describe("finding a chat's helper ask that waits on the person", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(join(DATA_DIR, "messages.db"), { force: true });
+  });
+
+  it("answers from a small index of waiting asks instead of reading every message of the chat", () => {
+    insertMessage("t-ask", msg("m1", "hello"));
+    insertMessage("t-ask", msg("m2", "may I?", { needsYou: { status: "waiting" } } as Partial<Message>));
+    insertMessage("t-quiet", msg("m3", "hi"));
+    expect(threadHasWaitingAsk("t-ask")).toBe(true);
+    expect(threadHasWaitingAsk("t-quiet")).toBe(false);
+    expect(threadHasWaitingAsk("t-none")).toBeNull();
+    const raw = new DatabaseSync(join(DATA_DIR, "messages.db"));
+    try {
+      const plan = raw.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM messages WHERE thread_id = ? AND json_extract(json, '$.needsYou.status') = 'waiting' LIMIT 1").all("t-ask")
+        .map((row) => String((row as { detail: unknown }).detail)).join(" | ");
+      expect(plan).toContain("USING INDEX messages_waiting_ask");
+    } finally {
+      raw.close();
+    }
+  });
+});
+
 describe("message-db", () => {
   beforeEach(() => {
     closeMessageDb();
     rmSync(DATA_DIR, { recursive: true, force: true });
     mkdirSync(DATA_DIR, { recursive: true });
+  });
+
+  it("prepares a chat's read and write statements once and reuses them", () => {
+    insertMessage("prepared", msg("a", "one"));
+    readThread("prepared", legacy("prepared"));
+    readThreadTail("prepared", legacy("prepared"), 5);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      for (let i = 0; i < 20; i++) {
+        insertMessage("prepared", msg(`m${i}`, `line ${i}`));
+        updateMessage("prepared", msg(`m${i}`, `line ${i} edited`));
+        readThread("prepared", legacy("prepared"));
+        readThreadTail("prepared", legacy("prepared"), 5);
+      }
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(readThreadTail("prepared", legacy("prepared"), 2).messages.map((m) => m.text)).toEqual(["line 18 edited", "line 19 edited"]);
+    } finally {
+      prepare.mockRestore();
+    }
   });
 
   it("checks pending requests without loading a transcript, protects legacy data and permits cancelled requests", () => {

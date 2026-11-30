@@ -11,7 +11,8 @@ export const INCLUDED_GROK_INSTANCE = "laterdogGrok";
 export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE, INCLUDED_GROK_INSTANCE];
 const FALLBACK_URL = "https://cloud.later.dog/v1/ai";
 const INCLUDED_CONTEXT_WINDOW = 100_000;
-const KIMI_MODELS = { default: "kimi-k2.6", options: [{ id: "kimi-k2.6", label: "Kimi K2.6", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
+export const FREE_MODEL_ID = "kimi-k2.6";
+const FREE_MODELS = { default: FREE_MODEL_ID, options: [{ id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
 const GROK_MODELS = { default: "grok-4.3", options: [{ id: "grok-4.3", label: "Grok (free)", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
 const ACCOUNTS = "Claude, ChatGPT, Grok or Cursor";
 const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
@@ -23,24 +24,33 @@ const HOME_LAPSED = `The free models on your later.dog Cloud are renewing. Try a
 const ended = () => (onCloudHome() ? HOME_LAPSED : planOfferedNow() ? ENDED_WITH_PLAN : ENDED);
 const DAILY = `You've used today's free messages. They come back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
 const BUSY = `The free model is busy right now. Try again in a minute, or sign in to ${ACCOUNTS}.`;
+const FAILED = (what: string) => `${what} Try again in a few minutes, or sign in to ${ACCOUNTS}.`;
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const FULL_TODAY = `The free models are at today's limit for everyone. They're back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
 const TOO_LARGE = "That was too much for the free model to take in at once, most likely a large screenshot. Try again, or start a new chat.";
 const CHAT_TOO_LONG = `This chat is now too long for the free model. Start a new chat, or sign in to ${ACCOUNTS} to keep going here.`;
 
 export function includedAiError(status: number, body: string): string | undefined {
   let code = "";
-  try { code = String((JSON.parse(body) as { error?: { code?: unknown } }).error?.code ?? ""); } catch { code = ""; }
+  let message = "";
+  try {
+    const error = (JSON.parse(body) as { error?: { code?: unknown; message?: unknown } }).error;
+    code = String(error?.code ?? "");
+    message = typeof error?.message === "string" ? error.message.trim().slice(0, 600) : "";
+  } catch { code = ""; }
   if (status === 401) return ended();
   if (status === 413) return code === "prompt_too_large" ? CHAT_TOO_LONG : TOO_LARGE;
   if (status === 429 && code === "daily_limit") return DAILY;
   if (code === "busy_today") return FULL_TODAY;
-  if (status === 429 || status === 503 || status === 502) return BUSY;
+  if (status === 429 || (status === 503 && !code)) return BUSY;
+  if (status === 503 && code === "busy" && message) return FAILED(sentence(message));
+  if (status >= 500) return FAILED(code === "upstream_failed" && message ? sentence(message) : `The free models' service answered ${status}.`);
   return undefined;
 }
 
 const notReady = () => (savedTrial()?.ended ? ended() : onCloudHome() ? HOME_SETTING_UP : NOT_STARTED);
 
-function includedDriver(driverKind: string, displayName: string, models: typeof KIMI_MODELS, reasonsInContent: boolean): ProviderDriver<Record<string, never>> {
+function includedDriver(driverKind: string, displayName: string, models: typeof FREE_MODELS, reasonsInContent: boolean, account = trialAi): ProviderDriver<Record<string, never>> {
   return {
     driverKind,
     metadata: { displayName, supportsMultipleInstances: false },
@@ -52,8 +62,8 @@ function includedDriver(driverKind: string, displayName: string, models: typeof 
       return createOpenAIChatRuntime({
         input,
         driverKind,
-        apiKey: () => trialAi()?.token ?? "",
-        apiUrl: trialAi()?.api ?? FALLBACK_URL,
+        apiKey: () => account()?.token ?? "",
+        apiUrl: account()?.api ?? FALLBACK_URL,
         models: () => models,
         requestBody: (model, messages, stream) => ({ model, messages, stream }),
         httpErrorLabel: displayName,
@@ -75,5 +85,12 @@ function includedDriver(driverKind: string, displayName: string, models: typeof 
   };
 }
 
-export const IncludedAiDriver = includedDriver(INCLUDED_AI_DRIVER, "Kimi", KIMI_MODELS, true);
+export const IncludedAiDriver = includedDriver(INCLUDED_AI_DRIVER, "DeepSeek (free)", FREE_MODELS, true);
 export const IncludedGrokDriver = includedDriver(INCLUDED_GROK_DRIVER, "Grok (free)", GROK_MODELS, false);
+
+
+export function includedGuestDriver(kind: string, api: string, readToken: () => string) {
+  const account = () => ({ api, token: readToken(), included: true as const });
+  return kind === INCLUDED_AI_DRIVER ? includedDriver(kind, "DeepSeek (free)", FREE_MODELS, true, account)
+    : kind === INCLUDED_GROK_DRIVER ? includedDriver(kind, "Grok (free)", GROK_MODELS, false, account) : null;
+}

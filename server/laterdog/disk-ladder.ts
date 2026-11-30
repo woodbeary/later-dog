@@ -17,9 +17,9 @@ export interface DiskRungStep {
 
 export const DISK_RUNGS: readonly DiskRungStep[] = [
   { rung: 1, name: "tidy", freeBelow: 0.35 },
-  { rung: 2, name: "sweep", freeBelow: 0.25 },
+  { rung: 2, name: "sweep", freeBelow: 0.25, orBytesBelow: 5 * GB },
   { rung: 3, name: "move", freeBelow: 0.15 },
-  { rung: 4, name: "refuse", freeBelow: 0.10 },
+  { rung: 4, name: "refuse", freeBelow: 0.10, orBytesBelow: 2 * GB },
   { rung: 5, name: "floor", freeBelow: 0.05, orBytesBelow: GB },
   { rung: 6, name: "emergency", freeBelow: 0.05, orBytesBelow: GB },
 ];
@@ -158,6 +158,7 @@ export interface LadderDeps {
   live(): ProcessInfo[];
   tracked?: (path: string) => boolean;
   sweepTemp(): { removed: string[]; freed: number };
+  prepare?: () => Promise<void>;
   pruneCaches(): number | null;
   dropDeleted?: () => number;
   log(line: string): void;
@@ -253,11 +254,14 @@ export function startDiskLadder(deps: LadderDeps, everyMs = DISK_CHECK_MS, onRun
   const timer = setInterval(() => {
     if (climbing) return;
     climbing = true;
-    try { onRun(ladder.climb()); } catch (error) {
+    void (async () => {
+      if (deps.prepare && diskRung(deps.disk()) >= 1) await deps.prepare();
+      onRun(ladder.climb());
+    })().catch((error: unknown) => {
       console.warn(`laterdog home: disk upkeep failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
+    }).finally(() => {
       climbing = false;
-    }
+    });
   }, everyMs);
   timer.unref();
   return () => clearInterval(timer);

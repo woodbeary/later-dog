@@ -1,4 +1,7 @@
 
+import { DETACHED_JOB_PROBE } from "./detached-jobs";
+import { PATIENT_BOOT_MS, bootLimit } from "./boot-limit";
+import { type RetireClaim, claimLine, claimRetire } from "./retire-claim";
 import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
 import { DESKTOP_LINK_TTL_SECONDS, signDesktopToken, verifyDesktopToken } from "./desktop-token";
@@ -25,7 +28,7 @@ import { type Collected, collect, json, outputText, within } from "./http";
 import { type IdlePolicy, MINUTE, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, commandEnv, redact } from "./inputs";
 import { route } from "./routes";
-import { serveProcessStream } from "./process-stream";
+import { engineRelayPath, serveProcessStream } from "./process-stream";
 import { trialPolicy } from "./trial";
 import { trials } from "./trial-registry";
 import { QUIT_BROWSER_SCRIPT, QUIT_BROWSER_WAIT_MS } from "./quit-browser";
@@ -35,6 +38,8 @@ import { messagePage, newNonce, pageHeaders, viewerPage } from "./viewer";
 export type State = "starting" | "running" | "sleeping" | "stopping" | "error";
 
 export interface ComputerView {
+  durableJobs?: true;
+  kind?: typeof TASK_KIND;
   id: string;
   name: string;
   size: Size;
@@ -67,11 +72,28 @@ export interface ExecResult {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
 
+export const TASK_KIND = "task";
+export const TASK_MAX_AWAKE_MS = 72 * 60 * MINUTE;
+export const TASK_RETRY_MS = 5 * MINUTE;
+export const TASK_BACKSTOP_MS = 15 * MINUTE;
+
+export interface TaskMachineInput {
+  id: string;
+  name: string;
+  size: Size;
+  line: string;
+  idleMinutes: number;
+}
+
 interface ComputerRecord {
   id: string;
   name: string;
   size: Size;
   state: State;
+  kind?: typeof TASK_KIND;
+  line?: string;
+  idleMinutes?: number;
+  retireFailures?: number;
   desktopDrawn?: boolean;
   readyAt?: number;
   createdAt: number;
@@ -93,6 +115,8 @@ interface ComputerRecord {
   environment?: RecordEnvironment;
   maintenance?: Maintenance & { at: number; ms: number; exitCode: number };
   builder?: BuildJob;
+  bootWaitMs?: number;
+  retiring?: RetireClaim;
 }
 
 interface RecordEnvironment {
@@ -128,8 +152,6 @@ const DOG_ENV: Record<string, string> = {
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
   NO_AT_BRIDGE: "1",
 };
-const BOOT_TIMEOUT_MS = 5 * MINUTE;
-const START_LOST_MS = BOOT_TIMEOUT_MS + MINUTE;
 export const START_LOST = "The computer did not finish starting.";
 const STOPPED_GRACE_MS = 30_000;
 const VIEWER_HOLD_MS = 20_000;
@@ -150,12 +172,18 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const describeError = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const iso = (ms: number) => new Date(ms).toISOString();
 
+function hasDurableJobs(record: ComputerRecord): boolean {
+  return !record.trial || record.fullAllowance === true;
+}
+
 function view(record: ComputerRecord): ComputerView {
   return {
     id: record.id,
     name: record.name,
     size: record.size,
     state: record.state,
+    ...(record.kind ? { kind: record.kind } : {}),
+    ...(hasDurableJobs(record) ? { durableJobs: true } : {}),
     desktopAvailable: record.state === "running" && record.desktopDrawn !== false,
     createdAt: iso(record.createdAt),
     lastActiveAt: iso(record.lastActiveAt),
@@ -214,12 +242,24 @@ interface RunResult {
   timedOut: boolean;
 }
 
+export const FOLDER_FLUSH_LIMIT_MS = 20 * MINUTE;
+export const SLEEP_SAVE_LIMIT_MS = FOLDER_FLUSH_LIMIT_MS + 10 * MINUTE;
+
 export class DogComputer extends DurableObject<Env> {
   private readonly policy = idlePolicy(this.env);
   private readonly trialIdle: IdlePolicy = { ...idlePolicy(this.env), idleSleepMs: trialPolicy(this.env).idleSleepMs };
   private readonly viewers = new Map<WebSocket, WebSocket>();
   private inFlight = 0;
-  private deleting = false;
+  private engineStreams = 0;
+  private deletingNow = false;
+
+  private get deleting(): boolean {
+    return this.deletingNow || Boolean(this.load()?.retiring);
+  }
+
+  private set deleting(value: boolean) {
+    this.deletingNow = value;
+  }
   private lifecycle: Promise<unknown> = Promise.resolve();
   private lastActivityWrite = 0;
   private lastPublished = 0;
@@ -261,6 +301,89 @@ export class DogComputer extends DurableObject<Env> {
       const booted = await this.boot();
       return booted.ok ? ok(view(this.load()!)) : booted;
     });
+  }
+
+  async initTask(input: TaskMachineInput): Promise<Result<ComputerView>> {
+    return this.serially(async () => {
+      const existing = this.load();
+      if (existing && existing.kind !== TASK_KIND) return fail(409, "not_a_task_machine", "That id belongs to a computer that is not a task machine.");
+      if (existing && (existing.state === "running" || existing.state === "starting") && this.ctx.container?.running) {
+        this.update((r) => {
+          r.idleMinutes = input.idleMinutes;
+          delete r.retireFailures;
+        });
+        return ok(view(this.markActive()!));
+      }
+      if (!existing) {
+        const now = Date.now();
+        this.save({
+          id: input.id,
+          name: input.name,
+          size: input.size,
+          state: "starting",
+          kind: TASK_KIND,
+          line: input.line,
+          idleMinutes: input.idleMinutes,
+          createdAt: now,
+          lastActiveAt: now,
+          generation: 0,
+          fullAllowance: true,
+        });
+        console.log(`laterdog computers: [task] ${input.id} created for the task line (${input.size}, idle ${input.idleMinutes} min)`);
+      }
+      const booted = await this.boot();
+      return booted.ok ? ok(view(this.load()!)) : booted;
+    });
+  }
+
+  async retire(reason: "line" | "idle" | "max_awake" | "budget" | "request" = "request"): Promise<Result<{ retired: true }>> {
+    const outcome = await this.serially(async (): Promise<Result<{ retired: true; id: string; line?: string }>> => {
+      const record = this.load();
+      if (!record) return notFound();
+      if (record.kind !== TASK_KIND) return fail(409, "not_a_task_machine", "Only a task machine is retired; this computer sleeps instead.");
+      const container = this.ctx.container;
+      const previous = record.state;
+      this.update((r) => {
+        r.state = "stopping";
+      });
+      this.closeViewers(4001, "The task machine stopped.");
+      if (container?.running) {
+        const started = Date.now();
+        try {
+          await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
+          await this.flushWorkFolders();
+        } catch (error) {
+          const failures = (record.retireFailures ?? 0) + 1;
+          this.update((r) => {
+            r.state = previous === "stopping" ? "running" : previous;
+            r.retireFailures = failures;
+          });
+          await this.ctx.storage.setAlarm(Date.now() + TASK_RETRY_MS);
+          console.error(`laterdog computers: [task] ${record.id} kept running because its folders could not be saved (${reason}, try ${failures}): ${describeError(error)}`);
+          return fail(502, "save_failed", `The task machine's folders could not be saved, so it was left running: ${describeError(error)}`);
+        }
+        console.log(`laterdog computers: [task] ${record.id} saved its folders in ${Date.now() - started} ms (${reason})`);
+        await container.destroy().catch((error) => console.error(`laterdog computers: [task] ${record.id} stop failed: ${describeError(error)}`));
+      }
+      this.deleting = true;
+      try {
+        await this.charge(true);
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+      } finally {
+        this.deleting = false;
+      }
+      console.log(`laterdog computers: [task] ${record.id} retired (${reason}) after ${Math.round((Date.now() - record.createdAt) / 1000)} s`);
+      return ok({ retired: true as const, id: record.id, ...(record.line ? { line: record.line } : {}) });
+    });
+    if (!outcome.ok) return outcome;
+    const { id, line } = outcome.value;
+    if (line && reason !== "line") {
+      await this.env.TASK_LINE.get(this.env.TASK_LINE.idFromName(`task-line:${line}`))
+        .machineGone(id)
+        .catch((error) => console.error(`laterdog computers: [task] could not tell the task line a machine retired: ${describeError(error)}`));
+    }
+    return ok({ retired: true as const });
   }
 
   async buildEnvironment(job: BuildJob): Promise<Result<{ started: boolean }>> {
@@ -318,7 +441,7 @@ export class DogComputer extends DurableObject<Env> {
     return ok(view(record));
   }
 
-  async wake(input: { fullAllowance?: boolean; repository?: string } = {}): Promise<Result<ComputerView>> {
+  async wake(input: { fullAllowance?: boolean; repository?: string; patientBoot?: boolean } = {}): Promise<Result<ComputerView>> {
     return this.serially(async () => {
       await this.recoverStart();
       const found = this.load();
@@ -327,6 +450,10 @@ export class DogComputer extends DurableObject<Env> {
       if ((record.state === "running" || record.state === "starting") && this.ctx.container?.running) {
         return ok(view(this.markActive()!));
       }
+      this.update((r) => {
+        if (input.patientBoot) r.bootWaitMs = PATIENT_BOOT_MS;
+        else delete r.bootWaitMs;
+      });
       await this.offerEnvironment(input.repository);
       const booted = await this.boot();
       return booted.ok ? ok(view(this.load()!)) : booted;
@@ -398,6 +525,11 @@ export class DogComputer extends DurableObject<Env> {
   }
 
   async sleep(reason: "request" | "idle" | "max_awake" | "budget" = "request"): Promise<Result<ComputerView>> {
+    const found = this.load();
+    if (found?.kind === TASK_KIND) {
+      const retired = await this.retire(reason);
+      return retired.ok ? ok({ ...view(found), state: "sleeping" }) : retired;
+    }
     return this.serially(async () => {
       const record = this.load();
       if (!record) return notFound();
@@ -411,12 +543,17 @@ export class DogComputer extends DurableObject<Env> {
       this.closeViewers(4001, "The computer went to sleep.");
       await this.publish();
       if (container.running) {
-        await this.quitBrowser(record.id);
-        await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
         const started = Date.now();
         let snapshot: ContainerSnapshot;
         try {
-          snapshot = await container.snapshotContainer({ name: `${record.id}-g${record.generation}` });
+          const saved = await within((async () => {
+            await this.quitBrowser(record.id);
+            await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
+            await this.flushWorkFolders();
+            return container.snapshotContainer({ name: `${record.id}-g${record.generation}` });
+          })(), SLEEP_SAVE_LIMIT_MS);
+          if (!saved) throw new Error("The computer's save before sleep ran past its time limit");
+          snapshot = saved;
         } catch (error) {
           const restored = this.update((r) => {
             r.state = previous === "stopping" ? "running" : previous;
@@ -451,8 +588,12 @@ export class DogComputer extends DurableObject<Env> {
 
   async remove(): Promise<Result<{ deleted: true }>> {
     return this.serially(async () => {
-      const record = this.load();
-      if (!record) return notFound();
+      const found = this.load();
+      if (!found) return notFound();
+      let line = "";
+      const record = this.update((r) => { const claimed = claimRetire(r); line = claimLine(r.id, claimed.claim, claimed.resumed); })!;
+      console.log(line);
+      await this.ctx.storage.setAlarm(Date.now() + MINUTE);
       this.deleting = true;
       try {
         this.closeViewers(4002, "The computer was deleted.");
@@ -465,6 +606,13 @@ export class DogComputer extends DurableObject<Env> {
         this.deleting = false;
       }
       console.log(`laterdog computers: ${record.id} deleted`);
+      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(record.registry ?? "registry")).remove(record.id)
+        .catch((error) => console.error(`laterdog computers: ${record.id} could not leave its listing after its delete: ${describeError(error)}`));
+      if (record.kind === TASK_KIND && record.line) {
+        await this.env.TASK_LINE.get(this.env.TASK_LINE.idFromName(`task-line:${record.line}`))
+          .machineGone(record.id)
+          .catch((error) => console.error(`laterdog computers: [task] could not tell the task line ${record.id} was deleted: ${describeError(error)}`));
+      }
       return ok({ deleted: true as const });
     });
   }
@@ -480,12 +628,22 @@ export class DogComputer extends DurableObject<Env> {
     if (record.state !== "running" || !this.ctx.container?.running) return json({ error: { code: "asleep", message: "The computer is not running." } }, 409);
     this.inFlight += 1;
     this.markActive();
+    let engineRunning = false;
     return serveProcessStream(request, {
-      start: (input, stdin) => this.container().exec(["timeout", "--kill-after=5", "7200s", "bash", "-lc", input.command], {
-        env: commandEnv(DOG_ENV, input.env), user: DOG, cwd: input.cwd ?? DOG_HOME, stdin,
-      }),
+      canKeepEngine: input => (!record.trial || Boolean(record.fullAllowance)) && Boolean(engineRelayPath(input)),
+      start: (input, stdin, ongoingEngine) => {
+        const relay = ongoingEngine && engineRelayPath(input);
+        if (relay) { engineRunning = true; this.engineStreams += 1; }
+        return this.container().exec(relay ? ["node", relay] : ["timeout", "--kill-after=5", "7200s", "bash", "-lc", input.command], {
+          env: commandEnv(DOG_ENV, input.env), user: DOG, cwd: input.cwd ?? DOG_HOME, stdin,
+        });
+      },
       active: () => this.markActive(),
-      finished: () => { this.inFlight -= 1; this.markActive(); },
+      finished: () => {
+        if (engineRunning) this.engineStreams -= 1;
+        this.inFlight -= 1;
+        this.markActive();
+      },
     });
   }
 
@@ -651,6 +809,11 @@ export class DogComputer extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const record = this.load();
     if (!record) return;
+    if (record.retiring) {
+      const removed = await this.remove().catch((error) => ({ ok: false as const, refusal: { status: 500, code: "remove_failed", message: describeError(error) } }));
+      if (!removed.ok && this.load()) await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+      return;
+    }
     try {
       if (record.builder && record.state !== "starting") await this.finishBuild({ key: record.builder.key, outcome: "failed", setupMs: 0, error: "The setup stopped before it finished." });
       else if (record.state === "starting") await this.watchStart(record.generation);
@@ -675,7 +838,7 @@ export class DogComputer extends DurableObject<Env> {
   private async recoverStart(): Promise<void> {
     const record = this.load();
     if (!record || this.deleting || record.state !== "starting" || this.watchingStart) return;
-    if (Date.now() - (record.awakeSince ?? record.createdAt) > START_LOST_MS) {
+    if (Date.now() - (record.awakeSince ?? record.createdAt) > bootLimit(record) + MINUTE) {
       await this.failBoot(record.generation, START_LOST);
       return;
     }
@@ -691,7 +854,7 @@ export class DogComputer extends DurableObject<Env> {
       const record = this.load();
       if (!record || this.deleting || record.generation !== generation || record.state !== "starting") return;
       const elapsed = Date.now() - begun;
-      if (elapsed > BOOT_TIMEOUT_MS) return this.failBoot(generation, `The desktop did not become ready within ${BOOT_TIMEOUT_MS / MINUTE} minutes.`);
+      if (elapsed > bootLimit(record)) return this.failBoot(generation, `The desktop did not become ready within ${bootLimit(record) / MINUTE} minutes.`);
       if (!container.running && elapsed > STOPPED_GRACE_MS) {
         return this.failBoot(generation, record.snapshot ? "The computer stopped while restoring its snapshot." : "The computer stopped while starting.");
       }
@@ -912,9 +1075,18 @@ export class DogComputer extends DurableObject<Env> {
     await this.refreshBudget();
     const record = this.load();
     if (!record || record.state !== "running") return;
+    if (record.kind === TASK_KIND && record.retireFailures && this.inFlight === 0 && this.engineStreams === 0 && this.viewers.size === 0 && Date.now() - record.lastActiveAt >= (record.idleMinutes ?? 5) * MINUTE) {
+      await this.retire("idle");
+      return;
+    }
     const decision = this.idleDecision(record);
     if (!decision.sleep) {
       await this.ctx.storage.setAlarm(decision.checkAt);
+      return;
+    }
+    const budgetEndsAt = record.budgetEndsAt ?? Infinity;
+    if (decision.reason !== "budget" && hasDurableJobs(record) && Date.now() < budgetEndsAt && await this.hasDetachedJob()) {
+      await this.ctx.storage.setAlarm(Math.min(Date.now() + MINUTE, budgetEndsAt));
       return;
     }
     console.log(`laterdog computers: ${record.id} is going to sleep (${decision.reason})`);
@@ -925,6 +1097,17 @@ export class DogComputer extends DurableObject<Env> {
     else await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
   }
 
+  private async hasDetachedJob(): Promise<boolean> {
+    try {
+      const result = await this.run(["python3", "-c", DETACHED_JOB_PROBE], { user: DOG, cwd: DOG_HOME, timeoutMs: 10_000, cap: 64 });
+      if (result.exitCode === 0) return outputText(result.stdout).trim() === "running";
+      throw new Error(`exit ${result.exitCode}`);
+    } catch (error) {
+      console.warn(`laterdog computers: will recheck detached jobs before sleeping: ${describeError(error)}`);
+      return true;
+    }
+  }
+
   private idleDecision(record: ComputerRecord) {
     return decideIdle({
       ...this.policyFor(record),
@@ -933,11 +1116,13 @@ export class DogComputer extends DurableObject<Env> {
       awakeSince: record.awakeSince ?? record.lastActiveAt,
       viewers: this.viewers.size,
       inFlight: this.inFlight,
+      engineRunning: this.engineStreams > 0,
       ...(record.budgetEndsAt === undefined ? {} : { budgetEndsAt: record.budgetEndsAt }),
     });
   }
 
   private policyFor(record: ComputerRecord | undefined): IdlePolicy {
+    if (record?.kind === TASK_KIND) return { idleSleepMs: (record.idleMinutes ?? 5) * MINUTE + TASK_BACKSTOP_MS, maxAwakeMs: TASK_MAX_AWAKE_MS };
     return record?.trial && !record.fullAllowance ? this.trialIdle : this.policy;
   }
 
@@ -1104,8 +1289,8 @@ export class DogComputer extends DurableObject<Env> {
           .environmentRestored(record.environment!.key)
           .catch((error) => console.error(`laterdog computers: ${record.id} could not note its environment restore: ${describeError(error)}`));
       } else {
-        const image = container.images.desktop;
-        if (!image) throw new Error('No "desktop" image is configured for this Worker.');
+        const image = record.kind === TASK_KIND ? (container.images.task ?? container.images.desktop) : container.images.desktop;
+        if (!image) throw new Error(`No "${record.kind === TASK_KIND ? "task" : "desktop"}" image is configured for this Worker.`);
         container.start({ ...common, image });
         this.update((r) => {
           r.image = image;
@@ -1250,6 +1435,29 @@ export class DogComputer extends DurableObject<Env> {
       this.markActive();
       if (Date.now() - this.lastPublished > MINUTE) await this.publish();
     }
+  }
+
+  private async flushWorkFolders(): Promise<void> {
+    const script = 'set -u; d=/home/dog/.laterdog-engine/work-folders; if test -d "$d" && compgen -G "$d/*/grant.json" >/dev/null; then if test -x "$d/helper-native" && ! test -e "$d/helper-native.off"; then "$d/helper-native" flush-all; c=$?; if test $c -le 1; then exit $c; fi; echo "folder tool stopped with exit $c; this save runs on node" >&2; fi; exec node "$d/helper.mjs" flush-all; fi';
+    const child = await this.container().exec(["bash", "-c", script], {env:DOG_ENV,user:DOG,cwd:DOG_HOME});
+    const stdout = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
+    let activeAt = Date.now();
+    const progress = (child.stderr as ReadableStream<Uint8Array> | null)?.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({transform(chunk,controller){activeAt=Date.now();controller.enqueue(chunk);}}));
+    const stderr = collect(progress, 4096);
+    const exit = child.exitCode;
+    const stallMs = 3 * MINUTE;
+    const giveUpAt = Date.now() + FOLDER_FLUSH_LIMIT_MS;
+    let code: number | undefined;
+    while (code === undefined) {
+      const left = Math.min(activeAt + stallMs, giveUpAt) - Date.now();
+      if (left <= 0) {
+        try {child.kill(9);} catch {}
+        throw new Error(Date.now() >= giveUpAt ? "The assigned working folder save ran past its time limit before sleep" : "The assigned working folder stopped making progress before sleep");
+      }
+      code = await within(exit,left);
+    }
+    await Promise.all([stdout.settle(2_000),stderr.settle(2_000)]);
+    if (code !== 0) throw new Error("The assigned working folder could not be committed to durable storage");
   }
 
   private async run(argv: string[], options: RunOptions): Promise<RunResult> {

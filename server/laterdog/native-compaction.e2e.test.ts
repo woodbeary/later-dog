@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { request } from "../../scripts/mcp-server.ts";
 import { waitForExit } from "../testing/cleanup.ts";
+import { botsSaved } from "../testing/saved-bots.ts";
 
 const LONG_CHAT = { FAKE_CLAUDE_VERSION: "2.1.316", FAKE_CLAUDE_CONTEXT_TOKENS: "190000", FAKE_CLAUDE_CONTEXT_WINDOW: "200000", FAKE_CLAUDE_COMPACT: "1" };
 const jsonl = (path: string) => existsSync(path)
@@ -57,8 +58,11 @@ async function setup(fakeEnv: NodeJS.ProcessEnv) {
     const thread = bot.activeTaskId;
     writeFileSync(plan, JSON.stringify({ [bot.id]: { reply: "Acknowledged" } }));
     const messages = async () => (await api(`/api/threads/${thread}/messages`)).messages as any[];
-    const task = () => JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))
-      .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
+    const task = async () => {
+      await botsSaved(dataDir);
+      return JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))
+        .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
+    };
     const send = async (text: string) => {
       await cli("send", "--bot", bot.id, "--task", thread, "--text", text);
       expect((await cli("wait", "--bot", bot.id, "--task", thread, "--timeout", "40")).status).toBe("settled");
@@ -94,11 +98,11 @@ const padded = (label: string) => `${label} ${"context ".repeat(40)}`;
 it("lets Claude Code compact a long chat itself, keeps the session across a restart and records the compaction", () => fixture(async f => {
   await f.use("claude", "claude-sonnet-4-6");
   for (const label of ["FIRST request", "SECOND request", "THIRD request", "FOURTH request"]) await f.send(label);
-  expect(f.task().usage.context).toMatchObject({ tokens: 190_000, window: 200_000 });
+  expect((await f.task()).usage.context).toMatchObject({ tokens: 190_000, window: 200_000 });
   expect(await f.folds()).toHaveLength(0);
   const argv = f.launchArgs();
   expect(argv[argv.indexOf("--autocompact") + 1]).toBe("280000");
-  const session = f.task().resumeCursors.claude;
+  const session = (await f.task()).resumeCursors.claude;
   expect(session).toBeTruthy();
   const prompts = f.turns().map((turn: any) => String(turn.prompt.message.content));
   expect(prompts.slice(1).some(prompt => prompt.includes("FIRST request"))).toBe(false);
@@ -110,7 +114,7 @@ it("lets Claude Code compact a long chat itself, keeps the session across a rest
   await f.restart();
   await f.send("AFTER_RESTART carry on");
   expect(await f.folds()).toHaveLength(0);
-  expect(f.task().resumeCursors.claude).toBe(session);
+  expect((await f.task()).resumeCursors.claude).toBe(session);
   const relaunch = f.launchArgs();
   expect(relaunch[relaunch.indexOf("--resume") + 1]).toBe(session);
   expect(String(f.turns().at(-1).prompt.message.content)).not.toContain("FIRST request");
@@ -131,7 +135,7 @@ it("summarises the older part once when an account switch has to rebuild a chat 
   await f.use("claude", "claude-sonnet-4-6");
   for (const label of ["OLDEST_DECISION use port 9001", "SECOND request", "THIRD request", "FOURTH request"]) await f.send(padded(label));
   expect(await f.folds()).toHaveLength(0);
-  const first = f.task().resumeCursors.claude;
+  const first = (await f.task()).resumeCursors.claude;
   await f.use("claudeWork", "claude-sonnet-4-6");
   await f.send("SWITCHED which port?");
   const folds = await f.folds();
@@ -141,12 +145,12 @@ it("summarises the older part once when an account switch has to rebuild a chat 
   const turn = f.turns().at(-1);
   expect(String(turn.prompt.message.content)).toContain("Earlier conversation summary");
   expect(String(turn.prompt.message.content)).toContain("SWITCHED which port?");
-  expect(f.task().resumeCursors.claudeWork).toBeTruthy();
-  expect(f.task().resumeCursors.claudeWork).not.toBe(first);
-  const rebuilt = f.task().resumeCursors.claudeWork;
+  expect((await f.task()).resumeCursors.claudeWork).toBeTruthy();
+  expect((await f.task()).resumeCursors.claudeWork).not.toBe(first);
+  const rebuilt = (await f.task()).resumeCursors.claudeWork;
   await f.send("NEXT on the same account");
   expect(await f.folds()).toHaveLength(1);
-  expect(f.task().resumeCursors.claudeWork).toBe(rebuilt);
+  expect((await f.task()).resumeCursors.claudeWork).toBe(rebuilt);
   expect(String(f.turns().at(-1).prompt.message.content)).not.toContain("Earlier conversation summary");
   expect(String(f.turns().at(-1).prompt.message.content)).not.toContain("SWITCHED which port?");
 }), 120_000);
@@ -170,14 +174,14 @@ it("moves a long chat from Claude to Codex with one summary, then lets Codex com
   await f.send("ON_CODEX which port?");
   expect(await f.folds()).toHaveLength(1);
   expect(f.codexPrompts().at(-1)).toContain("Earlier conversation summary");
-  const thread = f.task().resumeCursors.codex;
+  const thread = (await f.task()).resumeCursors.codex;
   expect(thread).toBeTruthy();
   const rowsBefore = (await f.nativeRows()).length;
   await f.send("CODEX_SECOND carry on");
   await f.send("CODEX_THIRD carry on");
-  expect(f.task().usage.context).toMatchObject({ tokens: 250_000, window: 272_000 });
+  expect((await f.task()).usage.context).toMatchObject({ tokens: 250_000, window: 272_000 });
   expect(await f.folds()).toHaveLength(1);
-  expect(f.task().resumeCursors.codex).toBe(thread);
+  expect((await f.task()).resumeCursors.codex).toBe(thread);
   expect(f.codexPrompts().at(-1)).not.toContain("Earlier conversation summary");
   expect(f.codexPrompts().at(-1)).not.toContain("OLDEST_DECISION");
   const rows = await f.nativeRows();
@@ -205,7 +209,7 @@ it.each(["dead-session", "dead-session-result"])("rebuilds a Claude chat whose s
   await f.use("claude", "claude-sonnet-4-6");
   for (const label of ["OLDEST_DECISION use port 9001", "SECOND request", "THIRD request", "FOURTH request", "FIFTH request"]) await f.send(padded(label));
   expect(await f.folds()).toHaveLength(0);
-  const lost = f.task().resumeCursors.claude;
+  const lost = (await f.task()).resumeCursors.claude;
   await f.reconfigure(config => { config.instances.claude.environment = { ...config.instances.claude.environment, FAKE_CLAUDE_MODE: mode }; });
   await f.send("AFTER_LOSS which port?");
   const prompt = String(f.turns().at(-1).prompt.message.content);
@@ -213,7 +217,7 @@ it.each(["dead-session", "dead-session-result"])("rebuilds a Claude chat whose s
   expect(prompt).toContain("Earlier conversation summary");
   expect(prompt).toContain("ENGINE_SUMMARY the person chose port 9001");
   expect(prompt).toContain("AFTER_LOSS which port?");
-  expect(f.task().resumeCursors.claude).not.toBe(lost);
+  expect((await f.task()).resumeCursors.claude).not.toBe(lost);
   expect(await f.folds()).toHaveLength(0);
   expect((await f.messages()).filter(m => m.kind === "activity" && m.tool?.ok === false)).toEqual([]);
   const rows = (await f.messages()).filter(m => m.kind === "activity").map(m => String(m.tool?.name));
@@ -225,7 +229,7 @@ it("rebuilds a Codex chat whose thread is lost with the person's oldest decision
   await f.api("/api/config", { context: { rebuildBytes: 1_024 } }, "PATCH");
   await f.use("codex");
   for (const label of ["OLDEST_DECISION use port 9001", "SECOND request", "THIRD request", "FOURTH request", "FIFTH request"]) await f.send(padded(label));
-  const lost = f.task().resumeCursors.codex;
+  const lost = (await f.task()).resumeCursors.codex;
   expect(lost).toBeTruthy();
   f.loseCodexThread();
   await f.restart();

@@ -6,6 +6,7 @@ import { launchVerificationServer, runControlLaterDog } from "../../scripts/cont
 import { request } from "../../scripts/mcp-server.ts";
 import { postAndWait } from "../drivers/agents-client.ts";
 import { startFakeComputers } from "../testing/fake-computers.ts";
+import { agentsToken } from "../testing/comms-token.ts";
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const MINUTE = 60_000;
@@ -29,8 +30,8 @@ async function fixture(test: (f: any) => Promise<void>) {
       await sleep(200);
       try {
         const dump = JSON.parse(readFileSync(session.fixtureDumpPath, "utf8"));
-        const server = Object.values(dump.mcpConfig?.mcpServers ?? {}).find((entry: any) => entry?.env?.LATERDOG_COMMS_TOKEN) as any;
-        if (server) harness = { url: server.env.LATERDOG_HARNESS_URL, token: server.env.LATERDOG_COMMS_TOKEN };
+        const server = Object.values(dump.mcpConfig?.mcpServers ?? {}).find((entry: any) => agentsToken(entry)) as any;
+        if (server) harness = { url: server.env.LATERDOG_HARNESS_URL, token: agentsToken(server) };
       } catch {}
     }
     expect(harness).toBeTruthy();

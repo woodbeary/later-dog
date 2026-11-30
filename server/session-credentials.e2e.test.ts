@@ -30,7 +30,7 @@ async function fixture(test: (f: any) => Promise<void>, { thisComputer = false }
       "const argv = process.argv.slice(2);",
       "const after = (flag) => { const i = argv.indexOf(flag); return i === -1 ? null : argv[i + 1] ?? null; };",
       'let servers = {}; try { servers = JSON.parse(readFileSync(after("--mcp-config"), "utf8")).mcpServers ?? {}; } catch {}',
-      `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ resume: after("--resume"), servers: Object.keys(servers), token: servers.agents?.env?.LATERDOG_COMMS_TOKEN ?? null, control: servers.computer?.env?.LATERDOG_CONTROL_TOKEN ?? null }) + "\\n");`,
+      `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ resume: after("--resume"), servers: Object.keys(servers), tokenFile: servers.agents?.env?.LATERDOG_COMMS_TOKEN_FILE ?? null, control: servers.computer?.env?.LATERDOG_CONTROL_TOKEN ?? null }) + "\\n");`,
       `await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.meta.url))).href)});`,
     ].join("\n"), { mode: 0o700 });
     const browser = join(dataDir, "agent-browser.mjs");
@@ -129,43 +129,43 @@ it("keeps a thread's Claude process and ACP session across turns, with agents mo
   expect(established).toEqual(["session/new"]);
 }), 120_000);
 
-it("honours a thread's credential only while its turns run, and retires it on Stop, a lower approval level and bot deletion", () => fixture(async (f) => {
+it("honours a thread's credential only while its turns run, and retires it on Stop, a lower approval level and bot deletion, without restarting the engine", () => fixture(async (f) => {
   const { bot } = await f.cli("new-bot", "--name", "Credential holder");
   const thread = bot.activeTaskId;
+  const current = () => readFileSync(f.launches().at(-1).tokenFile, "utf8").trim();
+  const honoured = (token: string) => expect.poll(() => f.agents(token), { timeout: 10_000 }).toBe(200);
+  const next = async (previous: string) => {
+    await expect.poll(current, { timeout: 15_000 }).not.toBe(previous);
+    return current();
+  };
   await f.turn(bot, thread, "Warm up.");
-  const token = f.launches().at(-1).token;
+  const token = current();
   expect(token).toMatch(/^[a-f0-9]{48}$/);
   expect(await f.agents(token)).toBe(401);
   await f.hold(bot, thread, "Next question.");
-  expect(f.launches().at(-1).token).toBe(token);
-  expect(await f.agents(token)).toBe(200);
+  expect(current()).toBe(token);
+  await honoured(token);
   await f.finish(bot, thread);
   expect(await f.agents(token)).toBe(401);
 
   await f.hold(bot, thread, "Something long.");
-  expect(await f.agents(token)).toBe(200);
+  await honoured(token);
   expect((await f.api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: thread })).status).toBe(200);
   expect(await f.agents(token)).toBe(401);
-  const stopped = f.launches().length;
   await f.hold(bot, thread, "Start again.");
-  await expect.poll(() => f.launches().length, { timeout: 15_000 }).toBe(stopped + 1);
-  const restarted = f.launches().at(-1).token;
-  expect(restarted).not.toBe(token);
+  const restarted = await next(token);
   expect(await f.agents(token)).toBe(401);
-  expect(await f.agents(restarted)).toBe(200);
+  await honoured(restarted);
   await f.finish(bot, thread);
 
   expect((await f.api("PATCH", `/api/bots/${bot.id}/tasks/${thread}`, { approvalMode: "edits" })).status).toBe(200);
   await f.turn(bot, thread, "Edit freely.");
-  const raised = f.launches().at(-1).token;
+  const raised = current();
   expect((await f.api("PATCH", `/api/bots/${bot.id}/tasks/${thread}`, { approvalMode: "ask" })).status).toBe(200);
-  const before = f.launches().length;
   await f.hold(bot, thread, "Ask first now.");
-  await expect.poll(() => f.launches().length, { timeout: 15_000 }).toBe(before + 1);
-  const lowered = f.launches().at(-1).token;
-  expect(lowered).not.toBe(raised);
+  const lowered = await next(raised);
   expect(await f.agents(raised)).toBe(401);
-  expect(await f.agents(lowered)).toBe(200);
+  await honoured(lowered);
 
   expect((await f.api("DELETE", `/api/bots/${bot.id}`)).status).toBe(200);
   expect(await f.agents(lowered)).toBe(401);

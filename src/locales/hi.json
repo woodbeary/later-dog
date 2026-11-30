@@ -474,7 +474,7 @@
   "onboarding.continue": "जारी रखें",
   "onboarding.maybeLater": "बाद में",
   "onboarding.engines.ready": "तैयार",
-  "onboarding.engines.freeAi.name": "Kimi और Grok",
+  "onboarding.engines.freeAi.name": "DeepSeek और Grok",
   "onboarding.perms.mic": "माइक्रोफ़ोन और स्पीच",
   "permissions.micDetail": "टाइप करने के बजाय बोलें। तैयार वॉइस नोट ट्रांसक्रिप्शन सेवा को भेजे जाते हैं।",
   "permissions.staleHint": "सिस्टम सेटिंग्स में पहले से चालू है? जब तक {app} साइन नहीं होता, macOS यह स्विच हर बिल्ड से जोड़ता है: वहाँ इसे बंद करके फिर चालू करें।",
