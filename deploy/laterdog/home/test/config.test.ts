@@ -35,8 +35,8 @@ describe.each(["wrangler.jsonc", "wrangler.production.json", "wrangler.bootstrap
     expect(worker.vars.LARGE_HOME_ACCOUNTS).toBe(name === "wrangler.production.json" ? OWNER : "");
   });
 
-  it("keeps a tenth of the Worker's logs", () => {
-    expect(worker.observability).toEqual({ enabled: true, head_sampling_rate: 0.1 });
+  it("keeps the log of every request, so a request that never reached the home can be found afterwards", () => {
+    expect(worker.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
   });
 });
 
