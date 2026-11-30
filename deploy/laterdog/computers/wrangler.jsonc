@@ -3,6 +3,7 @@
   "name": "laterdog-computers",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
+  "limits": { "cpu_ms": 300000 },
   "assets": { "directory": "../../../third_party/novnc/public" },
   "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false } },
   "workers_dev": false,
@@ -13,7 +14,24 @@
       "class_name": "DogComputer",
       "scheduling_policy": "durable_object",
       "images": {
-        "desktop": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-dogcomputer-desktop@sha256:6c9a67f6e9c0f00b3237cba334c6aea633715b414787dce5bbc616514b6dc7a3" }
+        "desktop": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-dogcomputer-desktop@sha256:dc52058711f10e908bc02e81b089c83ca3e91f4854270b7ff367a12725118088" },
+        "task": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:945bf5eef5203f4320176f4814b5c9892db5c3c6669db011b7fa54e4ab507220" }
+      },
+      "observability": { "enabled": true }
+    },
+    {
+      "class_name": "PoolHost",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:87d7e71c83fca5a317326dc78ba18980b0fd9bf833c716a2847e155271288e4e" }
+      },
+      "observability": { "enabled": true }
+    },
+    {
+      "class_name": "PersonalBox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "box": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-box@sha256:ee323fbab02e8c5b32a10154165fc0e38b919899bfb1056d7b0c583d7c3b5852" }
       },
       "observability": { "enabled": true }
     }
@@ -22,7 +40,11 @@
     "bindings": [
       { "name": "COMPUTER", "class_name": "DogComputer" },
       { "name": "REGISTRY", "class_name": "ComputerRegistry" },
-      { "name": "TRIALS", "class_name": "TrialRegistry" }
+      { "name": "TRIALS", "class_name": "TrialRegistry" },
+      { "name": "TASK_LINE", "class_name": "TaskLine" },
+      { "name": "POOL_LINE", "class_name": "PoolLine" },
+      { "name": "POOL_HOST", "class_name": "PoolHost" },
+      { "name": "BOX", "class_name": "PersonalBox" }
     ]
   },
   "ratelimits": [
@@ -31,14 +53,22 @@
     { "name": "INCLUDED_LIMIT", "namespace_id": "4103", "simple": { "limit": 60, "period": 60 } }
   ],
   "ai": { "binding": "AI", "remote": true },
+  "r2_buckets": [{ "binding": "BOX_STATE", "bucket_name": "laterdog-box-state" }],
   "exports": {
     "DogComputer": { "type": "durable-object", "storage": "sqlite" },
     "ComputerRegistry": { "type": "durable-object", "storage": "sqlite" },
-    "TrialRegistry": { "type": "durable-object", "storage": "sqlite" }
+    "TrialRegistry": { "type": "durable-object", "storage": "sqlite" },
+    "TaskLine": { "type": "durable-object", "storage": "sqlite" },
+    "PoolLine": { "type": "durable-object", "storage": "sqlite" },
+    "PoolHost": { "type": "durable-object", "storage": "sqlite" },
+    "PersonalBox": { "type": "durable-object", "storage": "sqlite" }
   },
   "vars": {
     "IDLE_SLEEP_MINUTES": "10",
     "MAX_AWAKE_HOURS": "8",
+    "TASK_MACHINES_MAX": "100",
+    "POOL_HOSTS_MAX": "40",
+    "BOX_DOGS_PER_BOX": "30",
     "TRIALS_ENABLED": "true",
     "TRIAL_MINUTES": "30",
     "TRIAL_DAYS": "7",
@@ -48,7 +78,7 @@
     "TRIAL_COUNTRIES": "",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAFToUIA2DvjWJrmf",
     "AI_GATEWAY_ID": "laterdog",
-    "TRIAL_AI_WORKERS_MODEL": "@cf/moonshotai/kimi-k2.6",
+    "TRIAL_AI_WORKERS_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
     "TRIAL_AI_FIRST": "workers-ai",
     "ANTHROPIC_FIRST": "0",
     "ANTHROPIC_TOKENS_PER_DAY": "40000000",

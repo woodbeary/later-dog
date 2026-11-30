@@ -4,6 +4,7 @@ import { OPTIONS_CARD_LIMITS, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/o
 import { TAKEOVER_REASONS } from "../../shared/takeover.ts";
 import { agentToolAnnotations } from "../agent-tool-policy.ts";
 import { COMPUTER_RULE } from "../laterdog/mac-computer.ts";
+import { MACHINE_SIZE_HINT, MACHINE_SIZES } from "../laterdog/machine-size-words.ts";
 
 export interface CatalogProfile {
   skillAuthoring: boolean;
@@ -14,6 +15,8 @@ export interface CatalogProfile {
   phone?: boolean;
   memoryEnabled?: boolean;
   insideTask?: boolean;
+  swarm?: boolean;
+  poolFolder?: boolean;
   botId: string;
 }
 
@@ -26,6 +29,8 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     emailMe: env.LATERDOG_EMAIL_ME === "1",
     phone: env.LATERDOG_PHONE === "1",
     insideTask: env.LATERDOG_IN_TASK === "1",
+    swarm: env.LATERDOG_SWARM === "1",
+    poolFolder: env.LATERDOG_POOL_FOLDER === "1",
     memoryEnabled: env.LATERDOG_MEMORY_ENABLED !== "0",
     botId: env.LATERDOG_BOT_ID ?? "",
   };
@@ -150,7 +155,7 @@ const ROUTINE_FIELDS_SCHEMA = {
   },
 } as const;
 
-const SELF_CHANGE_OUTCOME = " Read the result: a change to your own routines, skills, profile or model applies immediately, and the person sees it with an Undo; a change for another bot may wait for the person's confirmation. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success without an applied result; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.";
+const SELF_CHANGE_OUTCOME = " Read the result: a change to your own routines, skills, profile or model applies at once with an Undo, and on Full access so does a change for another dog; otherwise that may wait for the person. If applied, carry on without asking again; if pending, end the turn. Never claim success without an applied result.";
 
 const TOOL_DEFINITIONS = [
   {
@@ -198,7 +203,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "shared_computer",
-    description: "Use the person's own Mac, where later.dog is open and signed in to this account. computer_id is optional while one computer is connected; folder_id is optional when it lends one folder (a Mac signed in to later.dog lends its home folder, so paths look like code/app/main.ts or ~/code/app/main.ts). If the person set that Mac to ask first, your first look, save, command or app use in a request shows them an Allow card and this call waits up to about three minutes; if they don't allow it, or the Mac is set to Never, say so in one line and don't retry. Files stay inside lent folders. read_file returns sha256 and reads a file over 256 KiB in parts (offset, and length up to 262144); write_file needs expected_sha256 to overwrite; use base64 for binary. edit_file swaps old_text for new_text exactly (once, or pass replace_all) in files up to 25 MiB: prefer it to rewriting. search_files finds a regular expression (pattern) under path, optionally only in files matching glob, skipping .git and node_modules. delete_file removes a file or an empty folder. run_command needs a SEPARATE terminal grant, takes at most 8000 characters, and runs as the person in the Mac's own shell setup (Homebrew, nvm, their git identity and credentials) in cwd: commit as them, never setting git user.name or user.email. It waits up to 10 seconds; a command still going keeps running and returns a command_id: command_output (with wait_seconds, default 25, max 30) gives its new output and its end, and stops waiting as soon as the person messages you, so answer them, then check again; command_input types into it (close_input ends input); with vault_login instead of input it types a password saved in the owner's vault, for sudo -S or a password prompt, without you ever seeing it; command_stop stops it. For any token, password or key, run_command takes vault (items by name, as stdin, env or a mode 600 file) and vault_capture (keep the command's stdout as a vault item); never echo, cat, print or generate a secret in a command yourself. Start long builds, tests and pushes this way, then check back. computer_tools lists the native computer-control tools; computer_call invokes one and needs a SEPARATE computer-control grant. If the Mac is offline the result says so: carry on with your own computer and never substitute the server's files. Actions are not retried automatically; inspect an uncertain outcome before retrying.",
+    description: "Use the person's own Mac, where later.dog is open and signed in to this account. computer_id is optional while one computer is connected; folder_id is optional when it lends one folder (a Mac signed in to later.dog lends its home folder, so paths look like code/app/main.ts or ~/code/app/main.ts). If the person set that Mac to ask first, your first look, save, command or app use in a request shows them an Allow card and this call waits up to about three minutes; if they don't allow it, or the Mac is set to Never, say so in one line and don't retry. Files stay inside lent folders. read_file returns sha256 and reads a file over 256 KiB in parts (offset, and length up to 262144); write_file needs expected_sha256 to overwrite; use base64 for binary. edit_file swaps old_text for new_text exactly (once, or pass replace_all) in files up to 25 MiB: prefer it to rewriting. search_files finds a regular expression (pattern) under path, optionally only in files matching glob, skipping .git and node_modules. delete_file removes a file or an empty folder. run_command needs a SEPARATE terminal grant, takes at most 8000 characters, and runs as the person in the Mac's own shell setup (Homebrew, nvm, their git identity and credentials) in cwd: commit as them, never setting git user.name or user.email. It waits up to 10 seconds; a command still going keeps running and returns a command_id: command_output (with wait_seconds, default 25, max 30) gives its new output and its end, and stops waiting as soon as the person messages you, so answer them, then check again; command_input types into it (close_input ends input); with vault_login instead of input it types a password saved in the owner's vault, for sudo -S or a password prompt, without you ever seeing it; command_stop stops it. For any token, password or key, run_command takes vault (items by name, as stdin, env or a mode 600 file) and vault_capture (keep the command's stdout as a vault item); never echo, cat, print or generate a secret in a command yourself. Builds, tests and checks that don't need macOS run on your own computer (run_on_computer); start long Mac-only work (Xcode, publishing) this way, then check back. computer_tools lists the native computer-control tools; computer_call invokes one and needs a SEPARATE computer-control grant. If the Mac is offline the result says so: carry on with your own computer and never substitute the server's files. Actions are not retried automatically; inspect an uncertain outcome before retrying.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       computer_id: { type: "string" },
       action: { type: "string", enum: ["list_files", "read_file", "write_file", "edit_file", "delete_file", "search_files", "run_command", "command_output", "command_input", "command_stop", "computer_tools", "computer_call"] },
@@ -222,6 +227,17 @@ const TOOL_DEFINITIONS = [
       name: { type: "string", minLength: 1, maxLength: 120, description: "generate: the item's name." },
       length: { type: "integer", minimum: 16, maximum: 256, description: "generate: characters, default 40." },
       charset: { type: "string", enum: ["alnum", "hex", "base64url", "symbols"], description: "generate: default alnum." },
+    } },
+  },
+  {
+    name: "box_share",
+    description:
+      "Personal box only. share_login: after you signed in to a site in your box browser, offer that one sign-in to the owner's other dogs there; the owner decides on a card, and only that site's cookies are copied. install_tool: install a listed tool (apt: jq, ripgrep, ffmpeg, pandoc, gh…; npm: typescript, pnpm…) once, read-only, on every dog's PATH; anything else goes in your own home with apt-get install.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
+      action: { type: "string", enum: ["share_login", "install_tool"] },
+      site: { type: "string", maxLength: 253, description: "share_login: the domain, e.g. github.com." },
+      manager: { type: "string", enum: ["apt", "npm"] },
+      packages: { type: "array", maxItems: 10, items: { type: "string", maxLength: 100 } },
     } },
   },
   {
@@ -322,6 +338,7 @@ const TOOL_DEFINITIONS = [
       rework: { type: "boolean", description: "True only to send concrete work again to someone whose request already finished or failed: a correction, a re-check or a retry." },
       urgent: { type: "boolean", description: "True for a scope change that must run next: it goes ahead of your own earlier requests still queued with that dog, not ahead of other senders'." },
       reply: { type: "string", enum: ["result", "none"], description: "\"result\" (default) when you need their answer to keep working; \"none\" for handoffs, relays, FYIs and notices, so their result never resumes you." },
+      fyi: { type: "boolean", description: "True for an FYI: read at their next turn, without waking them." },
     }, required: ["bot_ids", "message"] },
   },
   {
@@ -331,8 +348,27 @@ const TOOL_DEFINITIONS = [
       tasks: { type: "array", minItems: 1, maxItems: 5, items: { type: "object", additionalProperties: false, properties: {
         title: { type: "string", minLength: 1, maxLength: 60 },
         instruction: { type: "string", minLength: 1, maxLength: 4000 },
+        machine: { type: "string", enum: [...MACHINE_SIZES], description: MACHINE_SIZE_HINT },
       }, required: ["title", "instruction"] } },
     }, required: ["tasks"] },
+  },
+  {
+    name: "start_swarm",
+    description: "Only when the person asks for a swarm or for one job split many ways: fan it out into 2-100 parts, each a task on its own machine, spread across the person's accounts; a bounded number run at once and the rest start as earlier ones finish. Each part sees only its instruction. Every part's result comes back here in one message; then answer.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      goal: { type: "string", minLength: 1, maxLength: 400 },
+      parts: { type: "array", minItems: 2, maxItems: 100, items: { type: "object", additionalProperties: false, properties: {
+        title: { type: "string", minLength: 1, maxLength: 60 },
+        instruction: { type: "string", minLength: 1, maxLength: 4000 },
+        machine: { type: "string", enum: ["small", "large"] },
+      }, required: ["title", "instruction"] } },
+      gather: { type: "string", minLength: 1, maxLength: 2000 },
+    }, required: ["goal", "parts", "gather"] },
+  },
+  {
+    name: "stop_all",
+    description: "When the person says stop or never mind, stop everything you started from this chat: swarm parts, tasks, commands on a computer and work handed to other dogs. Answers what stopped and what did not.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
     name: "list_bots",
@@ -389,13 +425,32 @@ const TOOL_DEFINITIONS = [
   {
     name: "run_on_computer",
     description:
-      "Run a heavy command (install, build, typecheck, test suite, browser test, media processing) on your own cloud computer so it can't freeze the home all dogs share. Copies the folder there (changes only, no node_modules or build output), runs it, brings back the files it made or changed, and shows the end of the output. Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, up to its 8-hour limit (less on a trial), and may wake you when it ends. Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it.",
+      'Run a heavy command (install, build, typecheck, test suite, browser test, media processing) on your own cloud computer so it can\'t freeze the home all dogs share. Copies the folder there (changes only, no node_modules or build output), runs it, and shows the end of the output. Use outputs "remote" for checks or scratch work whose files should stay on the computer. The default "home" brings back files it made or changed. Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, up to its 8-hour limit (less on a trial), and may wake you when it ends. Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it.',
     inputSchema: { type: "object", additionalProperties: false, properties: {
       command: { type: "string", maxLength: 4000, description: "Shell command run with bash in the folder." },
       folder: { type: "string", description: "Absolute project folder here, e.g. /data/site. Default: your working folder." },
       subdir: { type: "string", description: "Subfolder of folder to run in." },
+      outputs: { type: "string", enum: ["home", "remote"], description: "Set on the first call. home (default) brings back changed files. remote keeps files on the cloud computer under its normal storage lifetime." },
       run_id: { type: "string", description: "Keep waiting for a run still going." },
       wait_minutes: { type: "integer", minimum: 1, maximum: 60, description: "How long this call may wait for the command to end. Default 4." },
+    } },
+  },
+  {
+    name: "folder",
+    description:
+      "Your own files: your working folder and the other folders this chat may use. Your built-in file and shell tools work in a scratch folder that is not your working folder and is cleared, so use this tool whenever you look at, search or change your files. Paths are relative to your working folder (or absolute inside your folders). list shows a folder; read returns text with its sha256 (256 KiB a call; pass offset to read on); search finds a regular expression (pattern) under path, optionally only in files matching glob, skipping .git and node_modules; write creates a file, and needs expected_sha256 from a read to replace one; edit swaps old_text for new_text exactly (once, or every time with replace_all); delete removes a file or an empty folder. For builds, tests, installs, big files or anything with many steps, use run_on_computer.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
+      action: { type: "string", enum: ["list", "read", "search", "write", "edit", "delete"] },
+      path: { type: "string", maxLength: 4096, description: "File or folder, relative to your working folder. Default: the working folder." },
+      content: { type: "string", description: "For write: the whole file text." },
+      expected_sha256: { type: "string", description: "For write over an existing file: its sha256 from read." },
+      old_text: { type: "string", description: "For edit: the exact text to replace." },
+      new_text: { type: "string", description: "For edit: the replacement text." },
+      replace_all: { type: "boolean", description: "For edit: replace every occurrence." },
+      pattern: { type: "string", maxLength: 1000, description: "For search: a regular expression." },
+      glob: { type: "string", maxLength: 300, description: "For search: only files matching this, such as *.ts or src/**/*.md." },
+      offset: { type: "integer", minimum: 0, description: "For read: byte offset." },
+      length: { type: "integer", minimum: 1, maximum: 262144, description: "For read: bytes to read." },
     } },
   },
   {
@@ -433,6 +488,25 @@ const TOOL_DEFINITIONS = [
         },
       },
       required: ["name", "role", "instructions"],
+    },
+  },
+  {
+    name: "delete_bot",
+    description: "Delete one of the person's dogs when the person or another of their dogs asks. It moves to Recently deleted with its chats, memory and files kept, and is deleted for good after 30 days. Works on Full access; never the main dog or yourself.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { bot_id: { type: "string", description: "The dog's id from list_bots." } },
+      required: ["bot_id"],
+    },
+  },
+  {
+    name: "restore_bot",
+    description: "Bring a dog back from Recently deleted, with its chats, memory, files and routines. Without name_or_id it lists the dogs there.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { name_or_id: { type: "string", description: "The deleted dog's name or id." } },
     },
   },
   {
@@ -943,7 +1017,9 @@ function catalogTools(profile: CatalogProfile) {
   const BOT_SCOPED_TOOLS = TOOL_DEFINITIONS.filter((tool) =>
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
-    (profile.insideTask !== true || tool.name !== "start_tasks"));
+    (profile.insideTask !== true || tool.name !== "start_tasks") &&
+    (profile.swarm === true || tool.name !== "start_swarm") &&
+    (profile.poolFolder === true || tool.name !== "folder"));
   const AUTHORING_TOOLS = profile.skillAuthoring
     ? BOT_SCOPED_TOOLS
     : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));

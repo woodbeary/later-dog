@@ -1,0 +1,442 @@
+import { DurableObject } from "cloudflare:workers";
+import { within } from "./http";
+import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
+import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
+import type { ExecInput } from "./inputs";
+
+export const BOX_AGENT_PORT = 7070;
+export const BOX_INSTANCE = "standard-4";
+const RECORD = "box";
+const AGENT = ["/usr/bin/tini", "--", "node", "/usr/local/lib/laterdog/box-agent.mjs"];
+const AGENT_TIMEOUT_MS = 15_000;
+const RUN_TIMEOUT_MS = 320_000;
+const AGENT_START_MS = 90_000;
+const ALWAYS_ON_MS = 5 * 60 * 60_000;
+const KEEP_AWAKE_MS = 30_000;
+const SAVE_EVERY_MS = 10 * 60_000;
+const SAVED_AT = "saved-at";
+const SHA256 = /^[0-9a-f]{64}$/;
+const PLACEMENT = "placement";
+const USERS = "dog-users";
+const SHARED = "shared-layer";
+export interface SharedLayer { tools: Record<string, string[]>; logins: Record<string, string> }
+const SHARED_TIMEOUT_MS = 600_000;
+export const BOX_KEY_HEADER = "x-laterdog-box-key";
+export const BOX_UID_HEADER = "x-laterdog-uid";
+
+export function newBoxKey(): string {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+const HOME_READY_MS = 60_000;
+const ROOT_ENV = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/root" };
+
+
+
+export interface SavedProfile { dog: string; bytes: number; sha256: string; savedAt: string; from?: string; movedAt?: string }
+
+interface BoxRecord {
+  person: string;
+  generation: number;
+  startedAt: number;
+  key?: string;
+  image?: string;
+  instance?: string;
+}
+
+export interface BoxDesktop {
+  dog: string;
+  display: number;
+  viewerPort: number;
+  openedAt: number;
+  idleMs: number;
+  restarts: number;
+}
+
+export interface BoxStatus {
+  box: { uptimeMs: number; maxDesktops: number; idleMs: number; memory: { totalBytes: number; availableBytes: number } | null; streams?: number } & BoxUsage;
+  desktops: BoxDesktop[];
+}
+
+export interface BoxAnswer {
+  status: number;
+  body: { desktop?: BoxDesktop; profile?: "present" | "restored" | "none"; closed?: boolean; done?: boolean; error?: { code: string; message: string } };
+}
+
+const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } };
+
+export class PersonalBox extends DurableObject<Env> {
+  private homes = new Map<string, Promise<boolean>>();
+  private sharedReplay: Promise<void> | undefined;
+  private streams = 0;
+  private readonly began = Date.now();
+  private reapedAt = 0;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const container = ctx.container;
+    if (!container?.running) return;
+    void ctx.blockConcurrencyWhile(async () => {
+      try {
+        await container.setInactivityTimeout(ALWAYS_ON_MS);
+      } catch (error) {
+        console.error(`laterdog computers: [box] could not re-arm the inactivity timeout: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  }
+
+  private record(): BoxRecord | undefined {
+    return this.ctx.storage.kv.get<BoxRecord>(RECORD);
+  }
+
+  private container(): Container {
+    const container = this.ctx.container;
+    if (!container) throw new Error("This Durable Object has no container; check the containers entry in wrangler.jsonc.");
+    return container;
+  }
+
+  private ensuring: Promise<{ started: boolean; generation: number }> | undefined;
+
+  ensure(person: string): Promise<{ started: boolean; generation: number }> {
+    if (!this.ensuring) {
+      const once = this.startOnce(person).finally(() => { if (this.ensuring === once) this.ensuring = undefined; });
+      this.ensuring = once;
+    }
+    return this.ensuring;
+  }
+
+  private async startOnce(person: string): Promise<{ started: boolean; generation: number }> {
+    const container = this.container();
+    const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
+    const image = container.images.box;
+    if (!image) throw new Error('No "box" image is configured for this Worker.');
+    if (container.running && record.key && record.image === image && record.instance === BOX_INSTANCE) {
+      this.ctx.storage.kv.put(RECORD, record);
+      return { started: false, generation: record.generation };
+    }
+    if (container.running) {
+      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${!record.key ? "started without a key" : record.image !== image ? "new image" : `machine size ${record.instance ?? "standard-3"} to ${BOX_INSTANCE}`}); saving its dogs first`);
+      const saved = await this.saveAll();
+      console.log(`laterdog computers: [box] saved ${saved.saved} of ${saved.present} dogs before the restart`);
+      await container.destroy().catch(() => undefined);
+      this.homes.clear();
+      this.sharedReplay = undefined;
+    }
+    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: BOX_INSTANCE };
+    this.ctx.storage.kv.put(RECORD, next);
+    container.start({
+      image,
+      instance: BOX_INSTANCE,
+      enableInternet: true,
+      entrypoint: AGENT,
+      env: { LATERDOG_BOX_PORT: String(BOX_AGENT_PORT), LATERDOG_BOX_DESKTOPS: String(BOX_DESKTOPS), LATERDOG_BOX_KEY: next.key },
+      labels: { box: person, generation: String(next.generation) },
+    });
+    await container.setInactivityTimeout(ALWAYS_ON_MS);
+    const started = Date.now();
+    void Promise.resolve().then(() => container.monitor()).then(
+      () => console.error(`laterdog computers: [box] generation ${next.generation} stopped after ${Date.now() - started} ms`),
+      (error: unknown) => console.error(`laterdog computers: [box] generation ${next.generation} failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`),
+    );
+    this.homes.clear();
+    this.sharedReplay = undefined;
+    console.log(`laterdog computers: [box] start generation ${next.generation}`);
+    await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+    return { started: true, generation: next.generation };
+  }
+
+  dog(name: string): BoxDog {
+    const placed = userFor(this.ctx.storage.kv.get<DogUsers>(USERS) ?? { next: FIRST_DOG_UID, dogs: {} }, name);
+    if (placed.changed) this.ctx.storage.kv.put(USERS, placed.users);
+    return { name, uid: placed.uid };
+  }
+
+  private async agent(path: string, init?: RequestInit, timeoutMs = AGENT_TIMEOUT_MS): Promise<Response | undefined> {
+    const container = this.ctx.container;
+    if (!container?.running) return undefined;
+    const headers = new Headers(init?.headers);
+    headers.delete(BOX_KEY_HEADER);
+    const key = this.record()?.key;
+    if (key) headers.set(BOX_KEY_HEADER, key);
+    try {
+      return await within(container.getTcpPort(BOX_AGENT_PORT).fetch(`http://box${path}`, { ...init, headers }), timeoutMs);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async answer(path: string, init?: RequestInit): Promise<BoxAnswer | undefined> {
+    const response = await this.agent(path, init);
+    if (!response) return undefined;
+    return { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+  }
+
+  private async agentUp(waitMs: number): Promise<boolean> {
+    const until = Date.now() + waitMs;
+    for (;;) {
+      if (await this.status()) return true;
+      if (Date.now() > until) return false;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+
+  async status(): Promise<BoxStatus | undefined> {
+    const response = await this.agent("/status");
+    if (response?.status !== 200) return undefined;
+    const status = (await response.json()) as BoxStatus;
+    return { ...status, box: { ...status.box, streams: this.streams, ...(await this.usage()) } };
+  }
+
+  private async usage(): Promise<BoxUsage> {
+    try {
+      const child = await this.container().exec(["/bin/sh", "-c", USAGE_SCRIPT], { env: ROOT_ENV });
+      const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
+      return readUsage(out);
+    } catch (error) {
+      console.error(`laterdog computers: [box] usage failed: ${error instanceof Error ? error.message : String(error)}`);
+      return {};
+    }
+  }
+
+  private person(): string {
+    const record = this.record();
+    if (!record) throw new Error("The box has not been started.");
+    return record.person;
+  }
+
+  async save(dog: string): Promise<SavedProfile | undefined> {
+    const response = await this.agent(`/profiles/${encodeURIComponent(dog)}`, undefined, RUN_TIMEOUT_MS);
+    const bytes = Number(response?.headers.get("content-length"));
+    const sha256 = response?.headers.get("x-laterdog-sha256") ?? "";
+    if (!response || response.status !== 200 || !response.body || !Number.isSafeInteger(bytes) || !SHA256.test(sha256)) {
+      await response?.body?.cancel();
+      return undefined;
+    }
+    const sized = new FixedLengthStream(bytes);
+    const piping = response.body.pipeTo(sized.writable);
+    const savedAt = new Date().toISOString();
+    const key = profileKey(this.person(), dog);
+    const moved = (await this.env.BOX_STATE.head(key))?.customMetadata;
+    const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
+    await this.env.BOX_STATE.put(key, sized.readable, { sha256, customMetadata: { sha256, savedAt, ...kept } });
+    await piping;
+    return { dog, bytes, sha256, savedAt };
+  }
+
+  private async saveAll(): Promise<{ present: number; saved: number }> {
+    const listed = await this.agent("/profiles");
+    const dogs = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.map((profile) => profile.dog) : [];
+    let saved = 0;
+    for (const dog of dogs) if (await this.save(dog).catch(() => undefined)) saved += 1;
+    return { present: dogs.length, saved };
+  }
+
+  async restore(dog: string): Promise<"present" | "restored" | "none" | "refused"> {
+    const listed = await this.agent("/profiles");
+    const present = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.some((profile) => profile.dog === dog) : false;
+    if (present) return "present";
+    const saved = await this.env.BOX_STATE.get(profileKey(this.person(), dog));
+    if (!saved) return "none";
+    const sha256 = saved.customMetadata?.sha256 ?? "";
+    if (!SHA256.test(sha256)) { await saved.body.cancel(); return "refused"; }
+    const sized = new FixedLengthStream(saved.size);
+    const piping = saved.body.pipeTo(sized.writable);
+    const answer = await this.agent(`/profiles/${encodeURIComponent(dog)}`, { method: "PUT", headers: { "x-laterdog-sha256": sha256, [BOX_UID_HEADER]: String(this.dog(dog).uid), "content-length": String(saved.size) }, body: sized.readable }, RUN_TIMEOUT_MS);
+    await piping.catch(() => undefined);
+    return answer?.status === 200 ? "restored" : "refused";
+  }
+
+  async saved(): Promise<SavedProfile[]> {
+    const listed = await this.env.BOX_STATE.list({ prefix: `box/${this.person()}/profiles/`, include: ["customMetadata"] });
+    return listed.objects.map((object) => ({ dog: object.key.split("/").pop()!.replace(/\.tgz$/, ""), bytes: object.size, sha256: object.customMetadata?.sha256 ?? "", savedAt: object.customMetadata?.savedAt ?? object.uploaded.toISOString(), ...(object.customMetadata?.from ? { from: object.customMetadata.from } : {}), ...(object.customMetadata?.movedAt ? { movedAt: object.customMetadata.movedAt } : {}) }));
+  }
+
+  async open(dog: string): Promise<BoxAnswer | undefined> {
+    if (!(await this.agentUp(AGENT_START_MS))) return undefined;
+    if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
+    const restored = await this.restore(dog);
+    if (restored === "refused") return { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved profile failed its checksum and was not opened." } } };
+    const opened = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uid: this.dog(dog).uid }) });
+    return opened?.body.desktop ? { ...opened, body: { ...opened.body, profile: restored } } : opened;
+  }
+
+  async close(dog: string): Promise<BoxAnswer | undefined> {
+    const closed = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" });
+    if (closed?.status === 200) await this.save(dog);
+    return closed;
+  }
+
+  async run(dog: string, body: unknown): Promise<{ status: number; text: string } | undefined> {
+    const call = () => this.agent(`/desktops/${encodeURIComponent(dog)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, RUN_TIMEOUT_MS);
+    if (!(await this.agentUp(AGENT_START_MS))) return undefined;
+    let response = await call();
+    if (response?.status === 404) {
+      await response.body?.cancel();
+      const opened = await this.open(dog);
+      if (opened?.status !== 200) return opened ? { status: opened.status, text: JSON.stringify(opened.body) } : undefined;
+      response = await call();
+    }
+    return response ? { status: response.status, text: await response.text() } : undefined;
+  }
+
+  async input(dog: string, body: unknown): Promise<BoxAnswer | undefined> {
+    return this.answer(`/desktops/${encodeURIComponent(dog)}/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  }
+
+  async screenshot(dog: string): Promise<{ status: number; png?: ArrayBuffer; body?: BoxAnswer["body"] } | undefined> {
+    const response = await this.agent(`/desktops/${encodeURIComponent(dog)}/screenshot`);
+    if (!response) return undefined;
+    if (response.status === 200) return { status: 200, png: await response.arrayBuffer() };
+    return { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+  }
+
+  place(dog: string, perBox: number): number {
+    const placed = placeIn(this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} }, dog, perBox);
+    if (placed.changed) this.ctx.storage.kv.put(PLACEMENT, placed.placement);
+    return placed.shard;
+  }
+
+  placements(): Placement {
+    return this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} };
+  }
+
+  private shared(): SharedLayer {
+    return this.ctx.storage.kv.get<SharedLayer>(SHARED) ?? { tools: {}, logins: {} };
+  }
+
+  private replayShared(): Promise<void> {
+    this.sharedReplay ??= (async () => {
+      const layer = this.shared();
+      if (Object.keys(layer.logins).length) await this.agent("/shared/logins", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ logins: layer.logins }) });
+      for (const [manager, packages] of Object.entries(layer.tools)) {
+        if (packages.length) await this.agent("/shared/tools", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ manager, packages }) }, SHARED_TIMEOUT_MS);
+      }
+    })().catch((error: unknown) => { console.error(`laterdog computers: [box] shared layer not restored: ${error instanceof Error ? error.message : String(error)}`); });
+    return this.sharedReplay;
+  }
+
+  async sharedTools(): Promise<SharedLayer> {
+    return this.shared();
+  }
+
+  async installTools(body: unknown): Promise<BoxAnswer | undefined> {
+    if (!(await this.agentUp(AGENT_START_MS))) return undefined;
+    await this.replayShared();
+    const response = await this.agent("/shared/tools", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, SHARED_TIMEOUT_MS);
+    if (!response) return undefined;
+    const answer = { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+    const installed = (answer.body as { manager?: unknown; packages?: unknown }) ?? {};
+    if (answer.status === 200 && typeof installed.manager === "string" && Array.isArray(installed.packages)) {
+      const layer = this.shared();
+      layer.tools[installed.manager] = [...new Set([...(layer.tools[installed.manager] ?? []), ...installed.packages.filter((name): name is string => typeof name === "string")])].sort();
+      this.ctx.storage.kv.put(SHARED, layer);
+    }
+    return answer;
+  }
+
+  async codexGuard(dog: string, files: unknown): Promise<MachineAnswer> {
+    const script = codexGuardScript(this.dog(dog), files);
+    if (!script) return { status: 400, body: { error: { code: "bad_guard", message: "Send the Codex guard files: requirements.toml and laterdog-hooks/guard.cjs." } } };
+    if (!(await this.dogHome(dog))) return NO_MACHINE;
+    const child = await this.container().exec(["/bin/bash", "-c", script], { env: ROOT_ENV });
+    const code = await within(child.exitCode, HOME_READY_MS);
+    return code === 0 ? { status: 200, body: { installed: true } } : { status: 502, body: { error: { code: "guard_failed", message: `The Codex guard could not be installed (exit ${code}).` } } };
+  }
+
+  async shareLogin(dog: string, site: unknown): Promise<BoxAnswer | undefined> {
+    if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
+    await this.replayShared();
+    const response = await this.agent("/shared/logins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: dog, site }) }, RUN_TIMEOUT_MS);
+    if (!response) return undefined;
+    const answer = { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+    if (answer.status === 200 && typeof site === "string") {
+      const layer = this.shared();
+      layer.logins[site] = dog;
+      this.ctx.storage.kv.put(SHARED, layer);
+    }
+    return answer;
+  }
+
+  private dogHome(dog: string): Promise<boolean> {
+    let ready = this.homes.get(dog);
+    if (!ready) {
+      ready = (async () => {
+        if (!(await this.agentUp(AGENT_START_MS))) return false;
+        void this.replayShared();
+        const restored = await this.restore(dog).catch(() => "refused" as const);
+        const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog))], { env: ROOT_ENV });
+        const code = await within(child.exitCode, HOME_READY_MS);
+        if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
+        return code === 0 && restored !== "refused";
+      })();
+      this.homes.set(dog, ready);
+      void ready.then((done) => { if (!done) this.homes.delete(dog); }, () => this.homes.delete(dog));
+    }
+    return ready;
+  }
+
+  private async machine(person: string, dog: string): Promise<boolean> {
+    await this.ensure(person);
+    return this.dogHome(dog);
+  }
+
+  async machineExec(person: string, dog: string, input: ExecInput): Promise<MachineAnswer> {
+    if (!(await this.machine(person, dog))) return NO_MACHINE;
+    return machineExec((argv, options) => this.container().exec(argv, options), this.dog(dog), input);
+  }
+
+  async machineRead(person: string, dog: string, path: string): Promise<MachineAnswer> {
+    if (!(await this.machine(person, dog))) return NO_MACHINE;
+    return machineRead((argv, options) => this.container().exec(argv, options), this.dog(dog), path);
+  }
+
+  async machineWrite(person: string, dog: string, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
+    if (!(await this.machine(person, dog))) return NO_MACHINE;
+    return machineWrite((argv, options) => this.container().exec(argv, options), this.dog(dog), path, bytes);
+  }
+
+  async stop(): Promise<void> {
+    if (this.ctx.container?.running) await this.ctx.container.destroy().catch(() => undefined);
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    console.log("laterdog computers: [box] removed");
+  }
+
+  override async alarm(): Promise<void> {
+    if (!this.record() || !this.ctx.container?.running) return;
+    const status = await this.status();
+    const last = this.ctx.storage.kv.get<number>(SAVED_AT) ?? 0;
+    if (status && Date.now() - last >= SAVE_EVERY_MS) {
+      this.ctx.storage.kv.put(SAVED_AT, Date.now());
+      for (const desktop of status.desktops) await this.save(desktop.dog).catch(() => undefined);
+    }
+    if (Date.now() - this.reapedAt >= REAP_EVERY_MS && Date.now() - this.began >= 2 * 60_000) {
+      this.reapedAt = Date.now();
+      await this.reapOrphans().catch(() => undefined);
+    }
+    await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+  }
+
+  private async reapOrphans(): Promise<void> {
+    const child = await this.container().exec(["/bin/bash", "-c", reapScript(this.began / 1000)], { env: ROOT_ENV });
+    const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
+    if (!/^reaped 0\b/m.test(out)) console.log(`laterdog computers: [box] ${out.trim()} processes left by an earlier start of this box`);
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const dog = url.searchParams.get("dog") ?? "";
+    if (url.pathname === "/process") {
+      const person = url.searchParams.get("person") ?? "";
+      if (!validDog(dog) || !person) return Response.json({ error: { code: "invalid_dog", message: "Name the dog." } }, { status: 400 });
+      if (!(await this.machine(person, dog))) return Response.json((NO_MACHINE.body), { status: NO_MACHINE.status });
+      return machineProcess((argv, options) => this.container().exec(argv, options), this.dog(dog), request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } });
+    }
+    const container = this.ctx.container;
+    if (!validDog(dog) || !container?.running) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
+    const desktop = (await this.status())?.desktops.find((candidate) => candidate.dog === dog);
+    if (!desktop) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
+    await this.agent(`/desktops/${encodeURIComponent(dog)}/touch`, { method: "POST" });
+    return container.getTcpPort(desktop.viewerPort).fetch("http://box/websockify", { headers: request.headers });
+  }
+}

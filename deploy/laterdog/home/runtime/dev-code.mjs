@@ -1,11 +1,14 @@
 import { execFile } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { access, cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { access, chmod, cp, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 export const DEV_CODE_POLL_MS = 3_000;
-export const DEV_CODE_MAX_WAIT_MS = 15 * 60_000;
+export const DEV_CODE_HAND_OVER_MS = 5 * 60_000;
+export const DEV_CODE_DRAIN_LEASE_MS = 15_000;
+export const SWITCH_DRAIN_FILE = "/run/laterdog-switch-drain.json";
 export const DEV_CODE_LAUNCHER = "cloud-home-start.js";
 export const HOME_ACTIVITY_PATH = "/api/cloud/activity";
 const HOME_ACTIVITY_TIMEOUT_MS = 5_000;
@@ -36,6 +39,23 @@ export async function unpackDevCode({ hash, bytes, base, root }) {
   return launcher;
 }
 
+export async function holdNewTurns(path, until) {
+  const staging = `${path}.${process.pid}.${randomBytes(6).toString("hex")}`;
+  try {
+    const handle = await open(staging, "wx", 0o644);
+    try { await handle.writeFile(`${JSON.stringify({ until })}\n`); } finally { await handle.close(); }
+    await chmod(staging, 0o644);
+    await rename(staging, path);
+  } catch (error) {
+    await rm(staging, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+export function letNewTurnsStart(path) {
+  rmSync(path, { force: true });
+}
+
 export async function homeIdle({ secret, port, timeoutMs = HOME_ACTIVITY_TIMEOUT_MS }) {
   if (!secret) return true;
   const timestamp = String(Math.floor(Date.now() / 1000));
@@ -51,21 +71,27 @@ export async function homeIdle({ secret, port, timeoutMs = HOME_ACTIVITY_TIMEOUT
   return activity?.busy === false;
 }
 
-export function devCodeWatcher({ store, base, root, log, onCode, idle = async () => true, now = Date.now, intervalMs = DEV_CODE_POLL_MS, maxWaitMs = DEV_CODE_MAX_WAIT_MS, unpack = unpackDevCode }) {
-  let current = null;
+export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => false, idle = async () => true, drain = async () => {}, undrain = async () => {}, now = Date.now, intervalMs = DEV_CODE_POLL_MS, handOverMs = DEV_CODE_HAND_OVER_MS, leaseMs = DEV_CODE_DRAIN_LEASE_MS, unpack = unpackDevCode }) {
+  let offered = null;
+  let refused = null;
   let busy = false;
   let ticking = false;
   let waiting = null;
   let timer = null;
+  const short = (hash) => hash.slice(0, 12);
   const check = async () => {
     if (busy) return null;
     busy = true;
     try {
       const pointer = await store.devCode();
-      if (!pointer) waiting = null;
-      if (!pointer || pointer.hash === current) return null;
+      if (!pointer || pointer.hash === offered) return { cancel: true };
+      if (pointer.hash === waiting?.code.hash) return null;
+      if (refuse(pointer.hash)) {
+        if (refused !== pointer.hash) log(`pushed server code ${short(pointer.hash)} stopped before it first answered here, so it is not started again; push a fixed bundle`);
+        refused = pointer.hash;
+        return { cancel: true };
+      }
       const launcher = await unpack({ hash: pointer.hash, bytes: await store.devBundle(pointer.hash), base, root });
-      current = pointer.hash;
       return { launcher, hash: pointer.hash, label: pointer.label };
     } catch (error) {
       log(`pushed server code: ${error.message}`);
@@ -74,30 +100,54 @@ export function devCodeWatcher({ store, base, root, log, onCode, idle = async ()
       busy = false;
     }
   };
+  const stopWaiting = async (why) => {
+    if (!waiting) return;
+    if (waiting.draining) await Promise.resolve().then(undrain).catch(() => {});
+    log(`pushed server code ${short(waiting.code.hash)} ${why}`);
+    waiting = null;
+  };
   const tick = async () => {
     if (ticking) return false;
     ticking = true;
     try {
       const next = await check();
-      if (next) waiting = { code: next, since: waiting?.since ?? now() };
-      if (!waiting) return false;
-      const overdue = now() - waiting.since >= maxWaitMs;
-      if (!overdue && !(await idle().catch(() => false))) {
-        if (next) log(`pushed server code ${next.hash.slice(0, 12)} waits until no dog is working`);
+      if (next?.cancel) {
+        await stopWaiting("is no longer the pushed code, so nothing switches and held turns start");
         return false;
       }
-      if (overdue) log(`pushed server code waited ${Math.round(maxWaitMs / 60_000)} min for the dogs to stop; switching now, and dogs still working pick their turns up again after the restart`);
+      if (next) {
+        if (waiting) log(`pushed server code ${short(next.hash)} replaces ${short(waiting.code.hash)}, which had not switched yet`);
+        waiting = { code: next, since: waiting?.since ?? now(), draining: waiting?.draining ?? false };
+      }
+      if (!waiting) return false;
+      const quiet = await idle().catch(() => false);
+      if (!quiet && now() - waiting.since < handOverMs) {
+        await Promise.resolve().then(() => drain(leaseMs)).catch((error) => log(`pushed server code: could not ask the server to hold new turns: ${error.message}`));
+        if (!waiting.draining) log(`pushed server code ${short(waiting.code.hash)} waits for the turns already running to finish; new turns wait for the new server`);
+        waiting.draining = true;
+        return false;
+      }
+      if (!quiet) log(`pushed server code ${short(waiting.code.hash)}: turns still running after ${Math.round(handOverMs / 60_000)} min are handed over, and the new server picks them up again`);
       const ready = waiting.code;
+      const wasDraining = waiting.draining;
       waiting = null;
-      await onCode(ready);
-      return true;
+      offered = ready.hash;
+      const switched = await onCode(ready);
+      if (switched === false && wasDraining) await Promise.resolve().then(undrain).catch(() => {});
+      return switched !== false;
     } finally {
       ticking = false;
     }
   };
   return {
-    first: check,
+    async first() {
+      const found = await check();
+      if (!found?.launcher) return null;
+      offered = found.hash;
+      return found;
+    },
     tick,
+    waiting: () => waiting ? { hash: waiting.code.hash, since: waiting.since, draining: waiting.draining } : null,
     start() {
       timer = setInterval(() => {
         tick().catch((error) => log(`pushed server code: ${error.message}`));

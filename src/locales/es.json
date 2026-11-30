@@ -474,7 +474,7 @@
   "onboarding.continue": "Continuar",
   "onboarding.maybeLater": "Quizá más tarde",
   "onboarding.engines.ready": "Listos",
-  "onboarding.engines.freeAi.name": "Kimi y Grok",
+  "onboarding.engines.freeAi.name": "DeepSeek y Grok",
   "onboarding.perms.mic": "Micrófono y voz",
   "permissions.micDetail": "Habla en lugar de escribir. Las notas de voz terminadas se envían a un servicio de transcripción.",
   "permissions.staleHint": "¿Ya está activado en Ajustes del Sistema? Hasta que {app} esté firmada, macOS vincula el interruptor a cada versión: desactívalo y vuelve a activarlo allí.",

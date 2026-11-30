@@ -17,7 +17,7 @@
   "containers": [
     {
       "class_name": "CloudHomeHost",
-      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:a1bd8bad49721c1373adacadabcefdb4b836c7dd76728e3f5299ff47100cac91",
+      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:b8ca34cab5a819e9890915917e6396b7374c3cfc68db2431aea1477ca9f99a0a",
       "instance_type": "standard-1",
       "max_instances": 400,
       "observability": {
@@ -26,7 +26,7 @@
     },
     {
       "class_name": "CloudHomeHostLarge",
-      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:a1bd8bad49721c1373adacadabcefdb4b836c7dd76728e3f5299ff47100cac91",
+      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:01f827c56f4815b80b0d3ed64a27cee2978dd69ce724e9652723ca41e44987bb",
       "instance_type": "standard-4",
       "max_instances": 10,
       "observability": {
@@ -72,17 +72,25 @@
       "binding": "ACCOUNTS",
       "service": "laterdog-control-plane",
       "entrypoint": "AccountsApi"
+    },
+    {
+      "binding": "COORDINATOR",
+      "service": "laterdog-coordinator",
+      "entrypoint": "CoordinatorApi"
     }
   ],
   "vars": {
     "HOME_HOST_SUFFIX": "-home.later.dog",
     "ADMIN_ORIGIN": "https://accounts.later.dog",
     "INCLUDED_API": "https://cloud.later.dog/v1",
+    "CODEX_ARCHIVE_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "LARGE_HOME_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "ALWAYS_ON_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "HOME_SLEEP_AFTER": "",
     "HOME_WAKE_GUARD": "learning",
-    "DEV_CODE": "7eaec07f-4e74-4682-81c2-d3bf10549606"
+    "DEV_CODE": "7eaec07f-4e74-4682-81c2-d3bf10549606",
+    "EDGE_ROUTES": "[{\"home\": \"*\", \"prefix\": \"/api/internal/index/\", \"kinds\": [\"index\"]}, {\"home\": \"*\", \"prefix\": \"/api/internal/coordinator/\", \"kinds\": [\"turns\"]}]",
+    "EDGE_ADMISSION": "on"
   },
   "secrets": {
     "required": [

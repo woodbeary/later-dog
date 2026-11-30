@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
-import { appendFile } from "node:fs/promises";
+import { appendFile, open, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { DATA_DIR } from "./config.ts";
@@ -10,11 +10,11 @@ import {
   type MemoryDoc,
   deleteMemoryDoc,
   hashMemoryText,
-  memoryOverview,
-  readMemoryDoc,
   writeMemoryDoc,
 } from "./memory-store.ts";
+import { MountDown, untilFolderAnswers } from "./laterdog/mount-guard.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { cachedMemoryFiles, memoryFilesReady, type MemoryFileRead } from "./workspace.ts";
 
 export type MemoryActor = "bot" | "person" | "import" | "upkeep";
 export type MemoryChangeKind = "created" | "edited" | "deleted";
@@ -43,6 +43,14 @@ export const DIFF_CAP = 8_000;
 export const BEFORE_CAP = 512 * 1024;
 const MAX_JOURNAL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_ROWS = 500;
+export const JOURNAL_MAX_BYTES = 2 * 1024 * 1024;
+export const JOURNAL_KEEP_BYTES = 1024 * 1024;
+export const MAX_BASELINE_BOTS = 256;
+export const MAX_BASELINE_BYTES = 32 * 1024 * 1024;
+export const TURN_FORGET_MS = 12 * 60 * 60_000;
+export const END_PATIENCE_MS = 90_000;
+export const END_ANSWER_MS = 10_000;
+export const END_RETRY_MS = [30_000, 60_000, 120_000, 240_000] as const;
 const LCS_CELL_CAP = 4_000_000;
 const CONTEXT = 2;
 
@@ -151,12 +159,39 @@ export function unifiedDiff(before: string, after: string, path: string, cap = D
 
 const writeQueues = new Map<string, Promise<void>>();
 
+export async function trimJournal(file: string, maxBytes = JOURNAL_MAX_BYTES, keepBytes = JOURNAL_KEEP_BYTES): Promise<boolean> {
+  const size = (await stat(file)).size;
+  if (size <= maxBytes) return false;
+  const handle = await open(file, "r");
+  let tail: Buffer;
+  try {
+    const length = Math.min(keepBytes, size);
+    tail = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(tail, read, length - read, size - length + read);
+      if (!bytesRead) break;
+      read += bytesRead;
+    }
+    tail = tail.subarray(0, read);
+  } finally {
+    await handle.close();
+  }
+  const firstLine = tail.indexOf(0x0a);
+  const kept = firstLine === -1 ? Buffer.alloc(0) : tail.subarray(firstLine + 1);
+  const temporary = `${file}.${process.pid}.trim`;
+  await writeFile(temporary, kept, { mode: 0o600 });
+  await rename(temporary, file);
+  return true;
+}
+
 function enqueue(botId: string, entry: MemoryJournalEntry): void {
   const previous = writeQueues.get(botId) ?? Promise.resolve();
   const queued = previous
     .then(async () => {
       mkdirSync(JOURNAL_DIR, { recursive: true, mode: 0o700 });
       await appendFile(journalFile(botId), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      await trimJournal(journalFile(botId));
     })
     .catch((error: unknown) => {
       console.error(`memory-journal: could not append for ${botId}:`, error instanceof Error ? error.message : error);
@@ -227,13 +262,51 @@ export interface MemoryChangeInput {
 }
 
 const baselines = new Map<string, Map<string, string>>();
+const baselineBytes = new Map<string, number>();
+let baselineTotal = 0;
+
+function openTurnBots(): Set<string> {
+  const open = new Set<string>();
+  for (const turn of turnBots.values()) for (const botId of turn.bots) open.add(botId);
+  for (const botId of pendingEnds.keys()) open.add(botId);
+  return open;
+}
+
+function weigh(botId: string, baseline: Map<string, string>): void {
+  let bytes = 0;
+  for (const [path, text] of baseline) bytes += path.length + text.length;
+  baselineTotal += bytes - (baselineBytes.get(botId) ?? 0);
+  baselineBytes.set(botId, bytes);
+}
+
+function forgetBaseline(botId: string): void {
+  baselineTotal -= baselineBytes.get(botId) ?? 0;
+  baselineBytes.delete(botId);
+  baselines.delete(botId);
+}
+
+function keepBaselinesBounded(): void {
+  if (baselines.size <= MAX_BASELINE_BOTS && baselineTotal <= MAX_BASELINE_BYTES) return;
+  const open = openTurnBots();
+  for (const botId of Array.from(baselines.keys())) {
+    if (baselines.size <= MAX_BASELINE_BOTS && baselineTotal <= MAX_BASELINE_BYTES) return;
+    if (!open.has(botId)) forgetBaseline(botId);
+  }
+}
+
+export function baselineUse(): { bots: number; bytes: number } {
+  return { bots: baselines.size, bytes: baselineTotal };
+}
 
 function baselineFor(botId: string): Map<string, string> {
   let baseline = baselines.get(botId);
-  if (!baseline) {
-    baseline = new Map();
+  if (baseline) {
+    baselines.delete(botId);
     baselines.set(botId, baseline);
+    return baseline;
   }
+  baseline = new Map();
+  baselines.set(botId, baseline);
   return baseline;
 }
 
@@ -241,6 +314,8 @@ function advanceBaseline(botId: string, path: string, after: string | null): voi
   const baseline = baselineFor(botId);
   if (after === null) baseline.delete(path);
   else baseline.set(path, after);
+  weigh(botId, baseline);
+  keepBaselinesBounded();
 }
 
 export function recordMemoryChange(botId: string, change: MemoryChangeInput): MemoryJournalEntry | null {
@@ -293,13 +368,13 @@ export interface JournaledWriteOptions {
   expectedHash?: string;
 }
 
-export function journalMemoryWrite(
+export async function journalMemoryWrite(
   botId: string,
   path: string,
   text: string,
   opts: JournaledWriteOptions,
-): { doc: MemoryDoc; entry: MemoryJournalEntry | null } {
-  const result = writeMemoryDoc(botId, path, text, { expectedHash: opts.expectedHash });
+): Promise<{ doc: MemoryDoc; entry: MemoryJournalEntry | null }> {
+  const result = await writeMemoryDoc(botId, path, text, { expectedHash: opts.expectedHash });
   const entry = recordMemoryChange(botId, {
     path,
     actor: opts.actor,
@@ -311,8 +386,8 @@ export function journalMemoryWrite(
   return { doc: { path, text: result.after, hash: result.hash, exists: true }, entry };
 }
 
-export function journalMemoryDelete(botId: string, path: string, opts: Omit<JournaledWriteOptions, "expectedHash">): MemoryJournalEntry | null {
-  const result = deleteMemoryDoc(botId, path);
+export async function journalMemoryDelete(botId: string, path: string, opts: Omit<JournaledWriteOptions, "expectedHash">): Promise<MemoryJournalEntry | null> {
+  const result = await deleteMemoryDoc(botId, path);
   return recordMemoryChange(botId, { path, actor: opts.actor, via: opts.via, threadId: opts.threadId, before: result.before, after: null });
 }
 
@@ -320,20 +395,20 @@ export type RevertResult =
   | { ok: true; entry: MemoryJournalEntry | null; doc: MemoryDoc }
   | { ok: false; status: number; error: string };
 
-export function revertMemoryChange(botId: string, entryId: string, opts: { threadId?: string } = {}): RevertResult {
+export async function revertMemoryChange(botId: string, entryId: string, opts: { threadId?: string } = {}): Promise<RevertResult> {
   const entry = readMemoryJournal(botId, MAX_ROWS).find((row) => row.id === entryId);
   if (!entry) return { ok: false, status: 404, error: "no such memory change" };
   if (!entry.canRevert) return { ok: false, status: 400, error: entry.revertUnavailableReason ?? "this change cannot be reverted" };
   try {
     if (entry.kind === "created") {
       if (entry.path === MEMORY_INDEX) {
-        const written = journalMemoryWrite(botId, entry.path, "", { actor: "person", via: "revert", threadId: opts.threadId });
+        const written = await journalMemoryWrite(botId, entry.path, "", { actor: "person", via: "revert", threadId: opts.threadId });
         return { ok: true, entry: written.entry, doc: written.doc };
       }
-      const removed = journalMemoryDelete(botId, entry.path, { actor: "person", via: "revert", threadId: opts.threadId });
+      const removed = await journalMemoryDelete(botId, entry.path, { actor: "person", via: "revert", threadId: opts.threadId });
       return { ok: true, entry: removed, doc: { path: entry.path, text: "", hash: hashMemoryText(""), exists: false } };
     }
-    const written = journalMemoryWrite(botId, entry.path, entry.before ?? "", { actor: "person", via: "revert", threadId: opts.threadId });
+    const written = await journalMemoryWrite(botId, entry.path, entry.before ?? "", { actor: "person", via: "revert", threadId: opts.threadId });
     return { ok: true, entry: written.entry, doc: written.doc };
   } catch (error) {
     if (error instanceof MemoryStoreError) return { ok: false, status: error.status, error: error.message };
@@ -341,21 +416,56 @@ export function revertMemoryChange(botId: string, entryId: string, opts: { threa
   }
 }
 
-const turnBots = new Map<string, Set<string>>();
+const turnBots = new Map<string, { bots: Set<string>; at: number }>();
+const pendingEnds = new Map<string, { threadId: string; attempt: number; timer: ReturnType<typeof setTimeout> }>();
 
-function currentDocs(botId: string): Map<string, string> {
-  const docs = new Map<string, string>();
-  const overview = memoryOverview(botId);
-  for (const path of [MEMORY_INDEX, ...overview.topics.map((t) => t.path), ...overview.logs.map((l) => l.path)]) {
-    const doc = readMemoryDoc(botId, path);
-    if (doc.exists) docs.set(path, doc.text);
-  }
-  return docs;
+async function currentDocs(botId: string, patienceMs = 0): Promise<Map<string, string>> {
+  const read = async () => new Map([...await memoryFilesReady(botId)].map(([path, file]) => [path, file.text]));
+  return patienceMs > 0 ? untilFolderAnswers(read, patienceMs) : read();
 }
 
-function reconcile(botId: string, actor: MemoryActor, via: string, threadId: string | undefined, unknownIsNew: boolean): MemoryJournalEntry[] {
+function forgetStaleTurns(now: number): void {
+  for (const [threadId, turn] of turnBots) if (now - turn.at > TURN_FORGET_MS) turnBots.delete(threadId);
+}
+
+export function openTurnCount(): number {
+  return turnBots.size;
+}
+
+export function pendingTurnDiffs(): string[] {
+  return [...pendingEnds.keys()];
+}
+
+function deferEnd(botId: string, threadId: string, attempt: number, error: unknown): void {
+  const delay = END_RETRY_MS[attempt];
+  if (delay === undefined || !(error instanceof MountDown)) {
+    pendingEnds.delete(botId);
+    console.error(`memory-journal: could not diff ${botId}:`, error instanceof Error ? error.message : error);
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (pendingEnds.get(botId)?.timer !== timer) return;
+    void currentDocs(botId, END_PATIENCE_MS).then((docs) => {
+      if (pendingEnds.get(botId)?.timer !== timer) return;
+      pendingEnds.delete(botId);
+      const rows = reconcile(botId, "bot", "turn", threadId, true, docs);
+      console.error(`memory-journal: diffed ${botId} on try ${attempt + 2} (${rows.length} change${rows.length === 1 ? "" : "s"})`);
+    }, (retryError: unknown) => {
+      if (pendingEnds.get(botId)?.timer === timer) deferEnd(botId, threadId, attempt + 1, retryError);
+    });
+  }, delay);
+  timer.unref?.();
+  const earlier = pendingEnds.get(botId);
+  if (earlier) clearTimeout(earlier.timer);
+  pendingEnds.set(botId, { threadId, attempt, timer });
+}
+
+export function memorySnapshotFiles(botId: string): Map<string, MemoryFileRead> {
+  return cachedMemoryFiles(botId);
+}
+
+function reconcile(botId: string, actor: MemoryActor, via: string, threadId: string | undefined, unknownIsNew: boolean, docs: ReadonlyMap<string, string>): MemoryJournalEntry[] {
   const baseline = baselineFor(botId);
-  const docs = currentDocs(botId);
   const rows: MemoryJournalEntry[] = [];
   for (const [path, text] of docs) {
     const known = baseline.get(path);
@@ -375,36 +485,55 @@ function reconcile(botId: string, actor: MemoryActor, via: string, threadId: str
   return rows;
 }
 
-export function beginMemoryTurn(botId: string, threadId: string): void {
-  try {
-    let bots = turnBots.get(threadId);
-    if (!bots) {
-      bots = new Set();
-      turnBots.set(threadId, bots);
-    }
-    bots.add(botId);
-    reconcile(botId, "person", "disk", undefined, false);
-  } catch (error) {
-    console.error(`memory-journal: could not snapshot ${botId}:`, error instanceof Error ? error.message : error);
+export function beginMemoryTurnInBackground(botId: string, threadId: string): Promise<ReadonlyMap<string, string> | null> {
+  const now = Date.now();
+  forgetStaleTurns(now);
+  let turn = turnBots.get(threadId);
+  if (!turn) {
+    turn = { bots: new Set(), at: now };
+    turnBots.set(threadId, turn);
   }
+  turn.bots.add(botId);
+  return currentDocs(botId)
+    .then((docs) => {
+      const pending = pendingEnds.get(botId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingEnds.delete(botId);
+        reconcile(botId, "bot", "turn", pending.threadId, true, docs);
+      }
+      reconcile(botId, "person", "disk", undefined, false, docs);
+      return docs;
+    })
+    .catch((error) => { console.error(`memory-journal: could not snapshot ${botId}:`, error instanceof Error ? error.message : error); return null; });
 }
 
-export function endMemoryTurn(threadId: string): MemoryJournalEntry[] {
-  const bots = turnBots.get(threadId);
-  if (!bots) return [];
+export async function endMemoryTurnInBackground(threadId: string, patienceMs = END_PATIENCE_MS, answerMs = END_ANSWER_MS): Promise<MemoryJournalEntry[]> {
+  const turn = turnBots.get(threadId);
+  if (!turn) return [];
   turnBots.delete(threadId);
   const rows: MemoryJournalEntry[] = [];
-  for (const botId of bots) {
+  const all = Promise.all([...turn.bots].map(async (botId) => {
     try {
-      rows.push(...reconcile(botId, "bot", "turn", threadId, true));
+      rows.push(...reconcile(botId, "bot", "turn", threadId, true, await currentDocs(botId, patienceMs)));
     } catch (error) {
-      console.error(`memory-journal: could not diff ${botId}:`, error instanceof Error ? error.message : error);
+      deferEnd(botId, threadId, 0, error);
     }
+  })).then(() => rows);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<MemoryJournalEntry[]>((resolve) => { timer = setTimeout(() => resolve([...rows]), answerMs); timer.unref?.(); });
+  try {
+    return await Promise.race([all, late]);
+  } finally {
+    clearTimeout(timer);
   }
-  return rows;
 }
 
 export function resetMemoryJournalState(): void {
   baselines.clear();
+  baselineBytes.clear();
+  baselineTotal = 0;
   turnBots.clear();
+  for (const pending of pendingEnds.values()) clearTimeout(pending.timer);
+  pendingEnds.clear();
 }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { writeFileAtomic, writeFileAtomicIfChanged } from "./atomic.ts";
+import { writeFileAtomic, writeFileAtomicIfChanged, writeFileAtomicWhileCurrent } from "./atomic.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts";
 import { ensureSections, readSections, changeEmptySection, orderSections } from "./section-context.ts";
 import type { TeamComputers } from "./team-computers.ts";
@@ -12,8 +12,10 @@ import type { BotProfilePatch } from "./bot-profile.ts";
 import { peerAllowKey, type PeerAction } from "./peer-approval-key.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
+import { openForWork } from "./laterdog/chat-index.ts";
 import { runCommand, type Command } from "./commands.ts";
-import { workspaceDir } from "./workspace.ts";
+import { dogFiles, workspaceDir } from "./workspace.ts";
+import { dogFoldersMounted } from "./laterdog/dog-mounts.ts";
 import type { Destination } from "./surface.ts";
 import { retirePlaces } from "./laterdog/places.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
@@ -105,12 +107,14 @@ export function toWireTask(task: TaskRecord, botModel: ModelSelection, bots: rea
 
 const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow: [] as string[] };
 
+export const BOTS_FLUSH_MS = 1_000;
 const TASK_PATCH_FIELDS = [
   "title", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
   "routineRunId", "surface", "surfaceSource", "snoozedUntil", "appliedCompactionId", "contextFloor", "lastContextModel", "ownerModelSelection",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
+const BOOKKEEPING_TASK_FIELDS: ReadonlySet<string> = new Set(["unread", "lastInstanceId", "lastContextModel"] satisfies (keyof TaskRecord)[]);
 
 function persistedPin<T extends { pinned?: boolean }>(task: T): T {
   if (task.pinned === true) return task;
@@ -477,6 +481,19 @@ function taskCountsAsBotUnread(task: { unread?: boolean; routineRunId?: string }
   return Boolean(task.unread) && !task.routineRunId;
 }
 
+export const DEFAULT_THREAD_CACHE_MAX_THREADS = 256;
+export const DEFAULT_THREAD_CACHE_MAX_MESSAGES = 40_000;
+export const LEAN_THREAD_CACHE_MAX_THREADS = 64;
+export const LEAN_THREAD_CACHE_MAX_MESSAGES = 10_000;
+export const LEAN_CACHE_BELOW_BYTES = 4 * 1024 ** 3;
+export const CLOUD_HOME_THREAD_CACHE: ThreadCacheLimits = { maxThreads: 1_024, maxMessages: 160_000 };
+
+export interface ThreadCacheLimits {
+  availableMemory?: () => number;
+  maxThreads?: number;
+  maxMessages?: number;
+}
+
 interface ThreadState {
   messages: Message[];
   activeLeafId: string | null;
@@ -486,6 +503,25 @@ export class Store {
   bots: BotRecord[] = [];
   groups: GroupRecord[] = [];
   private threads = new Map<string, ThreadState>();
+  private readonly roomyCachedThreads: number;
+  private readonly roomyCachedMessages: number;
+  private readonly availableMemory: () => number;
+  private leanUntil = 0;
+  private leanNow = false;
+  private get lean(): boolean {
+    const now = Date.now();
+    if (now >= this.leanUntil) {
+      this.leanNow = this.availableMemory() < LEAN_CACHE_BELOW_BYTES;
+      this.leanUntil = now + 1_000;
+    }
+    return this.leanNow;
+  }
+  private get maxCachedThreads(): number {
+    return this.lean ? Math.min(this.roomyCachedThreads, LEAN_THREAD_CACHE_MAX_THREADS) : this.roomyCachedThreads;
+  }
+  private get maxCachedMessages(): number {
+    return this.lean ? Math.min(this.roomyCachedMessages, LEAN_THREAD_CACHE_MAX_MESSAGES) : this.roomyCachedMessages;
+  }
   private defaultSelection: () => ModelSelection;
   private completeNewBotSelection: (selection: ModelSelection) => ModelSelection;
   private driverKindOf: (instanceId: string) => string | undefined;
@@ -501,7 +537,11 @@ export class Store {
     completeNewBotSelection: (selection: ModelSelection) => ModelSelection = (selection) => selection,
     driverKindOf: (instanceId: string) => string | undefined = () => undefined,
     newDogComputer: () => BotRecord["computer"] = () => undefined,
+    threadCacheLimits: ThreadCacheLimits = {},
   ) {
+    this.roomyCachedThreads = Math.max(1, threadCacheLimits.maxThreads ?? DEFAULT_THREAD_CACHE_MAX_THREADS);
+    this.roomyCachedMessages = Math.max(1, threadCacheLimits.maxMessages ?? DEFAULT_THREAD_CACHE_MAX_MESSAGES);
+    this.availableMemory = threadCacheLimits.availableMemory ?? (() => process.availableMemory());
     this.defaultSelection = defaultSelection;
     this.completeNewBotSelection = completeNewBotSelection;
     this.driverKindOf = driverKindOf;
@@ -874,12 +914,67 @@ export class Store {
     if (botsDirty) this.saveBots();
   }
 
-  private saveBots(bots: BotRecord[] = this.bots, registerSections = true) {
-    if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
-    writeFileAtomicIfChanged(BOTS_FILE, JSON.stringify(bots.map(({ busy: _busy, activity: _activity, ...bot }) => ({
+  private botsFlush: ReturnType<typeof setTimeout> | null = null;
+  private botsWriting: Promise<void> | null = null;
+  private botsGeneration = 0;
+  private botsWritten: string | null = null;
+
+  private saveBotsSoon(): void {
+    if (this.botsFlush) return;
+    this.botsFlush = setTimeout(() => {
+      this.botsFlush = null;
+      this.writeBotsInBackground();
+    }, BOTS_FLUSH_MS);
+    this.botsFlush.unref?.();
+  }
+
+  private writeBotsInBackground(): void {
+    if (this.botsWriting) {
+      this.saveBotsSoon();
+      return;
+    }
+    let text: string;
+    try {
+      text = this.botsText(this.bots);
+    } catch (error) {
+      console.error(`[store] could not save dogs: ${(error as Error).message}`);
+      return;
+    }
+    const generation = ++this.botsGeneration;
+    if (text === this.botsWritten) return;
+    this.botsWriting = writeFileAtomicWhileCurrent(BOTS_FILE, text, () => generation === this.botsGeneration, { mode: 0o600 })
+      .then((wrote) => { if (wrote) this.botsWritten = text; })
+      .catch((error) => {
+        console.error(`[store] could not save dogs: ${(error as Error).message}`);
+        this.saveBotsSoon();
+      })
+      .finally(() => { this.botsWriting = null; });
+  }
+
+  flushBots(): void {
+    if (!this.botsFlush && !this.botsWriting) return;
+    if (this.botsFlush) clearTimeout(this.botsFlush);
+    this.botsFlush = null;
+    this.saveBots();
+  }
+
+  async settledBots(): Promise<void> {
+    while (this.botsWriting) await this.botsWriting;
+  }
+
+  private botsText(bots: BotRecord[]): string {
+    return JSON.stringify(bots.map(({ busy: _busy, activity: _activity, ...bot }) => ({
       ...bot,
       tasks: bot.tasks?.map(({ busy: _taskBusy, activity: _taskActivity, turnStartedAt: _taskTurnStarted, workingStartedAt: _taskWorkingStarted, ...task }) => persistedPin(task)),
-    })), null, 2), { mode: 0o600 });
+    })));
+  }
+
+  private saveBots(bots: BotRecord[] = this.bots, registerSections = true) {
+    if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
+    const text = this.botsText(bots);
+    this.botsGeneration++;
+    writeFileAtomicIfChanged(BOTS_FILE, text, { mode: 0o600 });
+    this.botsWritten = text;
   }
 
   private saveGroups(groups: GroupRecord[] = this.groups, registerSections = true) {
@@ -1000,6 +1095,15 @@ export class Store {
     return this.groups.find((g) => g.id === id);
   }
 
+  knownThreadIds(): string[] {
+    const ids = new Set<string>();
+    for (const owner of [...this.bots, ...this.groups]) {
+      if (owner.threadId) ids.add(owner.threadId);
+      for (const task of owner.tasks ?? []) if (task.threadId) ids.add(task.threadId);
+    }
+    return [...ids];
+  }
+
   groupByThread(threadId: string): GroupRecord | undefined {
     return this.groups.find(
       (group) => group.threadId === threadId || group.tasks?.some((task) => task.threadId === threadId),
@@ -1077,6 +1181,9 @@ export class Store {
       Boolean(group.dm),
     );
     this.saveGroups();
+    if (Object.prototype.hasOwnProperty.call(patch, "busyBotId") && !patch.busyBotId && previousBusyBotId) {
+      this.evictThreads();
+    }
     this.emit({ type: "group", groupId: group.id });
     return group;
   }
@@ -1233,9 +1340,78 @@ export class Store {
     return this.patchMessage(threadId, messageId, { reactions: next.length ? next : undefined });
   }
 
+  private isThreadBusy(threadId: string): boolean {
+    for (const bot of this.bots) {
+      const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
+      if (task) return Boolean(task.busy);
+      if (bot.threadId === threadId) return Boolean(bot.busy);
+    }
+    const group = this.groupByThread(threadId);
+    return Boolean(group?.busyBotId);
+  }
+
+  private busyThreadIds(): Set<string> {
+    const busy = new Set<string>();
+    const decided = new Set<string>();
+    for (const bot of this.bots) {
+      for (const task of bot.tasks ?? []) {
+        if (decided.has(task.threadId)) continue;
+        decided.add(task.threadId);
+        if (task.busy) busy.add(task.threadId);
+      }
+      if (decided.has(bot.threadId)) continue;
+      decided.add(bot.threadId);
+      if (bot.busy) busy.add(bot.threadId);
+    }
+    for (const group of this.groups) {
+      if (!group.busyBotId) continue;
+      for (const id of [group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]) if (!decided.has(id)) busy.add(id);
+    }
+    return busy;
+  }
+
+  private touchCachedThread(threadId: string, state: ThreadState): ThreadState {
+    this.threads.delete(threadId);
+    this.threads.set(threadId, state);
+    return state;
+  }
+
+  private evictThreads(keepThreadId?: string): void {
+    const maxThreads = this.maxCachedThreads;
+    const maxMessages = this.maxCachedMessages;
+    let totalMessages = 0;
+    for (const state of this.threads.values()) totalMessages += state.messages.length;
+    if (this.threads.size <= maxThreads && totalMessages <= maxMessages) return;
+    let busy: Set<string> | undefined;
+    for (const [id, state] of this.threads) {
+      if (this.threads.size <= maxThreads && totalMessages <= maxMessages) break;
+      if (id === keepThreadId || (busy ??= this.busyThreadIds()).has(id)) continue;
+      this.threads.delete(id);
+      totalMessages -= state.messages.length;
+    }
+  }
+
+  cachedThreadCount(): number {
+    return this.threads.size;
+  }
+
+  forgetCachedThread(threadId: string): void {
+    this.threads.delete(threadId);
+  }
+
+  installThread(threadId: string, rows: mdb.ThreadRows): boolean {
+    if (this.threads.has(threadId)) return false;
+    this.cacheThread(threadId, rows);
+    return true;
+  }
+
+  hasCachedThread(threadId: string): boolean {
+    return this.threads.has(threadId);
+  }
+
   private thread(threadId: string): ThreadState {
     const t = this.threads.get(threadId);
-    if (t) return t;
+    if (t) return this.touchCachedThread(threadId, t);
     return this.cacheThread(threadId, mdb.readThread(threadId, messagesFile(threadId)));
   }
 
@@ -1249,7 +1425,12 @@ export class Store {
     }
     if (!activeLeafId) activeLeafId = messages.at(-1)?.id ?? null;
     const t = { messages, activeLeafId };
-    this.threads.set(threadId, t);
+    if (messages.length > this.maxCachedMessages && !this.isThreadBusy(threadId)) {
+      this.threads.delete(threadId);
+      return t;
+    }
+    this.touchCachedThread(threadId, t);
+    this.evictThreads(threadId);
     return t;
   }
 
@@ -1259,16 +1440,55 @@ export class Store {
       : mdb.hasPendingRequest(threadId, messagesFile(threadId));
   }
 
+  openRequestCards(tools: readonly string[]): Array<{ threadId: string; message: Message }> {
+    return mdb.openRequestCards(tools);
+  }
+
   messagesFor(threadId: string): Message[] {
     return this.thread(threadId).messages;
   }
 
-  messagesTail(threadId: string, limit: number): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
+  hasWaitingAsk(threadId: string): boolean {
+    const waiting = (message: Message) => message.needsYou?.status === "waiting";
+    const cached = this.threads.get(threadId);
+    if (cached) return cached.messages.some(waiting);
+    return mdb.threadHasWaitingAsk(threadId) ?? this.messagesWithoutCaching(threadId).some(waiting);
+  }
+
+  messagesWithoutCaching(threadId: string): readonly Message[] {
+    const cached = this.threads.get(threadId);
+    if (cached) return cached.messages;
+    const { messages } = mdb.readThread(threadId, messagesFile(threadId));
+    let prev: string | null = null;
+    for (const m of messages) {
+      if (m.parentId === undefined) m.parentId = prev;
+      prev = m.id;
+    }
+    return messages;
+  }
+
+  keptTail(threadId: string, limit: number): { messages: Message[]; complete: boolean } | null {
+    if (this.threads.has(threadId)) return { messages: this.messagesTail(threadId, limit).messages, complete: true };
+    return mdb.readKeptTail(threadId, limit);
+  }
+
+  openInTail(threadId: string, limit: number): boolean {
+    const local = () => this.messagesTail(threadId, limit).messages.some(openForWork);
+    return this.threads.has(threadId) ? local() : mdb.openInTail(threadId, limit, local);
+  }
+
+  shownTail(threadId: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
+    return this.messagesTail(threadId, cap, () => mdb.readShownTail(threadId, messagesFile(threadId), cap, enough));
+  }
+
+  messagesTail(threadId: string, limit: number, read = () => mdb.readThreadTail(threadId, messagesFile(threadId), limit)): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
     let state = this.threads.get(threadId);
-    if (!state) {
-      const tail = mdb.readThreadTail(threadId, messagesFile(threadId), limit);
+    if (state) {
+      this.touchCachedThread(threadId, state);
+    } else {
+      const tail = read();
       const legacyRows = tail.hasMore !== undefined && tail.messages.some((m) => m.parentId === undefined);
-      if (tail.hasMore !== true || legacyRows) {
+      if (legacyRows || tail.hasMore === undefined) {
         state = this.cacheThread(threadId, legacyRows ? mdb.readThread(threadId, messagesFile(threadId)) : tail);
       } else {
         return {
@@ -1331,6 +1551,9 @@ export class Store {
       }
     }
     this.noteThreadActivity(threadId, full.at);
+    if (this.threads.has(threadId)) {
+      this.evictThreads(t.messages.length > this.maxCachedMessages ? undefined : threadId);
+    }
     this.emit({ type: "message", threadId, message: full });
     if (full.role === "user" && full.kind === "text") this.dismissOnboardingCard(threadId);
     return full;
@@ -1351,6 +1574,9 @@ export class Store {
       }
     }
     this.noteThreadActivity(threadId, full.at);
+    if (this.threads.has(threadId)) {
+      this.evictThreads(t.messages.length > this.maxCachedMessages ? undefined : threadId);
+    }
     this.emit({ type: "message", threadId, message: full });
     for (const child of children) this.patchMessage(threadId, child.id, { parentId: full.id });
     return full;
@@ -1399,6 +1625,9 @@ export class Store {
     t.activeLeafId = full.id;
     mdb.appendMessage(threadId, full);
     this.noteThreadActivity(threadId, full.at);
+    if (this.threads.has(threadId)) {
+      this.evictThreads(t.messages.length > this.maxCachedMessages ? undefined : threadId);
+    }
     this.emit({ type: "message", threadId, message: full });
     this.emit({ type: "thread", threadId, activeLeafId: full.id });
     return full;
@@ -1446,8 +1675,24 @@ export class Store {
     return this.bots.find((b) => b.id === id) ?? null;
   }
 
+  private threadOwners = new Map<string, BotRecord>();
+
   botByThread(threadId: string) {
-    return this.bots.find((b) => b.threadId === threadId || b.tasks?.some((t) => t.threadId === threadId)) ?? null;
+    const owns = (bot: BotRecord) => bot.threadId === threadId || Boolean(bot.tasks?.some((t) => t.threadId === threadId));
+    const known = this.threadOwners.get(threadId);
+    if (known && owns(known) && this.bots.includes(known)) return known;
+    const found = this.bots.find(owns) ?? null;
+    if (found) this.threadOwners.set(threadId, found);
+    else this.threadOwners.delete(threadId);
+    return found;
+  }
+
+  taskForThread(threadId: string): TaskRecord | undefined {
+    for (const bot of this.bots) {
+      const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
+      if (task) return task;
+    }
+    return undefined;
   }
 
   private newBotSelection(requested?: ModelSelection): ModelSelection {
@@ -1568,9 +1813,7 @@ export class Store {
     for (const threadId of new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)])) {
       this.deleteThreadRecord(threadId);
     }
-    try {
-      rmSync(workspaceDir(id), { recursive: true, force: true });
-    } catch {}
+    if (!dogFoldersMounted()) void dogFiles.remove(workspaceDir(id)).catch((error: unknown) => console.warn(`store: ${id}'s folder could not be removed`, error instanceof Error ? error.message : error));
     try {
       rmSync(join(DATA_DIR, "skill-state", id), { recursive: true, force: true });
     } catch {}
@@ -1769,6 +2012,7 @@ export class Store {
     if ((this.legacyActivities.get(botId) ?? "idle") === activity) return bot;
     this.legacyActivities.set(botId, activity);
     this.refreshBotActivity(bot);
+    if (!ACTIVITY_BUSY.has(activity)) this.evictThreads();
     this.emit({ type: "bot", botId });
     return bot;
   }
@@ -1792,6 +2036,7 @@ export class Store {
       this.saveBots();
     }
     this.refreshBotActivity(bot);
+    if (!busy && wasBusy) this.evictThreads();
     this.emit({ type: "bot", botId });
     return bot;
   }
@@ -1958,7 +2203,7 @@ export class Store {
     const task = threadId ? this.taskByThread(botId, threadId) : this.activeTask(botId);
     if (task) task.resumeCursors[instanceId] = cursor;
     if (!threadId || bot.threadId === threadId) bot.resumeCursors[instanceId] = cursor;
-    this.saveBots();
+    this.saveBotsSoon();
     this.emit({ type: "bot", botId });
   }
 
@@ -1966,7 +2211,7 @@ export class Store {
     const task = this.taskByThread(botId, threadId);
     if (!task || task.lastInstanceId === instanceId) return;
     task.lastInstanceId = instanceId;
-    this.saveBots();
+    this.saveBotsSoon();
   }
 
   setHandedMessages(botId: string, threadId: string, instanceId: string, state: HandedState) {
@@ -1975,7 +2220,7 @@ export class Store {
     const live = Object.entries(task.handedMessages ?? {})
       .filter(([id, record]) => id !== instanceId && record.session !== undefined && record.session === task.resumeCursors[id]);
     task.handedMessages = { ...Object.fromEntries(live), [instanceId]: state };
-    this.saveBots();
+    this.saveBotsSoon();
   }
 
   addTaskUsage(
@@ -2011,7 +2256,7 @@ export class Store {
         ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow, ...(turn.context?.windowSource ? { windowSource: turn.context.windowSource } : {}) } : {}) } }
         : prev.context ? { context: prev.context } : {}),
     };
-    this.saveBots();
+    this.saveBotsSoon();
     this.emit({ type: "bot", botId });
     return task.usage;
   }
@@ -2025,7 +2270,7 @@ export class Store {
       ? { window: Math.trunc(context.window), windowSource: "provider" as const }
       : usage.context?.window ? { window: usage.context.window, ...(usage.context.windowSource ? { windowSource: usage.context.windowSource } : {}) } : {};
     task.usage = { ...usage, context: { tokens, ...window } };
-    this.saveBots();
+    this.saveBotsSoon();
     this.emit({ type: "bot", botId });
     return true;
   }
@@ -2046,21 +2291,21 @@ export class Store {
     if (!bot || !task) return null;
     if (opts.privateOnly && task.cwd === undefined) {
       task.cwd = fallbackCwd ?? null;
-      this.saveBots();
+      this.saveBotsSoon();
       this.emit({ type: "bot", botId });
       return task.cwd;
     }
     if (opts.none) {
       if (task.cwd !== null) {
         task.cwd = null;
-        this.saveBots();
+        this.saveBotsSoon();
         this.emit({ type: "bot", botId });
       }
       return null;
     }
     if (task.cwd === undefined) {
       task.cwd = Object.keys(task.resumeCursors).length === 0 ? (bot.cwd ?? fallbackCwd ?? null) : null;
-      this.saveBots();
+      this.saveBotsSoon();
       this.emit({ type: "bot", botId });
     }
     return task.cwd;
@@ -2184,6 +2429,8 @@ export class Store {
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
+    const before = JSON.stringify(task);
+    const unreadBefore = bot.unread;
     for (const key of TASK_PATCH_FIELDS) {
       if (Object.prototype.hasOwnProperty.call(patch, key)) {
         Object.assign(task, { [key]: structuredClone(patch[key]) });
@@ -2195,7 +2442,10 @@ export class Store {
     if (task.routineRunId) task.unread = false;
     if (bot.threadId === threadId) this.mirrorActiveTask(bot, task);
     bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
-    this.saveBots();
+    if (bot.unread !== unreadBefore || JSON.stringify(task) !== before) {
+      if (Object.keys(patch).every((key) => BOOKKEEPING_TASK_FIELDS.has(key))) this.saveBotsSoon();
+      else this.saveBots();
+    }
     this.emit({ type: "bot", botId });
     return task;
   }

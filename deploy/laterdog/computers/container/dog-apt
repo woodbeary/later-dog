@@ -1,0 +1,157 @@
+#!/bin/bash
+set -uo pipefail
+tool=${1:-apt-get}
+shift || true
+if [ "$(id -u)" = 0 ]; then exec "/usr/bin/$tool" "$@"; fi
+: "${HOME:?the dog has no home}"
+prefix=$HOME/.local/apt
+root=$prefix/root
+info=$prefix/info
+bin=$prefix/bin
+cache=$HOME/.cache/laterdog-apt
+arch=$(dpkg --print-architecture)
+
+say() { printf '%s\n' "$*" >&2; }
+
+options=()
+words=()
+recommends=(--no-install-recommends)
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o | -c | -t | --target-release | --option | --config-file) options+=("$1" "${2:-}"); shift 2 ;;
+    --install-recommends) recommends=(); shift ;;
+    --no-install-recommends | -y | --yes | --assume-yes | -q | -qq | --quiet | -f | --fix-broken | --no-install-suggests | --allow-downgrades | --reinstall | -m | --fix-missing | --force-yes | --allow-unauthenticated | --allow-change-held-packages | --no-upgrade | --only-upgrade | -V | --verbose-versions) shift ;;
+    --) shift; words+=("$@"); break ;;
+    -*) options+=("$1"); shift ;;
+    *) words+=("$1"); shift ;;
+  esac
+done
+command=${words[0]:-}
+names=("${words[@]:1}")
+
+common=(-o Debug::NoLocking=1 -o "Dir::Cache=$cache" -o "Dir::Cache::archives=$cache/archives" -o "APT::Sandbox::User=$(id -un)" -o Dpkg::Use-Pty=0 -o APT::Color=0)
+lists=()
+
+use_lists() {
+  if compgen -G "/var/lib/apt/lists/*_Packages*" >/dev/null; then lists=(); return 0; fi
+  lists=(-o "Dir::State::Lists=$cache/lists")
+  mkdir -p "$cache/lists/partial"
+  if compgen -G "$cache/lists/*_Packages*" >/dev/null && [ -z "$(find "$cache/lists" -maxdepth 1 -name '*_Packages*' -mmin +1440 -print -quit)" ]; then return 0; fi
+  say "Reading the package lists for this dog (about a minute the first time)..."
+  /usr/bin/apt-get "${common[@]}" "${lists[@]}" -qq update >/dev/null 2>"$cache/update.log" || { cat "$cache/update.log" >&2; say "dog-apt: the package lists could not be read."; return 1; }
+}
+
+wrap() {
+  local file=$1 name
+  name=$(basename "$file")
+  case "$name" in apt | apt-get | dpkg | sudo) return 0 ;; esac
+  cat > "$bin/$name" <<WRAP
+#!/bin/sh
+p='$root'
+LD_LIBRARY_PATH="\$p/usr/lib/$(gcc_triplet):\$p/lib/$(gcc_triplet):\$p/usr/lib:\$p/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
+PYTHONPATH="\$p/usr/lib/python3/dist-packages\${PYTHONPATH:+:\$PYTHONPATH}"
+export LD_LIBRARY_PATH PYTHONPATH
+exec "\$p/$file" "\$@"
+WRAP
+  chmod 755 "$bin/$name"
+}
+
+gcc_triplet() { case "$arch" in amd64) echo x86_64-linux-gnu ;; arm64) echo aarch64-linux-gnu ;; *) echo "$arch-linux-gnu" ;; esac; }
+
+relink() {
+  local link target
+  while IFS= read -r -d '' link; do
+    target=$(readlink "$link")
+    if [ -e "$root$target" ] || [ -L "$root$target" ]; then ln -sfn "$root$target" "$link"; fi
+  done < <(find "$root" -type l -lname '/*' -print0)
+}
+
+install_packages() {
+  [ ${#names[@]} -gt 0 ] || { say "dog-apt: name the packages to install."; return 64; }
+  use_lists || return 100
+  mkdir -p "$root" "$info" "$bin" "$cache/archives/partial"
+  local -A local_debs=()
+  local each package
+  for each in "${names[@]}"; do
+    if [[ $each == *.deb ]] && [ -f "$each" ]; then
+      package=$(dpkg-deb -f "$each" Package 2>/dev/null) && local_debs[$package]=$(realpath "$each")
+    fi
+  done
+  local plan
+  plan=$(/usr/bin/apt-get "${common[@]}" "${lists[@]}" "${options[@]}" -s -q install "${recommends[@]}" "${names[@]}" 2>"$cache/plan.log") || { grep -v '^W:' "$cache/plan.log" >&2; say "dog-apt: apt could not plan the install."; return 100; }
+  local wanted=() fetch=() word name version
+  while read -r word name version _; do
+    [ "$word" = Inst ] || continue
+    version=${version#(}
+    [[ $version == \[* ]] && continue
+    wanted+=("$name=$version")
+    [ -n "${local_debs[${name%%:*}]:-}" ] || fetch+=("$name=$version")
+  done <<< "$plan"
+  if [ ${#wanted[@]} -eq 0 ]; then
+    say "Nothing to install: ${names[*]} is already on the box."
+    return 0
+  fi
+  say "Installing for this dog only: ${wanted[*]}"
+  [ ${#fetch[@]} -eq 0 ] || (cd "$cache/archives" && /usr/bin/apt-get "${common[@]}" "${lists[@]}" "${options[@]}" -q download "${fetch[@]}" >"$cache/download.log" 2>&1) || { tail -20 "$cache/download.log" >&2; say "dog-apt: the packages could not be downloaded."; return 100; }
+  local item deb file
+  local unpacked=()
+  for item in "${wanted[@]}"; do
+    name=${item%%=*}
+    name=${name%%:*}
+    version=${item#*=}
+    deb=${local_debs[$name]:-}
+    [ -n "$deb" ] || deb=$(ls -t "$cache/archives/${name}_"*.deb 2>/dev/null | head -1)
+    [ -n "$deb" ] || { say "dog-apt: $name was not downloaded."; return 100; }
+    dpkg-deb -x "$deb" "$root" || { say "dog-apt: $name could not be unpacked."; return 100; }
+    dpkg-deb -c "$deb" | awk '{ $1=$2=$3=$4=$5=""; sub(/^ +/, ""); sub(/ -> .*/, ""); sub(/^\.\//, ""); if (length) print }' > "$info/$name.list"
+    printf '%s\n' "$version" > "$info/$name.version"
+    unpacked+=("$name")
+    case "$deb" in "$cache/archives/"*) rm -f "$deb" ;; esac
+  done
+  relink
+  for name in "${unpacked[@]}"; do
+    while IFS= read -r file; do
+      case "$file" in
+        usr/bin/?* | bin/?* | usr/sbin/?* | sbin/?* | usr/games/?* | usr/local/bin/?*)
+          if [ -x "$root/$file" ] && [ ! -d "$root/$file" ]; then wrap "$file"; fi ;;
+      esac
+    done < "$info/$name.list"
+  done
+  say "Installed for this dog only (in ~/.local/apt, commands in ~/.local/apt/bin): ${wanted[*]}"
+}
+
+remove_packages() {
+  [ ${#names[@]} -gt 0 ] || { say "dog-apt: name the packages to remove."; return 64; }
+  local name file
+  for name in "${names[@]}"; do
+    if [ ! -f "$info/$name.list" ]; then say "dog-apt: $name was not installed for this dog (packages on the box itself stay)."; continue; fi
+    while IFS= read -r file; do
+      case "$file" in usr/bin/?* | bin/?* | usr/sbin/?* | sbin/?* | usr/games/?* | usr/local/bin/?*) rm -f "$bin/$(basename "$file")" ;; esac
+      if [ -L "$root/$file" ] || [ -f "$root/$file" ]; then rm -f "$root/$file"; fi
+    done < "$info/$name.list"
+    tac "$info/$name.list" | while IFS= read -r file; do [ -d "$root/$file" ] && rmdir "$root/$file" 2>/dev/null; done
+    rm -f "$info/$name.list" "$info/$name.version"
+    say "Removed $name for this dog."
+  done
+}
+
+list_installed() {
+  local file
+  for file in "$info"/*.version; do
+    [ -e "$file" ] || { say "No packages are installed for this dog."; return 0; }
+    printf '%s/%s [for this dog]\n' "$(basename "$file" .version)" "$(cat "$file")"
+  done
+}
+
+mkdir -p "$(dirname "$cache")"
+exec 9>>"$cache.lock"
+case "$command" in
+  install | reinstall) flock 9; install_packages ;;
+  remove | purge | autoremove) flock 9; remove_packages ;;
+  update) flock 9; if use_lists; then say "Package lists are ready. On this box, apt installs packages for this dog only."; else exit 100; fi ;;
+  upgrade | full-upgrade | dist-upgrade) say "The box's own packages are updated with the box. Packages installed for this dog stay at the version installed; install one again to update it." ;;
+  list)
+    if printf '%s\n' "${options[@]}" | grep -qx -e --installed -e -i; then list_installed; else exec "/usr/bin/$tool" "${options[@]}" "${words[@]}"; fi ;;
+  "") exec "/usr/bin/$tool" "${options[@]}" ;;
+  *) exec "/usr/bin/$tool" "${options[@]}" "${words[@]}" ;;
+esac

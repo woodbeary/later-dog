@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-laterdog.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 it("a dog creates dogs one tier below its own model or with a validated explicit model, never more access than its own, and no per-turn cap in the owner's workspace", async () => {
   const temp = mkdtempSync(join(tmpdir(), "laterdog-create-model-"));
@@ -30,7 +31,7 @@ it("a dog creates dogs one tier below its own model or with a validated explicit
     await api("POST", `/api/bots/${maker.id}/messages`, { text: "Prepare a specialist." }, 202);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-    let token = dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+    let token = agentsToken(dump.mcpConfig.mcpServers.agents);
     const create = (name: string, modelSelection?: unknown, expected = 201) => api("POST", "/api/internal/create-bot", {
       fromBotId: maker.id, fromThreadId: maker.threadId, name,
       role: "Specialist", instructions: "Complete assigned work.",
@@ -66,7 +67,7 @@ it("a dog creates dogs one tier below its own model or with a validated explicit
     unlinkSync(fixture.fixtureDumpPath);
     await api("POST", `/api/bots/${maker.id}/messages`, { text: "Prepare the next specialist." }, 202);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
-    token = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+    token = agentsToken(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents);
     expect((await create("Updated default specialist")).modelSelection).toEqual(helperTier);
     expect((await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === first.id).modelSelection).toEqual(helperTier);
   } finally {

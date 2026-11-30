@@ -10,6 +10,7 @@ import { cloudHomePrompt } from "./system-prompt.ts";
 import { DESK_BRAIN_PATH, deskSignature, sha256Hex } from "./laterdog/desk-brain.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "laterdog-t-0123456789ab.fly.dev";
@@ -342,7 +343,7 @@ it("offers its bots cloud computers only, and tells them they cannot see the per
     expect(preview.find((section) => section.id === "cloud-home")?.text).toBe(cloudHomePrompt(true, "claude"));
     const select = (surface?: string) => fetch(`${base}/api/internal/computer/select`, {
       method: surface === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${agents.env.LATERDOG_COMMS_TOKEN}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { authorization: `Bearer ${agentsToken(agents)}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },
       ...(surface === undefined ? {} : { body: JSON.stringify({ surface }) }),
     });
     const listed = await (await select()).json() as { canSelect: boolean; options: Array<{ surface: string }> };
