@@ -1,6 +1,8 @@
 # Finish line: desktop, iPhone and Cloud
 
-**Start here (2026-11-25):** [handoff-2026-11-25.md](handoff-2026-11-25.md) hands the refinement program over: what exists, what is proven and what is not, and every next package with where to look and which number should move.
+**Start here (2026-11-30):** [handoff-2026-11-30.md](handoff-2026-11-30.md) is the capacity program's handoff: the checklist with what is left, live versions and rollbacks, open branches, test infrastructure to delete, and Jacob's to-dos.
+
+**Earlier (2026-11-25):** [handoff-2026-11-25.md](handoff-2026-11-25.md) hands the refinement program over: what exists, what is proven and what is not, and every next package with where to look and which number should move.
 
 **Earlier (2026-10-24):** [handoff-2026-10-24.md](handoff-2026-10-24.md) says what changed on 2026-10-24 (faster wakes, free-model dogs answering while their home sleeps); [handoff-2026-10-23.md](handoff-2026-10-23.md) says what went live on 2026-10-23. To work on later.dog with hot reload and every log in one file, see [dev-loop.md](dev-loop.md). [handoff-2026-10-20.md](handoff-2026-10-20.md) says what landed after 0.3.42 and what waits on you. [handoff-2026-10-19.md](handoff-2026-10-19.md) covers the 0.3.42 ship.
 
