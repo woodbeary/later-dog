@@ -112,7 +112,7 @@ describe("what a dog is told about creating dogs", () => {
 
 describe("create_bot's result", () => {
   const context = (body: Record<string, unknown>): ToolCallContext => ({
-    botId: "biscuit", threadId: "source", depth: 0, sharedComputers: false,
+    botId: "biscuit", threadId: "source", sharedComputers: false,
     client: { api: async () => body, apiResponse: async () => ({ ok: true, status: 201, body }) },
   });
   const args = { name: "Scout", role: "research and writing", instructions: "Help." };

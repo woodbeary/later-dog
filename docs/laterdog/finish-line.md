@@ -6,6 +6,24 @@
 
 Started 2026-10-13. This file is the single place that says what is in progress, what is done, and how to pick up any piece of it. Every gate updates it in the same commit as the work.
 
+## Cloud engine capacity, November 25
+
+The owner can set the home's default engine placement at `/api/engine-placement`. On a cloud home with computer placement enabled, every dog uses its assigned computer. Individual dog choices still apply on personal installations. An eligible dog opens its own computer when a turn starts. The home keeps conversation history, queues messages while an engine wakes, and serves the tools approved for each turn. Native sessions and the other provider adapters run on the computer, including the loop that calls tools and returns their results. A connected native engine on a full-allowance computer can work across the two-hour command deadline and the normal awake limit. Its stream closes when the home disconnects. A resting Claude session releases its computer after the configured idle interval.
+
+Two disposable Cloudflare computers qualified the native provider paths on November 25. Claude returned the requested marker. Codex called a home tool and resumed the same native conversation on a second turn. The production rollout and repository gate have separate receipts.
+
+## Cloud home storage capacity, November 25
+
+The storage branch carries the deployed one-pass SQLite backup and shutdown fixes. It adds idle
+room and engine-log archiving, makes a chat's folder restore visible, and evicts idle transcripts
+from memory while preserving their SQLite records. Archive capability 4 ties the server to a
+matching home image. The scanner and the archive writer leave Codex session files in place by
+default. The Worker enables writes for the homes in `CODEX_ARCHIVE_ACCOUNTS`. The previous
+capability 4 image reads and restores those sessions with writes off. Use that image for
+rollback once a home archives its first Codex session. A capability 3 image cannot read an
+index containing Codex sessions. Work folder restores still need space on the shared home.
+All 423 home fixture tests passed, including restart recovery with a fake engine.
+
 ## Refinement program, November 25
 
 One pass over the desktop and the phone for speed, weight and fewer surfaces that say the same thing. Each
@@ -24,7 +42,8 @@ Decisions that hold for every package:
   fix cannot close it, the same bar as [rust-seams.md](../verification/rust-seams.md). That file's Mac
   measurements are still owed and are part of track F.
 - Hosted checks return on GitHub's standard runners for this public repository. Signing, notarizing, releases
-  and device checks stay on the owner's Mac. Until the hosted gate exists, `pnpm gate` on the Mac is the rule.
+  and device checks stay on the owner's Mac. The hosted gate is `pnpm gate --remote <branch>`, which runs on
+  later.dog's own computers service (see [verification/README.md](../verification/README.md)).
 - pnpm stays. No formatter yet. Typecheck moves to TypeScript 7 only after its diagnostics are compared side by
   side with today's.
 
@@ -82,6 +101,36 @@ machine): a work update redraws only its work row; no task over 50 ms while a do
 nothing above a landing reply moves; no deliberate hold on a splash; on the phone, under 5 renders per chat
 switch and no stall over 200 ms, the targets stated on November 10
 ([phone-chat-performance-2026-11-10.md](../verification/phone-chat-performance-2026-11-10.md)).
+
+## Cloud capacity, November 25
+
+The Home owns chats, permissions, scheduling, and recovery. Each dog's computer
+owns its execution and can keep job outputs beside the workspace that produced
+them. A Cloud task can still use a disposable computer under the supervisor's
+job policy. Interactive engine placement uses the dog's existing computer so
+its native session can survive a wake without cloning the Home.
+
+Resizing the Home can buy recovery headroom, but leaves each engine and workspace
+competing on the same disk. Sending every chat to a new job computer would give
+the job and Home competing authority over the interactive turn and its native
+session. The per-dog computer keeps one execution owner and the Home retains
+turn authority. The provider and Home keep their account credentials. A computer
+receives only the scoped inputs its engine and relay require.
+
+The Home's selected computer size applies when a dog starts an engine or heavy
+command on its computer. Existing computers change size at their next wake.
+The fixture checks the creation request and the order of resize and wake on a
+saved computer. Scaling proof uses distinct real computers, concurrent work,
+and separate file receipts after sleep and wake. Provider qualification requires
+a named native turn, an execution receipt on the computer, and a resumed turn
+on the same thread. A process relay fixture can prove transport and checkpointing
+with an isolated provider.
+
+Keep the verified November 25 save and shutdown fixes in any candidate image.
+Check a fresh backup and keep the existing restore point before changing
+production. After activation, verify the exact running image or server bundle,
+chat retention, completed backups during work, and actual placements. A saved
+placement setting shows intent. The engine receipt shows where it ran.
 
 ## Real account limit, November 14
 
@@ -395,3 +444,17 @@ release order.
 ## Desktop composer controls at enlarged text, November 25
 
 Branch `desktop/overnight-composer-bounds` keeps Send inside the composer at 375 px and 200% content zoom. Six baseline browser cases fail and all twelve pass after the CSS change; normal short-model captures are byte-identical. Typecheck, lint and 149 focused checks pass. See [verification](../verification/desktop-composer-bounds-2026-11-25.md). Full merge gate and release remain pending.
+## Native Codex computer placement, November 25
+
+A selected native ChatGPT Codex engine can run on its dog's computer with home-scoped tools and shell checks. Existing native sessions acquire a binding on a home turn before moving. [Relay and signed-in qualification](../verification/codex-engine-relay.md) records the isolated provider run. Managed providers, custom approval configuration, user-configured native MCP, image input, guest-confined work and folders outside the dog's workspace use the home.
+
+## Required native computer placement, November 25
+
+On a cloud home with owner-wide computer placement, signed-in native turns and Claude text helpers now require the dog's computer. A saved Codex chat can establish its first checkpoint from the exact account's rollout and continue directly on the computer. The isolated driver tests cover unavailable computers, session identity, selected folders and attachments, and auxiliary text with usage reporting. Live provider acceptance belongs to the combined test-home qualification.
+
+## Mac access after own-dog reports (2026-11-25)
+
+Own-dog messages and automatic records no longer count as another human in the
+Mac lending check. Explicit foreign human senders and answers remain blocked;
+computer grants and stopped-turn checks still apply. See the
+[behavior and release record](../verification/mac-dog-reports-2026-11-25.md).

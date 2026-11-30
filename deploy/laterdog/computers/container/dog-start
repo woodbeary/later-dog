@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ ! -L /tmp/.X11-unix ]; then
+  rmdir /tmp/.X11-unix 2>/dev/null || true
+  ln -s /run/laterdog/x11 /tmp/.X11-unix 2>/dev/null || true
+fi
+. /usr/local/lib/laterdog/dog-env.sh
+exec "$@"

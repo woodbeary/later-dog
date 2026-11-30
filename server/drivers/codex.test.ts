@@ -25,7 +25,9 @@ import {
 } from "./codex.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import * as procs from "../procs.ts";
+import * as placement from "../laterdog/engine-placement.ts";
 import { leftoverProgramsNotice } from "../laterdog/unconfirmed-stop.ts";
+import { CLOUD_QUIET_START_MS } from "../laterdog/wait-at-most.ts";
 import { autoVerdict } from "../auto-approve.ts";
 import { QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
 
@@ -361,6 +363,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       }
     }
     expect(readFileSync(receipt, "utf8")).toBe("agents:list_bots\nnotes:read_notes\nagents:list_bots\nnotes:read_notes\n");
+  });
+
+  it("reports a required computer outage without launching a home Codex app-server", async () => {
+    const choice = vi.spyOn(placement, "remoteEngineChoice").mockImplementation((_dir, botId) => ({ botId, computer: true, fromEnvironment: false, required: true }));
+    try {
+      await create();
+      const dump = join(scratch, "strict-computer.json");
+      process.env.FAKE_CODEX_DUMP = dump;
+      await instance.adapter.sendTurn({ threadId: "strict-thread", botId: "strict-dog", text: "cannot run on the home", cwd: scratch });
+      expect(await recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "engine_open_failed" });
+      expect(recorder.events.some(event => event.type === "runtime.error" && event.message.includes("No prompt was sent"))).toBe(true);
+      expect(existsSync(dump)).toBe(false);
+    } finally { choice.mockRestore(); }
   });
 
   afterEach(async () => {
@@ -1846,6 +1861,22 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events).toEqual([]);
   });
 
+  it("does not start a deferred model probe after a Cloud account is disposed", async () => {
+    vi.stubEnv("LATERDOG_CLOUD_ROLE", "home");
+    vi.spyOn(process, "uptime").mockReturnValue(0);
+    const spawn = vi.spyOn(procs, "spawnCli").mockImplementation(() => { throw new Error("Unexpected process after disposal"); });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await create();
+      await instance.dispose();
+      expect(spawn).toHaveBeenCalledTimes(0);
+      await vi.advanceTimersByTimeAsync(CLOUD_QUIET_START_MS);
+      expect(spawn).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("blocks new ChatGPT turns and sign-in while active tasks stop and credentials revoke", async () => {
     const catalog = { default: "gpt-6.1-sol", options: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" }] };
     vi.spyOn(ChatGptPlanAuthController.prototype, "models").mockResolvedValue(catalog);
@@ -2859,7 +2890,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     process.env.FAKE_CODEX_ASTRA = "1";
     await create();
 
-    expect(instance.models.options.map((model) => model.id)).toContain("gpt-6-astra");
+    await expect.poll(() => instance.models.options.map((model) => model.id), { timeout: 10_000 }).toContain("gpt-6-astra");
     expect((await instance.snapshot()).update?.title).toBe("Update Codex to 0.156.1");
   });
 
@@ -3125,19 +3156,16 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   }, 20_000);
 
 
-  it("retries a transient app-server crash before the turn starts", async () => {
+  it("leaves a submitted turn alone when the connection drops before its acknowledgement", async () => {
     process.env.FAKE_CODEX_LAUNCH_CRASHES = "1";
     process.env.FAKE_CODEX_STATE = join(scratch, "codex-launch-crash");
     process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
     try {
       await create();
       await instance.adapter.sendTurn({ threadId: "t-codex-launch-crash", text: "hi" });
-      await recorder.until((e) => e.type === "turn.completed" && e.ok === true);
-      const retries = recorder.events.filter((e) => e.type === "turn.retrying");
-      expect(retries.map((e) => e.attempt)).toEqual([1]);
-      expect(recorder.events.filter((e) => e.type === "turn.started")).toHaveLength(1);
-      const replies = recorder.events.filter((e) => e.type === "item.completed" && e.itemType === "assistant_text");
-      expect(replies).toHaveLength(1);
+      await recorder.until((e) => e.type === "turn.completed" && e.ok === false);
+      expect(recorder.events.filter((e) => e.type === "turn.retrying")).toHaveLength(0);
+      expect(readFileSync(process.env.FAKE_CODEX_STATE, "utf8")).toBe("1");
     } finally {
       delete process.env.FAKE_CODEX_LAUNCH_CRASHES;
       delete process.env.FAKE_CODEX_STATE;

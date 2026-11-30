@@ -3,12 +3,13 @@ import type { ApprovalMode } from "../shared/approval-mode.ts";
 import type { ToolScope } from "../shared/tool-scope.ts";
 import type { EffortLevel } from "../shared/wire.ts";
 import type {
-  DriverKind, InstanceId, ModelVariantOption, RuntimeEventListener, ThreadId, TurnId,
+  DriverKind, EngineForkPoint, InstanceId, ModelVariantOption, RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
 import type { ProviderIcon } from "../shared/provider-icon.ts";
 import type { VolatileSection } from "./laterdog/volatile-sections.ts";
 import type { HelperModelChoice } from "./laterdog/helper-model.ts";
 import type { CompactionSigns } from "./laterdog/native-compaction.ts";
+import type { IdleCompaction } from "./laterdog/idle-compaction.ts";
 import type { EngineContextReply } from "./laterdog/engine-context-ask.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
@@ -77,6 +78,7 @@ export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavail
 
 export interface SendTurnInput {
   threadId: ThreadId;
+  sourceMessageId?: string;
   botId?: string;
   text: string;
   approvalMode?: ApprovalMode;
@@ -97,6 +99,7 @@ export interface SendTurnInput {
   startupRecovery?: boolean;
   recoveryText?: string;
   recoveryIsReplay?: boolean;
+  fork?: EngineForkPoint;
   transcript?: Array<{ role: "user" | "assistant"; text: string }>;
   system?: string;
   systemStable?: string;
@@ -121,6 +124,7 @@ export interface SendTurnInput {
   cwd?: string;
   mcpFromUserConfig?: boolean;
   mcpCallTimeoutMs?: number;
+  compactWindow?: number;
 }
 
 export interface StdioMcpSpec {
@@ -165,6 +169,7 @@ export interface ProviderAdapter {
     guestTurns?: "confined";
   };
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
+  warm?(threadId: ThreadId): Promise<EngineWarmOutcome>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
   stopNativeActor?(threadId: ThreadId, actor: { id: string; nativeThreadId?: string; nativeTurnId?: string; generation?: string }): Promise<void>;
   respondToRequest(
@@ -179,14 +184,18 @@ export interface ProviderAdapter {
   steer?(threadId: ThreadId, text: string, images?: TurnImageInput[], onRead?: () => void): Promise<SteerOutcome>;
   hasSession(threadId: ThreadId): boolean;
   nativeCompactAt?(): Promise<number | undefined>;
+  forksAtPoint?(): Promise<boolean>;
   compactionSigns?(threadId?: string, folder?: string | null): Promise<CompactionSigns>;
   contextUsage?(threadId: ThreadId): Promise<EngineContextReply>;
+  compactIdle?(threadId: ThreadId, signal: AbortSignal): Promise<IdleCompaction>;
   rareToolsOnDemand?(threadId: ThreadId): boolean | undefined;
   stopAll(): Promise<void>;
   onEvent(listener: RuntimeEventListener): () => void;
 }
 
 export type SteerOutcome = "steered" | "refused" | "indeterminate";
+
+export type EngineWarmOutcome = "warm" | "started" | "busy" | "unknown" | "failed";
 
 export interface ProviderSnapshot {
   chatgptPlan?: boolean;
@@ -291,6 +300,7 @@ export interface TextGenerationUsage {
 }
 
 export interface TextGenerationOptions {
+  botId?: string;
   model?: string;
   signal?: AbortSignal;
   onUsage?: (usage: TextGenerationUsage) => void;

@@ -88,6 +88,7 @@ it("runs every routine in the dog's one conversation, waits behind the person's 
     expect(deferredPrompt).toBeGreaterThan(personReply);
 
     rmSync(gate, { force: true });
+    rmSync(fixture.fixtureDumpPath, { force: true });
     const { run: pending } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
     await expect.poll(async () => (await runState(pending.id))?.status, { timeout: 15_000 }).toBe("running");
     expect((await runState(pending.id)).threadId).toBe(mainThread);

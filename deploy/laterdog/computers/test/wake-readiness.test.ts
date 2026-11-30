@@ -159,3 +159,62 @@ describe("a desktop link for a computer that is still starting", () => {
     expect(link.status).toBe(409);
   });
 });
+
+describe("working folders before computer sleep",()=>{
+  it("leaves the computer running if its assigned folder cannot checkpoint and snapshots after a successful retry",async()=>{
+    const w=await world();
+    const id=await created(w),container=w.containers.get(id)!;
+    let refuse=true;
+    container.reply=cmd=>cmd.some(arg=>arg.includes("helper.mjs")&&arg.includes("flush-all"))?{exitCode:refuse?1:0}:undefined;
+    const refused=await w.fetch(apiRequest("POST",`/v1/computers/${id}/sleep`,OWNER_KEY));
+    expect(refused.status).toBe(502);expect(container.running).toBe(true);expect(container.snapshots).toBe(0);
+    refuse=false;
+    const slept=await w.fetch(apiRequest("POST",`/v1/computers/${id}/sleep`,OWNER_KEY));
+    expect(slept.status).toBe(200);expect(container.running).toBe(false);expect(container.snapshots).toBe(1);
+    expect(container.execs.filter(e=>e.cmd.some(arg=>arg.includes("helper.mjs")&&arg.includes("flush-all")))).toHaveLength(2);
+  });
+
+  it("stops a sleep-time save that keeps reporting progress past its time limit and leaves the computer running",{timeout:20_000},async()=>{
+    const w=await world();
+    const id=await created(w),container=w.containers.get(id)!;
+    const exec=container.exec.bind(container);
+    let killed=0;
+    vi.spyOn(container,"exec").mockImplementation(async(cmd,options)=>{
+      if(!cmd.some(arg=>arg.includes("helper.mjs")&&arg.includes("flush-all")))return exec(cmd,options);
+      container.execs.push({cmd,options});
+      const stderr=new ReadableStream<Uint8Array>({async pull(controller){await new Promise(resolve=>setTimeout(resolve,MINUTE));controller.enqueue(new TextEncoder().encode("folder-progress\n"));}});
+      return {exitCode:new Promise<number>(()=>{}),stdout:null,stderr,kill:()=>{killed++;}};
+    });
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","Date"]});
+    try{
+      const sleeping=w.fetch(apiRequest("POST",`/v1/computers/${id}/sleep`,OWNER_KEY));
+      let settled=false;void sleeping.then(()=>{settled=true;});
+      const began=performance.now();
+      while(!settled&&performance.now()-began<15_000){await vi.advanceTimersByTimeAsync(MINUTE);await new Promise(resolve=>setImmediate(resolve));}
+      expect(settled).toBe(true);
+      const refused=await sleeping;
+      expect(refused.status).toBe(502);
+      expect((await body(refused)).error.message).toContain("time limit");
+    }finally{vi.useRealTimers();}
+    expect(killed).toBe(1);expect(container.running).toBe(true);expect(container.snapshots).toBe(0);
+  });
+  it("gives up a sleep whose snapshot never finishes, so a reset of the same computer can still run",{timeout:20_000},async()=>{
+    const w=await world();
+    const id=await created(w),container=w.containers.get(id)!;
+    vi.spyOn(container,"snapshotContainer").mockImplementation(()=>new Promise(()=>{}));
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","Date"]});
+    try{
+      const sleeping=w.fetch(apiRequest("POST",`/v1/computers/${id}/sleep`,OWNER_KEY));
+      let settled=false;void sleeping.then(()=>{settled=true;});
+      const began=performance.now();
+      while(!settled&&performance.now()-began<15_000){await vi.advanceTimersByTimeAsync(MINUTE);await new Promise(resolve=>setImmediate(resolve));}
+      expect(settled).toBe(true);
+      const refused=await sleeping;
+      expect(refused.status).toBe(502);
+      expect((await body(refused)).error.message).toContain("time limit");
+    }finally{vi.useRealTimers();}
+    vi.mocked(container.snapshotContainer).mockRestore();
+    const reset=await w.fetch(apiRequest("POST",`/v1/computers/${id}/reset`,OWNER_KEY));
+    expect(reset.status).toBe(200);
+  });
+});

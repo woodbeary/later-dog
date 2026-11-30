@@ -63,15 +63,19 @@ export function deviceApprovalRenewPrompt(card: Pick<DeviceApprovalCardData, "se
 }
 
 export function deviceApprovalNeedsYou(messages: readonly PathMessage[]): string | undefined {
+  return deviceApprovalAnswer(messages).value;
+}
+
+export function deviceApprovalAnswer(messages: readonly PathMessage[]): { decided: boolean; value: string | undefined } {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
-    if (personSpoke(message)) return undefined;
+    if (personSpoke(message)) return { decided: true, value: undefined };
     const card = ownCard(message, "", false);
     if (!card) continue;
     const waiting = card.status === "waiting" || (card.status === "expired" && card.endedBy === "expiry" && card.renew !== "asked");
-    return waiting ? `Approve the ${card.service} sign-in` : undefined;
+    return { decided: true, value: waiting ? `Approve the ${card.service} sign-in` : undefined };
   }
-  return undefined;
+  return { decided: false, value: undefined };
 }
 
 export function deviceApprovalRenewable(card: Pick<DeviceApprovalCardData, "status" | "renew">): boolean {

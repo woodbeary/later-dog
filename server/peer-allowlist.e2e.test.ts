@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { PEERS_PROMPT } from "./peer-roster.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -173,7 +174,7 @@ describe("peer allow-list", () => {
       expect(systemPrompt).toContain("make a real dog yourself with create_bot");
       expect(systemPrompt).not.toContain("list_team_setup");
 
-      const providerToken = String(dump.mcpConfig?.mcpServers?.agents?.env?.LATERDOG_COMMS_TOKEN ?? "");
+      const providerToken = agentsToken(dump.mcpConfig?.mcpServers?.agents);
       expect(providerToken).toMatch(/^[a-f0-9]{48}$/);
       await expect.poll(() => botBusy(asker.id)).toBe(false);
       const token = await mintCapability(asker.id, asker.threadId);

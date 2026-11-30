@@ -4,6 +4,7 @@ import { MAC_ALLOW_KEY } from "../shared/cloud-home.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
 import { buildNotification, type Notification } from "./notify.ts";
+import { commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 export type MacMode = "ask" | "always" | "never";
@@ -50,6 +51,7 @@ const KINDS: Record<MacTool, MacKind> = {
   mac_send_text: "send",
   mac_send_email: "send",
 };
+const MAC_TOOLS = Object.keys(KINDS) as MacTool[];
 export const MAC_WORDS: Record<MacTool, string> = {
   mac_list_files: "look in a folder on your Mac",
   mac_read_file: "open a file on your Mac",
@@ -110,7 +112,13 @@ function listed(value: unknown): string {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").join(", ") : "";
 }
 
+function sendsFromCommand(operation: MacOperation): CommandSend | null {
+  return operation.action === "run_command" ? commandSends(operation.command) : null;
+}
+
 function sendWords(operation: MacOperation): string | null {
+  const fromCommand = sendsFromCommand(operation);
+  if (fromCommand) return commandSendWords(fromCommand, operation.command ?? "");
   const args = operation.arguments ?? {};
   if (operation.action === "send_text") return `To ${String(args.to ?? "")}\n\n${String(args.text ?? "")}`;
   if (operation.action !== "send_email") return null;
@@ -226,9 +234,9 @@ export class MacApprovals {
     if (!tool) return ALLOWED;
     const mode = this.modeFor(input.computerId);
     if (mode === "never") return { ok: false, status: 403, error: MAC_NEVER };
-    const kind = KINDS[tool];
+    const kind = sendsFromCommand(input.operation) ? "send" : KINDS[tool];
     const eachTime = kind === "send";
-    if (mode === "always" && (!eachTime || input.ownerSends === true)) return ALLOWED;
+    if (mode === "always" && !eachTime) return ALLOWED;
     if (input.personSaidYes && !eachTime) return ALLOWED;
     const requestMessageId = input.requestMessageId ?? this.latestPerson(input.threadId);
     const grant = this.grants.get(grantKey(input.threadId, input.bot.id, input.computerId));
@@ -266,14 +274,13 @@ export class MacApprovals {
   }
 
   dismissStale(threadIds: Iterable<string>): number {
-    let dismissed = 0;
+    const threads = new Set(threadIds);
     const store = this.deps.store;
-    for (const threadId of threadIds) {
-      for (const message of store.messagesFor(threadId)) {
-        const card = message.card;
-        if (!card?.requestId || card.answered || card.dismissed || !isMacTool(card.tool) || this.open.has(card.requestId)) continue;
-        if (store.patchMessage(threadId, message.id, { card: { ...card, answered: "unavailable", expired: true } })) dismissed += 1;
-      }
+    let dismissed = 0;
+    for (const { threadId, message } of store.openRequestCards(MAC_TOOLS)) {
+      const card = message.card;
+      if (!threads.has(threadId) || !card?.requestId || this.open.has(card.requestId)) continue;
+      if (store.patchMessage(threadId, message.id, { card: { ...card, answered: "unavailable", expired: true } })) dismissed += 1;
     }
     return dismissed;
   }
@@ -321,7 +328,8 @@ export class MacApprovals {
     } else if (room && store.bot(bot.id)?.busy) {
       store.setActivity(bot.id, "waiting-on-you");
     }
-    const detail = `Wants to ${MAC_WORDS[tool]}${subtitle ? `: ${oneLine(subtitle)}` : ""}`;
+    const doing = kind === "send" && tool === "mac_run_command" ? "send a message from your Mac" : MAC_WORDS[tool];
+    const detail = `Wants to ${doing}${subtitle ? `: ${oneLine(subtitle)}` : ""}`;
     this.deps.notify(buildNotification("approval", bot, threadId, detail, {
       avatarUrl: bot.avatarUrl,
       group: room && !room.dm ? { id: room.id, name: room.name } : undefined,

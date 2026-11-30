@@ -5,7 +5,7 @@ hooks = true
 managed_dir = "/app/dist-server/hooks"
 
 [[hooks.PreToolUse]]
-matcher = "^Bash$"
+matcher = ".*"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"

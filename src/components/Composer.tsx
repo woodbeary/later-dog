@@ -99,6 +99,7 @@ import { api } from "@/lib/api";
 import { SaveCommandDialog } from "./SaveCommandDialog";
 import { ComposerUsageNotice } from "./UsageNotice";
 import "../composer-parity.css";
+import { chatWarmer } from "@/lib/warm-on-intent";
 
 function mentionQueryAt(text: string, caret: number): { start: number; query: string } | null {
   const upto = text.slice(0, caret);
@@ -1137,7 +1138,9 @@ export function Composer({
           dir="auto"
           rows={1}
           value={text}
+          onFocus={() => { if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId); }}
           onChange={(e) => {
+            if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId);
             editText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
             setDismissedAt(null);

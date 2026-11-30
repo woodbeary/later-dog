@@ -1,6 +1,10 @@
 # Verifying later.dog
 
+The [hosted checks audit](hosted-checks-audit-2026-11-25.md) records how much time each check took. The [desktop launch timeline](launch-timeline-2026-11-25.md) tracks startup through the first usable message box.
+
 Before any merge to `main`, run `pnpm gate` on the branch with `main` merged in and paste its verdict; see `scripts/merge-gate.mjs` for the steps and `LATERDOG_GATE_WRAP` to queue them. `deploy/laterdog/home` and `deploy/laterdog/computers` are outside the pnpm workspace, so set each up once with `pnpm install --ignore-workspace --frozen-lockfile` inside it; a plain `pnpm install` there does nothing.
+
+To keep the Mac free, run the same gate on the computers service instead: `pnpm gate --remote <branch>` (a pushed branch or a full commit id). It reads the branch head and `main` from GitHub, takes eight 4-processor, 12 GB task machines from the computers service's `gate` line (separate from the home's own task line, so dogs' tasks never wait behind it), clones the head on each, merges `main` in with a fixed author and date so every machine tests the same merge commit, and runs `scripts/merge-gate.mjs --only` with one suite part per machine and the shorter steps spread across them. It streams each machine's step lines, then joins their results into one verdict printed the same way and exits with the same code: `PASS` only when every step ran and passed on one commit with no gaps; a machine that fails, stops answering or reports another commit makes the run `FAIL`. Interface tests run with `LATERDOG_UI_E2E=1`; `LATERDOG_GATE_NO_BROWSER=1` and `LATERDOG_GATE_UNAVAILABLE` pass through and name their gaps as on the Mac. The streamed log (`gate.log`), the combined `results.json` and `verdict.txt`, and each machine's logs and vitest JSON reports (`part-N/`) land in `LATERDOG_GATE_LOGS` or a temporary folder. `--machines <n>` uses fewer machines. Several remote runs can go at once. It needs `~/.laterdog/computers-key`; the machines are released when the run ends or is stopped with Ctrl-C, and a run whose Mac goes away loses its machines within about seven minutes.
 
 later.dog has one development control surface: `pnpm control:laterdog`. It is a
 thin command-line adapter over `scripts/mcp-server.ts`, so verification uses
@@ -64,6 +68,8 @@ Use only mapped, tested commands:
 - [A tidy cloud computer: one tab, closed at turn end, a cap, a lean machine](tidy-computers.md)
 - [Chat UI, driven headlessly](chat-ui.md)
 - [Desktop performance, measured against a fixture](desktop-performance.md)
+- [Desktop work panels in narrow windows](desktop-work-panel-fit-2026-11-25.md)
+- [Login-shell PATH probe lifecycle](login-shell-path-lifecycle-2026-11-25.md)
 - [Welcome flow](onboarding.md)
 - [Channels](channels.md)
 - [In-chat team coordination](room-coordination.md)
@@ -75,6 +81,7 @@ Use only mapped, tested commands:
 - [A chat never shows idle while something runs for it](work-state-truth.md)
 - [Codex browser routing and native search](codex-browser-routing.md)
 - [Codex helper event isolation](codex-helpers.md)
+- [Native Codex engine relay](codex-engine-relay.md)
 - [Team backups](team-backups.md)
 - [Sharing one dog](team-sharing.md)
 - [Sections](sections.md)
@@ -107,6 +114,7 @@ Use only mapped, tested commands:
 - [Engine session archive, 2026-11-09](session-archive-2026-11-09.md)
 - [Session archive production release, 2026-11-09](session-archive-release-2026-11-09.md)
 - [Archive untracked engine sessions (2026-11-10)](session-archive-untracked-2026-11-10.md)
+- [Stored conversation folders and recovery (2026-11-25)](stored-work-folders-2026-11-25.md)
 - [Conversation stall repair, November 9](stall-recovery-2026-11-09.md)
 - [Home save: database copy headroom and scratch cleanup (2026-11-10)](sync-snapshot-headroom-2026-11-10.md)
 - [Home reliability release, November 10](home-reliability-release-2026-11-10.md)
@@ -125,6 +133,7 @@ Use only mapped, tested commands:
 - [A failed turn in plain words, November 13](plain-failures.md)
 - [A device sign-in waits for the person, November 20](device-sign-in-waits.md)
 - [A turn stuck on the same answer ends, November 20](same-answer-ends-turn.md)
+- [An edit forks the engine's own session, November 20](rewind-native-fork.md)
 - [Workspace release, November 13: what went live, how it was checked, how to undo it](workspace-release-2026-11-13.md)
 
 `control-laterdog ui` ([Chat UI, driven headlessly](chat-ui.md)) drives the real
@@ -353,3 +362,9 @@ state. A green unit test alone does not prove a user workflow.
 Interrupt the `launch` process with Ctrl-C. It stops the exact child it owns and
 removes only its temporary data directory. The server log remains at the
 printed path. Never kill processes by name and never delete a broad temp root.
+
+The [Mac dog-report check](mac-dog-reports-2026-11-25.md) records conversation
+authority, the failing command regression and retained human boundaries.
+
+- [Hosted check audit](hosted-checks-audit-2026-11-25.md)
+- [Launch timeline](launch-timeline-2026-11-25.md)

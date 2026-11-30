@@ -2883,3 +2883,65 @@ describe("moving the home to the owner's time zone", () => {
     expect(new RoutineManager(h.options).listRoutines().find((routine) => routine.id === daily.id)?.nextRunAt).toBe(Date.parse("2026-08-17T15:30:00Z"));
   });
 });
+
+describe("routines that fall due together", () => {
+  it("spread over a minute and a half and start at most two per pass, while a lone routine starts on time", async () => {
+    const start = Date.parse("2026-09-13T08:00:00Z");
+    const h = harness(start);
+    for (let n = 0; n < 6; n++) {
+      h.manager.create({ name: `Check ${n}`, prompt: "Check the fixture", botId: `dog-${n}`, schedule: { type: "interval" as const, everyMinutes: 60, anchorAt: start } });
+    }
+    const due = h.manager.listRoutines()[0].nextRunAt!;
+    const perPass: number[] = [];
+    for (let at = due; at <= due + 120_000; at += 10_000) {
+      h.setNow(at);
+      const before = h.started.length;
+      await h.manager.tick();
+      perPass.push(h.started.length - before);
+    }
+    expect(h.started).toHaveLength(6);
+    expect(Math.max(...perPass)).toBeLessThanOrEqual(2);
+    expect(perPass.findLastIndex((count) => count > 0)).toBeGreaterThan(0);
+    const lone = harness(start);
+    lone.manager.create({ name: "Alone", prompt: "Check the fixture", botId: "dog-1", schedule: { type: "interval" as const, everyMinutes: 60, anchorAt: start } });
+    lone.setNow(lone.manager.listRoutines()[0].nextRunAt!);
+    await lone.manager.tick();
+    expect(lone.started).toHaveLength(1);
+  });
+});
+
+describe("a chat's routine runs", () => {
+  it("are found without scanning every run, and follow a run as it starts and finishes", async () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Review queue", prompt: "Review the queue", botId: "dog-2", schedule: { type: "once", at: new Date(2026, 7, 17, 8, 1).getTime() } });
+    expect(h.manager.activeRunForThread("thread-1")).toBeNull();
+    h.setNow(routine.nextRunAt!);
+    await h.manager.tick();
+    expect(h.manager.activeRunForThread("thread-1")).toMatchObject({ status: "running", threadId: "thread-1" });
+    const runs = (h.manager as unknown as { runs: unknown[] }).runs;
+    const scans = [vi.spyOn(runs, "find"), vi.spyOn(runs, "findLast"), vi.spyOn(runs, "some")];
+    for (let i = 0; i < 50; i++) {
+      expect(h.manager.activeRunForThread("thread-1")?.status).toBe("running");
+      expect(h.manager.isActiveThread("thread-1")).toBe(true);
+      expect(h.manager.runForThread("thread-2")).toBeNull();
+    }
+    for (const scan of scans) expect(scan).not.toHaveBeenCalled();
+    h.manager.failThread("thread-1", "Stopped");
+    expect(h.manager.activeRunForThread("thread-1")).toBeNull();
+    expect(h.manager.runForThread("thread-1")).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("schedules kept by the dog objects", () => {
+  it("writes the routines file only when an object's next run differs from the home's", () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Daily", prompt: "Check", botId: "dog-1", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+    const file = h.options.file!;
+    const written = () => statSync(file).mtimeMs + ":" + readFileSync(file, "utf8").length;
+    writeFileSync(file, readFileSync(file, "utf8"));
+    const before = written();
+    expect(h.manager.mirrorObjectSchedules([{ id: routine.id, nextRunAt: routine.nextRunAt }])).toBe(0);
+    expect(written()).toBe(before);
+    expect(h.manager.mirrorObjectSchedules([{ id: routine.id, nextRunAt: (routine.nextRunAt ?? 0) + 60_000 }])).toBe(1);
+  });
+});

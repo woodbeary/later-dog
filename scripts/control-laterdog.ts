@@ -356,6 +356,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   });
   for (const [key, value] of Object.entries(parentEnv)) {
     if (key.startsWith("FAKE_CLAUDE_") && key !== "FAKE_CLAUDE_DUMP" && value) childEnv[key] = value;
+    if (/^LATERDOG_IDLE_COMPACT(?:ION|_AFTER_MS|_FULL|_TICK_MS)$/.test(key) && value) childEnv[key] = value;
   }
   if (parentEnv.LATERDOG_TEST_STATIC_DIR && existsSync(join(parentEnv.LATERDOG_TEST_STATIC_DIR, "index.html"))) childEnv.LATERDOG_STATIC_DIR = parentEnv.LATERDOG_TEST_STATIC_DIR;
   if (parentEnv.LATERDOG_TEST_ORG_LIBRARY_KEY) childEnv.LATERDOG_TEST_ORG_LIBRARY_KEY = parentEnv.LATERDOG_TEST_ORG_LIBRARY_KEY;
@@ -484,7 +485,7 @@ export async function launchVerificationServer(
 
   try {
     const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
-    const list = await fetch(`${url}/api/bots`, {
+    const list = await fetch(`${url}/api/bots?messages=0`, {
       headers: { origin: url },
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
