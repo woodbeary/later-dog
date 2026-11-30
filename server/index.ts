@@ -3769,6 +3769,12 @@ function clearDirectTurnDispatch(threadId: string, claimId: string): void {
 
 const compactionControllers = new Map<string, { generation: string; controller: AbortController }>();
 
+const stoppedDirectClaims = new Set<string>();
+function noteStoppedDirectClaim(claimId: string): void {
+  stoppedDirectClaims.add(claimId);
+  if (stoppedDirectClaims.size > 1_000) stoppedDirectClaims.delete(stoppedDirectClaims.values().next().value!);
+}
+
 function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): DirectTurnDispatchClaim | null {
   const threadId = expectedThreadId ?? store.bot(botId)?.threadId;
   if (!threadId) return null;
@@ -3777,6 +3783,7 @@ function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): Dir
   const compacting = compactionControllers.get(threadId);
   if (compacting?.generation === claim.id) compacting.controller.abort(new DirectTurnSetupCancelled("context summarization stopped"));
   directTurnDispatchClaims.delete(threadId);
+  noteStoppedDirectClaim(claim.id);
   if (directTurnGenerationByThread.get(threadId) === claim.id) clearTurnDigestState(threadId);
   if (claim.phase === "dispatching") {
     markCancelledProviderHandshake(claim.threadId, `direct:${claim.id}`);
@@ -10905,6 +10912,9 @@ async function startTurn(
       if (e instanceof TurnNotStartedError) {
         retireProviderTurn(e.turnId);
         if (!mayRecover) e = new DirectTurnSetupCancelled("turn stopped during provider setup");
+      }
+      if (stoppedDirectClaims.delete(dispatchClaimId) && !(e instanceof DirectTurnSetupCancelled) && !(e instanceof ComputerWaitParked)) {
+        e = new DirectTurnSetupCancelled("turn stopped during setup");
       }
       handoffs.abandon(threadId, dispatchClaimId);
       if (computerSelectionTurns.get(threadId)?.generation === dispatchClaimId) computerSelectionTurns.delete(threadId);
