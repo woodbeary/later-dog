@@ -977,6 +977,7 @@ import { createWarmIntentRoutes } from "./routes/warm-on-intent.ts";
 import { createWarmOnIntent } from "./laterdog/warm-on-intent.ts";
 import { announcePlaces, ENGINE_COMPUTER_RESOURCE, engineRoomText, type EngineRoomWait } from "./laterdog/engine-waiting.ts";
 import { engineRoomLine } from "./admission.ts";
+import { waitingForRoom } from "./steer-queue.ts";
 import { SessionTail, setSessionTail } from "./laterdog/session-tail.ts";
 import { ChatContextBreakdowns } from "./laterdog/chat-context-breakdowns.ts";
 import { homeToolSizes } from "./laterdog/context-tool-sizes.ts";
@@ -15282,10 +15283,11 @@ setSessionTail(CLOUD_HOME ? new SessionTail({ origin: CLOUD_HOME.publicOrigin, h
 const engineRoomShown = new Map<string, number>();
 const poolRoomShown = new Map<string, number>();
 const sayEngineRoom = (threadId: string, wait: EngineRoomWait) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: engineRoomText(wait) } });
-onSteeredQueueChange(() => announcePlaces(engineRoomShown, engineRoomLine(Object.entries(queuedSteerSnapshot(() => true)).flatMap(([threadId, items]) => {
-  const botId = store.botByThread(threadId)?.id;
-  return botId ? [{ botId, threadId, reasons: items.map((item) => item.reason) }] : [];
-}), (botId) => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length, maxConcurrentBotThreads(cfg)), sayEngineRoom));
+onSteeredQueueChange(() => {
+  const waiting = waitingForRoom();
+  if (!waiting.length && !engineRoomShown.size) return;
+  announcePlaces(engineRoomShown, engineRoomLine(waiting, (botId) => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length, maxConcurrentBotThreads(cfg)), sayEngineRoom);
+});
 bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "turn.wait_ended" && event.resource === ENGINE_COMPUTER_RESOURCE) poolRoomShown.delete(event.threadId);
   if (event.type !== "turn.wait_started" || event.resource !== ENGINE_COMPUTER_RESOURCE || !event.position || poolRoomShown.get(event.threadId) === event.position) return;

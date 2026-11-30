@@ -25,6 +25,7 @@ const CLAUDE_CLI = "@anthropic-ai/claude-code";
 export const POOL_AVOID_MS = 10 * 60_000;
 export const POOL_LOST_REASON = "engine machine lost";
 export const POOL_WARM_MS = 10 * 60_000;
+export const POOL_KEEP_ENV = "LATERDOG_ENGINE_KEEP";
 const poolThreads = new Set<string>();
 export const onPool = (threadId: string): boolean => poolThreads.has(threadId);
 export const POOL_NOTE = "\n\nWhere you work: this chat runs on a shared engine machine. Your built-in file, search and shell tools act on a scratch folder there. Scratch is not your working folder: it is not saved and can be cleared at any time, so never tell the person a file you made in scratch is saved. For your own files use the folder tool (list, read, search, write, edit, delete); if it says a change was not saved, tell the person it was not saved. For builds, tests, installs and long or heavy commands use run_on_computer.\n";
@@ -424,7 +425,7 @@ export function poolLaunch(plan: ClaudeRemotePlan, slot: number, computerProxy: 
 
 export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeRemotePlan, computerProxy: string, signal?: AbortSignal, layout: PoolLayout = POOL_LAYOUT, onLost?: (why: string) => void): Promise<{ link: EngineLink; state: string; slot: number; kept: boolean; lastHost: boolean }> {
   const chat = poolChat(botId, plan.threadId);
-  const env = { LATERDOG_ENGINE_FILES: relayFiles() };
+  const env = { LATERDOG_ENGINE_FILES: relayFiles(), ...(plan.launch.roots.some((root) => root.id === "session" && root.transcript) ? { [POOL_KEEP_ENV]: "1" } : {}) };
   for (let attempt = 0; ; attempt++) {
     let opened = await pool.open(chat, env, signal);
     if (opened.status === 200) {

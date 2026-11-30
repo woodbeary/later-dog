@@ -95,6 +95,7 @@ struct Engine {
     reuses: u64,
     output_closed: u8,
     exited_ms: Option<u64>,
+    keep: bool,
 }
 
 pub struct Pool {
@@ -127,6 +128,7 @@ struct Keeping {
 }
 
 const KEPT_REASONS: [&str; 4] = ["idle", "closed", "exited", "memory"];
+pub const KEEP_ENV: &str = "LATERDOG_ENGINE_KEEP";
 
 #[derive(Default)]
 struct Streams {
@@ -377,6 +379,7 @@ impl Pool {
                 reuses: 0,
                 output_closed: 0,
                 exited_ms: None,
+                keep: env.iter().any(|(name, value)| name == KEEP_ENV && value == "1"),
             },
         );
         if let Some(out) = stdout {
@@ -395,7 +398,7 @@ impl Pool {
         if let Some((_, sink)) = engine.attached.take() {
             let _ = sink.send(if reason == "exited" { Frame::Exit(code.unwrap_or(-1)) } else { Frame::Closed(reason.to_string()) });
         }
-        let kept = self.keep(chat, engine.slot, reason);
+        let kept = engine.keep && self.keep(chat, engine.slot, reason);
         if !kept {
             let _ = fs::remove_dir_all(self.slot_dir(engine.slot));
         }
@@ -768,7 +771,7 @@ mod tests {
     }
 
     fn start(shared: &Shared, chat: &str) -> Value {
-        open(shared, chat, &["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[]).ok().expect("the engine starts").1
+        open(shared, chat, &["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[(KEEP_ENV.into(), "1".into())]).ok().expect("the engine starts").1
     }
 
     fn slot_file(shared: &Shared, slot: u64) -> PathBuf {
@@ -815,6 +818,14 @@ mod tests {
         let back = start(&shared, "chat-a");
         assert_eq!(back["kept"], false, "chat a's folder was given up for chat b");
         close(&shared, "chat-a");
+        let _ = fs::remove_dir_all(root);
+
+        let (once, root) = keeping_pool("once", 2, 64 * 1024 * 1024);
+        let one = open(&once, "one-shot", &["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[]).ok().expect("the engine starts").1;
+        fs::write(slot_file(&once, one["slot"].as_u64().unwrap()), "x").unwrap();
+        close(&once, "one-shot");
+        assert_eq!(once.lock().unwrap().status()["kept"]["chats"], 0, "an engine the home did not ask to keep leaves nothing behind");
+        assert!(!slot_file(&once, one["slot"].as_u64().unwrap()).exists());
         let _ = fs::remove_dir_all(root);
 
         let (tight, root) = keeping_pool("tight", 3, 1);
