@@ -1,7 +1,10 @@
 ARG DESKTOP_IMAGE
 FROM ${DESKTOP_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends nftables && rm -rf /var/lib/apt/lists/*
-COPY box-agent.mjs /usr/local/lib/laterdog/box-agent.mjs
-COPY --chmod=0755 enter-dog dog-sudo /usr/local/lib/laterdog/
+RUN apt-get update && apt-get install -y --no-install-recommends nftables iproute2 && rm -rf /var/lib/apt/lists/*
+COPY box-agent.mjs box-shared.mjs /usr/local/lib/laterdog/
+COPY --chmod=0755 enter-dog dog-sudo dog-start dog-apt /usr/local/lib/laterdog/
+COPY --chmod=0644 dog-env.sh /usr/local/lib/laterdog/dog-env.sh
+COPY --chmod=0644 dog-env.sh /etc/profile.d/laterdog-dog.sh
+COPY --chmod=0755 dog-bin/ /usr/local/lib/laterdog/bin/
 EXPOSE 7070
 ENTRYPOINT ["/usr/bin/tini", "--", "node", "/usr/local/lib/laterdog/box-agent.mjs"]

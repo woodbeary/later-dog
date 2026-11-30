@@ -1,6 +1,7 @@
 mod engines;
 mod guard;
 mod memory;
+mod net;
 mod policy;
 mod replay;
 mod server;
@@ -46,8 +47,11 @@ fn serve() {
     let config = config();
     engines::prepare_host(&config);
     let hidden = guard::hide_processes();
+    let networks = unsafe { libc::geteuid() } == 0 && net::prepare_host();
     let port = number("LATERDOG_POOL_PORT", 7171) as u16;
-    let shared = Arc::new(Mutex::new(Pool::new(config)));
+    let mut pool = Pool::new(config);
+    pool.networks = networks;
+    let shared = Arc::new(Mutex::new(pool));
     let sweeper = shared.clone();
     thread::spawn(move || {
         let mut round = 1u64;
@@ -57,7 +61,7 @@ fn serve() {
             round += 1;
         }
     });
-    server::listen(shared, key, hidden, port);
+    server::listen(shared, key, hidden, networks, port);
 }
 
 fn main() {

@@ -52,14 +52,14 @@ const MAC_MESSAGE_TOOLS = ["send_text", "read_texts", "send_email"];
 const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"];
 
 const BUDGET_BASELINE: Record<string, number> = {
-  "direct": 43570,
-  "direct+voice": 44311,
-  "direct+shared": 48599,
-  "direct+shared+voice": 49340,
-  "direct+skills": 45623,
-  "direct+skills+voice": 46364,
-  "direct+skills+shared": 50652,
-  "direct+skills+shared+voice": 51393,
+  "direct": 44978,
+  "direct+voice": 45719,
+  "direct+shared": 50107,
+  "direct+shared+voice": 50848,
+  "direct+skills": 46842,
+  "direct+skills+voice": 47583,
+  "direct+skills+shared": 51971,
+  "direct+skills+shared+voice": 52712,
   "direct+skills+shared+voice+cloud-home": 58791,
   "direct+skills+shared+voice+cloud-home+phone": 62821,
 };

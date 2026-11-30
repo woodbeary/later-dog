@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fromLocalTools } from "../request-auth.ts";
-import type { RemoteEngineChoice } from "../laterdog/engine-placement.ts";
+import { PlacementRefused, type RemoteEngineChoice } from "../laterdog/engine-placement.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const ENGINE_PLACEMENT_PATH = /^\/api\/bots\/([\w-]+)\/engine-placement$/;
@@ -37,7 +37,7 @@ export function createEnginePlacementRoutes(deps: EnginePlacementRouteDeps): Rou
     if (!parsed.success) return json(res, 400, { error: 'Send placement: "computer" or "home".' });
     if (!botId) {
       try { return json(res, 200, homeChoice(deps.saveDefault(parsed.data.placement === "computer"))); }
-      catch (error) { return json(res, 500, { error: (error as Error).message }); }
+      catch (error) { return json(res, error instanceof PlacementRefused ? 409 : 500, { error: (error as Error).message }); }
     }
     const current = deps.read(botId);
     if (current.required && parsed.data.placement === "home") return json(res, 409, { error: "The cloud home places every dog’s engine on its computer. Change the home-wide placement first." });

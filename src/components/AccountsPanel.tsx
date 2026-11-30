@@ -211,10 +211,25 @@ export function AccountMark({ kind, size = 20 }: { kind: string; size?: number }
   return <ClaudeMark size={size} />;
 }
 
-function AccountRow({ instance, provider, rest, keyUse, onKeyUse, now, only, drag, onSignIn, onGone }: {
+type Trouble = NonNullable<Battery["troubles"]>[string][number];
+
+const TROUBLE_LINES = {
+  usage_limit: "accounts.trouble.usage_limit",
+  sign_in: "accounts.trouble.sign_in",
+  rate_limit: "accounts.trouble.rate_limit",
+  overloaded: "accounts.trouble.overloaded",
+} as const;
+
+export function troubleLine(trouble: Trouble): string {
+  const time = new Date(trouble.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return t(TROUBLE_LINES[trouble.kind], { count: trouble.count, chats: trouble.chats, time });
+}
+
+function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now, only, drag, onSignIn, onGone }: {
   instance: InstanceInfo;
   provider: PlanProvider | undefined;
   rest: Rest | undefined;
+  troubles?: readonly Trouble[];
   keyUse?: KeyUse | null;
   onKeyUse?: (use: KeyUse | null) => void;
   now: number;
@@ -422,6 +437,9 @@ function AccountRow({ instance, provider, rest, keyUse, onKeyUse, now, only, dra
           </>
         )}
       </div>
+      {troubles?.map((trouble) => (
+        <p key={trouble.kind} data-account-trouble={trouble.kind} title={trouble.detail} className="pb-2 pl-15 pr-4 text-[12px] text-ink-secondary">{troubleLine(trouble)}</p>
+      ))}
       {error && <p role="alert" className="pb-3 pl-15 pr-4 text-[12px] text-danger">{error}</p>}
     </li>
   );
@@ -637,6 +655,7 @@ export function AccountsPanel() {
                 instance={instance}
                 provider={report?.providers.find((provider) => provider.id === instance.instanceId)}
                 rest={battery?.resting?.[instance.instanceId]}
+                troubles={battery?.troubles?.[instance.instanceId]}
                 keyUse={instance.driverKind === "geminiAgent" ? keyUseOf(battery, instance) ?? null : undefined}
                 onKeyUse={(use) => void carryOn.setKeyUse(instance.instanceId, use)}
                 now={now}

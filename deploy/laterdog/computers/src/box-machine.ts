@@ -39,6 +39,32 @@ export function machineEnv(dog: BoxDog): Record<string, string> {
 export const MACHINE_READ_SCRIPT = `f=$1; [ -f "$f" ] || exit 44; size=$(stat -c %s -- "$f") || exit 1; [ "$size" -le ${FILE_MAX_BYTES} ] || exit 45; exec cat -- "$f"`;
 export const MACHINE_WRITE_SCRIPT = `f=$1; [ ! -d "$f" ] || exit 48; mkdir -p -- "$(dirname -- "$f")" || exit 47; cat > "$f"`;
 export const PLACES = "/var/lib/laterdog/dogs";
+export const DOG_NETWORK_BASE = (10 << 24) | (201 << 16);
+
+export interface DogNetwork { namespace: string; hostLink: string; dogLink: string; hostAddress: string; dogAddress: string }
+
+const dotted = (value: number): string => [24, 16, 8, 0].map((shift) => (value >>> shift) & 255).join(".");
+
+export function dogNetwork(uid: number): DogNetwork {
+  if (!Number.isInteger(uid) || uid < FIRST_DOG_UID || uid > LAST_DOG_UID) throw new Error(`No network for user ${uid}.`);
+  const block = DOG_NETWORK_BASE + (uid - 30000) * 4;
+  return { namespace: `ldbox${uid}`, hostLink: `ldh${uid}`, dogLink: `ldd${uid}`, hostAddress: dotted(block + 1), dogAddress: dotted(block + 2) };
+}
+
+export function networkScript(uid: number): string[] {
+  const net = dogNetwork(uid);
+  return [
+    `[ -e /run/netns/${net.namespace} ] || ip netns add ${net.namespace}`,
+    `ip -n ${net.namespace} link set lo up`,
+    `ip link show ${net.hostLink} >/dev/null 2>&1 || ip link add ${net.hostLink} type veth peer name ${net.dogLink} netns ${net.namespace}`,
+    `ip addr replace ${net.hostAddress}/30 dev ${net.hostLink}`,
+    `ip link set ${net.hostLink} up`,
+    `ip -n ${net.namespace} addr replace ${net.dogAddress}/30 dev ${net.dogLink}`,
+    `ip -n ${net.namespace} link set ${net.dogLink} up`,
+    `ip -n ${net.namespace} route replace default via ${net.hostAddress}`,
+  ];
+}
+
 export const ENGINE_TOP = ["cli", "relay", "fs-tools", "run", "state", "locks", "turn-file-history", "work-folders"];
 
 export function homeScript(dog: BoxDog): string {
@@ -55,13 +81,33 @@ export function homeScript(dog: BoxDog): string {
     `install -d -o ${id} -g ${id} -m 700 '${BOX_PROFILES}/${dog.name}'`,
     `[ -z "$(find '${BOX_PROFILES}/${dog.name}' ! -uid ${id} -print -quit)" ] || chown -R -h ${id}:${id} '${BOX_PROFILES}/${dog.name}'`,
     `install -d -o ${id} -g ${id} -m 700 '${boxHome(dog.name)}' '${place}/data' '${place}/tmp' '${place}/engine-work'`,
-    `install -d -o ${id} -g ${id} -m 755 '${place}/codex' '${upper}' ${ENGINE_TOP.map((part) => `'${upper}/${part}'`).join(" ")}`,
+    `install -d -o 0 -g 0 -m 755 '${place}/codex' '${place}/codex/laterdog-hooks'`,
+    `chown -R -h 0:0 '${place}/codex'`,
+    `chmod -R go-w '${place}/codex'`,
+    `install -d -o ${id} -g ${id} -m 755 '${upper}' ${ENGINE_TOP.map((part) => `'${upper}/${part}'`).join(" ")}`,
     `install -d -o 0 -g 0 -m 755 '${place}/engine'`,
     `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/passwd; echo 'dog:x:${id}:${id}:dog:${boxHome(dog.name)}:/bin/bash'; } > '${place}/passwd.new' && mv '${place}/passwd.new' '${place}/passwd'`,
     `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/group; echo 'dog:x:${id}:'; } > '${place}/group.new' && mv '${place}/group.new' '${place}/group'`,
     `chmod 644 '${place}/passwd' '${place}/group'`,
     `mountpoint -q '${place}/engine' || mount -t overlay overlay -o 'lowerdir=${ENGINE_ROOT},upperdir=${upper},workdir=${place}/engine-work' '${place}/engine'`,
+    ...networkScript(dog.uid),
   ].join("\n");
+}
+
+export const CODEX_GUARD_FILES = ["requirements.toml", "laterdog-hooks/guard.cjs"] as const;
+const GUARD_FILE_MAX = 256 * 1024;
+
+export function codexGuardScript(dog: BoxDog, files: unknown): string | null {
+  if (!Array.isArray(files) || files.length === 0 || files.length > CODEX_GUARD_FILES.length) return null;
+  const place = `${PLACES}/${dog.name}/codex`;
+  const lines = ["set -eu", `install -d -o 0 -g 0 -m 755 '${place}' '${place}/laterdog-hooks'`, `chown -R -h 0:0 '${place}'`, `chmod -R go-w '${place}'`, 'tmp=$(mktemp)', 'trap \'rm -f "$tmp"\' EXIT'];
+  for (const file of files as Array<{ path?: unknown; base64?: unknown }>) {
+    const name = typeof file?.path === "string" ? file.path.replace(/^\/etc\/codex\//, "") : "";
+    if (!(CODEX_GUARD_FILES as readonly string[]).includes(name)) return null;
+    if (typeof file.base64 !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64) || file.base64.length > GUARD_FILE_MAX) return null;
+    lines.push(`printf %s '${file.base64}' | base64 -d > "$tmp"`, `install -o 0 -g 0 -m 644 "$tmp" '${place}/${name}'`);
+  }
+  return lines.join("\n");
 }
 
 export function asDog(dog: BoxDog, argv: string[]): string[] {

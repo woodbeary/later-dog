@@ -145,6 +145,28 @@ function playNativeCompaction(): string {
   return context;
 }
 let resumedErrorPlayed = false;
+
+function playManualCompaction(): void {
+  const started = Date.now();
+  const hold = Number(process.env.FAKE_CLAUDE_IDLE_COMPACT_MS) || 0;
+  const seen = process.env.FAKE_CLAUDE_IDLE_COMPACT_SEEN;
+  if (seen) appendFileSync(seen, `compact ${process.pid} ${started}\n`);
+  out({ type: "system", subtype: "status", status: "compacting" });
+  setTimeout(() => {
+    out({ type: "system", subtype: "status", status: null, compact_result: "success" });
+    out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 247_839, post_tokens: 12_209, duration_ms: Date.now() - started } });
+    out({ type: "user", isReplay: true, message: { role: "user", content: "<local-command-stdout>Compacted </local-command-stdout>" } });
+    if (seen) appendFileSync(seen, `compacted ${process.pid} ${Date.now()}\n`);
+    out({ type: "result", subtype: "success", is_error: false, num_turns: 0, stop_reason: null, total_cost_usd: 0.25, result: "",
+      usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 } });
+  }, hold);
+}
+
+const slashCommand = (prompt: JsonValue): string | null => {
+  const content = (prompt as { message?: { content?: unknown } } | null)?.message?.content;
+  const text = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && (content[0] as { type?: string })?.type === "text" ? String((content[0] as { text?: unknown }).text ?? "") : "";
+  return /^\/[a-z]+$/.test(text.trim()) ? text.trim() : null;
+};
 const argAfter = (flag: string): string | null => {
   const i = argv.indexOf(flag);
   return i === -1 ? null : (argv[i + 1] ?? null);
@@ -485,6 +507,7 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   steered = [];
   steeredMessages = [];
   if (process.env.FAKE_CLAUDE_PROMPTS) appendFileSync(process.env.FAKE_CLAUDE_PROMPTS, `${JSON.stringify(prompt)}\n`);
+  if (process.env.FAKE_CLAUDE_IDLE_COMPACT_SEEN) appendFileSync(process.env.FAKE_CLAUDE_IDLE_COMPACT_SEEN, `turn ${process.pid} ${Date.now()}\n`);
   if (!late) chain?.turn(steerText(prompt));
   if (!late && process.env.FAKE_CLAUDE_DUMP) {
     launchFiles ??= readLaunchFiles();
@@ -604,7 +627,8 @@ const playTurn = async (prompt: JsonValue, late = false) => {
 
   const resumedError = process.env.FAKE_CLAUDE_RESUMED_API_ERROR === "1" && argv.includes("--resume") && !resumedErrorPlayed;
   if (resumedError) resumedErrorPlayed = true;
-  if (mode === "api-error" || resumedError) {
+  const untilFresh = process.env.FAKE_CLAUDE_OVERFLOW_UNTIL_FRESH === "1" && !JSON.stringify(prompt).includes("chose to start fresh");
+  if (mode === "api-error" || resumedError || untilFresh) {
     const text = process.env.FAKE_CLAUDE_API_ERROR ?? "API Error: 529 Overloaded. This is a server-side issue, usually temporary.";
     out({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text }] }, error: "unknown", is_api_error_message: true });
     out(process.env.FAKE_CLAUDE_API_ERROR_BARE === "1"
@@ -771,7 +795,10 @@ const playTurn = async (prompt: JsonValue, late = false) => {
     const context = playNativeCompaction();
     if (context.trim()) replyParts = [`${context.trim()}\n\n${replyParts[0] ?? ""}`, ...replyParts.slice(1)];
   }
-  const usage = process.env.FAKE_CLAUDE_CONTEXT_FOLLOWS_TURNS === "1" ? fakeRequestUsage(turnsPlayed) : { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 };
+  const fixedContext = Number(process.env.FAKE_CLAUDE_TURN_CONTEXT_TOKENS);
+  const usage = process.env.FAKE_CLAUDE_CONTEXT_FOLLOWS_TURNS === "1" ? fakeRequestUsage(turnsPlayed)
+    : Number.isSafeInteger(fixedContext) && fixedContext > 0 ? { input_tokens: 10, cache_read_input_tokens: fixedContext - 10, output_tokens: 5 }
+      : { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 };
   const stream = streamPlan();
   if (scriptedToolCalls) {
     for (const call of scriptedToolCalls) {
@@ -908,6 +935,8 @@ process.stdin.on("data", (c) => {
         steeredMessages.push(prompt);
       }
       if (process.env.FAKE_CLAUDE_STEER_RECEIVED) writeFileSync(process.env.FAKE_CLAUDE_STEER_RECEIVED, "received");
+    } else if (slashCommand(prompt) === "/compact") {
+      playManualCompaction();
     } else {
       playTurn(prompt);
       armSteerGate();

@@ -60,7 +60,8 @@ fn plain(address: IpAddr) -> IpAddr {
 
 pub fn from_inside(peer: IpAddr, local: &HashSet<IpAddr>) -> bool {
     let peer = plain(peer);
-    peer.is_loopback() || peer.is_unspecified() || local.contains(&peer)
+    let chat = matches!(peer, IpAddr::V4(v4) if crate::net::in_chat_network(v4));
+    peer.is_loopback() || peer.is_unspecified() || chat || local.contains(&peer)
 }
 
 pub fn local_addresses() -> HashSet<IpAddr> {
@@ -170,7 +171,7 @@ mod tests {
     #[test]
     fn counts_connections_from_this_machine_as_inside() {
         let local: HashSet<IpAddr> = ["10.0.0.1".parse().unwrap(), "fd00::11".parse().unwrap()].into_iter().collect();
-        for inside in ["127.0.0.1", "127.8.9.1", "::1", "10.0.0.1", "fd00::11", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "0.0.0.0"] {
+        for inside in ["127.0.0.1", "127.8.9.1", "::1", "10.0.0.1", "fd00::11", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "0.0.0.0", "10.202.0.6", "::ffff:10.202.9.2"] {
             assert!(from_inside(inside.parse().unwrap(), &local), "{inside}");
         }
         for outside in ["10.1.0.0", "10.0.0.2", "fd00::12", "::ffff:10.1.0.0"] {
