@@ -895,7 +895,7 @@ import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
 import { engineWillCompact, HARNESS_COMPACTING_DRIVERS, rebuildNeedsSummary } from "./laterdog/native-compaction.ts";
-import { compactIdleChat, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
+import { compactIdleChat, IDLE_COMPACT_SMALLEST, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
 import { pickedConversationBackUp, RESUME_REJECTED } from "../shared/resume-pickup.ts";
 import { decodeInjectId } from "./drivers/local-inject.ts";
 import { withDroppedSummary } from "./laterdog/rebuild-summary.ts";
@@ -9354,6 +9354,7 @@ const idleCompactions = new IdleCompactions({
     const instance = selection ? registry.get(selection.instanceId) : undefined;
     if (!task || !selection || !instance || (HARNESS_COMPACTING_DRIVERS.has(instance.driverKind) && !instance.adapter.compactIdle)) return undefined;
     const context = chatContext(task, selection.model);
+    if (!context?.tokens || context.tokens < IDLE_COMPACT_SMALLEST) return undefined;
     const nativeCompactAt = await instance.adapter.nativeCompactAt?.();
     return { tokens: context?.tokens, fullAt: compactBudget(context?.window ?? contextWindowFor(selection.model, instance.models), cfg.context?.compactAt, nativeCompactAt) };
   },
