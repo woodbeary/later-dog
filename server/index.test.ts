@@ -5512,9 +5512,9 @@ describe("harness HTTP API", () => {
           .find((candidate: { id: string }) => candidate.id === bot.id);
         return current?.messages.find((message: { id: string }) => message.id === messageId)?.secret?.error;
       }).toMatch(/box|cloud/i);
-      expect(stream.frames.some(
+      expect(stream.frames.filter(
         (frame) => frame.kind === "notify" && frame.notification?.kind === "turn-failed" && frame.notification?.botId === bot.id,
-      )).toBe(false);
+      )).toEqual([]);
     } finally {
       if (botId) await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
       stream?.close();
