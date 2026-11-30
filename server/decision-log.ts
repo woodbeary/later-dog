@@ -31,6 +31,7 @@ export type DecisionSource =
   | "user"
   | "connector-scope"
   | "outbound"
+  | "mac"
   | "auto-review"
   | "auto-review-shadow";
 

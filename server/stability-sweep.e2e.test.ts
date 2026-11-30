@@ -153,39 +153,63 @@ describe("approval cards", () => {
     expect(approvals).toEqual([first.id]);
   }, 90_000);
 
-  it("left open by a hard restart close as not run, and a late Allow runs nothing", async () => {
-    const env = { FAKE_CLAUDE_MODE: "hang" };
+  it("left open by a hard restart stay answerable, and the dog carries on with the answer", async () => {
+    const prompts = join(mkdtempSync(join(tmpdir(), "laterdog-sweep-late-")), "prompts.ndjson");
+    const env = { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_PROMPTS: prompts };
     const fixture = await launchVerificationServer({ ...process.env, ...env });
     const { url, dataDir } = fixture.info;
     let restarted: ChildProcess | undefined;
-    let socket: Socket | undefined;
+    const sockets: Socket[] = [];
     cleanups.push(async () => {
-      socket?.destroy();
+      for (const socket of sockets) socket.destroy();
       await waitForExit(restarted, { signal: "SIGTERM" });
       await fixture.close();
+      rmSync(join(prompts, ".."), { recursive: true, force: true });
     });
     const api = client(url);
     const messages = async (thread: string): Promise<any[]> => (await api("GET", `/api/threads/${thread}/messages?limit=100`)).messages;
     const bot = (await api("POST", "/api/bots", { name: "Card across restart", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } }, 201)).bot;
     await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { approvalMode: "ask" });
     const dump = join(dataDir, "fake-claude-dump.json");
+    const ask = async (id: string) => {
+      const socketPath = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dog.args.at(-1) as string;
+      const socket = connect(socketPath);
+      sockets.push(socket);
+      await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
+      socket.on("error", () => {});
+      let buffer = "";
+      const reply = new Promise<any>((resolve) => socket.on("data", (chunk) => {
+        buffer += chunk;
+        if (buffer.includes("\n")) resolve(JSON.parse(buffer.split("\n")[0]!));
+      }));
+      socket.write(JSON.stringify({ t: "ask", id, tool: "Bash", input: { command: "rm -rf build" } }) + "\n");
+      return reply;
+    };
     await api("POST", `/api/bots/${bot.id}/messages`, { threadId: bot.threadId, text: "Hold this task." }, 202);
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
-    const socketPath = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dog.args.at(-1) as string;
-    socket = connect(socketPath);
-    await new Promise<void>((resolve, reject) => { socket!.once("connect", resolve); socket!.once("error", reject); });
-    socket.write(JSON.stringify({ t: "ask", id: "req-before-restart", tool: "Bash", input: { command: "rm -rf build" } }) + "\n");
+    void ask("req-before-restart");
     await expect.poll(async () => (await messages(bot.threadId)).filter((message) => message.card?.requestId === "req-before-restart").length).toBe(1);
 
+    rmSync(dump, { force: true });
     restarted = await restartOnSameHome(fixture, env);
     const card = (await messages(bot.threadId)).find((message) => message.card?.requestId === "req-before-restart")!.card;
-    expect(card).toMatchObject({ expired: true, options: [], held: "later.dog restarted before this was answered, so the action was not run." });
+    expect(card).toMatchObject({ options: ["Allow", "Deny"], held: "later.dog restarted while this waited for you. Answer it and the dog carries on." });
+    expect(card.expired).toBeUndefined();
     expect(card.answered).toBeUndefined();
+    await delay(1_500);
+    expect(existsSync(dump)).toBe(false);
 
-    expect((await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: "req-before-restart", behavior: "allow" })).outcome).toBe("unavailable");
-    const decisions = (await api("GET", "/api/decisions")).decisions as Array<{ decision?: string }>;
-    expect(decisions.filter((row) => row.decision === "user-approved")).toEqual([]);
-  }, 90_000);
+    expect((await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: "req-before-restart", behavior: "allow" })).outcome).toBe("allowed-once");
+    await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => readFileSync(prompts, "utf8")).toContain("They allowed it.");
+    expect((await messages(bot.threadId)).find((message) => message.card?.requestId === "req-before-restart")!.card.answered).toBe("allow");
+
+    expect(await ask("req-after-restart")).toMatchObject({ id: "req-after-restart", behavior: "allow" });
+    expect((await messages(bot.threadId)).filter((message) => message.card?.requestId === "req-after-restart")).toEqual([]);
+    const decisions = (await api("GET", "/api/decisions")).decisions as Array<{ requestId?: string; decision?: string; source?: string; rule?: string }>;
+    expect(decisions.filter((row) => row.decision === "user-approved")).toMatchObject([{ requestId: "req-before-restart", rule: "after-restart" }]);
+    expect(decisions.find((row) => row.requestId === "req-after-restart")).toMatchObject({ decision: "auto-approved", source: "late-allow" });
+  }, 120_000);
 });
 
 describe("error messages", () => {
