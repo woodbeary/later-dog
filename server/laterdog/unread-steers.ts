@@ -5,8 +5,11 @@ interface Waiting {
 export class UnreadSteers {
   private readonly waiting = new Map<string, Set<Waiting>>();
   private missed = 0;
+  private readonly report: (line: string) => void;
 
-  constructor(private readonly report: (line: string) => void = (line) => console.warn(line)) {}
+  constructor(report: (line: string) => void = (line) => console.warn(line)) {
+    this.report = report;
+  }
 
   accepted(threadId: string, messageIds: readonly string[]): () => void {
     const entry: Waiting = { messageIds };
@@ -19,13 +22,14 @@ export class UnreadSteers {
     };
   }
 
-  turnEnded(threadId: string, outcome: string): string[] {
+  turnEnded(threadId: string, outcome: string, rescue: (messageIds: string[]) => number): string[] {
     const set = this.waiting.get(threadId);
     if (!set?.size) return [];
     this.waiting.delete(threadId);
     const ids = [...set].flatMap((entry) => entry.messageIds);
     this.missed += ids.length;
-    this.report(`[steer] ${threadId}: ${ids.length} message(s) accepted mid-turn were never read by the engine before its turn ended (${outcome}); ${this.missed} since start: ${ids.join(", ")}`);
+    const rescued = rescue(ids);
+    this.report(`[steer] ${threadId}: ${ids.length} message(s) accepted mid-turn were never read by the engine before its turn ended (${outcome}); ${rescued} queued as the next turn; ${this.missed} since start: ${ids.join(", ")}`);
     return ids;
   }
 

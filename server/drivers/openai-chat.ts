@@ -728,8 +728,6 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         failure = safeText(asError(value).message).slice(0, 2_000);
       } finally {
         turnEntry.ending = true;
-        const unread = turnEntry.asides.splice(0);
-        if (unread.length) console.warn(`[steer] ${options.driverKind} turn ${turnId} on ${turn.threadId} ended with ${unread.length} message(s) it accepted and never read (${stopReason ?? "ok"})`);
         approval.close();
         let cleanupFailed = false;
         try { await tools?.close(); }

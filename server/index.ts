@@ -9189,8 +9189,29 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
 
 const unreadSteers = new UnreadSteers();
 bus.subscribe((event: RuntimeEvent) => {
-  if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) unreadSteers.turnEnded(event.threadId, event.ok ? "ok" : event.stopReason ?? "failed");
+  if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) {
+    unreadSteers.turnEnded(event.threadId, event.ok ? "ok" : event.stopReason ?? "failed", (ids) => rescueUnreadSteers(event.threadId, ids));
+  }
 });
+
+function rescueUnreadSteers(threadId: string, ids: readonly string[]): number {
+  const bot = store.botByThread(threadId);
+  if (!bot || !store.taskByThread(bot.id, threadId)) return 0;
+  const messages = store.messagesFor(threadId);
+  let rescued = 0;
+  for (const id of ids) {
+    const message = messages.find((candidate) => candidate.id === id && candidate.role === "user");
+    if (!message?.text) continue;
+    const replyTo = message.replyToId ? messages.find((candidate) => candidate.id === message.replyToId) : undefined;
+    if (adoptSteeredMessage(bot.id, threadId, {
+      messageId: newId(), landedId: message.id, text: message.text, prompt: directPrompt(message.text, replyTo),
+      replyToId: message.replyToId, sendId: message.sendId, peerAsk: message.peerAsk, sender: message.sender,
+      queuedAt: message.at, ...(message.via ? { via: message.via } : {}),
+    })) rescued += 1;
+  }
+  if (rescued) queueMicrotask(drainQueuedSends);
+  return rescued;
+}
 
 function steerReceipt(threadId: string) {
   let readAt: number | undefined;
@@ -9452,6 +9473,7 @@ function drainQueuedSends() {
     (botId, threadId) => threadBusy(botId, threadId) || botAtThreadCapacity(botId) || Boolean(activeGroupTurnForBot(botId))
       || queuedStarts.blocks(botId, threadId, () => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).map((task) => task.threadId), maxConcurrentBotThreads(cfg))
       || parksBehindCoordination(botId, threadId) || chatWaitsForAccount(threadId) || heldForSwitchedOff(threadId) || awaitingPickup.has(threadId),
+    (threadId, messageId) => store.messagesFor(threadId).find((message) => message.id === messageId),
   );
 }
 
