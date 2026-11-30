@@ -161,7 +161,12 @@ import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
 import { MachineSizeBook } from "./laterdog/machine-size.ts";
-import { computersSelected } from "./laterdog/cloud-computers.ts";
+import { computersSelected, trialInUse } from "./laterdog/cloud-computers.ts";
+import { createDogRetirement } from "./laterdog/dog-retirement.ts";
+import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
+import { clearDogOnBox } from "./laterdog/box-leftovers.ts";
+import { startBoxDefault } from "./laterdog/box-default.ts";
+import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
 import { createStorageRoutes } from "./routes/storage.ts";
@@ -943,7 +948,8 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
-import { boxScreenExec, createBoxScreenRoutes, onBox, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { boxScreenExec, createBoxScreenRoutes, onBox, readBoxScreens, screensOnBox, setBoxScreen, useBoxScreens } from "./laterdog/box-screen.ts";
+import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
@@ -4528,6 +4534,23 @@ const signInAsks = chatTailMemo((threadId) => {
   return deviceApprovalNeedsYou(store.messagesTail(threadId, SIGN_IN_TAIL).messages);
 });
 store.onChange((change) => signInAsks.changed(change));
+const RETIRED_DOGS_PATH = join(DATA_DIR, "laterdog", RETIRED_DOGS_FILE);
+useRetiredDogs(RETIRED_DOGS_PATH);
+const dogRetirement = createDogRetirement({
+  file: RETIRED_DOGS_PATH,
+  storage: mountedFolderLayout && folderBootstrap && process.env.LATERDOG_PUBLIC_URL ? { origin: process.env.LATERDOG_PUBLIC_URL, bootstrap: folderBootstrap } : null,
+  dogExists: (id) => Boolean(store.bot(id)),
+  computerIds: (id) => boat.dogComputerIds(id),
+  boxGuestId,
+  removeComputers: (id) => boat.removeDogComputers(id),
+  onBox,
+  clearBox: (id, folders) => clearDogOnBox(boxMachine(id).box, id, folders),
+  leaveBox: (id) => { setBoxScreen(BOX_SCREENS_FILE, id, false); },
+  boxDogs: () => CLOUD_HOME ? [...readBoxScreens(BOX_SCREENS_FILE)] : [],
+});
+dogRetirement.start();
+const boxDefault = startBoxDefault({ file: BOX_SCREENS_FILE, dogs: () => store.bots.map((bot) => bot.id), boxCloud: () => Boolean(CLOUD_HOME) && computersSelected() && !trialInUse() });
+store.onChange((change) => boxDefault.notice(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);
   let ask: string | undefined | null = null;
@@ -11461,7 +11484,7 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
         await selectProjects(owner, [], bot.id);
         const browserCleanupRequest = browserCleanup.prepare("bot", bot.id);
         try {
-          for (const instance of ownedBoatComputers) {
+          for (const instance of ownedBoatComputers.filter((owned) => !boat.servedByComputers(owned.boxId))) {
             const removed = await boat.deleteManagedBoat(cfg, managedBoatOwners(), instance.boxId, instance.name);
             if (removed.pending) {
               throw Object.assign(
@@ -11507,7 +11530,9 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
           localVmIdles.delete(target.key);
           revalidate();
           if (bot.id === store.mainBotId()) throw Object.assign(new Error(MAIN_DOG_DELETE_REFUSAL), { status: 409 });
+          dogRetirement.claim({ id: bot.id, threadIds: [bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)] });
           store.deleteBot(bot.id);
+          void dogRetirement.finish(bot.id);
           contextBreakdowns.forget([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)]);
           await boat.releaseDeletedDogsComputers(cfg).catch((error: unknown) => console.warn(`free trial computer: could not release a deleted dog's computer: ${error instanceof Error ? error.message : String(error)}`));
           routines!.disableForBot(bot.id);
@@ -11516,6 +11541,7 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
           browserLive.closeForBot(bot.id);
           await forgetTemporaryBrowser(bot.id);
         } catch (error) {
+          dogRetirement.release(bot.id);
           if (browserCleanupRequest) {
             if (store.bot(bot.id)) browserCleanup.abort(browserCleanupRequest);
             else browserCleanup.commit(browserCleanupRequest);
@@ -15239,6 +15265,7 @@ ROUTES.push(createMacAccountRoutes({
   exclusive: withProviderConfig,
   reload: reloadProviderInstance,
 }));
+ROUTES.push(createDogRetirementRoutes({ file: RETIRED_DOGS_PATH, retirement: dogRetirement, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
 ROUTES.push(createBoxScreenRoutes({ file: BOX_SCREENS_FILE, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth), dogExists: (id) => Boolean(store.bot(id)) }));
 ROUTES.push(createBoxOwnerRoutes({ allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
 ROUTES.push(createSignInRoutes({ keeper: accountKeeper, file: ACCOUNT_KEEPER_FILE, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
