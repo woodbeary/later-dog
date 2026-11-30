@@ -4,7 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, chatRequest, grokRequest, openAiStream, plainErrors, streamedUsage, usableStream, usageOf, workersInput, type ChatRequest, type TokenUsage } from "./ai";
+import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
@@ -917,10 +917,11 @@ async function transcribeRequest(request: Request, env: Env, waitUntil: Waiter):
 }
 
 type ChatAnswer = { stream: ReadableStream<Uint8Array> } | { answer: Record<string, unknown> };
+type ChatResult = ChatAnswer | ChatFailure;
 
 const isAnswer = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value) && !(value instanceof ReadableStream);
 
-async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
+async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata): Promise<ChatResult> {
   try {
     const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(grokRequest(request, key), metadata));
     if (upstream.ok && upstream.body) {
@@ -928,40 +929,44 @@ async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata:
         const stream = await usableStream(plainErrors(upstream.body));
         if (stream) return { stream };
         console.error("laterdog computers: chat stream opened with an error");
-        return null;
+        return { failed: "Grok answered with an error", busy: true };
       }
       const answer = (await upstream.json()) as Record<string, unknown>;
       if (answer.error === undefined) return { answer };
-      console.error(`laterdog computers: chat answered an error: ${JSON.stringify(answer.error).slice(0, 500)}`);
-      return null;
+      const detail = JSON.stringify(answer.error).slice(0, 500);
+      console.error(`laterdog computers: chat answered an error: ${detail}`);
+      return { failed: "Grok answered with an error", busy: /capacity|overloaded|rate.?limit/i.test(detail) };
     }
     const detail = (await upstream.text().catch(() => "")).slice(0, 500);
     console.error(`laterdog computers: chat answered ${upstream.status}: ${detail}`);
+    return providerFailure("Grok", upstream.status);
   } catch (error) {
     console.error(`laterdog computers: chat failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { failed: "Grok could not be reached", busy: false };
   }
-  return null;
 }
 
-async function workersAnswer(env: Env, request: ChatRequest, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
+async function workersAnswer(env: Env, request: ChatRequest, metadata: GatewayMetadata): Promise<ChatResult> {
+  const model = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
   try {
-    const model = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
     const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), gatewayOptions(env, metadata));
     if (result instanceof ReadableStream) {
       const stream = await usableStream(openAiStream(result as ReadableStream<Uint8Array>));
       if (stream) return { stream };
       console.error("laterdog computers: Workers AI chat stream opened with an error");
-      return null;
+      return { failed: `${model} on Workers AI answered with an error`, busy: false };
     }
     if (isAnswer(result) && result.error === undefined) return { answer: result };
     console.error("laterdog computers: Workers AI chat returned nothing usable");
+    return { failed: `${model} on Workers AI returned nothing usable`, busy: false };
   } catch (error) {
-    console.error(`laterdog computers: Workers AI chat failed: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`laterdog computers: Workers AI chat failed: ${message}`);
+    return workersFailure(model, message);
   }
-  return null;
 }
 
-async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
+async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: GatewayMetadata): Promise<ChatResult> {
   try {
     const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(anthropicGatewayRequest(body), metadata));
     if (upstream.ok && upstream.body) {
@@ -969,24 +974,25 @@ async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: Gatewa
         const stream = await usableStream(chatCompletionStream(upstream.body));
         if (stream) return { stream };
         console.error("laterdog computers: Claude chat stream opened with an error or a refusal");
-        return null;
+        return { failed: "Claude answered with an error or a refusal", busy: false };
       }
       const answer = chatCompletion(await upstream.json());
       if (answer) return { answer };
       console.error("laterdog computers: Claude chat returned nothing usable or refused");
-      return null;
+      return { failed: "Claude returned nothing usable or refused", busy: false };
     }
     const detail = (await upstream.text().catch(() => "")).slice(0, 500);
     console.error(`laterdog computers: Claude chat answered ${upstream.status}: ${detail}`);
+    return providerFailure("Claude", upstream.status);
   } catch (error) {
     console.error(`laterdog computers: Claude chat failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { failed: "Claude could not be reached", busy: false };
   }
-  return null;
 }
 
 const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", message: `The free model takes prompts of up to about ${AI_MAX_PROMPT_TOKENS / 1000}k tokens. Start a new chat or send less.` };
 
-type ChatAttempt = { provider: ChatSource; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatAnswer | null> };
+type ChatAttempt = { provider: ChatSource; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatResult> };
 
 function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAttempt[] {
   const workers: ChatAttempt = { provider: "workers", budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, metadata) };
@@ -994,7 +1000,7 @@ function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAt
   if (!key) return [workers];
   const grok = (budget: TokenBudget): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata) });
   if (asked.startsWith("grok")) return [grok(GROK_BUDGET), workers, grok(AI_BUDGET)];
-  if (!asked.startsWith("kimi") && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET), workers];
+  if (!asksWorkers(asked) && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET), workers];
   return [workers, grok(AI_BUDGET)];
 }
 
@@ -1012,10 +1018,10 @@ function settleChat(reservation: Reservation, source: ChatSource, usage: TokenUs
 }
 
 function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: Waiter, source: ChatSource): Promise<Response> | Response {
-  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer));
+  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer, 200, { "x-ai-engine": source }));
   const [toClient, toCount] = result.stream.tee();
   waitUntil(streamedUsage(toCount).then((usage) => settleChat(reservation, source, usage)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
-  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-ai-engine": source } });
 }
 
 async function chatGrant(request: Request, env: Env): Promise<Response> {
@@ -1038,6 +1044,17 @@ async function chatAccount(request: Request, env: Env): Promise<string | null> {
   return await verifyDesktopToken(env.DESKTOP_SIGNING_KEY, "included-ai/" + grant[1], 0, grant[2]!, Math.floor(Date.now() / 1000)) === "valid" ? grant[1]! : null;
 }
 
+async function chatModelsRequest(request: Request, env: Env): Promise<Response> {
+  if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
+  const keySha256 = await chatAccount(request, env);
+  if (!keySha256) return apiError(NO_TRIAL, CHALLENGE);
+  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
+  if (!(await trials(env).tierFor(keySha256))) return apiError(NO_TRIAL, CHALLENGE);
+  if (!env.AI) return apiError(NOT_INCLUDED);
+  const workers = await catalogStatus(env.AI as unknown as ModelCatalog, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
+  return json({ workers, grok: Boolean(env.XAI_API_KEY?.trim()) }, 200, { "cache-control": "no-store" });
+}
+
 async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   const keySha256 = await chatAccount(request, env);
@@ -1053,6 +1070,7 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
   const registry = trials(env);
   const asked = body.value && typeof body.value === "object" ? String((body.value as { model?: unknown }).model ?? "") : "";
   const tried = new Set<ChatAttempt["provider"]>();
+  const failures: ChatFailure[] = [];
   let refusal: Refusal | null = null;
   for (const attempt of chatAttempts(env, parsed.request, asked)) {
     if (tried.has(attempt.provider)) continue;
@@ -1068,11 +1086,15 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
     tried.add(attempt.provider);
     const reservation = capped ? jointReservation(held.reservation, capped.reservation) : held.reservation;
     const result = await attempt.answer(gatewayMetadata(keySha256, held.reservation.tier));
-    if (result) return await deliverChat(result, reservation, waitUntil, attempt.provider);
+    if (!("failed" in result)) {
+      if (failures.length) console.warn(`laterdog computers: chat answered by ${attempt.provider} after: ${failures.map((failure) => failure.failed).join("; ")}`);
+      return await deliverChat(result, reservation, waitUntil, attempt.provider);
+    }
+    failures.push(result);
     await reservation.refund();
   }
   if (tried.size === 0 && refusal) return apiError(refusal);
-  return apiError({ status: 502, code: "upstream_failed", message: "The model did not answer. Try again." });
+  return apiError(chatFailed(failures));
 }
 
 function includedLimits(env: Env, tier: Tier): Partial<Record<UsageKind, number>> | null {
@@ -1191,6 +1213,8 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
         return await planDonePage(env, url);
       case "chat_grant":
         return await chatGrant(request, env);
+      case "chat_models":
+        return await chatModelsRequest(request, env);
       case "chat":
         return await chatRequestHandler(request, env, (work) => (ctx ? ctx.waitUntil(work) : void work));
       case "complete":

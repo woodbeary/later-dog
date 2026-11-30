@@ -733,7 +733,7 @@ describe("Accounts", () => {
   it("shows the included free AI with its daily allowance in the list and in the Add sheet, with nothing to remove", async () => {
     await remount({ instances: [claude("claude", "Claude"), includedKimi()] });
     const panelRow = document.body.querySelector<HTMLElement>('[data-accounts-panel] [data-included-ai="ready"]');
-    expect(panelRow?.textContent).toBe("Kimi and GrokFree · a daily allowance that resets at midnight UTCIncluded");
+    expect(panelRow?.textContent).toBe("DeepSeek and GrokFree · a daily allowance that resets at midnight UTCIncluded");
     expect(panelRow?.querySelector("button")).toBeNull();
     expect(ids()).toEqual(["claude"]);
     await click(button("Add account"));

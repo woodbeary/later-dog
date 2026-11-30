@@ -18,6 +18,7 @@ import { withOperationDeadline } from "./laterdog/work-folder-op-deadline.ts";
 import { FOLDER_SERVICE_LOG_PREFIX, HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
 import { join } from "node:path";
 import { onBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
 
 export const FOLDER_SERVICE_LOG_SEGMENT_BYTES = 1024 * 1024;
 export const FOLDER_SERVICE_LOG_SEGMENTS_KEPT = 4;
@@ -38,6 +39,7 @@ async function main() {
     segmentBytes: FOLDER_SERVICE_LOG_SEGMENT_BYTES, segmentsKept: FOLDER_SERVICE_LOG_SEGMENTS_KEPT });
   say(`started, serving ${layout.dogs.length} dog folders`);
   useBoxScreens(join(dataDir, "laterdog", "box-screens.json"));
+  useRetiredDogs(join(dataDir, "laterdog", RETIRED_DOGS_FILE));
   const permissions = layout.projects.length ? new ProjectAccessController(layout, dataDir, origin, secret, rememberProjectAccess) : null;
   await permissions?.refresh();
   delete env.LATERDOG_CLOUD_BOOTSTRAP_SECRET;

@@ -550,6 +550,33 @@ describe("the cloud computer facade", () => {
     }
   });
 
+  it("never opens, wakes or makes a computer for a deleted dog, and deletes only its own named computers", async () => {
+    const retired = await import("./laterdog/retired-dogs.ts");
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-retired-"));
+    const file = join(dir, "dog-retirements.json");
+    retired.useRetiredDogs(file);
+    try {
+      const sleeper = add("deleted-sleeper", "sleeping");
+      add("neighbour", "running");
+      retired.writeRetiredDogs(file, { "deleted-new": { folders: ["dog"], box: false, claimedAt: 1 }, "deleted-sleeper": { folders: ["dog"], box: false, claimedAt: 1 } });
+      await expect(computers.engineComputer("deleted-new")).rejects.toMatchObject({ code: "EDOGGONE" });
+      await expect(computers.engineComputer("deleted-sleeper")).rejects.toMatchObject({ code: "EDOGGONE" });
+      await expect(computers.heavyRunBox("deleted-new")).rejects.toMatchObject({ code: "EDOGGONE" });
+      await expect(computers.provisionBoat(noBoat, "deleted-new", "Gone")).rejects.toMatchObject({ code: "EDOGGONE" });
+      expect(await computers.jobComputer("deleted-sleeper")).toEqual({ state: "gone" });
+      expect(creates()).toHaveLength(0);
+      expect(ours().filter((request) => request.path.endsWith("/wake"))).toHaveLength(0);
+      expect(await computers.dogComputerIds("deleted-sleeper")).toEqual([sleeper.id]);
+      expect(await computers.removeDogComputers("deleted-sleeper")).toEqual([sleeper.id]);
+      expect([...fleet.values()].map((computer) => computer.name)).toEqual([nameFor("neighbour")]);
+      expect(await computers.removeDogComputers("deleted-new")).toEqual([]);
+      expect(creates()).toHaveLength(0);
+    } finally {
+      retired.useRetiredDogs(undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe("waking a computer for run_on_computer", () => {
     const wakes = () => ours().filter((request) => request.method === "POST" && request.path.endsWith("/wake")).length;
     const sleeping = (botId: string) => { const computer = add(botId, "sleeping"); wakeTo = "starting"; pollStepMs = 10_000; return computer; };

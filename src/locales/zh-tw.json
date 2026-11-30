@@ -564,7 +564,7 @@
   "onboarding.profile.error": "無法儲存你的資料。請再試一次，或選擇「稍後再說」。",
   "onboarding.maybeLater": "稍後再說",
   "onboarding.engines.ready": "已就緒",
-  "onboarding.engines.freeAi.name": "Kimi 和 Grok",
+  "onboarding.engines.freeAi.name": "DeepSeek 和 Grok",
   "onboarding.perms.mic": "麥克風與語音",
   "permissions.micDetail": "用說話代替打字。錄製完成的語音筆記會傳送到轉錄服務。",
   "permissions.staleHint": "在系統設定中已經開啟？在 {app} 簽署之前，macOS 會把這個開關綁定到每個版本：請在那裡關閉後再重新開啟。",

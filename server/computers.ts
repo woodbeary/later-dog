@@ -14,6 +14,7 @@ import type { RunBox } from "./laterdog/computer-runs.ts";
 import { boxMachine } from "./laterdog/box-machine.ts";
 import { onBox } from "./laterdog/box-screen.ts";
 import type { JobComputer } from "./laterdog/computer-jobs.ts";
+import { refuseRetiredDog, retiredDog } from "./laterdog/retired-dogs.ts";
 
 export { MAX_REMOTE_COMMAND_LENGTH, boatNameMatchesBot, boatTurnLifecycleAction, isolatedRemoteCommand, verifyBoatDeletionCredential, verifyToken } from "./boat.ts";
 export type { BoatIdentityInspection, BoatTurnLifecycleAction, ManagedBoatInventory, ManagedBoatInventoryInstance, ManagedBoatMutationClaim, ManagedBoatOwner } from "./boat.ts";
@@ -185,6 +186,7 @@ async function waitRunning(client: ComputersClient, id: string, budgetMs: number
 }
 
 async function createOwn(client: ComputersClient, botId: string, name: string, size?: string, repository?: string): Promise<OwnComputer> {
+  refuseRetiredDog(botId);
   let replacing = "";
   let releasedForTrial = false;
   for (let hop = 0; hop < MAX_CREATE_HOPS; hop += 1) {
@@ -477,6 +479,29 @@ export async function deleteManagedBoat(cfg: AppConfig, owners: ManagedBoatOwner
   } finally { release?.(); }
 }
 
+export async function dogComputerIds(botId: string): Promise<string[]> {
+  if (!computersSelected()) return [];
+  const name = ownName(botId);
+  let computers: Computer[];
+  try { computers = await ownClient().list(); } catch (error) { throw unavailable(error); }
+  return computers.filter((computer) => computer.name === name).map((computer) => computer.id);
+}
+
+export async function removeDogComputers(botId: string): Promise<string[]> {
+  if (!computersSelected()) return [];
+  const client = ownClient();
+  const removed: string[] = [];
+  for (const id of await dogComputerIds(botId)) {
+    try { await client.remove(id); }
+    catch (error) {
+      if (!(error instanceof ComputersApiError) || error.httpStatus !== 404) throw refusal(error, "deleting the deleted dog's computer failed: ");
+    }
+    forget(id);
+    removed.push(id);
+  }
+  return removed;
+}
+
 export async function inspectBoatIdentity(cfg: AppConfig, boxId: string): Promise<BoatIdentityInspection> {
   if (!issuedHere(boxId)) return boat.inspectBoatIdentity(cfg, boxId);
   let computer: Computer | null;
@@ -501,6 +526,7 @@ export function startDidNotFinish(botId: string, since?: number): void {
 
 async function workComputer(client: ComputersClient, botId: string, repository?: string, signal?: AbortSignal): Promise<OwnComputer> {
   signal?.throwIfAborted();
+  refuseRetiredDog(botId);
   const cfg = ownComputersChosen() ? loadConfig() : {};
   const found = await findOwn(client, botId);
   signal?.throwIfAborted();
@@ -513,6 +539,7 @@ async function workComputer(client: ComputersClient, botId: string, repository?:
 
 export async function heavyRunBox(botId: string, options: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string } = {}): Promise<{ box: RunBox }> {
   if (!computersSelected()) throw Object.assign(new Error("Cloud computers are not set up here, so run it in your own folder instead."), { status: 409 });
+  refuseRetiredDog(botId);
   if (onBox(botId)) {
     const machine = boxMachine(botId);
     if (options.expectedId && options.expectedId !== machine.box.computerId) throw new Error("The computer which started this job is no longer assigned to its dog.");
@@ -559,6 +586,7 @@ export async function heavyRunBox(botId: string, options: { repository?: string;
 
 export async function jobComputer(botId: string): Promise<JobComputer> {
   if (!computersSelected()) return { state: "unsure" };
+  if (retiredDog(botId)) return { state: "gone" };
   if (onBox(botId)) return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false } };
   const client = ownClient();
   let computer = await findOwn(client, botId);
@@ -595,6 +623,7 @@ export async function previousProjectComputer(botId: string, id: string): Promis
 
 export async function engineComputer(botId: string, signal?: AbortSignal): Promise<{ box: RunBox; stream: () => ReturnType<ComputersClient["process"]>; home?: string }> {
   if (!computersSelected()) throw new Error("Cloud computers are not configured.");
+  refuseRetiredDog(botId);
   if (onBox(botId)) return boxMachine(botId, signal);
   const client = ownClient();
   const computer = await workComputer(client, botId, undefined, signal);

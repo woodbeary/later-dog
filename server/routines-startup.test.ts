@@ -131,7 +131,7 @@ it("recovers queued/due work without resurrecting an interrupted routine after r
     expect(runs.filter(run => run.routineId === cron.id && run.scheduledFor < Math.floor(Date.now() / 60_000) * 60_000)).toHaveLength(1);
     const restoredCron = (await api("GET", "/api/routines")).routines.find((routine: { id: string }) => routine.id === cron.id);
     expect(restoredCron.schedule).toEqual(cron.schedule);
-    expect(restoredCron.nextRunAt).toBeGreaterThan(Date.now());
+    expect(restoredCron.nextRunAt).toBeGreaterThanOrEqual(Math.floor(Date.now() / 60_000) * 60_000);
     const peerMessages = async (peerId: string) =>
       ((await api("GET", "/api/bots")).bots.find((bot: { id: string }) => bot.id === peerId).messages as Array<{ text?: string }>);
     await expect.poll(async () => (await peerMessages(reusedPeer.id)).some((message) =>

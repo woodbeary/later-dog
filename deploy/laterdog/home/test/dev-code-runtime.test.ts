@@ -71,6 +71,18 @@ describe("server code pushed to a test home", () => {
     expect(logs).toEqual([]);
   });
 
+  it("never starts a pushed bundle that stopped before it first answered, at a start or as a switch", async () => {
+    const bad = bundle({ "cloud-home-start.js": "crashes" });
+    const store = { devCode: async () => ({ hash: bad.hash, label: "bad" }), devBundle: async () => bad.bytes };
+    const logs: string[] = [];
+    const switched: string[] = [];
+    const watcher = devCodeWatcher({ store, base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: (line: string) => logs.push(line), onCode: async (next: { hash: string }) => { switched.push(next.hash); }, refuse: (hash: string) => hash === bad.hash });
+    expect(await watcher.first()).toBeNull();
+    expect(await watcher.tick()).toBe(false);
+    expect(switched).toEqual([]);
+    expect(logs).toEqual([`pushed server code ${bad.hash.slice(0, 12)} stopped before it first answered here, so it is not started again; push a fixed bundle`]);
+  });
+
   function pushedHome(count: number) {
     const pushes = Array.from({ length: count }, (_, i) => bundle({ "cloud-home-start.js": `code ${i + 1}` }));
     const state = { pointer: pushes[0]!.hash as string | null, quiet: false, clock: 1_000, logs: [] as string[], switched: [] as string[], held: [] as string[], accept: true };
