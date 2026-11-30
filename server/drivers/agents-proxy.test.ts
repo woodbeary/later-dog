@@ -477,6 +477,7 @@ describe("agents-proxy MCP surface", () => {
       "list_shared_computers",
       "shared_computer",
       "vault_secret",
+      "box_share",
       "coordinate_bots",
       "start_tasks",
       "stop_all",
