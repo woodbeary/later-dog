@@ -120,6 +120,26 @@ describe("what a restarting home needs before it serves", () => {
   });
 });
 
+describe("engine programs a home keeps among its files", () => {
+  it("come back after the home serves, first among the rest, since only a dog starting that engine needs them", () => {
+    const entry = (path: string, size: number) => ({ path, type: "file", mode: 0o755, mtimeMs: NOW - DAY, size, chunks: [] });
+    const manifest = { v: 1, entries: [
+      entry(".laterdog/bots.json", 10),
+      entry(".laterdog/tools/runner/linux-x64/versions/abc/.install-complete.json", 234),
+      entry(".laterdog/tools/runner/linux-x64/versions/abc/server.par", 1_880_360_328),
+      entry(".laterdog/attachments/picture.png", 5),
+    ] };
+    const plan = restorePlan(manifest as never, { later: restoresLater(NOW) });
+    expect(plan.boot.files.map((file: { path: string }) => file.path)).toEqual([".laterdog/bots.json"]);
+    const later = plan.later.files.map((file: { path: string }) => file.path);
+    expect(later.slice(0, 2).sort()).toEqual([
+      ".laterdog/tools/runner/linux-x64/versions/abc/.install-complete.json",
+      ".laterdog/tools/runner/linux-x64/versions/abc/server.par",
+    ]);
+    expect(later[2]).toBe(".laterdog/attachments/picture.png");
+  });
+});
+
 describe("a home that serves while the rest comes back", () => {
   it("opens once the files it needs are back, then brings back the rest, every byte exact", async () => {
     const { source, store, manifest } = await savedHome();

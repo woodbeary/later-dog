@@ -67,6 +67,7 @@ const heldTurn = async (bot: { id: string; threadId: string }, text: string): Pr
 };
 const bots = async () => (await api("GET", "/api/bots?messages=0")).body.bots as any[];
 const botState = async (botId: string) => (await bots()).find((bot) => bot.id === botId);
+const homeIdle = async () => (await bots()).every((bot) => !bot.busy && !(bot.tasks ?? []).some((task: any) => task.busy));
 const taskOf = async (botId: string, threadId: string) => (await botState(botId))?.tasks.find((task: any) => task.threadId === threadId);
 const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages as any[];
 const handoffs = (): any[] => {
@@ -322,8 +323,9 @@ describe("coordinate_bots on a teammate", () => {
       release(pm.threadId);
       await expect.poll(async () => (await botState(pm.id)).busy, { timeout: 15_000 }).toBe(false);
     } finally {
-      expect((await api("PUT", "/api/config", { signIn: { admins: [], members: [] } })).status).toBe(200);
       await cleanup([pm.id, qa.id]);
+      await expect.poll(homeIdle, { timeout: 30_000 }).toBe(true);
+      expect((await api("PUT", "/api/config", { signIn: { admins: [], members: [] } })).status).toBe(200);
     }
   }, 60_000);
 
@@ -336,7 +338,9 @@ describe("coordinate_bots on a teammate", () => {
       expect((await api("POST", `/api/bots/${qa.id}/tasks/${qa.threadId}`, {})).status).toBe(200);
       rmSync(join(gates, `${hold.threadId}.gate`), { force: true });
       rmSync(join(gates, `${hold.threadId}.json`), { force: true });
-      expect((await api("POST", `/api/bots/${qa.id}/messages`, { text: "Hold the slot.", threadId: hold.threadId })).status).toBe(202);
+      const holding = await api("POST", `/api/bots/${qa.id}/messages`, { text: "Hold the slot.", threadId: hold.threadId });
+      expect(holding.status).toBe(202);
+      expect(holding.body.queued, JSON.stringify(holding.body)).toBeUndefined();
       await expect.poll(async () => (await taskOf(qa.id, hold.threadId))?.busy, { timeout: 15_000 }).toBe(true);
       const token = await heldTurn(pm, "Hand it to QA.");
       const opened = await coordinated(token, qa.id, "Test it.");
