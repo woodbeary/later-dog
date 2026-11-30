@@ -5613,6 +5613,7 @@ function handoffLine(root: RoomHandoff, name: string): void {
 }
 
 const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
+  stopping: () => companyShutdown,
   needsYou: (node) => syncDelegatedNeedsYou(node),
   longWork: handoffLongWork,
   continued: (old, _root, end) => handoffLine(old, autoContinuedLine(end, roomHandoffLimits(cfg).idleMs)),

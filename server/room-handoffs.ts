@@ -76,6 +76,7 @@ export interface RoomHandoffHooks {
   onAccountWait?(node: RoomHandoff): boolean;
   released?(node: RoomHandoff): void;
   lastWords?(node: RoomHandoff): string | undefined;
+  stopping?(): boolean;
 }
 
 function storedEnd(n: RoomHandoff): RoomHandoff {
@@ -676,6 +677,7 @@ export class RoomHandoffs {
 
   private ended(n: RoomHandoff, run: RunTurn, result: HandoffRunResult): void {
     if (!this.current(n, run)) return;
+    if (!result.ok && this.hooks.stopping?.()) return;
     const { resumed, childCount, startedAt } = run;
     const root = this.root(n);
     n.restarted = undefined;
@@ -704,6 +706,7 @@ export class RoomHandoffs {
     const mine = this.runs.get(n.id);
     if (terminal(n) || (mine && mine !== run) || (!mine && n.status !== "running")) return;
     this.runs.delete(n.id);
+    if (this.hooks.stopping?.()) return;
     n.restarted = undefined;
     const { resumed, childCount, startedAt } = run;
     n.result = String(e).slice(0, 1000);
