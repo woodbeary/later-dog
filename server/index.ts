@@ -1223,16 +1223,6 @@ const historyAudit = historyWriter ? new HistoryAudit({
   log: (line) => console.log(line),
 }) : null;
 if (historyWriter) keepHistoryOutbox(coordinatorSetting.history !== "off");
-if (historyWriter && process.env[MESSAGES_REBUILD_ENV] === "1" && !messagesMirrorReady()) {
-  void rebuildUntilDone({
-    file: join(DATA_DIR, "messages.db"),
-    open: openMessagesFile,
-    chats: () => [...store.knownThreadIds(), ...historyDatabase.read(coveredHistory).keys()],
-    page: (threadId, after, limit) => historyWriter.pageAfter(threadId, after, limit),
-    memory: () => rebuiltMemoryFiles(store.bots.map((bot) => bot.id), (dog) => searchIndex?.memoryFiles(dog) ?? Promise.resolve(null), (dog, path) => stat(join(workspaceDir(dog), path)).catch(() => null)),
-    log: (line) => console.log(line),
-  });
-}
 const objectsHoldEveryChat = () => coordinatorSetting.history === "object-writer" && historyCovers(coordinatorSetting, null);
 const carryNote = CLOUD_HOME ? messagesCarryNoter(join(DATA_DIR, MESSAGES_CARRY_FILE)) : null;
 if (carryNote) {
@@ -4369,6 +4359,16 @@ const store = new Store(
   CLOUD_HOME ? CLOUD_HOME_THREAD_CACHE : {},
 );
 startPhases.mark("boot", "chats loaded");
+if (historyWriter && process.env[MESSAGES_REBUILD_ENV] === "1" && !messagesMirrorReady()) {
+  void rebuildUntilDone({
+    file: join(DATA_DIR, "messages.db"),
+    open: openMessagesFile,
+    chats: () => [...store.knownThreadIds(), ...historyDatabase.read(coveredHistory).keys()],
+    page: (threadId, after, limit) => historyWriter.pageAfter(threadId, after, limit),
+    memory: () => rebuiltMemoryFiles(store.bots.map((bot) => bot.id), (dog) => searchIndex?.memoryFiles(dog) ?? Promise.resolve(null), (dog, path) => stat(join(workspaceDir(dog), path)).catch(() => null)),
+    log: (line) => console.log(line),
+  });
+}
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
