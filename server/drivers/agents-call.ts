@@ -398,6 +398,10 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     const { ok, body } = await apiResponse("/api/internal/tasks/start", { method: "POST", body: JSON.stringify(args) });
     return { text: String(body.text ?? body.error ?? "The tasks could not be started."), ...(ok ? {} : { isError: true }) };
   }
+  if (name === "stop_all") {
+    const { ok, body } = await apiResponse("/api/internal/stop-all", { method: "POST", body: "{}" });
+    return { text: String(body.text ?? body.error ?? "Could not stop the work you started."), ...(ok ? {} : { isError: true }) };
+  }
   if (name === "start_swarm") {
     const { ok, body } = await apiResponse("/api/internal/swarm/start", { method: "POST", body: JSON.stringify(args) });
     return { text: String(body.text ?? body.error ?? "The swarm could not be started."), ...(ok ? {} : { isError: true }) };
@@ -491,6 +495,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       dog: args.dog, action: args.action, requestId: args.request_id, message: args.message, force: args.force,
     }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
+  }
+  if (name === "box_share") {
+    if (args.action !== "share_login" && args.action !== "install_tool") return { text: "box_share takes action share_login or install_tool.", isError: true };
+    const share = args.action === "share_login";
+    const { ok, body } = await apiResponse(share ? "/api/internal/share-login" : "/api/internal/box-tools", {
+      method: "POST",
+      body: JSON.stringify(share ? { site: args.site } : { manager: args.manager, packages: args.packages }),
+    });
+    if (!ok || typeof body.text !== "string") return { text: String(body.error ?? "The personal box did not answer."), isError: true };
+    return { text: body.text, ...(body.isError ? { isError: true } : {}) };
   }
   if (name === "vault_secret") {
     const r = await api("/api/internal/vault-secret", { method: "POST", body: JSON.stringify({ action: args.action, name: args.name, length: args.length, charset: args.charset }) });

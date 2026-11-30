@@ -1,5 +1,7 @@
 
 import { DETACHED_JOB_PROBE } from "./detached-jobs";
+import { PATIENT_BOOT_MS, bootLimit } from "./boot-limit";
+import { type RetireClaim, claimLine, claimRetire } from "./retire-claim";
 import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
 import { DESKTOP_LINK_TTL_SECONDS, signDesktopToken, verifyDesktopToken } from "./desktop-token";
@@ -113,6 +115,8 @@ interface ComputerRecord {
   environment?: RecordEnvironment;
   maintenance?: Maintenance & { at: number; ms: number; exitCode: number };
   builder?: BuildJob;
+  bootWaitMs?: number;
+  retiring?: RetireClaim;
 }
 
 interface RecordEnvironment {
@@ -148,8 +152,6 @@ const DOG_ENV: Record<string, string> = {
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
   NO_AT_BRIDGE: "1",
 };
-const BOOT_TIMEOUT_MS = 5 * MINUTE;
-const START_LOST_MS = BOOT_TIMEOUT_MS + MINUTE;
 export const START_LOST = "The computer did not finish starting.";
 const STOPPED_GRACE_MS = 30_000;
 const VIEWER_HOLD_MS = 20_000;
@@ -249,7 +251,15 @@ export class DogComputer extends DurableObject<Env> {
   private readonly viewers = new Map<WebSocket, WebSocket>();
   private inFlight = 0;
   private engineStreams = 0;
-  private deleting = false;
+  private deletingNow = false;
+
+  private get deleting(): boolean {
+    return this.deletingNow || Boolean(this.load()?.retiring);
+  }
+
+  private set deleting(value: boolean) {
+    this.deletingNow = value;
+  }
   private lifecycle: Promise<unknown> = Promise.resolve();
   private lastActivityWrite = 0;
   private lastPublished = 0;
@@ -431,7 +441,7 @@ export class DogComputer extends DurableObject<Env> {
     return ok(view(record));
   }
 
-  async wake(input: { fullAllowance?: boolean; repository?: string } = {}): Promise<Result<ComputerView>> {
+  async wake(input: { fullAllowance?: boolean; repository?: string; patientBoot?: boolean } = {}): Promise<Result<ComputerView>> {
     return this.serially(async () => {
       await this.recoverStart();
       const found = this.load();
@@ -440,6 +450,10 @@ export class DogComputer extends DurableObject<Env> {
       if ((record.state === "running" || record.state === "starting") && this.ctx.container?.running) {
         return ok(view(this.markActive()!));
       }
+      this.update((r) => {
+        if (input.patientBoot) r.bootWaitMs = PATIENT_BOOT_MS;
+        else delete r.bootWaitMs;
+      });
       await this.offerEnvironment(input.repository);
       const booted = await this.boot();
       return booted.ok ? ok(view(this.load()!)) : booted;
@@ -574,8 +588,12 @@ export class DogComputer extends DurableObject<Env> {
 
   async remove(): Promise<Result<{ deleted: true }>> {
     return this.serially(async () => {
-      const record = this.load();
-      if (!record) return notFound();
+      const found = this.load();
+      if (!found) return notFound();
+      let line = "";
+      const record = this.update((r) => { const claimed = claimRetire(r); line = claimLine(r.id, claimed.claim, claimed.resumed); })!;
+      console.log(line);
+      await this.ctx.storage.setAlarm(Date.now() + MINUTE);
       this.deleting = true;
       try {
         this.closeViewers(4002, "The computer was deleted.");
@@ -588,6 +606,8 @@ export class DogComputer extends DurableObject<Env> {
         this.deleting = false;
       }
       console.log(`laterdog computers: ${record.id} deleted`);
+      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(record.registry ?? "registry")).remove(record.id)
+        .catch((error) => console.error(`laterdog computers: ${record.id} could not leave its listing after its delete: ${describeError(error)}`));
       if (record.kind === TASK_KIND && record.line) {
         await this.env.TASK_LINE.get(this.env.TASK_LINE.idFromName(`task-line:${record.line}`))
           .machineGone(record.id)
@@ -789,6 +809,11 @@ export class DogComputer extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const record = this.load();
     if (!record) return;
+    if (record.retiring) {
+      const removed = await this.remove().catch((error) => ({ ok: false as const, refusal: { status: 500, code: "remove_failed", message: describeError(error) } }));
+      if (!removed.ok && this.load()) await this.ctx.storage.setAlarm(Date.now() + MINUTE);
+      return;
+    }
     try {
       if (record.builder && record.state !== "starting") await this.finishBuild({ key: record.builder.key, outcome: "failed", setupMs: 0, error: "The setup stopped before it finished." });
       else if (record.state === "starting") await this.watchStart(record.generation);
@@ -813,7 +838,7 @@ export class DogComputer extends DurableObject<Env> {
   private async recoverStart(): Promise<void> {
     const record = this.load();
     if (!record || this.deleting || record.state !== "starting" || this.watchingStart) return;
-    if (Date.now() - (record.awakeSince ?? record.createdAt) > START_LOST_MS) {
+    if (Date.now() - (record.awakeSince ?? record.createdAt) > bootLimit(record) + MINUTE) {
       await this.failBoot(record.generation, START_LOST);
       return;
     }
@@ -829,7 +854,7 @@ export class DogComputer extends DurableObject<Env> {
       const record = this.load();
       if (!record || this.deleting || record.generation !== generation || record.state !== "starting") return;
       const elapsed = Date.now() - begun;
-      if (elapsed > BOOT_TIMEOUT_MS) return this.failBoot(generation, `The desktop did not become ready within ${BOOT_TIMEOUT_MS / MINUTE} minutes.`);
+      if (elapsed > bootLimit(record)) return this.failBoot(generation, `The desktop did not become ready within ${bootLimit(record) / MINUTE} minutes.`);
       if (!container.running && elapsed > STOPPED_GRACE_MS) {
         return this.failBoot(generation, record.snapshot ? "The computer stopped while restoring its snapshot." : "The computer stopped while starting.");
       }

@@ -230,6 +230,17 @@ const TOOL_DEFINITIONS = [
     } },
   },
   {
+    name: "box_share",
+    description:
+      "Personal box only. share_login: after you signed in to a site in your box browser, offer that one sign-in to the owner's other dogs there; the owner decides on a card, and only that site's cookies are copied. install_tool: install a listed tool (apt: jq, ripgrep, ffmpeg, pandoc, gh…; npm: typescript, pnpm…) once, read-only, on every dog's PATH; anything else goes in your own home with apt-get install.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
+      action: { type: "string", enum: ["share_login", "install_tool"] },
+      site: { type: "string", maxLength: 253, description: "share_login: the domain, e.g. github.com." },
+      manager: { type: "string", enum: ["apt", "npm"] },
+      packages: { type: "array", maxItems: 10, items: { type: "string", maxLength: 100 } },
+    } },
+  },
+  {
     name: "email_me",
     description: "Email the person who owns this later.dog home, at the email they signed in with. Nobody else can be emailed. Use it when they ask you to email or send them something. Attach text you wrote ({ filename, text }), a file you read yourself as base64 ({ filename, base64 }), or a file on their Mac ({ path }, such as ~/Downloads/invoice.pdf; add computer_id when more than one computer is connected; big files are fetched for you). Attachments together must be at most 3.5 MB; if a file is bigger, say so instead of sending a partial file.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
@@ -353,6 +364,11 @@ const TOOL_DEFINITIONS = [
       }, required: ["title", "instruction"] } },
       gather: { type: "string", minLength: 1, maxLength: 2000 },
     }, required: ["goal", "parts", "gather"] },
+  },
+  {
+    name: "stop_all",
+    description: "When the person says stop or never mind, stop everything you started from this chat: swarm parts, tasks, commands on a computer and work handed to other dogs. Answers what stopped and what did not.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
     name: "list_bots",

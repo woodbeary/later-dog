@@ -36,6 +36,7 @@ import {
   CHECKLIST_IN_REPLY,
   HELPER_BRIEF,
   LONG_WORK,
+  LONG_WORK_REPLAYED,
   NEEDS_PERSON,
   CARD_SHOWS,
   needsPerson,
@@ -43,6 +44,9 @@ import {
   ROUTINE_OFFER,
   SENDING,
   STAY_FREE,
+  SAVE_STATE,
+  SAVE_STATE_REPLAYED,
+  STOP_ALL_FIRST,
   STOP_MEANS_STOP,
   ANSWER_IN_FIRST_SENTENCE,
   PLAN_PROMPT,
@@ -93,11 +97,12 @@ describe("the guidance every dog gets", () => {
     expect(DECIDE_DONT_ASK).toMatch(/a secret, a tap on their device, money, or a preference/);
     expect(EVIDENCE_FIRST).toMatch(/this chat and its files, your memory and past chats .*, connected apps, the web, the signed-in browser, your computer/);
     expect(EVIDENCE_FIRST).toMatch(/ask the person last/);
+    expect(EVIDENCE_FIRST).toMatch(/When a connected app needs signing in, ask for that sign-in; never use the browser or your computer to reach the same account around it\.$/);
     expect(CHECK_WORK).toMatch(/look at visual work yourself at its real size before you show it/);
     expect(CHECK_WORK).toMatch(/say plainly what you verified and what you assumed/);
     expect(CHECK_WORK).toMatch(/^Check your work before calling it done/);
     expect(FINISH_WORK).toMatch(/ordinary obstacles/);
-    for (const line of [ANSWER_FIRST, FINISH_WORK, PLAN_PROMPT, CHECK_WORK, DECIDE_DONT_ASK, EVIDENCE_FIRST, ACTING, needsPerson("claude"), SENDING, STAY_FREE, HELPER_BRIEF, STOP_MEANS_STOP, BETWEEN_DOGS, ROUTINE_OFFER, PRECEDENCE, KEEP_WORKINGS_PRIVATE]) expect(text).toContain(line);
+    for (const line of [ANSWER_FIRST, FINISH_WORK, PLAN_PROMPT, CHECK_WORK, DECIDE_DONT_ASK, EVIDENCE_FIRST, ACTING, needsPerson("claude"), SENDING, STAY_FREE, HELPER_BRIEF, STOP_ALL_FIRST, BETWEEN_DOGS, ROUTINE_OFFER, PRECEDENCE, KEEP_WORKINGS_PRIVATE]) expect(text).toContain(line);
     const background = dogGuidance({ engine: "claude", agents: true, background: true, model: "claude-opus-5-5" });
     expect(background).toContain(HAND_OFF + HAND_OFF_HELD);
     expect(background).not.toContain(STAY_FREE);
@@ -141,6 +146,12 @@ describe("the guidance every dog gets", () => {
     expect(STAY_FREE).not.toMatch(/\bruns\b/);
     expect(HELPER_BRIEF).not.toMatch(/one or two sentences/);
     expect(STOP_MEANS_STOP).toMatch(/stop your helpers and background commands first, and say it has stopped only when nothing is still running/);
+    expect(STOP_ALL_FIRST).toMatch(/^When the person says stop, call stop_all first: it stops the swarm parts, tasks, background commands and other dogs' work you started\./);
+    expect(STOP_ALL_FIRST).toMatch(/say it has stopped only when nothing is still running\.$/);
+    expect(dogGuidance({ engine: "claude", agents: true, model: "claude-opus-5-5" })).toContain(STOP_ALL_FIRST);
+    expect(dogGuidance({ engine: "claude", agents: true, model: "claude-opus-5-5" })).not.toContain(STOP_MEANS_STOP);
+    expect(dogGuidance({ engine: "other", model: "kimi-k2.6" })).toContain(STOP_MEANS_STOP);
+    expect(dogGuidance({ engine: "other", model: "kimi-k2.6" })).not.toContain("stop_all");
     expect(PRECEDENCE).toBe("A tool's description says how to use it; these instructions say when.");
   });
 
@@ -152,6 +163,22 @@ describe("the guidance every dog gets", () => {
     expect(LONG_WORK).toMatch(/never stop or hand work off because the chat is long\.$/);
     expect(LONG_WORK).not.toMatch(/fresh helper/);
     expect(LONG_WORK).not.toMatch(/fresh turn/);
+  });
+
+  it("promises summarizing as a chat fills only to engines that compact inside a turn", () => {
+    for (const engine of ["claude", "codex", "other"] as const) {
+      expect(dogGuidance({ engine, agents: true, model: "x" })).toContain("A long chat is summarized for you as it fills");
+      expect(dogGuidance({ engine, agents: true, model: "x", replaysTranscript: false })).toContain(LONG_WORK);
+    }
+    const included = dogGuidance({ engine: "other", agents: true, model: "kimi-k2.6", replaysTranscript: true });
+    expect(included).toContain(LONG_WORK_REPLAYED);
+    expect(included).not.toContain(LONG_WORK);
+    expect(included).not.toContain("summarized for you as it fills");
+    expect(included).not.toContain("The engine compacts");
+    expect(included).toContain(SAVE_STATE_REPLAYED);
+    expect(LONG_WORK_REPLAYED).toMatch(/A long chat is summarized for you before your next turn; within one turn everything you read stays until the turn ends, and a turn that outgrows the model's room starts again from a summary\./);
+    expect(LONG_WORK_REPLAYED).toMatch(/never stop or hand work off because the chat is long\.$/);
+    expect(dogGuidance({ engine: "other", agents: true, model: "x" })).toContain(SAVE_STATE);
   });
 
   it("makes every dog with tools coordinate large work by itself: keep the judgment, hand off complete briefs, pick models by difficulty, check results", () => {
@@ -253,7 +280,10 @@ describe("the guidance every dog gets", () => {
   });
 
   it("leaves approvals to the person's setting and keeps a yes for hard-to-undo, visible or paid actions", () => {
-    expect(ACTING).toMatch(/Your approval setting alone decides which actions wait for the person's yes; on Full access nothing does, so go ahead\./);
+    expect(ACTING).toMatch(/Your approval setting decides which actions wait for the person's yes\. On Full access almost nothing does, so go ahead;/);
+    expect(ACTING).toMatch(/a payment, a text or email to anyone but the person, and a sign-in only they can do still show them a card\./);
+    expect(ACTING).toMatch(/While a card waits, say it is waiting on their tap, never that it is sent, paid or done\./);
+    expect(ACTING).not.toMatch(/nothing does, so go ahead\./);
     expect(ACTING).toMatch(/pick the sensible option, do it, and say in one line what you chose/);
     expect(ACTING).not.toMatch(/ask first before anything/);
     expect(ACTING.endsWith("Once the person has said yes to a piece of work, do not ask again for the same thing.")).toBe(true);

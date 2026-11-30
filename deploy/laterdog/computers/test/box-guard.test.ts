@@ -87,4 +87,20 @@ describe("the personal box keeps dogs apart", () => {
     const opened = agent.calls.find((call) => call.path === "/desktops/dog-b" && call.method === "POST");
     expect(JSON.parse(opened!.body!)).toEqual({ uid: 30002 });
   });
+
+  it("restarts a box once when several calls find it on an older image at the same time, so the running box keeps the key the object holds", async () => {
+    const { container, instance } = box();
+    container.running = true;
+    const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+    storage.kv.put("box", { person: "person-1", generation: 2, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:older" });
+    let saving = 0;
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { saving += 1; await new Promise((resolve) => setTimeout(resolve, 5)); return { dog }; };
+    const answers = await Promise.all([instance.ensure("person-1"), instance.ensure("person-1"), instance.ensure("person-1")]);
+    expect(answers).toEqual([{ started: true, generation: 3 }, { started: true, generation: 3 }, { started: true, generation: 3 }]);
+    expect(container.starts).toHaveLength(1);
+    expect(saving).toBe(2);
+    expect((container.starts[0] as { env: Record<string, string> }).env.LATERDOG_BOX_KEY).toBe(storage.kv.get<{ key: string }>("box")!.key);
+    expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 3 });
+  });
 });
+

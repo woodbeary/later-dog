@@ -151,6 +151,7 @@ import { ComputerRuns } from "./laterdog/computer-runs.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
 import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
+import { createStopAllRoute, stopChildren, type ChildStopHost, type StopReport } from "./laterdog/stop-children.ts";
 import { createJobWake } from "./laterdog/job-wake.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
@@ -938,7 +939,8 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
-import { boxScreenExec, createBoxScreenRoutes, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { boxScreenExec, createBoxScreenRoutes, onBox, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
@@ -4612,7 +4614,7 @@ function previewSystemPrompt(bot: BotRecord, skillsText: string) {
   });
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
   const built = buildSystemPrompt(persona, bot.soul ?? "", [
-    ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), agents: agentsMounted, model: bot.modelSelection.model, role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
+    ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), replaysTranscript: instance?.adapter.capabilities.replaysTranscript === true, agents: agentsMounted, model: bot.modelSelection.model, role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
       cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),
@@ -6820,7 +6822,7 @@ const stopJobs = createJobStop(computerJobs, {
   append: (threadId, tool) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool }); },
   log: (line) => console.log(`[computer jobs] ${line}`),
 });
-const stopJobsForPerson = (threadId: string) => { void stopJobs(threadId); };
+const stopJobsForPerson = (threadId: string) => { void stopForPerson(threadId); };
 let finishRestartPickup = () => {};
 const restartPickupDone = new Promise<void>((resolve) => { finishRestartPickup = resolve; });
 function teammateCanRun(botId: string, threadId: string): boolean {
@@ -10652,7 +10654,7 @@ async function startTurn(
       const conversation = conversationText(threadId, providerText);
       turnPhases.mark(threadId, "recent work");
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
-        ...guidanceParts({ engine: guidanceEngine(instance.driverKind), agents: Boolean(integrations.agents), model, role: { main: bot.id === store.mainBotId(), title: bot.title },
+        ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model, role: { main: bot.id === store.mainBotId(), title: bot.title },
           background: instance.adapter.capabilities.backgroundWork === true, conversation, kit: homeKit({
           cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
           google: credentialPrompt.includes("gmail_search"),
@@ -12594,7 +12596,7 @@ async function runGroupMemberTurn(
   const roomOwnerGrant = ownerGrantFor(roomTurnApprovalMode(readyBot, threadId, orchestration), threadId);
   const roomOwnerAnswers = ownerAnswersFor(readyBot.id, roomTurnApprovalMode(readyBot, threadId, orchestration), threadId);
   const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
-    ...guidanceParts({ engine: guidanceEngine(instance.driverKind), agents: Boolean(integrations.agents), model: instance.instanceId === readyBot.modelSelection.instanceId ? readyBot.modelSelection.model : instance.models.default, role: { main: readyBot.id === store.mainBotId(), title: readyBot.title }, conversation: conversationText(threadId, ""), kit: homeKit({
+    ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model: instance.instanceId === readyBot.modelSelection.instanceId ? readyBot.modelSelection.model : instance.models.default, role: { main: readyBot.id === store.mainBotId(), title: readyBot.title }, conversation: conversationText(threadId, ""), kit: homeKit({
       cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),
@@ -15284,7 +15286,33 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
     run: (taskThreadId, instruction) => startTurn(sender.id, instruction, { threadId: taskThreadId }),
   }),
 }));
-installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg) });
+const swarms = installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged });
+const helpersOutsideSwarms = helpersWorkingIn;
+helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
+const childStop: ChildStopHost = {
+  stopSwarms: (botId, threadId) => swarms.stopFrom(botId, threadId),
+  childTasks: (botId, threadId) => store.tasks(botId)
+    .filter((task) => !task.archivedAt && task.openedBy?.kind === "work" && task.openedBy.botId === botId && task.openedBy.threadId === threadId)
+    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), personWrote: store.messagesTail(task.threadId, 200).messages.filter((message) => message.role === "user").length > 1 })),
+  stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person"),
+  stopJobs,
+  stopTeammates: (threadId, byName) => roomHandoffs.outstandingDirect(threadId).map((node) => {
+    const running = node.status !== "queued";
+    roomHandoffs.cancelTree(node, `${byName} stopped this before it finished.`, "cancelled", "interrupted");
+    return { name: store.bot(node.botId)?.name ?? "A teammate", running };
+  }),
+  changed: announceHelpersChanged,
+  note: (threadId, line) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); },
+  log: (line) => console.log(`[stop] ${line}`),
+};
+function stopForPerson(threadId: string): Promise<StopReport | undefined> {
+  const dog = store.botByThread(threadId);
+  return dog ? stopChildren(childStop, dog, threadId, "person").catch((error: Error) => { console.warn(`[stop] ${threadId}: ${error.message}`); return undefined; }) : Promise.resolve(undefined);
+}
+INTERNAL_ROUTES.push(createStopAllRoute({
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
+  stop: (dog, threadId) => stopChildren(childStop, dog, threadId, "dog"),
+}));
 function accountUsageInputs(): AccountUsageInput[] {
   const plans = new Map(planAccountsFromInstances(instanceConfigs(cfg)).map((account) => [account.id, account]));
   const accounts = batteryAccounts();
@@ -15413,6 +15441,13 @@ INTERNAL_ROUTES.push(createVaultSecretRoute({
   by: (senderId) => store.bot(senderId)?.name ?? "a dog",
   list: () => vaultStore.secrets().filter((item) => !isGoogleAccountItem(item.site)).map((item) => ({ name: item.site, ...(item.createdBy ? { createdBy: item.createdBy } : {}), updatedAt: item.updatedAt })),
   save: (name, value, by) => ({ replaced: vaultStore.saveSecret(name, value, by).replaced }),
+}));
+
+INTERNAL_ROUTES.push(createBoxSharedRoutes({
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
+  onBox,
+  ask: (sender, threadId, site, signal) => askPersonFirst(sender, threadId, { tool: "mcp__agents__share_login", input: { url: `https://${site}` } },
+    { id: "deletes-or-shares", ask: shareQuestion(sender.name, site), refusal: `later.dog did not share ${site}: sharing a sign-in always needs the person's yes. Ask them in the chat first.` }, signal),
 }));
 
 INTERNAL_ROUTES.push(createExecutionAdviceRoute({
