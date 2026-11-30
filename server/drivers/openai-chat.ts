@@ -214,6 +214,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     done: Promise<void>;
     approval: ReturnType<typeof createChatToolApproval>;
     asides: { text: string; onRead?: () => void }[];
+    ending: boolean;
   }>();
   const reasoningReplayRejected = new Set<string>();
 
@@ -490,7 +491,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     });
     let resolveDone!: () => void;
     const done = new Promise<void>((resolve) => { resolveDone = resolve; });
-    const turnEntry = { abort, turnId, done, approval, asides: [] as { text: string; onRead?: () => void }[] };
+    const turnEntry = { abort, turnId, done, approval, asides: [] as { text: string; onRead?: () => void }[], ending: false };
     active.set(turn.threadId, turnEntry);
     emit({ ...base(turn.threadId, turnId), type: "turn.started" });
     emit({ ...base(turn.threadId, turnId), type: "session.started", sessionId: null, model });
@@ -620,6 +621,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               continue;
             }
             ok = true;
+            turnEntry.ending = true;
             break;
           }
           if (!tools.definitions.length) throw new ChatProtocolError("provider returned tool calls, but no tools are available for this turn");
@@ -725,6 +727,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         stopReason = abort.signal.aborted ? "interrupted" : stopReason ?? "error";
         failure = safeText(asError(value).message).slice(0, 2_000);
       } finally {
+        turnEntry.ending = true;
         approval.close();
         let cleanupFailed = false;
         try { await tools?.close(); }
@@ -799,7 +802,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         active.get(threadId)?.approval.answer(requestId, decision.behavior, decision.message) ?? "unavailable",
       steer: async (threadId, text, _images, onRead) => {
         const running = active.get(threadId);
-        if (!running) return "refused";
+        if (!running || running.ending || running.abort.signal.aborted) return "refused";
         running.asides.push({ text, onRead });
         return "steered";
       },

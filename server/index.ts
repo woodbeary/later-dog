@@ -396,6 +396,7 @@ import {
   settleHeldSteeredQueue,
 } from "./steer-queue.ts";
 import { adoptSteeredMessage, setSteerQueueSink, steeredItems, type SteerQueueItem } from "./steer-queue.ts";
+import { UnreadSteers } from "./laterdog/unread-steers.ts";
 import { ObjectQueue, reconcileRow, slotsByDog, type ObjectSlot } from "./laterdog/object-queue.ts";
 import {
   cancelChannelMessage,
@@ -3660,6 +3661,7 @@ async function stopThreadTurn(botId: string, threadId: string, by: "person" | "a
     return;
   }
   if (by === "person") handoffs.stoppedByPerson(threadId);
+  if (by === "person") unreadSteers.withdraw(threadId);
   if (by === "person") workSignals.stopRequested(threadId);
   await interruptDirectThread(botId, threadId, { by });
 }
@@ -9186,18 +9188,49 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
   return promptWithReply(text, replyTo, cfg.profile?.name?.trim() || "User");
 }
 
+const unreadSteers = new UnreadSteers();
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) {
+    const engineKeeps = (event.providerInstanceId ? registry.get(event.providerInstanceId) : undefined)?.adapter.capabilities.replaysTranscript !== true;
+    const outcome = `${event.ok ? "ok" : event.stopReason ?? "failed"}${engineKeeps ? ", left with the engine, which keeps its own session" : ""}`;
+    unreadSteers.turnEnded(event.threadId, outcome, (ids) => engineKeeps ? 0 : rescueUnreadSteers(event.threadId, ids));
+  }
+});
+
+function rescueUnreadSteers(threadId: string, ids: readonly string[]): number {
+  const bot = store.botByThread(threadId);
+  if (!bot || !store.taskByThread(bot.id, threadId)) return 0;
+  const messages = store.messagesFor(threadId);
+  let rescued = 0;
+  for (const id of ids) {
+    const message = messages.find((candidate) => candidate.id === id && candidate.role === "user");
+    if (!message?.text) continue;
+    const replyTo = message.replyToId ? messages.find((candidate) => candidate.id === message.replyToId) : undefined;
+    if (adoptSteeredMessage(bot.id, threadId, {
+      messageId: newId(), landedId: message.id, text: message.text, prompt: directPrompt(message.text, replyTo),
+      replyToId: message.replyToId, sendId: message.sendId, peerAsk: message.peerAsk, sender: message.sender,
+      queuedAt: message.at, ...(message.via ? { via: message.via } : {}),
+    })) rescued += 1;
+  }
+  if (rescued) queueMicrotask(drainQueuedSends);
+  return rescued;
+}
+
 function steerReceipt(threadId: string) {
   let readAt: number | undefined;
   let bound: readonly string[] = [];
+  let forget = () => {};
   const mark = (messageId: string) => store.patchMessage(threadId, messageId, { readAt });
   return {
     onRead: () => {
       if (readAt !== undefined) return;
       readAt = Date.now();
+      forget();
       for (const messageId of bound) mark(messageId);
     },
     bind: (messages: Message[]): Message[] => {
       bound = messages.map((message) => message.id);
+      if (readAt === undefined) forget = unreadSteers.accepted(threadId, bound);
       return readAt === undefined ? messages : messages.map((message) => mark(message.id) ?? message);
     },
   };
@@ -9443,6 +9476,7 @@ function drainQueuedSends() {
     (botId, threadId) => threadBusy(botId, threadId) || botAtThreadCapacity(botId) || Boolean(activeGroupTurnForBot(botId))
       || queuedStarts.blocks(botId, threadId, () => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).map((task) => task.threadId), maxConcurrentBotThreads(cfg))
       || parksBehindCoordination(botId, threadId) || chatWaitsForAccount(threadId) || heldForSwitchedOff(threadId) || awaitingPickup.has(threadId),
+    (threadId, messageId) => store.messagesFor(threadId).find((message) => message.id === messageId),
   );
 }
 
@@ -20618,6 +20652,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (snapshot.phase === "settled") throw requestConflict("This request has already settled");
       owner.stopped = true;
       handoffs.stoppedByPerson(threadId);
+      unreadSteers.withdraw(threadId);
       await interruptDirectThread(m[1], threadId, { by: "person" });
       return json(res, 200, { ok: true, outcome: "stopped" });
     }
@@ -21092,6 +21127,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 409, { error: "the dog switched tasks before it could be interrupted" });
       }
       if (!fromLocalTools(auth)) handoffs.stoppedByPerson(expectedThreadId ?? bot.threadId);
+      if (!fromLocalTools(auth)) unreadSteers.withdraw(expectedThreadId ?? bot.threadId);
       if (!fromLocalTools(auth)) stopJobsForPerson(expectedThreadId ?? bot.threadId);
       await interruptDirectThread(bot.id, expectedThreadId ?? bot.threadId, { by: fromLocalTools(auth) ? "api" : "person" });
       return json(res, 200, { ok: true });
