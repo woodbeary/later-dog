@@ -25,7 +25,7 @@ Nothing merges to `main` until a complete `pnpm gate` run (`scripts/merge-gate.m
 clean checkout of the branch, with `origin/main` fetched and merged in, ends with the line
 `VERDICT: PASS` and nothing after `PASS` but the commits, and exits 0. The gate runs typecheck,
 lint, the desktop node tests, the broker tests, the
-packaged-server check, the vitest suite in eight parts, and the tests in `deploy/laterdog/home`,
+packaged-server check, the vitest suite in sixteen parts, and the tests in `deploy/laterdog/home`,
 `cloudflare/control-plane` and `deploy/laterdog/computers`. A run with `LATERDOG_GATE_OFFLINE=1`,
 `LATERDOG_GATE_NO_BROWSER=1` or a non-empty `LATERDOG_GATE_UNAVAILABLE` ends with
 `VERDICT: PASS WITH GAPS` and names each gap; it qualifies only together with a second run, on a

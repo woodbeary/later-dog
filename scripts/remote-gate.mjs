@@ -26,7 +26,7 @@ export const MACHINE_PREP = [
 export const WITHOUT_PRIVILEGES = "setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all --";
 
 const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "control-plane": 90, computers: 150 };
-const SUITE_SECONDS = 900;
+const SUITE_SECONDS = Math.round(7200 / SHARDS);
 
 export function estimatedSeconds(name) {
   return name.startsWith("suite ") ? SUITE_SECONDS : ESTIMATED_SECONDS[name] ?? 60;

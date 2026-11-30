@@ -22,15 +22,15 @@ function partsFor(plan: ReturnType<typeof planParts>, change: (name: string) => 
 }
 
 describe("remote merge gate", () => {
-  it("deals every gate step to exactly one machine, one suite part to each of eight machines", () => {
+  it("deals every gate step to exactly one machine, one suite part to each of sixteen machines", () => {
     const steps = gateSteps();
-    const plan = planParts(steps, 8);
-    expect(plan).toHaveLength(8);
+    const plan = planParts(steps, 16);
+    expect(plan).toHaveLength(16);
     expect(plan.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
     for (const part of plan) expect(part.names.filter((name) => name.startsWith("suite "))).toHaveLength(1);
     const two = planParts(steps, 2);
     expect(two.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
-    expect(two.map((part) => part.names.filter((name) => name.startsWith("suite ")).length)).toEqual([4, 4]);
+    expect(two.map((part) => part.names.filter((name) => name.startsWith("suite ")).length)).toEqual([8, 8]);
     expect(planParts(steps, 50)).toHaveLength(steps.length);
   });
 
@@ -41,7 +41,7 @@ describe("remote merge gate", () => {
   });
 
   it("reads the branch and the number of machines, and refuses anything else", () => {
-    expect(parseRemoteArgs(["claude/x"]).options).toMatchObject({ target: "claude/x", machines: 8 });
+    expect(parseRemoteArgs(["claude/x"]).options).toMatchObject({ target: "claude/x", machines: 16 });
     expect(parseRemoteArgs(["claude/x", "--machines", "4"]).options).toMatchObject({ machines: 4 });
     expect(parseRemoteArgs([]).error).toMatch(/needs a branch/);
     expect(parseRemoteArgs(["--machines", "4"]).error).toMatch(/needs a branch/);
@@ -50,14 +50,14 @@ describe("remote merge gate", () => {
   });
 
   it("passes only when every machine passed every step it was given, on the same commits", () => {
-    const plan = planParts(gateSteps(), 8);
+    const plan = planParts(gateSteps(), 16);
     const good = combineResults(partsFor(plan));
     expect(good.results.map((result) => result.name)).toEqual(["origin/main merged", ...gateSteps().map((step) => step.name)]);
     expect(good.commits).toEqual(commits());
     expect(verdict(good.results, { commits: good.commits }).label).toBe("PASS");
     expect(formatVerdict(good.results, { commits: good.commits }).split("\n").at(-1)).toBe("VERDICT: PASS  head abc1234, origin/main def5678");
 
-    const broken = combineResults(partsFor(plan, (name) => (name === "suite 3/8" ? { failed: true, failing: ["server/x.test.ts"] } : {})));
+    const broken = combineResults(partsFor(plan, (name) => (name === "suite 3/16" ? { failed: true, failing: ["server/x.test.ts"] } : {})));
     expect(verdict(broken.results).label).toBe("FAIL");
     expect(verdict(broken.results).failing).toEqual(["server/x.test.ts"]);
 
@@ -73,7 +73,7 @@ describe("remote merge gate", () => {
     expect(combineResults(split).results[0]).toMatchObject({ failed: true });
     expect(combineResults(split).results[0].note).toMatch(/different commits/);
 
-    const browserless = partsFor(plan, (name) => (name === "suite 5/8" ? { skippedNoBrowser: ["scripts/testing/a-ui.e2e.test.ts"] } : {}));
+    const browserless = partsFor(plan, (name) => (name === "suite 5/16" ? { skippedNoBrowser: ["scripts/testing/a-ui.e2e.test.ts"] } : {}));
     expect(verdict(combineResults(browserless).results).label).toBe("FAIL");
     expect(verdict(combineResults(browserless).results, { noBrowser: true }).label).toBe("PASS WITH GAPS");
   });
@@ -91,18 +91,18 @@ describe("remote merge gate", () => {
     const shown = [
       base(),
       ok("typecheck", "check"),
-      { ...ok("suite 3/8"), code: 1, failed: true, failing: ["server/a.test.ts", "server/b.test.ts"], skippedNoBrowser: ["scripts/testing/x-ui.e2e.test.ts"], note: "Test Files 2 failed | 9 passed (11); Tests 2 failed | 40 passed (42)" },
+      { ...ok("suite 3/16"), code: 1, failed: true, failing: ["server/a.test.ts", "server/b.test.ts"], skippedNoBrowser: ["scripts/testing/x-ui.e2e.test.ts"], note: "Test Files 2 failed | 9 passed (11); Tests 2 failed | 40 passed (42)" },
       { name: "edge", kind: "vitest", code: null, failed: true, failing: ["edge (deploy/laterdog/home/node_modules is missing)"], skippedNoBrowser: [], note: "deploy/laterdog/home/node_modules is missing" },
     ];
     const text = formatVerdict(shown, { commits: commits() });
-    const read = resultsFromVerdict(text, ["typecheck", "suite 3/8", "edge"], { "03-suite-3-8.log": " FAIL  server/a.test.ts > x\n FAIL  server/b.test.ts > y\n" });
+    const read = resultsFromVerdict(text, ["typecheck", "suite 3/16", "edge"], { "03-suite-3-16.log": " FAIL  server/a.test.ts > x\n FAIL  server/b.test.ts > y\n" });
     expect(read.commits).toEqual(commits());
-    expect(read.results.map((result) => [result.name, result.code, result.failed])).toEqual([["origin/main merged", 0, false], ["typecheck", 0, false], ["suite 3/8", 1, true], ["edge", null, true]]);
+    expect(read.results.map((result) => [result.name, result.code, result.failed])).toEqual([["origin/main merged", 0, false], ["typecheck", 0, false], ["suite 3/16", 1, true], ["edge", null, true]]);
     expect(read.results[2].failing).toEqual(["server/a.test.ts", "server/b.test.ts"]);
     expect(read.results[2].skippedNoBrowser).toEqual(["scripts/testing/x-ui.e2e.test.ts"]);
     expect(read.results[3].failing).toEqual(["edge (deploy/laterdog/home/node_modules is missing)"]);
-    const plan = planParts(gateSteps(), 8);
-    const parts = partsFor(plan).map((part) => (part.names.includes("suite 3/8") ? { ...part, names: ["typecheck", "suite 3/8", "edge"], ...read } : { ...part, results: part.results.filter((result) => !["typecheck", "edge"].includes(result.name)) }));
+    const plan = planParts(gateSteps(), 16);
+    const parts = partsFor(plan).map((part) => (part.names.includes("suite 3/16") ? { ...part, names: ["typecheck", "suite 3/16", "edge"], ...read } : { ...part, results: part.results.filter((result) => !["typecheck", "edge"].includes(result.name)) }));
     const joined = verdict(combineResults(parts).results);
     expect(joined.label).toBe("FAIL");
     expect(joined.failing).toEqual(["server/a.test.ts", "server/b.test.ts", "edge (deploy/laterdog/home/node_modules is missing)"]);
@@ -110,11 +110,11 @@ describe("remote merge gate", () => {
   });
 
   it("reads the commits from a machine's partial verdict, so the joined verdict names the head and main it tested", () => {
-    const text = formatVerdict([base(), ok("suite 1/8"), ok("edge")], { partial: true, commits: commits("e2279270", "051dc229") });
+    const text = formatVerdict([base(), ok("suite 1/16"), ok("edge")], { partial: true, commits: commits("e2279270", "051dc229") });
     expect(text.split("\n").at(-1)).toMatch(/^VERDICT: PARTIAL  head e2279270, origin\/main 051dc229 \(ran only/);
-    const read = resultsFromVerdict(text, ["suite 1/8", "edge"]);
+    const read = resultsFromVerdict(text, ["suite 1/16", "edge"]);
     expect(read.commits).toEqual(commits("e2279270", "051dc229"));
-    const plan = planParts(gateSteps(), 8);
+    const plan = planParts(gateSteps(), 16);
     const parts = partsFor(plan).map((part) => ({ ...part, commits: commits("e2279270", "051dc229") }));
     const joined = combineResults(parts);
     expect(formatVerdict(joined.results, { commits: joined.commits }).split("\n").at(-1)).toBe("VERDICT: PASS  head e2279270, origin/main 051dc229");
@@ -158,17 +158,17 @@ describe("remote merge gate", () => {
   });
 
   it("runs the steps it was given with the browser tests on, or names the gap when told there is no browser", () => {
-    const common = { repository: "https://example.invalid/r.git", head: "a".repeat(40), main: "b".repeat(40), mergedAt: 1, names: ["suite 1/8", "edge"], run: "0a1b2c3d", part: 1, unavailable: [] };
+    const common = { repository: "https://example.invalid/r.git", head: "a".repeat(40), main: "b".repeat(40), mergedAt: 1, names: ["suite 1/16", "edge"], run: "0a1b2c3d", part: 1, unavailable: [] };
     const script = partScript({ ...common, noBrowser: false });
     expect(script).toContain(`${UI_TESTS_ON}=1`);
     expect(script).not.toContain("LATERDOG_GATE_NO_BROWSER");
     expect(script).toContain("setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- env ");
-    expect(script).toMatch(/--bounding-set=-all -- env .* node scripts\/merge-gate\.mjs --only 'suite 1\/8,edge'/);
+    expect(script).toMatch(/--bounding-set=-all -- env .* node scripts\/merge-gate\.mjs --only 'suite 1\/16,edge'/);
     expect(script.indexOf("sudo -n chown 0:0 /")).toBeLessThan(script.indexOf("node scripts/merge-gate.mjs"));
     expect(script).toContain("(cd 'deploy/laterdog/home' && pnpm install --ignore-workspace --frozen-lockfile)");
     expect(script).not.toContain("deploy/laterdog/computers");
     expect(script).toContain("apt-get install -y -qq --no-install-recommends cargo");
-    expect(partScript({ ...common, names: ["suite 1/8", "computers"], noBrowser: false })).not.toContain("apt-get");
+    expect(partScript({ ...common, names: ["suite 1/16", "computers"], noBrowser: false })).not.toContain("apt-get");
     const without = partScript({ ...common, noBrowser: true });
     expect(without).toContain("LATERDOG_GATE_NO_BROWSER=1");
     expect(without).not.toContain(UI_TESTS_ON);
