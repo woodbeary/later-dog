@@ -396,6 +396,7 @@ import {
   settleHeldSteeredQueue,
 } from "./steer-queue.ts";
 import { adoptSteeredMessage, setSteerQueueSink, steeredItems, type SteerQueueItem } from "./steer-queue.ts";
+import { UnreadSteers } from "./laterdog/unread-steers.ts";
 import { ObjectQueue, reconcileRow, slotsByDog, type ObjectSlot } from "./laterdog/object-queue.ts";
 import {
   cancelChannelMessage,
@@ -9186,18 +9187,26 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
   return promptWithReply(text, replyTo, cfg.profile?.name?.trim() || "User");
 }
 
+const unreadSteers = new UnreadSteers();
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) unreadSteers.turnEnded(event.threadId, event.ok ? "ok" : event.stopReason ?? "failed");
+});
+
 function steerReceipt(threadId: string) {
   let readAt: number | undefined;
   let bound: readonly string[] = [];
+  let forget = () => {};
   const mark = (messageId: string) => store.patchMessage(threadId, messageId, { readAt });
   return {
     onRead: () => {
       if (readAt !== undefined) return;
       readAt = Date.now();
+      forget();
       for (const messageId of bound) mark(messageId);
     },
     bind: (messages: Message[]): Message[] => {
       bound = messages.map((message) => message.id);
+      if (readAt === undefined) forget = unreadSteers.accepted(threadId, bound);
       return readAt === undefined ? messages : messages.map((message) => mark(message.id) ?? message);
     },
   };
