@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { terminalTurnPatch, turnResults } from "./turn-results.ts";
+import { terminalTurnPatch, turnOutcome, turnResults } from "./turn-results.ts";
 import { claudeToolTouch, codexToolTouch, writtenChange } from "./tool-touches.ts";
 import { pullRequestLink, TurnTouches } from "./turn-touches.ts";
 
@@ -144,5 +144,12 @@ describe("the turn's final message", () => {
   it("carries the results beside what ran", () => {
     const results = { commands: 2 };
     expect(terminalTurnPatch(false, { model: "m" }, results)).toEqual({ turnSucceeded: false, ran: { model: "m" }, results });
+  });
+
+  it("marks a turn that carried on elsewhere as moved, not failed", () => {
+    expect(terminalTurnPatch(false, undefined, undefined, true)).toEqual({ turnMoved: true });
+    expect(turnOutcome(false, true)).toEqual({ turnMoved: true });
+    expect(turnOutcome(true, true)).toEqual({ turnSucceeded: true });
+    expect(turnOutcome(false, false)).toEqual({ turnSucceeded: false });
   });
 });

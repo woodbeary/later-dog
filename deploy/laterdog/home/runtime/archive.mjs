@@ -1,27 +1,36 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { constants } from "node:fs";
-import { chmod, lchown, link, lstat, mkdir, open, rm, unlink, utimes } from "node:fs/promises";
+import { chmod, lchown, link, lstat, mkdir, open, rm, statfs, unlink, utimes } from "node:fs/promises";
 import { dirname, join, normalize, relative } from "node:path";
+import { previousBackupHandler } from "./previous-backup.mjs";
 import { CHUNK_BYTES } from "./sync.mjs";
 
 export const ARCHIVE_VERSION = 1;
 export const ARCHIVE_ROOTS = [".laterdog/events/", ".laterdog/native/", ".laterdog/tool-results/", ".laterdog/checkpoints/"];
 export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PROVIDER_FOLDER = "[A-Za-z0-9_][A-Za-z0-9_-]{0,127}";
 const SESSION_NAME = "[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}";
-export const SESSION_PATH = new RegExp(`^(?:\\.claude|\\.laterdog/providers/[A-Za-z0-9_][A-Za-z0-9_-]{0,127})/projects/[A-Za-z0-9-]{1,255}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[.]jsonl|/(?:${SESSION_NAME}/){0,2}${SESSION_NAME})$`);
+const SESSION_UUID = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+export const CLAUDE_SESSION_PATH = new RegExp(`^(?:\\.claude|\\.laterdog/providers/${PROVIDER_FOLDER})/projects/[A-Za-z0-9-]{1,255}/${SESSION_UUID}(?:[.]jsonl|/(?:${SESSION_NAME}/){0,2}${SESSION_NAME})$`);
+const CODEX_ROOT = `(?:\\.codex|\\.laterdog/providers/(?:${PROVIDER_FOLDER}|hosted/codex|(?:chatgpt-plan|company)/${PROVIDER_FOLDER}/codex))`;
+export const CODEX_SESSION_PATH = new RegExp(`^${CODEX_ROOT}/(?:sessions/\\d{4}/\\d{2}/\\d{2}|archived_sessions(?:/\\d{4}/\\d{2}/\\d{2})?)/rollout-[A-Za-z0-9_.-]{1,80}-${SESSION_UUID}[.]jsonl$`);
+export const SESSION_PATH = new RegExp(`^(?:${CLAUDE_SESSION_PATH.source.slice(1, -1)}|${CODEX_SESSION_PATH.source.slice(1, -1)})$`);
 export const LOG_PATH = /^[.]laterdog\/(?:events|native)\/[A-Za-z0-9_-]{8,200}[.]ndjson$/;
 export const MAX_SESSIONS = 200;
 const LEGACY_SESSION_ROOT = ".claude/projects/";
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_PATHS = 2000;
 export const MAX_NEEDLES = 50;
+export const MAX_HISTORY = 3;
+export const RESTORE_KEEP_FREE_BYTES = 512 * 1024 * 1024;
+export const NO_ROOM_TO_RESTORE = "The home's disk is too full to bring these files back now; they stay safe in storage and come back once there is room.";
 const RESTORING_PREFIX = ".laterdog-restoring-";
 const HASH = /^[a-f0-9]{64}$/;
 const NEEDLE = /^[A-Za-z0-9_.-]{8,200}$/;
 
 export function archivable(path) {
-  return safeRelative(path) && (SESSION_PATH.test(path) || ARCHIVE_ROOTS.some((root) => path.startsWith(root) && path.length > root.length));
+  return safeRelative(path) && (CLAUDE_SESSION_PATH.test(path) || CODEX_SESSION_PATH.test(path) || ARCHIVE_ROOTS.some((root) => path.startsWith(root) && path.length > root.length));
 }
 
 function indexable(path) {
@@ -37,7 +46,8 @@ function safeRelative(path) {
 }
 
 export function sessionOf(path) {
-  return archivable(path) ? SESSION_PATH.exec(path)?.[1] ?? null : null;
+  if (!archivable(path)) return null;
+  return CLAUDE_SESSION_PATH.exec(path)?.[1] ?? CODEX_SESSION_PATH.exec(path)?.[1] ?? null;
 }
 
 export function parseIndex(input) {
@@ -95,16 +105,36 @@ async function writeAll(handle, bytes, position) {
   return position + written;
 }
 
-export function createArchiver({ root, store, owner = null, log = () => {}, now = Date.now, canRemove = async () => true }) {
+async function diskFree(root) {
+  const disk = await statfs(root);
+  return Number(disk.bavail) * Number(disk.bsize);
+}
+
+export function createArchiver({ root, store, owner = null, log = () => {}, now = Date.now, canRemove = async () => true, archiveCodexSessions = false, previousBackupSecret=process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, freeBytes = () => diskFree(root) }) {
   let index = null;
-  let queue = Promise.resolve();
+  const highQueue = [];
+  const lowQueue = [];
+  let active = false;
   const counts = { archivedFiles: 0, archivedBytes: 0, sessionFiles: 0, sessionBytes: 0, restoredFiles: 0, restoredBytes: 0, failedFiles: 0 };
 
-  const serial = (work) => {
-    const next = queue.then(work, work);
-    queue = next.catch(() => undefined);
-    return next;
+  const drain = () => {
+    if (active) return;
+    const job = highQueue.shift() ?? lowQueue.shift();
+    if (!job) return;
+    active = true;
+    Promise.resolve()
+      .then(job.work)
+      .then(job.resolve, job.reject)
+      .finally(() => {
+        active = false;
+        drain();
+      });
   };
+
+  const serial = (work, priority = "low") => new Promise((resolve, reject) => {
+    (priority === "high" ? highQueue : lowQueue).push({ work, resolve, reject });
+    drain();
+  });
 
   const load = async () => {
     if (!index) index = parseIndex(await store.archiveIndex());
@@ -152,7 +182,7 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     const results = [];
     const ready = [];
     for (const path of paths) {
-      if (!archivable(path)) {
+      if (!archivable(path) || (!archiveCodexSessions && CODEX_SESSION_PATH.test(path))) {
         results.push({ path, skipped: "refused" });
         continue;
       }
@@ -171,7 +201,7 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
       for (const { path, entry } of ready) {
         const prior = current.entries[path];
         const { history = [], ...version } = prior ?? {};
-        next.entries[path] = prior ? { ...entry, history: [...history, version] } : entry;
+        next.entries[path] = prior ? { ...entry, history: [...history, version].slice(-MAX_HISTORY) } : entry;
       }
       await store.putArchiveIndex(next);
       const saved = parseIndex(await store.archiveIndex());
@@ -275,6 +305,7 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     let restored = 0;
     let bytes = 0;
     let failed = 0;
+    let refused = 0;
     if (!matches.length) return { restored, bytes, failed, paths: [] };
     const next = { version: ARCHIVE_VERSION, entries: { ...current.entries } };
     const paths = [];
@@ -283,6 +314,11 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
         const existing = await lstat(join(root, path)).catch(() => null);
         if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("unsafe restore target");
         if (!existing) {
+          const free = await freeBytes().catch(() => Number.POSITIVE_INFINITY);
+          if (free - entry.size < RESTORE_KEEP_FREE_BYTES) {
+            refused += 1;
+            continue;
+          }
           await bringBack(path, entry);
           restored += 1;
           bytes += entry.size;
@@ -302,8 +338,9 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     } catch (error) {
       log(`could not record restored files: ${error.message}`);
     }
-    return { restored, bytes, failed, paths };
-  });
+    if (refused) log(`kept ${refused} archived file(s) in storage: the disk is too full to bring them back now`);
+    return { restored, bytes, failed: failed + refused, paths, ...(refused ? { refused, reason: NO_ROOM_TO_RESTORE } : {}) };
+  }, "high");
 
 
   const status = () => serial(async () => {
@@ -323,9 +360,9 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
       }
     }
     return { files, bytes, paths, sessions, ...counts };
-  });
+  }, "high");
 
-  return { archive, restore, restoreSessions, status };
+  return { archive, restore, restoreSessions, status, previousBackup: previousBackupHandler(store,previousBackupSecret) };
 }
 
 function authorized(request, token) {
@@ -363,6 +400,7 @@ export function archiveHandler(archiver, token) {
     try {
       if (!token || !authorized(request, token)) return reply(401, { error: "unauthorized" });
       const path = new URL(request.url ?? "/", "http://archive").pathname;
+      if (path.startsWith("/previous-cloud/") && archiver.previousBackup) return await archiver.previousBackup(path,request,response);
       if (request.method === "GET" && path === "/status") return reply(200, await archiver.status());
       if (request.method === "POST" && path === "/archive") return reply(200, await archiver.archive(strings((await body(request)).paths, MAX_PATHS)));
       if (request.method === "POST" && path === "/restore-logs") {

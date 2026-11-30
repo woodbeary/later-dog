@@ -31,7 +31,7 @@ type ChatRequest = {
 };
 
 const CONTEXT_NOTE = "Context from later.dog updated since this conversation started; it replaces any earlier copy:";
-const MEMORY = "Your memory (MEMORY.md):\n# Memory\n- Fixture prefers concise replies.";
+const MEMORY = "Your memory (MEMORY.md):\n- Fixture prefers concise replies.";
 const AVAILABILITY = "Team availability";
 function delivered(request: ChatRequest) {
   const system = request.messages.find((message) => message.role === "system")?.content ?? "";

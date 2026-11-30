@@ -48,6 +48,7 @@ export interface AdmissionMessage {
   engineCanSteer?: boolean;
   engineSteersImages?: boolean;
   waitsForTurn?: boolean;
+  queuedAhead?: boolean;
   isQueueHead?: boolean;
   speakerPresent?: boolean;
 }
@@ -75,7 +76,7 @@ export function admit(
 ): AdmissionDecision {
   switch (surface) {
     case "direct-busy": {
-      const steerable = !message.waitsForTurn && (!message.carriesImages || message.engineSteersImages === true) && !message.pendingComputerSelection && message.engineCanSteer === true;
+      const steerable = !message.waitsForTurn && !message.queuedAhead && (!message.carriesImages || message.engineSteersImages === true) && !message.pendingComputerSelection && message.engineCanSteer === true;
       return steerable ? { action: "steer" } : { action: "queue" };
     }
     case "direct": {
@@ -112,4 +113,22 @@ export function admit(
       return { action: "start" };
     }
   }
+}
+
+export interface WaitingForRoom {
+  botId: string;
+  threadId: string;
+  reasons: ReadonlyArray<string | undefined>;
+}
+
+export function engineRoomLine(waiting: readonly WaitingForRoom[], running: (botId: string) => number, cap: number): Array<{ threadId: string; place: number; running: number; cap: number }> {
+  const places = new Map<string, number>();
+  const line: Array<{ threadId: string; place: number; running: number; cap: number }> = [];
+  for (const chat of waiting) {
+    if (!chat.reasons.includes("capacity")) continue;
+    const place = (places.get(chat.botId) ?? 0) + 1;
+    places.set(chat.botId, place);
+    line.push({ threadId: chat.threadId, place, running: running(chat.botId), cap });
+  }
+  return line;
 }

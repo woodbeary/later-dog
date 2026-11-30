@@ -76,24 +76,22 @@ function fileReads(path: string): { whole: number[]; parts: number[] } {
   return { whole: Array.from({ length: READS }, () => whole), parts };
 }
 
-async function helperLane(): Promise<{ oneTurn: Steps; turns: Steps[] }> {
+const ENGINE_COMPACTS_AT_TOKENS = 280_000;
+
+function helperLane(): { oneTurn: Steps; turns: Steps[] } {
   const added = Array.from({ length: LANE_STEPS }, () => STEP_TOKENS);
   const oneTurn = walk(added);
-  const budget = await import("../server/laterdog/turn-budget.ts").catch(() => null);
-  if (!budget) return { oneTurn, turns: [oneTurn] };
   const turns: Steps[] = [];
   let done = 0;
   let start = STARTING_CONTEXT_TOKENS;
   while (done < LANE_STEPS) {
-    const watch = new budget.HelperTurnBudget();
-    watch.begin("lane");
     const steps: number[] = [];
     let context = start;
     while (done < LANE_STEPS) {
       steps.push(STEP_TOKENS);
       done += 1;
       context += CALL_TOKENS + STEP_TOKENS;
-      if (watch.toolUsed("lane", context)) break;
+      if (context >= ENGINE_COMPACTS_AT_TOKENS) break;
     }
     turns.push(walk(steps, start));
     start = COMPACTED_TOKENS;
@@ -113,7 +111,7 @@ export async function measure(serverFile: string): Promise<string> {
   const polled = await waitForJob({});
   const waited = await waitForJob({ wait_minutes: 60 }, 60 * 60_000);
   const reads = fileReads(serverFile);
-  const lane = await helperLane();
+  const lane = helperLane();
   return [
     `Fixture: a dog starts at ${STARTING_CONTEXT_TOKENS.toLocaleString("en-US")} tokens of context; each tool call adds ${CALL_TOKENS} tokens plus its result, and every call re-sends the whole context. Tokens are bytes / 4.`,
     "",
@@ -124,7 +122,7 @@ export async function measure(serverFile: string): Promise<string> {
     row(`read ${serverFile.split("/").at(-1)} whole ${READS} times`, walk(reads.whole)),
     row(`read ${READS} parts of ${PART_LINES} lines of it`, walk(reads.parts)),
     row(`a helper lane of ${LANE_STEPS} steps of ${STEP_TOKENS.toLocaleString("en-US")} tokens in one turn`, lane.oneTurn),
-    row(`the same lane with the helper turn bound, compacted to ${COMPACTED_TOKENS.toLocaleString("en-US")} tokens between turns`, lane.turns),
+    row(`the same lane with the engine compacting it in place to ${COMPACTED_TOKENS.toLocaleString("en-US")} tokens at ${ENGINE_COMPACTS_AT_TOKENS.toLocaleString("en-US")}`, lane.turns),
   ].join("\n");
 }
 

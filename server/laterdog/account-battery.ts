@@ -9,12 +9,17 @@ import type { ProviderSnapshot } from "../contracts.ts";
 import { checkUnknown } from "./cli-version.ts";
 import { NEARLY_EMPTY_PERCENT, roomTier } from "./account-spread.ts";
 import { choiceReadyAt, decideAccount, paysPastPlan, shownRoute, type AccountChoice, type AccountChoiceInput, type Blocked, type Ran } from "./account-choice.ts";
+import { modelFamily } from "../../shared/model-family.ts";
 import { SETUP_STOP, limitHit, modelLimitName, modelRestKey, restModel, restOwner, sameModel } from "./account-limits.ts";
 import { sameModelId } from "./model-change.ts";
 
 export { NEARLY_EMPTY_PERCENT, SETUP_STOP };
 
-export const BATTERY_DRIVERS: readonly string[] = ["claudeAgent", "codex"];
+export const BATTERY_DRIVERS: readonly string[] = ["claudeAgent", "codex", "antigravityAgent", "geminiAgent"];
+
+export type GoogleKeyUse = "free" | "paid";
+
+const ALWAYS_LISTED: readonly string[] = ["claudeAgent", "codex"];
 
 export const DEFAULT_REST_MS = 5 * 60 * 60 * 1000;
 export const SETUP_REST_MS = 30 * 60 * 1000;
@@ -24,6 +29,7 @@ const MAX_AWAY = 500;
 const MAX_TURNS = 2_000;
 const MAX_PLACED = 2_000;
 const MAX_RAN = 500;
+export const SPREAD_WARM_MS = 30 * 60 * 1000;
 
 export const CONTINUE_AFTER_SWITCH =
   "[later.dog note, not typed by the person: this conversation moved to another account partway through your last turn. " +
@@ -42,6 +48,12 @@ export interface AccountBatteryConfig {
   order: Record<string, string[]>;
   auto?: boolean;
   sequence?: string[];
+  googleKeys?: Record<string, GoogleKeyUse>;
+}
+
+export function googleKeyUse(config: AccountBatteryConfig | undefined, instanceId: string): GoogleKeyUse | undefined {
+  const use = config?.googleKeys && Object.hasOwn(config.googleKeys, instanceId) ? config.googleKeys[instanceId] : undefined;
+  return use === "free" || use === "paid" ? use : undefined;
 }
 
 export type AccountBatteryPatch = Partial<AccountBatteryConfig>;
@@ -77,6 +89,7 @@ export interface Rest {
 export interface Quota {
   resetsAt?: string;
   kind?: string;
+  scope?: "model";
 }
 
 export interface BatteryTurn {
@@ -105,6 +118,124 @@ export interface BatteryStatus {
   routed: Record<string, WireAccountRoute>;
   fromNextMessage: Record<string, WireAccountRoute>;
   ranModel: Record<string, string>;
+  googleKeys?: Record<string, GoogleKeyUse>;
+  troubles?: Record<string, AccountTrouble[]>;
+}
+
+export type TroubleKind = "usage_limit" | "sign_in" | "rate_limit" | "overloaded";
+
+export interface AccountTrouble {
+  kind: TroubleKind;
+  count: number;
+  chats: number;
+  since: string;
+  last: string;
+  detail?: string;
+}
+
+export const TROUBLE_KEYS_MAX = 200;
+export const TROUBLE_CHATS_MAX = 500;
+
+const SIGN_IN_TROUBLE = /sign(?:ing|ed)? ?in again|not signed in|isn't signed in|needs signing in|log(?:ged)? ?in again|authenticat|unauthori[sz]ed|\b401\b|token (?:has )?expired|oauth/i;
+const RATE_TROUBLE = /rate[ _-]?limit|too many requests|\b429\b|sending too fast/i;
+const BUSY_TROUBLE = /overloaded|\b529\b|model is busy|capacity/i;
+
+export function troubleKind(input: { quota?: unknown; setup?: boolean; message?: string }): TroubleKind | undefined {
+  if (input.quota) return "usage_limit";
+  const text = input.message ?? "";
+  if (input.setup || SIGN_IN_TROUBLE.test(text)) return "sign_in";
+  if (RATE_TROUBLE.test(text)) return "rate_limit";
+  if (BUSY_TROUBLE.test(text)) return "overloaded";
+  return undefined;
+}
+
+export interface TroubleRepeats {
+  count: number;
+  since: number;
+  kind: TroubleKind;
+  instanceId: string;
+}
+
+export interface TroubleRow {
+  id: string;
+  role: string;
+  kind: string;
+  at: number;
+  turnSucceeded?: boolean;
+  tool?: { name?: string; ok?: boolean; quota?: { instanceId?: string }; repeats?: { count: number; since: number; kind: string; instanceId: string } };
+}
+
+export function earlierTrouble<M extends TroubleRow>(path: readonly M[], instanceId: string, kind: TroubleKind): { row: M; repeats: TroubleRepeats } | undefined {
+  const succeeded = path.findLastIndex((message) => message.role === "bot" && message.turnSucceeded === true);
+  const row = path.slice(succeeded + 1).findLast((message) => message.role === "bot" && message.kind === "activity" && message.tool?.ok === false &&
+    (message.tool.name ?? "").startsWith("error:") && (message.tool.repeats
+      ? message.tool.repeats.instanceId === instanceId && message.tool.repeats.kind === kind
+      : kind === "usage_limit" && message.tool.quota?.instanceId === instanceId));
+  if (!row) return undefined;
+  const before = row.tool?.repeats;
+  return { row, repeats: { count: (before?.count ?? 1) + 1, since: before?.since ?? row.at, kind, instanceId } };
+}
+
+export function foldedTroubleTool(tool: { name?: string; detail?: string }): { name: string; ok: true; statusLine: "folded"; detail?: string } {
+  return { name: (tool.name ?? "").replace(/^error:\s*/, ""), ok: true, statusLine: "folded", ...(tool.detail ? { detail: tool.detail } : {}) };
+}
+
+interface TroubleEntry {
+  instanceId: string;
+  kind: TroubleKind;
+  count: number;
+  chats: Set<string>;
+  since: number;
+  last: number;
+  detail?: string;
+}
+
+export class AccountTroubles {
+  readonly #entries = new Map<string, TroubleEntry>();
+  readonly #now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now;
+  }
+
+  note(instanceId: string, kind: TroubleKind, threadId: string, detail?: string): AccountTrouble {
+    const key = `${instanceId}\u0000${kind}`;
+    const now = this.#now();
+    const entry = this.#entries.get(key) ?? { instanceId, kind, count: 0, chats: new Set<string>(), since: now, last: now };
+    this.#entries.delete(key);
+    entry.count += 1;
+    entry.last = now;
+    if (entry.chats.size < TROUBLE_CHATS_MAX) entry.chats.add(threadId);
+    if (detail?.trim()) entry.detail = detail.trim().slice(0, 300);
+    this.#entries.set(key, entry);
+    while (this.#entries.size > TROUBLE_KEYS_MAX) this.#entries.delete(this.#entries.keys().next().value!);
+    return shownTrouble(entry);
+  }
+
+  clear(instanceId: string, kinds?: readonly TroubleKind[]): boolean {
+    let cleared = false;
+    for (const [key, entry] of this.#entries) {
+      if (entry.instanceId !== instanceId || (kinds && !kinds.includes(entry.kind))) continue;
+      this.#entries.delete(key);
+      cleared = true;
+    }
+    return cleared;
+  }
+
+  any(): boolean {
+    return this.#entries.size > 0;
+  }
+
+  shown(): Record<string, AccountTrouble[]> {
+    const out: Record<string, AccountTrouble[]> = {};
+    for (const entry of this.#entries.values()) (out[entry.instanceId] ??= []).push(shownTrouble(entry));
+    return out;
+  }
+}
+
+function shownTrouble(entry: TroubleEntry): AccountTrouble {
+  return { kind: entry.kind, count: entry.count, chats: entry.chats.size, since: new Date(entry.since).toISOString(), last: new Date(entry.last).toISOString(),
+    ...(entry.detail ? { detail: entry.detail } : {}) };
 }
 
 export interface ModelRestShown {
@@ -176,7 +307,7 @@ export function batteryOrder(config: AccountBatteryConfig | undefined, accounts:
   for (const driver of BATTERY_DRIVERS) {
     const eligible = accounts.filter((account) => account.driverKind === driver && account.eligible).map((account) => account.instanceId);
     const saved = (config?.order?.[driver] ?? []).filter((id) => eligible.includes(id));
-    order[driver] = [...new Set([...saved, ...eligible])];
+    if (eligible.length || ALWAYS_LISTED.includes(driver)) order[driver] = [...new Set([...saved, ...eligible])];
   }
   return order;
 }
@@ -428,7 +559,7 @@ export function selectionOnAccount(
     : { instanceId: account.instanceId, model: chosenModelOn(account, accounts, preferred) ?? account.defaultModel ?? account.models[0] ?? selection.model };
 }
 
-const ENGINE_NAMES: Readonly<Record<string, string>> = { claudeAgent: "Claude", codex: "Codex" };
+const ENGINE_NAMES: Readonly<Record<string, string>> = { claudeAgent: "Claude", codex: "Codex", antigravityAgent: "Antigravity", geminiAgent: "Gemini" };
 
 export function engineName(driverKind: string): string {
   return ENGINE_NAMES[driverKind] ?? driverKind;
@@ -475,7 +606,7 @@ export function checkBatteryConfig(
   if (patch.order !== undefined) {
     order = {};
     for (const [driver, ids] of Object.entries(patch.order)) {
-      if (!BATTERY_DRIVERS.includes(driver)) return { ok: false, error: "The token battery works with Claude and Codex accounts only." };
+      if (!BATTERY_DRIVERS.includes(driver)) return { ok: false, error: "The token battery works with Claude, ChatGPT, Antigravity and Gemini accounts only." };
       const unknown = ids.find((id) => !accounts.some((account) => account.instanceId === id && account.driverKind === driver && account.eligible));
       if (unknown !== undefined) return { ok: false, error: `“${unknown}” is not an eligible subscription account here. Refresh the list and try again.` };
       order[driver] = [...new Set(ids)];
@@ -486,16 +617,30 @@ export function checkBatteryConfig(
     return { ok: false, error: "An account in this order is unavailable. Refresh the list and try again." };
   }
   const auto = patch.auto ?? current?.auto;
-  return { ok: true, config: { enabled: patch.enabled ?? batteryEnabled(current, accounts), order, ...(auto === undefined ? {} : { auto }), ...(sequence === undefined ? {} : { sequence: [...new Set(sequence)] }) } };
+  let googleKeys = current?.googleKeys;
+  if (patch.googleKeys !== undefined) {
+    googleKeys = {};
+    for (const [id, use] of Object.entries(patch.googleKeys)) {
+      if (use !== "free" && use !== "paid") return { ok: false, error: "Choose free tier or paid use for a Gemini key." };
+      if (!accounts.some((account) => account.instanceId === id && account.driverKind === "geminiAgent")) {
+        return { ok: false, error: `“${id}” is not a Gemini account here. Refresh the list and try again.` };
+      }
+      googleKeys[id] = use;
+    }
+  }
+  const keys = googleKeys && (patch.googleKeys !== undefined || Object.keys(googleKeys).length) ? { googleKeys } : {};
+  return { ok: true, config: { enabled: patch.enabled ?? batteryEnabled(current, accounts), order, ...(auto === undefined ? {} : { auto }), ...(sequence === undefined ? {} : { sequence: [...new Set(sequence)] }), ...keys } };
 }
 
 export function withoutAccount(config: AccountBatteryConfig | undefined, instanceId: string): AccountBatteryConfig | undefined {
-  if (!config || (!Object.values(config.order ?? {}).some((ids) => ids.includes(instanceId)) && !config.sequence?.includes(instanceId))) return undefined;
+  if (!config || (!Object.values(config.order ?? {}).some((ids) => ids.includes(instanceId)) && !config.sequence?.includes(instanceId) && googleKeyUse(config, instanceId) === undefined)) return undefined;
+  const keys = Object.entries(config.googleKeys ?? {}).filter(([id]) => id !== instanceId);
   return {
     enabled: config.enabled,
     order: Object.fromEntries(Object.entries(config.order).map(([driver, ids]) => [driver, ids.filter((id) => id !== instanceId)])),
     ...(config.auto === undefined ? {} : { auto: config.auto }),
     ...(config.sequence === undefined ? {} : { sequence: config.sequence.filter((id) => id !== instanceId) }),
+    ...(keys.length ? { googleKeys: Object.fromEntries(keys) as Record<string, GoogleKeyUse> } : {}),
   };
 }
 
@@ -561,8 +706,9 @@ export function switchNotice(input: { to: string; from: string; rest?: Rest; now
   return `Switched to ${to} — ${outOfUsage(from, rest, now, timeZone)}.`;
 }
 
-export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off"; now: number; timeZone?: string }): string {
+export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off" | "room"; now: number; timeZone?: string }): string {
   const { to, from, rest, now, timeZone } = input;
+  if (input.why === "room") return `Running on ${to} — it has more usage left than ${from}, so work is spread across your accounts.`;
   if (input.why === "off") return `Running on ${to} — ${from} is turned off.`;
   if (input.why === "signedOut") return `Running on ${to} — ${from} isn't signed in.`;
   if (rest?.kind === SETUP_STOP && Date.parse(rest.until) > now) return `Running on ${to} — ${from} needs signing in again.`;
@@ -630,7 +776,9 @@ export interface AccountBatteryOptions {
 
 export class AccountBattery {
   private state: BatteryState;
+  readonly troubles: AccountTroubles;
   private readonly turns = new Map<string, BatteryTurn>();
+  private readonly lastTurn = new Map<string, number>();
   private readonly now: () => number;
   private readonly options: AccountBatteryOptions;
   private shownOrder = "";
@@ -640,6 +788,7 @@ export class AccountBattery {
   constructor(options: AccountBatteryOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
+    this.troubles = new AccountTroubles(this.now);
     this.state = readState(options.file);
   }
 
@@ -660,6 +809,23 @@ export class AccountBattery {
     return decideAccount(this.choiceInput(selection, accounts, threadId, dog)).run;
   }
 
+  nextWhenOut(selection: ModelSelection, accounts: readonly BatteryAccount[], threadId?: string, backups: readonly ModelSelection[] = this.preferredFor(threadId) ?? []): BatteryAccount | undefined {
+    if (!this.enabled) return undefined;
+    const input = this.choiceInput(selection, accounts, threadId);
+    const now = this.now();
+    const resting = { ...input.resting, [selection.instanceId]: { until: new Date(now + DEFAULT_REST_MS).toISOString(), since: new Date(now).toISOString(), estimated: true } };
+    const choice = decideAccount({
+      chosen: selection, accounts, keepGoing: true, resting, now,
+      order: batterySequence({ config: this.options.config(), accounts, resting, now }),
+      ...(input.usage ? { usage: input.usage } : {}), ...(input.preferred ? { preferred: input.preferred } : {}),
+    });
+    if (choice.kind !== "waiting" && choice.run.instanceId !== selection.instanceId) return accounts.find((account) => account.instanceId === choice.run.instanceId);
+    const own = accounts.find((account) => account.instanceId === selection.instanceId);
+    return backups.map((backup) => accounts.find((account) => account.instanceId === backup.instanceId))
+      .find((account) => account && account.driverKind !== own?.driverKind && account.enabled && account.signedIn !== false &&
+        !activeRest(account, undefined, accounts, resting, now));
+  }
+
   decide(selection: ModelSelection, accounts: readonly BatteryAccount[], threadId?: string): AccountChoice {
     return decideAccount(this.choiceInput(selection, accounts, threadId));
   }
@@ -670,21 +836,26 @@ export class AccountBattery {
     const resting = this.resting(accounts);
     const current = threadId ? this.state.away[threadId]?.on ?? this.state.ran[threadId]?.on : undefined;
     const pinned = dog ? dog.pinned === true : threadId ? this.options.pinned?.(threadId) === true : false;
-    const stay = threadId ? this.stayOn(threadId, selection) : undefined;
+    const stay = threadId ? this.stayOn(threadId, selection, accounts) : undefined;
     const pastPlan = threadId ? this.picksPastPlan(threadId, selection, accounts) : false;
+    const spread = threadId && this.enabled && this.options.config()?.auto === true && !handPicked ? threadId : undefined;
+    const warm = spread !== undefined && this.now() - (this.lastTurn.get(spread) ?? Number.NEGATIVE_INFINITY) < SPREAD_WARM_MS;
     return {
       chosen: selection, accounts, keepGoing: this.enabled, resting, now: this.now(),
       order: batterySequence({ config: this.options.config(), accounts, resting, now: this.now() }),
       ...(this.options.usage ? { usage: this.options.usage } : {}), ...(current ? { current } : {}),
       ...(handPicked ? { handPicked } : {}), ...(preferred ? { preferred } : {}), ...(pinned ? { pinned } : {}),
-      ...(stay ? { stay } : {}), ...(pastPlan ? { pastPlan } : {}),
+      ...(stay ? { stay } : {}), ...(pastPlan ? { pastPlan } : {}), ...(spread ? { spread } : {}), ...(warm ? { warm } : {}),
     };
   }
 
-  private stayOn(threadId: string, selection: ModelSelection): string | undefined {
+  private stayOn(threadId: string, selection: ModelSelection, accounts: readonly BatteryAccount[]): string | undefined {
     const away = this.state.away[threadId];
-    if (!away?.on || away.from !== selection.instanceId || away.on === selection.instanceId || (away.why ?? "limit") !== "limit") return undefined;
-    return away.on;
+    if (!away?.on || away.from !== selection.instanceId || away.on === selection.instanceId) return undefined;
+    const why = away.why ?? "limit";
+    if (why === "limit") return away.on;
+    if (why === "off") return undefined;
+    return accounts.find((account) => account.instanceId === selection.instanceId)?.signedIn === true ? undefined : away.on;
   }
 
   private picksPastPlan(threadId: string, selection: ModelSelection, accounts: readonly BatteryAccount[]): boolean {
@@ -720,7 +891,7 @@ export class AccountBattery {
     const reported = resetInstant(quota.resetsAt, now);
     const reset = reported && Date.parse(reported) > now ? reported : undefined;
     const kind = quota.kind && /^[a-z][a-z0-9_-]{0,39}$/i.test(quota.kind) ? quota.kind.toLowerCase() : undefined;
-    const limited = modelLimitName(kind, model);
+    const limited = quota.scope === "model" && model?.trim() ? modelFamily(model) : modelLimitName(kind, model);
     const reading = quotaReading(this.options.usage?.(instanceId), { kind, model: limited });
     const rest: Rest = {
       until: reset ?? new Date(now + DEFAULT_REST_MS).toISOString(),
@@ -747,7 +918,14 @@ export class AccountBattery {
     } catch {}
   }
 
+  noteTrouble(instanceId: string, kind: TroubleKind, threadId: string, detail?: string): AccountTrouble {
+    const entry = this.troubles.note(instanceId, kind, threadId, detail);
+    this.options.onChange?.();
+    return entry;
+  }
+
   recovered(instanceId: string, startedAt?: number, model?: string): boolean {
+    if (this.troubles.clear(instanceId)) this.options.onChange?.();
     const keys = model === undefined ? [instanceId] : [instanceId, modelRestKey(instanceId, model)];
     const ended = keys.filter((key) => {
       const rest = this.state.resting[key];
@@ -853,7 +1031,7 @@ export class AccountBattery {
     this.shownOrder = JSON.stringify({ order, sequence });
     this.shownResting = this.limitsKey(accounts);
     return { enabled: batteryEnabled(config, accounts), auto: config?.auto === true, order,
-      sequence, resting, modelResting, routed, fromNextMessage, ranModel };
+      sequence, resting, modelResting, routed, fromNextMessage, ranModel, troubles: this.troubles.shown(), ...(config?.googleKeys && Object.keys(config.googleKeys).length ? { googleKeys: config.googleKeys } : {}) };
   }
 
   noteReadings(accounts: readonly BatteryAccount[]): void {
@@ -875,6 +1053,9 @@ export class AccountBattery {
     this.turns.delete(threadId);
     this.turns.set(threadId, turn);
     if (this.turns.size > MAX_TURNS) this.turns.delete(this.turns.keys().next().value!);
+    this.lastTurn.delete(threadId);
+    this.lastTurn.set(threadId, this.now());
+    if (this.lastTurn.size > MAX_TURNS) this.lastTurn.delete(this.lastTurn.keys().next().value!);
   }
 
   pendingThreads(): string[] {
@@ -912,6 +1093,13 @@ export class AccountBattery {
     const to = choice.kind === "waiting" ? undefined : input.accounts.find((account) => account.instanceId === choice.run.instanceId);
     if (!from || !to || to.instanceId === from.instanceId) return null;
     return { turn, from, to, rest: this.restOf(from, input.accounts, input.selection.model), reason: setup ? SETUP_STOP : "usage_limit" };
+  }
+
+  signedInAgain(instanceId: string): boolean {
+    if (this.state.resting[instanceId]?.kind !== SETUP_STOP) return false;
+    delete this.state.resting[instanceId];
+    this.save();
+    return true;
   }
 
   needsSetup(instanceId: string): Rest {
@@ -981,6 +1169,7 @@ export class AccountBattery {
     if (away?.on === ranOn) return paying;
     const from = find(selection.instanceId);
     const rest = from ? this.restOf(from, accounts, selection.model) : undefined;
+    const roomier = !rest && this.decide(selection, accounts, threadId).kind === "spreading";
     const why: Blocked = from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : rest?.kind === SETUP_STOP ? "signIn" : "limit";
     this.state.away[threadId] = away?.from === selection.instanceId
       ? { ...away, on: ranOn, why: away.why ?? why }
@@ -989,7 +1178,7 @@ export class AccountBattery {
     const engines = rest && Date.parse(rest.until) > this.now() && recharges(from, rest) ? crossEngineNotice(from, find(ranOn), "Running") : undefined;
     return joined(engines ?? routedNotice({
       to: name(ranOn), from: name(selection.instanceId), rest,
-      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : undefined, now: this.now(),
+      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : roomier ? "room" : undefined, now: this.now(),
     }), paying);
   }
 

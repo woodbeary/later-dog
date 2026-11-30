@@ -25,7 +25,7 @@ const VOICE: Record<VoiceEngine, { provider: Provider; microsPerChar: number }> 
 const CHAT: Record<ChatSource, { provider: Provider; input: number; output: number }> = {
   anthropic: { provider: "anthropic", input: 0.1, output: 0.5 },
   grok: { provider: "xai", input: 0.2, output: 0.5 },
-  workers: { provider: "cloudflare", input: 0.95, output: 4 },
+  workers: { provider: "cloudflare", input: 0.3, output: 1.2 },
 };
 
 const CALL: Record<"typing" | "decisions", { provider: Provider; micros: number }> = {

@@ -75,6 +75,7 @@ export async function runCloudComputerTool(
   vault?: VaultItems,
   ownExec?: RemoteExec,
   checkpoint?: () => Promise<string | null>,
+  commandCwd?: string,
 ): Promise<CloudComputerResult> {
   const exec: RemoteExec = ownExec ?? ((command, abort) => runCommand(cfg, boxId, isolatedRemoteCommand(command), { signal: abort }));
   const fullSize = !ownExec && !servedByComputers(boxId);
@@ -132,8 +133,9 @@ export async function runCloudComputerTool(
     case "scroll": command = scaled(`${mouse} && xdotool click --repeat ${a.amount ?? 3} --delay 80 ${scrollButtons[String(a.direction)]}`, fullSize); break;
     case "open_url": command = openUrlCommand(String(a.url), tabs ? choose(tabs) : undefined, a.new_tab === true); break;
     case "exec": {
-      if (a.vault === undefined && a.vault_capture === undefined) { command = String(a.command); break; }
-      return execWithVault(cfg, boxId, a, signal, vault);
+      command = commandCwd ? "cd -- " + quote(commandCwd) + " || exit 1\n" + String(a.command) : String(a.command);
+      if (a.vault === undefined && a.vault_capture === undefined) break;
+      return execWithVault((wrapped, abort) => ownExec ? ownExec(wrapped, abort) : runCommand(cfg, boxId, isolatedRemoteCommand(wrapped), { signal: abort }), { ...a, command }, signal, vault);
     }
     default: return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool." }] };
   }
@@ -176,7 +178,7 @@ function openedResult(ok: boolean, answer: ReturnType<typeof readAgentAnswer>): 
   return { isError: true, content: [{ type: "text", text: "The browser could not be asked to open the page." }] };
 }
 
-async function execWithVault(cfg: AppConfig, boxId: string, a: Record<string, unknown>, signal: AbortSignal, vault: VaultItems | undefined): Promise<CloudComputerResult> {
+async function execWithVault(run: RemoteExec, a: Record<string, unknown>, signal: AbortSignal, vault: VaultItems | undefined): Promise<CloudComputerResult> {
   const refuse = (text: string): CloudComputerResult => ({ isError: true, content: [{ type: "text", text }] });
   if (!vault?.owner) return refuse(VAULT_OWNER_ONLY);
   const capture = a.vault_capture;
@@ -184,7 +186,7 @@ async function execWithVault(cfg: AppConfig, boxId: string, a: Record<string, un
   const resolved = resolveUses(a.vault, vault);
   if (!resolved.ok) return refuse(resolved.error);
   const secrets = resolved.uses.map((use) => use.value);
-  const raw = await runCommand(cfg, boxId, isolatedRemoteCommand(wrapVaultCommand(String(a.command), resolved.uses, capture === undefined ? undefined : "-")), { signal });
+  const raw = await run(wrapVaultCommand(String(a.command), resolved.uses, capture === undefined ? undefined : "-"), signal);
   signal.throwIfAborted();
   if (capture === undefined) return maskValues({ isError: !raw.ok, content: [{ type: "text", text: JSON.stringify(raw) }] }, secrets);
   const value = raw.ok ? capturedValue(raw.stdout) : null;
@@ -207,6 +209,9 @@ export async function cloudComputerRpc(
     secureForms?: SecureFormDesk;
     tabs?: (boxId: string, tool: string) => TabWatch;
     vault?: VaultItems;
+    workingFolder?(boxId: string): Promise<{ cwd: string; save(): Promise<void> }>;
+    screen?: RemoteExec;
+    screenGate?(): Promise<{ held: boolean; blockedReason?: string }>;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   if (request?.method === "tools/list") {
@@ -235,26 +240,34 @@ export async function cloudComputerRpc(
     const answered = deps.secureForms.result(formId, result, said);
     return { ...(answered.ok ? {} : { isError: true }), content: [{ type: "text", text: answered.text }] };
   }
-  const control = await deps.gate();
+  const onScreen = deps.screen;
+  const gate = onScreen && deps.screenGate ? deps.screenGate : deps.gate;
+  const control = await gate();
   deps.assertActive();
   if (control.held) return { isError: true, content: [{ type: "text", text: control.blockedReason || CONTROL_REFUSAL_PLAIN }] };
-  const boxId = deps.boxId();
+  const boxId = deps.boxId() ?? (onScreen ? "personal-box" : undefined);
   if (!boxId) return { isError: true, content: [{ type: "text", text: CLOUD_COMPUTER_NOT_READY }] };
   if (params.name === "fill_secure_field") {
     if (!deps.secureForms) return { isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] };
     const filled = await fillSecureField(args as Record<string, unknown>, deps.secureForms, (command) =>
-      runCommand(deps.cfg, boxId, isolatedRemoteCommand(command), { signal: deps.signal }), !servedByComputers(boxId));
+      onScreen ? onScreen(command, deps.signal) : runCommand(deps.cfg, boxId, isolatedRemoteCommand(command), { signal: deps.signal }), !onScreen && !servedByComputers(boxId));
     deps.signal.throwIfAborted();
     deps.assertActive();
     return { ...(filled.ok ? {} : { isError: true }), content: [{ type: "text", text: filled.text }] };
   }
   const checkpoint = async () => {
-    const now = await deps.gate();
+    const now = await gate();
     deps.assertActive();
     return now.held ? now.blockedReason || CONTROL_REFUSAL_PLAIN : null;
   };
-  const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, args as Record<string, unknown>, deps.signal,
-    deps.tabs?.(boxId, params.name as string), deps.vault, undefined, checkpoint);
-  deps.assertActive();
-  return result;
+  const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
+  try {
+    if (folder) deps.assertActive();
+    const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, args as Record<string, unknown>, deps.signal,
+      onScreen ? undefined : deps.tabs?.(boxId, params.name as string), deps.vault, onScreen, checkpoint, folder?.cwd);
+    deps.assertActive();
+    return result;
+  } finally {
+    await folder?.save();
+  }
 }

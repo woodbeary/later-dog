@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, type VerificationServer } from "../scripts/control-laterdog.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 describe("a routine asking another dog through the isolated harness", () => {
   let fixture: VerificationServer;
@@ -47,7 +48,7 @@ describe("a routine asking another dog through the isolated harness", () => {
   };
   const coordinate = async (threadId: string) => {
     const launched = await dump(threadId);
-    const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Produce the fixture report." }, launched.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN);
+    const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Produce the fixture report." }, agentsToken(launched.mcpConfig.mcpServers.agents));
     expect(result.receipts).toHaveLength(1);
     return result.receipts[0];
   };
@@ -85,10 +86,13 @@ describe("a routine asking another dog through the isolated harness", () => {
   it("asks a busy dog, waits, resumes the same run, and both conversations show the exchange", async () => {
     const peerThread = await peerThreadId();
     await control(["send", "--bot", peer.id, "--text", "An existing task occupies the peer."]);
-    expect((await dump(peerThread)).systemPrompt).not.toContain("Do this routine now.");
+    const peerLaunch = await dump(peerThread);
+    expect(peerLaunch.systemPrompt).not.toContain("Do this routine now.");
+    expect(JSON.stringify(peerLaunch.prompt ?? "")).not.toContain("Do this routine now.");
     const run = await start();
     const launched = await dump(run.threadId);
-    expect(launched.systemPrompt).toContain("Do this routine now.");
+    expect(JSON.stringify(launched.prompt)).toContain("Do this routine now.");
+    expect(launched.systemPrompt).not.toContain("Do this routine now.");
     expect(launched.systemPrompt).toContain("coordinate_bots");
     const receipt = await coordinate(run.threadId);
     finish(run.threadId);
@@ -119,7 +123,7 @@ describe("a routine asking another dog through the isolated harness", () => {
     const run = await start();
     const launched = await dump(run.threadId);
     const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "FYI: pass this on.", reply: "none" },
-      launched.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN);
+      agentsToken(launched.mcpConfig.mcpServers.agents));
     expect(result.message).toContain("will not come back to you");
     const receipt = result.receipts[0];
     expect(handoff(receipt.requestId).reply).toBe("none");
@@ -155,7 +159,7 @@ describe("a routine asking another dog through the isolated harness", () => {
     const launched = await dump(run.threadId);
     const coordinated = await api("POST", "/api/internal/coordinate-bots", {
       botIds: [peer.id], message: "Produce a fresh fixture report.",
-    }, launched.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN);
+    }, agentsToken(launched.mcpConfig.mcpServers.agents));
     expect(coordinated.receipts).toHaveLength(1);
     const requestId = coordinated.receipts[0].requestId;
     finish(run.threadId);

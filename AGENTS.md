@@ -31,6 +31,11 @@ packaged-server check, the vitest suite in eight parts, and the tests in `deploy
 `VERDICT: PASS WITH GAPS` and names each gap; it qualifies only together with a second run, on a
 machine without those gaps, that covers each named gap, and the pull request names both runs. A
 `--only` run is `PARTIAL` and never qualifies. Focused tests alone never qualify a merge.
+`pnpm gate --remote <branch>` qualifies the same way and keeps the Mac free: it runs the same
+steps on 4-processor task machines of the computers service, one suite part per machine, on the
+pushed head of the branch with `origin/main` merged in, streams each step's line, joins the
+machines' results into the same verdict and exits with the same code. Several remote runs can go
+at once; logs and `results.json` land locally ([docs/verification/README.md](docs/verification/README.md)).
 
 Before claiming a server or conversation change works, follow
 [`docs/verification/README.md`](docs/verification/README.md). Always launch an

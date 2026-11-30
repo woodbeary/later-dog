@@ -40,6 +40,12 @@ export function shownPageStart(messages: readonly WireMessage[], stop: number, s
   return start;
 }
 
+export function shownPageReached(messages: readonly WireMessage[], shown: number): boolean {
+  let counted = 0;
+  for (let at = messages.length - 1; at >= 0 && counted < shown; at -= 1) if (shownInChat(messages[at]!)) counted += 1;
+  return counted >= shown;
+}
+
 export interface PageView {
   shown?: boolean;
   brief?: boolean;

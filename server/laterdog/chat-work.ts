@@ -8,9 +8,9 @@ export interface HandoffWait {
   waitingOn?: WireWaitingOn[];
 }
 
-export function handoffWait(busy: boolean, handoffOpen: boolean, awaited: () => WireWaitingOn[]): HandoffWait {
-  if (busy || !handoffOpen) return { waitingForTeammates: false };
-  return { waitingForTeammates: true, waitingOn: awaited() };
+export function handoffWait(busy: boolean, awaitingReplies: boolean, sentStillOpen: boolean, dogs: () => WireWaitingOn[]): HandoffWait {
+  if (busy || (!awaitingReplies && !sentStillOpen)) return { waitingForTeammates: false };
+  return { waitingForTeammates: awaitingReplies, waitingOn: dogs() };
 }
 
 export function handoffWorkDone(threadId: string, nodes: Iterable<RoomHandoff>, personAt: number | undefined): boolean {

@@ -7,7 +7,6 @@ function context(body: Record<string, unknown>, apiBody: Record<string, unknown>
   return {
     botId: "bot-a",
     threadId: "thread-a",
-    depth: 0,
     sharedComputers: true,
     client: { api: async () => apiBody, apiResponse: async () => ({ ok: true, status: 200, body }) },
   };

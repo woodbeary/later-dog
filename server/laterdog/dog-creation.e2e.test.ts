@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { launchVerificationServer } from "../../scripts/control-laterdog.ts";
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
+import { agentsToken } from "../testing/comms-token.ts";
 
 type Bot = { id: string; threadId: string; name: string };
 type Mounted = { command: string; args: string[]; env: Record<string, string> };
@@ -70,7 +71,7 @@ it("lets an ordinary dog create a dog that greets the person, with no per-turn c
       return reply.result as ToolResult;
     };
     const toolNames = async () => ((await rpc("tools/list")).result.tools as Array<{ name: string }>).map((entry) => entry.name);
-    return { token: mounted.env.LATERDOG_COMMS_TOKEN!, systemPrompt: dump.systemPrompt, tool, toolNames };
+    return { token: agentsToken(mounted), systemPrompt: dump.systemPrompt, tool, toolNames };
   };
 
   try {

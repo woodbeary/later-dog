@@ -163,11 +163,11 @@ describe("threads follow their bot's model", () => {
     const bot = store.createBot();
     const first = bot.threadId;
     store.patchBot(bot.id, { modelSelection: codex });
-    const full = store.createTask(bot.id, "Full on Claude", false)!;
+    const full = store.createTask(bot.id, "Edits on Claude", false)!;
     const asks = store.createTask(bot.id, "Ask on Claude", false)!;
     const same = store.createTask(bot.id, "Full on the same engine", false)!;
     const untouched = store.createTask(bot.id, "Not listed", false)!;
-    store.switchTaskModel(bot.id, full.threadId, sonnet, false, false, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
+    store.switchTaskModel(bot.id, full.threadId, sonnet, false, false, { approvalMode: "edits", autoApprove: false, alwaysAllow: ["Bash"] });
     store.switchTaskModel(bot.id, asks.threadId, sonnet, false, false, { approvalMode: "ask" });
     store.switchTaskModel(bot.id, same.threadId, { ...codex, effort: "high" }, false, false, { approvalMode: "full" });
     store.switchTaskModel(bot.id, untouched.threadId, opus, false, false);
@@ -189,21 +189,21 @@ describe("threads follow their bot's model", () => {
     expect(ownModel(reloaded, bot.id, untouched.threadId)).toEqual(opus);
   });
 
-  it("a following thread's Full access goes back to Ask when the bot moves to another engine, never on the same engine", () => {
+  it("a following thread's level goes back to Ask when the bot moves to an engine without it, never on the same engine, and Full access carries", () => {
     const store = open();
     const bot = store.createBot();
+    const edits = store.createTask(bot.id, "Edits")!;
+    store.patchTask(bot.id, edits.threadId, { approvalMode: "edits", autoApprove: false, alwaysAllow: ["Bash"] });
+    store.patchBot(bot.id, { modelSelection: opus });
+    expect(store.taskByThread(bot.id, edits.threadId)).toMatchObject({ approvalMode: "edits", alwaysAllow: ["Bash"] });
+    store.patchBot(bot.id, { modelSelection: codex });
+    expect(store.taskByThread(bot.id, edits.threadId)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
+    expect(open().taskByThread(bot.id, edits.threadId)?.approvalMode).toBe("ask");
+
     const full = store.createTask(bot.id, "Full")!;
     store.patchTask(bot.id, full.threadId, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
-    store.patchBot(bot.id, { modelSelection: opus });
-    expect(store.taskByThread(bot.id, full.threadId)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash"] });
-    store.patchBot(bot.id, { modelSelection: codex });
-    expect(store.taskByThread(bot.id, full.threadId)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
-    expect(open().taskByThread(bot.id, full.threadId)?.approvalMode).toBe("ask");
-
-    const other = store.createTask(bot.id, "Full again")!;
-    store.patchTask(bot.id, other.threadId, { approvalMode: "full", autoApprove: false });
     store.applyModelDefault(bot.id, sonnet);
-    expect(store.taskByThread(bot.id, other.threadId)?.approvalMode).toBe("ask");
+    expect(store.taskByThread(bot.id, full.threadId)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash"] });
   });
 
   it("the wire carries the model a thread runs on and whether it follows the bot", () => {

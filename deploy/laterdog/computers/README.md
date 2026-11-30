@@ -147,6 +147,183 @@ clone and the first package install are already done.
   and no longer used. A failed build is retried after an hour.
 - **Free trial.** Not offered; a trial's computers start from the image as before.
 
+### Task line
+
+One `TaskLine` Durable Object (SQLite) per home key decides which task conversations get a short-lived machine now and
+which wait. It keeps the books only: starting, stopping and saving a task machine belong to the task kind of computer.
+
+| Call | Answer |
+| --- | --- |
+| `GET /v1/task-line` | `{ line: { settings, max, running, waiting } }` |
+| `GET /v1/task-line/settings` | `{ settings: { cap, idleMinutes, sizes }, max }` |
+| `PUT /v1/task-line/settings` `{ cap?, idleMinutes?, sizes? }` | the line after the change; a raised cap admits waiting work at once, a lowered one lets running work finish |
+| `POST /v1/task-line/tickets` `{ key, thread, dog?, size, class }` | 201 `{ ticket }`, `admitted` with `machine: { id, size, computerSize, reused }` or `queued` with `place` and `ahead`; the same `key` answers 200 with the same ticket |
+| `GET /v1/task-line/tickets/:id?wait=20` | the ticket; with `wait`, held up to 25 s until its state or place changes. Polling renews an admitted ticket's 2-minute lease |
+| `DELETE /v1/task-line/tickets/:id` | `cancelled` while queued (Stop while waiting); `released` once admitted, and its machine turns idle |
+
+- **Admission.** While machines are fewer than `cap` (default 20, at most `TASK_MACHINES_MAX`, 100). The person's own
+  messages (`person`) go first, then dog-started tasks and swarm parts (`task`), then routines (`routine`); first come,
+  first served inside a class.
+- **One machine per thread.** A thread's machine is named from the home, dog, thread and size, shaped like a computer id.
+  A thread whose machine is idle gets it back at once, even at the cap; a new size replaces it.
+- **Reclaim.** At the cap with work waiting, the longest-idle machine nobody in line is waiting for is stopped first.
+  A machine idle for `idleMinutes` (default 5, 2 to 30) is stopped too.
+- **Expiry.** A queued ticket nobody polled for 60 s is dropped; an admitted ticket whose lease ran out turns its machine
+  idle. An alarm every 30 s, while anything waits or runs, does both.
+
+- **Named lines.** A request with the header `laterdog-line: gate` uses a second line of the same home, with its own
+  cap, settings, tickets and machines, so merge-gate runs (`pnpm gate --remote <branch>`) never take a place from the
+  home's own tasks. Any other value is refused with 400 `invalid_line`; free-trial keys are refused as on the home's line.
+
+### Warm engine pool
+
+A chat's engine runs on a pool host that stays on, so a reply never waits for a dog's computer to wake. One `PoolLine`
+Durable Object (SQLite) per home keeps the hosts and which host each chat's engine is warm on; each `PoolHost` is a
+`standard-3` container (2 vCPU, 8 GiB, 16 GB) started from the pool image with `laterdog-pool-agent serve` as its
+entrypoint. Pool hosts are placed by their own load, outside the task line's cap.
+
+| Call | Answer |
+| --- | --- |
+| `GET /v1/pool` | `{ pool: { settings, hosts: [{ id, state, face, bootMs, load, hourlyUsd }], chats, hourlyUsd } }`; `face` is `waking`, `live` or `parking` |
+| `POST /v1/pool` | starts the first host if there is none |
+| `DELETE /v1/pool` | stops and removes every host |
+| `POST /v1/pool/engines` `{ chat, command, env?, wait? }` | 200 `warm` (the same engine again), 201 `cold` (started now), or 202 `waking` with `wait: false` while a host starts; each names `host` and `stream` |
+| `GET /v1/pool/engines/:chat/stream` (WebSocket) | the warm engine's input and output; 404 `not_warm` when it was closed |
+| `DELETE /v1/pool/engines/:chat` | closes that chat's engine |
+
+- **Sticky.** A chat goes back to the last host it ran on whenever that host is live and has room, whether or not its
+  engine is still warm there, because the host keeps the chat's folder (below). It moves only when that host is full,
+  draining or gone, and then starts cold on the host with the most memory to spare. `GET /v1/pool` counts `returns`:
+  `lastHost`, `moved` and `firstPlace`. A caller keeps the route from `open`, and on `not_warm` opens again once.
+- **Scale.** Out by one host when every host has been above 80% memory for 2 minutes, or when no host can take a chat
+  because every engine on it is in a turn; in by draining one host that has been below 30% for 15 minutes, removed
+  once none of its engines is in a turn. Never fewer than one host, never more than `POOL_HOSTS_MAX` (4).
+- **Health.** The line checks every host's agent every 30 s. A starting host turns `live` when its agent first answers;
+  a live host that misses three checks is started again and its chats start cold.
+- **Cost.** Memory and disk are billed while a host runs, CPU only when used: about $0.076 an hour per idle host, plus
+  $0.072 per busy vCPU-hour.
+
+The engine command must start a program installed under `/home/dog/.laterdog-engine/cli/`; the engine's input and
+output are the stream. The stream speaks WebSocket frames: binary frames from the client are the engine's input; binary
+frames to the client start with `1` (output) or `2` (errors); text frames are `{ channel: "attached" }`, `{ channel:
+"exit", code }`, `{ channel: "closed", reason }` (`idle`, `memory`, `scratch_full`, `replaced`, `closed`), and a client
+may send `{ channel: "detach" }`.
+
+A stream opened with `?from=N` is numbered, and survives a dropped link with nothing lost, repeated or reordered. The
+agent numbers every output frame from 1 (`[channel][8-byte number][bytes]`) and keeps what it sent, up to 4 MB per
+engine (`LATERDOG_POOL_BUFFER_KB`), until the client confirms it with `{ channel: "ack", output: N }`; attaching again
+with `?from=N`, the last frame the client read, replays everything after it. The client numbers its input the same way
+(`[8-byte number][bytes]`); the agent writes each number once, answers `{ channel: "ack", input: N }`, ignores a repeat
+and drops the stream on a gap so the client attaches again and resends. A numbered attach says `{ channel: "attached",
+numbered: true, engine, input, missed }`: `engine` names the engine process, so a client never resumes onto a different
+one; `input` is the last input frame written, so the client resends only what came after; `missed` counts output frames
+already let go, which only happens when a client stays away past the 4 MB. Without `from`, frames are plain
+(`[channel][bytes]`) and the output since the last attachment is replayed, as before. `POOL_CUT_SECONDS` (test pools
+only) makes the agent cut each stream at a random moment 0.5 to 1.5 times that long after it attached, right after
+sending output, to prove the resume under load.
+
+### The pool agent
+
+`pool-agent/` is a small Rust program (`laterdog-pool-agent`, a 750 KB static binary) that runs on every pool host on
+port 7171 and keeps one engine per chat warm:
+
+- **One user per engine.** Each engine runs as its own user (uid 20001 and up, no sudo) in its own scratch folder,
+  `/pool/slot-N` (`home`, `work`, `tmp`).
+- **Kept folders.** When an engine closes (idle, closed, exited or for memory) its slot folder, the chat's session
+  included, stays on the host if it is under 256 MB (`LATERDOG_POOL_KEEP_CHAT_MB`), up to 4 GB for the host
+  (`LATERDOG_POOL_KEEP_TOTAL_MB`), oldest given up first. The same chat gets the same slot back (`open` says
+  `kept: true`), so the home sends only what changed. A new chat takes a slot nobody kept, and a kept slot is wiped
+  before any other chat uses it. `/status` reports `kept` (chats, bytes, kept, returned, dropped). `/proc` is remounted with `hidepid=invisible`,
+  so an engine sees only its own processes, never another's command line or environment.
+- **One network per engine.** Each slot has its own network namespace (`ldpoolN`) joined to the host by its own
+  link (`ldpN`, a `/30` in `10.202.0.0/16`), and the engine enters it before it drops to its user. Its `127.0.0.1` is
+  its own, so a dev server or database an engine starts is reachable only by that engine's own processes; an nftables
+  table (`laterdog_pool_net`) drops traffic between slots and from a slot to the host itself, and lets a slot out to the
+  internet through the host. An engine starts only once the host's rules are loaded (`chatNetworks` in `/status`).
+- **Only the home's link.** Each start of a host gets a fresh 32-byte key from its `PoolHost` object
+  (`LATERDOG_POOL_KEY`, removed from the agent's environment once read); the agent answers every call, the stream
+  included, only with that key in `x-laterdog-pool-key` (401 otherwise), and closes any connection whose source is an
+  address of its own machine (loopback or its interface addresses) before reading a byte, so a chat's shell cannot
+  reach port 7171 at all. `/status` reports both counts under `guard`.
+- **Memory.** An engine's memory is the proportional set size of every process its user runs, sampled every 3 s. The
+  host's use is its cgroup working set. Engines are closed least recently used first while the host is above 75% of its
+  memory, and before a new engine starts when it would not fit; an engine attached to a stream is never closed. When
+  every engine is in a turn, `open` answers 503 `host_full` and the line places the chat elsewhere.
+- **Idle.** An engine nobody is attached to closes after 10 minutes (`POOL_IDLE_SECONDS`).
+- **Limits on an engine's own tools.** Files up to 512 MB each and a scratch folder up to 512 MB (over it, the engine
+  closes with `scratch_full`); every shell command runs through the agent as `bash`, which stops it after 60 seconds or
+  512 MB of memory; package installs are off (`PIP_NO_INDEX`, offline package managers, no sudo). A program an engine
+  starts without a shell is not held to the 60 seconds.
+
+Measured on Nov 26, 2026 on a throwaway Worker (pool image = task image plus the agent, engine started with no
+sign-in): a pool host answered 12.2 s after the start (7.7 s for the next one); the agent used 0.8 MB of memory; an
+idle warm engine 113 to 177 MB (proportional, so engines that share pages count less); opening a new engine took
+120 to 180 ms end to end and reopening a warm one 84 ms (33 ms inside the Worker); the stream attached in 243 ms and
+the engine's first output came 85 ms after the input. Two engines closed together 121 s after their last use with
+`POOL_IDLE_SECONDS` at 120; with the budget at 10% the line added a second host and each host closed its least
+recently used engine (`memory`) to start a new one. The host's cost at the measured 2% to 5% CPU is $0.076 to $0.079
+an hour. The 60-second and 512 MB command limits and the scratch limit were not exercised live.
+
+`node scripts/pool-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
+agent for `x86_64-unknown-linux-musl` (cargo with `rust-lld`, no other toolchain) and appends it to the task image as one
+layer. `cargo test` in `pool-agent/` runs its own tests.
+
+### The personal box
+
+One always-on machine per person (`PersonalBox`, more once one holds `BOX_DOGS_PER_BOX` dogs) runs many dogs' commands,
+engines, folder helpers and desktops, so it keeps them apart:
+
+- **One user per dog.** The box object gives each dog its own uid (30001 and up, kept for the life of the box) and
+  every command, file read and write, process stream and desktop program goes through `container/enter-dog`, which
+  enters a private mount namespace and drops to that uid with no capabilities and `no_new_privs`. Inside it the dog is
+  `dog` (its own `/etc/passwd` and `/etc/group`), `sudo` runs the command as the dog itself, and `/data`, `/tmp`,
+  `/etc/codex` and `/home/dog/.laterdog-engine` are its own: the last is an overlay whose lower layer is the image's
+  engines, owned by root and read-only, so a dog writes only its own copy and never what another dog runs. A dog's
+  home and browser profile (`/home/dog/box/<dog>`, mode 700) are what is saved to storage and restored, owned by the
+  dog's uid; its other places live in `/var/lib/laterdog/dogs/<dog>`, owned by root, so a dog cannot swap them.
+- **Nothing to see or reach.** `/proc` is mounted with `hidepid=invisible`. The box program on port 7070 answers only
+  the box object's per-start key (`x-laterdog-box-key`) and drops any connection from inside the box. An nftables
+  table drops every non-root connection to 7070, to the screens' VNC and viewer ports (5900 to 6199), and to the
+  browsers' debugging ports (9300 to 9399) except a dog's own (added when its desktop opens, removed when it closes).
+  Each display has its own X cookie, given only to its dog.
+- **One network per dog.** Each dog has its own network namespace (`ldboxUID`, a `/30` in `10.201.0.0/16`) that
+  `enter-dog` joins before anything of the dog runs, its desktop's browser and window manager included. A port a dog's
+  own program opens (a dev server, a database) answers only that dog. The `laterdog_dognet` table drops traffic
+  between dogs and from a dog to the box itself, so the box program, the screens' VNC and viewer ports and other dogs'
+  browsers are out of reach, and lets each dog out to the internet. The box program reaches a dog's own browser port by
+  entering that dog's network. Screens reach a dog's network through `/run/laterdog/x11`, each still behind its own X
+  cookie.
+- **Installing packages.** `sudo apt-get install`, `apt install` and `apt-get install` run `dog-apt` as the dog: it
+  plans the install against the box's package lists (refreshed by the box program at start and daily), downloads only
+  what the box does not already have, and unpacks it into the dog's own home (`~/.local/apt`), with a small launcher
+  per command in `~/.local/apt/bin`, which is on every dog's `PATH`. Nothing is installed as root, nothing lands outside
+  the dog's home, so another dog cannot see, run or change it; it is saved and restored with the dog's home (the
+  download cache is left out). `apt list --installed` and `apt-get remove` cover the dog's own packages. `npm -g`
+  installs into `~/.local` and `pip install --user` is allowed. Packages that need their install scripts to run, or a
+  service started as root, are not supported.
+- **Shared tools.** `POST /v1/box/shared/tools` `{ manager: "apt" | "npm", packages }` installs listed tools once for
+  every dog on every one of the person's boxes, from a fixed list in `container/box-shared.mjs` (command-line tools such
+  as jq, ripgrep, ffmpeg, pandoc, gh; npm tools such as typescript and pnpm). apt tools go onto the box itself as root,
+  npm tools into `/opt/box-shared`; both are read-only to dogs and on every dog's `PATH`. The box object keeps the list
+  and installs it again when a box starts. Dogs ask for it with the `box_share` tool's `install_tool`.
+- **Shared sign-ins.** `POST /v1/box/desktops/:dog/share-login` `{ site }` copies that one site's cookies (the site and
+  its subdomains) from the dog's browser profile to every other dog's on the same box, closing their open desktops first
+  so the sign-in takes, and records the site so a dog that joins later gets it when its browser first opens. Nothing
+  else of the dog's crosses. The home calls it only after the person taps Allow on a card for that dog and site, whatever
+  the dog's approval setting (`box_share` with `share_login`, `server/laterdog/box-shared-logins.ts`).
+- **Moving to a new box program.** A box started by an earlier version (no key), on an older image or on a smaller machine restarts on its
+  next use, after saving every dog on it.
+- **Machine size.** A box runs on `standard-4` (4 vCPU, 12 GiB). Engines are processor-bound while they start: on a
+  test home with 20 stand-in dogs running their engines on one box (Nov 29, 2026), each dog's first reply took 88 to
+  103 s on `standard-3` (2 vCPU) with the box program before or after per-dog networks, and later replies 8.6 to 12 s;
+  on `standard-4` the first reply took 44 s and later replies 2.1 s.
+
+`node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
+box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,
+`enter-dog`, `dog-start`, `dog-sudo`, `dog-apt` with its `apt`/`apt-get` launchers, `dog-env.sh`, and nftables and
+iproute2, unpacked from Debian packages checked against pinned sha256 sums. `scripts/pool-image.mjs` adds the same
+network packages to the pool image.
+
 ### MCP
 
 `POST /mcp` is the same computers and decisions as nine MCP tools (`computer_list`, `computer_create`, `computer_wake`,
@@ -297,14 +474,34 @@ undone:
 The dogs' tools do not depend on any of it: `exec` runs `bash -lc` as `dog` and talks to the X server directly (`xdotool`,
 `scrot`, `xclip`), and the readiness and screenshot commands need only the panel, the desktop and Xvfb.
 
+## The task image
+
+`node scripts/task-image.mjs --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the image short-lived
+task machines start from: the desktop image this Worker pins plus one appended layer holding the engine CLIs at
+`/home/dog/.laterdog-engine/cli/<engine>-<version>`, the paths the machine's prepare step checks, so a turn skips the
+install. The versions are the home image's `CLOUD_HOME_ENGINES` pin, read from the root `Dockerfile` or, with
+`--home-image <ref>`, from a built home image's history. It needs no Docker: pnpm installs the Linux x64 glibc packages
+into a staging folder, `tar` writes the layer owned by `dog`, and `crane append` pushes it (sign in first with
+`wrangler containers registries credentials registry.cloudflare.com --push --pull --json`). `--engines
+claude-code,codex,antigravity` adds the pinned Antigravity release; `--gemini <version>` adds Gemini CLI; `--measure`
+counts the unpacked bytes of every layer.
+
+Measured on Nov 26, 2026 (Claude Code 2.1.316 and Codex 0.163.0): the layer is 758 MB unpacked, 310 MB compressed; with
+the 1.42 GB desktop image the root filesystem is 2.18 GB. A `small` (standard-1) computer from it was running in 15.9 s
+with 6.1 GB of 7.5 GB free; `xlarge` (standard-4) in 13.2 s with 18 GB of 19 GB free. Both CLIs answered `--version`
+and their first run without a sign-in. Antigravity 1.1.1 would add 2.0 GB unpacked, about 3.8 GB left on standard-1
+by the same count.
+
 ## What survives sleep and wake
 
 Sleep takes a snapshot of the disk, not of memory; wake starts the container from it, so the desktop starts fresh.
 Before it syncs and snapshots, `DogComputer.sleep()` asks the dog's Chromium to quit (`SIGTERM`, then waits up to 6 s;
 `src/quit-browser.ts`), so Chromium writes its cookies and its session to disk. A Chromium that does not quit in time
-is logged and the computer sleeps anyway. `container/chromium-policy.json` (installed as a managed policy) sets
-`RestoreOnStartup` to "continue where you left off", so the Browser icon, or any `chromium` a dog starts, reopens the
-last session.
+is logged and the computer sleeps anyway. `container/chromium-flags` adds `--restore-last-session`
+to every windowed `chromium`, so the Browser icon, or any windowed `chromium` a dog starts, reopens the last session. A
+headless `chromium` gets neither that flag nor the shared debugging port: Chromium 156 never runs `--dump-dom`,
+`--screenshot` or `--print-to-pdf` when it is told to restore a session, so a headless run from a shell hung until it
+was killed. The managed policy no longer sets `RestoreOnStartup` for the same reason.
 
 Checked locally with `docker commit` of a running computer (a disk-only snapshot of live processes), then a new
 container from it, with no wait between setting the cookie and the snapshot:
@@ -372,7 +569,7 @@ Measured).
 Trial, home and plan keys (`ldt_…`) may use later.dog's included AI, voice, dictation and decisions. Each has a daily
 allowance per key and one for all keys together, reset at midnight UTC and kept in `TrialRegistry`.
 
-- Chat (`POST /v1/ai/chat/completions`): Kimi K2.6 on Workers AI first, xAI Grok when Kimi does not answer. A free
+- Chat (`POST /v1/ai/chat/completions`): DeepSeek V4.1 Flash on Workers AI (`@cf/deepseek-ai/deepseek-v4.1-flash-1017`, `TRIAL_AI_WORKERS_MODEL`) first, xAI Grok when it does not answer. Cloudflare retired the earlier model, the Workers AI model K2.6, on 2026-11-20. A free
   trial key gets 300,000 tokens a day, a home or plan key 1,500,000, and all keys together 100,000,000. Before calling a
   model the Worker reserves the request's estimate: its JSON size divided by 3 (an inline image counts as 2,000 tokens,
   not its base64 text) plus `max_tokens`. When the answer's usage arrives it keeps only what was used, or the whole
@@ -386,32 +583,43 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   or GIF, which is all the desktop sends. Image links (`https://…`), audio, files and other part types get 400
   `invalid_request`, so no model fetches anything the estimate did not count. Every image counts as 2,000 tokens, so
   more than 50 images in one request get 413 `prompt_too_large`.
+- When no model answers, the Worker says which ones failed and why, in one plain line: 503 `busy` only when every
+  model that was tried was at capacity, otherwise 502 `upstream_failed`, for example "The free models did not answer:
+  Cloudflare retired @cf/… on 2026-11-20 (5028); Grok refused the request (400)." The home shows that line instead of
+  calling the model busy. An answer carries `x-ai-engine` (`workers`, `grok` or `anthropic`), and one that came only
+  after another model failed is logged as "chat answered by grok after: …".
+- Tool schemas sent to Grok keep only regular expressions every JSON-schema reader takes: a bare `[` inside a
+  character class is escaped, and a `pattern` (or `patternProperties` key) with lookaround, backreferences or named
+  groups is left out. The home still checks every tool call against the original schema.
+- `GET /v1/ai/models` (a key or a chat grant) answers whether the Workers AI model is still in Cloudflare's catalog and
+  its planned retirement date, if any: `{"workers":{"model":"…","listed":true,"retiresOn":null},"grok":true}`. Homes
+  ask once a day and write a warning to their log when the model is gone or has a date.
 - Asking for a `grok…` model sends a home or plan key to Grok first, from its own allowance of 200,000 Grok tokens a day
-  (20,000,000 for all keys). When that is used up, the request goes to Kimi. A free trial key's Grok pick goes to Kimi;
-  it reaches Grok only when Kimi does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
-  Grok used as Kimi's fallback, or first through `TRIAL_AI_FIRST`, is charged to the chat allowance above, not to the
+  (20,000,000 for all keys). When that is used up, the request goes to the Workers AI model. A free trial key's Grok pick goes to the Workers AI model;
+  it reaches Grok only when the Workers AI model does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
+  Grok used as the Workers AI model's fallback, or first through `TRIAL_AI_FIRST`, is charged to the chat allowance above, not to the
   Grok allowance, so the 20,000,000 Grok total covers only Grok picked by name.
 - Claude Haiku first (`src/anthropic.ts`), off by default. With `ANTHROPIC_FIRST` set to `1`, chat that did not pick a
   `grok…` model goes to Claude Haiku 5.5 (`claude-haiku-5-5`, or `TRIAL_AI_ANTHROPIC_MODEL`) first, then the order
-  above (Kimi, then Grok). It goes through the AI Gateway's `anthropic` provider at `v1/messages` with no
+  above (the Workers AI model, then Grok). It goes through the AI Gateway's `anthropic` provider at `v1/messages` with no
   `x-api-key`, so the gateway adds its stored Anthropic key (BYOK, stored under the `default` alias), and with
-  `cf-aig-no-wholesale: true`, so a missing key is a 400 that falls through to Kimi, never Unified Billing. The Worker turns the OpenAI request into a Messages
+  `cf-aig-no-wholesale: true`, so a missing key is a 400 that falls through to the Workers AI model, never Unified Billing. The Worker turns the OpenAI request into a Messages
   request and the answer, streamed or not, back into OpenAI chunks with tool calls and one final usage, so the desktop
   sees the same contract. Thinking is off (an OpenAI client cannot hand thinking blocks back with tool results), the
   prompt is cached (`cache_control`), and `temperature`, `top_p` and `seed` are dropped because Haiku 5.5 refuses
   anything but their defaults. `reasoning_effort` becomes `output_config.effort`. Requests it cannot carry faithfully
-  go straight to Kimi without calling Claude: a last assistant turn (prefill), a system message after the first turn,
+  go straight to the Workers AI model without calling Claude: a last assistant turn (prefill), a system message after the first turn,
   non-function tools, tool names outside `[A-Za-z0-9_-]{1,128}`, unparseable tool arguments, image links, or
-  `response_format` `json_object`. Tool-call ids Claude would refuse (Kimi writes ids like
+  `response_format` `json_object`. Tool-call ids Claude would refuse (the earlier model wrote ids like
   `functions.computer_list:0`) are rewritten the same way on the call and on its result: characters outside
-  `[A-Za-z0-9_-]` become `_` and a short hash of the original id is added, so conversations Kimi started still reach
+  `[A-Za-z0-9_-]` become `_` and a short hash of the original id is added, so conversations it started still reach
   Claude. A streamed tool call Claude gave no input arrives with `{}` as its arguments. A streamed Claude answer
   that has not started within 20 seconds (`cf-aig-request-timeout`, which counts to the first byte) falls through to
-  Kimi; an answer that is not streamed gets 120 seconds. A Claude error, an
-  empty answer or a refusal before any text falls through to Kimi; a refusal after text ends the stream with
+  the Workers AI model; an answer that is not streamed gets 120 seconds. A Claude error, an
+  empty answer or a refusal before any text falls through to the Workers AI model; a refusal after text ends the stream with
   `finish_reason` `content_filter`. Tokens count against the same chat allowance, and also against
   `ANTHROPIC_TOKENS_PER_DAY` (40,000,000 by default), one daily total of Claude tokens for all keys together.
-  When that total is used up, Claude is skipped and Kimi answers; `0` turns Claude off without a flag change. That
+  When that total is used up, Claude is skipped and the Workers AI model answers; `0` turns Claude off without a flag change. That
   total and the gateway's per-provider spend limit are what cap the Anthropic bill. `pnpm run eval:haiku` replays recorded chat, tool and computer turns against
   Kimi and Claude and fails unless Claude matches Kimi on every turn and the run is valid (see Checks).
 - When the rate limiter (`INCLUDED_LIMIT`, `TRIAL_FORM_LIMIT`) cannot be reached, chat, speech, dictation and trial
@@ -711,8 +919,11 @@ charges the trial back while it waits, and what the snapshots of trial computers
 - If the platform stops a container without our snapshot (a host restart, the inactivity backstop), changes since the
   last sleep are lost. The computer shows `error` until woken.
 - No Docker inside a computer: containers are not privileged.
-- The `dog` user is not a security boundary. In `durable_object` containers every process has root's capabilities. The
-  boundary is the VM each computer runs in.
+- On a dog's own computer and a task machine the `dog` user is not a security boundary: it has sudo, and the boundary
+  is the VM each computer runs in, which holds one dog's (or one thread's) work only. The pool and the personal box,
+  which hold many dogs, separate them by user instead (see the pool agent and the personal box).
+- On the personal box a dog has no root: `sudo` runs the command as the dog itself. Packages a dog installs with apt
+  go into its own home and run without their install scripts; a package that needs a root service does not work there.
 - Chromium keeps its own sandbox on Cloudflare (user namespaces work there). Where they are refused, it runs without it
   (`container/chromium-flags`).
 - A desktop link gives full control until it expires or the computer sleeps. An open viewer keeps the computer awake,

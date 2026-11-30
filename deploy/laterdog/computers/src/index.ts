@@ -1,9 +1,10 @@
+import { signDesktopToken, verifyDesktopToken } from "./desktop-token";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, chatRequest, grokRequest, openAiStream, plainErrors, streamedUsage, usableStream, usageOf, workersInput, type ChatRequest, type TokenUsage } from "./ai";
+import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
@@ -11,7 +12,14 @@ import { FILE_MAX_BYTES, JSON_MAX_BYTES, parseCreate, parseExec, parseIdempotenc
 import { type McpBackend, handleMcp } from "./mcp";
 import { parseEnvironmentRequest, plannerName, repositoryField } from "./environments";
 import type { ComputerRegistry } from "./registry";
-import { type ComputerOp, type TrialOp, route } from "./routes";
+import { type ComputerOp, type PoolOp, type TaskLineOp, type TrialOp, route } from "./routes";
+import type { PoolLine } from "./pool-line";
+import { parseEngineSpec } from "./pool-policy";
+import { BOX_DOGS_PER_BOX, boxRequest, boxRoute } from "./box-routes";
+import { knownHomeKeys } from "./home-keys";
+import type { TaskLine } from "./task-line";
+import { machinesMax, parseSettings, parseTicketRequest, parseWaitSeconds } from "./task-line-policy";
+import { LINE_HEADER, chooseLine } from "./task-lines";
 import {
   DAY,
   TRIAL_CLAIM,
@@ -44,6 +52,10 @@ import type { Tier } from "./gateway";
 export { DogComputer } from "./computer";
 export { ComputerRegistry } from "./registry";
 export { TrialRegistry } from "./trial-registry";
+export { TaskLine } from "./task-line";
+export { PoolHost } from "./pool-host";
+export { PoolLine } from "./pool-line";
+export { PersonalBox } from "./box";
 
 declare global {
   interface Env {
@@ -67,6 +79,10 @@ declare global {
     ANTHROPIC_FIRST?: string;
     TYPING_AI_MODEL?: string;
     OWNER_KEY_SHA256S?: string;
+    POOL_IDLE_SECONDS?: string;
+    POOL_BUDGET_PERCENT?: string;
+    POOL_CUT_SECONDS?: string;
+    BOX_DOGS_PER_BOX?: string;
   }
 }
 
@@ -121,17 +137,20 @@ async function identify(request: Request, env: Env, via: Via): Promise<Identifie
   }
   const token = bearerToken(request.headers.get("authorization"));
   if (token !== null && TRIAL_TOKEN.test(token) && !request.headers.has("origin")) {
-    if (!(await allowed(env.TRIAL_API_LIMIT, networkKey(request)))) return { ok: false, response: apiError(TOO_MANY) };
     const keySha256 = await sha256Hex(token);
+    if (!homeKeys.known(keySha256) && !(await allowed(env.TRIAL_API_LIMIT, networkKey(request)))) return { ok: false, response: apiError(TOO_MANY) };
     const holder = await trials(env).holder(keySha256);
     if (!holder) return { ok: false, response: apiError(NO_TRIAL, CHALLENGE) };
     const { trial, fullAllowance, home } = holder;
+    homeKeys.note(keySha256, Boolean(home));
     return { ok: true, caller: { registry: registry(env, trialListing(trial.id)), trial, keySha256, ...(fullAllowance ? { fullAllowance } : {}), ...(home ? { home } : {}) } };
   }
   const refusal = await refuseApiRequest(request.headers, env.COMPUTERS_KEY_SHA256);
   if (refusal) return { ok: false, response: apiError(refusal, refusal.status === 401 ? CHALLENGE : {}) };
   return { ok: true, caller: { registry: registry(env) } };
 }
+
+const homeKeys = knownHomeKeys();
 
 type Body = { ok: true; value: unknown } | { ok: false; response: Response };
 
@@ -165,6 +184,92 @@ async function environmentsRequest(op: "list" | "prepare", request: Request, env
   const name = registryName(caller);
   const planner = env.COMPUTER.get(env.COMPUTER.idFromName(plannerName(name)));
   return answer(await planner.prepareEnvironment({ ...input.value, registry: name }), (value) => json({ environment: value }, 202));
+}
+
+const NO_TASK_LINE: Refusal = { status: 403, code: "task_line_not_in_trial", message: "Task machines come with later.dog Cloud, not the free trial." };
+const NO_TICKET: Refusal = { status: 404, code: "not_found", message: "No ticket with that id." };
+
+function taskLine(env: Env, home: string): DurableObjectStub<TaskLine> {
+  return env.TASK_LINE.get(env.TASK_LINE.idFromName(`task-line:${home}`));
+}
+
+async function taskLineRequest(op: TaskLineOp, id: string | undefined, request: Request, env: Env, url: URL, caller: Caller): Promise<Response> {
+  if (trialLimited(caller)) return apiError(NO_TASK_LINE);
+  const chosen = chooseLine(registryName(caller), request.headers.get(LINE_HEADER));
+  if (!chosen.ok) return apiError(chosen.refusal);
+  const home = chosen.home;
+  const line = taskLine(env, home);
+  switch (op) {
+    case "line":
+      return json({ line: await line.line(home) });
+    case "settings":
+      return json({ settings: await line.currentSettings(home), max: machinesMax(env) });
+    case "save_settings": {
+      const body = await readJson(request);
+      if (!body.ok) return body.response;
+      const parsed = parseSettings(body.value, await line.currentSettings(home), machinesMax(env));
+      if (!parsed.ok) return apiError(parsed.refusal);
+      return json({ line: await line.configure(home, parsed.value) });
+    }
+    case "take": {
+      const body = await readJson(request);
+      if (!body.ok) return body.response;
+      const parsed = parseTicketRequest(body.value);
+      if (!parsed.ok) return apiError(parsed.refusal);
+      const taken = await line.take(home, parsed.value);
+      return json({ ticket: taken.ticket }, taken.replayed ? 200 : 201, taken.replayed ? { "idempotent-replayed": "true" } : {});
+    }
+    case "ticket": {
+      const ticket = await line.ticket(id!, parseWaitSeconds(url.searchParams.get("wait")));
+      return ticket ? json({ ticket }) : apiError(NO_TICKET);
+    }
+    case "drop": {
+      const ticket = await line.drop(id!);
+      return ticket ? json({ ticket }) : apiError(NO_TICKET);
+    }
+  }
+}
+
+const NO_POOL: Refusal = { status: 403, code: "pool_not_in_trial", message: "Warm engines come with later.dog Cloud, not the free trial." };
+const NOT_WARM: Refusal = { status: 404, code: "not_warm", message: "No warm engine for that chat; open it first." };
+
+function poolLine(env: Env, home: string): DurableObjectStub<PoolLine> {
+  return env.POOL_LINE.get(env.POOL_LINE.idFromName(`pool-line:${home}`));
+}
+
+async function poolRequest(op: PoolOp, chat: string | undefined, request: Request, env: Env, caller: Caller): Promise<Response> {
+  if (trialLimited(caller)) return apiError(NO_POOL);
+  const home = registryName(caller);
+  const line = poolLine(env, home);
+  switch (op) {
+    case "view":
+      return json({ pool: await line.view(home, new URL(request.url).searchParams.get("detail") === "1") });
+    case "start":
+      return json({ pool: await line.start(home) });
+    case "stop":
+      return json({ pool: await line.stop(home) });
+    case "open": {
+      const body = await readJson(request);
+      if (!body.ok) return body.response;
+      const spec = parseEngineSpec(body.value);
+      if (!spec.ok) return apiError(spec.refusal);
+      const opened = await line.open(home, spec.value, (body.value as { wait?: unknown }).wait !== false);
+      if (!opened.value) return apiError(opened.refusal!);
+      return json(opened.value, opened.value.state === "warm" ? 200 : opened.value.state === "cold" ? 201 : 202);
+    }
+    case "close":
+      return (await line.close(chat!)) ? json({ closed: chat }) : apiError(NOT_WARM);
+    case "stream": {
+      if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426, headers: { upgrade: "websocket" } });
+      const found = await line.hostFor(chat!);
+      if (!found) return apiError(NOT_WARM);
+      const url = new URL("https://pool/stream");
+      url.searchParams.set("chat", chat!);
+      const from = new URL(request.url).searchParams.get("from");
+      if (from !== null && /^\d{1,20}$/.test(from)) url.searchParams.set("from", from);
+      return env.POOL_HOST.get(env.POOL_HOST.idFromName(found.name)).fetch(new Request(url, { headers: request.headers }));
+    }
+  }
 }
 
 async function listComputers(caller: Caller): Promise<Response> {
@@ -812,10 +917,11 @@ async function transcribeRequest(request: Request, env: Env, waitUntil: Waiter):
 }
 
 type ChatAnswer = { stream: ReadableStream<Uint8Array> } | { answer: Record<string, unknown> };
+type ChatResult = ChatAnswer | ChatFailure;
 
 const isAnswer = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value) && !(value instanceof ReadableStream);
 
-async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
+async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata): Promise<ChatResult> {
   try {
     const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(grokRequest(request, key), metadata));
     if (upstream.ok && upstream.body) {
@@ -823,40 +929,44 @@ async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata:
         const stream = await usableStream(plainErrors(upstream.body));
         if (stream) return { stream };
         console.error("laterdog computers: chat stream opened with an error");
-        return null;
+        return { failed: "Grok answered with an error", busy: true };
       }
       const answer = (await upstream.json()) as Record<string, unknown>;
       if (answer.error === undefined) return { answer };
-      console.error(`laterdog computers: chat answered an error: ${JSON.stringify(answer.error).slice(0, 500)}`);
-      return null;
+      const detail = JSON.stringify(answer.error).slice(0, 500);
+      console.error(`laterdog computers: chat answered an error: ${detail}`);
+      return { failed: "Grok answered with an error", busy: /capacity|overloaded|rate.?limit/i.test(detail) };
     }
     const detail = (await upstream.text().catch(() => "")).slice(0, 500);
     console.error(`laterdog computers: chat answered ${upstream.status}: ${detail}`);
+    return providerFailure("Grok", upstream.status);
   } catch (error) {
     console.error(`laterdog computers: chat failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { failed: "Grok could not be reached", busy: false };
   }
-  return null;
 }
 
-async function workersAnswer(env: Env, request: ChatRequest, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
+async function workersAnswer(env: Env, request: ChatRequest, metadata: GatewayMetadata): Promise<ChatResult> {
+  const model = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
   try {
-    const model = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
     const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), gatewayOptions(env, metadata));
     if (result instanceof ReadableStream) {
       const stream = await usableStream(openAiStream(result as ReadableStream<Uint8Array>));
       if (stream) return { stream };
       console.error("laterdog computers: Workers AI chat stream opened with an error");
-      return null;
+      return { failed: `${model} on Workers AI answered with an error`, busy: false };
     }
     if (isAnswer(result) && result.error === undefined) return { answer: result };
     console.error("laterdog computers: Workers AI chat returned nothing usable");
+    return { failed: `${model} on Workers AI returned nothing usable`, busy: false };
   } catch (error) {
-    console.error(`laterdog computers: Workers AI chat failed: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`laterdog computers: Workers AI chat failed: ${message}`);
+    return workersFailure(model, message);
   }
-  return null;
 }
 
-async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: GatewayMetadata): Promise<ChatAnswer | null> {
+async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: GatewayMetadata): Promise<ChatResult> {
   try {
     const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(anthropicGatewayRequest(body), metadata));
     if (upstream.ok && upstream.body) {
@@ -864,24 +974,25 @@ async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: Gatewa
         const stream = await usableStream(chatCompletionStream(upstream.body));
         if (stream) return { stream };
         console.error("laterdog computers: Claude chat stream opened with an error or a refusal");
-        return null;
+        return { failed: "Claude answered with an error or a refusal", busy: false };
       }
       const answer = chatCompletion(await upstream.json());
       if (answer) return { answer };
       console.error("laterdog computers: Claude chat returned nothing usable or refused");
-      return null;
+      return { failed: "Claude returned nothing usable or refused", busy: false };
     }
     const detail = (await upstream.text().catch(() => "")).slice(0, 500);
     console.error(`laterdog computers: Claude chat answered ${upstream.status}: ${detail}`);
+    return providerFailure("Claude", upstream.status);
   } catch (error) {
     console.error(`laterdog computers: Claude chat failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { failed: "Claude could not be reached", busy: false };
   }
-  return null;
 }
 
 const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", message: `The free model takes prompts of up to about ${AI_MAX_PROMPT_TOKENS / 1000}k tokens. Start a new chat or send less.` };
 
-type ChatAttempt = { provider: ChatSource; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatAnswer | null> };
+type ChatAttempt = { provider: ChatSource; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatResult> };
 
 function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAttempt[] {
   const workers: ChatAttempt = { provider: "workers", budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, metadata) };
@@ -889,7 +1000,7 @@ function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAt
   if (!key) return [workers];
   const grok = (budget: TokenBudget): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata) });
   if (asked.startsWith("grok")) return [grok(GROK_BUDGET), workers, grok(AI_BUDGET)];
-  if (!asked.startsWith("kimi") && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET), workers];
+  if (!asksWorkers(asked) && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET), workers];
   return [workers, grok(AI_BUDGET)];
 }
 
@@ -907,17 +1018,47 @@ function settleChat(reservation: Reservation, source: ChatSource, usage: TokenUs
 }
 
 function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: Waiter, source: ChatSource): Promise<Response> | Response {
-  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer));
+  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer, 200, { "x-ai-engine": source }));
   const [toClient, toCount] = result.stream.tee();
   waitUntil(streamedUsage(toCount).then((usage) => settleChat(reservation, source, usage)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
-  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-ai-engine": source } });
+}
+
+async function chatGrant(request: Request, env: Env): Promise<Response> {
+  const token = includedKey(request);
+  if (!token) return apiError(NO_TRIAL, CHALLENGE);
+  if (!env.DESKTOP_SIGNING_KEY) return apiError(NOT_INCLUDED);
+  const account = await sha256Hex(token);
+  if (!(await allowed(env.INCLUDED_LIMIT, account, "refuse"))) return apiError(TOO_MANY);
+  if (!(await trials(env).tierFor(account))) return apiError(NO_TRIAL, CHALLENGE);
+  const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
+  const proof = await signDesktopToken(env.DESKTOP_SIGNING_KEY, "included-ai/" + account, 0, expiry);
+  return json({ token: "chat1." + account + "." + proof }, 200, { "cache-control": "no-store" });
+}
+
+async function chatAccount(request: Request, env: Env): Promise<string | null> {
+  const owner = includedKey(request);
+  if (owner) return sha256Hex(owner);
+  const grant = /^chat1\.([a-f0-9]{64})\.(\d{1,12}\.[A-Za-z0-9_-]{43})$/.exec(bearerToken(request.headers.get("authorization")) ?? "");
+  if (!grant || !env.DESKTOP_SIGNING_KEY) return null;
+  return await verifyDesktopToken(env.DESKTOP_SIGNING_KEY, "included-ai/" + grant[1], 0, grant[2]!, Math.floor(Date.now() / 1000)) === "valid" ? grant[1]! : null;
+}
+
+async function chatModelsRequest(request: Request, env: Env): Promise<Response> {
+  if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
+  const keySha256 = await chatAccount(request, env);
+  if (!keySha256) return apiError(NO_TRIAL, CHALLENGE);
+  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
+  if (!(await trials(env).tierFor(keySha256))) return apiError(NO_TRIAL, CHALLENGE);
+  if (!env.AI) return apiError(NOT_INCLUDED);
+  const workers = await catalogStatus(env.AI as unknown as ModelCatalog, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
+  return json({ workers, grok: Boolean(env.XAI_API_KEY?.trim()) }, 200, { "cache-control": "no-store" });
 }
 
 async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
-  const token = includedKey(request);
-  if (!token) return apiError(NO_TRIAL, CHALLENGE);
-  const keySha256 = await sha256Hex(token);
+  const keySha256 = await chatAccount(request, env);
+  if (!keySha256) return apiError(NO_TRIAL, CHALLENGE);
   if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
   if (!env.AI) return apiError(NOT_INCLUDED);
   const body = await readBody(request, AI_MAX_BODY_BYTES);
@@ -929,6 +1070,7 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
   const registry = trials(env);
   const asked = body.value && typeof body.value === "object" ? String((body.value as { model?: unknown }).model ?? "") : "";
   const tried = new Set<ChatAttempt["provider"]>();
+  const failures: ChatFailure[] = [];
   let refusal: Refusal | null = null;
   for (const attempt of chatAttempts(env, parsed.request, asked)) {
     if (tried.has(attempt.provider)) continue;
@@ -944,11 +1086,15 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
     tried.add(attempt.provider);
     const reservation = capped ? jointReservation(held.reservation, capped.reservation) : held.reservation;
     const result = await attempt.answer(gatewayMetadata(keySha256, held.reservation.tier));
-    if (result) return await deliverChat(result, reservation, waitUntil, attempt.provider);
+    if (!("failed" in result)) {
+      if (failures.length) console.warn(`laterdog computers: chat answered by ${attempt.provider} after: ${failures.map((failure) => failure.failed).join("; ")}`);
+      return await deliverChat(result, reservation, waitUntil, attempt.provider);
+    }
+    failures.push(result);
     await reservation.refund();
   }
   if (tried.size === 0 && refusal) return apiError(refusal);
-  return apiError({ status: 502, code: "upstream_failed", message: "The model did not answer. Try again." });
+  return apiError(chatFailed(failures));
 }
 
 function includedLimits(env: Env, tier: Tier): Partial<Record<UsageKind, number>> | null {
@@ -1029,6 +1175,16 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
   const target = route(request.method, url.pathname);
   try {
     if (via === "binding" && target.kind !== "health" && !url.pathname.startsWith("/v1/")) return apiError(NO_ENDPOINT);
+    const box = boxRoute(request.method, url.pathname);
+    if (box) {
+      const identified = await identify(request, env, via);
+      if (!identified.ok) return identified.response;
+      const owner = identified.caller;
+      return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX }, {
+        person: registryName(owner), trial: trialLimited(owner) && !owner.home,
+        computers: async () => await owner.registry.list(), computer: (id) => computer(env, id),
+      });
+    }
     switch (target.kind) {
       case "health":
         return new Response("ok\n", { headers: { "cache-control": "no-store" } });
@@ -1055,6 +1211,10 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
         return await planRequest(target.op, request, env, url);
       case "plan_done":
         return await planDonePage(env, url);
+      case "chat_grant":
+        return await chatGrant(request, env);
+      case "chat_models":
+        return await chatModelsRequest(request, env);
       case "chat":
         return await chatRequestHandler(request, env, (work) => (ctx ? ctx.waitUntil(work) : void work));
       case "complete":
@@ -1074,6 +1234,8 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       case "home_grant":
         if (via !== "binding") return apiError(NO_ENDPOINT);
         return await grantHome(request, env);
+      case "task_line":
+      case "pool":
       case "trial":
       case "trial_grant":
       case "collection":
@@ -1082,6 +1244,8 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
         const identified = await identify(request, env, via);
         if (!identified.ok) return identified.response;
         const { caller } = identified;
+        if (target.kind === "pool") return await poolRequest(target.op, target.chat, request, env, caller);
+        if (target.kind === "task_line") return await taskLineRequest(target.op, target.id, request, env, url, caller);
         if (target.kind === "trial") return await trialRequest(target.op, env, caller);
         if (target.kind === "trial_grant") return await grantTrial(request, env, caller);
         if (target.kind === "collection") return target.op === "list" ? await listComputers(caller) : await createComputer(request, env, caller);

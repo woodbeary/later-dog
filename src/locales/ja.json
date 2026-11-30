@@ -476,7 +476,7 @@
   "onboarding.continue": "続ける",
   "onboarding.maybeLater": "あとで",
   "onboarding.engines.ready": "利用可能",
-  "onboarding.engines.freeAi.name": "Kimi と Grok",
+  "onboarding.engines.freeAi.name": "DeepSeek と Grok",
   "onboarding.perms.mic": "マイクと音声",
   "permissions.micDetail": "文字を打つ代わりに話せます。録音を終えた音声メモは文字起こしサービスに送られます。",
   "permissions.staleHint": "システム設定ですでにオンですか? {app} が署名されるまで、macOS はこのスイッチをビルドごとに結び付けます。そこで一度オフにしてからオンに戻してください。",
