@@ -1018,10 +1018,10 @@ function settleChat(reservation: Reservation, source: ChatSource, usage: TokenUs
 }
 
 function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: Waiter, source: ChatSource): Promise<Response> | Response {
-  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer));
+  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer, 200, { "x-ai-engine": source }));
   const [toClient, toCount] = result.stream.tee();
   waitUntil(streamedUsage(toCount).then((usage) => settleChat(reservation, source, usage)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
-  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-ai-engine": source } });
 }
 
 async function chatGrant(request: Request, env: Env): Promise<Response> {
@@ -1086,7 +1086,10 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
     tried.add(attempt.provider);
     const reservation = capped ? jointReservation(held.reservation, capped.reservation) : held.reservation;
     const result = await attempt.answer(gatewayMetadata(keySha256, held.reservation.tier));
-    if (!("failed" in result)) return await deliverChat(result, reservation, waitUntil, attempt.provider);
+    if (!("failed" in result)) {
+      if (failures.length) console.warn(`laterdog computers: chat answered by ${attempt.provider} after: ${failures.map((failure) => failure.failed).join("; ")}`);
+      return await deliverChat(result, reservation, waitUntil, attempt.provider);
+    }
     failures.push(result);
     await reservation.refund();
   }

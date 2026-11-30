@@ -586,7 +586,8 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
 - When no model answers, the Worker says which ones failed and why, in one plain line: 503 `busy` only when every
   model that was tried was at capacity, otherwise 502 `upstream_failed`, for example "The free models did not answer:
   Cloudflare retired @cf/… on 2026-11-20 (5028); Grok refused the request (400)." The home shows that line instead of
-  calling the model busy.
+  calling the model busy. An answer carries `x-ai-engine` (`workers`, `grok` or `anthropic`), and one that came only
+  after another model failed is logged as "chat answered by grok after: …".
 - Tool schemas sent to Grok keep only regular expressions every JSON-schema reader takes: a bare `[` inside a
   character class is escaped, and a `pattern` (or `patternProperties` key) with lookaround, backreferences or named
   groups is left out. The home still checks every tool call against the original schema.

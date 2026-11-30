@@ -254,11 +254,14 @@ describe("the included AI", () => {
 
   it("falls back to Grok when Cloudflare has retired the free model, and the answer is Grok's", async () => {
     const { w, key, gatewayRun, run } = await ai({ XAI_API_KEY: "xai-test" }, "ok", "retired");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "kimi-k2.6" }) }));
     expect(response.status).toBe(200);
+    expect(response.headers.get("x-ai-engine")).toBe("grok");
     expect((await body(response)).choices[0].message.content).toBe("Hi");
     expect(run).toHaveBeenCalledTimes(1);
     expect(gatewayRun).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(`laterdog computers: chat answered by grok after: Cloudflare retired ${AI_WORKERS_MODEL} on 2026-11-20 (5028)`);
   });
 
   it("names what failed when the free model is retired and Grok refuses, and never calls it busy", async () => {
