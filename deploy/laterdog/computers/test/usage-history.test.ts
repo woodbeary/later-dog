@@ -122,8 +122,8 @@ describe("what each call is estimated to cost", () => {
     expect(voiceSpend("aura", 0)).toBeNull();
     expect(chatSpend("anthropic", { total: 1_000_000, output: 200_000 })).toEqual({ service: "chat", provider: "anthropic", units: 1_000_000, micros: 180_000 });
     expect(chatSpend("grok", { total: 1_000_000, output: 200_000 })).toMatchObject({ provider: "xai", micros: 260_000 });
-    expect(chatSpend("workers", { total: 1_000_000, output: 200_000 })).toMatchObject({ provider: "cloudflare", micros: 1_560_000 });
-    expect(chatSpend("workers", { total: 10, output: 50 })).toMatchObject({ units: 10, micros: 40 });
+    expect(chatSpend("workers", { total: 1_000_000, output: 200_000 })).toMatchObject({ provider: "cloudflare", micros: 480_000 });
+    expect(chatSpend("workers", { total: 10, output: 50 })).toMatchObject({ units: 10, micros: 12 });
     expect(chatSpend("grok", { total: 0, output: 0 })).toBeNull();
   });
 
@@ -195,7 +195,7 @@ describe("estimated spend", () => {
     await Promise.all(w.background);
     const day = utcDay(T0);
     expect(spend()).toEqual([
-      { key_sha256: guest, day, service: "chat", provider: "cloudflare", units: 42, micros: 46 },
+      { key_sha256: guest, day, service: "chat", provider: "cloudflare", units: 42, micros: 14 },
       { key_sha256: guest, day, service: "decisions", provider: "cloudflare", units: 1, micros: 480 },
       { key_sha256: guest, day, service: "dictation", provider: "cloudflare", units: 2, micros: 173 },
       { key_sha256: guest, day, service: "typing", provider: "cloudflare", units: 1, micros: 28 },
@@ -210,10 +210,10 @@ describe("estimated spend", () => {
     expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: chat }))).status).toBe(200);
     const reserved = used(await sha256Hex(GUEST), "ai_tokens");
     expect(reserved).toBeGreaterThan(8_000);
-    expect(spend()).toEqual([expect.objectContaining({ service: "chat", units: reserved, micros: Math.round(reserved * 0.95) })]);
+    expect(spend()).toEqual([expect.objectContaining({ service: "chat", units: reserved, micros: Math.round(reserved * 0.3) })]);
     run.mockImplementation(async () => kimiAnswer as never);
     expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: chat }))).status).toBe(200);
-    expect(spend()).toEqual([expect.objectContaining({ service: "chat", units: reserved + 42, micros: Math.round(reserved * 0.95) + 46 })]);
+    expect(spend()).toEqual([expect.objectContaining({ service: "chat", units: reserved + 42, micros: Math.round(reserved * 0.3) + 14 })]);
   });
 });
 

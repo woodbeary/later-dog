@@ -58,3 +58,21 @@ export function planFullAccess<T extends FullAccessDog>(
   }
   return { move, waiting };
 }
+
+export const FULL_ACCESS_SWEEP_DELAY_MS = 1_500;
+
+export function fullAccessSweep(apply: () => void, delayMs = FULL_ACCESS_SWEEP_DELAY_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    now(): void {
+      clearTimeout(timer);
+      timer = undefined;
+      apply();
+    },
+    soon(): void {
+      clearTimeout(timer);
+      timer = setTimeout(() => { timer = undefined; apply(); }, delayMs);
+      timer.unref?.();
+    },
+  };
+}

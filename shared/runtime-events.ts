@@ -8,6 +8,8 @@ export type InstanceId = string;
 export type ThreadId = string;
 export type TurnId = string;
 
+export const RESTORE_FILES_RESOURCE = "work-folder";
+
 export interface ModelVariantOption {
   id: string;
   label: string;
@@ -45,6 +47,11 @@ export type CompactionEvent =
       postTokens?: number;
     };
 
+export interface EngineForkPoint {
+  session: string;
+  at: string;
+}
+
 export type RuntimeEvent = RuntimeEventBase &
   (
     | {
@@ -67,7 +74,8 @@ export type RuntimeEvent = RuntimeEventBase &
         stopReason?: string | null;
         cost?: number | null;
         denials?: string[];
-        usage?: { input: number; output: number; cachedInput?: number };
+        usage?: { input: number; output: number; cachedInput?: number; cachedWrite?: number };
+        forkPoint?: EngineForkPoint;
       }
     | {
         type: "cap.exhausted";
@@ -126,12 +134,12 @@ export type RuntimeEvent = RuntimeEventBase &
         approvalScope?: "local-computer";
       }
     | {
-        type: "thread.token-usage.updated"; input: number; output: number; cachedInput?: number;
+        type: "thread.token-usage.updated"; input: number; output: number; cachedInput?: number; cachedWrite?: number;
         contextTokens?: number; contextWindow?: number;
       }
     | {
         type: "runtime.error"; message: string; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean;
-        quota?: { resetsAt?: string; kind?: string };
+        quota?: { resetsAt?: string; kind?: string; scope?: "model" };
       }
     | { type: "runtime.notice"; message: string }
     | { type: "model.changed"; from: string; to: string; cause: "safeguards" | "unavailable"; scope?: string }

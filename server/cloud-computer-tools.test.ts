@@ -88,6 +88,21 @@ describe("cloud computer tools", () => {
     expect(seen).toEqual([{ listing: { before: [{ id: "AAAA1111", url: "https://example.com/" }], after: [{ id: "AAAA1111", url: "https://example.com/" }] }, opened: null }]);
   });
 
+  it("runs a relative shell edit in its assigned folder and checkpoints before answering", async () => {
+    const operations: string[] = [];
+    await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "printf ready > note.md" } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal,
+      gate: async () => ({ held: false }), assertActive: () => {},
+      workingFolder: async boxId => {
+        operations.push(boxId);
+        return { cwd: "/data/selected project", save: async () => { operations.push("saved"); } };
+      },
+    });
+    expect(calls[0].body.command).toContain("/data/selected project");
+    expect(calls[0].body.command).toContain("|| exit 1");
+    expect(operations).toEqual(["bx_23456789", "saved"]);
+  });
+
   it("leaves a dog's own commands and screenshots unwrapped", async () => {
     const { watch, seen } = watching();
     await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "echo hi" } } }, {
@@ -393,4 +408,34 @@ describe("cloud computer tools", () => {
     server.closeAllConnections();
   });
 
+});
+
+describe("vault items on the personal box", () => {
+  const items = (saved: Record<string, string>, kept: Record<string, string> = {}) => ({
+    owner: true, by: "dog-1",
+    secret: (name: string) => saved[name] ?? null,
+    names: () => Object.keys(saved),
+    save: (name: string, value: string) => { kept[name] = value; return { replaced: false }; },
+  });
+
+  it("hands a vault item to a box command and masks it in the output", async () => {
+    const ran: string[] = [];
+    const box = async (command: string) => { ran.push(command); return { ok: true, exitCode: 0, stdout: "token=s3cret-value\n", stderr: "" }; };
+    const result = await tools.runCloudComputerTool(cfg, "fixture", "exec", { command: "printf 'token=%s\\n' \"$GH\"", vault: [{ name: "gh", as: "env", env: "GH" }] }, new AbortController().signal, undefined, items({ gh: "s3cret-value" }), box);
+    expect(result.isError).toBeFalsy();
+    expect(ran).toHaveLength(1);
+    expect(ran[0]).toContain("export GH=");
+    expect(ran[0]).not.toContain("s3cret-value");
+    expect(JSON.stringify(result)).not.toContain("s3cret-value");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps a value a box command printed with vault_capture", async () => {
+    const kept: Record<string, string> = {};
+    const box = async () => ({ ok: true, exitCode: 0, stdout: "fresh-key-123\n", stderr: "" });
+    const result = await tools.runCloudComputerTool(cfg, "fixture", "exec", { command: "make-key", vault_capture: "deploy-key" }, new AbortController().signal, undefined, items({}, kept), box);
+    expect(result.isError).toBeFalsy();
+    expect(kept).toEqual({ "deploy-key": "fresh-key-123" });
+    expect(JSON.stringify(result)).not.toContain("fresh-key-123");
+  });
 });

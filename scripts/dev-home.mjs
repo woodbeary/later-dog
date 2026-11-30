@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DEV_CODE_MAX_WAIT_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
+import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -17,15 +17,31 @@ export const POINTER_KEY = "dev-code/current.json";
 const SESSION_DIR = process.env.LATERDOG_TEST_HOME_DIR ?? join(homedir(), ".laterdog-test-home");
 const WATCHED = ["server", "shared"];
 const SETTLE_MS = 800;
+export const HOME_SETTLE_MS = 120_000;
 export const READY_AFTER_DRAIN_MS = 90_000;
-export const READY_TIMEOUT_MS = DEV_CODE_MAX_WAIT_MS + READY_AFTER_DRAIN_MS;
+export const READY_TIMEOUT_MS = DEV_CODE_HAND_OVER_MS + READY_AFTER_DRAIN_MS;
 
 export function bundleKey(hash) {
   return `dev-code/${hash}.tgz`;
 }
 
-export function pointerFor(hash, label, at = new Date()) {
-  return { hash, label, at: at.toISOString() };
+export function pointerFor(hash, label, at = new Date(), commit) {
+  return commit ? { hash, label, at: at.toISOString(), commit } : { hash, label, at: at.toISOString() };
+}
+
+export function pointerCommit(pointer) {
+  if (!pointer) return null;
+  if (typeof pointer.commit === "string" && /^[0-9a-f]{7,40}$/.test(pointer.commit)) return pointer.commit;
+  return /(?:^|[^0-9a-f])([0-9a-f]{7,40})(?![0-9a-f])/.exec(String(pointer.label ?? ""))?.[1] ?? null;
+}
+
+export async function holdsLiveCode(pointer, contains) {
+  if (!pointer) return { ok: true };
+  const commit = pointerCommit(pointer);
+  const named = pointer.label ? `${pointer.label} (${String(pointer.hash).slice(0, 12)})` : String(pointer.hash).slice(0, 12);
+  if (!commit) return { ok: false, why: `the home runs pushed code ${named} that does not say which commit it was built from` };
+  if (await contains(commit)) return { ok: true };
+  return { ok: false, why: `the home runs ${named}, built from ${commit.slice(0, 12)}, which this checkout does not contain` };
 }
 
 export function bucketFor(url) {
@@ -48,6 +64,30 @@ function readSessionFile(file) {
 
 async function wrangler(args) {
   await run(process.execPath, [join(homeWorker, "node_modules", "wrangler", "bin", "wrangler.js"), ...args], { cwd: homeWorker, maxBuffer: 16 * 1024 * 1024 });
+}
+
+async function headCommit() {
+  const { stdout } = await run("git", ["rev-parse", "HEAD"], { cwd: root });
+  return stdout.trim();
+}
+
+async function checkoutContains(commit) {
+  try {
+    await run("git", ["merge-base", "--is-ancestor", commit, "HEAD"], { cwd: root });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function livePointer(bucket) {
+  try {
+    const { stdout } = await run(process.execPath, [join(homeWorker, "node_modules", "wrangler", "bin", "wrangler.js"), "r2", "object", "get", `${bucket}/${POINTER_KEY}`, "--pipe", "--remote"], { cwd: homeWorker, maxBuffer: 1024 * 1024 });
+    return JSON.parse(stdout);
+  } catch (error) {
+    if (/not found|does not exist|NoSuchKey|404/i.test(`${error.stderr ?? ""} ${error.message}`)) return null;
+    throw new Error(`could not read which code the home runs: ${error.message}`);
+  }
 }
 
 async function label() {
@@ -98,6 +138,10 @@ export async function publish({ account, note, sessionFile } = {}) {
   const started = Date.now();
   const home = sessionFile ? readSessionFile(sessionFile) : account ? session(account) : null;
   const bucket = sessionFile ? bucketFor(home.url) : DEV_BUCKET;
+  if (bucket === HOME_BUCKET) {
+    const live = await holdsLiveCode(await livePointer(bucket), checkoutContains);
+    if (!live.ok) throw new Error(`not pushed: ${live.why}; merge that code in first so the home does not lose it`);
+  }
   await run(process.execPath, [join(root, "scripts", "bundle-server.mjs")], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
   const archive = join(await mkdtemp(join(tmpdir(), "laterdog-dev-code-")), "server.tgz");
   await run("tar", ["-czf", archive, "-C", join(root, "dist-server"), "."]);
@@ -106,7 +150,7 @@ export async function publish({ account, note, sessionFile } = {}) {
   await wrangler(["r2", "object", "put", `${bucket}/${bundleKey(hash)}`, "--file", archive, "--remote"]);
   const pointerFile = join(tmpdir(), `laterdog-dev-pointer-${hash.slice(0, 12)}.json`);
   const name = note ?? (await label());
-  writeFileSync(pointerFile, JSON.stringify(pointerFor(hash, name)));
+  writeFileSync(pointerFile, JSON.stringify(pointerFor(hash, name, new Date(), await headCommit())));
   const before = home ? await serverPid(home) : null;
   await wrangler(["r2", "object", "put", `${bucket}/${POINTER_KEY}`, "--file", pointerFile, "--content-type", "application/json", "--remote"]);
   const published = Date.now();
@@ -117,13 +161,13 @@ export async function publish({ account, note, sessionFile } = {}) {
 export async function confirmSwitch({ hash, home, before, published, who }, { signal, read = () => serverPid(home), log = say, ...timing } = {}) {
   if (!home) return { hash };
   if (before === null) {
-    log(`${who} did not answer before the push, so a switch cannot be confirmed; the home picks the code up once no dog is working or after ${DEV_CODE_MAX_WAIT_MS / 60_000} min`);
+    log(`${who} did not answer before the push, so a switch cannot be confirmed; the home picks the code up once the turns already running finish or after ${DEV_CODE_HAND_OVER_MS / 60_000} min`);
     return { hash };
   }
   const pid = await waitForNewServer({ read, before, since: published, signal, ...timing });
   const seconds = Math.round(((timing.now ?? Date.now)() - published) / 1000);
   log(pid === null
-    ? `${who} switch not confirmed ${seconds} s after the push; it switches once no dog is working or after ${DEV_CODE_MAX_WAIT_MS / 60_000} min`
+    ? `${who} switch not confirmed ${seconds} s after the push; it switches once the turns already running finish or after ${DEV_CODE_HAND_OVER_MS / 60_000} min`
     : `${who} server pid changed to ${pid} ${seconds} s after the push; that this exact code (${hash.slice(0, 12)}) is the one running needs separate qualification`);
   return pid === null ? { hash } : { hash, pid };
 }
@@ -157,6 +201,7 @@ export function pushOnSave(pushNow, { settleMs = SETTLE_MS, log = say } = {}) {
 
 function watchAndPush({ account, sessionFile }) {
   let confirming = null;
+  const settleMs = sessionFile && bucketFor(readSessionFile(sessionFile).url) === HOME_BUCKET ? HOME_SETTLE_MS : SETTLE_MS;
   const schedule = pushOnSave(async () => {
     const published = await publish({ account, sessionFile });
     confirming?.abort();
@@ -165,14 +210,14 @@ function watchAndPush({ account, sessionFile }) {
     confirmSwitch(published, { signal: mine.signal }).catch((error) => {
       if (!mine.signal.aborted) say(`switch check failed: ${error.message}`);
     });
-  });
+  }, { settleMs });
   for (const dir of WATCHED) {
     watch(join(root, dir), { recursive: true }, (_event, file) => {
       if (watchedChange(file)) schedule();
     });
   }
   say(sessionFile
-    ? `watching ${WATCHED.join(", ")}; every save goes to ${new URL(readSessionFile(sessionFile).url).hostname} at once and the home switches when no dog is working or after ${DEV_CODE_MAX_WAIT_MS / 60_000} min`
+    ? `watching ${WATCHED.join(", ")}; saves go to ${new URL(readSessionFile(sessionFile).url).hostname} once they have settled for ${Math.round(settleMs / 1000)} s and only while this checkout holds the code the home runs; the home switches once the turns already running finish, holding new ones, or hands them over after ${DEV_CODE_HAND_OVER_MS / 60_000} min`
     : `watching ${WATCHED.join(", ")}; every save is pushed to the test homes${account ? ` and checked on ${account}` : ""}`);
   if (!sessionFile) schedule();
 }

@@ -23,6 +23,7 @@ import { startFakeOAuth } from "./testing/fake-oauth-server.ts";
 import { freePortBlock, withFreeSignInPort } from "./testing/ports.ts";
 import { openSse } from "./testing/sse.ts";
 import { MAIN_DOG_ROUTING } from "./laterdog/main-dog-prompt.ts";
+import { ANSWER_FIRST } from "./laterdog/dog-guidance.ts";
 import { FILE_MAX_BYTES, IMAGE_MAX_BYTES } from "./attachments.ts";
 import { computerPrompt, SIGN_IN_PROMPT } from "./system-prompt.ts";
 import {
@@ -30,6 +31,7 @@ import {
   phoneSecretAAD,
   type PhoneSecretContext,
 } from "./phone-secret.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -104,6 +106,7 @@ let boatStubPort = 0;
 const boatRouteCalls: Array<{ method: string; path: string }> = [];
 const boatPromptBodies: Array<Record<string, unknown>> = [];
 let boatSlowRequestCount = 0;
+let boatSlowRequestGate: DeferredGate | null = null;
 let managedBoatRows: Array<Record<string, unknown>> = [];
 let managedBoatListRowsOverride: Array<Record<string, unknown>> | null = null;
 let managedBoatListStatus = 200;
@@ -973,7 +976,9 @@ beforeAll(async () => {
       && new URL(req.url ?? "/", "http://box.invalid").pathname === "/boxes"
     ) {
       boatSlowRequestCount += 1;
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      const gate = boatSlowRequestGate;
+      if (gate) { gate.enter(); await gate.wait; }
+      else await new Promise((resolve) => setTimeout(resolve, 150));
     }
     if (
       req.headers.authorization === "Bearer box_route" ||
@@ -2395,11 +2400,11 @@ describe("harness HTTP API", () => {
       const dump = z.object({
         mcpConfig: z.object({
           mcpServers: z.object({
-            agents: z.object({ env: z.object({ LATERDOG_COMMS_TOKEN: z.string() }) }),
+            agents: z.object({ env: z.record(z.string(), z.string()) }),
           }),
         }),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      expect(dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(dump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${chief.id}/interrupt`)).status).toBe(200);
 
       const createOperator = async (fromThreadId: string, name: string, fromBotId = chief.id) => {
@@ -4721,7 +4726,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps Full and Custom bots on Codex when the paired model route changes providers", async () => {
+  it("keeps Full and Custom bots on Codex when the paired model route changes providers, and moves a Full bot's chat to another engine with Full access", async () => {
     const isolatedHome = mkdtempSync(join(tmpdir(), "laterdog-trusted-mode-model-"));
     const isolatedData = join(isolatedHome, ".laterdog");
     const isolatedStatic = join(isolatedHome, "static");
@@ -4751,7 +4756,8 @@ describe("harness HTTP API", () => {
       approvalMode,
       autoApprove: false,
     }));
-    writeFileSync(join(isolatedData, "bots.json"), JSON.stringify(trustedBots));
+    const carried = { ...trustedBots[0]!, id: "full-carried", threadId: "full-carried-thread", name: "full carried", createdAt: 3 };
+    writeFileSync(join(isolatedData, "bots.json"), JSON.stringify([...trustedBots, carried]));
 
     let isolatedStderr = "";
     const isolatedChild = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
@@ -4789,14 +4795,20 @@ describe("harness HTTP API", () => {
       const claude = instances.find((instance: { instanceId: string }) => instance.instanceId === "claude");
       const targetSelection = { instanceId: claude.instanceId, model: claude.models.default };
 
+      const moved = await isolatedApi("PATCH", `/api/bots/${carried.id}/tasks/${carried.threadId}`, { modelSelection: targetSelection, updateBotDefault: true });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      const movedBot = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === carried.id);
+      expect(movedBot).toMatchObject({ approvalMode: "full", modelSelection: targetSelection });
+
       for (const seeded of trustedBots) {
         const rejected = await isolatedApi("PATCH", `/api/bots/${seeded.id}/model`, targetSelection);
         expect(rejected.status, seeded.approvalMode).toBe(400);
         expect(rejected.body.error).toMatch(/requires choosing Ask first/i);
+        if (seeded.approvalMode !== "custom") continue;
         const scoped = await isolatedApi("PATCH", `/api/bots/${seeded.id}/tasks/${seeded.threadId}`, {
           modelSelection: targetSelection, updateBotDefault: true, approvalMode: "ask",
         });
-        expect(scoped.status, seeded.approvalMode).toBe(seeded.approvalMode === "custom" ? 403 : 400);
+        expect(scoped.status, seeded.approvalMode).toBe(403);
         expect(scoped.body.error).toMatch(/Custom approval|resetApprovalToAsk/i);
         const unchanged = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots.find(
           (candidate: { id: string }) => candidate.id === seeded.id,
@@ -4831,7 +4843,7 @@ describe("harness HTTP API", () => {
       expect(switched.body.bot).toMatchObject({ modelSelection: targetSelection, approvalMode: "ask", autoApprove: false });
       expect(switched.body.task).toMatchObject({ modelSelection: targetSelection, approvalMode: "ask", alwaysAllow: [] });
       expect(switched.body.bot.tasks.find((task: { threadId: string }) => task.threadId === sibling.threadId))
-        .toMatchObject({ modelSelection: targetSelection, followsBotModel: true, approvalMode: "ask", alwaysAllow: [] });
+        .toMatchObject({ modelSelection: targetSelection, followsBotModel: true, approvalMode: "full", alwaysAllow: [] });
       const created = await isolatedApi("POST", `/api/bots/${full.id}/tasks`, { title: "New defaults" });
       expect(created.body.task).toMatchObject({ modelSelection: targetSelection, approvalMode: "ask" });
       const refusedCustom = trustedBots.find(candidate => candidate.approvalMode === "custom")!;
@@ -5398,9 +5410,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "stay active" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      const token = dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN;
+      const token = agentsToken(dump.mcpConfig.mcpServers.agents);
       const requested = await fetch(`${BASE}/api/internal/request-credential`, {
         method: "POST",
         headers: {
@@ -5500,9 +5512,9 @@ describe("harness HTTP API", () => {
           .find((candidate: { id: string }) => candidate.id === bot.id);
         return current?.messages.find((message: { id: string }) => message.id === messageId)?.secret?.error;
       }).toMatch(/box|cloud/i);
-      expect(stream.frames.some(
-        (frame) => frame.kind === "notify" && frame.notification?.kind === "turn-failed",
-      )).toBe(false);
+      expect(stream.frames.filter(
+        (frame) => frame.kind === "notify" && frame.notification?.kind === "turn-failed" && frame.notification?.botId === bot.id,
+      )).toEqual([]);
     } finally {
       if (botId) await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
       stream?.close();
@@ -5650,8 +5662,8 @@ describe("harness HTTP API", () => {
             saves = saves.then(async () => {
               while (!existsSync(release)) await delay(10);
               try {
-                const patch = message.target === "openaiImageApiKey"
-                  ? { imageGen: { key: message.value } }
+                const patch = message.target === "openaiImageApiKey" ? { imageGen: { key: message.value } }
+                  : message.target === "xaiApiKey" ? { xai: { key: message.value } }
                   : null;
                 if (!patch) throw new Error("unsupported test credential target");
                 const response = await fetch(
@@ -5718,6 +5730,7 @@ describe("harness HTTP API", () => {
     const requestCredential = async (
       botId: string,
       threadId: string,
+      credentialId = "openaiImageApiKey",
     ): Promise<{ messageId: string }> => {
       const token = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, botId, threadId);
       const response = await fetch(`http://127.0.0.1:${isolatedPort}/api/internal/request-credential`, {
@@ -5729,7 +5742,7 @@ describe("harness HTTP API", () => {
         body: JSON.stringify({
           fromBotId: botId,
           fromThreadId: threadId,
-          credentialId: "openaiImageApiKey",
+          credentialId,
           reason: "needed for this task",
         }),
       });
@@ -5748,7 +5761,6 @@ describe("harness HTTP API", () => {
       const direct = await createBot();
       const channelOwner = await createBot();
       const channelPeer = await createBot();
-      const roomChiefToken = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, channelPeer.id, channelPeer.threadId);
 
       const directOriginalThread = direct.threadId as string;
       const directAlternate = await isolatedApi("POST", `/api/bots/${direct.id}/tasks`, { title: "Alternate" });
@@ -5783,7 +5795,62 @@ describe("harness HTTP API", () => {
         const state = (await isolatedApi("GET", "/api/bots?messages=0")).body;
         return state.bots.find((bot: { id: string }) => bot.id === direct.id)?.busy;
       }).toBe(false);
-      const groupRequest = await requestCredential(channelOwner.id, groupOriginalThread);
+      const deviceId = "paired-phone";
+      const provide = (botId: string, messageId: string, envelope: PhoneSecretContext) => fetch(
+        `http://127.0.0.1:${isolatedPort}/api/bots/${botId}/secret-cards/${messageId}/provide`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-laterdog-companion": "1",
+            "x-laterdog-companion-device": deviceId,
+          },
+          body: JSON.stringify(Object.fromEntries(
+            Object.entries(envelope).filter(([key]) => key !== "botId" && key !== "messageId"),
+          )),
+        },
+      );
+      const raceBot = await createBot();
+      const raceThread = raceBot.threadId as string;
+      const supersededRequest = await requestCredential(raceBot.id, raceThread, "xaiApiKey");
+      const raceCard = async (messageId: string) => (await isolatedApi("GET", "/api/bots?messages=20")).body.bots
+        .find((bot: { id: string }) => bot.id === raceBot.id).messages
+        .find((message: { id: string }) => message.id === messageId);
+      const supersededEnvelope = await sealPhoneSecretForTest({
+        version: 1,
+        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
+        deviceId,
+        botId: raceBot.id,
+        threadId: raceThread,
+        messageId: supersededRequest.messageId,
+        target: "xaiApiKey",
+        requestKey: (await raceCard(supersededRequest.messageId)).secret.requestKey,
+      }, "sk-test-superseded");
+      const supersededProvide = provide(raceBot.id, supersededRequest.messageId, supersededEnvelope);
+      await expect.poll(() => readdirSync(isolatedGate).filter((name) => name.endsWith(".started")).length).toBe(1);
+      const freshRequest = await requestCredential(raceBot.id, raceThread, "xaiApiKey");
+      writeFileSync(releaseFile, "release");
+      const rejected = await supersededProvide;
+      expect(rejected.status).toBe(409);
+      expect(await rejected.json()).toMatchObject({ error: expect.stringMatching(/superseded by a newer one/i) });
+      expect((await raceCard(supersededRequest.messageId)).secret).toMatchObject({ superseded: true });
+      expect((await raceCard(supersededRequest.messageId)).secret.provided).not.toBe(true);
+      const freshEnvelope = await sealPhoneSecretForTest({
+        version: 1,
+        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
+        deviceId,
+        botId: raceBot.id,
+        threadId: raceThread,
+        messageId: freshRequest.messageId,
+        target: "xaiApiKey",
+        requestKey: (await raceCard(freshRequest.messageId)).secret.requestKey,
+      }, "sk-test-fresh-card");
+      const freshProvide = await provide(raceBot.id, freshRequest.messageId, freshEnvelope);
+      expect(freshProvide.status).toBe(200);
+      expect(await freshProvide.json()).toEqual({ provided: true, resumed: true });
+      for (const name of readdirSync(isolatedGate)) rmSync(join(isolatedGate, name));
+      expect((await isolatedApi("PUT", "/api/config", { xai: { key: "" } })).status).toBe(200);
+      const groupRequest = await requestCredential(channelOwner.id, groupOriginalThread, "xaiApiKey");
 
       const state = (await isolatedApi("GET", "/api/bots?messages=20")).body;
       const directState = state.bots.find((bot: { id: string }) => bot.id === direct.id);
@@ -5800,7 +5867,6 @@ describe("harness HTTP API", () => {
       expect(directUser?.id).toEqual(expect.any(String));
       expect(groupCard).toMatchObject({ from: { botId: channelOwner.id } });
 
-      const deviceId = "paired-phone";
       const directEnvelope = await sealPhoneSecretForTest({
         version: 1,
         keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
@@ -5818,62 +5884,9 @@ describe("harness HTTP API", () => {
         botId: channelOwner.id,
         threadId: groupOriginalThread,
         messageId: groupRequest.messageId,
-        target: "openaiImageApiKey",
+        target: "xaiApiKey",
         requestKey: groupCard.secret.requestKey,
       }, "sk-test-channel");
-      const provide = (botId: string, messageId: string, envelope: PhoneSecretContext) => fetch(
-        `http://127.0.0.1:${isolatedPort}/api/bots/${botId}/secret-cards/${messageId}/provide`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-laterdog-companion": "1",
-            "x-laterdog-companion-device": deviceId,
-          },
-          body: JSON.stringify(Object.fromEntries(
-            Object.entries(envelope).filter(([key]) => key !== "botId" && key !== "messageId"),
-          )),
-        },
-      );
-      const raceBot = await createBot();
-      const raceThread = raceBot.threadId as string;
-      const supersededRequest = await requestCredential(raceBot.id, raceThread);
-      const raceCard = async (messageId: string) => (await isolatedApi("GET", "/api/bots?messages=20")).body.bots
-        .find((bot: { id: string }) => bot.id === raceBot.id).messages
-        .find((message: { id: string }) => message.id === messageId);
-      const supersededEnvelope = await sealPhoneSecretForTest({
-        version: 1,
-        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
-        deviceId,
-        botId: raceBot.id,
-        threadId: raceThread,
-        messageId: supersededRequest.messageId,
-        target: "openaiImageApiKey",
-        requestKey: (await raceCard(supersededRequest.messageId)).secret.requestKey,
-      }, "sk-test-superseded");
-      const supersededProvide = provide(raceBot.id, supersededRequest.messageId, supersededEnvelope);
-      await expect.poll(() => readdirSync(isolatedGate).filter((name) => name.endsWith(".started")).length).toBe(1);
-      const freshRequest = await requestCredential(raceBot.id, raceThread);
-      writeFileSync(releaseFile, "release");
-      const rejected = await supersededProvide;
-      expect(rejected.status).toBe(409);
-      expect(await rejected.json()).toMatchObject({ error: expect.stringMatching(/superseded by a newer one/i) });
-      expect((await raceCard(supersededRequest.messageId)).secret).toMatchObject({ superseded: true });
-      expect((await raceCard(supersededRequest.messageId)).secret.provided).not.toBe(true);
-      const freshEnvelope = await sealPhoneSecretForTest({
-        version: 1,
-        keyId: PHONE_SECRET_TEST_IDENTITY.keyId,
-        deviceId,
-        botId: raceBot.id,
-        threadId: raceThread,
-        messageId: freshRequest.messageId,
-        target: "openaiImageApiKey",
-        requestKey: (await raceCard(freshRequest.messageId)).secret.requestKey,
-      }, "sk-test-fresh-card");
-      const freshProvide = await provide(raceBot.id, freshRequest.messageId, freshEnvelope);
-      expect(freshProvide.status).toBe(200);
-      expect(await freshProvide.json()).toEqual({ provided: true, resumed: true });
-      for (const name of readdirSync(isolatedGate)) rmSync(join(isolatedGate, name));
       provideRequests.push(...[
         provide(direct.id, directRequest.messageId, directEnvelope),
         provide(channelOwner.id, groupRequest.messageId, groupEnvelope),
@@ -5917,6 +5930,7 @@ describe("harness HTTP API", () => {
       await expectLocked(isolatedApi("PATCH", `/api/groups/${group.id}`, {
         memberIds: [channelPeer.id],
       }));
+      const roomChiefToken = await mintTestCapability(`http://127.0.0.1:${isolatedPort}`, channelPeer.id, channelPeer.threadId);
       const chiefRosterChange = await chiefRoomRequest(`http://127.0.0.1:${isolatedPort}`, roomChiefToken, "manage-room", {
         roomId: group.id, action: "set_members", memberIds: [channelOwner.id, channelPeer.id],
       });
@@ -8268,9 +8282,9 @@ describe("harness HTTP API", () => {
 
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "open a browser and check my calendar" })).status).toBe(202);
-      const dispatched = (await readJsonFileWhenReady<{ systemPrompt: string }>(fakeClaudeDump, 15_000)).systemPrompt;
-      expect(dispatched).toContain("\"Works on\" setting is Off");
-      expect(dispatched).not.toContain("browser_navigate");
+      const launch = await readJsonFileWhenReady<{ systemPrompt: string; prompt: unknown }>(fakeClaudeDump, 15_000);
+      expect(JSON.stringify(launch.prompt)).toContain("\\\"Works on\\\" setting is Off");
+      expect(launch.systemPrompt).not.toContain("browser_navigate");
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -8423,7 +8437,7 @@ describe("harness HTTP API", () => {
       })).status).toBe(200);
       expect(await updates()).toContain("between your one-line updates do not narrate each step");
       const quiet = await turn("plan my week");
-      expect(quiet.systemPrompt).toContain("say in one line what you are doing before your first tool call");
+      expect(quiet.systemPrompt).toContain(ANSWER_FIRST);
       expect(quiet.systemPrompt).toContain("Leave out time estimates");
       expect(quiet.env.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
 
@@ -8434,7 +8448,7 @@ describe("harness HTTP API", () => {
       const still = await turn("and next week");
       expect(still.systemPrompt).toContain("do not narrate each step");
       expect(still.systemPrompt).not.toContain("before each meaningful step");
-      expect(still.systemPrompt).toContain("one-line update at natural points");
+      expect(still.systemPrompt).toContain(ANSWER_FIRST);
       expect(still.env.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
     } finally {
       await api("PATCH", "/api/config", { features: { stepUpdates: false } });
@@ -9426,9 +9440,9 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "start the lead" })).status).toBe(202);
       const firstDump = await readJsonFileWhenReady<{
         pid: number;
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      expect(firstDump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(firstDump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintTestCapability(BASE, second.id, room.threadId);
 
       const requested = await fetch(`${BASE}/api/internal/request-credential`, {
@@ -9531,9 +9545,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "prepare a routine" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      expect(dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(dump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots")).body;
@@ -9968,9 +9982,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "prepare a skill" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
-      expect(dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsToken(dump.mcpConfig.mcpServers.agents)).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintTestCapability(BASE, bot.id, bot.threadId, { skillAuthoring: true });
       const internalHeaders = {
         authorization: `Bearer ${token}`,
@@ -10788,7 +10802,8 @@ describe("section context API", () => {
   it("serves the brief of a section whose only dog is hidden", async () => {
     const quiet = (await api("POST", "/api/bots")).body.bot;
     try {
-      expect((await api("PATCH", `/api/bots/${quiet.id}`, { section: "Hidden pack", hidden: true })).status).toBe(200);
+      const hidden = await api("PATCH", `/api/bots/${quiet.id}`, { section: "Hidden pack", hidden: true });
+      expect(hidden.status, JSON.stringify(hidden.body)).toBe(200);
       expect((await api("PUT", "/api/section-context?section=Hidden%20pack", { text: "Keep going." })).status).toBe(200);
       expect((await api("GET", "/api/section-context?section=Hidden%20pack")).body.text).toBe("Keep going.");
       expect((await api("PUT", "/api/section-context?section=Hidden%20pack", { text: "" })).status).toBe(200);
@@ -11038,7 +11053,7 @@ describe("bot memory API", () => {
       })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
         systemPrompt?: string;
-        mcpConfig: { mcpServers: { agents: { env: { LATERDOG_COMMS_TOKEN: string } } } };
+        mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
       expect(dump.systemPrompt ?? "").toContain("session_search");
       expect(dump.systemPrompt ?? "").toContain("search its chats there instead of asking it");
@@ -11371,6 +11386,55 @@ describe("bot memory API", () => {
       await api("DELETE", `/api/bots/${other.id}`);
     }
   });
+
+  it("session_search across all dogs runs off the main thread, so health answers within 100 ms during a large scan", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    const other = (await api("POST", "/api/bots", {})).body.bot;
+    const history = new DatabaseSync(join(home, ".laterdog", "messages.db"));
+    try {
+      const insert = history.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      const pad = "x".repeat(1_500);
+      const rows = 120_000;
+      const start = Date.now() + 3_600_000 - rows * 1_000;
+      for (let index = 0; index < rows; index += 1) {
+        if (index % 5_000 === 0) history.exec("BEGIN");
+        const text = index % 4 === 0 ? `archived note ${index} about the quarterly ledger` : null;
+        insert.run(other.threadId, `bulk-${index}`, start + index * 1_000, "bot", text ? "text" : "activity", text, JSON.stringify({ id: `bulk-${index}`, pad }));
+        if (index % 5_000 === 4_999) {
+          history.exec("COMMIT");
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
+      const token = await mintTestCapability(BASE, bot.id, bot.threadId);
+      let slowestHealth = 0;
+      let settled = false;
+      const searching = fetch(
+        `${BASE}/api/internal/session-search?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: bot.threadId, bot: "all", since: "2d", limit: "18" })}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      ).finally(() => { settled = true; });
+      while (!settled) {
+        const asked = performance.now();
+        expect((await fetch(`${BASE}/api/health`)).status).toBe(200);
+        slowestHealth = Math.max(slowestHealth, performance.now() - asked);
+      }
+      const answer = await searching;
+      const body = (await answer.json()) as { cross?: boolean; hits?: Array<{ threadId: string }>; error?: string };
+      expect(slowestHealth).toBeLessThan(100);
+      if (answer.status === 200) {
+        expect(body.cross).toBe(true);
+        expect(body.hits!.length).toBe(18);
+        expect(body.hits!.every((hit) => hit.threadId === other.threadId)).toBe(true);
+      } else {
+        expect(answer.status).toBe(503);
+        expect(body.error).toMatch(/^Searching took too long\. Try a narrower search/);
+      }
+    } finally {
+      history.prepare("DELETE FROM messages WHERE thread_id = ?").run(other.threadId);
+      history.close();
+      await api("DELETE", `/api/bots/${bot.id}`);
+      await api("DELETE", `/api/bots/${other.id}`);
+    }
+  }, 120_000);
 
   it("reads empty memory for a fresh bot and 404s a bot that does not exist", async () => {
     const bot = (await api("POST", "/api/bots")).body.bot;
@@ -11722,10 +11786,10 @@ describe("message pages", () => {
     return after.body.groups.find((g: { id: string }) => g.id === groupId);
   };
 
-  it("returns the whole transcript when nothing is asked for", async () => {
+  it("returns the apps' page when nothing is asked for", async () => {
     const room = await seedRoom(6);
     expect(room.messages).toHaveLength(6);
-    expect(room).not.toHaveProperty("hasMore");
+    expect(room.hasMore).toBe(false);
   });
 
   it("returns only the newest n when asked", async () => {
@@ -11799,7 +11863,7 @@ describe("message pages", () => {
     await api("POST", `/api/groups/${full.id}/tasks/${created.body.task.threadId}`);
     const whole = await api("POST", `/api/groups/${full.id}/tasks/${full.threadId}`);
     expect(whole.body.group.messages).toHaveLength(6);
-    expect(whole.body.group).not.toHaveProperty("hasMore");
+    expect(whole.body.group.hasMore).toBe(false);
 
     await api("POST", `/api/groups/${full.id}/tasks/${created.body.task.threadId}`);
     const parked = (await api("GET", "/api/bots?messages=0")).body.groups.find((g: { id: string }) => g.id === full.id).threadId;
@@ -12012,6 +12076,7 @@ describe("resumable event stream", () => {
       expect(hello.resumed).toBe(false);
 
       await nudge(botId);
+      await stream.until((f) => f.kind === "bot");
       await nudge(botId);
       await stream.until(() => stream.frames.filter((f) => f.kind === "bot").length >= 2);
       const bots = stream.frames.filter((f) => f.kind === "bot");
@@ -12055,17 +12120,26 @@ describe("resumable event stream", () => {
     first.close();
     const cursor = `${hello.cursor.split(":")[0]}:${seen.seq}`;
 
-    await nudge(botId);
-    await nudge(botId);
-    await nudge(botId);
+    const watcher = await openSse(`${BASE}/api/events`);
+    const missed: number[] = [];
+    try {
+      await watcher.until((f) => f.kind === "hello");
+      for (let round = 0; round < 3; round += 1) {
+        await nudge(botId);
+        const frame = await watcher.until((f) => f.kind === "bot" && f.bot?.id === botId && f.seq > (missed.at(-1) ?? seen.seq));
+        missed.push(frame.seq);
+      }
+    } finally {
+      watcher.close();
+    }
 
     const resumed = await openSse(`${BASE}/api/events?since=${encodeURIComponent(cursor)}`);
     try {
       const back = await resumed.until((f) => f.kind === "hello");
       expect(back.resumed).toBe(true);
-      await resumed.until((f) => f.kind === "bot" && f.seq === seen.seq + 3);
-      const replayed = resumed.frames.filter((f) => f.kind === "bot").map((f) => f.seq);
-      expect(replayed).toEqual([seen.seq + 1, seen.seq + 2, seen.seq + 3]);
+      await resumed.until((f) => f.kind === "bot" && f.seq === missed.at(-1));
+      const replayed = resumed.frames.filter((f) => f.kind === "bot" && f.bot?.id === botId).map((f) => f.seq);
+      expect(replayed).toEqual(missed);
     } finally {
       resumed.close();
     }
@@ -12226,7 +12300,7 @@ describe("instance CLI override API", () => {
 
   it("updates only the configured Claude instance and verifies its version", async () => {
     const res = await api("POST", "/api/instances/claude/claude-update", {});
-    expect(res.status).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toEqual({ ok: true, version: "2.1.232 (Claude Code)" });
 
     expect((await api("POST", "/api/instances/ghost/claude-update", {})).status).toBe(400);
@@ -12240,11 +12314,19 @@ describe("instance CLI override API", () => {
   });
 
   it("rejects overlapping provider configuration writes", async () => {
+    const gate = deferredGate();
+    boatSlowRequestGate = gate;
     const slowConfigWrite = api("PUT", "/api/config", { box: { token: "box_slow" } });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    const overlapping = await api("PATCH", "/api/instances/ghost", { cli: "/tmp/ghost-overlap" });
-    expect(overlapping.status).toBe(409);
-    expect((await slowConfigWrite).status).toBe(200);
+    try {
+      await gate.entered;
+      const overlapping = await api("PATCH", "/api/instances/ghost", { cli: "/tmp/ghost-overlap" });
+      expect(overlapping.status, JSON.stringify(overlapping.body)).toBe(409);
+      expect(overlapping.body.error).toBe("provider settings are already being updated");
+    } finally {
+      gate.release();
+      boatSlowRequestGate = null;
+      expect((await slowConfigWrite).status).toBe(200);
+    }
   });
 });
 

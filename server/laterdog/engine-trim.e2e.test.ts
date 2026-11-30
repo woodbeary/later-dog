@@ -11,7 +11,7 @@ import { waitForExit } from "../testing/cleanup.ts";
 const INCLUDED_REPLY = "INCLUDED_AI_REPLIED_4K";
 const TRIAL_KEY = `ldt_${"a".repeat(43)}`;
 
-it("moves a dog saved on Gemini onto the included AI at start, keeps its history, and replies there", async () => {
+it("moves a dog saved on Qwen, an engine no longer offered, onto the included AI at start, keeps its history, and replies there", async () => {
   const asked: Array<{ path: string; model: unknown }> = [];
   const included: Server = createServer((req, res) => {
     let body = "";
@@ -46,21 +46,21 @@ it("moves a dog saved on Gemini onto the included AI at start, keeps its history
     return result;
   };
   try {
-    const { bot } = await control("new-bot", "--name", "Gemini dog");
+    const { bot } = await control("new-bot", "--name", "Qwen dog");
     await control("send", "--bot", bot.id, "--text", "REMEMBER_BEFORE_TRIM_5L");
     expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("settled");
     await waitForExit(fixture.child, { signal: "SIGTERM" });
 
     const configPath = join(dataDir, "config.json");
     const config = JSON.parse(readFileSync(configPath, "utf8"));
-    config.instances.gemini = { driver: "geminiAgent", displayName: "Gemini" };
+    config.instances.qwen = { driver: "qwenAgent", displayName: "Qwen" };
     writeFileSync(configPath, JSON.stringify(config));
     const botsPath = join(dataDir, "bots.json");
     const bots = JSON.parse(readFileSync(botsPath, "utf8")) as any[];
-    const gemini = { instanceId: "gemini", model: "gemini-3-pro" };
+    const qwen = { instanceId: "qwen", model: "qwen3-coder-plus" };
     for (const saved of bots.filter((entry) => entry.id === bot.id)) {
-      saved.modelSelection = gemini;
-      for (const task of saved.tasks ?? []) if (task.modelSelection) task.modelSelection = gemini;
+      saved.modelSelection = qwen;
+      for (const task of saved.tasks ?? []) if (task.modelSelection) task.modelSelection = qwen;
     }
     writeFileSync(botsPath, JSON.stringify(bots));
     writeFileSync(join(dataDir, "computers-trial.json"), JSON.stringify({ api: `http://127.0.0.1:${includedPort}/v1`, confirmed: true, included: ["ai"] }));
@@ -80,8 +80,8 @@ it("moves a dog saved on Gemini onto the included AI at start, keeps its history
     expect(moved.modelSelection).toEqual({ instanceId: "laterdogAi", model: "kimi-k2.6" });
     const instances = (await api("/api/instances")).instances as Array<{ instanceId: string; driverKind: string }>;
     evidence.push({ instances: instances.map(({ instanceId, driverKind }) => ({ instanceId, driverKind })) });
-    expect(instances.map((instance) => instance.instanceId)).not.toContain("gemini");
-    expect(instances.map((instance) => instance.driverKind)).not.toContain("geminiAgent");
+    expect(instances.map((instance) => instance.instanceId)).not.toContain("qwen");
+    expect(instances.map((instance) => instance.driverKind)).not.toContain("qwenAgent");
 
     await control("send", "--bot", bot.id, "--text", "Are you still there?");
     expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("settled");
@@ -89,7 +89,7 @@ it("moves a dog saved on Gemini onto the included AI at start, keeps its history
     evidence.push({ asked, messages });
     expect(messages.some((message) => message.role === "user" && message.text === "REMEMBER_BEFORE_TRIM_5L")).toBe(true);
     expect(messages.some((message) => message.kind === "activity" &&
-      message.tool?.name?.startsWith("Gemini dog now uses Kimi. The model it used before is no longer offered."))).toBe(true);
+      message.tool?.name?.startsWith("Qwen dog now uses DeepSeek (free). The model it used before is no longer offered."))).toBe(true);
     expect(messages.some((message) => message.role === "bot" && message.kind === "text" && message.text?.includes(INCLUDED_REPLY))).toBe(true);
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((request) => request.model === "kimi-k2.6")).toBe(true);

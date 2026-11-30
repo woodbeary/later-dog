@@ -3,13 +3,14 @@ import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { MountDown } from "./laterdog/mount-guard.ts";
 import { CaptureBuffer, capturePrompt, newCandidates, parseCandidates, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
 import { factIdentity, lineFactIdentity, notebookIdentities } from "./memory-entries.ts";
 import { mergeTopicText } from "./memory-topics.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
-import { appendMemoryArchive, ARCHIVE_TOPIC, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { appendMemoryArchive, ARCHIVE_TOPIC, dogFiles, ensureWorkspaceReady, listMemoryTopicsReady, memoryDate, memoryEntry, memoryTopicIndex, mountGuard, readMemoryFiles, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 
 export const CAPTURE_MAX_TURNS = 6;
 export const MODEL_TIMEOUT_MS = 60_000;
@@ -17,6 +18,8 @@ export const TIDY_CHECK_MS = 10 * 60_000;
 export const MIN_ENTRIES_FOR_CONTRADICTIONS = 5;
 const ARCHIVE_PATH = `memory/${ARCHIVE_TOPIC}`;
 export const TOPIC_MAX_BYTES = 64 * 1024;
+export const CAPTURE_RETRY_MS = [30_000, 120_000, 480_000] as const;
+export const MAX_DEFERRED_BATCHES = 200;
 
 export interface UpkeepEngine {
   generateText?: (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>;
@@ -44,6 +47,7 @@ export interface UpkeepDeps {
   tidyHour: () => number;
   now?: () => Date;
   log?: (line: string) => void;
+  captureRetryMs?: readonly number[];
 }
 
 export interface TidyReport {
@@ -92,10 +96,11 @@ function saveState(state: UpkeepState): void {
   } catch {}
 }
 
-function readRaw(botId: string, relative: string): string | null {
+async function readRaw(botId: string, relative: string): Promise<string | null> {
   try {
-    return readMemoryText(join(workspaceDir(botId), relative));
-  } catch {
+    return await dogFiles.readText(join(workspaceDir(botId), relative));
+  } catch (error) {
+    if (error instanceof MountDown) throw error;
     return null;
   }
 }
@@ -139,6 +144,32 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   let timer: ReturnType<typeof setInterval> | null = null;
   let paused = false;
   const deferred: CaptureBatch[] = [];
+  const retries = new Map<CaptureBatch, ReturnType<typeof setTimeout>>();
+  const tries = new WeakMap<CaptureBatch, number>();
+  const defer = (batch: CaptureBatch) => {
+    deferred.push(batch);
+    if (deferred.length > MAX_DEFERRED_BATCHES) {
+      const dropped = deferred.splice(0, deferred.length - MAX_DEFERRED_BATCHES);
+      log(`memory upkeep: kept the newest ${MAX_DEFERRED_BATCHES} waiting captures and let ${dropped.length} older one(s) go`);
+    }
+  };
+  const captureFailed = (batch: CaptureBatch, error: unknown) => {
+    const attempt = tries.get(batch) ?? 0;
+    const delay = (deps.captureRetryMs ?? CAPTURE_RETRY_MS)[attempt];
+    if (!(error instanceof MountDown) || delay === undefined) {
+      log(`memory upkeep: capture failed for ${batch.botId}: ${(error as Error).message}`);
+      return;
+    }
+    tries.set(batch, attempt + 1);
+    if (attempt === 0) log(`memory upkeep: ${batch.botId}'s folder is ${error.reason === "waking" ? "waking" : error.reason === "busy" ? "busy" : "not answering"}; capture tries again in ${Math.round(delay / 1000)} s`);
+    const timer = setTimeout(() => {
+      retries.delete(batch);
+      if (paused) { defer(batch); return; }
+      void track(capture(batch)).catch((retryError: unknown) => captureFailed(batch, retryError));
+    }, delay);
+    timer.unref?.();
+    retries.set(batch, timer);
+  };
 
   const record = (botId: string, patch: { lastTidy?: TidyReport; lastCapture?: CaptureReport }) => {
     const state = loadState();
@@ -163,14 +194,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       record(bot.id, { lastCapture: report });
       return report;
     }
-    ensureWorkspace(bot.id);
+    await ensureWorkspaceReady(bot.id);
     const today = memoryDate(now());
     const answer = await askModel(engine, capturePrompt({
       botName: bot.name,
       turns: batch.turns,
-      notebook: readRaw(bot.id, "MEMORY.md") ?? "",
+      notebook: await readRaw(bot.id, "MEMORY.md") ?? "",
       today,
-      topics: memoryTopicIndex(bot.id),
+      topics: await readMemoryFiles(bot.id, () => memoryTopicIndex(bot.id)),
     }));
     if (answer === null) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: "The capture call did not answer in time." };
@@ -178,12 +209,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return report;
     }
     if (paused) {
-      deferred.push(batch);
+      defer(batch);
       return { at, added: 0, topics: 0, aboutMe: 0, note: "deferred until the backup finishes" };
     }
     if (!upkeepEnabled(deps.bot(bot.id))) return off;
-    const before = readRaw(bot.id, "MEMORY.md");
-    const archiveBefore = readRaw(bot.id, ARCHIVE_PATH);
+    const before = await readRaw(bot.id, "MEMORY.md");
+    const archiveBefore = await readRaw(bot.id, ARCHIVE_PATH);
     const parsed = parseCandidates(answer, today);
     const fresh = newCandidates(parsed, before ?? "");
     const source = `${deps.sourceLabel(bot.id, batch.threadId)} (noticed)`;
@@ -194,16 +225,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         byTopic.set(candidate.topic, [...(byTopic.get(candidate.topic) ?? []), candidate]);
         continue;
       }
-      if (updateMemory(bot.id, { action: "append", text: candidate.text, ...(candidate.until ? { until: candidate.until } : {}) }, { source, now: now() }).ok) added += 1;
+      if ((await updateMemory(bot.id, { action: "append", text: candidate.text, ...(candidate.until ? { until: candidate.until } : {}) }, { source, now: now() })).ok) added += 1;
     }
-    recordMemoryChange(bot.id, { path: ARCHIVE_PATH, actor: "upkeep", via: "capture", threadId: batch.threadId, before: archiveBefore, after: readRaw(bot.id, ARCHIVE_PATH) });
-    if (added) recordMemoryChange(bot.id, { path: "MEMORY.md", actor: "upkeep", via: "capture", threadId: batch.threadId, before, after: readRaw(bot.id, "MEMORY.md") });
-    const existing = new Map(listMemoryTopics(bot.id).map((topic) => [topic.name.toLowerCase(), topic.name]));
+    recordMemoryChange(bot.id, { path: ARCHIVE_PATH, actor: "upkeep", via: "capture", threadId: batch.threadId, before: archiveBefore, after: await readRaw(bot.id, ARCHIVE_PATH) });
+    if (added) recordMemoryChange(bot.id, { path: "MEMORY.md", actor: "upkeep", via: "capture", threadId: batch.threadId, before, after: await readRaw(bot.id, "MEMORY.md") });
+    const existing = new Map((await listMemoryTopicsReady(bot.id)).map((topic) => [topic.name.toLowerCase(), topic.name]));
     let topics = 0;
     for (const [wanted, candidates] of byTopic) {
       const name = existing.get(wanted) ?? wanted;
       const path = `memory/${name}`;
-      const current = readRaw(bot.id, path);
+      const current = await readRaw(bot.id, path);
       if (current !== null && Buffer.byteLength(current, "utf8") > TOPIC_MAX_BYTES) continue;
       const seen = notebookIdentities(current ?? "");
       const lines = candidates
@@ -213,11 +244,11 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const title = name.replace(/\.md$/, "").replace(/-/g, " ");
       const aliases = [...new Set(candidates.flatMap((candidate) => candidate.topicAliases ?? []))];
       try {
-        writeMemoryTopic(bot.id, name, mergeTopicText(current, { title, aliases, lines }));
+        await writeMemoryTopic(bot.id, name, mergeTopicText(current, { title, aliases, lines }));
       } catch {
         continue;
       }
-      recordMemoryChange(bot.id, { path, actor: "upkeep", via: "capture", threadId: batch.threadId, before: current, after: readRaw(bot.id, path) });
+      recordMemoryChange(bot.id, { path, actor: "upkeep", via: "capture", threadId: batch.threadId, before: current, after: await readRaw(bot.id, path) });
       existing.set(name.toLowerCase(), name);
       topics += lines.length;
     }
@@ -235,10 +266,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     maxTurns: CAPTURE_MAX_TURNS,
     onFlush: (batch) => {
       if (paused) {
-        deferred.push(batch);
+        defer(batch);
         return;
       }
-      void track(capture(batch)).catch((error: unknown) => log(`memory upkeep: capture failed for ${batch.botId}: ${(error as Error).message}`));
+      void track(capture(batch)).catch((error: unknown) => captureFailed(batch, error));
     },
   });
 
@@ -248,12 +279,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const today = memoryDate(now());
     const state = loadState();
     const core = new Set(state.bots[botId]?.core ?? []);
-    const first = readRaw(botId, "MEMORY.md") ?? "";
+    const first = await readRaw(botId, "MEMORY.md") ?? "";
     const candidates = organizeCandidates(first, today, core);
     if (!candidates.length) return 0;
-    const answer = await askModel(engine, organizePrompt(candidates, memoryTopicIndex(botId)));
+    const answer = await askModel(engine, organizePrompt(candidates, await readMemoryFiles(botId, () => memoryTopicIndex(botId))));
     if (answer === null || paused || !upkeepEnabled(deps.bot(botId))) return 0;
-    const before = readRaw(botId, "MEMORY.md") ?? "";
+    const before = await readRaw(botId, "MEMORY.md") ?? "";
     if (before !== first) return 0;
     const proposed = parseMoves(answer, candidates);
     if (proposed === null) return 0;
@@ -266,22 +297,22 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     if (!moves.length) return 0;
     const { byTopic } = applyMoves(before, moves);
     const written = new Set<string>();
-    const existing = new Map(listMemoryTopics(botId).map((topic) => [topic.name.toLowerCase(), topic.name]));
+    const existing = new Map((await listMemoryTopicsReady(botId)).map((topic) => [topic.name.toLowerCase(), topic.name]));
     let count = 0;
     for (const [wanted, group] of byTopic) {
       const name = existing.get(wanted) ?? wanted;
       const path = `memory/${name}`;
-      const current = readRaw(botId, path);
+      const current = await readRaw(botId, path);
       const seen = notebookIdentities(current ?? "");
       const lines = group.lines.filter((line) => !seen.has(lineFactIdentity(line)));
       if (lines.length) {
         try {
-          writeMemoryTopic(botId, name, mergeTopicText(current, { title: name.replace(/\.md$/, "").replace(/-/g, " "), aliases: group.aliases, lines }));
+          await writeMemoryTopic(botId, name, mergeTopicText(current, { title: name.replace(/\.md$/, "").replace(/-/g, " "), aliases: group.aliases, lines }));
         } catch (error) {
           log(`memory upkeep: could not write ${path}; kept its entries in MEMORY.md: ${(error as Error).message}`);
           continue;
         }
-        recordMemoryChange(botId, { path, actor: "upkeep", via: "organize", before: current, after: readRaw(botId, path) });
+        recordMemoryChange(botId, { path, actor: "upkeep", via: "organize", before: current, after: await readRaw(botId, path) });
       }
       existing.set(name.toLowerCase(), name);
       written.add(wanted);
@@ -289,16 +320,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     }
     if (!written.size) return 0;
     const { text } = applyMoves(before, moves.filter((move) => written.has(move.topic)));
-    writeMemoryFile(botId, text);
-    recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "organize", before, after: readRaw(botId, "MEMORY.md") });
+    await writeMemoryFile(botId, text);
+    recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "organize", before, after: await readRaw(botId, "MEMORY.md") });
     log(`memory upkeep: moved ${count} entr${count === 1 ? "y" : "ies"} from MEMORY.md into topic files for ${deps.bot(botId)?.name ?? botId}`);
     return count;
   }
 
-  function appendArchive(botId: string, archived: readonly string[]): void {
-    const archiveBefore = readRaw(botId, ARCHIVE_PATH);
-    appendMemoryArchive(botId, archived);
-    recordMemoryChange(botId, { path: ARCHIVE_PATH, actor: "upkeep", via: "tidy", before: archiveBefore, after: readRaw(botId, ARCHIVE_PATH) });
+  async function appendArchive(botId: string, archived: readonly string[]): Promise<void> {
+    const archiveBefore = await readRaw(botId, ARCHIVE_PATH);
+    await appendMemoryArchive(botId, archived);
+    recordMemoryChange(botId, { path: ARCHIVE_PATH, actor: "upkeep", via: "tidy", before: archiveBefore, after: await readRaw(botId, ARCHIVE_PATH) });
   }
 
   async function runTidy(botId: string): Promise<TidyReport> {
@@ -307,10 +338,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const today = memoryDate(now());
     const stopped: TidyReport = { at, expired: 0, duplicates: 0, superseded: 0, deferred: 0, contradictionsChecked: false, note: "Memory upkeep is off or paused; no further changes were made." };
     if (paused || !upkeepEnabled(bot)) return stopped;
-    ensureWorkspace(botId);
+    await ensureWorkspaceReady(botId);
     const organized = await organize(botId);
     if (paused || !upkeepEnabled(deps.bot(botId))) return stopped;
-    const first = readRaw(botId, "MEMORY.md") ?? "";
+    const first = await readRaw(botId, "MEMORY.md") ?? "";
     const engine = deps.engine(botId);
     const candidates = contradictionCandidates(first, today);
     let contradictions: Contradiction[] = [];
@@ -327,7 +358,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       }
     }
     if (paused || !upkeepEnabled(deps.bot(botId))) return stopped;
-    const before = readRaw(botId, "MEMORY.md") ?? "";
+    const before = await readRaw(botId, "MEMORY.md") ?? "";
     if (before !== first && contradictions.length) {
       contradictions = [];
       note = "The notes changed during the check; contradictions wait for the next tidy-up.";
@@ -335,23 +366,23 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const plan = planTidy(before, today, contradictions);
     if (planChanges(plan)) {
       const { text, archived } = applyTidy(before, plan, today);
-      if (archived.length) appendArchive(botId, archived);
-      writeMemoryFile(botId, text);
-      recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: readRaw(botId, "MEMORY.md") });
+      if (archived.length) await appendArchive(botId, archived);
+      await writeMemoryFile(botId, text);
+      recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: await readRaw(botId, "MEMORY.md") });
     }
     let topicExpired = 0;
     let topicDuplicates = 0;
-    for (const topic of listMemoryTopics(botId)) {
+    for (const topic of await listMemoryTopicsReady(botId)) {
       if (topic.name === ARCHIVE_TOPIC) continue;
       const path = `memory/${topic.name}`;
-      const topicBefore = readRaw(botId, path);
+      const topicBefore = await readRaw(botId, path);
       if (topicBefore === null) continue;
       const topicPlan = planTidy(topicBefore, today);
       if (!planChanges(topicPlan)) continue;
       const tidied = applyTidy(topicBefore, topicPlan, today);
-      if (tidied.archived.length) appendArchive(botId, tidied.archived);
-      writeMemoryTopic(botId, topic.name, tidied.text);
-      recordMemoryChange(botId, { path, actor: "upkeep", via: "tidy", before: topicBefore, after: readRaw(botId, path) });
+      if (tidied.archived.length) await appendArchive(botId, tidied.archived);
+      await writeMemoryTopic(botId, topic.name, tidied.text);
+      recordMemoryChange(botId, { path, actor: "upkeep", via: "tidy", before: topicBefore, after: await readRaw(botId, path) });
       topicExpired += topicPlan.expired.length;
       topicDuplicates += topicPlan.duplicates.length;
     }
@@ -385,14 +416,26 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     return !last || memoryDate(new Date(last)) < memoryDate(current);
   }
 
+  function forgetGoneBots(present: ReadonlySet<string>): void {
+    const state = loadState();
+    const gone = Object.keys(state.bots).filter((id) => !present.has(id));
+    if (!gone.length) return;
+    for (const id of gone) delete state.bots[id];
+    saveState(state);
+  }
+
   async function tick(): Promise<void> {
     if (paused) return;
-    for (const bot of deps.bots()) {
+    const bots = deps.bots();
+    if (bots.length) forgetGoneBots(new Set(bots.map((bot) => bot.id)));
+    for (const bot of bots) {
       if (paused) return;
       if (!upkeepEnabled(bot) || deps.busy(bot.id) || !due(bot.id)) continue;
+      if (mountGuard.trouble(workspaceDir(bot.id))) continue;
       try {
         await tidy(bot.id);
       } catch (error) {
+        if (error instanceof MountDown) continue;
         log(`memory upkeep: tidy failed for ${bot.id}: ${(error as Error).message}`);
       }
     }
@@ -423,6 +466,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      for (const pending of retries.values()) clearTimeout(pending);
+      retries.clear();
     },
     pause() {
       paused = true;
@@ -430,7 +475,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     resume() {
       paused = false;
       for (const batch of deferred.splice(0)) {
-        void track(capture(batch)).catch((error: unknown) => log(`memory upkeep: capture failed for ${batch.botId}: ${(error as Error).message}`));
+        void track(capture(batch)).catch((error: unknown) => captureFailed(batch, error));
       }
     },
     async idle() {

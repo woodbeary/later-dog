@@ -1,10 +1,13 @@
+import { PREVIOUS_BACKUP_REFERENCE, previousBackupBridge, previousBackupReference } from "./laterdog/previous-cloud-archive.ts";
+import { mountedWorkFolders } from "./laterdog/work-folder-locations.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "./atomic.ts";
 import { settleReceivedMove } from "./laterdog/cloud-move-received.ts";
+import { TRANSFER_SPACE_MARGIN } from "./laterdog/volume-space.ts";
 import { presentEntry, presentNames } from "./laterdog/present-entries.ts";
 import { type WorkspaceBackupProfile } from "./laterdog/cloud-move-profile.ts";
 import {
@@ -16,7 +19,7 @@ export const CLOUD_MOVE_PART_BYTES = 16 * 1024 ** 2;
 export const CLOUD_MOVE_MAX_PART_BYTES = 64 * 1024 ** 2;
 export const CLOUD_MOVE_MAX_BYTES = MAX_WORKSPACE_BACKUP_UPLOAD_BYTES;
 export const CLOUD_MOVE_MAX_FILES = MAX_WORKSPACE_BACKUP_FILES;
-export const CLOUD_MOVE_SPACE_MARGIN = 256 * 1024 ** 2;
+export { TRANSFER_SPACE_MARGIN as CLOUD_MOVE_SPACE_MARGIN, freeVolumeBytes, totalVolumeBytes } from "./laterdog/volume-space.ts";
 const MIN_BYTES = 60;
 const SHA256 = /^[a-f0-9]{64}$/;
 const UPLOAD_STALE_MS = 24 * 3600_000;
@@ -54,10 +57,12 @@ export function isEmptyWorkspace(contents: WorkspaceContents): boolean {
 }
 
 export function workspaceMoveSize(dataDir: string, profile?: WorkspaceBackupProfile): { bytes: number; files: number } {
+  const managed=mountedWorkFolders()!==null;
   let bytes = 0, files = 0;
   const walk = (directory: string, prefix: string) => {
     for (const name of presentNames(directory)) {
       const path = prefix ? `${prefix}/${name}` : name;
+      if (managed && (path==="workspaces" || path==="task-workspaces" || path==="work-folders.json" || path==="checkpoints/work-folders"))continue;
       if (omittedFromWorkspaceBackup(path, profile)) continue;
       const stat = presentEntry(join(directory, name));
       if (!stat || stat.isSymbolicLink()) continue;
@@ -70,18 +75,6 @@ export function workspaceMoveSize(dataDir: string, profile?: WorkspaceBackupProf
   return { bytes, files };
 }
 
-export function freeVolumeBytes(path: string): number {
-  const disk = statfsSync(path, { bigint: true });
-  const free = disk.bavail * disk.bsize;
-  return free > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(free);
-}
-
-export function totalVolumeBytes(path: string): number {
-  const disk = statfsSync(path, { bigint: true });
-  const total = disk.blocks * disk.bsize;
-  return total > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(total);
-}
-
 export function enabledRoutineCount(dataDir: string): number {
   try {
     const value: unknown = JSON.parse(readFileSync(join(dataDir, "routines.json"), "utf8"));
@@ -91,7 +84,7 @@ export function enabledRoutineCount(dataDir: string): number {
 }
 
 export function moveSpaceNeeded(upload: number, current: number, replacing: boolean): number {
-  return 3 * upload + (replacing ? 2 * current : 0) + CLOUD_MOVE_SPACE_MARGIN;
+  return 3 * upload + (replacing ? 2 * current : 0) + TRANSFER_SPACE_MARGIN;
 }
 
 function privateFolder(path: string): string {
@@ -217,7 +210,7 @@ function readPrevious(folder: string): PreviousMeta | null {
   try {
     const value: unknown = JSON.parse(readFileSync(join(folder, "previous.json"), "utf8"));
     if (!record(value) || typeof value.password !== "string" || typeof value.createdAt !== "string" || !record(value.contents)) return null;
-    if (!lstatSync(join(folder, "workspace.dogbackup")).isFile()) return null;
+    if (!previousBackupReference(folder) && !lstatSync(join(folder, "workspace.dogbackup")).isFile()) return null;
     return value as unknown as PreviousMeta;
   } catch { return null; }
 }
@@ -225,7 +218,7 @@ function readPrevious(folder: string): PreviousMeta | null {
 export function previousCloud(dataDir: string): PreviousCloud | null {
   const previous = readPrevious(previousFolder(dataDir));
   if (!previous || isEmptyWorkspace(previous.contents)) return null;
-  return { createdAt: previous.createdAt, ...previous.contents, bytes: lstatSync(join(previousFolder(dataDir), "workspace.dogbackup")).size };
+  return { createdAt: previous.createdAt, ...previous.contents, bytes: previousCloudArchiveBytes(dataDir) };
 }
 
 export async function prepareNextPreviousCloud(dataDir: string, restoreId: string, create: (password: string) => Promise<{ id: string; path: string }>): Promise<Omit<PreviousCloud, "bytes">> {
@@ -237,7 +230,10 @@ export async function prepareNextPreviousCloud(dataDir: string, restoreId: strin
     backupsRoot(dataDir);
     rmSync(next, { recursive: true, force: true });
     privateFolder(next);
-    renameSync(created.path, join(next, "workspace.dogbackup"));
+    if(mountedWorkFolders()){
+      const reference=await previousBackupBridge().seal(created.path);
+      writeFileAtomic(join(next,PREVIOUS_BACKUP_REFERENCE),JSON.stringify(reference),{mode:0o600,durable:true});
+    }else renameSync(created.path, join(next, "workspace.dogbackup"));
     const meta: PreviousMeta = { password, createdAt: new Date().toISOString(), contents, forRestore: restoreId };
     writeFileAtomic(join(next, "previous.json"), JSON.stringify(meta), { mode: 0o600 });
     return { createdAt: meta.createdAt, ...contents };
@@ -256,13 +252,14 @@ export function discardNextPreviousCloud(dataDir: string): void {
 export async function stagePreviousCloud(dataDir: string, appVersion: string): Promise<{ id: string; summary: WorkspaceBackupSummary; bytes: number }> {
   const previous = readPrevious(previousFolder(dataDir));
   if (!previous || isEmptyWorkspace(previous.contents)) throw fail("There is nothing on this server to swap back to.", 404);
-  const archive = join(previousFolder(dataDir), "workspace.dogbackup");
+  const reference=previousBackupReference(previousFolder(dataDir));
+  const archive=reference?previousBackupBridge().source(reference):join(previousFolder(dataDir),"workspace.dogbackup");
   const staged = await stageWorkspaceBackup(dataDir, archive, { password: previous.password, currentAppVersion: appVersion });
-  return { ...staged, bytes: lstatSync(archive).size };
+  return { ...staged, bytes: typeof archive==="string"?lstatSync(archive).size:archive.size };
 }
 
 export function previousCloudArchiveBytes(dataDir: string): number {
-  try { return lstatSync(join(previousFolder(dataDir), "workspace.dogbackup")).size; } catch { return 0; }
+  try { return previousBackupReference(previousFolder(dataDir))?.size ?? lstatSync(join(previousFolder(dataDir), "workspace.dogbackup")).size; } catch { return 0; }
 }
 
 function readMoveRestores(dataDir: string): string[] {

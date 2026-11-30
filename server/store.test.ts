@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,7 @@ import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import * as mdb from "./message-db.ts";
 import { peerAllowKey } from "./peer-approval-key.ts";
-import { Store, toWireTask, type BotRecord } from "./store.ts";
+import { BOTS_FLUSH_MS, Store, toWireTask, type BotRecord } from "./store.ts";
 import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "./section-context.ts";
 import { TeamComputers } from "./team-computers.ts";
 import { allowsTool } from "../shared/tool-scope.ts";
@@ -398,6 +398,7 @@ describe("Store", () => {
     expect(events).toEqual([{ type: "bot", botId: bot.id }, { type: "bot", botId: bot.id }]);
 
     store.setResumeCursor(bot.id, "claude", { sessionId: "s-2" }, bot.threadId);
+    store.flushBots();
     expect(statSync(file).ino).not.toBe(saved);
     expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.resumeCursors).toEqual({ claude: { sessionId: "s-2" } });
   });
@@ -407,11 +408,13 @@ describe("Store", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Original" }, { seedMessages: false });
     store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
+    store.flushBots();
     const edited = JSON.parse(readFileSync(file, "utf8"));
     edited[0].name = "Edited on disk";
     writeFileSync(file, JSON.stringify(edited, null, 2));
 
     store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
+    store.flushBots();
     expect(JSON.parse(readFileSync(file, "utf8"))[0].name).toBe("Original");
   });
 
@@ -440,7 +443,7 @@ describe("Store", () => {
     const before = structuredClone(store.messagesFor(threadId));
     const changes = vi.fn();
     store.onChange(changes);
-    const database = new DatabaseSync(join(DATA_DIR, "messages.db"));
+    const database = new DatabaseSync(join(DATA_DIR, "home-state.db"));
     const failReceipts = () => database.exec("CREATE TRIGGER reject_test_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END");
     const allowReceipts = () => database.exec("DROP TRIGGER reject_test_receipt");
     const append = () => store.appendMessage(threadId, { role: "bot", kind: "text", text: "Recorded work" }, { kind: "test.append", key: threadId });
@@ -496,12 +499,12 @@ describe("Store", () => {
     store.switchTaskModel(bot.id, first.threadId, next, true, true);
     expect(bot).toMatchObject({ modelSelection: next, approvalMode: "ask", alwaysAllow: [] });
     expect(first.modelSelection).toBeUndefined();
-    expect(sibling).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
+    expect(sibling).toMatchObject({ approvalMode: "full", alwaysAllow: ["old-tool"] });
     expect(store.projectBotForTask(bot.id, sibling.threadId)?.modelSelection).toEqual(next);
     expect(picked).toMatchObject({ modelSelection: opus, approvalMode: "full", alwaysAllow: ["old-tool"] });
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)).toMatchObject({ modelSelection: next, approvalMode: "ask" });
-    expect(reloaded.taskByThread(bot.id, sibling.threadId)).toMatchObject({ approvalMode: "ask" });
+    expect(reloaded.taskByThread(bot.id, sibling.threadId)).toMatchObject({ approvalMode: "full" });
     expect(reloaded.taskByThread(bot.id, picked.threadId)).toMatchObject({ modelSelection: opus, approvalMode: "full" });
   });
 
@@ -605,7 +608,7 @@ describe("Store", () => {
     expect(whole.hasMore).toBe(false);
   });
 
-  it("caches a complete tail but never caches a zero-message page as an empty thread", () => {
+  it("reads a tail without caching the chat, and never caches a zero-message page as an empty thread", () => {
     const store = new Store(selection);
     const bot = store.createBot({}, { seedMessages: false });
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "keep this" });
@@ -613,9 +616,10 @@ describe("Store", () => {
     try {
       const fresh = new Store(selection);
       expect(fresh.messagesTail(bot.threadId, 10)).toMatchObject({ hasMore: false });
+      expect(fresh.hasCachedThread(bot.threadId)).toBe(false);
       read.mockClear();
       expect(fresh.messagesFor(bot.threadId)).toHaveLength(1);
-      expect(read).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(1);
 
       const zeroPage = new Store(selection);
       expect(zeroPage.messagesTail(bot.threadId, 0)).toMatchObject({ messages: [], hasMore: true });
@@ -811,6 +815,7 @@ describe("Store", () => {
     store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 0, cachedInput: 20, costUsd: null });
     expect(store.addTaskUsage(bot.id, "no-such-thread", { input: 5, output: 5, costUsd: null })).toBeNull();
 
+    store.flushBots();
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, bot.threadId)?.usage).toMatchObject({
       input: 2010,
@@ -834,6 +839,7 @@ describe("Store", () => {
     store.addTaskUsage(bot.id, bot.threadId, { input: 100, output: 10, costUsd: null, context: { tokens: 120_000, window: 1_000_000, windowSource: "provider" } });
     expect(store.showTaskContext(bot.id, bot.threadId, { tokens: 240_000 })).toBe(true);
     expect(store.taskByThread(bot.id, bot.threadId)?.usage).toMatchObject({ input: 100, output: 10, turns: 1, context: { tokens: 240_000, window: 1_000_000, windowSource: "provider" } });
+    store.flushBots();
     expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.usage?.context).toEqual({ tokens: 240_000, window: 1_000_000, windowSource: "provider" });
     expect(store.showTaskContext(bot.id, "no-such-thread", { tokens: 5 })).toBe(false);
     expect(store.showTaskContext(bot.id, bot.threadId, { tokens: Number.NaN })).toBe(false);
@@ -853,6 +859,7 @@ describe("Store", () => {
     expect(toWireTask(task, bot.modelSelection).usage?.context).toEqual({ tokens: 244_210, window: 200_000 });
     store.patchTask(bot.id, bot.threadId, { lastContextModel: undefined });
     store.addTaskUsage(bot.id, bot.threadId, { costUsd: null, context: { tokens: 150_000, window: 200_000, windowSource: "provider" } });
+    store.flushBots();
     const restored = new Store(selection).taskByThread(bot.id, bot.threadId)!;
     expect(toWireTask(restored, bot.modelSelection).usage?.context).toEqual({ tokens: 150_000, window: 200_000, windowSource: "provider" });
   });
@@ -1481,6 +1488,7 @@ describe("Store", () => {
     store.setResumeCursor(bot.id, "claude", "sess-abc");
     store.setResumeCursor(bot.id, "codex", "thread-xyz");
 
+    store.flushBots();
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.resumeCursors).toEqual({ claude: "sess-abc", codex: "thread-xyz" });
   });
@@ -2358,4 +2366,254 @@ describe("soul", () => {
       rmSync(folder, { force: true });
     }
   });
+
+  it("evicts least-recently-used idle threads when the thread cache cap is exceeded and reloads cleanly from SQLite", () => {
+    const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 2, maxMessages: 100 });
+    const bot = store.createBot();
+    const t1 = bot.threadId;
+    const t2 = store.createTask(bot.id, "Two")!.threadId;
+    const t3 = store.createTask(bot.id, "Three")!.threadId;
+    const m1 = store.appendMessage(t1, { role: "user", kind: "text", text: "first" });
+    store.appendMessage(t2, { role: "user", kind: "text", text: "second" });
+    expect(store.hasCachedThread(t1)).toBe(true);
+    expect(store.hasCachedThread(t2)).toBe(true);
+    store.messagesFor(t1);
+    store.appendMessage(t3, { role: "user", kind: "text", text: "third" });
+    expect(store.cachedThreadCount()).toBe(2);
+    expect(store.hasCachedThread(t1)).toBe(true);
+    expect(store.hasCachedThread(t2)).toBe(false);
+    expect(store.hasCachedThread(t3)).toBe(true);
+    expect(store.messagesFor(t2).map((m) => m.text)).toContain("second");
+    expect(store.activeLeaf(t1)).toBe(m1.id);
+  });
+
+  it("does not pin a single huge idle thread in Store.threads and still preserves writes", () => {
+    const seed = new Store(selection);
+    const bot = seed.createBot();
+    for (let i = 0; i < 12; i += 1) seed.appendMessage(bot.threadId, { role: "user", kind: "text", text: `msg-${i}` });
+
+    const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 8, maxMessages: 10 });
+    const history = store.messagesFor(bot.threadId);
+    expect(history.length).toBeGreaterThan(10);
+    expect(store.hasCachedThread(bot.threadId)).toBe(false);
+    expect(store.cachedThreadCount()).toBe(0);
+
+    const added = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "after-page" });
+    expect(store.hasCachedThread(bot.threadId)).toBe(false);
+    const patched = store.patchMessage(bot.threadId, added.id, { text: "after-page-edited" });
+    expect(patched?.text).toBe("after-page-edited");
+    expect(store.messagesFor(bot.threadId).at(-1)?.text).toBe("after-page-edited");
+  });
+
+  it("keeps busy bot and group threads cached during active turns and evicts once they go idle", () => {
+    const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 1, maxMessages: 5 });
+    const bot = store.createBot();
+    const second = store.createTask(bot.id, "Second")!.threadId;
+    const room = store.createGroup("Room", [bot.id]);
+
+    store.setTaskActivity(bot.id, bot.threadId, "working");
+    for (let i = 0; i < 6; i += 1) store.appendMessage(bot.threadId, { role: "user", kind: "text", text: `busy-${i}` });
+    store.patchGroup(room.id, { busyBotId: bot.id });
+    store.appendMessage(room.threadId, { role: "user", kind: "text", text: "room-busy" });
+    store.appendMessage(second, { role: "user", kind: "text", text: "idle-second" });
+
+    expect(store.hasCachedThread(bot.threadId)).toBe(true);
+    expect(store.hasCachedThread(room.threadId)).toBe(true);
+    expect(store.hasCachedThread(second)).toBe(true);
+
+    store.setTaskActivity(bot.id, bot.threadId, "idle");
+    expect(store.hasCachedThread(bot.threadId)).toBe(false);
+    expect(store.hasCachedThread(room.threadId)).toBe(true);
+
+    store.patchGroup(room.id, { busyBotId: null });
+    expect(store.cachedThreadCount()).toBeLessThanOrEqual(1);
+    expect(store.messagesFor(bot.threadId).map((m) => m.text)).toContain("busy-5");
+    expect(store.messagesFor(room.threadId).map((m) => m.text)).toContain("room-busy");
+  });
+
+describe("bookkeeping saves", () => {
+  beforeEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, BOTS_FLUSH_MS + 200));
+    rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("write a turn's bookkeeping within a moment, as one write for a burst", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const write = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    const background = vi.spyOn(store as unknown as { writeBotsInBackground(): void }, "writeBotsInBackground");
+    for (let turn = 0; turn < 20; turn++) store.setResumeCursor(bot.id, "claude", { sessionId: `s-${turn}` }, bot.threadId);
+    expect(background).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, BOTS_FLUSH_MS + 50));
+    await store.settledBots();
+    expect(background).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+    expect(new Store(selection).bot(bot.id)?.resumeCursors).toEqual({ claude: { sessionId: "s-19" } });
+  });
+
+  it("write bookkeeping off the main thread, and a direct save made meanwhile wins over the one in flight", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const inside = store as unknown as { botsWriting: unknown; writeBotsInBackground(): void };
+    store.setResumeCursor(bot.id, "claude", { sessionId: "background" }, bot.threadId);
+    inside.writeBotsInBackground();
+    expect(inside.botsWriting).toBeTruthy();
+    store.patchBot(bot.id, { name: "Saved now" });
+    await store.settledBots();
+    const reloaded = new Store(selection).bot(bot.id);
+    expect(reloaded?.name).toBe("Saved now");
+    expect(reloaded?.resumeCursors).toEqual({ claude: { sessionId: "background" } });
+    expect(readdirSync(DATA_DIR).filter((name) => name.startsWith("bots.json.") && name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("save the latest bookkeeping when the server stops while a background write is in flight", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.setResumeCursor(bot.id, "claude", { sessionId: "first" }, bot.threadId);
+    await new Promise((resolve) => setTimeout(resolve, BOTS_FLUSH_MS + 5));
+    store.setResumeCursor(bot.id, "claude", { sessionId: "last" }, bot.threadId);
+    store.flushBots();
+    expect(new Store(selection).bot(bot.id)?.resumeCursors).toEqual({ claude: { sessionId: "last" } });
+    await store.settledBots();
+    expect(new Store(selection).bot(bot.id)?.resumeCursors).toEqual({ claude: { sessionId: "last" } });
+  });
+});
+
+
+describe("task patches that change nothing", () => {
+  it("do not write the dogs file when a turn marks an already read chat as read, and save read marks with the bookkeeping", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchTask(bot.id, bot.threadId, { unread: false, surface: undefined });
+    const write = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    const changes: string[] = [];
+    store.onChange((change) => changes.push(change.type));
+    expect(store.patchTask(bot.id, bot.threadId, { unread: false })).toBe(store.taskByThread(bot.id, bot.threadId));
+    expect(store.patchTask(bot.id, bot.threadId, { surface: undefined, resumeCursors: {} })).toBeTruthy();
+    expect(write).not.toHaveBeenCalled();
+    store.patchTask(bot.id, bot.threadId, { unread: true, lastContextModel: "claude-sonnet-5" });
+    expect(write).not.toHaveBeenCalled();
+    expect(changes).toEqual(["bot", "bot", "bot"]);
+    store.flushBots();
+    expect(new Store(selection).taskByThread(bot.id, bot.threadId)).toMatchObject({ unread: true, lastContextModel: "claude-sonnet-5" });
+    store.patchTask(bot.id, bot.threadId, { title: "Renamed", unread: false });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.title).toBe("Renamed");
+  });
+});
+
+describe("waiting asks in a chat", () => {
+  it("finds a waiting ask in a chat that is not cached without loading the chat, and sees it settle", () => {
+    const seed = new Store(selection);
+    const bot = seed.createBot({}, { seedMessages: false });
+    const quiet = seed.createTask(bot.id, "Quiet", false)!;
+    for (let i = 0; i < 5; i++) seed.appendMessage(bot.threadId, { role: "bot", kind: "text", text: `line ${i}` });
+    const ask = seed.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Helper needs you", needsYou: { status: "waiting" } } as never);
+    seed.appendMessage(quiet.threadId, { role: "bot", kind: "text", text: "nothing to ask" });
+    const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 8, maxMessages: 1_000, availableMemory: () => 16 * 1024 ** 3 });
+    expect(store.hasWaitingAsk(bot.threadId)).toBe(true);
+    expect(store.hasWaitingAsk(quiet.threadId)).toBe(false);
+    expect(store.hasWaitingAsk("no-such-chat")).toBe(false);
+    expect(store.cachedThreadCount()).toBe(0);
+    store.patchMessage(bot.threadId, ask.id, { needsYou: { status: "answered" } } as never);
+    expect(store.hasWaitingAsk(bot.threadId)).toBe(false);
+  });
+});
+
+describe("finding a chat's dog", () => {
+  it("remembers which dog owns a chat and notices when the chat moves or the dog goes", () => {
+    const store = new Store(selection);
+    const first = store.createBot({}, { seedMessages: false });
+    const second = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(second.id, "Work", false)!;
+    expect(store.botByThread(task.threadId)?.id).toBe(second.id);
+    const scans = vi.spyOn(store.bots, "find");
+    for (let i = 0; i < 50; i++) expect(store.botByThread(task.threadId)?.id).toBe(second.id);
+    expect(scans).not.toHaveBeenCalled();
+    scans.mockRestore();
+    const moved = store.bot(second.id)!.tasks!.find((candidate) => candidate.threadId === task.threadId)!;
+    store.bot(second.id)!.tasks = store.bot(second.id)!.tasks!.filter((candidate) => candidate !== moved);
+    store.bot(first.id)!.tasks = [moved, ...store.bot(first.id)!.tasks!];
+    expect(store.botByThread(task.threadId)?.id).toBe(first.id);
+    store.deleteBot(first.id);
+    expect(store.botByThread(task.threadId)).toBeNull();
+    expect(store.botByThread("no-such-chat")).toBeNull();
+  });
+});
+
+describe("finding a chat's task", () => {
+  it("finds the task that owns a chat across dogs, and nothing for a group chat", () => {
+    const store = new Store(selection);
+    const first = store.createBot({}, { seedMessages: false });
+    const second = store.createBot({}, { seedMessages: false });
+    const task = store.createTask(second.id, "Second's work", false)!;
+    const room = store.createGroup("Room", [first.id, second.id]);
+    expect(store.taskForThread(task.threadId)).toBe(store.taskByThread(second.id, task.threadId));
+    expect(store.taskForThread(first.threadId)).toBe(store.activeTask(first.id));
+    expect(store.taskForThread(room.threadId)).toBeUndefined();
+  });
+});
+
+describe("checking whole chats without the chat cache", () => {
+  it("reads an idle chat whole without caching it or pushing other chats out", () => {
+    const seed = new Store(selection);
+    const bots = Array.from({ length: 6 }, () => seed.createBot({}, { seedMessages: false }));
+    for (const bot of bots) for (let i = 0; i < 3; i++) seed.appendMessage(bot.threadId, { role: "user", kind: "text", text: `${bot.id}-${i}` });
+    const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 2, maxMessages: 100, availableMemory: () => 16 * 1024 ** 3 });
+    store.messagesFor(bots[0]!.threadId);
+    store.messagesFor(bots[1]!.threadId);
+    for (const bot of bots.slice(2)) {
+      const read = store.messagesWithoutCaching(bot.threadId);
+      expect(read.map((m) => m.text)).toEqual([0, 1, 2].map((i) => `${bot.id}-${i}`));
+      expect(read[1]!.parentId).toBe(read[0]!.id);
+    }
+    expect(store.hasCachedThread(bots[0]!.threadId)).toBe(true);
+    expect(store.hasCachedThread(bots[1]!.threadId)).toBe(true);
+    expect(store.cachedThreadCount()).toBe(2);
+    const added = store.appendMessage(bots[0]!.threadId, { role: "user", kind: "text", text: "fresh" });
+    expect(store.messagesWithoutCaching(bots[0]!.threadId).at(-1)).toBe(added);
+  });
+});
+
+describe("chat cache with many busy dogs", () => {
+  it("reads hundreds of idle chats past a full cache while 200 dogs are busy without stalling", () => {
+    const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 220, maxMessages: 100_000, availableMemory: () => 16 * 1024 ** 3 });
+    const quiet = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots").mockImplementation(() => {});
+    const bots = Array.from({ length: 200 }, () => store.createBot({}, { seedMessages: false }));
+    const idle: string[] = [];
+    for (const bot of bots) {
+      for (let i = 0; i < 14; i++) idle.push(store.createTask(bot.id, `t${i}`, false)!.threadId);
+      store.setTaskActivity(bot.id, bot.threadId, "working");
+      store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "go" });
+    }
+    quiet.mockRestore();
+    const busyChecks = vi.spyOn(store as unknown as { isThreadBusy(id: string): boolean }, "isThreadBusy");
+    for (const threadId of idle) store.messagesFor(threadId);
+    expect(store.cachedThreadCount()).toBe(220);
+    for (const bot of bots) expect(store.hasCachedThread(bot.threadId)).toBe(true);
+    expect(busyChecks.mock.calls.length).toBeLessThan(idle.length);
+  }, 60_000);
+});
+
+describe("chat cache under memory pressure", () => {
+  it("keeps fewer chats in memory while the home is short of memory", () => {
+    let available = 8 * 1024 ** 3;
+    vi.useFakeTimers();
+    try {
+      const store = new Store(selection, undefined, undefined, undefined, { maxThreads: 80, maxMessages: 100_000, availableMemory: () => available });
+      const bots = Array.from({ length: 70 }, () => store.createBot({}, { seedMessages: false }));
+      for (const bot of bots) store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hi" });
+      for (const bot of bots) store.messagesFor(bot.threadId);
+      expect(store.cachedThreadCount()).toBe(70);
+      available = 3 * 1024 ** 3;
+      vi.advanceTimersByTime(1_001);
+      store.messagesFor(bots[0]!.threadId);
+      store.appendMessage(bots[1]!.threadId, { role: "user", kind: "text", text: "again" });
+      expect(store.cachedThreadCount()).toBeLessThanOrEqual(64);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 });

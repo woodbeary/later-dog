@@ -8,7 +8,7 @@ function profile(overrides: Partial<CatalogProfile> = {}): CatalogProfile {
 }
 
 function context(apiResponse: ToolCallContext["client"]["apiResponse"]): ToolCallContext {
-  return { botId: "dog-olive", threadId: "main", depth: 0, sharedComputers: false, client: { api: async () => ({}), apiResponse } };
+  return { botId: "dog-olive", threadId: "main", sharedComputers: false, client: { api: async () => ({}), apiResponse } };
 }
 
 describe("start_tasks for a dog", () => {
