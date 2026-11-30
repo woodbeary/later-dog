@@ -5,7 +5,7 @@ import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProces
 import type { ExecInput } from "./inputs";
 
 export const BOX_AGENT_PORT = 7070;
-export const BOX_INSTANCE = "standard-3";
+export const BOX_INSTANCE = "standard-4";
 const RECORD = "box";
 const AGENT = ["/usr/bin/tini", "--", "node", "/usr/local/lib/laterdog/box-agent.mjs"];
 const AGENT_TIMEOUT_MS = 15_000;
@@ -40,6 +40,7 @@ interface BoxRecord {
   startedAt: number;
   key?: string;
   image?: string;
+  instance?: string;
 }
 
 export interface BoxDesktop {
@@ -108,19 +109,19 @@ export class PersonalBox extends DurableObject<Env> {
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
     const image = container.images.box;
     if (!image) throw new Error('No "box" image is configured for this Worker.');
-    if (container.running && record.key && record.image === image) {
+    if (container.running && record.key && record.image === image && record.instance === BOX_INSTANCE) {
       this.ctx.storage.kv.put(RECORD, record);
       return { started: false, generation: record.generation };
     }
     if (container.running) {
-      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${record.key ? "new image" : "started without a key"}); saving its dogs first`);
+      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${!record.key ? "started without a key" : record.image !== image ? "new image" : `machine size ${record.instance ?? "standard-3"} to ${BOX_INSTANCE}`}); saving its dogs first`);
       const saved = await this.saveAll();
       console.log(`laterdog computers: [box] saved ${saved.saved} of ${saved.present} dogs before the restart`);
       await container.destroy().catch(() => undefined);
       this.homes.clear();
       this.sharedReplay = undefined;
     }
-    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image };
+    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: BOX_INSTANCE };
     this.ctx.storage.kv.put(RECORD, next);
     container.start({
       image,

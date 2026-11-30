@@ -311,8 +311,12 @@ engines, folder helpers and desktops, so it keeps them apart:
   so the sign-in takes, and records the site so a dog that joins later gets it when its browser first opens. Nothing
   else of the dog's crosses. The home calls it only after the person taps Allow on a card for that dog and site, whatever
   the dog's approval setting (`box_share` with `share_login`, `server/laterdog/box-shared-logins.ts`).
-- **Moving to a new box program.** A box started by an earlier version (no key) or on an older image restarts on its
+- **Moving to a new box program.** A box started by an earlier version (no key), on an older image or on a smaller machine restarts on its
   next use, after saving every dog on it.
+- **Machine size.** A box runs on `standard-4` (4 vCPU, 12 GiB). Engines are processor-bound while they start: on a
+  test home with 20 stand-in dogs running their engines on one box (Nov 29, 2026), each dog's first reply took 88 to
+  103 s on `standard-3` (2 vCPU) with the box program before or after per-dog networks, and later replies 8.6 to 12 s;
+  on `standard-4` the first reply took 44 s and later replies 2.1 s.
 
 `node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
 box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,

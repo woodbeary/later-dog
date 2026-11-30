@@ -92,7 +92,7 @@ async function engineEnvironment(pieces, parallel, retryMs) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function startRestore({ root, manifest, pieces, owner = null, exclude, exactScope, later, engine = ENGINE, parallel, retryMs, scratch = tmpdir(), log = () => {}, wait = pause, now = Date.now }) {
+export function startRestore({ root, manifest, pieces, owner = null, exclude, exactScope, later, laterAfter = null, engine = ENGINE, parallel, retryMs, scratch = tmpdir(), log = () => {}, wait = pause, now = Date.now }) {
   if (!pieces?.url) throw new Error("this store cannot hand pieces to the restore engine");
   const plan = restorePlan(manifest, { exclude, exactScope, later });
   const started = now();
@@ -116,6 +116,10 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
   let settle;
   let settleBoot;
   let fail;
+  let laterOpen = laterAfter === null;
+  let openLater;
+  const laterGate = laterOpen ? Promise.resolve() : new Promise((resolve) => { openLater = () => { laterOpen = true; resolve(); }; });
+  if (!laterOpen) void Promise.resolve(laterAfter).then(() => openLater(), () => openLater());
   const done = new Promise((resolve, reject) => { settle = resolve; fail = reject; });
   const boot = new Promise((resolve) => { settleBoot = resolve; });
   done.catch(() => {});
@@ -145,7 +149,8 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
       attempts += 1;
       const file = join(scratch, `laterdog-restore-plan-${process.pid}-${attempts}.json`);
       await mkdir(scratch, { recursive: true, mode: 0o700 });
-      await writeFile(file, JSON.stringify({ root, owner, dirs: plan.dirs, phases: [{ name: "boot", ...phase(plan.boot, true) }, { name: "later", ...phase(plan.later, false) }] }), { mode: 0o600 });
+      const laterNow = laterOpen;
+      await writeFile(file, JSON.stringify({ root, owner, dirs: plan.dirs, phases: [{ name: "boot", ...phase(plan.boot, true) }, ...(laterNow ? [{ name: "later", ...phase(plan.later, false) }] : [])] }), { mode: 0o600 });
       let finished = null;
       let failure = null;
       const environment = await engineEnvironment(pieces, parallel, retryMs).catch((error) => { failure = `could not find the store: ${error.message}`; return null; });
@@ -181,6 +186,11 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
         return;
       }
       if (stopped) break;
+      if (finished && !laterNow && bootPending.size === 0) {
+        bootReady();
+        await laterGate;
+        continue;
+      }
       note(`restore attempt ${attempts} stopped with ${pending.size} file(s) still to come, ${Math.round((now() - started) / 1000)} s in: ${failure ?? `exit code ${exited?.code ?? "none"}, signal ${exited?.signal ?? "none"}`}`);
       await wait(restoreBackoff(attempts));
     }
@@ -195,6 +205,7 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
     want(paths) {
       const missing = new Set(paths.filter((path) => pending.has(path)));
       if (missing.size === 0) return Promise.resolve();
+      if (!laterOpen && [...missing].some((path) => !bootPending.has(path))) openLater();
       return new Promise((resolve) => {
         wanted.set(resolve, missing);
         if (child?.stdin.writable) child.stdin.write(`${JSON.stringify({ want: [...missing] })}\n`);
@@ -202,6 +213,7 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
     },
     stop() {
       stopped = true;
+      if (!laterOpen) openLater();
       child?.kill("SIGKILL");
       return done.then(() => {}, () => {});
     },
