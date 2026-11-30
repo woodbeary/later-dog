@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../src/box";
+import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../src/box";
 import { ENTER_DOG } from "../src/box-machine";
 import { FakeContainer, fakeState } from "./fakes";
 
@@ -73,6 +73,23 @@ describe("the personal box keeps dogs apart", () => {
     storage.kv.put("box", { ...storage.kv.get<Record<string, unknown>>("box"), image: "laterdog-box:older" });
     expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 5 });
     expect(container.starts).toHaveLength(2);
+  });
+
+  it("starts the box on the machine size twenty dogs' engines need, and moves a running box from the smaller size, saving its dogs first", async () => {
+    const { container, instance } = box();
+    await instance.ensure("person-1");
+    expect((container.starts[0] as { instance?: string }).instance).toBe(BOX_INSTANCE);
+    expect(BOX_INSTANCE).toBe("standard-4");
+    container.running = true;
+    const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+    expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 1 });
+    storage.kv.put("box", { ...storage.kv.get<Record<string, unknown>>("box"), instance: "standard-3" });
+    const saves: string[] = [];
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { saves.push(dog); return { dog }; };
+    expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 2 });
+    expect(saves).toEqual(["dog-a", "dog-b"]);
+    expect((container.starts[1] as { instance?: string }).instance).toBe("standard-4");
+    expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 2 });
   });
 
   it("runs each dog's commands as that dog's own user, and opens its desktop as that user", async () => {
