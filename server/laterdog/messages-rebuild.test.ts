@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { openMessagesFile } from "../message-db.ts";
-import { MessagesRebuildStopped, rebuildMessages, rebuildUntilDone, rebuiltMemoryFiles, rebuildingFile, type ObjectPage } from "./messages-rebuild.ts";
+import { MessagesRebuildStopped, rebuildMessages, rebuildOffThreadUntilDone, rebuildUntilDone, rebuiltMemoryFiles, rebuildingFile, type ObjectPage } from "./messages-rebuild.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
 const made: string[] = [];
 afterEach(() => { for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -79,5 +81,42 @@ describe("bringing messages.db back from the chat objects", () => {
       async (_dog, path) => path === "MEMORY.md" ? { mtimeMs: 100.7, size: 4 } : { mtimeMs: 60, size: 9 },
     );
     expect(files).toEqual([{ dog: "dog-a", path: "MEMORY.md", text: "kept", mtimeMs: 100, bytes: 4 }]);
+  });
+
+  it("builds messages.db in a worker thread from the chat objects, asking for each chat with that chat's own pass", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-rebuild-"));
+    made.push(dir);
+    const file = join(dir, "messages.db");
+    const chats: Record<string, Array<{ id: string; at: number; json: string }>> = { c1: [message("x1", 1), message("x2", 2)], c2: [message("y1", 3)] };
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const token = String(request.headers.authorization ?? "");
+        const chat = (JSON.parse(Buffer.from(token.replace("Bearer ", "").split(".")[1] ?? "", "base64url").toString() || "{}") as { c?: string }).c ?? "";
+        asked.push(chat);
+        const { after } = JSON.parse(body) as { after: number };
+        const rows = (chats[chat] ?? []).map((row, index) => ({ ...row, ord: index + 1 })).filter((row) => row.ord > after);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ rows, more: false, leaf: rows.at(-1)?.id ?? null }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const lines: string[] = [];
+    const result = await rebuildOffThreadUntilDone({
+      file,
+      origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      home: "h-test-home",
+      bootstrapSecret: "s".repeat(48),
+      chats: () => [{ chat: "c1", dog: "dog-a" }, { chat: "c2", dog: "dog-b" }],
+      memory: async () => [{ dog: "dog-a", path: "MEMORY.md", text: "hi", mtimeMs: 1, bytes: 2 }],
+    }, (line) => lines.push(line));
+    server.close();
+    expect(result).toMatchObject({ chats: 2, messages: 3, memoryFiles: 1, placed: true });
+    expect(lines.at(-1)).toContain("off the main thread");
+    const database = new DatabaseSync(file, { readOnly: true });
+    expect((database.prepare("SELECT thread_id, id FROM messages ORDER BY rowid").all() as Array<{ id: string }>).map((row) => row.id).sort()).toEqual(["x1", "x2", "y1"]);
+    database.close();
   });
 });

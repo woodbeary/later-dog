@@ -286,6 +286,20 @@ describe("the person index answers exactly as the home's database does", () => {
     }
   });
 
+  it("the search box through the wiring: from the index once every chat is in it, and from the index alone while the home's copy is coming back", async () => {
+    wiring.setMode("remote");
+    let localCalls = 0;
+    const local = async (chats?: readonly string[]) => { localCalls += 1; return searchMessages("dent", 40).filter((hit) => !chats || chats.includes(hit.threadId)); };
+    expect(await wiring.search({ query: "dent", limit: 40, chats: [...CHATS, ROOM], scoped: false }, local)).toEqual(searchMessages("dent", 40));
+    expect(localCalls).toBe(0);
+    expect(await wiring.search({ query: "dent", limit: 40, chats: [...CHATS, ROOM, "never-fed"], scoped: false, localReady: false }, local)).toEqual(searchMessages("dent", 40));
+    expect(localCalls).toBe(0);
+    expect(await wiring.search({ query: "dent", limit: 40, chats: [...CHATS, ROOM, "never-fed"], scoped: false }, local)).toEqual(searchMessages("dent", 40));
+    expect(localCalls).toBe(1);
+    expect(wiring.status().search).toMatchObject({ index: 2, mixed: 1 });
+    wiring.setMode("shadow");
+  });
+
   it("memory recall per dog in both modes", () => {
     for (const query of queries) {
       for (const mode of ["all", "any"] as const) {

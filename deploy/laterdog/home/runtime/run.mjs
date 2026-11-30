@@ -40,6 +40,7 @@ const CLEANUP_BUDGET_MS = 15_000;
 const KEPT_RESTORE_POINTS = Number(process.env.LATERDOG_RESTORE_POINTS || RESTORE_POINTS);
 const RESTORE_PARALLEL = Number(process.env.LATERDOG_RESTORE_PARALLEL || BOOT_RESTORE_PARALLEL);
 const APP = appRelease();
+const LATER_RESTORE_WAIT_MS = 120_000;
 
 function log(message) {
   process.stderr.write(`laterdog home: ${message}\n`);
@@ -66,6 +67,9 @@ async function main() {
     })
     : null;
   const firstCode = devCode ? devCode.first() : Promise.resolve(null);
+  let letLaterRestore;
+  const serverAnswered = new Promise((resolve) => { letLaterRestore = resolve; });
+  setTimeout(() => letLaterRestore(), LATER_RESTORE_WAIT_MS).unref();
   const placement = store ? await store.workFolderPlacement() : null;
   const mounts = folderMounts(DATA, placement);
   const capabilities = { workFolders: mounts.length > 0 };
@@ -89,7 +93,7 @@ async function main() {
     timing.mark("reading the save list");
     messagesLater = messagesCanComeLater(manifest);
     rebuildable = messagesLater && !manifest.entries.some((entry) => entry.path === MESSAGES_DB);
-    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
+    restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), laterAfter: serverAnswered, scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
     const booted = restoring ? await restoring.boot : null;
     timing.mark("files needed to start");
     const servingFrom = Date.now();
@@ -354,6 +358,7 @@ async function main() {
   devCode?.start();
   const first = child;
   void whenServerAnswers(SERVER_PORT, { alive: () => child === first && alive() }).then((answered) => {
+    letLaterRestore();
     if (!answered) return;
     timing.mark("server start until it answered");
     const line = timing.line(timing.sinceStart());

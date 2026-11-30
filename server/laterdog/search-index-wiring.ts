@@ -90,6 +90,7 @@ export interface PersonSearchAsk {
   limit: number;
   chats: readonly string[];
   scoped: boolean;
+  localReady?: boolean;
 }
 
 export type LocalMemoryHit = { file: string; snippet: string; at: number };
@@ -446,7 +447,7 @@ export class SearchIndexWiring {
   async search(ask: PersonSearchAsk, local: (chats?: readonly string[]) => Promise<IndexSearchHit[]>): Promise<IndexSearchHit[]> {
     const feed = this.feed;
     if (this.modeNow !== "remote" || !feed || feed.failing) return local();
-    const unready = () => ask.chats.filter((chat) => this.missing(chat, [PERSON_TARGET]).length > 0 || feed.busy([chat]));
+    const unready = () => ask.localReady === false ? [] : ask.chats.filter((chat) => this.missing(chat, [PERSON_TARGET]).length > 0 || feed.busy([chat]));
     const before = unready();
     if (before.length > SEARCH_LOCAL_CHATS || ask.chats.length - before.length > INDEX_SCOPE_MAX) {
       this.ready(before, PERSON_TARGET, false);
