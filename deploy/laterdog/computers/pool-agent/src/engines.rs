@@ -1,11 +1,13 @@
 use crate::memory;
+use crate::net;
 use crate::policy::{self, EngineLoad, HostLoad, Limits};
 use crate::replay::{Numbered, Replay};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CString;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
@@ -107,6 +109,8 @@ pub struct Pool {
     streams: Streams,
     kept: HashMap<String, Kept>,
     keeping: Keeping,
+    pub networks: bool,
+    ready_networks: HashSet<u32>,
 }
 
 struct Kept {
@@ -194,7 +198,7 @@ fn uid_of(slot: u32) -> u32 {
 
 impl Pool {
     pub fn new(config: Config) -> Pool {
-        Pool { config, engines: HashMap::new(), evictions: VecDeque::new(), host: memory::host(), next_attach: 1, started: Instant::now(), cpu_sample: (Instant::now(), memory::cpu().0), cpu_share: 0.0, streams: Streams::default(), kept: HashMap::new(), keeping: Keeping::default() }
+        Pool { config, engines: HashMap::new(), evictions: VecDeque::new(), host: memory::host(), next_attach: 1, started: Instant::now(), cpu_sample: (Instant::now(), memory::cpu().0), cpu_share: 0.0, streams: Streams::default(), kept: HashMap::new(), keeping: Keeping::default(), networks: false, ready_networks: HashSet::new() }
     }
 
     fn slot_dir(&self, slot: u32) -> PathBuf {
@@ -305,6 +309,20 @@ impl Pool {
         let as_root = unsafe { libc::geteuid() } == 0;
         let file_limit = self.config.scratch_bytes;
         let began = Instant::now();
+        let network = if as_root {
+            if !self.networks {
+                return Err(OpenError::Failed("the chats' own networks are not ready on this host.".into()));
+            }
+            let file = match self.ready_networks.contains(&slot).then(|| net::open_slot(slot)).and_then(Result::ok) {
+                Some(file) => file,
+                None => net::prepare_slot(slot).map_err(OpenError::Failed)?,
+            };
+            self.ready_networks.insert(slot);
+            Some(file)
+        } else {
+            None
+        };
+        let network_fd = network.as_ref().map(|file| file.as_raw_fd());
         let mut process = Command::new(&command[0]);
         process
             .args(&command[1..])
@@ -321,6 +339,14 @@ impl Pool {
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
                 let limit = libc::rlimit { rlim_cur: file_limit, rlim_max: file_limit };
                 libc::setrlimit(libc::RLIMIT_FSIZE, &limit);
+                #[cfg(target_os = "linux")]
+                if let Some(fd) = network_fd {
+                    if libc::setns(fd, libc::CLONE_NEWNET) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = network_fd;
                 if as_root && (libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(uid) != 0 || libc::setuid(uid) != 0) {
                     return Err(std::io::Error::last_os_error());
                 }

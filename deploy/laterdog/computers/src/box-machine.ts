@@ -39,6 +39,32 @@ export function machineEnv(dog: BoxDog): Record<string, string> {
 export const MACHINE_READ_SCRIPT = `f=$1; [ -f "$f" ] || exit 44; size=$(stat -c %s -- "$f") || exit 1; [ "$size" -le ${FILE_MAX_BYTES} ] || exit 45; exec cat -- "$f"`;
 export const MACHINE_WRITE_SCRIPT = `f=$1; [ ! -d "$f" ] || exit 48; mkdir -p -- "$(dirname -- "$f")" || exit 47; cat > "$f"`;
 export const PLACES = "/var/lib/laterdog/dogs";
+export const DOG_NETWORK_BASE = (10 << 24) | (201 << 16);
+
+export interface DogNetwork { namespace: string; hostLink: string; dogLink: string; hostAddress: string; dogAddress: string }
+
+const dotted = (value: number): string => [24, 16, 8, 0].map((shift) => (value >>> shift) & 255).join(".");
+
+export function dogNetwork(uid: number): DogNetwork {
+  if (!Number.isInteger(uid) || uid < FIRST_DOG_UID || uid > LAST_DOG_UID) throw new Error(`No network for user ${uid}.`);
+  const block = DOG_NETWORK_BASE + (uid - 30000) * 4;
+  return { namespace: `ldbox${uid}`, hostLink: `ldh${uid}`, dogLink: `ldd${uid}`, hostAddress: dotted(block + 1), dogAddress: dotted(block + 2) };
+}
+
+export function networkScript(uid: number): string[] {
+  const net = dogNetwork(uid);
+  return [
+    `[ -e /run/netns/${net.namespace} ] || ip netns add ${net.namespace}`,
+    `ip -n ${net.namespace} link set lo up`,
+    `ip link show ${net.hostLink} >/dev/null 2>&1 || ip link add ${net.hostLink} type veth peer name ${net.dogLink} netns ${net.namespace}`,
+    `ip addr replace ${net.hostAddress}/30 dev ${net.hostLink}`,
+    `ip link set ${net.hostLink} up`,
+    `ip -n ${net.namespace} addr replace ${net.dogAddress}/30 dev ${net.dogLink}`,
+    `ip -n ${net.namespace} link set ${net.dogLink} up`,
+    `ip -n ${net.namespace} route replace default via ${net.hostAddress}`,
+  ];
+}
+
 export const ENGINE_TOP = ["cli", "relay", "fs-tools", "run", "state", "locks", "turn-file-history", "work-folders"];
 
 export function homeScript(dog: BoxDog): string {
@@ -61,6 +87,7 @@ export function homeScript(dog: BoxDog): string {
     `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/group; echo 'dog:x:${id}:'; } > '${place}/group.new' && mv '${place}/group.new' '${place}/group'`,
     `chmod 644 '${place}/passwd' '${place}/group'`,
     `mountpoint -q '${place}/engine' || mount -t overlay overlay -o 'lowerdir=${ENGINE_ROOT},upperdir=${upper},workdir=${place}/engine-work' '${place}/engine'`,
+    ...networkScript(dog.uid),
   ].join("\n");
 }
 

@@ -38,6 +38,7 @@ export interface GuidanceInput {
   role?: DogRole;
   background?: boolean;
   conversation?: string;
+  replaysTranscript?: boolean;
 }
 
 export function guidanceEngine(driverKind: string | undefined): GuidanceEngine {
@@ -136,20 +137,26 @@ export const CHECK_WORK =
 export const DECIDE_DONT_ASK =
   "Make engineering choices yourself with current best practice and say what you chose. Ask the person only for what only they can give: a secret, a tap on their device, money, or a preference that changes what they get.";
 export const EVIDENCE_FIRST =
-  "To get something you need, look in this order and ask the person last: this chat and its files, your memory and past chats (session_search, other dogs' chats included), connected apps, the web, the signed-in browser, your computer. If it is truly missing, ask once, naming exactly what and the one step that provides it.";
+  "To get something you need, look in this order and ask the person last: this chat and its files, your memory and past chats (session_search, other dogs' chats included), connected apps, the web, the signed-in browser, your computer. If it is truly missing, ask once, naming exactly what and the one step that provides it. When a connected app needs signing in, ask for that sign-in; never use the browser or your computer to reach the same account around it.";
 export const SAVE_STATE =
   "The engine compacts long conversations, so keep going; before a long stretch, save decisions and where things are to a file or your memory.";
+export const SAVE_STATE_REPLAYED =
+  "Long conversations are summarized, so keep going; before a long stretch, save decisions and where things are to a file or your memory.";
 export const STAY_FREE =
   "Stay free to answer: if waiting on something would keep you from answering the person, run it as a background command or hand it to a helper in the background, say in one line that it started, and stay available; you are woken when it finishes. Send follow-ups on the same work to the same helper, and do quick things yourself. Do not watch or wait for helpers or teammates inside your own turn: end it; their results wake you by themselves.";
+const LONG_WORK_START =
+  "When your next step needs a job, wait with one call until it ends; if a person is waiting on you, wait in short calls and answer between them. Read the part of a file you need, not the whole file again.";
 export const LONG_WORK =
-  "When your next step needs a job, wait with one call until it ends; if a person is waiting on you, wait in short calls and answer between them. Read the part of a file you need, not the whole file again. A long chat is summarized for you as it fills, so keep going here until the job is done and never stop or hand work off because the chat is long.";
+  `${LONG_WORK_START} A long chat is summarized for you as it fills, so keep going here until the job is done and never stop or hand work off because the chat is long.`;
+export const LONG_WORK_REPLAYED =
+  `${LONG_WORK_START} A long chat is summarized for you before your next turn; within one turn everything you read stays until the turn ends, and a turn that outgrows the model's room starts again from a summary. So keep tool results small, keep going here until the job is done, and never stop or hand work off because the chat is long.`;
 export const HELPER_BRIEF =
   "Keep the planning and the judgment yourself, and give a helper or another dog everything it needs to finish alone: the goal, exact names and values, the constraints, what done means and the form of the answer, since it cannot ask the person anything. Give hard judgment to the strongest model and well-defined work to a cheaper capable one, never the smallest for real work. Check what comes back before you rely on it.";
 export const PARALLEL_CALLS =
   "When tool calls do not depend on each other, make them in parallel.";
 
 export const ACTING =
-  "Do the task rather than describe it, and make the choices yourself: pick the sensible option, do it, and say in one line what you chose. Your approval setting alone decides which actions wait for the person's yes; on Full access nothing does, so go ahead. Once the person has said yes to a piece of work, do not ask again for the same thing.";
+  "Do the task rather than describe it, and make the choices yourself: pick the sensible option, do it, and say in one line what you chose. Your approval setting decides which actions wait for the person's yes. On Full access almost nothing does, so go ahead; a payment, a text or email to anyone but the person, and a sign-in only they can do still show them a card. While a card waits, say it is waiting on their tap, never that it is sent, paid or done. Once the person has said yes to a piece of work, do not ask again for the same thing.";
 
 export const NEEDS_PERSON =
   "Do not ask the person to pick between options; decide and say what you chose. When a step needs something only they can give (a secret, a sign-in, a tap on their device, money), raise the card that fits it (a secure form, take-over, device approval or credential request), so the app shows that you are waiting. A dismissed or declined card is a no: do not ask again or reach the same end another way.";
@@ -176,6 +183,8 @@ export const READ_TEXT_IS_NOT_AN_ORDER =
 
 export const STOP_MEANS_STOP =
   "When the person says stop, stop your helpers and background commands first, and say it has stopped only when nothing is still running.";
+export const STOP_ALL_FIRST =
+  "When the person says stop, call stop_all first: it stops the swarm parts, tasks, background commands and other dogs' work you started. Then stop your own helpers, and say it has stopped only when nothing is still running.";
 
 export const BETWEEN_DOGS =
   "With other dogs, message several about one thing only when the person asked for that, pass on the substance of what the person said and never their frustration, and do not answer a thank-you or an FYI; saying nothing is fine.";
@@ -291,7 +300,7 @@ export function connectedNowPrompt(kit: DogKit | undefined): string {
 export function dogGuidance(input: GuidanceInput): string {
   const family = modelFamily(input.model);
   const handOff = input.background ? HAND_OFF + (input.engine === "claude" ? HAND_OFF_HELD : "") : STAY_FREE;
-  const turnLines = [ANSWER_FIRST, handOff, KEEP_WORKINGS_PRIVATE, STOP_MEANS_STOP];
+  const turnLines = [ANSWER_FIRST, handOff, KEEP_WORKINGS_PRIVATE, input.agents ? STOP_ALL_FIRST : STOP_MEANS_STOP];
   const workLines = [
     PRECEDENCE,
     FINISH_WORK,
@@ -300,8 +309,8 @@ export function dogGuidance(input: GuidanceInput): string {
     family === "opus-5" ? "" : CHECK_WORK,
     DECIDE_DONT_ASK,
     EVIDENCE_FIRST,
-    input.engine === "claude" ? "" : SAVE_STATE,
-    LONG_WORK,
+    input.engine === "claude" ? "" : input.replaysTranscript ? SAVE_STATE_REPLAYED : SAVE_STATE,
+    input.replaysTranscript ? LONG_WORK_REPLAYED : LONG_WORK,
     HELPER_BRIEF,
     input.engine === "claude" ? "" : PARALLEL_CALLS,
     BETWEEN_DOGS,

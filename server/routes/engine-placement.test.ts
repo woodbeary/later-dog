@@ -25,7 +25,7 @@ async function serve(auth: RequestAuth = OWNER, env: NodeJS.ProcessEnv = {}) {
   scratch.push(dataDir);
   const routes = [createEnginePlacementRoutes({
     readDefault: () => remoteEngineDefault(dataDir),
-    saveDefault: computer => setRemoteEngineDefault(dataDir, computer),
+    saveDefault: computer => setRemoteEngineDefault(dataDir, computer, env),
     botExists: (id) => id === "patch" || id === "nimbus",
     read: (id) => remoteEngineChoice(dataDir, id, env),
     save: (id, computer) => setRemoteEngineBot(dataDir, id, computer, env),
@@ -106,5 +106,15 @@ describe("/api/bots/:id/engine-placement", () => {
     expect(await call("patch")).toMatchObject({ body: { placement: "computer", fromEnvironment: true } });
     expect((await call("patch", "PUT", { placement: "home" })).status).toBe(409);
     expect((await call("patch", "PUT", { placement: "computer" })).status).toBe(200);
+  });
+
+  it("on a cloud home that runs engines on computers, never lets them move back onto the home", async () => {
+    const { call, file } = await serve(OWNER, { LATERDOG_CLOUD_ROLE: "home" });
+    expect(await call("", "PUT", { placement: "computer" })).toMatchObject({ status: 200, body: { placement: "computer" } });
+    expect(await call("patch")).toMatchObject({ status: 200, body: { placement: "computer", required: true } });
+    expect(await call("", "PUT", { placement: "home" })).toMatchObject({ status: 409, body: { error: expect.stringContaining("never on the home") } });
+    expect((await call("patch", "PUT", { placement: "home" })).status).toBe(409);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ placement: "computer" });
+    expect(await call("")).toMatchObject({ status: 200, body: { placement: "computer" } });
   });
 });

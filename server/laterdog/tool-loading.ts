@@ -18,6 +18,7 @@ export const CORE_AGENT_TOOLS: readonly string[] = [
   "request_takeover",
   "attach_file",
   "start_tasks",
+  "stop_all",
   "list_bots",
   "create_options_card",
   "folder",
@@ -25,6 +26,7 @@ export const CORE_AGENT_TOOLS: readonly string[] = [
 
 export const RARE_AGENT_TOOLS: readonly string[] = [
   "propose_routine",
+  "box_share",
   "propose_routine_action",
   "list_routines",
   "shared_computer",

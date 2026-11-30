@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ENTER_DOG, FIRST_DOG_UID, boxHome, dogExec, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
+import { readFileSync } from "node:fs";
+import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
@@ -118,5 +119,44 @@ describe("a dog's machine on the personal box", () => {
     expect(script).toContain("(uid==1000 or uid>=30001) and start<before and p not in mine and not under_agent(p)");
     expect(script).toContain("p!=1 and b'box-agent.mjs'");
     expect(script.trimEnd().endsWith("LATERDOG_REAP")).toBe(true);
+  });
+
+  it("gives every dog its own network, reachable only through its own link to the box, and never shares one", () => {
+    expect(dogNetwork(30001)).toEqual({ namespace: "ldbox30001", hostLink: "ldh30001", dogLink: "ldd30001", hostAddress: "10.201.0.5", dogAddress: "10.201.0.6" });
+    const seen = new Set<string>();
+    for (let uid = FIRST_DOG_UID; uid <= LAST_DOG_UID; uid += 1) {
+      const net = dogNetwork(uid);
+      expect(seen.has(net.hostAddress) || seen.has(net.dogAddress)).toBe(false);
+      seen.add(net.hostAddress).add(net.dogAddress);
+      expect(net.dogAddress.startsWith("10.201.")).toBe(true);
+      expect(net.hostLink.length).toBeLessThanOrEqual(15);
+    }
+    expect(() => dogNetwork(1000)).toThrow();
+    const script = homeScript(DOG2);
+    expect(script).toContain("[ -e /run/netns/ldbox30002 ] || ip netns add ldbox30002");
+    expect(script).toContain("ip link add ldh30002 type veth peer name ldd30002 netns ldbox30002");
+    expect(script).toContain("ip -n ldbox30002 route replace default via 10.201.0.9");
+  });
+
+  it("enters each dog's own network before anything of the dog runs, and refuses a dog whose network is missing", () => {
+    const enter = readFileSync(new URL("../container/enter-dog", import.meta.url), "utf8");
+    expect(enter).toContain("net=/run/netns/ldbox$uid");
+    expect(enter).toMatch(/! \[ -e "\$net" \]/);
+    expect(enter).toContain('exec nsenter --net="$net" unshare --mount');
+    expect(enter.indexOf("nsenter --net")).toBeLessThan(enter.indexOf("setpriv"));
+    const agent = readFileSync(new URL("../container/box-agent.mjs", import.meta.url), "utf8");
+    expect(agent).toContain('iifname "ldh*" oifname "ldh*" drop');
+    expect(agent).toContain('iifname "ldh*" drop');
+    expect(agent).toContain("masquerade");
+  });
+
+  it("installs a dog's packages into its own home through sudo or apt, never as root", () => {
+    const sudo = readFileSync(new URL("../container/dog-sudo", import.meta.url), "utf8");
+    expect(sudo).toContain('apt | apt-get) tool=${1##*/}; shift; exec /usr/local/lib/laterdog/dog-apt "$tool" "$@"');
+    const apt = readFileSync(new URL("../container/dog-apt", import.meta.url), "utf8");
+    expect(apt).toContain("prefix=$HOME/.local/apt");
+    expect(apt).toContain('dpkg-deb -x "$deb" "$root"');
+    expect(apt).not.toMatch(/\bdpkg -i\b|\bsudo\b.*apt-get install|chown root|setuid/);
+    expect(readFileSync(new URL("../container/dog-env.sh", import.meta.url), "utf8")).toContain("$HOME/.local/apt/bin");
   });
 });

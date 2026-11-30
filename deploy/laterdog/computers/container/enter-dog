@@ -8,11 +8,13 @@ if ! [[ $dog =~ ^[A-Za-z0-9_-]{1,64}$ && $uid =~ ^3[0-9]{4}$ ]] || [ $# -lt 3 ];
 fi
 shift 2
 place=/var/lib/laterdog/dogs/$dog
-if ! mountpoint -q "$place/engine"; then
+net=/run/netns/ldbox$uid
+if ! mountpoint -q "$place/engine" || ! [ -e "$net" ]; then
   echo "enter-dog: $dog's place on the box is not ready" >&2
   exit 65
 fi
-exec unshare --mount --propagation private /bin/bash -c 'set -e
+exec nsenter --net="$net" unshare --mount --propagation private /bin/bash -c 'set -e
+if [ -d /tmp/.X11-unix ] && [ -d /run/laterdog/x11 ]; then mount --bind /tmp/.X11-unix /run/laterdog/x11; fi
 mount --bind "$1/engine" /home/dog/.laterdog-engine
 mount --bind "$1/data" /data
 mount --bind "$1/tmp" /tmp
@@ -24,4 +26,4 @@ uid=$2
 shift 2
 cd "${LATERDOG_CWD:-$HOME}"
 unset LATERDOG_CWD
-exec setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all -- "$@"' enter-dog "$place" "$uid" "$@"
+exec setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all -- /usr/local/lib/laterdog/dog-start "$@"' enter-dog "$place" "$uid" "$@"
