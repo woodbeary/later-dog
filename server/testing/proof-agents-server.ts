@@ -9,7 +9,7 @@ export const PROOF_REPLY = "Recorded for a check. Nothing was sent, saved or cha
 
 export const PROOF_PROFILE: CatalogProfile = {
   skillAuthoring: true, sharedComputers: true, voiceNotes: true, cloudHome: true, emailMe: true, phone: true,
-  memoryEnabled: true, insideTask: false, botId: "proof-dog",
+  memoryEnabled: true, insideTask: false, swarm: true, botId: "proof-dog",
 };
 
 type Frame = { jsonrpc?: string; id?: unknown; method?: string; params?: { name?: string; arguments?: unknown; protocolVersion?: string } };

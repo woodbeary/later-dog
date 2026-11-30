@@ -12,11 +12,11 @@ import { parseTakeoverInput, takeoverRequestedText } from "../laterdog/takeover.
 import { groupChatMadeText, groupChatsText } from "../laterdog/group-chats.ts";
 import { LONGEST_WAIT_MINUTES } from "../laterdog/run-wait.ts";
 import { WAIT_IN_ONE_CALL_MS } from "../laterdog/computer-runs.ts";
+import { sharedCredentialText } from "../laterdog/shared-needs.ts";
 
 export interface ToolCallContext {
   botId: string;
   threadId: string;
-  depth: number;
   sharedComputers: boolean;
   client: HarnessClient;
   toolUseId?: string;
@@ -34,7 +34,6 @@ export function toolCallContextFromEnv(env: NodeJS.ProcessEnv): ToolCallContext 
   return {
     botId: profile.botId,
     threadId: env.LATERDOG_THREAD_ID ?? "",
-    depth: Number(env.LATERDOG_TURN_DEPTH ?? "0") || 0,
     sharedComputers: profile.sharedComputers,
     client: harnessClientFromEnv(env),
   };
@@ -353,6 +352,11 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     if (!ok) return { text: String(body.error ?? "The command could not run on your computer."), isError: true };
     return { text: String(body.text ?? ""), isError: body.failed === true };
   }
+  if (name === "folder") {
+    const { ok, body } = await apiResponse("/api/internal/dog-folder", { method: "POST", body: JSON.stringify(args) });
+    if (!ok) return { text: String(body.error ?? "The folder could not do that."), isError: true };
+    return { text: String(body.text ?? "") };
+  }
   if (name === "attach_file") {
     const { ok, body } = await apiResponse("/api/internal/attach-file", {
       method: "POST",
@@ -393,6 +397,14 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   if (name === "start_tasks") {
     const { ok, body } = await apiResponse("/api/internal/tasks/start", { method: "POST", body: JSON.stringify(args) });
     return { text: String(body.text ?? body.error ?? "The tasks could not be started."), ...(ok ? {} : { isError: true }) };
+  }
+  if (name === "stop_all") {
+    const { ok, body } = await apiResponse("/api/internal/stop-all", { method: "POST", body: "{}" });
+    return { text: String(body.text ?? body.error ?? "Could not stop the work you started."), ...(ok ? {} : { isError: true }) };
+  }
+  if (name === "start_swarm") {
+    const { ok, body } = await apiResponse("/api/internal/swarm/start", { method: "POST", body: JSON.stringify(args) });
+    return { text: String(body.text ?? body.error ?? "The swarm could not be started."), ...(ok ? {} : { isError: true }) };
   }
   if (name === "nearby_places") {
     const { ok, body } = await apiResponse("/api/internal/nearby-places", { method: "POST", body: JSON.stringify(args) });
@@ -437,7 +449,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       && typeof canonical.message === "string" && canonical.message.trim().length > 0;
     if (!usable) {
       return {
-        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, rework, urgent and reply are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
+        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, rework, urgent, reply and fyi are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
         isError: true,
       };
     }
@@ -446,6 +458,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       rework: canonical.rework,
       ...(canonical.urgent === true ? { urgent: true } : {}),
       ...(canonical.reply === "none" || canonical.reply === "result" ? { reply: canonical.reply } : {}),
+      ...(canonical.fyi === true ? { fyi: true } : {}),
     }) });
     return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
   }
@@ -482,6 +495,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       dog: args.dog, action: args.action, requestId: args.request_id, message: args.message, force: args.force,
     }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
+  }
+  if (name === "box_share") {
+    if (args.action !== "share_login" && args.action !== "install_tool") return { text: "box_share takes action share_login or install_tool.", isError: true };
+    const share = args.action === "share_login";
+    const { ok, body } = await apiResponse(share ? "/api/internal/share-login" : "/api/internal/box-tools", {
+      method: "POST",
+      body: JSON.stringify(share ? { site: args.site } : { manager: args.manager, packages: args.packages }),
+    });
+    if (!ok || typeof body.text !== "string") return { text: String(body.error ?? "The personal box did not answer."), isError: true };
+    return { text: body.text, ...(body.isError ? { isError: true } : {}) };
   }
   if (name === "vault_secret") {
     const r = await api("/api/internal/vault-secret", { method: "POST", body: JSON.stringify({ action: args.action, name: args.name, length: args.length, charset: args.charset }) });
@@ -530,6 +553,20 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return {
       text: `Created @${newName} in ${r.section ?? "General"} [id: ${r.id}].${r.modelSelection ? ` Model: ${JSON.stringify(r.modelSelection)}.` : ""} It is in the person's sidebar now${r.greeted === true ? ", greeting them in its own chat" : ""}. Tell them so in one sentence, for example: "I've created ${newName}, and it should be in your sidebar now." If they gave it a job, hand that job over now with coordinate_bots so it starts working; otherwise leave it to greet them.`,
     };
+  }
+  if (name === "delete_bot") {
+    const botId = String(args.bot_id ?? "").trim();
+    if (!botId) return { text: "delete_bot needs bot_id (list_bots has the ids).", isError: true };
+    const r = await api(`/api/internal/delete-bot`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, targetId: botId }) });
+    if (r.error) return { text: `Couldn't delete that dog: ${r.error}`, isError: true };
+    return { text: `Moved ${String(r.name ?? "the dog")} to Recently deleted, with its chats, memory and files kept; restore_bot brings it back, and it is deleted for good after 30 days. Tell the person in one line.` };
+  }
+  if (name === "restore_bot") {
+    const wanted = String(args.name_or_id ?? "").trim();
+    const r = await api(`/api/internal/restore-bot`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, targetId: wanted }) });
+    if (r.error) return { text: `Couldn't restore that dog: ${r.error}`, isError: true };
+    if (!wanted) return { text: JSON.stringify(r.deleted ?? []) };
+    return { text: `Restored ${String(r.name ?? "the dog")} with its chats, memory, files and routines. Tell the person in one line.` };
   }
   if (name === "create_room") {
     if (args.section !== undefined) return { text: "Room sections are fixed to your own section; ask the person to move rooms.", isError: true };
@@ -598,6 +635,9 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     });
     if (r.alreadyConfigured) {
       return { text: `${r.label ?? CREDENTIAL_TARGETS[credentialId].label} is already configured. Continue the task.` };
+    }
+    if (typeof r.sharedWith === "string") {
+      return { text: sharedCredentialText(String(r.label ?? CREDENTIAL_TARGETS[credentialId].label), r.sharedWith) };
     }
     return {
       text: `A secure ${r.label ?? CREDENTIAL_TARGETS[credentialId].label} request is ready. The desktop app shows its secure entry card, and the phone app shows it too or says to finish on the Mac. End this turn; later.dog will resume the task after the person saves or declines. Never ask them to paste the key into chat.`,

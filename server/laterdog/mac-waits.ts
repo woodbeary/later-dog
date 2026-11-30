@@ -139,6 +139,13 @@ export function createMacWaits() {
       }
       return await send(operation);
     },
+    peek(operation: SharedComputerOperation, send: Send): Promise<unknown> {
+      const commandId = operation.command_id;
+      if (!commandId) return Promise.reject(new Error("peek needs a command_id"));
+      const entry = watchedFor(commandId);
+      if (!entry.job && !entry.taker) startJob(entry, { ...operation, action: "command_output", wait_seconds: 0 }, send);
+      return entry.job ?? Promise.resolve(null);
+    },
     messageSent(threadId: string): void {
       const waiting = wakers.get(threadId);
       if (!waiting) return;

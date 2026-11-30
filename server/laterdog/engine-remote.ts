@@ -1,12 +1,17 @@
+import type { EngineWorkFolder } from "./engine-folder-sync.ts";
+import { nativeFolderToolOn } from "./folder-tool.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { EngineFileReceiver, engineFileKey, engineInventory, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
-import { readEngineFile } from "./engine-files.ts";
+import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, workspaceRecovery, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, inventoryWork, runFileWork, transcriptPrefixWork, fileHash, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
 import { createHash } from "node:crypto";
+import { inProcessProxy, type ProxyHandle } from "./in-process-proxies.ts";
+import { answerHook, hookBudget, laterdogHookTarget } from "../hooks/hook-answer.ts";
+import { EngineStartTimeline } from "./engine-start-timeline.ts";
 
 export interface EngineLink extends EventEmitter {
+  opening?: boolean;
   send(line: string): void;
   close(): void;
 }
@@ -36,14 +41,30 @@ export interface RemoteLaunch {
   env: Record<string, string>;
   roots: EngineFileRoot[];
   outputIds: string[];
+  workFolders?: EngineWorkFolder[];
   pushes?: () => PushedFile[];
   pushEveryMs?: number;
+  requireCompleteCheckpoint?: boolean;
+  acknowledgedInput?: boolean;
+  ephemeralCodexHome?: string;
   mcp: Record<string, StdioSpec>;
   hooks: string[];
   hookEnv: Record<string, string>;
+  proxyEnv?: Record<string, string>;
+  homeCwd?: string;
   socketPath: string;
   stateFile: string;
   lockFile: string;
+  sessionFetch?: KeptSessionFetch;
+}
+
+export interface KeptSessionFetch {
+  root: string;
+  path: string;
+  size: number;
+  hash: string;
+  url: (from: number) => string;
+  token: string;
 }
 
 export class NotDispatched extends Error {
@@ -54,6 +75,7 @@ export class NotDispatched extends Error {
 const HANDSHAKE_MS = 30_000;
 const SYNC_REPLY_MS = 10 * 60_000;
 const PUSH_EVERY_MS = 30_000;
+const WORKING_NOTE_MS = 500;
 
 type Pending = { resolve: (body: any) => void; reject: (error: Error) => void };
 
@@ -63,14 +85,31 @@ export class RemoteSession extends EventEmitter {
   #pending = new Map<number, Pending>();
   #sequence = 0;
   #ready: Promise<void>;
+  #incoming: Promise<void> = Promise.resolve();
+  #written: Promise<void> = Promise.resolve();
+  #fileAbort = new AbortController();
+  #relayHearsWork = false;
+  #deflate = false;
+  #workSaidAt = 0;
+  #onFileProgress = () => {
+    const now = Date.now();
+    this.checkpointProgressAt = now;
+    if (!this.#relayHearsWork || this.#closed || now - this.#workSaidAt < WORKING_NOTE_MS) return;
+    this.#workSaidAt = now;
+    this.#send({ type: "working" });
+  };
   #closed = false;
   #launchSent = false;
   #started = false;
   #exited = false;
   exitConfirmed = false;
+  checkpointProgressAt = 0;
   #receiver: EngineFileReceiver | null = null;
   #skipping = false;
-  #proxies = new Map<string, ChildProcess>();
+  #fileError: string | null = null;
+  #pendingFileBytes = 0;
+  #inventory: { resident: EngineFile[]; previous: EngineFile[] } | null = null;
+  #proxies = new Map<string, ProxyHandle>();
   #pushed = new Map<string, string>();
   #pushTimer: NodeJS.Timeout | null = null;
   conflicts: string[] = [];
@@ -80,23 +119,52 @@ export class RemoteSession extends EventEmitter {
     this.#link = link;
     this.#launch = launch;
     this.#ready = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new NotDispatched("The cloud computer's engine relay did not answer.")), HANDSHAKE_MS);
-      this.once("relay-ready", () => { clearTimeout(timer); resolve(); });
-      this.once("link-closed", () => { clearTimeout(timer); reject(new NotDispatched("The cloud computer's engine relay closed before it was ready.")); });
+      let timer: NodeJS.Timeout | null = null;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        link.off("open", arm);
+        this.off("relay-ready", onReady);
+        link.off("close", onClosed);
+      };
+      const arm = () => {
+        timer = setTimeout(() => {
+          cleanup();
+          reject(new NotDispatched("The cloud computer's engine relay did not answer."));
+        }, HANDSHAKE_MS);
+      };
+      const onReady = () => { cleanup(); resolve(); };
+      const onClosed = (why: string) => {
+        cleanup();
+        reject(new NotDispatched(link.opening && why ? why : "The cloud computer's engine relay closed before it was ready."));
+      };
+      if (link.opening) link.once("open", arm); else arm();
+      this.once("relay-ready", onReady);
+      link.once("close", onClosed);
     });
     this.#ready.catch(() => {});
-    link.on("line", (line: string) => this.#line(line));
+    link.on("line", (line: string) => {
+      this.#incoming = this.#incoming.then(() => this.#line(line)).catch(() => { this.#lost("invalid engine transfer"); this.#link.close(); });
+    });
     link.on("diagnostic", (text: string) => this.emit("diagnostic", text));
-    link.on("close", (why: string) => this.#lost(why));
+    link.on("close", (why: string) => { this.#fileAbort.abort(); void this.#incoming.then(() => this.#lost(why)); });
   }
 
   get started(): boolean { return this.#started; }
 
   #send(frame: unknown): void { this.#link.send(JSON.stringify(frame)); }
-  #request(frame: Record<string, unknown>, timeoutMs: number): Promise<any> {
+  #request(frame: Record<string, unknown>, timeoutMs: number, trackCheckpoint = false): Promise<any> {
+    if (this.#closed) return Promise.reject(new Error("The cloud computer connection is closed."));
     const id = ++this.#sequence;
+    const began = Date.now();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`The engine relay did not answer ${String(frame.type)}.`)); }, timeoutMs);
+      const expire = () => {
+        const remaining = trackCheckpoint ? Math.max(began, this.checkpointProgressAt) + timeoutMs - Date.now() : 0;
+        if (remaining > 0) { timer = setTimeout(expire, remaining); return; }
+        this.#pending.delete(id);
+        reject(new Error(`The engine relay did not answer ${String(frame.type)}.`));
+      };
+      let timer = setTimeout(expire, timeoutMs);
       this.#pending.set(id, { resolve: (body) => { clearTimeout(timer); resolve(body); }, reject: (error) => { clearTimeout(timer); reject(error); } });
       this.#send({ ...frame, id });
     });
@@ -104,11 +172,59 @@ export class RemoteSession extends EventEmitter {
   #sendFile(root: string, path: string, bytes: Buffer, mode: number): void {
     const hash = createHash("sha256").update(bytes).digest("hex");
     this.#send({ type: "file_begin", file: { root, path, hash, size: bytes.length, mode } });
-    for (let offset = 0; offset < bytes.length; offset += 32 * 1024) this.#send({ type: "file_chunk", data: bytes.subarray(offset, offset + 32 * 1024).toString("base64") });
+    for (let offset = 0; offset < bytes.length; offset += ENGINE_FRAME_BYTES) this.#send({ type: "file_chunk", data: bytes.subarray(offset, offset + ENGINE_FRAME_BYTES).toString("base64") });
     this.#send({ type: "file_end" });
   }
-  #pushScoped(remote: Map<string, string>): void {
-    for (const file of this.#launch.pushes?.() ?? []) {
+  readonly sent = { files: 0, bytes: 0, wire: 0 };
+  readonly fetched = { files: 0, bytes: 0, refused: 0 };
+
+  async #fetchKept(file: EngineFile, prefix: { size: number; hash: string } | undefined): Promise<boolean> {
+    const kept = this.#launch.sessionFetch;
+    if (!kept || kept.root !== file.root || kept.path !== file.path || kept.size !== file.size || kept.hash !== file.hash) return false;
+    const from = prefix?.size ?? 0;
+    const reply = await this.#request({ type: "file_fetch", prefix, file, url: kept.url(from), token: kept.token }, SYNC_REPLY_MS, true).catch(() => null);
+    if (!reply?.fetched) {
+      this.fetched.refused += 1;
+      return false;
+    }
+    this.fetched.files += 1;
+    this.fetched.bytes += file.size - from;
+    this.#onFileProgress();
+    return true;
+  }
+
+  async #sendWorkingFile(root: EngineFileRoot, file: EngineFile, before?: EngineFile): Promise<void> {
+    const prefix = await runFileWork(transcriptPrefixWork(root, file, before), this.#fileAbort.signal);
+    if (selectedTranscript(root, file.path) && await this.#fetchKept(file, prefix)) return;
+    this.sent.files += 1;
+    this.sent.bytes += file.size - (prefix?.size ?? 0);
+    const begin = { type: "file_begin", prefix, file: { ...file, mode: root.readOnly ? (file.mode & 0o444) | 0o400 : file.mode } };
+    this.#pendingFileBytes += 256 + Buffer.byteLength(file.path);
+    if (selectedTranscript(root, file.path) || (streamedTree(root) && file.size >= 8 * ENGINE_WINDOW_BYTES)) {
+      const reply = await this.#request(begin, SYNC_REPLY_MS);
+      if (!reply?.accepted) throw new Error(reply?.error ?? "The computer could not accept its native transcript");
+    } else this.#send(begin);
+    for (const bytes of engineFileChunks(root, file.path, ENGINE_FRAME_BYTES, prefix?.size, file.size)) {
+      const chunk = encodeEngineChunk(bytes, this.#deflate);
+      this.#send({ type: "file_chunk", ...chunk });
+      this.sent.wire += wireBytes(chunk);
+      this.#pendingFileBytes += wireBytes(chunk);
+      if (this.#pendingFileBytes >= ENGINE_WINDOW_BYTES) {
+        await this.#request({ type: "file_window" }, HANDSHAKE_MS);
+        this.#pendingFileBytes = 0;
+        this.#onFileProgress();
+      }
+    }
+    this.#send({ type: "file_end" });
+    if (this.#pendingFileBytes >= ENGINE_WINDOW_BYTES) {
+      await this.#request({ type: "file_window" }, HANDSHAKE_MS);
+      this.#pendingFileBytes = 0;
+    }
+    this.#onFileProgress();
+  }
+
+  #pushScoped(remote: Map<string, string>, files = this.#launch.pushes?.() ?? []): void {
+    for (const file of files) {
       const key = engineFileKey(file);
       const hash = createHash("sha256").update(file.bytes).digest("hex");
       if ((this.#pushed.get(key) ?? remote.get(key)) === hash) continue;
@@ -117,77 +233,187 @@ export class RemoteSession extends EventEmitter {
     }
   }
 
+  readonly startSteps: Array<[string, number]> = [];
+  readonly timeline = new EngineStartTimeline();
+
+  #step(name: string, since: number): number {
+    const now = performance.now();
+    this.startSteps.push([name, now - since]);
+    return now;
+  }
+
   async start(): Promise<void> {
+    let mark = performance.now();
     await this.#ready;
+    mark = this.#step("link", mark);
     const launch = this.#launch;
-    let configured: { files: EngineFile[] };
+    let configured: { files: EngineFile[]; trees?: string[]; refused?: string; transcripts?: { root: string; path: string; before: EngineFile | null }[] };
     let home: EngineFile[];
-    const pushedRoots = new Set((launch.pushes?.() ?? []).map((file) => file.root));
+    const pushedRoots = new Set(launch.roots.filter(root => root.pushOnly).map(root => root.id));
+    const initialPush = launch.pushes?.() ?? [];
+    for (const id of pushedRoots) {
+      if (!initialPush.some(file => file.root === id)) throw new NotDispatched("The selected sign-in is unavailable on the home.");
+    }
     try {
-      home = engineInventory(launch.roots.filter((root) => !pushedRoots.has(root.id)));
+      home = await runFileWork(inventoryWork(launch.roots.filter((root) => !pushedRoots.has(root.id))), this.#fileAbort.signal, this.#onFileProgress);
     } catch (error) {
       throw new NotDispatched(`The working files cannot move to the cloud computer: ${(error as Error).message}`);
     }
+    mark = this.#step("files listed", mark);
     try {
-      configured = await this.#request({ type: "configure", roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS);
+      this.#inventory = { resident: [], previous: [] };
+      configured = await this.#request({ type: "configure", nativeFolders: nativeFolderToolOn(), deflate: this.#deflate, stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
     } catch (error) { throw new NotDispatched((error as Error).message); }
-    const remote = new Map(configured.files.map((file) => [engineFileKey(file), file.hash]));
-    const present = new Set(home.map(engineFileKey));
-    for (const file of home) {
-      if (remote.get(engineFileKey(file)) === file.hash) continue;
-      const root = launch.roots.find((entry) => entry.id === file.root)!;
-      this.#sendFile(file.root, file.path, readEngineFile(root, file.path), root.readOnly ? (file.mode & 0o444) | 0o400 : file.mode);
+    if (configured.refused && configured.refused !== "busy") throw new NotDispatched(configured.refused);
+    if (configured.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
+    mark = this.#step("configured", mark);
+    const received = this.#inventory;
+    this.#inventory = null;
+    const trees = launch.roots.filter(streamedTree);
+    if (trees.some(root => !configured.trees?.includes(root.id))) throw new NotDispatched("The computer could not verify its working folder checkpoint.");
+    for (const file of received.resident) configured.files.push(file);
+    const remote = new Map(configured.files.map((file) => [engineFileKey(file), file]));
+    const outputRoots = launch.roots.filter(root => launch.outputIds.includes(root.id));
+    this.#receiver = new EngineFileReceiver(outputRoots, home.filter(file => launch.outputIds.includes(file.root)));
+    for (const tree of trees) {
+      const changes = workspaceRecovery(tree.id, home, configured.files, received.previous);
+      for (let i = 0; i < changes.length; i += 64) {
+        const files = changes.slice(i, i + 64);
+        const result = await this.#request({ type: "recover_workspace", files }, SYNC_REPLY_MS, true);
+        if (!result?.recovered || files.some(file => !sameEngineFile(this.#receiver!.baseline.get(engineFileKey(file)), file))) throw new Error("The computer's newer working files could not be recovered.");
+      }
+      if (changes.length) home = [...home.filter(file => file.root !== tree.id), ...[...this.#receiver.baseline.values()].filter(file => file.root === tree.id)];
     }
-    for (const file of configured.files) if (!present.has(engineFileKey(file)) && !pushedRoots.has(file.root)) this.#send({ type: "file_remove", file });
-    this.#pushScoped(remote);
-    try { await this.#request({ type: "prepared" }, SYNC_REPLY_MS); }
-    catch (error) { throw new NotDispatched((error as Error).message); }
-    this.#receiver = new EngineFileReceiver(launch.roots.filter((root) => launch.outputIds.includes(root.id)).map((root) => ({ ...root, writable: true })),
-      home.filter((file) => launch.outputIds.includes(file.root)));
+    for (const receipt of configured.transcripts ?? []) {
+      const root = outputRoots.find(root => root.id === receipt.root);
+      if (!root || !selectedTranscript(root, receipt.path)) throw new Error("Unexpected native transcript recovery path");
+      const key = engineFileKey(receipt);
+      const local = this.#receiver.baseline.get(key);
+      const guest = remote.get(key);
+      if (!guest || local?.hash === guest.hash || guest.hash === receipt.before?.hash) continue;
+      const computerNewer = Boolean(local && local.size < guest.size && (await this.#request({ type: "transcript_prefix", root: root.id, path: receipt.path, size: local.size }, SYNC_REPLY_MS, true))?.hash === local.hash);
+      if (local?.hash !== receipt.before?.hash && !computerNewer) {
+        if (local && guest.size <= local.size && await runFileWork(fileHash(root, receipt.path, guest.size), this.#fileAbort.signal) === guest.hash) continue;
+        const aside = await this.#request({ type: "set_aside_transcript", root: root.id, path: receipt.path, hash: guest.hash }, SYNC_REPLY_MS, true);
+        if (typeof aside?.setAside !== "string") throw new Error("Native transcript changed on both the home and computer. Both copies were preserved.");
+        remote.delete(key);
+        this.emit("notice", `This chat's conversation on its computer had changed apart from the home's copy, so the home's copy continues and the computer's is kept beside it as ${aside.setAside.split("/").at(-1)}.`);
+        continue;
+      }
+      const recovery = await this.#request({ type: "recover_transcript", root: root.id, path: receipt.path, hash: guest.hash }, SYNC_REPLY_MS, true);
+      if (!recovery?.recovered || this.#receiver.baseline.get(key)?.hash !== guest.hash) throw new Error("The newer computer transcript could not be recovered. Both copies were preserved.");
+      home = home.filter(file => engineFileKey(file) !== key);
+      home.push(guest);
+    }
+    const present = new Set(home.map(engineFileKey));
+    try {
+      for (const file of home) {
+        const before = remote.get(engineFileKey(file));
+        const root = launch.roots.find((entry) => entry.id === file.root)!;
+        if (streamedTree(root) ? sameEngineFile(before, file) : before?.hash === file.hash) continue;
+        await this.#sendWorkingFile(root, file, before);
+      }
+      for (const file of [...configured.files].reverse()) if (!present.has(engineFileKey(file)) && !pushedRoots.has(file.root)) this.#send({ type: "file_remove", file });
+      this.#pushScoped(new Map([...remote].map(([key, file]) => [key, file.hash])), initialPush);
+      await this.#request({ type: "prepared" }, SYNC_REPLY_MS);
+    } catch (error) { throw new NotDispatched((error as Error).message); }
     if (this.#closed) throw new NotDispatched("The cloud computer's connection closed before launch.");
+    mark = this.#step(`${this.sent.files} files (${(this.sent.bytes / 1e6).toFixed(1)} MB${this.sent.wire < this.sent.bytes ? ` as ${(this.sent.wire / 1e6).toFixed(1)} MB` : ""}) sent${this.fetched.files ? `, ${(this.fetched.bytes / 1e6).toFixed(1)} MB fetched from the chat` : ""}`, mark);
     this.#launchSent = true;
     let body: any;
     try {
       body = await this.#request({ type: "launch", cli: launch.cli, args: launch.args, cwd: launch.cwd, env: launch.env,
-        socketPath: launch.socketPath, stateFile: launch.stateFile, lockFile: launch.lockFile }, HANDSHAKE_MS);
+        socketPath: launch.socketPath, stateFile: launch.stateFile, lockFile: launch.lockFile, ephemeralCodexHome: launch.ephemeralCodexHome }, HANDSHAKE_MS, true);
     } catch (error) {
       throw new Error(`The cloud computer did not confirm the engine started: ${(error as Error).message}`);
     }
     if (body?.refused === "spawn_failed") throw new NotDispatched("The engine could not start on the cloud computer.", "spawn_failed");
     if (body?.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
     if (!body?.started) throw new Error("The cloud computer gave an unexpected answer to the engine launch.");
+    this.#step("launched", mark);
+    this.timeline.launched();
+    if (this.#exited) return;
+    if (this.#closed || this.#fileAbort.signal.aborted) throw new Error("The connection to the cloud computer ended before the engine could be used.");
     this.#started = true;
     this.#pushTimer = setInterval(() => this.#pushScoped(new Map()), launch.pushEveryMs ?? PUSH_EVERY_MS);
     this.#pushTimer.unref();
   }
 
-  write(bytes: Buffer): void { if (this.#started && !this.#closed) this.#send({ type: "stdin", data: bytes.toString("base64") }); }
-  end(): void { if (this.#started && !this.#closed) this.#send({ type: "end" }); }
+  write(bytes: Buffer): void {
+    if (!this.#started || this.#closed) return;
+    const managed = Boolean(this.#launch.workFolders?.length);
+    if (!this.#launch.acknowledgedInput && !managed) { this.#send({ type: "stdin", data: bytes.toString("base64") }); return; }
+    this.#written = this.#written.then(async () => {
+      if (managed) {
+        let message;
+        try { message = JSON.parse(bytes.toString()); } catch {}
+        if (message?.type === "user" || message?.method === "turn/start" || message?.request?.op === "send" || message?.request?.op === "generate") {
+          const receipt = await this.#request({type:"refresh_folders",nativeFolders:nativeFolderToolOn()},SYNC_REPLY_MS,true);
+          if (!receipt?.ready) throw new Error(receipt?.error ?? "The working folder could not be refreshed before the turn");
+        }
+      }
+      for (let offset = 0; offset < bytes.length; offset += 256 * 1024) {
+        await this.#request({ type: "stdin", data: bytes.subarray(offset, offset + 256 * 1024).toString("base64") }, SYNC_REPLY_MS);
+      }
+    }).catch(error => { this.#lost(managed && error instanceof Error ? error.message : "engine input interrupted"); this.#link.close(); });
+  }
+  end(): void {
+    void this.#written.then(() => { if (this.#started && !this.#closed) this.#send({ type: "end" }); });
+  }
   stop(): void { if (!this.#closed) this.#send({ type: "stop" }); }
   close(): void { this.#link.close(); }
-  checkpoint(): Promise<unknown> { return this.#request({ type: "checkpoint_request" }, SYNC_REPLY_MS); }
+  async selectTranscript(id: string, name: string): Promise<boolean> {
+    if (!this.#started) return false;
+    const root = this.#receiver?.roots.get(id);
+    selectEngineTranscript(root, name);
+    const reply = await this.#request({ type: "select_transcript", root: id, path: name }, HANDSHAKE_MS);
+    return reply?.selected === true;
+  }
 
-  #line(line: string): void {
+  checkpoint(): Promise<unknown> { return this.#request({ type: "checkpoint_request" }, SYNC_REPLY_MS, true); }
+
+  async #line(line: string): Promise<void> {
+    if (this.#closed) return;
     let frame: any;
     try { frame = JSON.parse(line); } catch { return; }
     switch (frame.type) {
-      case "ready": this.emit("relay-ready"); return;
+      case "file_progress": this.#onFileProgress(); return;
+      case "inventory_page": {
+        if (!this.#inventory || (frame.kind !== "resident" && frame.kind !== "previous") || !Array.isArray(frame.files) || frame.files.length > 128) throw new Error("Unexpected engine inventory response");
+        const files = frame.kind === "resident" ? this.#inventory.resident : this.#inventory.previous;
+        files.push(...frame.files);
+        this.#onFileProgress();
+        return;
+      }
+      case "ready": this.#relayHearsWork = frame.working === true; this.#deflate = frame.deflate === true; this.emit("relay-ready"); return;
       case "reply": { const pending = this.#pending.get(frame.id); this.#pending.delete(frame.id); pending?.resolve(frame.body); return; }
-      case "stdout": this.emit("stdout", Buffer.from(frame.data, "base64")); return;
+      case "stdout": this.timeline.mark("first output"); this.emit("stdout", Buffer.from(frame.data, "base64")); return;
       case "stderr": this.emit("stderr", Buffer.from(frame.data, "base64")); return;
       case "native_error": this.emit("stderr", Buffer.from("The engine reported a process error on the cloud computer.\n")); return;
       case "native_exit": this.#exit(Number.isInteger(frame.code) ? frame.code : null, typeof frame.signal === "string" ? frame.signal : null); return;
       case "file_begin":
-        try { this.#receiver!.begin(frame.file); this.#skipping = false; }
-        catch (error) { this.#skipping = true; this.conflicts.push(`${frame.file?.path}: ${(error as Error).message}`); this.emit("conflict", frame.file?.path, (error as Error).message); }
+        this.#fileError = null;
+        try { await runFileWork(this.#receiver!.beginWork(frame.file, frame.prefix), this.#fileAbort.signal, this.#onFileProgress); this.#skipping = false; }
+        catch (error) { this.#skipping = true; this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${this.#fileError}`); this.emit("conflict", frame.file?.path, this.#fileError); }
         return;
-      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(Buffer.from(frame.data, "base64")); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.conflicts.push((error as Error).message); } return;
-      case "file_end": if (!this.#skipping) try { this.#receiver!.end(); } catch (error) { this.conflicts.push((error as Error).message); } this.#skipping = false; return;
-      case "file_remove": try { this.#receiver!.remove(frame.file); } catch (error) { this.conflicts.push(`${frame.file?.path}: ${(error as Error).message}`); } return;
-      case "checkpoint": this.#receiver?.resetBudget(); this.emit("checkpoint", frame.id); this.#send({ type: "ack", id: frame.id }); return;
-      case "proxy_open": this.#openProxy(String(frame.id), String(frame.name)); return;
-      case "proxy_stdin": this.#proxies.get(String(frame.id))?.stdin?.write(Buffer.from(frame.data, "base64")); return;
-      case "proxy_end": this.#proxies.get(String(frame.id))?.stdin?.end(); return;
+      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data, frame.z)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } return;
+      case "file_end": if (!this.#skipping) try { await runFileWork(this.#receiver!.endWork(), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } this.#skipping = false; return;
+      case "file_window": this.#send({ type: "ack", id: frame.id, ...(this.#fileError && frame.required ? { error: this.#fileError } : {}) }); return;
+      case "file_remove": this.#fileError = null; try { await runFileWork(this.#receiver!.removeWork(frame.file), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${(error as Error).message}`); } return;
+      case "checkpoint":
+        if (this.#launch.requireCompleteCheckpoint && this.conflicts.length) {
+          this.emit("diagnostic", "The cloud computer's checkpoint could not be committed because files conflicted or failed to transfer.\n");
+          this.#lost("incomplete checkpoint");
+          this.#link.close();
+          return;
+        }
+        this.#receiver?.resetBudget();
+        this.emit("checkpoint", frame.id);
+        this.#send({ type: "ack", id: frame.id });
+        return;
+      case "proxy_open": this.timeline.toolServerOpened(); this.#openProxy(String(frame.id), String(frame.name)); return;
+      case "proxy_stdin": this.#proxies.get(String(frame.id))?.write(Buffer.from(frame.data, "base64")); return;
+      case "proxy_end": this.#proxies.get(String(frame.id))?.end(); return;
       case "proxy_close": { const proxy = this.#proxies.get(String(frame.id)); this.#proxies.delete(String(frame.id)); proxy?.kill(); return; }
       case "hook": void this.#runHook(String(frame.id), Number(frame.index) || 0, frame.payload); return;
       default: return;
@@ -195,21 +421,37 @@ export class RemoteSession extends EventEmitter {
   }
 
   #openProxy(id: string, name: string): void {
-    const spec = this.#launch.mcp[name];
+    const spec = Object.hasOwn(this.#launch.mcp, name) ? this.#launch.mcp[name] : undefined;
     if (!spec) { this.#send({ type: "proxy_exit", id, code: 1 }); return; }
-    const child = spawn(spec.command, spec.args ?? [], { cwd: this.#launch.cwd, env: { ...this.#launch.hookEnv, ...spec.env }, stdio: ["pipe", "pipe", "pipe"] });
-    this.#proxies.set(id, child);
+    const env = { ...(this.#launch.proxyEnv ?? this.#launch.hookEnv), ...spec.env };
+    const served: ProxyHandle | null = inProcessProxy(spec, env, (bytes) => { if (!this.#closed) this.#send({ type: "proxy_stdout", id, data: bytes.toString("base64") }); }, (code) => {
+      if (this.#proxies.get(id) === served) this.#proxies.delete(id);
+      if (!this.#closed) this.#send({ type: "proxy_exit", id, code });
+    });
+    if (served) { this.#proxies.set(id, served); return; }
+    const child = spawn(spec.command, spec.args ?? [], { cwd: this.#launch.homeCwd ?? this.#launch.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const handle: ProxyHandle = { write: (bytes) => { child.stdin?.write(bytes); }, end: () => { child.stdin?.end(); }, kill: () => { child.kill(); } };
+    this.#proxies.set(id, handle);
     child.stdin.on("error", () => {});
     child.stdout.on("data", (bytes) => this.#send({ type: "proxy_stdout", id, data: Buffer.from(bytes).toString("base64") }));
     child.stderr.on("data", (bytes) => this.#send({ type: "proxy_stderr", id, data: Buffer.from(bytes).toString("base64") }));
     child.on("error", () => { this.#proxies.delete(id); this.#send({ type: "proxy_exit", id, code: 1 }); });
-    child.on("close", (code) => { if (this.#proxies.get(id) === child) this.#proxies.delete(id); if (!this.#closed) this.#send({ type: "proxy_exit", id, code: code ?? 1 }); });
+    child.on("close", (code) => { if (this.#proxies.get(id) === handle) this.#proxies.delete(id); if (!this.#closed) this.#send({ type: "proxy_exit", id, code: code ?? 1 }); });
   }
 
   async #runHook(id: string, index: number, payload: unknown): Promise<void> {
     const command = this.#launch.hooks[index];
     if (!command) { this.#send({ type: "hook_result", id, body: { stdout: "", code: 0 } }); return; }
-    const child = spawn("/bin/sh", ["-c", command], { cwd: this.#launch.cwd, env: this.#launch.hookEnv, stdio: ["pipe", "pipe", "pipe"] });
+    const target = laterdogHookTarget(command);
+    if (target) {
+      const env = this.#launch.hookEnv;
+      const asked = performance.now();
+      const answer = await answerHook({ ...target, payload, budgetMs: hookBudget(env), requireReply: env.LATERDOG_REQUIRE_HOOK_REPLY === "1" });
+      this.timeline.hookAnswered(performance.now() - asked);
+      if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: answer.stdout, stderr: "", code: answer.code } });
+      return;
+    }
+    const child = spawn("/bin/sh", ["-c", command], { cwd: this.#launch.homeCwd ?? this.#launch.cwd, env: this.#launch.hookEnv, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = ""; let stderr = "";
     child.stdout.on("data", (bytes) => { if (stdout.length < 1024 * 1024) stdout += bytes; });
     child.stderr.on("data", (bytes) => { if (stderr.length < 64 * 1024) stderr += bytes; });
@@ -232,7 +474,8 @@ export class RemoteSession extends EventEmitter {
   #lost(why: string): void {
     if (this.#closed) return;
     this.#closed = true;
-    this.emit("link-closed");
+    this.#fileAbort.abort();
+    this.emit("link-closed", why);
     for (const pending of this.#pending.values()) pending.reject(new Error(`The cloud computer connection ended (${why}).`));
     this.#pending.clear();
     if (this.#started && !this.#exited) {
@@ -254,6 +497,8 @@ export class RemoteSession extends EventEmitter {
   get launchSent(): boolean { return this.#launchSent; }
 }
 
+export const RELAY_SELF_STOP_MS = 6_000;
+
 export class EngineProcess extends EventEmitter {
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
@@ -261,35 +506,47 @@ export class EngineProcess extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   pid: number | undefined;
+  notDispatched = false;
   placement: "pending" | "computer" | "home" = "pending";
+  #endedAt: number | null = null;
   #local: ChildProcess | null = null;
   #remote: RemoteSession | null = null;
   #stopRequested = false;
   #closed: Promise<void>;
   #markClosed!: () => void;
 
-  constructor(remote: RemoteSession, fallback: () => ChildProcess, onPlaced?: (where: "computer" | "home", why?: string) => void) {
+  get preparationProgressAt(): number { return this.#remote?.checkpointProgressAt ?? 0; }
+  get startTimeline(): EngineStartTimeline | null { return this.#remote?.timeline ?? null; }
+
+  constructor(remote: RemoteSession, fallback?: () => ChildProcess, onPlaced?: (where: "computer" | "home", why?: string) => void) {
     super();
     this.#closed = new Promise((resolve) => { this.#markClosed = resolve; });
     this.stdin.on("error", () => {});
     this.stdin.pause();
     this.#remote = remote;
     remote.on("diagnostic", (text: string) => { if (!this.stderr.writableEnded) this.stderr.write(`[cloud computer] ${text}`); });
+    remote.on("stdout", (bytes: Buffer) => { if (!this.stdout.writableEnded) this.stdout.write(bytes); });
+    remote.on("stderr", (bytes: Buffer) => { if (!this.stderr.writableEnded) this.stderr.write(bytes); });
+    let earlyExit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    remote.once("native-exit", (code: number | null, signal: NodeJS.Signals | null) => {
+      if (this.placement === "computer") this.#finish(code, signal);
+      else earlyExit = { code, signal };
+    });
     void remote.start().then(() => {
       this.placement = "computer";
       onPlaced?.("computer");
-      remote.on("stdout", (bytes: Buffer) => { if (!this.stdout.writableEnded) this.stdout.write(bytes); });
-      remote.on("stderr", (bytes: Buffer) => { if (!this.stderr.writableEnded) this.stderr.write(bytes); });
-      remote.once("native-exit", (code: number | null, signal: string | null) => this.#finish(code, signal as NodeJS.Signals | null));
+      if (earlyExit) { this.#finish(earlyExit.code, earlyExit.signal); return; }
       this.stdin.on("data", (bytes: Buffer) => remote.write(Buffer.from(bytes)));
       this.stdin.on("end", () => remote.end());
       this.stdin.resume();
       if (this.#stopRequested) remote.stop();
     }, (error: Error) => {
       if (error instanceof NotDispatched && !remote.launchSent || (error instanceof NotDispatched && error.refused === "spawn_failed")) {
+        this.notDispatched = true;
         remote.close();
         this.#remote = null;
-        if (this.#stopRequested) { this.placement = "home"; this.#finish(null, "SIGTERM"); return; }
+        if (this.#stopRequested) { if (fallback) this.placement = "home"; this.#finish(null, "SIGTERM"); return; }
+        if (!fallback) { this.stderr.write(`${error.message}\n`); this.#finish(1, null); return; }
         this.placement = "home";
         onPlaced?.("home", error.message);
         this.#startLocal(fallback);
@@ -319,6 +576,7 @@ export class EngineProcess extends EventEmitter {
 
   #finish(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.exitCode !== null || this.signalCode !== null) return;
+    this.#endedAt = Date.now();
     this.exitCode = code;
     this.signalCode = signal;
     if (code === null && signal === null) this.exitCode = 1;
@@ -336,17 +594,49 @@ export class EngineProcess extends EventEmitter {
     }
   }
 
+  async selectTranscript(id: string, name: string): Promise<boolean> {
+    return this.placement === "computer" && this.#remote !== null && this.#remote.selectTranscript(id, name);
+  }
+
+  async savedCheckpoint(): Promise<void> {
+    if (this.placement === "computer" && this.#remote) await this.#remote.checkpoint();
+  }
+
+  #remoteGone(): boolean {
+    return !this.#remote || this.#remote.exitConfirmed || !this.#remote.launchSent;
+  }
+
+  async #reclaimed(): Promise<boolean> {
+    if (this.#remoteGone()) return true;
+    const left = (this.#endedAt ?? Date.now()) + RELAY_SELF_STOP_MS - Date.now();
+    if (left > 0) await new Promise<void>((resolve) => setTimeout(resolve, left).unref());
+    return true;
+  }
+
   async stopTree(timeoutMs: number, stopLocal: (child: ChildProcess, timeoutMs: number) => Promise<boolean>): Promise<boolean> {
-    if (this.exitCode !== null || this.signalCode !== null) return !this.#remote || this.#remote.exitConfirmed;
+    if (this.exitCode !== null || this.signalCode !== null) return this.#reclaimed();
     this.#stopRequested = true;
     if (this.#local) return stopLocal(this.#local, timeoutMs);
+    if (this.#remote && !this.#remote.launchSent) {
+      this.#remote.close();
+      await Promise.race([this.#closed, new Promise<void>((resolve) => setTimeout(resolve, 6_000).unref())]);
+      return this.exitCode !== null || this.signalCode !== null ? this.#reclaimed() : this.#remoteGone();
+    }
     this.#remote?.stop();
-    const ended = await Promise.race([this.#closed.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), Math.max(timeoutMs, 0) + 8_000).unref())]);
+    const stoppedAt = Date.now();
+    const grace = Math.max(timeoutMs, 0) + 8_000;
+    let ended = false;
+    let remaining = grace;
+    while (!ended && remaining > 0) {
+      ended = await Promise.race([this.#closed.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), remaining).unref())]);
+      const lastProgress = Math.max(stoppedAt, this.#remote?.checkpointProgressAt ?? 0);
+      remaining = lastProgress + grace - Date.now();
+    }
     if (!ended) {
       this.#remote?.close();
       await Promise.race([this.#closed, new Promise<void>((resolve) => setTimeout(resolve, 6_000).unref())]);
     }
-    return Boolean(this.#remote?.exitConfirmed);
+    return this.exitCode !== null || this.signalCode !== null ? this.#reclaimed() : this.#remoteGone();
   }
 
   kill(): boolean { void this.stopTree(5_000, async (child) => child.kill("SIGTERM")); return true; }

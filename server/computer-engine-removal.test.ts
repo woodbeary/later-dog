@@ -125,8 +125,11 @@ describe("moving saved bots off the engine", () => {
     expect(reloaded.taskByThread(bot.id, bot.threadId)?.surface).toBeUndefined();
   });
 
-  it("sets a level the new engine would have to confirm back to Ask, as every engine switch does", () => {
+  it("sets a level the new engine cannot take back to Ask, and keeps Full access, which a Full access dog carries to any engine that has it", () => {
     const store = new Store(newBotDefault);
+    const custom = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    store.patchBot(custom.id, { approvalMode: "custom", alwaysAllow: ["Bash(ls:*)"] });
+    store.patchTask(custom.id, custom.threadId, { approvalMode: "custom", alwaysAllow: ["Bash(ls:*)"] });
     const full = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
     store.patchBot(full.id, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
     store.patchTask(full.id, full.threadId, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
@@ -137,9 +140,12 @@ describe("moving saved bots off the engine", () => {
     const moves = store.retireInstances(removed, replacement, noBoat);
 
     const reloaded = new Store(newBotDefault);
-    expect(reloaded.bot(full.id)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
-    expect(reloaded.taskByThread(full.id, full.threadId)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
-    expect(moves.find(move => move.botId === full.id)?.askNow).toBe(true);
+    expect(reloaded.bot(custom.id)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
+    expect(reloaded.taskByThread(custom.id, custom.threadId)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
+    expect(moves.find(move => move.botId === custom.id)?.askNow).toBe(true);
+    expect(reloaded.bot(full.id)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    expect(reloaded.taskByThread(full.id, full.threadId)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    expect(moves.find(move => move.botId === full.id)?.askNow).toBe(false);
     expect(reloaded.bot(auto.id)?.approvalMode).toBe("auto");
     expect(reloaded.taskByThread(auto.id, auto.threadId)?.approvalMode).toBe("auto");
     expect(moves.find(move => move.botId === auto.id)?.askNow).toBe(false);
@@ -148,17 +154,17 @@ describe("moving saved bots off the engine", () => {
   it("keeps the level of a conversation on another engine when the bot's own level goes back to Ask", () => {
     const store = new Store(newBotDefault);
     const bot = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(bot.id, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    store.patchBot(bot.id, { approvalMode: "custom", alwaysAllow: ["Bash(ls:*)"] });
     const elsewhere = bot.threadId;
     store.patchTask(bot.id, elsewhere, { modelSelection: { instanceId: "codex", model: "codex-model" } });
-    expect(store.projectBotForTask(bot.id, elsewhere)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    expect(store.projectBotForTask(bot.id, elsewhere)).toMatchObject({ approvalMode: "custom", alwaysAllow: ["Bash(ls:*)"] });
 
     const moves = store.retireInstances(removed, replacement, noBoat);
 
     const reloaded = new Store(newBotDefault);
     expect(reloaded.bot(bot.id)).toMatchObject({ modelSelection: replacement, approvalMode: "ask", alwaysAllow: [] });
     expect(reloaded.projectBotForTask(bot.id, elsewhere)).toMatchObject({
-      modelSelection: { instanceId: "codex", model: "codex-model" }, approvalMode: "full", alwaysAllow: ["Bash(ls:*)"],
+      modelSelection: { instanceId: "codex", model: "codex-model" }, approvalMode: "custom", alwaysAllow: ["Bash(ls:*)"],
     });
     expect(moves).toEqual([
       { botId: bot.id, threadId: elsewhere, scope: "bot-only", cloud: false, noComputer: false, askNow: true },
@@ -168,7 +174,7 @@ describe("moving saved bots off the engine", () => {
   it("tells a moved conversation that follows the bot's level that it is now Ask", () => {
     const store = new Store(newBotDefault);
     const bot = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(bot.id, { approvalMode: "full" });
+    store.patchBot(bot.id, { approvalMode: "custom" });
     const first = bot.threadId;
     store.createTask(bot.id, "Newer", true);
 

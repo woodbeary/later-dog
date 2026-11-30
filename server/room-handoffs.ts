@@ -9,6 +9,7 @@ import {
 import { timedOutAgain, type HandoffRunResult } from "./laterdog/long-work.ts";
 import { turnResultsSchema } from "./laterdog/turn-results.ts";
 import { TURNLESS_MS, settledByHome } from "./laterdog/turnless-requests.ts";
+import { digestBatch } from "./laterdog/inbox-digest.ts";
 import { RESULT_MAX_WAIT_MS, RESULT_QUIET_MS, allResultsIn, giveResults, givenBeforeUpdate, partResultsDue, takeBackResults } from "./laterdog/handoff-results.ts";
 
 const nodeSchema = z.object({
@@ -24,6 +25,7 @@ const nodeSchema = z.object({
   approvalGranted: z.boolean().default(false),
   requestedBy: z.string().optional(),
   lender: z.string().optional(),
+  macLender: z.string().nullable().optional(),
   routineRunId: z.string().optional(),
   kind: z.enum(["work", "assignment"]).default("work"),
   endedBy: z.enum(HANDOFF_ENDS).optional(),
@@ -38,7 +40,9 @@ const nodeSchema = z.object({
   urgent: z.boolean().optional(),
   reply: z.enum(["none", "result"]).optional(),
   replacedBy: z.string().optional(),
+  foldedInto: z.string().optional(),
   results: turnResultsSchema.optional(),
+  letGo: z.boolean().optional(),
 });
 export type RoomHandoff = z.infer<typeof nodeSchema>;
 export type RoomAddress = Pick<RoomHandoff, "groupId" | "threadId" | "botId">;
@@ -130,10 +134,44 @@ export class RoomHandoffs {
   private save() { writeFileAtomic(this.file, JSON.stringify([...this.nodes.values()].map(storedEnd)), { mode: 0o600 }); }
   private publish(...nodes: RoomHandoff[]) {
     this.save();
+    const senders = nodes.flatMap(node => {
+      const parent = node.parentId ? this.nodes.get(node.parentId) : undefined;
+      return parent && !parent.groupId ? [parent.threadId] : [];
+    });
     this.hooks.changed(new Set(nodes.flatMap(node => node.groupId ? [node.groupId] : [])),
-      new Set(nodes.filter(node => !node.groupId).map(node => node.threadId)));
+      new Set([...nodes.filter(node => !node.groupId).map(node => node.threadId), ...senders]));
+  }
+  delivery(id: string): "waiting" | "started" | "lost" | "ended" | null {
+    const n = this.nodes.get(id);
+    if (!n) return null;
+    if (n.startedAt !== undefined) return "started";
+    if (!terminal(n)) return "waiting";
+    return n.endedBy === "restart" ? "lost" : "ended";
   }
   children(id: string) { return [...this.nodes.values()].filter(n => n.parentId === id); }
+  folded(id: string) { return [...this.nodes.values()].filter(n => n.foldedInto === id && n.status === "running").sort((a, b) => queueOrder(a) - queueOrder(b)); }
+  private riding(n: RoomHandoff): boolean {
+    if (!n.foldedInto || n.status !== "running") return false;
+    const lead = this.nodes.get(n.foldedInto);
+    return Boolean(lead && !terminal(lead));
+  }
+  private parentHolds(n: RoomHandoff): boolean {
+    const parent = n.parentId ? this.nodes.get(n.parentId) : undefined;
+    return Boolean(parent && (parent.status === "source" || parent.status === "running") && parent.threadId === n.threadId);
+  }
+  private settleFolded(): void {
+    for (const n of Array.from(this.nodes.values())) {
+      if (!n.foldedInto || n.status !== "running") continue;
+      const lead = this.nodes.get(n.foldedInto);
+      if (lead && !terminal(lead)) continue;
+      n.status = lead?.status === "completed" ? "completed" : lead ? lead.status : "failed";
+      n.result = lead ? lead.result : "The digest this message was read in is gone.";
+      if (lead?.results) n.results = lead.results;
+      if (lead?.endedBy) n.endedBy = lead.endedBy;
+      this.stampProgress(this.root(n));
+      this.publish(n);
+    }
+  }
   awaited(id: string) { return this.children(id).filter(awaitsReply); }
   root(n: RoomHandoff) { return this.nodes.get(n.rootId)!; }
   runningRequester(threadId: string): string | undefined {
@@ -271,7 +309,7 @@ export class RoomHandoffs {
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined,
     target: RoomAddress, key: string, text: string, approvalGranted = false,
     rework = false, sourceText = "", requestBatchKey?: string, requestedBy?: string, routineRunId?: string,
-    lender?: string, urgent = false, reply: "none" | "result" = "result"): { node: RoomHandoff; duplicate: boolean } {
+    lender?: string, urgent = false, reply: "none" | "result" = "result", macLender?: string | null): { node: RoomHandoff; duplicate: boolean } {
     if (this.loadError) throw new Error(this.loadError);
     this.settleRestart();
     let parent = parentId ? this.nodes.get(parentId) : this.nodes.get(generation);
@@ -281,7 +319,7 @@ export class RoomHandoffs {
     }
     const fresh = !parent;
     parent ??= { ...source, id: generation, rootId: generation, key: "root", text: sourceText.slice(0, 12_000), createdAt: this.now(), status: "source", result: "", reported: true, executions: 0, approvalGranted: false, kind: "work",
-      ...(requestedBy ? { requestedBy } : {}), ...(lender ? { lender } : {}) };
+      ...(requestedBy ? { requestedBy } : {}), ...(lender ? { lender } : {}), ...(macLender !== undefined ? { macLender } : {}) };
     const kind = target.groupId && target.groupId === source.groupId ? "assignment" : "work";
     const path = this.path(parent);
     if (reply === "result" && path.some(n => n.botId === target.botId && (!n.groupId || !target.groupId || n.groupId === target.groupId))) {
@@ -313,7 +351,7 @@ export class RoomHandoffs {
     }
     const node: RoomHandoff = { ...target, id: randomUUID(), rootId: parent.rootId, parentId: parent.id,
       key, text, createdAt: this.now(), status: "queued", result: "", reported: false, executions: 0, approvalGranted,
-      kind, ...(target.groupId && requestBatchKey ? { requestBatchKey } : {}), ...(lender ? { lender } : {}), ...(reply === "none" ? { reply } : {}) };
+      kind, ...(target.groupId && requestBatchKey ? { requestBatchKey } : {}), ...(lender ? { lender } : {}), ...(reply === "none" ? { reply } : {}), ...(macLender !== undefined ? { macLender } : {}) };
     if (urgent) {
       node.urgent = true;
       const ahead = this.waitingFor(target.botId, target.threadId).filter(n => this.senderOf(n) === source.botId);
@@ -323,6 +361,7 @@ export class RoomHandoffs {
     if (problem) throw new Error(problem);
     if (routineRunId) root.routineRunId ??= routineRunId;
     if (!parentId && !lender) delete root.lender;
+    if (!parentId && macLender === null) root.macLender = null;
     if (fresh) this.nodes.set(parent.id, parent);
     this.nodes.set(node.id, node);
     if (awaitsReply(node)) delete parent.settledRow;
@@ -437,6 +476,13 @@ export class RoomHandoffs {
       return Boolean(parent && !parent.groupId && parent.threadId === threadId);
     });
   }
+  sentStillOpen(threadId: string): RoomHandoff[] {
+    return [...this.nodes.values()].filter(node => {
+      if (terminal(node) || !node.parentId || node.letGo) return false;
+      const parent = this.nodes.get(node.parentId);
+      return Boolean(parent && !parent.groupId && parent.threadId === threadId && (!terminal(parent) || parent.status === "completed"));
+    });
+  }
   handedOut(threadId: string): RoomHandoff[] {
     return [...this.nodes.values()].filter(node => {
       if (!node.parentId || !awaitsReply(node)) return false;
@@ -448,7 +494,9 @@ export class RoomHandoffs {
   stopAwaitingDirect(threadId: string, by: HandoffEnd = "person", only: (node: RoomHandoff) => boolean = () => true): RoomHandoff[] {
     const left: RoomHandoff[] = [];
     for (const node of this.nodes.values()) {
-      if (node.groupId || node.threadId !== threadId || terminal(node) || !only(node)) continue;
+      if (node.groupId || node.threadId !== threadId || !only(node)) continue;
+      if (node.status === "completed" && (by === "person" || by === "api")) left.push(...this.letGo(node));
+      if (terminal(node)) continue;
       for (const child of this.children(node.id)) {
         if (terminal(child)) continue;
         if (child.status === "queued") this.cancelTree(child, endWords(by, this.limits, true), "cancelled", by);
@@ -460,6 +508,13 @@ export class RoomHandoffs {
       this.publish(node);
     }
     return left;
+  }
+
+  private letGo(parent: RoomHandoff): RoomHandoff[] {
+    const open = this.children(parent.id).filter(child => !terminal(child) && !child.letGo);
+    for (const child of open) child.letGo = true;
+    if (open.length) this.publish(parent, ...open);
+    return open;
   }
 
   private continuesOnItsOwn(old: RoomHandoff): boolean {
@@ -490,7 +545,8 @@ export class RoomHandoffs {
     const created: string[] = [];
     const root: RoomHandoff = { ...source, id: generation, rootId: generation, key: "root", text: old.text, createdAt: this.now(),
       firstCreatedAt: old.firstCreatedAt ?? old.createdAt, status: "source", result: "", reported: true, executions: 0, approvalGranted: false, kind: "work",
-      ...(old.requestedBy ? { requestedBy: old.requestedBy } : {}), ...(old.lender ? { lender: old.lender } : {}) };
+      ...(old.requestedBy ? { requestedBy: old.requestedBy } : {}), ...(old.lender ? { lender: old.lender } : {}),
+      ...(old.macLender !== undefined ? { macLender: old.macLender } : {}) };
     this.nodes.set(root.id, root);
     created.push(root.id);
     let resent = 0; let kept = 0;
@@ -505,7 +561,7 @@ export class RoomHandoffs {
       for (const child of children.filter(c => c.status !== "completed")) {
         const { node } = this.enqueue(source, generation, undefined, addressOf(child), child.key,
           `${child.text.replace(CONTINUE_NOTE, "")}${CONTINUE_NOTE}`, child.approvalGranted, true, old.text, child.requestBatchKey,
-          undefined, undefined, child.lender);
+          undefined, undefined, child.lender, false, "result", child.macLender);
         created.push(node.id);
         resent++;
       }
@@ -538,13 +594,14 @@ export class RoomHandoffs {
     this.observeProgress();
     const idle = this.idleRoots();
     for (const n of [...this.nodes.values()].reverse()) {
-      if (terminal(n)) continue;
+      if (terminal(n) || this.riding(n)) continue;
       const error = this.hooks.validate(n, n.parentId ? this.nodes.get(n.parentId) : undefined);
       if (error) { this.cancelTree(n, error, "failed", "problem"); continue; }
       const end = this.timeEnd(n, idle);
       if (end) this.cancelTree(n, this.timeText(n, end), "failed", end);
     }
     this.settleTurnless();
+    this.settleFolded();
     for (const n of Array.from(this.nodes.values())) {
       if (n.parentId || !terminal(n) || n.continueOffered || !(endedForTime(n.endedBy) || n.endedBy === "ceiling")) continue;
       n.continueOffered = true;
@@ -568,6 +625,7 @@ export class RoomHandoffs {
         else if (partResultsDue(children, this.now(), this.limits, n.startedAt)) { n.status = "resume"; this.publish(n); }
       }
       if (n.status !== "queued" && n.status !== "resume") continue;
+      if (!n.groupId && this.directRunning(n)) continue;
       if (parent && (parent.status === "source" || parent.status === "running") &&
         (parent.threadId === n.threadId || (n.groupId && n.groupId === parent.groupId))) continue;
       if (parent && terminal(parent) && n.status === "queued" && awaitsReply(n)) { this.cancelTree(n, endWords("origin", this.limits), "cancelled", "origin"); continue; }
@@ -582,11 +640,18 @@ export class RoomHandoffs {
       }
       const childCount = this.awaited(n.id).length;
       if (charged) root.executions += 1;
-      n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1);
+      const riders = resumed ? [] : digestBatch(n, this.nodes.values(), other => this.parentHolds(other));
+      n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1); delete n.foldedInto;
       const startedAt = n.startedAt;
+      for (const rider of riders) {
+        const riderRoot = this.root(rider);
+        riderRoot.executions += 1;
+        rider.status = "running"; rider.startedAt = startedAt; rider.foldedInto = n.id;
+        this.stampProgress(riderRoot);
+      }
       if (resumed) giveResults(this.awaited(n.id), startedAt);
       this.stampProgress(root);
-      this.publish(n, root);
+      this.publish(n, root, ...riders);
       const controller = new AbortController();
       this.controllers.set(n.id, controller);
       const run: RunTurn = { resumed, childCount, startedAt };
@@ -594,6 +659,13 @@ export class RoomHandoffs {
       void this.hooks.run(n, resumed, controller.signal).then(result => this.ended(n, run, result)).catch(e => this.threw(n, run, e))
         .finally(() => { if (this.controllers.get(n.id) === controller) this.controllers.delete(n.id); });
     }
+  }
+
+  private directRunning(n: RoomHandoff): boolean {
+    for (const other of this.nodes.values()) {
+      if (other !== n && !other.groupId && other.threadId === n.threadId && other.status === "running" && this.runs.has(other.id)) return true;
+    }
+    return false;
   }
 
   private current(n: RoomHandoff, run: RunTurn): boolean {

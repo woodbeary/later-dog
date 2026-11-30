@@ -108,11 +108,11 @@ describe("ClaudeDriver.decodeConfig", () => {
     if (process.platform !== "win32") expect(hook.command).toMatch(/'\/tmp\/helper\.ts' 'http:\/\/127\.0\.0\.1:4321' '\/data\/it'\\''s\/token'$/);
   });
 
-  it("asks before each shell command only when the home guards heavy commands", () => {
+  it("checks every tool before it runs only when the home guards the turn", () => {
     const plain = claudeHookSettings("/tmp/helper.ts");
     expect(plain).not.toHaveProperty("PreToolUse");
     const guarded = claudeHookSettings("/tmp/helper.ts", { guardShell: true }) as Record<string, Array<{ matcher: string; hooks: Array<{ command: string }> }>>;
-    expect(guarded.PreToolUse!.map((entry) => entry.matcher)).toEqual(["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"]);
+    expect(guarded.PreToolUse!.map((entry) => entry.matcher)).toEqual([""]);
     for (const entry of guarded.PreToolUse!) expect(entry.hooks[0]!.command).toBe(guarded.PostToolUse![0]!.hooks[0]!.command);
   });
 
@@ -125,6 +125,12 @@ describe("ClaudeDriver.decodeConfig", () => {
   it("defaults to the claude binary with acceptEdits", () => {
     expect(ClaudeDriver.decodeConfig({})).toEqual({ cli: "claude", permissionMode: "acceptEdits" });
     expect(ClaudeDriver.decodeConfig(undefined)).toEqual({ cli: "claude", permissionMode: "acceptEdits" });
+  });
+
+  it("adds up written cache tokens across a steered continuation", () => {
+    const first = { ok: true, stopReason: "end_turn", cost: 0.01, usage: { input: 12, output: 5, cachedInput: 2, cachedWrite: 6 } };
+    expect(sumNativeTurnResults(first, { ok: true, stopReason: "end_turn", cost: 0.03, usage: { input: 3, output: 4, cachedWrite: 1 } }).usage)
+      .toEqual({ input: 15, output: 9, cachedInput: 2, cachedWrite: 7 });
   });
 
   it("bills a steered continuation's native results as one turn", () => {
@@ -1166,8 +1172,9 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.mcpConfig.mcpServers.agents).toMatchObject({
       alwaysLoad: true,
       args: ["/fake/agents-proxy.js"],
-      env: { LATERDOG_BOT_ID: "b1", LATERDOG_COMMS_TOKEN: "tok" },
+      env: { LATERDOG_BOT_ID: "b1" },
     });
+    expect(readFileSync(seen.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN_FILE, "utf8")).toBe("tok");
     expect(JSON.stringify(seen.argv)).not.toContain("tok");
     const allowed = seen.argv[seen.argv.indexOf("--allowedTools") + 1];
     expect(allowed).toContain("mcp__agents");
@@ -1358,6 +1365,44 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(sent[1].message.content.endsWith("two")).toBe(true);
   });
 
+  it("starts a returning chat's engine ahead of its next message and hands that message to it, without a second launch", async () => {
+    await create();
+    const dump = join(scratch, "ahead.json");
+    const starts = join(scratch, "ahead-starts.txt");
+    const prompts = join(scratch, "ahead-prompts.jsonl");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    process.env.FAKE_CLAUDE_STARTS = starts;
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const launched = () => readFileSync(starts, "utf8").trim().split("\n").map(Number);
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const turn = { threadId: "t-ahead", system: "You are Testy.", systemStable: "You are Testy.", systemVolatile: "" };
+
+    expect(await instance.adapter.warm!("t-ahead")).toBe("unknown");
+    await instance.adapter.sendTurn({ ...turn, text: "one" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const [first] = launched();
+    process.kill(first!, "SIGTERM");
+    await vi.waitFor(() => expect(alive(first!)).toBe(false), { timeout: 5_000 });
+    await vi.waitFor(async () => expect(await instance.adapter.warm!("t-elsewhere")).toBe("unknown"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const firstArgv: string[] = JSON.parse(readFileSync(dump, "utf8")).argv;
+    const sessionId = firstArgv[firstArgv.indexOf("--session-id") + 1];
+
+    recorder.events.length = 0;
+    expect(await instance.adapter.warm!("t-ahead")).toBe("started");
+    await vi.waitFor(() => expect(launched()).toHaveLength(2), { timeout: 5_000 });
+    expect(recorder.events.filter((e) => e.type === "turn.started")).toEqual([]);
+    expect(await instance.adapter.warm!("t-ahead")).toBe("warm");
+
+    await instance.adapter.sendTurn({ ...turn, text: "two", resumeCursor: sessionId });
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(launched()).toHaveLength(2);
+    expect(JSON.parse(readFileSync(dump, "utf8")).pid).toBe(launched()[1]);
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(sent.map((prompt) => String(prompt.message.content).endsWith("two") || String(prompt.message.content).endsWith("one"))).toEqual([true, true]);
+    delete process.env.FAKE_CLAUDE_STARTS;
+  });
+
   it("sends only the volatile sections that changed to a live session", async () => {
     await create();
     const dump = join(scratch, "sections.json");
@@ -1469,6 +1514,53 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     };
     const first = await send("one", "Sam runs a shop.", false);
     expect(await send("two", "Sam runs a shop and has a dog called Biscuit.", true)).toBe(first);
+  });
+
+  it("keeps the same engine when only the turn's teammate capability changes, and hands each turn its own capability through a file", async () => {
+    await create();
+    const dump = join(scratch, "comms-token.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const send = async (text: string, token: string) => {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({ threadId: "t-comms-token", text, system: "You are Testy.", systemStable: "You are Testy.",
+        integrations: { agents: { command: process.execPath, args: ["agents-fixture"], env: { LATERDOG_THREAD_ID: "t-comms-token", LATERDOG_COMMS_TOKEN: token } } } });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      const env = seen.mcpConfig.mcpServers.agents.env;
+      return { pid: seen.pid, env, token: readFileSync(env.LATERDOG_COMMS_TOKEN_FILE, "utf8") };
+    };
+    const first = await send("one", "capability-one");
+    expect(first.env.LATERDOG_COMMS_TOKEN).toBeUndefined();
+    expect(first.token).toBe("capability-one");
+    const second = await send("two", "capability-two");
+    expect(second.pid).toBe(first.pid);
+    expect(second.token).toBe("capability-two");
+    expect(statSync(first.env.LATERDOG_COMMS_TOKEN_FILE).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps the same engine when only the turn's computer and browser tokens change, and hands each turn its tokens through files", async () => {
+    await create();
+    const dump = join(scratch, "tool-token.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const send = async (text: string, token: string) => {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({ threadId: "t-tool-token", text, system: "You are Testy.", systemStable: "You are Testy.",
+        integrations: {
+          localComputer: { command: process.execPath, args: ["computer-fixture"], env: { LATERDOG_MCP_TOKEN: `computer-${token}` } },
+          browser: { command: process.execPath, args: ["browser-fixture"], env: { LATERDOG_MCP_TOKEN: `browser-${token}` } },
+        } });
+      await recorder.until((e) => e.type === "turn.completed");
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      const servers = seen.mcpConfig.mcpServers;
+      return { pid: seen.pid, servers, computer: readFileSync(servers.computer.env.LATERDOG_MCP_TOKEN_FILE, "utf8"), browser: readFileSync(servers.browser.env.LATERDOG_MCP_TOKEN_FILE, "utf8") };
+    };
+    const first = await send("one", "one");
+    expect(first.servers.computer.env.LATERDOG_MCP_TOKEN).toBeUndefined();
+    expect([first.computer, first.browser]).toEqual(["computer-one", "browser-one"]);
+    const second = await send("two", "two");
+    expect(second.pid).toBe(first.pid);
+    expect([second.computer, second.browser]).toEqual(["computer-two", "browser-two"]);
+    expect(statSync(first.servers.computer.env.LATERDOG_MCP_TOKEN_FILE).mode & 0o777).toBe(0o600);
   });
 
   it("still relaunches when the stable half of the prompt changes", async () => {
@@ -2474,6 +2566,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until(e => e.type === "turn.completed");
     expect(recorder.events.filter(e => e.type === "helper.updated" && e.helper.state === "stopped")).toHaveLength(2);
     expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when this turn ended." }));
+    const ended = recorder.events.findIndex(e => e.type === "turn.completed");
+    const nativeStates = new Map(recorder.events.slice(0, ended).flatMap(e => e.type === "native.observed" && e.observation.kind === "actor" && e.observation.actor.kind !== "parent" ? [[e.observation.actor.id, e.observation.actor.state] as const] : []));
+    expect(nativeStates.size).toBeGreaterThan(1);
+    expect([...nativeStates.values()]).toEqual(Array(nativeStates.size).fill("stopped"));
   });
 
   it("does not end the current turn or its approvals on a background-task result", async () => {
@@ -2858,7 +2954,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     }));
   });
 
-  it.each([false, true])("ends a stopped turn once, with one plain notice, when Claude Code's programs cannot be confirmed closed (retained: %s)", async (retained) => {
+  it.each([false, true])("rechecks an unconfirmed stop before the next turn, with one plain notice (retained: %s)", async (retained) => {
     const gate = join(scratch, "unconfirmed-stop.gate");
     await create("slow", { FAKE_CLAUDE_SLOW_FINISH_GATE: gate });
     const threadId = `t-unconfirmed-stop-${retained}`;
@@ -2881,6 +2977,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       expect(done).toMatchObject({ ok: false, stopReason: "interrupted" });
       expect(instance.adapter.hasSession(threadId)).toBe(false);
       await instance.adapter.interruptTurn(threadId);
+      await expect(instance.adapter.sendTurn({ threadId, text: "retry while the stop is unconfirmed" }))
+        .rejects.toThrow("The previous engine stop was not confirmed.");
     } finally {
       unconfirmed.mockRestore();
     }
@@ -4264,6 +4362,7 @@ describe("ClaudeDriver resume recovery (fake CLI)", () => {
     delete process.env.FAKE_CLAUDE_DUMP;
     delete process.env.FAKE_CLAUDE_TEXT_HANG;
     delete process.env.FAKE_CLAUDE_RESUME_RESULT;
+    delete process.env.FAKE_CLAUDE_VERSION;
     delete process.env.FAKE_CLAUDE_ERROR_TEXT;
     recorder?.stop();
     await instance?.dispose();
@@ -4299,6 +4398,33 @@ describe("ClaudeDriver resume recovery (fake CLI)", () => {
     const content = seen.prompt.message.content;
     const text = typeof content === "string" ? content : content.map((c: any) => c.text ?? "").join("");
     expect(text).toBe(REBUILD);
+  });
+
+  it("replays once when a fork is refused with the captured missing-session result", async () => {
+    process.env.FAKE_CLAUDE_MODE = "dead-session-result";
+    process.env.FAKE_CLAUDE_VERSION = "2.1.316";
+    process.env.FAKE_CLAUDE_RESUME_RESULT = join(dirname(FAKE_CLI), "claude-lost-session-result.json");
+    const dump = join(scratch, "fork-recovered.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const dispatch = await instance.adapter.sendTurn({
+      threadId: "t-dead-fork",
+      text: "what now?",
+      sessionReset: true,
+      fork: { session: "a-session-claude-no-longer-has", at: "the-kept-entry" },
+      recoveryText: REBUILD,
+    });
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(recorder.events.filter((event) => event.type === "turn.completed")).toEqual([
+      expect.objectContaining({ ok: true, turnId: dispatch.turnId }),
+    ]);
+    expect(recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
+    expect(recorder.events.find((event) => event.type === "turn.retrying")).toMatchObject({ reason: "resume_rejected" });
+    expect(recorder.events.filter((event) => event.type === "session.started").at(-1)).toMatchObject({ rebuilt: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.argv).not.toContain("--resume");
+    expect(seen.argv).not.toContain("--fork-session");
+    expect(seen.prompt.message.content).toBe(REBUILD);
+    expect(seen.prompt.message.content.match(/what now\?/g)).toHaveLength(1);
   });
 
   it("shows an error result it does not handle as a failure carrying the engine's own words", async () => {

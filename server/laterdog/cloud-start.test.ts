@@ -43,10 +43,9 @@ describe("starting a cloud computer while the service is briefly down", () => {
 
 describe("how long a turn waits for its cloud computer to start", () => {
   it("covers the computers service's own boot limit plus a bounded margin by default", () => {
-    const service = readFileSync(new URL("../../deploy/laterdog/computers/src/computer.ts", import.meta.url), "utf8");
-    const idle = readFileSync(new URL("../../deploy/laterdog/computers/src/idle.ts", import.meta.url), "utf8");
-    const minute = Number(/export const MINUTE = ([\d_]+);/.exec(idle)?.[1]?.replaceAll("_", ""));
-    const boot = Number(/const BOOT_TIMEOUT_MS = (\d+) \* MINUTE;/.exec(service)?.[1]) * minute;
+    const service = readFileSync(new URL("../../deploy/laterdog/computers/src/boot-limit.ts", import.meta.url), "utf8");
+    const minute = Number(/const MINUTE = ([\d_]+);/.exec(service)?.[1]?.replaceAll("_", ""));
+    const boot = Number(/export const BOOT_TIMEOUT_MS = (\d+) \* MINUTE;/.exec(service)?.[1]) * minute;
     expect(boot).toBe(CLOUD_COMPUTER_BOOT_MS);
     expect(cloudComputerStartBudgetMs({})).toBe(CLOUD_COMPUTER_BOOT_MS + CLOUD_COMPUTER_START_MARGIN_MS);
     expect(CLOUD_COMPUTER_START_MARGIN_MS).toBeGreaterThan(0);

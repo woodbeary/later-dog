@@ -114,4 +114,16 @@ describe("a dog waiting on a command on the person's Mac", () => {
     expect(readMacReport(await read)).toEqual({ content: "x" });
     expect(mac.calls[0]).toEqual({ action: "read_file", path: "~/code/app/main.ts" });
   });
+  it("keeps what a background check read, so the dog still gets its command's last output and end", async () => {
+    const waits = createMacWaits();
+    const mac = fakeMac();
+    const peeked = waits.peek(output(), mac.send);
+    expect(mac.calls).toEqual([{ ...output(0) }]);
+    mac.replies[0]!.resolve({ command_id: COMMAND, running: false, exitCode: 0, output: "built\n" });
+    expect(readMacReport(await peeked)).toMatchObject({ running: false, output: "built\n" });
+    const asked = waits.run(THREAD, output(), mac.send);
+    await settle();
+    mac.replies[1]!.resolve({ command_id: COMMAND, running: false, exitCode: 0, output: "" });
+    expect(readMacReport(await asked)).toMatchObject({ running: false, exitCode: 0, output: "built\n" });
+  });
 });

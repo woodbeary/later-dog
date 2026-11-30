@@ -1,0 +1,17 @@
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -u | -g | -C | -h | -p | -r | -t | -U) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+if [ $# -eq 0 ]; then
+  echo "sudo: on the personal box every command already runs as this dog, and nothing runs as root" >&2
+  exit 1
+fi
+case "${1##*/}" in
+  apt | apt-get) tool=${1##*/}; shift; exec /usr/local/lib/laterdog/dog-apt "$tool" "$@" ;;
+esac
+exec "$@"

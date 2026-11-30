@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -255,8 +256,7 @@ describe("chat rooms wait for a member busy elsewhere", { timeout: 45_000 }, () 
       const readToken = (): string | undefined => {
         try {
           const dump = JSON.parse(readFileSync(penDump, "utf8"));
-          const value: unknown = dump?.mcpConfig?.mcpServers?.agents?.env?.LATERDOG_COMMS_TOKEN;
-          return typeof value === "string" && value ? value : undefined;
+          return agentsToken(dump?.mcpConfig?.mcpServers?.agents) || undefined;
         } catch {
           return undefined;
         }

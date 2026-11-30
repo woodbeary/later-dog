@@ -32,7 +32,7 @@ const create = () => IncludedAiDriver.create({ instanceId: INCLUDED_AI_INSTANCE,
 
 describe("later.dog AI", () => {
   it("is in every fleet, and waits for the free trial without calling anyone", async () => {
-    expect(instanceConfigs({} as never)[INCLUDED_AI_INSTANCE]).toMatchObject({ driver: "laterdogAi", displayName: "Kimi" });
+    expect(instanceConfigs({} as never)[INCLUDED_AI_INSTANCE]).toMatchObject({ driver: "laterdogAi", displayName: "DeepSeek (free)", icon: { kind: "preset", preset: "deepseek" } });
     expect(instanceConfigs({} as never).laterdogGrok).toMatchObject({ driver: "laterdogGrok", displayName: "Grok (free)" });
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
@@ -48,7 +48,7 @@ describe("later.dog AI", () => {
     expect(saved.grok).toMatchObject({ driver: "grokAgent", displayName: "Grok" });
   });
 
-  it.each([["Kimi", IncludedAiDriver], ["Grok (free)", IncludedGrokDriver]] as const)("%s gets the kept history once on the first turn after a rewind", async (_name, driver) => {
+  it.each([["DeepSeek (free)", IncludedAiDriver], ["Grok (free)", IncludedGrokDriver]] as const)("%s gets the kept history once on the first turn after a rewind", async (_name, driver) => {
     const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)));
@@ -106,6 +106,16 @@ describe("when later.dog AI can't answer", () => {
     expect(includedAiError(413, JSON.stringify({ error: { code: "too_large" } }))).toContain("too much for the free model");
     expect(includedAiError(413, JSON.stringify({ error: { code: "prompt_too_large" } }))).toBe("This chat is now too long for the free model. Start a new chat, or sign in to Claude, ChatGPT, Grok or Cursor to keep going here.");
     expect(includedAiError(400, "{}")).toBeUndefined();
+  });
+
+  it("names what failed when the free models do not answer, and keeps 'busy' for when they are only busy", () => {
+    const failed = includedAiError(502, JSON.stringify({ error: { code: "upstream_failed", message: "The free models did not answer: Cloudflare retired @cf/moonshotai/kimi-k2.6 on 2026-11-20 (5028); Grok refused the request (400)." } }));
+    expect(failed).toBe("The free models did not answer: Cloudflare retired @cf/moonshotai/kimi-k2.6 on 2026-11-20 (5028); Grok refused the request (400). Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
+    expect(failed).not.toMatch(/busy/i);
+    expect(includedAiError(502, "<html>Bad gateway</html>")).toBe("The free models' service answered 502. Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
+    expect(includedAiError(500, "")).not.toMatch(/busy/i);
+    expect(includedAiError(503, JSON.stringify({ error: { code: "busy", message: "The free models are busy: Grok is at capacity (429)." } }))).toBe("The free models are busy: Grok is at capacity (429). Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
+    expect(includedAiError(429, "{}")).toContain("busy right now");
   });
 
   it("never tells someone on a later.dog Cloud home that a free trial ended or needs starting", async () => {

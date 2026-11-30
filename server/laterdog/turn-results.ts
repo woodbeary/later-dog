@@ -65,6 +65,12 @@ export function turnResults(facts: TurnResultFacts): TurnResults | undefined {
   };
 }
 
-export function terminalTurnPatch<R>(ok: boolean, ran: R | undefined, results: TurnResults | undefined): { turnSucceeded: boolean; ran?: R; results?: TurnResults } {
-  return { turnSucceeded: ok, ...(ran ? { ran } : {}), ...(results ? { results } : {}) };
+export type TurnOutcome = { turnSucceeded: boolean; turnMoved?: never } | { turnMoved: true; turnSucceeded?: never };
+
+export function turnOutcome(ok: boolean, moved: boolean): TurnOutcome {
+  return moved && !ok ? { turnMoved: true } : { turnSucceeded: ok };
+}
+
+export function terminalTurnPatch<R>(ok: boolean, ran: R | undefined, results: TurnResults | undefined, moved = false): TurnOutcome & { ran?: R; results?: TurnResults } {
+  return { ...turnOutcome(ok, moved), ...(ran ? { ran } : {}), ...(results ? { results } : {}) };
 }
