@@ -24,6 +24,7 @@ beforeAll(async () => {
     const url = new URL(req.url ?? "/", "http://box");
     if (url.pathname.endsWith("/exec")) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ exitCode: 3, stdout: "out", stderr: "err", timedOut: false })); return; }
     if (url.pathname.endsWith("/files") && req.method === "GET") { res.end("file-bytes"); return; }
+    if (url.pathname.endsWith("/codex-guard") && req.method === "PUT") { res.setHeader("content-type", "application/json"); res.end("{\"installed\":true}"); return; }
     if (url.pathname.endsWith("/files") && req.method === "PUT") { res.setHeader("content-type", "application/json"); res.end("{\"ok\":true}"); return; }
     res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { code: "computer_not_found", message: "No such computer." } }));
   });
@@ -109,4 +110,14 @@ describe("a switched dog's machine on the personal box", () => {
     useMachineHome(pool, boxDogHome(DOG));
     expect(pool.HOME).toBe("/pool/slot-1/home");
   });
+
+  it("installs a dog's Codex guard through the box's root-only route, never as the dog with a write it could undo", async () => {
+    seen.length = 0;
+    const machine = boxMachine(DOG);
+    const guard = new TextEncoder().encode("guard");
+    expect(await machine.box.installCodexGuard?.([{ path: "/etc/codex/requirements.toml", bytes: guard }])).toBe(true);
+    expect(seen.map((call) => `${call.method} ${call.url}`)).toEqual([`PUT /v1/box/desktops/${DOG}/codex-guard`]);
+    expect(JSON.parse(seen[0]!.body)).toEqual({ files: [{ path: "/etc/codex/requirements.toml", base64: Buffer.from("guard").toString("base64") }] });
+  });
 });
+
