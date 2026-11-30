@@ -17,6 +17,7 @@ import {
   answerFromHomeIndex,
   readThread,
   readThreadTail,
+  readWholeChatsFromObjects,
   reclaimFreePages,
   watchMessageRows,
   saveChatFollowup,
@@ -124,6 +125,46 @@ describe("the home's own state lives apart from the chat history", () => {
     expect(readThread("gone-chat", legacy("gone-chat")).messages).toEqual([]);
     expect(chatFollowups().map((followup) => followup.id)).toEqual(["f1", "f2"]);
     expect(homeStateStatus().merged).toMatchObject({ messages: 2, drops: 1 });
+  });
+
+  it("reads a whole chat the index cannot answer from its chat object with what was written meanwhile, the same as after messages.db is back", async () => {
+    oldMessagesDb();
+    readThread("old-chat", legacy("old-chat"));
+    closeMessageDb();
+    copyFileSync(MESSAGES(), join(DATA_DIR, "messages.saved"));
+    rmSync(MESSAGES());
+    process.env[MESSAGES_LATER_ENV] = "1";
+    const objects: Record<string, { rows: Array<{ id: string; json: string }>; leaf: string | null }> = {
+      "old-chat": { rows: [1, 2, 3].map((i) => ({ id: `m${i}`, json: JSON.stringify(said(`m${i}`, `before ${i}`, i)) })), leaf: "m3" },
+      "redone-chat": { rows: [{ id: "r0", json: JSON.stringify(said("r0", "before the delete", 1)) }], leaf: "r0" },
+    };
+    const asked: string[] = [];
+    const before = homeStateStatus();
+    readWholeChatsFromObjects((threadId) => { asked.push(threadId); return objects[threadId] ?? { rows: [], leaf: null }; });
+    try {
+      expect(messagesMirrorReady()).toBe(false);
+      appendMessage("old-chat", said("m4", "during", 4));
+      appendMessage("old-chat", { ...said("m2", "edited during", 2) });
+      setActiveLeaf("old-chat", "m4");
+      deleteThread("redone-chat");
+      appendMessage("redone-chat", said("r1", "after the delete", 7));
+      const during = readThread("old-chat", legacy("old-chat"));
+      expect(during.messages.map((message) => [message.id, message.text])).toEqual([["m1", "before 1"], ["m2", "edited during"], ["m3", "before 3"], ["m4", "during"]]);
+      expect(during.activeLeafId).toBe("m4");
+      expect(readThread("redone-chat", legacy("redone-chat")).messages.map((message) => message.id)).toEqual(["r1"]);
+      expect(readThread("never-seen", legacy("never-seen")).messages).toEqual([]);
+      expect(asked).toEqual(["old-chat", "redone-chat", "never-seen"]);
+      expect(homeStateStatus()).toMatchObject({ mirror: "window", windowRefused: before.windowRefused, windowFetched: before.windowFetched + 3 });
+
+      const ready = whenMessagesMirrorReady();
+      copyFileSync(join(DATA_DIR, "messages.saved"), MESSAGES());
+      await ready;
+      const after = readThread("old-chat", legacy("old-chat"));
+      expect(after.messages).toEqual(during.messages);
+      expect(after.activeLeafId).toBe(during.activeLeafId);
+    } finally {
+      readWholeChatsFromObjects(null);
+    }
   });
 
   it("reads a chat the home index holds in full, empty ones too, while messages.db is still coming back", async () => {

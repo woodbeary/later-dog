@@ -339,11 +339,13 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, readWholeChatsFromObjects, withWindowWrites, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
 import { createSearchCompareRoutes } from "./routes/search-compare.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
 import { MESSAGES_REBUILD_ENV, rebuildOffThreadUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
+import { WindowChatReader } from "./laterdog/window-chat-reader.ts";
+import { waitForSavedTools } from "./drivers/antigravity-runtime.ts";
 import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
@@ -1311,6 +1313,24 @@ async function readChatHistory(threadId: string): Promise<void> {
   if (!store.hasCachedThread(threadId) && historyWriter && !messagesMirrorReady()) await installWhileRestoring(threadId);
 }
 const RESTORING_READ_MS = 30_000;
+const windowChats = historyWriter && CLOUD_HOME && !messagesMirrorReady() ? new WindowChatReader({
+  origin: CLOUD_HOME.publicOrigin,
+  home: CLOUD_HOME.machineId,
+  bootstrapSecret: CLOUD_HOME.bootstrapSecret,
+  dogOf: (chat) => {
+    const owner = store.botByThread(chat)?.id ?? (store.groupByThread(chat) ? `room-${store.groupByThread(chat)!.id}` : null);
+    return owner && /^[A-Za-z0-9_.:-]{1,128}$/.test(owner) ? owner : "home";
+  },
+}) : null;
+if (windowChats) {
+  readWholeChatsFromObjects((threadId) => windowChats.readNow(threadId));
+  void whenMessagesMirrorReady().then(() => {
+    readWholeChatsFromObjects(null);
+    const read = windowChats.state();
+    console.log(`[home-state] while messages.db came back, ${read.fetched} whole chat(s) came from their chat objects off the main thread (${read.failed} failed); ${read.waited} read(s) waited for one, longest ${read.waitedMs.max} ms`);
+    windowChats.close();
+  });
+}
 const RESTORING_PREFETCH_CHATS = 400;
 const RESTORING_PREFETCH_RECENT_MS = 24 * 60 * 60_000;
 const RESTORING_PREFETCH_PARALLEL = 4;
@@ -1338,10 +1358,10 @@ async function installWhileRestoring(threadId: string): Promise<void> {
   try {
     await historyWriter.settleChat(threadId);
     const chat = await Promise.race([
-      historyWriter.objectChat(threadId),
+      windowChats ? windowChats.fetch(threadId) : historyWriter.objectChat(threadId),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`chat object took over ${RESTORING_READ_MS} ms`)), RESTORING_READ_MS).unref?.()),
     ]);
-    if (!store.hasCachedThread(threadId) && !messagesMirrorReady()) store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf });
+    if (!store.hasCachedThread(threadId) && !messagesMirrorReady()) store.installThread(threadId, withWindowWrites(threadId, chat));
   } catch (error) {
     console.warn(`[home-state] ${threadId} could not be read from its chat object while messages.db comes back: ${(error as Error).message}`);
   }
@@ -3478,6 +3498,10 @@ const floorDisk = CLOUD_HOME ? startSteadyFloor(() => diskUse(DATA_DIR)) : null;
 const archiveBridge = CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN && process.env.LATERDOG_CLOUD_ARCHIVE_URL
   ? logArchiveBridge(process.env.LATERDOG_CLOUD_ARCHIVE_URL, CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN)
   : null;
+if (archiveBridge?.restoreContaining) {
+  let back: Promise<unknown> | null = null;
+  waitForSavedTools(() => back ??= archiveBridge.restoreContaining!(["antigravity-acp"]).catch((error: unknown) => { back = null; throw error; }));
+}
 const archiveWaitEventBase = (botId: string, threadId: string) => {
   const selection = store.bot(botId)?.modelSelection ?? store.botByThread(threadId)?.modelSelection;
   const instance = selection ? registry.get(selection.instanceId) : null;
@@ -15035,7 +15059,7 @@ ROUTES.push(createSearchCompareRoutes({
   }, ask),
 }));
 ROUTES.push(createHomeStateRoutes({
-  status: () => ({ ...homeStateStatus(), audit: historyAudit?.state() ?? null }),
+  status: () => ({ ...homeStateStatus(), wholeChatReader: windowChats?.state() ?? null, audit: historyAudit?.state() ?? null }),
   moveBack: () => ({ moved: moveHomeStateBack() }),
   audit: () => {
     if (historyAudit) void historyAudit.full();
