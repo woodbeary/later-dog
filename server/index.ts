@@ -141,6 +141,7 @@ import { createSharedJoins } from "./laterdog/shared-join.ts";
 import { configuredSpeechKey, SpeechCache } from "./laterdog/speech-cache.ts";
 import { mp3DurationMs } from "./laterdog/mp3-duration.ts";
 import { HOME_HEALTH_FILE, startHomeHealthLog } from "./laterdog/home-health-log.ts";
+import { startIncludedModelWatch } from "./laterdog/included-model-watch.ts";
 import { HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
 import { startMemoryGuard } from "./laterdog/memory-guard.ts";
 import { parseHelperModelChoice } from "./laterdog/helper-model.ts";
@@ -161,7 +162,12 @@ import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
 import { MachineSizeBook } from "./laterdog/machine-size.ts";
-import { computersSelected } from "./laterdog/cloud-computers.ts";
+import { computersSelected, ownComputersChosen } from "./laterdog/cloud-computers.ts";
+import { createDogRetirement } from "./laterdog/dog-retirement.ts";
+import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
+import { clearDogOnBox } from "./laterdog/box-leftovers.ts";
+import { startBoxDefault } from "./laterdog/box-default.ts";
+import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
 import { createStorageRoutes } from "./routes/storage.ts";
@@ -334,11 +340,13 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, readWholeChatsFromObjects, withWindowWrites, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
 import { createSearchCompareRoutes } from "./routes/search-compare.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
 import { MESSAGES_REBUILD_ENV, rebuildOffThreadUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
+import { WindowChatReader } from "./laterdog/window-chat-reader.ts";
+import { waitForSavedTools } from "./drivers/antigravity-runtime.ts";
 import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
@@ -887,7 +895,7 @@ import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
 import { engineWillCompact, HARNESS_COMPACTING_DRIVERS, rebuildNeedsSummary } from "./laterdog/native-compaction.ts";
-import { compactIdleChat, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
+import { compactIdleChat, IDLE_COMPACT_SMALLEST, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
 import { pickedConversationBackUp, RESUME_REJECTED } from "../shared/resume-pickup.ts";
 import { decodeInjectId } from "./drivers/local-inject.ts";
 import { withDroppedSummary } from "./laterdog/rebuild-summary.ts";
@@ -943,7 +951,8 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
-import { boxScreenExec, createBoxScreenRoutes, onBox, screensOnBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { boxScreenExec, createBoxScreenRoutes, onBox, readBoxScreens, screensOnBox, setBoxScreen, useBoxScreens } from "./laterdog/box-screen.ts";
+import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
@@ -1146,6 +1155,7 @@ const CLOUD_HOME = cloudHomeConfiguration(CLOUD_ENV);
 const cloudHomeBuild = CLOUD_HOME ? homeRuntimeBuild(import.meta.url) : null;
 if (CLOUD_HOME) installHomeServerLog({ dir: join(DATA_DIR, HOME_SERVER_LOG_DIR) });
 if (CLOUD_HOME) startHomeHealthLog({ file: join(DATA_DIR, HOME_HEALTH_FILE) });
+if (CLOUD_HOME) startIncludedModelWatch();
 if (CLOUD_HOME) startMemoryGuard();
 const vaultStore = new VaultStore(join(DATA_DIR, "vault.json"), CLOUD_HOME
   ? cloudVaultKey(CLOUD_HOME.bootstrapSecret, CLOUD_HOME.machineId)
@@ -1305,6 +1315,24 @@ async function readChatHistory(threadId: string): Promise<void> {
   if (!store.hasCachedThread(threadId) && historyWriter && !messagesMirrorReady()) await installWhileRestoring(threadId);
 }
 const RESTORING_READ_MS = 30_000;
+const windowChats = historyWriter && CLOUD_HOME && !messagesMirrorReady() ? new WindowChatReader({
+  origin: CLOUD_HOME.publicOrigin,
+  home: CLOUD_HOME.machineId,
+  bootstrapSecret: CLOUD_HOME.bootstrapSecret,
+  dogOf: (chat) => {
+    const owner = store.botByThread(chat)?.id ?? (store.groupByThread(chat) ? `room-${store.groupByThread(chat)!.id}` : null);
+    return owner && /^[A-Za-z0-9_.:-]{1,128}$/.test(owner) ? owner : "home";
+  },
+}) : null;
+if (windowChats) {
+  readWholeChatsFromObjects((threadId) => windowChats.readNow(threadId));
+  void whenMessagesMirrorReady().then(() => {
+    readWholeChatsFromObjects(null);
+    const read = windowChats.state();
+    console.log(`[home-state] while messages.db came back, ${read.fetched} whole chat(s) came from their chat objects off the main thread (${read.failed} failed); ${read.waited} read(s) waited for one, longest ${read.waitedMs.max} ms`);
+    windowChats.close();
+  });
+}
 const RESTORING_PREFETCH_CHATS = 400;
 const RESTORING_PREFETCH_RECENT_MS = 24 * 60 * 60_000;
 const RESTORING_PREFETCH_PARALLEL = 4;
@@ -1332,10 +1360,10 @@ async function installWhileRestoring(threadId: string): Promise<void> {
   try {
     await historyWriter.settleChat(threadId);
     const chat = await Promise.race([
-      historyWriter.objectChat(threadId),
+      windowChats ? windowChats.fetch(threadId) : historyWriter.objectChat(threadId),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`chat object took over ${RESTORING_READ_MS} ms`)), RESTORING_READ_MS).unref?.()),
     ]);
-    if (!store.hasCachedThread(threadId) && !messagesMirrorReady()) store.installThread(threadId, { messages: chat.rows.map((row) => JSON.parse(row.json) as Message), activeLeafId: chat.leaf });
+    if (!store.hasCachedThread(threadId) && !messagesMirrorReady()) store.installThread(threadId, withWindowWrites(threadId, chat));
   } catch (error) {
     console.warn(`[home-state] ${threadId} could not be read from its chat object while messages.db comes back: ${(error as Error).message}`);
   }
@@ -3472,6 +3500,10 @@ const floorDisk = CLOUD_HOME ? startSteadyFloor(() => diskUse(DATA_DIR)) : null;
 const archiveBridge = CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN && process.env.LATERDOG_CLOUD_ARCHIVE_URL
   ? logArchiveBridge(process.env.LATERDOG_CLOUD_ARCHIVE_URL, CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN)
   : null;
+if (archiveBridge?.restoreContaining) {
+  let back: Promise<unknown> | null = null;
+  waitForSavedTools(() => back ??= archiveBridge.restoreContaining!(["antigravity-acp"]).catch((error: unknown) => { back = null; throw error; }));
+}
 const archiveWaitEventBase = (botId: string, threadId: string) => {
   const selection = store.bot(botId)?.modelSelection ?? store.botByThread(threadId)?.modelSelection;
   const instance = selection ? registry.get(selection.instanceId) : null;
@@ -4528,6 +4560,23 @@ const signInAsks = chatTailMemo((threadId) => {
   return deviceApprovalNeedsYou(store.messagesTail(threadId, SIGN_IN_TAIL).messages);
 });
 store.onChange((change) => signInAsks.changed(change));
+const RETIRED_DOGS_PATH = join(DATA_DIR, "laterdog", RETIRED_DOGS_FILE);
+useRetiredDogs(RETIRED_DOGS_PATH);
+const dogRetirement = createDogRetirement({
+  file: RETIRED_DOGS_PATH,
+  storage: mountedFolderLayout && folderBootstrap && process.env.LATERDOG_PUBLIC_URL ? { origin: process.env.LATERDOG_PUBLIC_URL, bootstrap: folderBootstrap } : null,
+  dogExists: (id) => Boolean(store.bot(id)),
+  computerIds: (id) => boat.dogComputerIds(id),
+  boxGuestId,
+  removeComputers: (id) => boat.removeDogComputers(id),
+  onBox,
+  clearBox: (id, folders) => clearDogOnBox(boxMachine(id).box, id, folders),
+  leaveBox: (id) => { setBoxScreen(BOX_SCREENS_FILE, id, false); },
+  boxDogs: () => CLOUD_HOME ? [...readBoxScreens(BOX_SCREENS_FILE)] : [],
+});
+dogRetirement.start();
+const boxDefault = startBoxDefault({ file: BOX_SCREENS_FILE, dogs: () => store.bots.map((bot) => bot.id), boxCloud: () => Boolean(CLOUD_HOME) && ownComputersChosen() });
+store.onChange((change) => boxDefault.notice(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);
   let ask: string | undefined | null = null;
@@ -9305,6 +9354,7 @@ const idleCompactions = new IdleCompactions({
     const instance = selection ? registry.get(selection.instanceId) : undefined;
     if (!task || !selection || !instance || (HARNESS_COMPACTING_DRIVERS.has(instance.driverKind) && !instance.adapter.compactIdle)) return undefined;
     const context = chatContext(task, selection.model);
+    if (!context?.tokens || context.tokens < IDLE_COMPACT_SMALLEST) return undefined;
     const nativeCompactAt = await instance.adapter.nativeCompactAt?.();
     return { tokens: context?.tokens, fullAt: compactBudget(context?.window ?? contextWindowFor(selection.model, instance.models), cfg.context?.compactAt, nativeCompactAt) };
   },
@@ -11461,7 +11511,7 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
         await selectProjects(owner, [], bot.id);
         const browserCleanupRequest = browserCleanup.prepare("bot", bot.id);
         try {
-          for (const instance of ownedBoatComputers) {
+          for (const instance of ownedBoatComputers.filter((owned) => !boat.servedByComputers(owned.boxId))) {
             const removed = await boat.deleteManagedBoat(cfg, managedBoatOwners(), instance.boxId, instance.name);
             if (removed.pending) {
               throw Object.assign(
@@ -11507,7 +11557,9 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
           localVmIdles.delete(target.key);
           revalidate();
           if (bot.id === store.mainBotId()) throw Object.assign(new Error(MAIN_DOG_DELETE_REFUSAL), { status: 409 });
+          dogRetirement.claim({ id: bot.id, threadIds: [bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)] });
           store.deleteBot(bot.id);
+          void dogRetirement.finish(bot.id);
           contextBreakdowns.forget([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)]);
           await boat.releaseDeletedDogsComputers(cfg).catch((error: unknown) => console.warn(`free trial computer: could not release a deleted dog's computer: ${error instanceof Error ? error.message : String(error)}`));
           routines!.disableForBot(bot.id);
@@ -11516,6 +11568,7 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
           browserLive.closeForBot(bot.id);
           await forgetTemporaryBrowser(bot.id);
         } catch (error) {
+          dogRetirement.release(bot.id);
           if (browserCleanupRequest) {
             if (store.bot(bot.id)) browserCleanup.abort(browserCleanupRequest);
             else browserCleanup.commit(browserCleanupRequest);
@@ -15009,7 +15062,7 @@ ROUTES.push(createSearchCompareRoutes({
   }, ask),
 }));
 ROUTES.push(createHomeStateRoutes({
-  status: () => ({ ...homeStateStatus(), audit: historyAudit?.state() ?? null }),
+  status: () => ({ ...homeStateStatus(), wholeChatReader: windowChats?.state() ?? null, audit: historyAudit?.state() ?? null }),
   moveBack: () => ({ moved: moveHomeStateBack() }),
   audit: () => {
     if (historyAudit) void historyAudit.full();
@@ -15239,6 +15292,7 @@ ROUTES.push(createMacAccountRoutes({
   exclusive: withProviderConfig,
   reload: reloadProviderInstance,
 }));
+ROUTES.push(createDogRetirementRoutes({ file: RETIRED_DOGS_PATH, retirement: dogRetirement, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
 ROUTES.push(createBoxScreenRoutes({ file: BOX_SCREENS_FILE, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth), dogExists: (id) => Boolean(store.bot(id)) }));
 ROUTES.push(createBoxOwnerRoutes({ allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));
 ROUTES.push(createSignInRoutes({ keeper: accountKeeper, file: ACCOUNT_KEEPER_FILE, allowed: (auth) => !CLOUD_HOME || cloudOwnerSession(auth) }));

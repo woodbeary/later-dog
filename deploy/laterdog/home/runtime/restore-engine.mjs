@@ -15,6 +15,7 @@ export const RECENT_RUN_MS = 48 * 60 * 60_000;
 export const RETRY_LINES_PER_FILE = 3;
 const CACHES = /^(?:\.local\/|\.config\/\.wrangler\/|\.laterdog\/attachments\/|\.laterdog\/providers\/(?:[^/]+\/)+(?:cache|plugins)\/)/;
 const RUNS = ".laterdog/computer-runs/";
+export const SAVED_TOOLS = ".laterdog/tools/";
 const NEEDLE = /^[A-Za-z0-9_.-]{8,200}$/;
 
 export const BOOT_RESTORE_PARALLEL = 96;
@@ -26,11 +27,11 @@ export function messagesCanComeLater(manifest) {
 }
 
 export function restoresLater(now = Date.now(), { messagesLater = false } = {}) {
-  return (entry) => (messagesLater && entry.path === MESSAGES_DB) || archivable(entry.path) || CACHES.test(entry.path) || (entry.path.startsWith(RUNS) && entry.mtimeMs < now - RECENT_RUN_MS);
+  return (entry) => (messagesLater && entry.path === MESSAGES_DB) || entry.path.startsWith(SAVED_TOOLS) || archivable(entry.path) || CACHES.test(entry.path) || (entry.path.startsWith(RUNS) && entry.mtimeMs < now - RECENT_RUN_MS);
 }
 
 function laterOrder(left, right) {
-  const rank = (entry) => entry.path === MESSAGES_DB ? -1 : entry.path.startsWith(".laterdog/attachments/") || entry.path.startsWith(RUNS) ? 0 : archivable(entry.path) ? 1 : 2;
+  const rank = (entry) => entry.path === MESSAGES_DB || entry.path.startsWith(SAVED_TOOLS) ? -1 : entry.path.startsWith(".laterdog/attachments/") || entry.path.startsWith(RUNS) ? 0 : archivable(entry.path) ? 1 : 2;
   return rank(left) - rank(right) || right.mtimeMs - left.mtimeMs;
 }
 

@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { retryOnWindowsFileLock, transientWindowsFileError } from "./antigravity-runtime.ts";
+import { resolveAntigravityRuntime, retryOnWindowsFileLock, transientWindowsFileError, waitForSavedTools } from "./antigravity-runtime.ts";
+import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 
 const withCode = (code: string) => Object.assign(new Error(code), { code });
 
@@ -52,4 +56,24 @@ describe("installing the Antigravity runtime on Windows", () => {
     expect(delays).toEqual([250, 500, 1000, 2000, 2000, 2000, 2000]);
   });
 
+});
+
+describe("a home whose saved runtime comes back after it serves", () => {
+  it.runIf(resolveAntigravityReleaseAsset() !== null)("waits for the saved runtime to come back before deciding it is not installed", async () => {
+    const base = mkdtempSync(join(tmpdir(), "laterdog-saved-tools-"));
+    const steps: string[] = [];
+    waitForSavedTools(async () => {
+      steps.push("asked for the saved runtime");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      steps.push("saved runtime back");
+    });
+    try {
+      await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, base)).rejects.toThrow("not installed");
+      steps.push("checked the install");
+      expect(steps).toEqual(["asked for the saved runtime", "saved runtime back", "checked the install"]);
+    } finally {
+      waitForSavedTools(null);
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
