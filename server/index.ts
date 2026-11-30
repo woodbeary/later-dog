@@ -161,7 +161,7 @@ import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
 import { MachineSizeBook } from "./laterdog/machine-size.ts";
-import { computersSelected, trialInUse } from "./laterdog/cloud-computers.ts";
+import { computersSelected, ownComputersChosen } from "./laterdog/cloud-computers.ts";
 import { createDogRetirement } from "./laterdog/dog-retirement.ts";
 import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
 import { clearDogOnBox } from "./laterdog/box-leftovers.ts";
@@ -4549,7 +4549,7 @@ const dogRetirement = createDogRetirement({
   boxDogs: () => CLOUD_HOME ? [...readBoxScreens(BOX_SCREENS_FILE)] : [],
 });
 dogRetirement.start();
-const boxDefault = startBoxDefault({ file: BOX_SCREENS_FILE, dogs: () => store.bots.map((bot) => bot.id), boxCloud: () => Boolean(CLOUD_HOME) && computersSelected() && !trialInUse() });
+const boxDefault = startBoxDefault({ file: BOX_SCREENS_FILE, dogs: () => store.bots.map((bot) => bot.id), boxCloud: () => Boolean(CLOUD_HOME) && ownComputersChosen() });
 store.onChange((change) => boxDefault.notice(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);
