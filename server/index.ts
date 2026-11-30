@@ -1305,9 +1305,9 @@ async function readChatHistory(threadId: string): Promise<void> {
   if (!store.hasCachedThread(threadId) && historyWriter && !messagesMirrorReady()) await installWhileRestoring(threadId);
 }
 const RESTORING_READ_MS = 30_000;
-const RESTORING_PREFETCH_CHATS = 60;
-const RESTORING_PREFETCH_RECENT_MS = 6 * 60 * 60_000;
-const RESTORING_PREFETCH_PARALLEL = 2;
+const RESTORING_PREFETCH_CHATS = 400;
+const RESTORING_PREFETCH_RECENT_MS = 24 * 60 * 60_000;
+const RESTORING_PREFETCH_PARALLEL = 4;
 async function prefetchWhileRestoring(): Promise<void> {
   if (!historyWriter || !chatIndex || messagesMirrorReady()) return;
   const known = store.knownThreadIds();
