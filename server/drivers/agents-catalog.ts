@@ -338,6 +338,7 @@ const TOOL_DEFINITIONS = [
       rework: { type: "boolean", description: "True only to send concrete work again to someone whose request already finished or failed: a correction, a re-check or a retry." },
       urgent: { type: "boolean", description: "True for a scope change that must run next: it goes ahead of your own earlier requests still queued with that dog, not ahead of other senders'." },
       reply: { type: "string", enum: ["result", "none"], description: "\"result\" (default) when you need their answer to keep working; \"none\" for handoffs, relays, FYIs and notices, so their result never resumes you." },
+      fyi: { type: "boolean", description: "True for an FYI: read at their next turn, without waking them." },
     }, required: ["bot_ids", "message"] },
   },
   {

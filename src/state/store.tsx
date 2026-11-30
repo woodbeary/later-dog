@@ -192,7 +192,8 @@ export interface Message {
   secret?: SecretRequestCardData;
   secureForm?: SecureFormCardData;
   routineRun?: RoutineRunCardData;
-  tool?: { name: string; ok?: boolean; spoken?: string; detail?: string; setup?: boolean; claudeUpdate?: boolean; pickup?: "restart" | "watch" | "computer"; place?: PlaceRow; quota?: FailedTurnQuota; carry?: { from: string; to: string }; resume?: { handoffId: string }; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; statusLine?: "live" | "folded" };
+  tool?: { name: string; ok?: boolean; spoken?: string; detail?: string; setup?: boolean; claudeUpdate?: boolean; pickup?: "restart" | "watch" | "computer"; place?: PlaceRow; quota?: FailedTurnQuota; carry?: { from: string; to: string }; resume?: { handoffId: string }; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; statusLine?: "live" | "folded"; startFresh?: { requestMessageId?: string }; repeats?: { count: number; since: number; kind: string; instanceId: string } };
+  fyi?: { text: string; to?: string; read?: number };
   steered?: boolean;
   readAt?: number;
   via?: "api" | "call";
@@ -532,6 +533,7 @@ export interface ConfigStatus {
     routed?: Record<string, WireAccountRoute>;
     fromNextMessage?: Record<string, WireAccountRoute>;
     ranModel?: Record<string, string>;
+    troubles?: Record<string, Array<{ kind: "usage_limit" | "sign_in" | "rate_limit" | "overloaded"; count: number; chats: number; since: string; last: string; detail?: string }>>;
   };
   localVm: { mode: "shared" | "per-bot" | "pool"; maxInstances: number; idleTimeoutMinutes?: number };
   opencodeGo?: { configured: boolean; providerKeys?: string[] };

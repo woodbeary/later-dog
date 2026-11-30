@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
-import { FIRST_DOG_UID, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
+import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 
 export const BOX_AGENT_PORT = 7070;
@@ -93,7 +93,17 @@ export class PersonalBox extends DurableObject<Env> {
     return container;
   }
 
-  async ensure(person: string): Promise<{ started: boolean; generation: number }> {
+  private ensuring: Promise<{ started: boolean; generation: number }> | undefined;
+
+  ensure(person: string): Promise<{ started: boolean; generation: number }> {
+    if (!this.ensuring) {
+      const once = this.startOnce(person).finally(() => { if (this.ensuring === once) this.ensuring = undefined; });
+      this.ensuring = once;
+    }
+    return this.ensuring;
+  }
+
+  private async startOnce(person: string): Promise<{ started: boolean; generation: number }> {
     const container = this.container();
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
     const image = container.images.box;
@@ -320,6 +330,15 @@ export class PersonalBox extends DurableObject<Env> {
       this.ctx.storage.kv.put(SHARED, layer);
     }
     return answer;
+  }
+
+  async codexGuard(dog: string, files: unknown): Promise<MachineAnswer> {
+    const script = codexGuardScript(this.dog(dog), files);
+    if (!script) return { status: 400, body: { error: { code: "bad_guard", message: "Send the Codex guard files: requirements.toml and laterdog-hooks/guard.cjs." } } };
+    if (!(await this.dogHome(dog))) return NO_MACHINE;
+    const child = await this.container().exec(["/bin/bash", "-c", script], { env: ROOT_ENV });
+    const code = await within(child.exitCode, HOME_READY_MS);
+    return code === 0 ? { status: 200, body: { installed: true } } : { status: 502, body: { error: { code: "guard_failed", message: `The Codex guard could not be installed (exit ${code}).` } } };
   }
 
   async shareLogin(dog: string, site: unknown): Promise<BoxAnswer | undefined> {

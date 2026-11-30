@@ -18,7 +18,7 @@ const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id 
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
-const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login)?$/;
+const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard)?$/;
 export const BOX_DOGS_PER_BOX = 200;
 
 export interface Placement { dogs: Record<string, number>; used?: Record<string, number> }
@@ -47,7 +47,7 @@ export const shardName = (person: string, shard: number): string => shard === 0 
 export type BoxRoute =
   | { op: "view" | "start" | "stop" | "profiles" | "inventory" | "retirement" | "sharedTools" | "installTools" }
   | { op: "move"; dog: string; computer: string }
-  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin"; dog: string }
+  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard"; dog: string }
   | { op: "method_not_allowed"; allow: string[] };
 
 export function boxRoute(method: string, pathname: string): BoxRoute | undefined {
@@ -65,6 +65,7 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   if (!match) return undefined;
   const dog = decodeURIComponent(match[1]!);
   if (match[2] === "/screenshot") return method === "GET" ? { op: "screenshot", dog } : { op: "method_not_allowed", allow: ["GET"] };
+  if (match[2] === "/codex-guard") return method === "PUT" ? { op: "codexGuard", dog } : { op: "method_not_allowed", allow: ["PUT"] };
   if (match[2] === "/share-login") return method === "POST" ? { op: "shareLogin", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/run") return method === "POST" ? { op: "run", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/exec") return method === "POST" ? { op: "exec", dog } : { op: "method_not_allowed", allow: ["POST"] };
@@ -183,6 +184,12 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
         .then((answers) => answers.find((answer) => answer && answer.status !== 200) ?? answers[0] ?? { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } })
         .then((answer) => answer!.status === 200 ? answer!.body : { error: { ...(answer!.body as { error?: object }).error, status: answer!.status } });
       return keptOpenJson(installing);
+    }
+    case "codexGuard": {
+      let body: { files?: unknown };
+      try { body = JSON.parse(await request.text()) as { files?: unknown }; } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      await box.ensure(person);
+      return machineAnswer(await box.codexGuard(route.dog, body.files));
     }
     case "shareLogin": {
       let body: { site?: unknown };
