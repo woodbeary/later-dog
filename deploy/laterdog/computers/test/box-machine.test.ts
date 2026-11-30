@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
+import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
@@ -159,4 +159,17 @@ describe("a dog's machine on the personal box", () => {
     expect(apt).not.toMatch(/\bdpkg -i\b|\bsudo\b.*apt-get install|chown root|setuid/);
     expect(readFileSync(new URL("../container/dog-env.sh", import.meta.url), "utf8")).toContain("$HOME/.local/apt/bin");
   });
+
+  it("keeps each dog's Codex guard and hook settings owned by root and read-only to the dog, and installs only those two files", () => {
+    const script = homeScript(DOG1);
+    expect(script).toContain("install -d -o 0 -g 0 -m 755 '/var/lib/laterdog/dogs/dog-1/codex' '/var/lib/laterdog/dogs/dog-1/codex/laterdog-hooks'");
+    expect(script).toContain("chown -R -h 0:0 '/var/lib/laterdog/dogs/dog-1/codex'");
+    expect(script).not.toMatch(/-o 30001 -g 30001 -m \d+ '\/var\/lib\/laterdog\/dogs\/dog-1\/codex'/);
+    const guard = codexGuardScript(DOG1, [{ path: "/etc/codex/requirements.toml", base64: "aGk=" }, { path: "laterdog-hooks/guard.cjs", base64: "eA==" }])!;
+    expect(guard).toContain("install -o 0 -g 0 -m 644 \"$tmp\" '/var/lib/laterdog/dogs/dog-1/codex/requirements.toml'");
+    expect(guard).toContain("'/var/lib/laterdog/dogs/dog-1/codex/laterdog-hooks/guard.cjs'");
+    for (const bad of [[{ path: "/etc/codex/../passwd", base64: "eA==" }], [{ path: "config.toml", base64: "eA==" }], [{ path: "requirements.toml", base64: "'; rm -rf /; '" }], [], "x"]) expect(codexGuardScript(DOG1, bad)).toBeNull();
+    expect(boxRoute("PUT", "/v1/box/desktops/dog-1/codex-guard")).toEqual({ op: "codexGuard", dog: "dog-1" });
+  });
 });
+

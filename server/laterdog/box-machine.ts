@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import WebSocket from "ws";
 import { computersConnection, computersKey, type ComputersConnection } from "./cloud-computers.ts";
 import type { RunBox } from "./computer-runs.ts";
+import type { EngineBox } from "./engine-computer.ts";
 
 const DOG = /^[\w-]{1,64}$/;
 const FILE_LIMIT = 16 * 1024 * 1024;
@@ -11,7 +12,7 @@ export const boxGuestId = (dog: string): string => `cmp_box${createHash("sha256"
 export const boxDogHome = (dog: string): string => `${BOX_PROFILES}/${dog}/home`;
 
 export interface BoxMachine {
-  box: RunBox;
+  box: RunBox & Pick<EngineBox, "installCodexGuard">;
   stream: () => Promise<WebSocket>;
   home: string;
 }
@@ -40,8 +41,17 @@ export function boxMachine(dog: string, signal?: AbortSignal, send: typeof fetch
     return { url: `${connection.api}/box/desktops/${encodeURIComponent(dog)}`, headers: { authorization: `Bearer ${key}` } };
   };
   const timed = (ms: number) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
-  const box: RunBox = {
+  const box: BoxMachine["box"] = {
     computerId: boxGuestId(dog),
+    async installCodexGuard(files) {
+      const { url, headers } = base();
+      const response = await send(`${url}/codex-guard`, {
+        method: "PUT", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ files: files.map((file) => ({ path: file.path, base64: Buffer.from(file.bytes).toString("base64") })) }), signal: timed(120_000),
+      });
+      await response.body?.cancel();
+      return response.ok;
+    },
     async exec(command, timeoutMs) {
       const { url, headers } = base();
       const response = await send(`${url}/exec`, {
