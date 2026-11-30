@@ -398,6 +398,10 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     const { ok, body } = await apiResponse("/api/internal/tasks/start", { method: "POST", body: JSON.stringify(args) });
     return { text: String(body.text ?? body.error ?? "The tasks could not be started."), ...(ok ? {} : { isError: true }) };
   }
+  if (name === "stop_all") {
+    const { ok, body } = await apiResponse("/api/internal/stop-all", { method: "POST", body: "{}" });
+    return { text: String(body.text ?? body.error ?? "Could not stop the work you started."), ...(ok ? {} : { isError: true }) };
+  }
   if (name === "start_swarm") {
     const { ok, body } = await apiResponse("/api/internal/swarm/start", { method: "POST", body: JSON.stringify(args) });
     return { text: String(body.text ?? body.error ?? "The swarm could not be started."), ...(ok ? {} : { isError: true }) };

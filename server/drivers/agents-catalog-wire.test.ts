@@ -60,8 +60,8 @@ const BUDGET_BASELINE: Record<string, number> = {
   "direct+skills+voice": 46364,
   "direct+skills+shared": 50652,
   "direct+skills+shared+voice": 51393,
-  "direct+skills+shared+voice+cloud-home": 57438,
-  "direct+skills+shared+voice+cloud-home+phone": 61468,
+  "direct+skills+shared+voice+cloud-home": 58791,
+  "direct+skills+shared+voice+cloud-home+phone": 62821,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';

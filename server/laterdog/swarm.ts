@@ -100,6 +100,19 @@ export interface SwarmRecord {
   startedAt: number;
   deadline: number;
   gatheredAt?: number;
+  stoppedAt?: number;
+}
+
+export const PART_STOPPED = "it was stopped before it finished";
+
+export interface StoppedSwarm {
+  id: string;
+  goal: string;
+  total: number;
+  done: number;
+  stopped: number;
+  unstarted: number;
+  threads: string[];
 }
 
 export interface SpreadInput {
@@ -333,6 +346,40 @@ export class SwarmBook {
 
   open(): SwarmRecord[] {
     return this.load().filter((record) => record.gatheredAt === undefined);
+  }
+
+  stopFrom(botId: string, parentThreadId: string): StoppedSwarm[] {
+    const now = this.now();
+    const stopped: StoppedSwarm[] = [];
+    for (const record of this.open()) {
+      if (record.botId !== botId || record.parentThreadId !== parentThreadId) continue;
+      const entry: StoppedSwarm = { id: record.id, goal: record.goal, total: record.parts.length, done: 0, stopped: 0, unstarted: 0, threads: [] };
+      for (const part of record.parts) {
+        if (part.state === "waiting" || part.state === "unstarted") {
+          part.state = "unstarted";
+          entry.unstarted += 1;
+        } else if (part.state === "running") {
+          part.state = "failed";
+          part.error = PART_STOPPED;
+          part.endedAt = now;
+          delete part.quietSince;
+          entry.stopped += 1;
+          if (part.threadId) entry.threads.push(part.threadId);
+        } else if (part.state === "done") {
+          entry.done += 1;
+        }
+        delete part.instruction;
+      }
+      record.gatheredAt = now;
+      record.stoppedAt = now;
+      stopped.push(entry);
+    }
+    if (stopped.length) this.save();
+    return stopped;
+  }
+
+  runningFrom(parentThreadId: string): number {
+    return this.running().filter(({ record }) => record.parentThreadId === parentThreadId).length;
   }
 
   running(): { record: SwarmRecord; part: SwarmPart }[] {

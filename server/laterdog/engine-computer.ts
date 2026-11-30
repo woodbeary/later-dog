@@ -135,7 +135,7 @@ ${prepare}
   ].join("\n");
 }
 
-function codexGuardInstall(): string {
+export function codexGuardInstall(): string {
   const files = [
     [`${CODEX_MANAGED_HOOKS}/guard.cjs`, readFileSync(join(SERVER_ROOT, "laterdog", "codex-computer-guard.cjs"))],
     ["/etc/codex/requirements.toml", Buffer.from(CODEX_GUARD_REQUIREMENTS)],
@@ -148,7 +148,7 @@ function codexGuardInstall(): string {
     ...files.flatMap(([target, bytes]) => [
       `echo ${quote(bytes.toString("base64"))} | base64 -d | sudo -n tee "$tmp" >/dev/null`,
       'sudo -n chmod 644 "$tmp"',
-      `if test -e ${quote(target)}; then sudo -n cmp -s "$tmp" ${quote(target)}; else sudo -n ln "$tmp" ${quote(target)} || sudo -n cmp -s "$tmp" ${quote(target)}; fi`,
+      `sudo -n cmp -s "$tmp" ${quote(target)} || sudo -n mv -f "$tmp" ${quote(target)}`,
       'sudo -n rm -f "$tmp"',
       'tmp=$(sudo -n mktemp /etc/codex/.guard.XXXXXXXX)',
     ]),

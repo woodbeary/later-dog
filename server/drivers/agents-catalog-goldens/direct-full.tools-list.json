@@ -363,6 +363,15 @@
       }
     },
     {
+      "name": "stop_all",
+      "description": "When the person says stop or never mind, stop everything you started from this chat: swarm parts, tasks, commands on a computer and work handed to other dogs. Answers what stopped and what did not.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
       "name": "list_bots",
       "description": "List the other dogs you can ask with coordinate_bots, with their team, model and whether they are free, and the group chats you are in, with their ids.",
       "inputSchema": {
