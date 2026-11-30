@@ -340,6 +340,7 @@ import { createSearchCompareRoutes } from "./routes/search-compare.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
 import { MESSAGES_REBUILD_ENV, rebuildOffThreadUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
 import { WindowChatReader } from "./laterdog/window-chat-reader.ts";
+import { waitForSavedTools } from "./drivers/antigravity-runtime.ts";
 import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
@@ -3491,6 +3492,10 @@ const floorDisk = CLOUD_HOME ? startSteadyFloor(() => diskUse(DATA_DIR)) : null;
 const archiveBridge = CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN && process.env.LATERDOG_CLOUD_ARCHIVE_URL
   ? logArchiveBridge(process.env.LATERDOG_CLOUD_ARCHIVE_URL, CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN)
   : null;
+if (archiveBridge?.restoreContaining) {
+  let back: Promise<unknown> | null = null;
+  waitForSavedTools(() => back ??= archiveBridge.restoreContaining!(["antigravity-acp"]).catch((error: unknown) => { back = null; throw error; }));
+}
 const archiveWaitEventBase = (botId: string, threadId: string) => {
   const selection = store.bot(botId)?.modelSelection ?? store.botByThread(threadId)?.modelSelection;
   const instance = selection ? registry.get(selection.instanceId) : null;

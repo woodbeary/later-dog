@@ -22,6 +22,7 @@ import { holdStopsWhileRestoring } from "./restore-signals.mjs";
 import { MESSAGES_REBUILDING, excludingAlso, mayCarryMessages, mayLeaveMessagesOut, readCarryNote, readMessagesSaves } from "./messages-carry.mjs";
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
 import { machineUptimeSeconds, startTiming, whenServerAnswers } from "./start-timing.mjs";
+import { mountsBesideRestore } from "./start-order.mjs";
 
 const DATA = process.env.HOME || "/data";
 const SCRATCH = "/tmp/laterdog-sync";
@@ -75,6 +76,20 @@ async function main() {
   const capabilities = { workFolders: mounts.length > 0 };
   const exclude = MESSAGES_REBUILDING.reduce((kept, path) => excludingAlso(kept, path), mounts.length ? folderExclusions(mounts) : undefined);
   const exactScope = legacyWorkFolderScope(DATA, placement);
+  const environment = { ...process.env };
+  let child = null;
+  const pinHelper = (from) => pinFolderHelper(from).then(
+    (path) => { process.env.LATERDOG_FOLDER_HELPER = environment.LATERDOG_FOLDER_HELPER = path; },
+    (error) => log(`the folder helper of ${from} could not be pinned: ${error.message}`),
+  );
+  const early = mountsBesideRestore({
+    code: firstCode,
+    compatible: (launcher) => store ? archiveCompatible(launcher, capabilities) : Promise.resolve(true),
+    pin: (launcher) => pinHelper(launcher ?? LAUNCHER),
+    mount: () => startWorkFolderMounts({ home: DATA, placement, mounts, owner: dogOwner(), server: SERVER_DIR,
+      onLost: () => { log("Work folder transport stopped; restarting the coordinator."); if (child) child.kill("SIGTERM"); else process.exit(1); },
+    }),
+  });
   let manifest = null;
   let upgraded = null;
   let restoring = null;
@@ -124,7 +139,6 @@ async function main() {
   timing.mark("included services");
   if (store && !await archiveCompatible(LAUNCHER, capabilities)) throw new Error("the image cannot serve the active home storage format");
   timing.mark("checking the image's server");
-  const environment = { ...process.env };
   if (messagesLater && restoring?.pending().has(MESSAGES_DB)) environment.LATERDOG_MESSAGES_LATER = "1";
   const readyFor = async (next) => {
     delete environment.LATERDOG_MESSAGES_REBUILD;
@@ -158,23 +172,15 @@ async function main() {
   delete environment.LATERDOG_INCLUDED_KEY;
   delete environment.LATERDOG_INCLUDED_API;
   timing.mark("archive service");
-  const offered = await firstCode;
+  const { offered, pushed } = await early.chosen;
   timing.mark("pushed server code");
-  const pushed = offered && (!archive || await archiveCompatible(offered.launcher, capabilities)) ? offered : null;
   if (offered && !pushed) log("the pushed server cannot serve the active home storage format; using this image");
   if (pushed) log(`running pushed server code ${pushed.hash.slice(0, 12)}${pushed.label ? ` (${pushed.label})` : ""}`);
   let launcher = pushed?.launcher ?? LAUNCHER;
-  let child = null;
-  const pinHelper = (from) => pinFolderHelper(from).then(
-    (path) => { process.env.LATERDOG_FOLDER_HELPER = environment.LATERDOG_FOLDER_HELPER = path; },
-    (error) => log(`the folder helper of ${from} could not be pinned: ${error.message}`),
-  );
   timing.mark("checking the pushed server");
-  await pinHelper(launcher);
-  timing.mark("folder tool");
-  const folderMount = await startWorkFolderMounts({ home: DATA, placement, mounts, owner: dogOwner(), server: SERVER_DIR,
-    onLost: () => { log("Work folder transport stopped; restarting the coordinator."); if (child) child.kill("SIGTERM"); else process.exit(1); },
-  });
+  const { folders: folderMount, ms: mountedMs } = await early.mounted;
+  timing.mark("waiting for the work folders");
+  if (folderMount) log(`work folders mounted ${Math.round(mountedMs / 100) / 10} s after the start script began, beside the restore`);
   if (folderMount) {
     environment.LATERDOG_WORK_FOLDER_LAYOUT = folderMount.file;
     environment.LATERDOG_WORK_FOLDER_CHECKPOINT_SOCKET = folderMount.checkpoint;
