@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withOnItNote, withSteerNote } from "./laterdog/work-updates.ts";
 import { leasePortBlock } from "./testing/ports.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
@@ -229,7 +230,7 @@ posixOnly("mid-turn steering e2e", () => {
         return false;
       }
     }, "the fake's spawn dump");
-    const token = dump.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN as string;
+    const token = agentsToken(dump.mcpConfig.mcpServers.agents) as string;
     expect(token).toMatch(/^[a-f0-9]{48}$/);
     const internalTools = async () =>
       (await fetch(`${BASE}/api/internal/agents`, { headers: { authorization: `Bearer ${token}` } })).status;

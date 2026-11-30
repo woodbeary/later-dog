@@ -70,7 +70,7 @@ describe("a slow cloud computer start", () => {
     const env = sent.mcpConfig.mcpServers.computer.env;
     const response = await fetch(new URL("/api/internal/computer/mcp", env.LATERDOG_HARNESS_URL), {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${env.LATERDOG_MCP_TOKEN}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.LATERDOG_MCP_TOKEN ?? readFileSync(env.LATERDOG_MCP_TOKEN_FILE, "utf8").trim()}` },
       body: JSON.stringify({ method: "tools/call", params: { name: "screenshot", arguments: {} } }),
     });
     const body = await response.json() as any;

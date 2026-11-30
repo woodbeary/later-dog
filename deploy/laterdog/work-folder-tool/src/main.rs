@@ -1,0 +1,280 @@
+mod checkpoints;
+mod files;
+mod json;
+mod release;
+mod shared;
+mod store;
+mod sync;
+mod util;
+
+use json::Json;
+use shared::{field, text};
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use sync::*;
+use util::*;
+
+const LOCK_WAIT: Duration = Duration::from_secs(120);
+
+fn data_root() -> String {
+    std::env::var("LATERDOG_FOLDER_DATA_ROOT").unwrap_or_else(|_| "/data".to_string())
+}
+
+fn out(line: &str) {
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(format!("{line}\n").as_bytes());
+    let _ = stdout.flush();
+}
+
+fn base64url(input: &str) -> Vec<u8> {
+    let value = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'-' | b'+' => Some(62),
+            b'_' | b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let digits: Vec<u32> = input.bytes().take_while(|c| *c != b'=').filter_map(value).collect();
+    let mut bytes = Vec::new();
+    for group in digits.chunks(4) {
+        match group.len() {
+            4 => {
+                let n = (group[0] << 18) | (group[1] << 12) | (group[2] << 6) | group[3];
+                bytes.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+            }
+            3 => {
+                let n = (group[0] << 18) | (group[1] << 12) | (group[2] << 6);
+                bytes.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8]);
+            }
+            2 => {
+                let n = (group[0] << 18) | (group[1] << 12);
+                bytes.push((n >> 16) as u8);
+            }
+            _ => {}
+        }
+    }
+    bytes
+}
+
+struct Busy(String);
+
+fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), Result<Busy, Fail>> {
+    let dir = guest_folder_dir(path, state).map_err(Err)?;
+    mkdir_p(&dir, 0o700).map_err(Err)?;
+    let give_up = Instant::now() + LOCK_WAIT;
+    let exe = std::env::current_exe().map_err(|e| Err(failure(e.to_string())))?;
+    loop {
+        let mut child = Command::new("flock")
+            .args(["--exclusive", "--timeout", "15", "--conflict-exit-code", "74"])
+            .arg(join2(&dir, "checkout.lock"))
+            .arg(&exe)
+            .args([action, path, state])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| Err(failure(format!("spawn flock {}", io_fail(&e, "spawn", "flock", None).code.unwrap_or_default()))))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+        let status = child.wait().map_err(|e| Err(failure(e.to_string())))?;
+        let code = status.code();
+        if code == Some(0) {
+            return Ok(());
+        }
+        if code != Some(74) {
+            return Err(Err(failure("Working folder checkout did not complete")));
+        }
+        if Instant::now() >= give_up {
+            return Err(Ok(Busy(path.to_string())));
+        }
+    }
+}
+
+fn locked(path: &str, state: &str, input: &str, action: &str) -> R<()> {
+    match run_locked(path, state, input, action) {
+        Ok(()) => Ok(()),
+        Err(Ok(Busy(p))) => fail(format!("Another checkout still holds this working folder: {p}")),
+        Err(Err(e)) => Err(e),
+    }
+}
+
+fn read_stdin() -> R<String> {
+    let mut input = String::new();
+    let mut buf = [0u8; 65536];
+    let mut stdin = std::io::stdin();
+    loop {
+        let n = stdin.read(&mut buf).map_err(|e| failure(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        input.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if json::utf16_len(&input) > 32768 {
+            return fail("Working folder capability is too large");
+        }
+    }
+    Ok(input)
+}
+
+fn turn_files(encoded: &str) -> R<()> {
+    let request = json::parse(&String::from_utf8_lossy(&base64url(encoded))).map_err(failure)?;
+    let r = match request.as_obj() {
+        Some(o) => o.clone(),
+        None => return fail("Cannot read properties of null (reading 'root')"),
+    };
+    let root = text(&r, "root").unwrap_or_default();
+    let cwd = text(&r, "cwd").unwrap_or_default();
+    let bot = text(&r, "botId").unwrap_or_default();
+    let value = text(&r, "value").unwrap_or_default();
+    let op = text(&r, "op").unwrap_or_default();
+    guest_folder_dir(&root, ENGINE_FOLDER_STATE)?;
+    let tail = relative(&root, &cwd);
+    let bot_ok = {
+        let b = bot.as_bytes();
+        !b.is_empty() && b.len() <= 128 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+    };
+    if !bot_ok || cwd != resolve(&[&cwd]) || tail == ".." || tail.starts_with("../") || json::utf16_len(&value) > 256 {
+        return fail("Invalid working folder checkpoint");
+    }
+    let result = match op.as_str() {
+        "take" => {
+            let label = match field(&r, "label") {
+                Some(Json::Str(s)) => s,
+                Some(Json::Null) | None => "turn".to_string(),
+                Some(other) => json::stringify(&other),
+            };
+            match checkpoints::snapshot(&bot, &cwd, &label, &value) {
+                Some(h) => json::stringify(&Json::Str(h)),
+                None => "null".into(),
+            }
+        }
+        "diff" if value.len() == 40 && value.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) => {
+            match checkpoints::diff_working_tree(&bot, &cwd, &value) {
+                Some(d) => checkpoints::diff_json(&d),
+                None => "null".into(),
+            }
+        }
+        "release" => {
+            checkpoints::release(&bot, &cwd, &value);
+            "null".into()
+        }
+        _ => return fail("Invalid working folder checkpoint operation"),
+    };
+    out(&format!("{{\"result\":{result}}}"));
+    Ok(())
+}
+
+fn main_inner(args: &[String]) -> R<()> {
+    let action = args.get(1).map(|s| s.as_str()).unwrap_or("");
+    let path = args.get(2).cloned().unwrap_or_default();
+    let state = args.get(3).cloned().unwrap_or_else(|| ENGINE_FOLDER_STATE.to_string());
+    if action == "release-member" && !path.is_empty() {
+        let expected = json::parse(&String::from_utf8_lossy(&base64url(args.get(4).map(|s| s.as_str()).unwrap_or("")))).map_err(failure)?;
+        for (dependent, binding) in release::project_dependents(&path, &state)? {
+            locked(&dependent, &state, &binding, "locked")?;
+        }
+        let input = format!("{{\"release\":{}}}", json::stringify(&expected));
+        return locked(&path, &state, &input, "locked");
+    }
+    if action == "retire-empty" && !path.is_empty() {
+        match retire_empty(&path, &state, false, Arc::new(Progress::new(false))) {
+            Ok(true) => out("{\"ok\":true}"),
+            Ok(false) => out("{\"ok\":false,\"errno\":\"EIO\"}"),
+            Err(e) => out(&format!("{{\"ok\":false,\"errno\":{}}}", json::stringify(&Json::str(e.code.as_deref().unwrap_or("EIO"))))),
+        }
+        return Ok(());
+    }
+    if action == "turn-files" && !path.is_empty() && path.len() <= 16000 && path.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
+        return turn_files(&path);
+    }
+    if action == "flush-all" {
+        if !exists(ENGINE_FOLDER_STATE) {
+            return Ok(());
+        }
+        for name in read_dir_names(ENGINE_FOLDER_STATE)? {
+            if !valid_hash(&name) {
+                continue;
+            }
+            let file = join(&[ENGINE_FOLDER_STATE, &name, "grant.json"]);
+            if !exists(&file) {
+                continue;
+            }
+            let binding = read_obj(&file)?;
+            let bpath = binding_path(&binding);
+            if guest_folder_dir(&bpath, ENGINE_FOLDER_STATE)? != join2(ENGINE_FOLDER_STATE, &name) {
+                return fail("Invalid guest working folder registration");
+            }
+            match run_locked(&bpath, ENGINE_FOLDER_STATE, "", "save-locked") {
+                Ok(()) => {}
+                Err(Ok(_)) => {
+                    let _ = std::io::stderr().write_all(format!("skipped a working folder another checkout holds; its saved copy stays in durable storage: {bpath}\n").as_bytes());
+                }
+                Err(Err(e)) => return Err(e),
+            }
+        }
+        return Ok(());
+    }
+    if !["locked", "save-locked", "hydrate", "checkpoint"].contains(&action) || path.is_empty() {
+        return fail("Unknown working folder operation");
+    }
+    let input = read_stdin()?;
+    if action == "locked" || action == "save-locked" {
+        let file = join2(&guest_folder_dir(&path, &state)?, "grant.json");
+        if input.is_empty() {
+            if !exists(&file) {
+                return Ok(());
+            }
+            if lstat_or_none(&path)?.is_none() && retire_empty(&path, &state, true, Arc::new(Progress::new(false)))? {
+                return Ok(());
+            }
+        }
+        let payload = if input.is_empty() { None } else { Some(json::parse(&input).map_err(failure)?) };
+        let release = payload.as_ref().and_then(|p| p.as_obj()).and_then(|o| field(o, "release")).filter(|r| r.truthy());
+        if let Some(r) = release {
+            let ro = r.as_obj().cloned();
+            let uri = ro.as_ref().and_then(|o| text(o, "uri")).unwrap_or_default();
+            let guest = ro.as_ref().and_then(|o| text(o, "guest")).unwrap_or_default();
+            release::release_guest_project(&path, &state, &uri, &guest, &data_root())?;
+            out("{\"released\":true}");
+            return Ok(());
+        }
+        let binding = match &payload {
+            Some(p) => {
+                let o = p.as_obj().cloned();
+                let get = |k: &str| o.as_ref().and_then(|o| field(o, k));
+                let grant = match get("grant") {
+                    Some(g) if !matches!(g, Json::Null) => g,
+                    _ => p.clone(),
+                };
+                let mut pairs: Vec<(&str, Json)> = vec![("path", Json::str(&path)), ("grant", grant)];
+                if let Some(a) = get("aliases") {
+                    pairs.push(("aliases", a));
+                }
+                if let Some(l) = get("linkProjects") {
+                    pairs.push(("linkProjects", l));
+                }
+                json::obj(pairs)
+            }
+            None => read_obj(&file)?,
+        };
+        let progress = Arc::new(Progress::new(true));
+        let receipt = sync_folder(&binding, &state, progress, &data_root(), action == "save-locked")?;
+        out(&receipt.text());
+        Ok(())
+    } else {
+        locked(&path, &state, &input, "locked")
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Err(e) = main_inner(&args) {
+        let _ = std::io::stderr().write_all(format!("{}\n", e.message).as_bytes());
+        std::process::exit(1);
+    }
+}

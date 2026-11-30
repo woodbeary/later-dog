@@ -32,7 +32,27 @@ export function ensureNativeRuns(database: DatabaseSync): void {
   database.prepare("UPDATE native_run_events SET json = 'null' WHERE json != 'null'").run();
 }
 
+interface LiveRuns {
+  runs: Map<string, NativeRun[]>;
+  everyThread: boolean;
+  changed: Set<string>;
+  delete(threadId: string): void;
+}
+const liveRuns = new WeakMap<DatabaseSync, LiveRuns>();
+const liveRunsOf = (database: DatabaseSync): LiveRuns => {
+  let known = liveRuns.get(database);
+  if (!known) {
+    const runs = new Map<string, NativeRun[]>();
+    const changed = new Set<string>();
+    known = { runs, everyThread: false, changed, delete(threadId) { runs.delete(threadId); changed.add(threadId); } };
+    liveRuns.set(database, known);
+  }
+  return known;
+};
+const LIVE = "json_extract(json, '$.observation') = 'live'";
+
 export function deleteNativeRuns(database: DatabaseSync, threadId: string): void {
+  liveRunsOf(database).delete(threadId);
   database.prepare("DELETE FROM native_run_events WHERE run_id IN (SELECT id FROM native_runs WHERE thread_id = ?)").run(threadId);
   database.prepare("DELETE FROM native_run_items WHERE run_id IN (SELECT id FROM native_runs WHERE thread_id = ?)").run(threadId);
   database.prepare("DELETE FROM native_runs WHERE thread_id = ?").run(threadId);
@@ -46,6 +66,7 @@ const readRun = (database: DatabaseSync, id: string): NativeRun | undefined => {
 };
 
 const saveRun = (database: DatabaseSync, run: NativeRun): void => {
+  liveRunsOf(database).delete(run.threadId);
   database.prepare("INSERT INTO native_runs(id, thread_id, started_at, json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json")
     .run(run.id, run.threadId, run.startedAt, JSON.stringify(run));
 };
@@ -59,7 +80,28 @@ export class NativeRunStore {
   }
 
   live(threadId: string): NativeRun[] {
-    return this.access.read(database => (database.prepare("SELECT json FROM native_runs WHERE thread_id = ? AND json_extract(json, '$.observation') = 'live' ORDER BY started_at DESC, id DESC").all(threadId) as Array<{ json: string }>).map(row => JSON.parse(row.json) as NativeRun));
+    return this.access.read(database => {
+      const known = liveRunsOf(database);
+      const remembered = known.runs.get(threadId);
+      if (remembered) return [...remembered];
+      if (!database.isTransaction && !known.everyThread) {
+        for (const row of database.prepare(`SELECT thread_id, json FROM native_runs WHERE ${LIVE} ORDER BY started_at DESC, id DESC`).all() as Array<{ thread_id: string; json: string }>) {
+          const list = known.runs.get(row.thread_id) ?? [];
+          list.push(JSON.parse(row.json) as NativeRun);
+          known.runs.set(row.thread_id, list);
+        }
+        known.everyThread = true;
+        known.changed.clear();
+        return [...(known.runs.get(threadId) ?? [])];
+      }
+      if (known.everyThread && !known.changed.has(threadId)) return [];
+      const runs = (database.prepare(`SELECT json FROM native_runs WHERE thread_id = ? AND ${LIVE} ORDER BY started_at DESC, id DESC`).all(threadId) as Array<{ json: string }>).map(row => JSON.parse(row.json) as NativeRun);
+      if (!database.isTransaction) {
+        known.runs.set(threadId, runs);
+        known.changed.delete(threadId);
+      }
+      return [...runs];
+    });
   }
 
   list(threadId: string, before?: string, limit = 30): NativeRunList {
@@ -160,12 +202,12 @@ export class NativeRunStore {
 
   recoverInterrupted(now = Date.now()): void {
     this.access.write(database => {
-      const rows = database.prepare("SELECT json FROM native_runs WHERE json_extract(json, '$.observation') = 'live' OR json_extract(json, '$.state') IN ('running', 'waiting', 'paused')").all() as Array<{ json: string }>;
+      const rows = database.prepare("SELECT json FROM native_runs WHERE json_extract(json, '$.observation') IN ('live', 'partial') OR json_extract(json, '$.state') IN ('running', 'waiting', 'paused')").all() as Array<{ json: string }>;
       const threads = new Set<string>();
       for (const row of rows) {
         const run = JSON.parse(row.json) as NativeRun;
         threads.add(run.threadId);
-        if (run.observation === "live") run.observation = "interrupted";
+        if (run.observation === "live" || run.observation === "partial") run.observation = "interrupted";
         run.currentActivity = undefined;
         run.revision += 1;
         if (openState(run.state)) { run.state = "stopped"; run.endedAt ??= now; }

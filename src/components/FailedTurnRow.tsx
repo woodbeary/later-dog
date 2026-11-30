@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { api } from "@/lib/api";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import type { InstanceInfo, Message } from "@/state/store";
 import { dogIn, useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
@@ -109,7 +111,51 @@ function PlaceFailedRow({ place, botId, threadId, onRetry }: {
   return <ErrorRow message={view.line} action={view.action && onClick ? { label: view.action.label, onClick } : null} />;
 }
 
-export function FailedTurnRow({ tool, engine, onRetry, botId, threadId }: {
+function StartFreshRow({ tool, botId, threadId, messageId }: {
+  tool: NonNullable<Message["tool"]>;
+  botId: string;
+  threadId: string;
+  messageId: string;
+}) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const startFresh = async () => {
+    if (sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      await api(`/api/bots/${encodeURIComponent(botId)}/start-fresh`, { method: "POST", body: JSON.stringify({ threadId, messageId }) });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("chat.startFresh.error"));
+      setSending(false);
+    }
+  };
+  const said = failedTurnCause(tool.name) ?? tool.name;
+  return <ErrorRow message={error ?? tool.detail ?? said} headline={error ? undefined : tool.detail ? said : undefined}
+    action={sending && !error ? null : { label: t("chat.startFresh"), onClick: () => void startFresh() }} />;
+}
+
+export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageId }: {
+  tool: NonNullable<Message["tool"]>;
+  engine: InstanceInfo | undefined;
+  onRetry?: () => void;
+  botId?: string;
+  threadId?: string;
+  messageId?: string;
+}) {
+  if (tool.startFresh && botId && threadId && messageId) return <StartFreshRow tool={tool} botId={botId} threadId={threadId} messageId={messageId} />;
+  const row = <FailedTurnRowBody tool={tool} engine={engine} onRetry={onRetry} botId={botId} threadId={threadId} />;
+  if (!tool.repeats || tool.repeats.count < 2) return row;
+  const time = new Date(tool.repeats.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return (
+    <div data-failed-repeats={tool.repeats.count}>
+      {row}
+      <p className="mt-1 pl-3 text-[12px] text-ink-secondary">{t("chat.repeats", { count: tool.repeats.count, time })}</p>
+    </div>
+  );
+}
+
+function FailedTurnRowBody({ tool, engine, onRetry, botId, threadId }: {
   tool: NonNullable<Message["tool"]>;
   engine: InstanceInfo | undefined;
   onRetry?: () => void;

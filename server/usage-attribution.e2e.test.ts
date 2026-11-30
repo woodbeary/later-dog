@@ -89,7 +89,7 @@ posixOnly("usage attribution e2e", () => {
             environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
-          acp: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
+          acp: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang", FAKE_ACP_DUMP: join(home, "acp-dump"), FAKE_ACP_DUMP_PROMPT: "1" }, config: { cli: FAKE_ACP, fullAuto: true } },
           acpHappy: { driver: "grokAgent", config: { cli: FAKE_ACP, fullAuto: true } },
           codexRace: {
             driver: "codex",
@@ -150,8 +150,11 @@ posixOnly("usage attribution e2e", () => {
 
   it("a queued message leaves the running turn with its starter, and its own turn is booked to its sender", async () => {
     const bot = await newBot("acp", "fake-model");
+    const reachedEngine = join(home, "acp-dump.prompt.json");
+    rmSync(reachedEngine, { force: true });
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "owner's work" })).status).toBe(202);
     await waitFor(async () => (await getBot(bot.id)).busy === true, "the owner's turn to start");
+    await waitFor(() => existsSync(reachedEngine), "the owner's turn to reach the engine");
     const asPaired = await asPerson();
     const queued = await asPaired("POST", `/api/bots/${bot.id}/messages`, { text: "person's follow-up" });
     expect(queued.body.queued).toBe(true);

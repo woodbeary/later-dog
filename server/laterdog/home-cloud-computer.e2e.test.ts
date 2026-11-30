@@ -105,7 +105,7 @@ it("a new dog on a home whose cloud computers aren't ready yet still answers on 
     "the dog's reply",
   );
   expect(messages.filter((row) => String(row.tool?.name ?? "").startsWith("error:"))).toEqual([]);
-  const launched = JSON.parse(readFileSync(dump(), "utf8")) as { systemPrompt: string | null; mcpConfig: { mcpServers?: Record<string, unknown> } | null };
-  expect(launched.systemPrompt).toContain("cloud computer isn't ready yet");
+  const launched = JSON.parse(readFileSync(dump(), "utf8")) as { systemPrompt: string | null; prompt: unknown; mcpConfig: { mcpServers?: Record<string, unknown> } | null };
+  expect(JSON.stringify(launched.prompt)).toContain("cloud computer isn't ready yet");
   expect(launched.mcpConfig?.mcpServers ?? {}).not.toHaveProperty("computer");
 }, 60_000);

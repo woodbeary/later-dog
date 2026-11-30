@@ -95,7 +95,7 @@ beforeAll(async () => {
   config.signIn = { admins: ["admin@fixture.test"], members: ["member@fixture.test"] };
   config.composio = { apiKey: "ak_isolated_fixture", userId: "fixture-user", sessionId: "fixture-session" };
   config.instances.activityFixture = { ...config.instances.claude, displayName: "Exact task activity fixture",
-    environment: { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: join(fixture.info.dataDir, "activity-release") } };
+    environment: { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: join(fixture.info.dataDir, "activity-release"), FAKE_CLAUDE_PROMPTS: join(fixture.info.dataDir, "activity-prompts.jsonl") } };
   writeFileSync(configFile, JSON.stringify(config));
   const sessions = new SessionRegistry({ file: join(fixture.info.dataDir, "sessions.json"),
     emailScopes: email => email === "admin@fixture.test" ? ["admin", "client"] : ["client"] });
@@ -284,9 +284,13 @@ it("settles only the source task after approval or Stop, leaving the selected si
     await api("PATCH", `/api/bots/${b.id}/tasks/${b.threadId}`, { modelSelection: { instanceId: "activityFixture", model: "claude-sonnet-5" } });
     const sibling = await api("POST", `/api/bots/${b.id}/tasks`, { title: "Selected idle sibling" });
     const siblingId = sibling.body.task.threadId;
+    const prompts = join(fixture.info.dataDir, "activity-prompts.jsonl");
+    const reached = () => existsSync(prompts) ? readFileSync(prompts, "utf8").split("\n").filter(Boolean).length : 0;
+    const before = reached();
     expect((await api("POST", `/api/bots/${b.id}/messages`, { text: "WAIT_FOR_ACTIVITY_FIXTURE", threadId: b.threadId })).status).toBe(202);
     const state = async () => (await api("GET", "/api/bots")).body.bots.find((row: any) => row.id === b.id);
     await expect.poll(async () => (await state()).tasks.find((row: any) => row.threadId === b.threadId).busy).toBe(true);
+    await expect.poll(reached, { timeout: 10_000 }).toBe(before + 1);
     const token = await mint(b.id, b.threadId);
     const held = relay(token, "GMAIL_SEND_EMAIL");
     const card = await pending(b.threadId);

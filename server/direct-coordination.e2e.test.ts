@@ -343,8 +343,10 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
   const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
   expect(leadTurns.map((turn: any) => turn.threadId)).toEqual([main, main, main]);
   for (const [index, brief] of briefs.entries()) expect(leadTurns[index].prompt.message.content).toContain(brief);
-  expect(leadTurns.every((turn: any) => turn.system.includes("Do the request below in this conversation"))).toBe(true);
-  expect(leadTurns.every((turn: any) => turn.system.includes("A no from the person stays a no."))).toBe(true);
+  for (const rule of ["Do the request below in this conversation", "A no from the person stays a no."]) {
+    expect(told(leadTurns[0])).toContain(rule);
+    expect(leadTurns.slice(1).every((turn: any) => told(turn).includes(rule) || told(turn).includes("sections not listed here still hold as last given"))).toBe(true);
+  }
   expect(leadTurns.every((turn: any) => turn.snapshotMode === "off")).toBe(true);
   for (const brief of briefs) expect(leadTurns.every((turn: any) => !turn.system.includes(brief))).toBe(true);
   const receipts = sendReceipts(f, f.chief.id);
@@ -549,6 +551,7 @@ it("parks a message behind outstanding teammate work when the bot opts in, then 
   await f.api(`/api/bots/${f.chief.id}`, { parkDirectMessages: true }, "PATCH");
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.parentId)?.status, { timeout: 15_000 }).toBe("running");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === f.chief.id).busy, { timeout: 15_000 }).toBe(false);
   const assignment = f.nodes().find((node: any) => node.parentId);
 
   const receipt = await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Also make sure the export is UTF-8.", threadId: f.chief.activeTaskId });
@@ -720,4 +723,131 @@ it("forwards a child's credential card to its delegator and retains Needs you af
     await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 20_000 }).toBe("completed");
     expect((await f.messages(f.lead.activeTaskId)).filter((m: any) => m.secret)).toHaveLength(1);
   } finally { stream.close(); }
+}), 90_000);
+
+it("answers the person as a normal reply when they write into a teammate's request, and still reports back", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  const answer = "PERSON_FACING The export is built and it is UTF-8.";
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: answer };
+  const stream = await openSse(`${f.session.info.url}/api/events`);
+  try {
+    await f.start();
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    const receipt = await f.api(`/api/bots/${f.lead.id}/messages`, { text: "Is the export UTF-8?", threadId: f.lead.activeTaskId });
+    expect(receipt.steered).toBe(true);
+    writeFileSync(gate, "go");
+    expect((await f.wait()).status).toBe("settled");
+    const lead = await f.messages(f.lead.activeTaskId);
+    const reply = lead.find((m: any) => m.role === "bot" && m.text === answer);
+    expect(reply).toBeDefined();
+    expect(reply.roomRequest).toBeUndefined();
+    const report = (await f.messages(f.chief.activeTaskId)).find((m: any) => m.roomRequest?.phase === "result");
+    expect(report).toMatchObject({ from: { botId: f.lead.id }, tool: { ok: true, output: answer } });
+    await expect.poll(() => stream.frames.some((frame: any) => frame.kind === "notify" && frame.notification?.botId === f.lead.id &&
+      String(frame.notification?.body ?? "").includes("PERSON_FACING")), { timeout: 10_000 }).toBe(true);
+  } finally {
+    stream.close();
+    writeFileSync(gate, "go");
+  }
+}), 60_000);
+
+it("keeps the person's answer out of the exchange when the sender asked for no reply", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  const answer = "PERSON_FACING Nothing else is live yet.";
+  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "FYI the CSV export shipped", reply: "none" } }], reply: "Told Engineering" };
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: answer };
+  try {
+    await f.start();
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    const receipt = await f.api(`/api/bots/${f.lead.id}/messages`, { text: "What's live now?", threadId: f.lead.activeTaskId });
+    expect(receipt.steered).toBe(true);
+    writeFileSync(gate, "go");
+    await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 20_000 }).toBe("completed");
+    const reply = (await f.messages(f.lead.activeTaskId)).find((m: any) => m.role === "bot" && m.text === answer);
+    expect(reply).toBeDefined();
+    expect(reply.roomRequest).toBeUndefined();
+    const exchange = (await f.api("/api/bots")).groups.find((g: any) => g.memberIds.includes(f.chief.id) && g.memberIds.includes(f.lead.id));
+    await expect.poll(async () => (await f.messages(exchange.threadId)).length, { timeout: 10_000 }).toBe(2);
+    const lines = await f.messages(exchange.threadId);
+    expect(lines.some((m: any) => String(m.text ?? "").includes("PERSON_FACING"))).toBe(false);
+    expect(lines.at(-1)).toMatchObject({ kind: "activity", from: { botId: f.lead.id }, tool: { name: "Engineering lead done", ok: true } });
+    await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((m: any) => m.tool?.name === "Engineering lead done"), { timeout: 10_000 }).toBe(true);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 60_000);
+
+it("reads teammates' messages that queued behind the person's turn in one digest turn after it", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_ONE the CSV export shipped", reply: "none" } }], reply: "Told Engineering" };
+  f.plan[f.specialist.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_TWO review lane is done", reply: "none" } }], reply: "Told the lead" };
+  f.plan[f.lead.id] = { turns: [{ readyFile: ready, gateFile: gate, reply: "PERSON_FIRST here is the status" }, { reply: "DIGEST_READ both noted" }] };
+  f.save();
+  try {
+    await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "What's the status?");
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Tell Engineering the export shipped.");
+    await f.cli("send", "--bot", f.specialist.id, "--task", f.specialist.activeTaskId, "--text", "Tell the lead the review is done.");
+    await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id && n.status === "queued").length, { timeout: 20_000 }).toBe(2);
+    writeFileSync(gate, "go");
+    await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id).map((n: any) => n.status).join(), { timeout: 30_000 }).toBe("completed,completed");
+    const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
+    expect(leadTurns).toHaveLength(2);
+    const digest = told(leadTurns[1]);
+    expect(digest).toContain("2 teammate messages");
+    expect(digest).toContain("DIGEST_ONE");
+    expect(digest).toContain("DIGEST_TWO");
+    const lead = await f.messages(f.lead.activeTaskId);
+    expect(lead.filter((m: any) => m.roomRequest?.phase === "request").map((m: any) => m.from?.botId).sort()).toEqual([f.chief.id, f.specialist.id].sort());
+    expect(lead.some((m: any) => /^Read 2 messages together from (Clive, Reviewer|Reviewer, Clive)$/.test(String(m.tool?.name ?? "")))).toBe(true);
+    const personReply = lead.findIndex((m: any) => m.text === "PERSON_FIRST here is the status");
+    const firstRequest = lead.findIndex((m: any) => m.roomRequest?.phase === "request");
+    expect(personReply).toBeGreaterThanOrEqual(0);
+    expect(firstRequest).toBeGreaterThan(personReply);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 90_000);
+
+it("answers busy with a reason when a teammate's inbox is full", () => fixture(async f => {
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: "busy lead" };
+  f.plan[f.chief.id] = { steps: Array.from({ length: 21 }, (_, index) => ({ ...(index === 20 ? { expectError: true } : {}), arguments: { bot_ids: [f.lead.id], message: `FYI number ${index}`, reply: "none" } })), reply: "Sent" };
+  f.save();
+  try {
+    await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "Hold on.");
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.start();
+    expect((await f.wait()).status).toBe("settled");
+    const steps = f.evidence().find((turn: any) => turn.botId === f.chief.id).evidence.filter((entry: any) => entry.step);
+    const refused = steps.at(-1).response.result;
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/busy: you already have 20 messages waiting for Engineering lead/);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 90_000);
+
+it("clears a forwarded Needs you once the request behind it is gone, even with the card left open", () => fixture(async f => {
+  f.plan[f.lead.id] = { turns: [
+    { steps: [{ tool: "request_credential", arguments: { credential_id: "openaiImageApiKey", reason: "Fixture credential" } }], reply: "Waiting for the credential" },
+    { reply: "Continued" },
+  ] };
+  await f.start();
+  await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 20_000 }).toBe("needs-you");
+  const chiefTask = async () => (await f.api("/api/bots?messages=0")).bots.find((b: any) => b.id === f.chief.id).tasks.find((t: any) => t.threadId === f.chief.activeTaskId);
+  await expect.poll(async () => (await chiefTask()).activity, { timeout: 10_000 }).toBe("waiting-on-you");
+  const proxy = (await f.messages(f.chief.activeTaskId)).find((m: any) => m.needsYou);
+  await f.api(`/api/bots/${f.lead.id}`, {}, "DELETE");
+  await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status ?? "gone", { timeout: 20_000 }).not.toBe("needs-you");
+  await expect.poll(async () => {
+    const task = await chiefTask();
+    return [task.activity, task.work?.kind];
+  }, { timeout: 15_000 }).not.toContain("waiting-on-you");
+  expect((await chiefTask()).work?.kind).not.toBe("needs-you");
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).find((m: any) => m.id === proxy.id)?.needsYou?.status, { timeout: 10_000 }).not.toBe("waiting");
 }), 90_000);

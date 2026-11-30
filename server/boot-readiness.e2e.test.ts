@@ -103,7 +103,7 @@ it("starts the words a later start restored before a message sent while the engi
   const first = await boot(home);
   const [starter] = (await first.get("/api/bots?messages=0")).bots;
   await first.stop();
-  const db = new DatabaseSync(join(home, "messages.db"));
+  const db = new DatabaseSync(join(home, "home-state.db"));
   try {
     db.prepare("INSERT INTO chat_followups(id, kind, owner_id, thread_id, send_id, status, payload) VALUES (?, 'bot', ?, ?, NULL, 'pending', ?)")
       .run("queued_before_restart", starter.id, starter.threadId, JSON.stringify({ text: "Queued before the restart" }));

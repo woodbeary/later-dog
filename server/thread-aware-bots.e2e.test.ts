@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
 import { openSse } from "./testing/sse.ts";
+import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -52,8 +53,8 @@ const promptsOf = (threadId: string): any[] => {
   }
 };
 const liveToken = async (threadId: string): Promise<Record<string, string>> => {
-  await expect.poll(() => dumpOf(threadId)?.mcpConfig?.mcpServers?.agents?.env?.LATERDOG_COMMS_TOKEN, { timeout: 15_000 }).toBeTruthy();
-  return { authorization: `Bearer ${dumpOf(threadId)!.mcpConfig.mcpServers.agents.env.LATERDOG_COMMS_TOKEN}` };
+  await expect.poll(() => agentsToken(dumpOf(threadId)?.mcpConfig?.mcpServers?.agents), { timeout: 15_000 }).toBeTruthy();
+  return { authorization: `Bearer ${agentsToken(dumpOf(threadId)!.mcpConfig.mcpServers.agents)}` };
 };
 const heldTurn = async (bot: { id: string; threadId: string }, text: string): Promise<Record<string, string>> => {
   await expect.poll(async () => Boolean((await botState(bot.id))?.busy), { timeout: 15_000 }).toBe(false);
@@ -66,6 +67,7 @@ const heldTurn = async (bot: { id: string; threadId: string }, text: string): Pr
 };
 const bots = async () => (await api("GET", "/api/bots?messages=0")).body.bots as any[];
 const botState = async (botId: string) => (await bots()).find((bot) => bot.id === botId);
+const homeIdle = async () => (await bots()).every((bot) => !bot.busy && !(bot.tasks ?? []).some((task: any) => task.busy));
 const taskOf = async (botId: string, threadId: string) => (await botState(botId))?.tasks.find((task: any) => task.threadId === threadId);
 const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages as any[];
 const handoffs = (): any[] => {
@@ -122,18 +124,20 @@ beforeAll(async () => {
     "let decided = false;",
     'let held = "";',
     'real.on("data", (chunk) => {',
-    "  if (decided) { relay.write(chunk); return; }",
     "  held += chunk;",
-    '  const nl = held.indexOf("\\n");',
-    "  if (nl === -1) return;",
-    "  const marker = /\\[\\[gate:([\\w-]+)\\]\\]/.exec(held.slice(0, nl).replace(/<system-reminder>.*?<\\/system-reminder>/, \"\"));",
-    '  const key = marker?.[1] ?? thread ?? "peer";',
-    `  process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(gates)}, key + ".gate");`,
-    `  process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(gates)}, key + ".json");`,
-    `  process.env.FAKE_CLAUDE_PROMPTS = join(${JSON.stringify(gates)}, key + ".prompts.jsonl");`,
-    "  decided = true;",
-    "  relay.write(held);",
-    '  held = "";',
+    "  for (let nl = held.indexOf(\"\\n\"); nl !== -1; nl = held.indexOf(\"\\n\")) {",
+    "    const line = held.slice(0, nl + 1);",
+    "    held = held.slice(nl + 1);",
+    "    if (!decided || line.includes('\"type\":\"user\"')) {",
+    "      const marker = /\\[\\[gate:([\\w-]+)\\]\\]/.exec(line.replace(/<system-reminder>.*?<\\/system-reminder>/, \"\"));",
+    '      const key = marker?.[1] ?? thread ?? "peer";',
+    `      process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(gates)}, key + ".gate");`,
+    `      process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(gates)}, key + ".json");`,
+    `      process.env.FAKE_CLAUDE_PROMPTS = join(${JSON.stringify(gates)}, key + ".prompts.jsonl");`,
+    "      decided = true;",
+    "    }",
+    "    relay.write(line);",
+    "  }",
     "});",
     'real.on("end", () => relay.end());',
     'process.env.FAKE_CLAUDE_MODE = "slow";',
@@ -319,8 +323,9 @@ describe("coordinate_bots on a teammate", () => {
       release(pm.threadId);
       await expect.poll(async () => (await botState(pm.id)).busy, { timeout: 15_000 }).toBe(false);
     } finally {
-      expect((await api("PUT", "/api/config", { signIn: { admins: [], members: [] } })).status).toBe(200);
       await cleanup([pm.id, qa.id]);
+      await expect.poll(homeIdle, { timeout: 30_000 }).toBe(true);
+      expect((await api("PUT", "/api/config", { signIn: { admins: [], members: [] } })).status).toBe(200);
     }
   }, 60_000);
 
@@ -333,7 +338,9 @@ describe("coordinate_bots on a teammate", () => {
       expect((await api("POST", `/api/bots/${qa.id}/tasks/${qa.threadId}`, {})).status).toBe(200);
       rmSync(join(gates, `${hold.threadId}.gate`), { force: true });
       rmSync(join(gates, `${hold.threadId}.json`), { force: true });
-      expect((await api("POST", `/api/bots/${qa.id}/messages`, { text: "Hold the slot.", threadId: hold.threadId })).status).toBe(202);
+      const holding = await api("POST", `/api/bots/${qa.id}/messages`, { text: "Hold the slot.", threadId: hold.threadId });
+      expect(holding.status).toBe(202);
+      expect(holding.body.queued, JSON.stringify(holding.body)).toBeUndefined();
       await expect.poll(async () => (await taskOf(qa.id, hold.threadId))?.busy, { timeout: 15_000 }).toBe(true);
       const token = await heldTurn(pm, "Hand it to QA.");
       const opened = await coordinated(token, qa.id, "Test it.");

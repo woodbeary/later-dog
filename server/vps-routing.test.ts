@@ -493,9 +493,13 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       expect(sent.status).toBe(202);
       await until(async () => (await botById(bot.id))?.busy === true, "the gated turn");
 
-      const aliasChange = await api("PUT", "/api/config", { vps: { sshAlias: "other-vps" } });
-      expect(aliasChange.status).toBe(409);
-      expect(aliasChange.body.error).toMatch(/active VPS turn/);
+      let aliasChange: Awaited<ReturnType<typeof api>> | undefined;
+      await until(async () => {
+        aliasChange = await api("PUT", "/api/config", { vps: { sshAlias: "other-vps" } });
+        return aliasChange.status !== 409 || /active VPS turn/.test(aliasChange.body.error);
+      }, "the turn holding the VPS");
+      expect(aliasChange!.status).toBe(409);
+      expect(aliasChange!.body.error).toMatch(/active VPS turn/);
       expect((await api("PATCH", `/api/bots/${bot.id}`, { cloudBackend: "box" })).status).toBe(409);
 
       writeFileSync(gateFile, "open");

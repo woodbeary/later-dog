@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlanProviderRow } from "../plan-usage.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import {
-  AccountBattery, DEFAULT_REST_MS, USAGE_REFRESH_WAIT_MS, batteryEnabled, creditsNotice, homeNotice, pastPlan, chosenModelOn, crossEngineNotice, engineName, selectionOnAccount, batterySequence, batteryOrder, checkBatteryConfig, effectiveOrder, limitRowToReplace, percentLeft, planResetAt, recharges, resetLabel, routeSelection, usedUpRest,
+  AccountBattery, AccountTroubles, DEFAULT_REST_MS, earlierTrouble, foldedTroubleTool, troubleKind, USAGE_REFRESH_WAIT_MS, batteryEnabled, creditsNotice, homeNotice, pastPlan, chosenModelOn, crossEngineNotice, engineName, selectionOnAccount, batterySequence, batteryOrder, checkBatteryConfig, effectiveOrder, limitRowToReplace, percentLeft, planResetAt, recharges, resetLabel, routeSelection, usedUpRest,
   routedNotice, switchNotice, withoutAccount,
   type AccountBatteryConfig, type BatteryAccount, type Rest,
 } from "./account-battery.ts";
@@ -120,7 +120,7 @@ describe("settings", () => {
     expect(checkBatteryConfig({ enabled: true, order: { codex: ["chatgpt-b", "chatgpt"] } }, [...ACCOUNTS, ...codex]))
       .toEqual({ ok: true, config: { enabled: true, order: { codex: ["chatgpt-b", "chatgpt"] } } });
     expect(checkBatteryConfig({ enabled: true, order: { codex: ["claude"] } }, [...ACCOUNTS, ...codex])).toMatchObject({ ok: false, error: expect.stringContaining("claude") });
-    expect(checkBatteryConfig({ enabled: true, order: { grokAgent: ["grok"] } }, ACCOUNTS)).toMatchObject({ ok: false, error: expect.stringMatching(/Claude and Codex accounts only/) });
+    expect(checkBatteryConfig({ enabled: true, order: { grokAgent: ["grok"] } }, ACCOUNTS)).toMatchObject({ ok: false, error: expect.stringMatching(/Claude, ChatGPT, Antigravity and Gemini accounts only/) });
     expect(checkBatteryConfig({ enabled: true, order: { claudeAgent: ["claudeApi"] } }, [...ACCOUNTS, account("claudeApi", { eligible: false })]))
       .toMatchObject({ ok: false, error: expect.stringContaining("claudeApi") });
     expect(checkBatteryConfig({ enabled: false, order: {} }, ACCOUNTS)).toEqual({ ok: true, config: { enabled: false, order: {} } });
@@ -478,6 +478,7 @@ describe("AccountBattery", () => {
       routed: {},
       fromNextMessage: {},
       ranModel: {},
+      troubles: {},
     });
   });
 
@@ -1019,5 +1020,61 @@ describe("keeping going across engines", () => {
     expect(battery.route(dog, accounts, "thread-1")).toEqual({ instanceId: "chatgpt", model: "gpt-5.5-mini" });
     expect(battery.route(dog, accounts, "thread-2")).toEqual({ instanceId: "chatgpt", model: "gpt-5.5" });
     expect(battery.arrive("thread-1", dog, "chatgpt", accounts)).toBeUndefined();
+  });
+});
+
+describe("repeated account failures", () => {
+  it("names the kind of trouble from the failure", () => {
+    expect(troubleKind({ quota: { kind: "weekly" }, message: "x" })).toBe("usage_limit");
+    expect(troubleKind({ setup: true, message: "anything" })).toBe("sign_in");
+    expect(troubleKind({ message: "jacob needs signing in again. No prompt was sent." })).toBe("sign_in");
+    expect(troubleKind({ message: "API Error: 429 rate_limit_error" })).toBe("rate_limit");
+    expect(troubleKind({ message: "API Error: 529 Overloaded" })).toBe("overloaded");
+    expect(troubleKind({ message: "The working folder did not answer in time" })).toBeUndefined();
+  });
+
+  it("keeps one entry per account and kind with a count and the chats it hit, until the account works again", () => {
+    let now = Date.parse("2026-11-29T22:00:00Z");
+    const troubles = new AccountTroubles(() => now);
+    troubles.note("jacob", "sign_in", "chat-a", "jacob needs signing in again.");
+    now += 60_000;
+    troubles.note("jacob", "sign_in", "chat-b");
+    troubles.note("jacob", "sign_in", "chat-a");
+    troubles.note("jacob", "rate_limit", "chat-a");
+    troubles.note("daniel", "usage_limit", "chat-c");
+    const shown = troubles.shown();
+    expect(shown.jacob).toEqual([
+      { kind: "sign_in", count: 3, chats: 2, since: "2026-11-29T22:00:00.000Z", last: "2026-11-29T22:01:00.000Z", detail: "jacob needs signing in again." },
+      { kind: "rate_limit", count: 1, chats: 1, since: "2026-11-29T22:01:00.000Z", last: "2026-11-29T22:01:00.000Z" },
+    ]);
+    expect(shown.daniel).toHaveLength(1);
+    expect(troubles.clear("jacob")).toBe(true);
+    expect(troubles.shown().jacob).toBeUndefined();
+    expect(troubles.clear("jacob")).toBe(false);
+  });
+
+  it("shows the entries in the battery status and clears them when a turn on that account works", () => {
+    const battery = new AccountBattery({ config: () => undefined });
+    battery.noteTrouble("jacob", "sign_in", "chat-a");
+    battery.noteTrouble("jacob", "sign_in", "chat-b");
+    expect(battery.status([]).troubles?.jacob?.[0]).toMatchObject({ kind: "sign_in", count: 2, chats: 2 });
+    battery.recovered("jacob");
+    expect(battery.status([]).troubles).toEqual({});
+  });
+
+  it("folds the chat's earlier line for the same account and kind into the new one with a count", () => {
+    const row = (id: string, at: number, tool: object, extra: object = {}) => ({ id, role: "bot", kind: "activity", at, tool, ...extra });
+    const limit = row("l1", 100, { name: "error: jacob hit its weekly limit", ok: false, quota: { instanceId: "jacob" } });
+    const path = [{ id: "u1", role: "user", kind: "text", at: 90 }, limit, { id: "u2", role: "user", kind: "text", at: 110 }];
+    const first = earlierTrouble(path, "jacob", "usage_limit");
+    expect(first?.row.id).toBe("l1");
+    expect(first?.repeats).toEqual({ count: 2, since: 100, kind: "usage_limit", instanceId: "jacob" });
+    const repeated = row("l2", 120, { name: "error: jacob hit its weekly limit", ok: false, repeats: first!.repeats });
+    expect(earlierTrouble([...path, repeated], "jacob", "usage_limit")?.repeats).toEqual({ count: 3, since: 100, kind: "usage_limit", instanceId: "jacob" });
+    expect(earlierTrouble(path, "daniel", "usage_limit")).toBeUndefined();
+    expect(earlierTrouble(path, "jacob", "sign_in")).toBeUndefined();
+    const worked = { id: "ok", role: "bot", kind: "text", at: 105, turnSucceeded: true };
+    expect(earlierTrouble([path[0]!, limit, worked, path[2]!], "jacob", "usage_limit")).toBeUndefined();
+    expect(foldedTroubleTool(limit.tool)).toEqual({ name: "jacob hit its weekly limit", ok: true, statusLine: "folded" });
   });
 });

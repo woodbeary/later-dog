@@ -7,6 +7,7 @@ import {
   parseConnectorAllowedToolsEnv,
   parseConnectorServiceSlugsEnv,
 } from "./connector-advertisement.ts";
+import { sharedConnectionText } from "./laterdog/shared-needs.ts";
 
 type Json = Record<string, unknown>;
 
@@ -153,7 +154,12 @@ function connectorAdds(args: unknown): ConnectorRequest[] {
   return requests;
 }
 
-async function showConnectorCards(items: ConnectorRequest[]): Promise<void> {
+interface ConnectorCardsShown {
+  sharedWith?: string;
+  labels?: string[];
+}
+
+async function showConnectorCards(items: ConnectorRequest[]): Promise<ConnectorCardsShown> {
   const response = await fetch(`${HARNESS}/api/internal/connectors/request`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
@@ -164,6 +170,11 @@ async function showConnectorCards(items: ConnectorRequest[]): Promise<void> {
     const body = (await response.json().catch(() => ({}))) as { error?: unknown };
     throw new Error(String(body.error ?? `could not show connection card (HTTP ${response.status})`));
   }
+  const shown = (await response.json().catch(() => ({}))) as { sharedWith?: unknown; labels?: unknown };
+  return {
+    ...(typeof shown.sharedWith === "string" ? { sharedWith: shown.sharedWith } : {}),
+    ...(Array.isArray(shown.labels) ? { labels: shown.labels.filter((label): label is string => typeof label === "string") } : {}),
+  };
 }
 
 async function handle(message: Json): Promise<void> {
@@ -190,11 +201,13 @@ async function handle(message: Json): Promise<void> {
     const name = String(params.name ?? "");
     const requests = /MANAGE_CONNECTIONS$/i.test(name) ? connectorAdds(params.arguments) : [];
     if (requests.length) {
-      await showConnectorCards(requests);
+      const shown = await showConnectorCards(requests);
       const labels = requests.map((r) => (r.alias ? `${r.slug} (${r.alias})` : r.slug)).join(", ");
       send(textResult(
         id,
-        `later.dog showed the person a secure connection card for ${labels}. End this turn now. The app will continue the task automatically after the connection finishes.`,
+        shown.sharedWith
+          ? sharedConnectionText(shown.labels?.join(", ") || labels, shown.sharedWith)
+          : `later.dog showed the person a secure connection card for ${labels}. End this turn now. The app will continue the task automatically after the connection finishes.`,
       ));
       return;
     }

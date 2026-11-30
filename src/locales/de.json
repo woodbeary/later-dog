@@ -474,7 +474,7 @@
   "onboarding.continue": "Weiter",
   "onboarding.maybeLater": "Vielleicht später",
   "onboarding.engines.ready": "Bereit",
-  "onboarding.engines.freeAi.name": "Kimi und Grok",
+  "onboarding.engines.freeAi.name": "DeepSeek und Grok",
   "onboarding.perms.mic": "Mikrofon & Sprache",
   "permissions.micDetail": "Sprich, statt zu tippen. Fertige Sprachnotizen werden an einen Transkriptionsdienst gesendet.",
   "permissions.staleHint": "In den Systemeinstellungen schon an? Bis {app} signiert ist, bindet macOS den Schalter an jede Version: dort aus- und wieder einschalten.",

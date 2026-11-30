@@ -304,7 +304,10 @@ export interface WireMessage {
     statusLine?: "live" | "folded";
     pickup?: "restart" | "watch" | "computer";
     compaction?: true;
+    startFresh?: { requestMessageId?: string };
+    repeats?: { count: number; since: number; kind: string; instanceId: string };
   };
+  fyi?: { text: string; to?: string; read?: number };
   webhookPost?: boolean;
   ownersRoutine?: boolean;
   steered?: boolean;
@@ -316,6 +319,7 @@ export interface WireMessage {
   turnId?: string;
   requestMessageId?: string;
   turnSucceeded?: boolean;
+  turnMoved?: true;
   requestCancelled?: boolean;
   requestPending?: boolean;
   turnTerminal?: boolean;

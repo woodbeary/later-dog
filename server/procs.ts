@@ -10,6 +10,7 @@ import type { Readable, Writable } from "node:stream";
 import { join } from "node:path";
 import { resolveCliSpawn, type ResolvedSpawn } from "./env-path.ts";
 import { processGroupHoldsOnlyZombies } from "./laterdog/process-group-state.ts";
+import { warmExecutable } from "./laterdog/warm-executable.ts";
 
 export function resolveCli(cli: string, args: string[] = [], env?: NodeJS.ProcessEnv): ResolvedSpawn {
   return resolveCliSpawn(cli, args, env);
@@ -72,9 +73,11 @@ export function execCli(
     queueMicrotask(() => cb(error instanceof Error ? error : new Error(String(error)), "", ""));
     return;
   }
-  execFile(resolved.command, resolved.args, { ...opts, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) =>
-    cb(err, stdout, stderr),
-  );
+  void warmExecutable(resolved.command, opts.env ?? process.env).then(() => {
+    execFile(resolved.command, resolved.args, { ...opts, windowsHide: true, encoding: "utf8" }, (err, stdout, stderr) =>
+      cb(err, stdout, stderr),
+    );
+  });
 }
 
 type SpawnFailure = { message: string; setup: boolean };
@@ -112,7 +115,14 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
   if (process.platform !== "win32") {
     const group = cliGroups.has(child);
     const settled = () => {
-      if (!exited()) return false;
+      if (!exited()) {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+        }
+      }
       if (!group) return true;
       try {
         process.kill(-pid, 0);

@@ -85,6 +85,7 @@ describe("thread snooze wake events in the store", () => {
     const { store, bot, task } = snoozedUntilActivity();
     store.patchTask(bot.id, task.threadId, { unread: true });
     expect(store.taskByThread(bot.id, task.threadId)?.snoozedUntil).toBeUndefined();
+    store.flushBots();
     expect(new Store(selection).taskByThread(bot.id, task.threadId)?.snoozedUntil).toBeUndefined();
   });
 

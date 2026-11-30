@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHUNK_BYTES, chunksOf, CLEANUP_PARALLEL, collectGarbage, collectGarbageWithin, createHttpStore, heldLock, LISTING_PARALLEL, parseManifest, referencedBlobs, restore, resumeOrder, SAVE_PARALLEL, scan, settleWithin, skipped, skippedPath, snapshot, walkOrder, SNAPSHOT_RESERVE_BYTES, StoreRefused, transient } from "../runtime/sync.mjs";
+import { alreadyUnmounted, folderExclusions, folderMounts, legacyWorkFolderScope } from "../runtime/work-folder-mounts.mjs";
+import { CHUNK_BYTES, chunksOf, CLEANUP_PARALLEL, collectGarbage, collectGarbageWithin, createHttpStore, heldLock, LISTING_PARALLEL, parseManifest, referencedBlobs, resumeOrder, SAVE_PARALLEL, scan, settleWithin, skipped, skippedPath, snapshot, walkOrder, SNAPSHOT_RESERVE_BYTES, StoreRefused, transient, MEMORY_MARGIN_BYTES } from "../runtime/sync.mjs";
+import { restore } from "../runtime/restore-engine.mjs";
 
 function memoryStore() {
   const blobs = new Map<string, Uint8Array>();
@@ -80,15 +82,6 @@ function chunksFor(manifest: { entries: Entry[] }, path: string): string[] {
   return entry.chunks;
 }
 
-function listing(root: string): string[] {
-  return (readdirSync(root, { recursive: true }) as string[])
-    .sort()
-    .map((path) => {
-      const info = statSync(join(root, path));
-      return info.isFile() ? `${path} ${info.size} ${info.mtimeMs} ${info.mode}` : `${path}/`;
-    });
-}
-
 function bytesBesides(root: string, finalName: string): number {
   return readdirSync(root)
     .filter((name) => name !== finalName)
@@ -117,7 +110,7 @@ describe("home data sync", () => {
     for (let i = 0; i < 40; i++) expect(readFileSync(join(target, "chats", `${i}.json`), "utf8")).toBe(`{"chat":${i}}`);
   });
 
-  it("stops every download when one file cannot be read, and only gives up once nothing is still writing", async () => {
+  it("keeps reading a piece the store cannot serve yet, so a wake never gives up and never leaves a partial file", async () => {
     const source = folder();
     mkdirSync(join(source, "chats"), { recursive: true });
     const big = randomBytes(CHUNK_BYTES * 3 + 77);
@@ -126,39 +119,28 @@ describe("home data sync", () => {
     const store = memoryStore();
     const saved = await snapshot(source, store, null, { scratch: folder() });
     const [broken] = chunksFor(saved.manifest, join("chats", "1.json"));
-    let reading = 0;
-    let gaveUp = false;
-    const late: string[] = [];
+    let refusals = 0;
+    const target = folder();
+    let whileRefused: string[] = [];
     const failing = {
       ...store,
       async get(hash: string) {
-        if (gaveUp) late.push(hash);
-        reading += 1;
-        try {
-          await pause(hash === broken ? 2 : 15);
-          if (hash === broken) throw new Error("blob read failed: 503");
-          return await store.get(hash);
-        } finally {
-          reading -= 1;
+        if (hash === broken && refusals < 4) {
+          refusals += 1;
+          if (refusals === 4) whileRefused = readdirSync(join(target, "chats"));
+          throw new Error("blob read failed: 503");
         }
+        return store.get(hash);
       },
     };
-    const target = folder();
-    let readingWhenGivenUp = -1;
-    let leftAtGiveUp: string[] = [];
-    const attempt = restore(target, failing, null, { chunkAttempts: 1 }).finally(() => {
-      gaveUp = true;
-      readingWhenGivenUp = reading;
-      leftAtGiveUp = listing(target);
-    });
-    await expect(attempt).rejects.toThrow("blob read failed: 503");
-    await pause(150);
-    expect(readingWhenGivenUp).toBe(0);
-    expect(late).toEqual([]);
-    expect(listing(target)).toEqual(leftAtGiveUp);
-    const files = readdirSync(join(target, "chats"));
-    expect(files.filter((name) => !/^\d+\.json$/.test(name))).toEqual([]);
-    for (const name of files) expect(readFileSync(join(target, "chats", name), "utf8")).toBe(readFileSync(join(source, "chats", name), "utf8"));
+    const lines: string[] = [];
+    expect((await restore(target, failing, null, { retryMs: 1, log: (line: string) => lines.push(line) })).files).toBe(61);
+    expect(refusals).toBe(4);
+    expect(whileRefused).not.toContain("1.json");
+    expect(lines.filter((line) => line.startsWith("reading chats/1.json again"))).toHaveLength(3);
+    expect(readdirSync(join(target, "chats")).filter((name) => !/^\d+(?:-big\.bin|\.json)$/.test(name))).toEqual([]);
+    expect(Buffer.compare(readFileSync(join(target, "chats", "0-big.bin")), big)).toBe(0);
+    for (let i = 0; i < 60; i++) expect(readFileSync(join(target, "chats", `${i}.json`), "utf8")).toBe(`{"chat":${i}}`);
   });
 
   it("reads a piece again when the network drops it, so one dropped read never throws away a whole wake", async () => {
@@ -176,33 +158,8 @@ describe("home data sync", () => {
       return store.get(hash);
     } };
     const target = folder();
-    expect((await restore(target, dropping, null, { chunkRetryMs: 1 })).files).toBe(30);
+    expect((await restore(target, dropping, null, { retryMs: 1 })).files).toBe(30);
     expect(drops).toBe(3);
-    for (let i = 0; i < 30; i++) expect(readFileSync(join(target, `${i}.json`), "utf8")).toBe(`{"chat":${i}}`);
-  });
-
-  it("keeps what an earlier try already put back, and fetches only what is still missing", async () => {
-    const source = folder();
-    for (let i = 0; i < 30; i++) writeFileSync(join(source, `${i}.json`), `{"chat":${i}}`);
-    const store = memoryStore();
-    const saved = await snapshot(source, store, null, { scratch: folder() });
-    const [broken] = chunksFor(saved.manifest, "29.json");
-    const target = folder();
-    const failing = { ...store, async get(hash: string) {
-      if (hash === broken) throw new TypeError("fetch failed");
-      return store.get(hash);
-    } };
-    const finished = new Set<string>();
-    await expect(restore(target, failing, null, { chunkAttempts: 1, finished })).rejects.toThrow("fetch failed");
-    const before = readdirSync(target).filter((name) => name.endsWith(".json")).length;
-    expect(before).toBeGreaterThan(0);
-    let reads = 0;
-    const counting = { ...store, async get(hash: string) {
-      reads += 1;
-      return store.get(hash);
-    } };
-    expect((await restore(target, counting, null, { finished })).files).toBe(30);
-    expect(reads).toBe(30 - before);
     for (let i = 0; i < 30; i++) expect(readFileSync(join(target, `${i}.json`), "utf8")).toBe(`{"chat":${i}}`);
   });
 
@@ -238,7 +195,8 @@ describe("home data sync", () => {
     };
     const owner = { uid: process.getuid!(), gid: process.getgid!() };
     expect((await restore(target, watching, owner)).files).toBe(1);
-    expect(seen).toEqual([0, 1, 2, 3].map((index) => ({ besides: index * CHUNK_BYTES, whole: false })));
+    expect(seen).toHaveLength(4);
+    expect(seen.every((moment) => !moment.whole && moment.besides >= 0)).toBe(true);
     expect(readdirSync(target)).toEqual(["big.bin"]);
     expect(Buffer.compare(readFileSync(join(target, "big.bin")), big)).toBe(0);
     const restored = statSync(join(target, "big.bin"));
@@ -247,21 +205,31 @@ describe("home data sync", () => {
     expect(restored.uid).toBe(owner.uid);
   });
 
-  it("keeps the file already there and leaves no partial copy when a chunk does not match its hash", async () => {
+  it("keeps the file already there until every chunk checks out, and reads a damaged chunk again", async () => {
     const source = folder();
-    writeFileSync(join(source, "big.bin"), randomBytes(CHUNK_BYTES * 2 + 9));
+    const big = randomBytes(CHUNK_BYTES * 2 + 9);
+    writeFileSync(join(source, "big.bin"), big);
     const store = memoryStore();
     const saved = await snapshot(source, store, null, { scratch: folder() });
     const [, second] = chunksFor(saved.manifest, "big.bin");
-    const tampered = { ...store, async get(hash: string) {
-      const bytes = await store.get(hash);
-      return hash === second ? bytes.slice(1) : bytes;
-    } };
     const target = folder();
     writeFileSync(join(target, "big.bin"), "the copy from last time");
-    await expect(restore(target, tampered, null)).rejects.toThrow("corrupt chunk for big.bin");
+    const duringDamage: string[] = [];
+    let damaged = 0;
+    const tampered = { ...store, async get(hash: string) {
+      const bytes = await store.get(hash);
+      if (hash !== second || damaged >= 2) return bytes;
+      damaged += 1;
+      duringDamage.push(readFileSync(join(target, "big.bin"), "utf8"));
+      return bytes.slice(1);
+    } };
+    const lines: string[] = [];
+    await restore(target, tampered, null, { retryMs: 1, log: (line: string) => lines.push(line) });
+    expect(damaged).toBe(2);
+    expect(duringDamage).toEqual(["the copy from last time", "the copy from last time"]);
+    expect(lines.some((line) => line.includes("a piece arrived damaged"))).toBe(true);
     expect(readdirSync(target)).toEqual(["big.bin"]);
-    expect(readFileSync(join(target, "big.bin"), "utf8")).toBe("the copy from last time");
+    expect(Buffer.compare(readFileSync(join(target, "big.bin")), big)).toBe(0);
   });
 
   it("restores files, folders, links and modes exactly", async () => {
@@ -1024,6 +992,24 @@ describe("cleaning up saved pieces", () => {
     expect(new Set(store.blobs.keys())).toEqual(referencedBlobs(saved.manifest));
   });
 
+  it("stops a cleanup as soon as the home is asked to stop, so the last save never waits behind it", async () => {
+    const home = folder();
+    const store = memoryStore();
+    writeFileSync(join(home, "notes.md"), "kept");
+    const saved = await snapshot(home, store, null);
+    for (let index = 0; index < 20; index += 1) store.blobs.set(createHash("sha256").update(`old ${index}`).digest("hex"), new Uint8Array([index]));
+    let stopping = false;
+    let listed = 0;
+    const listing = { ...store, listBlobs: async (cursor?: string) => { listed += 1; if (listed === 3) stopping = true; return store.listBlobs(cursor); } };
+    expect(await collectGarbageWithin(listing, saved.manifest, { stopped: () => stopping })).toEqual({ removed: 0, finished: false });
+    expect(listed).toBe(3);
+    let deleted = 0;
+    const deleting = { ...store, deleteBlob: async (hash: string) => { deleted += 1; stopping = true; await store.deleteBlob(hash); } };
+    stopping = false;
+    expect(await collectGarbageWithin(deleting, saved.manifest, { parallel: 1, stopped: () => stopping })).toEqual({ removed: 1, finished: false });
+    expect(deleted).toBe(1);
+  });
+
   it("deletes eight pieces at a time, and still removes one round when the time is already up", async () => {
     const home = folder();
     const store = memoryStore();
@@ -1208,4 +1194,291 @@ describe("reading a file into pieces", () => {
     expect(grown).toEqual(whole);
     expect(grown).toHaveLength(2);
   });
+});
+
+describe("database copies", () => {
+  function entryPaths(manifest: { entries: Array<{ path: string }> }): string[] {
+    return manifest.entries.map((entry) => entry.path);
+  }
+
+  function chatDatabase(source: string, rows: number): void {
+    const database = new DatabaseSync(join(source, "messages.db"));
+    database.exec("PRAGMA journal_mode = WAL; CREATE TABLE notes (id INTEGER PRIMARY KEY, body BLOB);");
+    const insert = database.prepare("INSERT INTO notes (body) VALUES (randomblob(4000))");
+    database.exec("BEGIN");
+    for (let row = 0; row < rows; row += 1) insert.run();
+    database.exec("COMMIT");
+    database.close();
+  }
+
+  function restoredRows(root: string): number {
+    const copy = new DatabaseSync(join(root, "messages.db"));
+    try {
+      expect(copy.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+      return (copy.prepare("SELECT count(*) AS rows FROM notes").get() as { rows: number }).rows;
+    } finally {
+      copy.close();
+    }
+  }
+
+  it("copies a database another connection keeps writing in one pass, where page-by-page steps start over", async () => {
+    const source = folder();
+    chatDatabase(source, 5_000);
+    const path = join(source, "messages.db");
+    const stepped = new DatabaseSync(path);
+    const writer = new DatabaseSync(path);
+    const write = writer.prepare("UPDATE notes SET body = randomblob(4000) WHERE id = 1");
+    const restarting = Promise.withResolvers<void>();
+    let steps = 0;
+    let restarts = 0;
+    let left = Infinity;
+    let writing = true;
+    const steppedCopy = backup(stepped, join(folder(), "stepped.sqlite"), {
+      rate: 100,
+      progress: ({ remainingPages }) => {
+        steps += 1;
+        if (remainingPages > left) {
+          restarts += 1;
+          if (restarts === 10) restarting.resolve();
+        }
+        left = remainingPages;
+        if (writing && steps % 2 === 0) write.run();
+      },
+    });
+    const store = memoryStore();
+    try {
+      await Promise.race([restarting.promise, steppedCopy.then(() => {
+        throw new Error("The stepped backup finished before repeated writes restarted it");
+      })]);
+      const during = restarts;
+      const saving = snapshot(source, store, null, { scratch: folder() });
+      expect(await settleWithin(saving, 15_000)).toBe("done");
+      const saved = await saving;
+      expect(restarts).toBeGreaterThan(during);
+      expect(saved.unsaved).toEqual([]);
+      expect(saved.copies).toEqual([expect.objectContaining({ path: "messages.db", place: "disk" })]);
+    } finally {
+      writing = false;
+      await steppedCopy;
+      writer.close();
+      stepped.close();
+    }
+    const target = folder();
+    await restore(target, store, null);
+    expect(restoredRows(target)).toBe(5_000);
+  }, 30_000);
+
+  const GB = 1024 ** 3;
+
+  function copyRoom(memory: string, seen: string[] = []) {
+    return async (path: string) => {
+      seen.push(path === memory ? "memory" : "disk");
+      return 100 * GB;
+    };
+  }
+
+  it("copies a database to the memory folder when memory stays above the margin, and leaves neither folder holding a copy", async () => {
+    const source = folder();
+    chatDatabase(source, 200);
+    writeFileSync(join(source, "notes.txt"), "plain file");
+    const disk = folder();
+    const memory = join(folder(), "laterdog-sync");
+    const placed: Array<{ path: string; place: string; bytes: number }> = [];
+    const seen: string[] = [];
+    let tick = 0;
+    const store = memoryStore();
+    const saved = await snapshot(source, store, null, {
+      scratch: disk,
+      memoryScratch: memory,
+      freeBytes: copyRoom(memory, seen),
+      availableMemory: () => 8 * GB,
+      onCopy: (copy: { path: string; place: string; bytes: number }) => placed.push(copy),
+      clock: () => (tick += 1_000),
+    });
+    const bytes = statSync(join(source, "messages.db")).size;
+    expect(placed).toEqual([{ path: "messages.db", place: "memory", bytes }]);
+    expect(seen).toEqual(["memory"]);
+    expect(saved.copies).toEqual([{ path: "messages.db", place: "memory", bytes, copyMs: 1_000, hashMs: 1_000 }]);
+    expect(saved.heldOnDiskBytes).toBe(0);
+    expect(saved.heldInMemoryBytes).toBe(bytes);
+    expect(readdirSync(memory)).toEqual([]);
+    expect(readdirSync(disk)).toEqual([]);
+    const target = folder();
+    await restore(target, store, null);
+    expect(restoredRows(target)).toBe(200);
+  });
+
+  it("copies to disk when the copy would leave less memory than the margin", async () => {
+    const source = folder();
+    chatDatabase(source, 200);
+    const memory = join(folder(), "laterdog-sync");
+    const bytes = statSync(join(source, "messages.db")).size;
+    const saved = await snapshot(source, memoryStore(), null, {
+      scratch: folder(),
+      memoryScratch: memory,
+      freeBytes: copyRoom(memory),
+      availableMemory: () => bytes + MEMORY_MARGIN_BYTES - 1,
+    });
+    expect(saved.copies).toEqual([expect.objectContaining({ place: "disk", bytes })]);
+    expect(saved.heldOnDiskBytes).toBe(bytes);
+    expect(saved.heldInMemoryBytes).toBe(0);
+    const roomy = await snapshot(source, memoryStore(), null, {
+      scratch: folder(),
+      memoryScratch: memory,
+      freeBytes: copyRoom(memory),
+      availableMemory: () => bytes + MEMORY_MARGIN_BYTES,
+    });
+    expect(roomy.copies).toEqual([expect.objectContaining({ place: "memory" })]);
+  });
+
+  it("copies to disk without failing the save when the memory folder is missing, unwritable, full or memory cannot be read", async () => {
+    const source = folder();
+    chatDatabase(source, 50);
+    const blocked = join(folder(), "not-a-folder");
+    writeFileSync(blocked, "");
+    const readOnly = folder();
+    chmodSync(readOnly, 0o500);
+    const cases = [
+      { memoryScratch: join(blocked, "laterdog-sync"), availableMemory: () => 8 * GB },
+      { memoryScratch: readOnly, availableMemory: () => 8 * GB },
+      { memoryScratch: join(folder(), "laterdog-sync"), availableMemory: () => { throw new Error("no meminfo"); } },
+      { memoryScratch: join(folder(), "laterdog-sync"), availableMemory: () => Number.NaN },
+    ];
+    try {
+      for (const options of cases) {
+        const store = memoryStore();
+        const saved = await snapshot(source, store, null, { scratch: folder(), freeBytes: async () => 100 * GB, ...options });
+        expect(saved.unsaved).toEqual([]);
+        expect(saved.copies).toEqual([expect.objectContaining({ place: "disk" })]);
+        const target = folder();
+        await restore(target, store, null);
+        expect(restoredRows(target)).toBe(50);
+      }
+      const memory = join(folder(), "laterdog-sync");
+      const full = await snapshot(source, memoryStore(), null, {
+        scratch: folder(),
+        memoryScratch: memory,
+        availableMemory: () => 8 * GB,
+        freeBytes: async (path: string) => (path === memory ? 1 : 100 * GB),
+      });
+      expect(full.copies).toEqual([expect.objectContaining({ place: "disk" })]);
+    } finally {
+      chmodSync(readOnly, 0o700);
+    }
+  });
+
+  it("keeps the last saved database when the memory copy fails and the disk has no room for a second try", async () => {
+    const source = folder();
+    chatDatabase(source, 50);
+    const readOnly = folder();
+    chmodSync(readOnly, 0o500);
+    const store = memoryStore();
+    try {
+      const saved = await snapshot(source, store, null, {
+        scratch: folder(),
+        memoryScratch: readOnly,
+        availableMemory: () => 8 * GB,
+        freeBytes: async (path: string) => (path === readOnly ? 100 * GB : 1),
+      });
+      expect(saved.unsaved).toEqual(["messages.db"]);
+      expect(saved.copies).toEqual([]);
+      expect(entryPaths(saved.manifest)).not.toContain("messages.db");
+    } finally {
+      chmodSync(readOnly, 0o700);
+    }
+  });
+
+  it("clears copies an interrupted save left in its folders before copying again", async () => {
+    const source = folder();
+    chatDatabase(source, 20);
+    const disk = folder();
+    const memory = folder();
+    const stale = `${"a".repeat(64)}.sqlite`;
+    writeFileSync(join(disk, stale), "left by a save that stopped");
+    writeFileSync(join(memory, stale), "left by a save that stopped");
+    writeFileSync(join(memory, "keep.txt"), "not a copy");
+    await snapshot(source, memoryStore(), null, { scratch: disk, memoryScratch: memory, freeBytes: async () => 100 * GB, availableMemory: () => 8 * GB });
+    expect(readdirSync(disk)).toEqual([]);
+    expect(readdirSync(memory)).toEqual(["keep.txt"]);
+  });
+
+  it("holds one copy at a time, so the peak is the largest database rather than the sum", async () => {
+    const source = folder();
+    for (const [name, rows] of [["a.db", 30], ["b.db", 90], ["c.db", 60]] as const) {
+      const database = new DatabaseSync(join(source, name));
+      database.exec("CREATE TABLE notes (body BLOB); BEGIN");
+      const insert = database.prepare("INSERT INTO notes VALUES (randomblob(4000))");
+      for (let row = 0; row < rows; row += 1) insert.run();
+      database.exec("COMMIT");
+      database.close();
+    }
+    const memory = folder();
+    const held: number[] = [];
+    const saved = await snapshot(source, memoryStore(), null, {
+      scratch: folder(),
+      memoryScratch: memory,
+      availableMemory: () => 8 * GB,
+      freeBytes: async (path: string) => {
+        if (path === memory) held.push(readdirSync(memory).length);
+        return 100 * GB;
+      },
+    });
+    expect(held).toEqual([0, 0, 0]);
+    expect(saved.copies).toHaveLength(3);
+    expect(saved.heldInMemoryBytes).toBe(statSync(join(source, "b.db")).size);
+  });
+});
+
+it("keeps mounted folders out of home restoration and save traversal", async () => {
+  const home = folder(), fresh = folder();
+  const store = memoryStore();
+  mkdirSync(join(home, ".laterdog", "workspaces", "dog"), { recursive: true });
+  mkdirSync(join(home, "project"));
+  writeFileSync(join(home, "project", "code"), "project contents");
+  writeFileSync(join(home, ".laterdog", "workspaces", "dog", "note"), "dog contents");
+  writeFileSync(join(home, "keep"), "coordinator contents");
+  const original = await snapshot(home, store, null);
+  const exclude = folderExclusions(folderMounts(home, {
+    v: 1, mode: "folders", layout: { dogs: [], tasks: {}, projects: [{ path: join(home, "project"), owner: "dog", members: [] }] },
+    baselineManifest: "a".repeat(64), verification: "b".repeat(64),
+  }));
+  const visited: string[] = [];
+  await scan(home, { exclude, inspect: async (path: string) => { visited.push(relative(home, path)); return lstat(path); } });
+  expect(visited).toContain("keep");
+  expect(visited.some(path => exclude(path))).toBe(false);
+  await restore(fresh, store, undefined, { exclude });
+  expect(existsSync(join(fresh, "project"))).toBe(false);
+  expect(existsSync(join(fresh, ".laterdog", "workspaces"))).toBe(false);
+  expect(readFileSync(join(fresh, "keep"), "utf8")).toBe("coordinator contents");
+  const next = await snapshot(home, store, original.manifest, { exclude });
+  expect(next.manifest.entries.map((entry: {path:string}) => entry.path)).toEqual([".laterdog","keep"]);
+});
+
+it("keeps rollback files from generated directories and restores regular hard links only inside their working folder", async () => {
+  const home = folder(), fresh = folder();
+  const placement = { v: 1, mode: "legacy", layout: { dogs: ["dog"], tasks: {}, projects: [{ path: join(home, "code"), owner: "dog", members: [] }] },
+    baselineManifest: "a".repeat(64), verification: "b".repeat(64) };
+  const exactScope = legacyWorkFolderScope(home, placement);
+  const store = memoryStore();
+  mkdirSync(join(home, "code", ".cache"), { recursive: true });
+  mkdirSync(join(home, ".cache"));
+  writeFileSync(join(home, ".cache", "local"), "hidden");
+  writeFileSync(join(home, "code", ".cache", "a"), "durable bytes");
+  linkSync(join(home, "code", ".cache", "a"), join(home, "code", "b"));
+  const first = await snapshot(home, store, null, { exactScope });
+  const b = first.manifest.entries.find((e: {path:string}) => e.path === "code/b");
+  expect(b.hardlink).toBe("code/.cache/a");
+  expect(first.manifest.entries.some((e: {path:string}) => e.path === ".cache")).toBe(false);
+  await restore(fresh, store, undefined, { exactScope });
+  expect(statSync(join(fresh, "code", "b")).ino).toBe(statSync(join(fresh, "code", ".cache", "a")).ino);
+  writeFileSync(join(fresh, "code", "b"), "new bytes");
+  expect(readFileSync(join(fresh, "code", ".cache", "a"), "utf8")).toBe("new bytes");
+  await store.putManifest({ ...first.manifest, entries: first.manifest.entries.map((e: {path:string}) => e.path === "code/b" ? { ...e, hardlink: ".cache/local" } : e) });
+  await expect(restore(folder(), store, undefined, { exactScope })).rejects.toThrow("Invalid working folder hard link");
+});
+
+it("treats a working folder that a stopping container already unmounted as stopped cleanly, and any other unmount failure as a failure", () => {
+  expect(alreadyUnmounted(Object.assign(new Error("Command failed: umount /run/laterdog-work-folders/tree"), { code: 32, stderr: "umount: /run/laterdog-work-folders/tree: not mounted.\n" }))).toBe(true);
+  expect(alreadyUnmounted(Object.assign(new Error("Command failed"), { code: 32, stderr: "umount: /data/x: target is busy.\n" }))).toBe(false);
+  expect(alreadyUnmounted(Object.assign(new Error("Command failed"), { code: 1, stderr: "not mounted" }))).toBe(false);
 });

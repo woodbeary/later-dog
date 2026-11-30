@@ -68,7 +68,7 @@ export interface JobStopHost {
   log(line: string): void;
 }
 
-export function createJobStop(jobs: ComputerJobs, host: JobStopHost): (threadId: string) => Promise<void> {
+export function createJobStop(jobs: ComputerJobs, host: JobStopHost): (threadId: string) => Promise<{ stopped: string[]; partly: string[]; left: string[] }> {
   return async (threadId) => {
     const result = await stopComputerJobs(jobs, threadId, {
       computer: host.computer,
@@ -76,7 +76,9 @@ export function createJobStop(jobs: ComputerJobs, host: JobStopHost): (threadId:
       couldNotStop: (id) => host.append(id, couldNotStopTool(host.name(id))),
       partlyStopped: (id) => host.append(id, partlyStoppedTool(host.name(id))),
     });
-    if (!result.stopped.length && !result.partly.length && !result.left.length) return;
-    host.log(`stop ${threadId}: stopped ${result.stopped.join(", ") || "none"}, partly ${result.partly.join(", ") || "none"}, left ${result.left.join(", ") || "none"}`);
+    if (result.stopped.length || result.partly.length || result.left.length) {
+      host.log(`stop ${threadId}: stopped ${result.stopped.join(", ") || "none"}, partly ${result.partly.join(", ") || "none"}, left ${result.left.join(", ") || "none"}`);
+    }
+    return result;
   };
 }
