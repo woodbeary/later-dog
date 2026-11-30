@@ -89,7 +89,7 @@ it("moves a dog saved on Qwen, an engine no longer offered, onto the included AI
     evidence.push({ asked, messages });
     expect(messages.some((message) => message.role === "user" && message.text === "REMEMBER_BEFORE_TRIM_5L")).toBe(true);
     expect(messages.some((message) => message.kind === "activity" &&
-      message.tool?.name?.startsWith("Qwen dog now uses Kimi. The model it used before is no longer offered."))).toBe(true);
+      message.tool?.name?.startsWith("Qwen dog now uses DeepSeek (free). The model it used before is no longer offered."))).toBe(true);
     expect(messages.some((message) => message.role === "bot" && message.kind === "text" && message.text?.includes(INCLUDED_REPLY))).toBe(true);
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((request) => request.model === "kimi-k2.6")).toBe(true);

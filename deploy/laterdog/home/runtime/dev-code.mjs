@@ -71,8 +71,9 @@ export async function homeIdle({ secret, port, timeoutMs = HOME_ACTIVITY_TIMEOUT
   return activity?.busy === false;
 }
 
-export function devCodeWatcher({ store, base, root, log, onCode, idle = async () => true, drain = async () => {}, undrain = async () => {}, now = Date.now, intervalMs = DEV_CODE_POLL_MS, handOverMs = DEV_CODE_HAND_OVER_MS, leaseMs = DEV_CODE_DRAIN_LEASE_MS, unpack = unpackDevCode }) {
+export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => false, idle = async () => true, drain = async () => {}, undrain = async () => {}, now = Date.now, intervalMs = DEV_CODE_POLL_MS, handOverMs = DEV_CODE_HAND_OVER_MS, leaseMs = DEV_CODE_DRAIN_LEASE_MS, unpack = unpackDevCode }) {
   let offered = null;
+  let refused = null;
   let busy = false;
   let ticking = false;
   let waiting = null;
@@ -85,6 +86,11 @@ export function devCodeWatcher({ store, base, root, log, onCode, idle = async ()
       const pointer = await store.devCode();
       if (!pointer || pointer.hash === offered) return { cancel: true };
       if (pointer.hash === waiting?.code.hash) return null;
+      if (refuse(pointer.hash)) {
+        if (refused !== pointer.hash) log(`pushed server code ${short(pointer.hash)} stopped before it first answered here, so it is not started again; push a fixed bundle`);
+        refused = pointer.hash;
+        return { cancel: true };
+      }
       const launcher = await unpack({ hash: pointer.hash, bytes: await store.devBundle(pointer.hash), base, root });
       return { launcher, hash: pointer.hash, label: pointer.label };
     } catch (error) {

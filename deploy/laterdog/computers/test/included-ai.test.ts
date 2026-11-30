@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, chatRequest, openAiStream, plainErrors, streamedTokens, tokensOf, usableStream } from "../src/ai";
+import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, catalogStatus, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, tokensOf, usableStream } from "../src/ai";
 import { DAY } from "../src/trial";
 import { ORIGIN, apiRequest, body, siteverify, startTrial, trialKey, world, viaGateway } from "./fakes";
 
@@ -52,9 +52,14 @@ const KIMI_STREAM = [
 const GROK_FIRST = { XAI_API_KEY: "xai-test", TRIAL_AI_FIRST: "xai" };
 const XAI_ERROR = { error: { message: "The model is currently at capacity. Use a higher service tier: https://docs.example/priority", type: "server_error" } };
 
-async function ai(vars: Record<string, string> = GROK_FIRST, grok: "ok" | "down" | "busy" = "ok", workers: "ok" | "down" = "ok") {
+const RETIRED = `5028: ${AI_WORKERS_MODEL} was deprecated on 2026-11-20. See the model catalog for alternatives`;
+const SCHEMA_REFUSAL = "{\"code\":\"Client specified an invalid argument\",\"error\":\"Schema validation failed: /properties/model/pattern is not a \\\"regex\\\"\"}";
+
+async function ai(vars: Record<string, string> = GROK_FIRST, grok: "ok" | "down" | "busy" | "refuses" = "ok", workers: "ok" | "down" | "retired" = "ok", catalog: string[] = [AI_WORKERS_MODEL]) {
   const gatewayRun = vi.fn(async (request: { query: { stream?: boolean } }) => grok === "down"
     ? new Response("{\"error\":\"Model not found\"}", { status: 404 })
+    : grok === "refuses"
+    ? new Response(SCHEMA_REFUSAL, { status: 400 })
     : grok === "busy"
       ? request.query.stream ? new Response(sse([XAI_ERROR]), { headers: { "content-type": "text/event-stream" } }) : Response.json(XAI_ERROR)
       : request.query.stream
@@ -63,10 +68,13 @@ async function ai(vars: Record<string, string> = GROK_FIRST, grok: "ok" | "down"
   const gateway = vi.fn(() => ({ run: gatewayRun }));
   const run = vi.fn(async (_model: string, input: { stream?: boolean }) => workers === "down"
     ? Promise.reject(new Error("3040: Capacity temporarily exceeded"))
+    : workers === "retired"
+    ? Promise.reject(new Error(RETIRED))
     : input.stream
     ? workersSse(KIMI_STREAM)
     : { id: "c2", object: "chat.completion", model: AI_WORKERS_MODEL, choices: [{ index: 0, message: { role: "assistant", content: "Hi" } }], usage: { prompt_tokens: 40, completion_tokens: 2, total_tokens: 42 } });
-  const w = await world({ AI: { run, gateway }, ...vars } as unknown as Record<string, string>);
+  const models = vi.fn(async ({ page = 1 }: { page?: number } = {}) => page === 1 ? catalog.map((name) => ({ name, properties: [] })) : []);
+  const w = await world({ AI: { run, gateway, models }, ...vars } as unknown as Record<string, string>);
   siteverify();
   const key = trialKey("k");
   expect((await startTrial(w, key)).status).toBe(200);
@@ -181,7 +189,8 @@ describe("the included AI", () => {
     expect(down.gatewayRun).toHaveBeenCalledTimes(1);
     const none = await ai({}, "ok", "down");
     const failed = await none.w.fetch(apiRequest("POST", "/v1/ai/chat/completions", none.key, { body: chat(true) }));
-    expect(failed.status).toBe(502);
+    expect(failed.status).toBe(503);
+    expect((await body(failed)).error).toEqual({ code: "busy", message: `The free models are busy: ${AI_WORKERS_MODEL} on Workers AI is at capacity (3040).` });
     expect(await none.used()).toBe(true);
   });
 
@@ -241,5 +250,73 @@ describe("the included AI", () => {
     expect(tokensOf(undefined)).toBe(0);
     expect(await streamedTokens(sse([{ choices: [] }, { usage: { total_tokens: 77 } }]))).toBe(77);
     expect(chatRequest({ messages: [{ role: "user", content: "x" }], stream: true }, "m")).toMatchObject({ ok: true, request: { model: "m", stream: true, stream_options: { include_usage: true } } });
+  });
+
+  it("falls back to Grok when Cloudflare has retired the free model, and the answer is Grok's", async () => {
+    const { w, key, gatewayRun, run } = await ai({ XAI_API_KEY: "xai-test" }, "ok", "retired");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "kimi-k2.6" }) }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-ai-engine")).toBe("grok");
+    expect((await body(response)).choices[0].message.content).toBe("Hi");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(gatewayRun).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(`laterdog computers: chat answered by grok after: Cloudflare retired ${AI_WORKERS_MODEL} on 2026-11-20 (5028)`);
+  });
+
+  it("names what failed when the free model is retired and Grok refuses, and never calls it busy", async () => {
+    for (const stream of [false, true]) {
+      const { w, key } = await ai({ XAI_API_KEY: "xai-test" }, "refuses", "retired");
+      const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(stream, { model: "kimi-k2.6" }) }));
+      expect(response.status).toBe(502);
+      const { error } = await body(response);
+      expect(error.code).toBe("upstream_failed");
+      expect(error.message).toBe(`The free models did not answer: Cloudflare retired ${AI_WORKERS_MODEL} on 2026-11-20 (5028); Grok refused the request (400).`);
+      expect(error.message).not.toMatch(/busy/i);
+    }
+  });
+
+  it("sends Grok tool schemas whose patterns it can read, keeping a property named pattern", async () => {
+    const tools = [{ type: "function", function: { name: "delegate_cloud_job", parameters: { type: "object", properties: {
+      model: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:[\\]-]{0,99}$" },
+      until: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      name: { type: "string", pattern: "^(?!guest$)[a-z]+$" },
+      pattern: { type: "string", maxLength: 1000 },
+      list: { type: "array", items: { type: "string", pattern: "^[[a]$" } },
+      either: { anyOf: [{ type: "string", pattern: "^x(?=y)" }, { type: "number" }] },
+    }, patternProperties: { "^(?<n>a)$": { type: "string" } }, required: ["model"] } } }];
+    const { w, key, gatewayRun } = await ai({ XAI_API_KEY: "xai-test" }, "ok", "retired");
+    expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { tools }) }))).status).toBe(200);
+    const sent = (gatewayRun.mock.calls[0]![0] as { query: { tools: Array<{ function: { parameters: { properties: Record<string, Record<string, unknown>>; patternProperties?: unknown; required: string[] } } }> } }).query.tools[0]!.function.parameters;
+    expect(sent.properties.model).toEqual({ type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,99}$" });
+    expect(sent.properties.until).toEqual({ type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" });
+    expect(sent.properties.name).toEqual({ type: "string" });
+    expect(sent.properties.pattern).toEqual({ type: "string", maxLength: 1000 });
+    expect(sent.properties.list).toEqual({ type: "array", items: { type: "string", pattern: "^[\\[a]$" } });
+    expect(sent.properties.either).toEqual({ anyOf: [{ type: "string" }, { type: "number" }] });
+    expect(sent.patternProperties).toBeUndefined();
+    expect(sent.required).toEqual(["model"]);
+    expect(tools[0]!.function.parameters.properties.model.pattern).toBe("^[A-Za-z0-9][A-Za-z0-9._:[\\]-]{0,99}$");
+  });
+
+  it("keeps patterns that already read the same everywhere, and leaves tools without parameters alone", () => {
+    for (const kept of ["^https?://", "^[A-Za-z0-9_+]+$", "^e[0-9]{1,6}$", "^[^\\]]+$", "^[]a]$"]) expect(portablePattern(kept)).toBe(kept === "^[]a]$" ? "^[\\]a]$" : kept);
+    expect(portablePattern("^[a-z")).toBeNull();
+    expect(portablePattern("(a)\\1")).toBeNull();
+    const bare = [{ type: "function", function: { name: "f" } }];
+    expect(grokTools(bare)).toEqual(bare);
+  });
+
+  it("tells a home whether the free model is still in the Workers AI catalog", async () => {
+    const listed = await ai({}, "ok", "ok", ["@cf/other/model", AI_WORKERS_MODEL]);
+    const ok = await listed.w.fetch(apiRequest("GET", "/v1/ai/models", listed.key));
+    expect(ok.status).toBe(200);
+    expect(await body(ok)).toEqual({ workers: { model: AI_WORKERS_MODEL, listed: true, retiresOn: null }, grok: false });
+    const gone = await ai({ XAI_API_KEY: "xai-test" }, "ok", "retired", ["@cf/other/model"]);
+    expect(await body(await gone.w.fetch(apiRequest("GET", "/v1/ai/models", gone.key)))).toEqual({ workers: { model: AI_WORKERS_MODEL, listed: false, retiresOn: null }, grok: true });
+    expect((await gone.w.fetch(apiRequest("GET", "/v1/ai/models", trialKey("z")))).status).toBe(401);
+    const soon = await catalogStatus({ models: async () => [{ name: "m", properties: [{ property_id: "planned_deprecation_date", value: "2027-01-05" }] }] }, "m");
+    expect(soon).toEqual({ model: "m", listed: true, retiresOn: "2027-01-05" });
+    expect(await catalogStatus({ models: async () => { throw new Error("down"); } }, "m")).toEqual({ model: "m", listed: null, retiresOn: null });
   });
 });

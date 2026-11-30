@@ -8,7 +8,7 @@ export const AI_TOKENS_TOTAL_PER_DAY = 100_000_000;
 export const GROK_TOKENS_PER_DAY = 200_000;
 export const GROK_TOKENS_TOTAL_PER_DAY = 20_000_000;
 export const AI_DEFAULT_MODEL = "grok-4-1-fast-reasoning";
-export const AI_WORKERS_MODEL = "@cf/moonshotai/kimi-k2.6";
+export const AI_WORKERS_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 export const AI_BUSY = "later.dog AI is busy right now. Try again in a minute.";
 export const AI_BUSY_ERROR = { message: AI_BUSY, type: "server_error", code: "upstream_failed" };
 export const AI_MAX_OUTPUT_TOKENS = 8_000;
@@ -247,6 +247,78 @@ export async function usableStream(stream: ReadableStream<Uint8Array>): Promise<
   });
 }
 
+const SCHEMA_ONE = ["items", "not", "additionalProperties", "additionalItems", "contains", "propertyNames", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties"] as const;
+const SCHEMA_LIST = ["anyOf", "oneOf", "allOf", "prefixItems"] as const;
+const SCHEMA_MAP = ["properties", "$defs", "definitions", "dependentSchemas"] as const;
+const UNPORTABLE_REGEX = /\(\?<?[=!]|\\[1-9]|\\k<|\(\?<[A-Za-z]/;
+
+export function portablePattern(pattern: string): string | null {
+  let out = "";
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i]!;
+    if (char === "\\") {
+      out += char + (pattern[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (inClass && char === "[") {
+      out += "\\[";
+      continue;
+    }
+    if (char === "[" && !inClass) {
+      inClass = true;
+      out += char;
+      if (pattern[i + 1] === "^") out += pattern[++i];
+      if (pattern[i + 1] === "]") {
+        out += "\\]";
+        i++;
+      }
+      continue;
+    }
+    if (char === "]" && inClass) inClass = false;
+    out += char;
+  }
+  if (inClass || UNPORTABLE_REGEX.test(out)) return null;
+  try {
+    new RegExp(out, "u");
+  } catch {
+    return null;
+  }
+  return out;
+}
+
+export function grokSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(grokSchema);
+  if (!isRecord(schema)) return schema;
+  const out: Record<string, unknown> = { ...schema };
+  if (typeof out.pattern === "string") {
+    const kept = portablePattern(out.pattern);
+    if (kept === null) delete out.pattern;
+    else out.pattern = kept;
+  }
+  if (isRecord(out.patternProperties)) {
+    const entries = Object.entries(out.patternProperties).map(([key, value]) => [portablePattern(key), grokSchema(value)] as const);
+    if (entries.every(([key]) => key !== null)) out.patternProperties = Object.fromEntries(entries);
+    else delete out.patternProperties;
+  }
+  for (const field of SCHEMA_ONE) if (isRecord(out[field]) || Array.isArray(out[field])) out[field] = grokSchema(out[field]);
+  for (const field of SCHEMA_LIST) if (Array.isArray(out[field])) out[field] = (out[field] as unknown[]).map(grokSchema);
+  for (const field of SCHEMA_MAP) {
+    const map = out[field];
+    if (isRecord(map)) out[field] = Object.fromEntries(Object.entries(map).map(([key, value]) => [key, grokSchema(value)]));
+  }
+  return out;
+}
+
+export function grokTools(tools: unknown): unknown {
+  if (!Array.isArray(tools)) return tools;
+  return tools.map((tool) => {
+    if (!isRecord(tool) || !isRecord(tool.function) || tool.function.parameters === undefined) return tool;
+    return { ...tool, function: { ...tool.function, parameters: grokSchema(tool.function.parameters) } };
+  });
+}
+
 export function grokRequest(request: ChatRequest, key: string) {
   return {
     provider: "grok",
@@ -257,6 +329,63 @@ export function grokRequest(request: ChatRequest, key: string) {
       "cf-aig-collect-log": false,
       "cf-aig-request-timeout": 120_000,
     },
-    query: request,
+    query: request.tools === undefined ? request : { ...request, tools: grokTools(request.tools) },
   };
+}
+
+export type ChatFailure = { failed: string; busy: boolean };
+
+export const asksWorkers = (asked: string) => asked.startsWith("kimi") || asked.startsWith("deepseek");
+
+export function providerFailure(name: string, status: number): ChatFailure {
+  if (status === 429) return { failed: `${name} is at capacity (429)`, busy: true };
+  if (status === 401 || status === 403) return { failed: `${name} refused later.dog's key (${status})`, busy: false };
+  if (status === 404) return { failed: `${name} has no such model (404)`, busy: false };
+  if (status >= 400 && status < 500) return { failed: `${name} refused the request (${status})`, busy: false };
+  return { failed: `${name} failed (${status})`, busy: status === 503 };
+}
+
+const WORKERS_ERROR = /^\s*(\d{4})\s*:/;
+const RETIRED_ON = /deprecated on (\d{4}-\d{2}-\d{2})/;
+
+export function workersFailure(model: string, message: string): ChatFailure {
+  const code = WORKERS_ERROR.exec(message)?.[1] ?? "";
+  if (code === "5028" || /deprecated|retired/i.test(message)) {
+    const on = RETIRED_ON.exec(message)?.[1];
+    return { failed: `Cloudflare retired ${model}${on ? ` on ${on}` : ""} (5028)`, busy: false };
+  }
+  if (code === "5007" || /no such model/i.test(message)) return { failed: `Cloudflare has no model ${model} (${code || "5007"})`, busy: false };
+  if (code === "3040" || /capacity|rate.?limit|too many requests/i.test(message)) return { failed: `${model} on Workers AI is at capacity${code ? ` (${code})` : ""}`, busy: true };
+  return { failed: `${model} on Workers AI failed${code ? ` (${code})` : ""}`, busy: false };
+}
+
+export function chatFailed(failures: readonly ChatFailure[]): Refusal {
+  const said = failures.map((failure) => failure.failed).join("; ");
+  if (failures.length > 0 && failures.every((failure) => failure.busy)) return { status: 503, code: "busy", message: `The free models are busy: ${said}.` };
+  return { status: 502, code: "upstream_failed", message: failures.length ? `The free models did not answer: ${said}.` : "The free models did not answer." };
+}
+
+export type CatalogEntry = { name: string; properties?: Array<{ property_id: string; value: unknown }> };
+export type ModelCatalog = { models(params?: { page?: number; per_page?: number }): Promise<CatalogEntry[]> };
+export type CatalogStatus = { model: string; listed: boolean | null; retiresOn: string | null };
+
+const CATALOG_PAGE = 100;
+const CATALOG_PAGES = 10;
+
+export async function catalogStatus(catalog: ModelCatalog, model: string): Promise<CatalogStatus> {
+  try {
+    for (let page = 1; page <= CATALOG_PAGES; page++) {
+      const entries = await catalog.models({ page, per_page: CATALOG_PAGE });
+      const entry = entries.find((candidate) => candidate.name === model);
+      if (entry) {
+        const retires = entry.properties?.find((property) => property.property_id === "planned_deprecation_date")?.value;
+        return { model, listed: true, retiresOn: typeof retires === "string" && retires ? retires : null };
+      }
+      if (entries.length < CATALOG_PAGE) return { model, listed: false, retiresOn: null };
+    }
+    return { model, listed: null, retiresOn: null };
+  } catch (error) {
+    console.error(`laterdog computers: reading the Workers AI catalog failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { model, listed: null, retiresOn: null };
+  }
 }

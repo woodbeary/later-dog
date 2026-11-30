@@ -445,6 +445,7 @@ const resultAcrossRestart = async (f: any, stripRecord: boolean) => {
   const leadThread = f.nodes().find((node: any) => node.botId === f.lead.id).threadId;
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   await f.wait();
+  await expect.poll(() => Object.values(f.task().resumeCursors ?? {})[0], { timeout: 15_000 }).toBeTruthy();
   await f.restart((bots: any[]) => {
     for (const task of bots.find((b: any) => b.id === f.lead.id).tasks) {
       if (task.threadId === leadThread) Object.assign(task, { approvalMode: "ask", autoApprove: false });

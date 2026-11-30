@@ -89,6 +89,20 @@ export interface AntigravityInstallOptions {
 }
 
 const installs = new Map<string, Promise<AntigravityRuntime>>();
+let savedToolsBack: (() => Promise<unknown>) | null = null;
+
+export function waitForSavedTools(next: (() => Promise<unknown>) | null): void {
+  savedToolsBack = next;
+}
+
+async function savedTools(): Promise<void> {
+  if (!savedToolsBack) return;
+  try {
+    await savedToolsBack();
+  } catch (error) {
+    console.warn(`antigravity: the saved runtime did not come back first (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
 
 function runtimeRoot(baseDir = DATA_DIR): string {
   return join(baseDir, "tools", "antigravity-acp", `${process.platform}-${process.arch}`);
@@ -173,6 +187,7 @@ export async function resolveAntigravityRuntime(
 
   const asset = resolveAntigravityReleaseAsset();
   if (asset) {
+    await savedTools();
     const managed = await completedRelease(join(runtimeRoot(baseDir), "versions", asset.sha256), asset);
     if (managed) return managed;
   }
@@ -464,7 +479,7 @@ export function installAntigravityRuntime(options: AntigravityInstallOptions = {
   const key = runtimeRoot(options.baseDir);
   const existing = installs.get(key);
   if (existing) return existing;
-  const running = installOnce(options).finally(() => installs.delete(key));
+  const running = savedTools().then(() => installOnce(options)).finally(() => installs.delete(key));
   installs.set(key, running);
   return running;
 }

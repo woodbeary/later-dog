@@ -1278,7 +1278,7 @@ const API_KEY_FLEET: InstanceConfigMap = {
     config: { requireApiKey: true },
   },
   [XAI_API_INSTANCE]: { driver: "grok", displayName: "xAI", access: "api", icon: { kind: "preset", preset: "xai" } },
-  laterdogAi: { driver: "laterdogAi", displayName: "Kimi", access: "subscription", icon: { kind: "preset", preset: "moonshot" } },
+  laterdogAi: { driver: "laterdogAi", displayName: "DeepSeek (free)", access: "subscription", icon: { kind: "preset", preset: "deepseek" } },
   laterdogGrok: { driver: "laterdogGrok", displayName: "Grok (free)", access: "subscription", icon: { kind: "preset", preset: "xai" } },
 };
 
