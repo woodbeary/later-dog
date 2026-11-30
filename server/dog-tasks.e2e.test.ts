@@ -50,7 +50,9 @@ it("lets a dog start tasks that run on their own, each answering in its own conv
     expect((await cli("wait", "--bot", olive.id, "--task", olive.activeTaskId, "--timeout", "30")).status).toBe("settled");
     const main = (await api(`/api/threads/${olive.activeTaskId}/messages`)).messages;
     const said = main.filter((message: any) => message.role === "bot" && message.kind === "text").map((message: any) => message.text);
-    expect(said[0]).toBe("I started two tasks: flights and a hotel.");
+    expect(said.indexOf("I started two tasks: flights and a hotel.")).toBeGreaterThan(-1);
+    expect(said.indexOf("I started two tasks: flights and a hotel.")).toBeLessThan(said.length - 1);
+    expect(said.some((text: string) => text === "Three flights found." || text === "Two hotels found.")).toBe(false);
     expect(said.at(-1)).toBe("PASSED-ON Your tasks are back.");
     expect(main.some((message: any) => message.kind === "activity" && /came back, passing/.test(message.tool?.name ?? ""))).toBe(true);
 
