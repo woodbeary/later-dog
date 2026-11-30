@@ -32,6 +32,7 @@ export function withAgentKey(headers: HeadersInit | undefined, key: string | und
 export interface EngineView {
   chat: string;
   warm: boolean;
+  kept?: boolean;
   pid: number;
   slot: number;
   startMs: number;

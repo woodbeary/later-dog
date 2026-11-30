@@ -17,7 +17,7 @@ export interface ReadQuery {
   params: SQLInputValue[];
 }
 
-type Request = { query: string; limit: number; threadId?: string } | { reads: ReadQuery[] };
+type Request = { query: string; limit: number; threadId?: string; chats?: readonly string[] } | { reads: ReadQuery[] };
 
 export class MessageSearchWorker {
   private worker: Worker | undefined;
@@ -36,8 +36,8 @@ export class MessageSearchWorker {
     this.timeoutMs = timeoutMs;
   }
 
-  search(query: string, limit: number, threadId?: string): Promise<SearchHit[]> {
-    return this.ask<SearchHit[]>({ query, limit, threadId });
+  search(query: string, limit: number, threadId?: string, chats?: readonly string[]): Promise<SearchHit[]> {
+    return this.ask<SearchHit[]>({ query, limit, threadId, ...(chats ? { chats } : {}) });
   }
 
   read(reads: ReadQuery[]): Promise<unknown[][]> {

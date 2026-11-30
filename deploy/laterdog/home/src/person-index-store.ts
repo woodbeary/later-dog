@@ -33,7 +33,7 @@ export interface SqlPort {
 const SNIPPET_TOKENS = 48;
 const RECENT_HEAD_CHARS = 240;
 const SUBSTRING_CANDIDATES = 2_000;
-const SHORT_NEEDLE_WINDOW = 50_000;
+const FEW_CHATS = 50;
 const MAX_LIMIT = 1_000;
 export const BROAD_MATCHES = 20_000;
 
@@ -319,18 +319,22 @@ export function searchIndex(sql: SqlPort, { broadMatches = BROAD_MATCHES, substr
       const chats = request.chats === undefined ? null : scope(request.chats, "chats");
       const scoped = chats ? " AND m.chat IN (SELECT value FROM json_each(?))" : "";
       const limit = limitOf(request.limit, 40);
-      const rows = [...needle].length >= 3
+      const like = `%${needle.replace(/([\\%_])/g, "\\$1")}%`;
+      const matching = "m.kind IN ('text', 'activity') AND lower(m.text) LIKE ? ESCAPE '\\'";
+      const phrase = `"${needle.replace(/"/g, '""')}"`;
+      const narrow = [...needle].length >= 3 && sql.all<{ n: number }>(
+        "SELECT count(*) AS n FROM (SELECT rowid FROM messages_tri WHERE messages_tri MATCH ? LIMIT ?)", phrase, SUBSTRING_CANDIDATES + 1,
+      )[0]!.n <= SUBSTRING_CANDIDATES;
+      const rows = narrow
         ? sql.all<RecallRow & { text: string }>(
           "SELECT m.chat, m.id, m.at, m.role, m.kind, m.text, m.from_name FROM messages m " +
-            "WHERE m.rid IN (SELECT rowid FROM messages_tri WHERE messages_tri MATCH ? ORDER BY rowid DESC LIMIT ?) " +
-            `AND m.kind IN ('text', 'activity')${scoped} ORDER BY m.at DESC LIMIT ?`,
-          `"${needle.replace(/"/g, '""')}"`, SUBSTRING_CANDIDATES, ...(chats ? [chats] : []), limit,
+            `WHERE m.rid IN (SELECT rowid FROM messages_tri WHERE messages_tri MATCH ?) AND ${matching}${scoped} ORDER BY m.at DESC, m.rid DESC LIMIT ?`,
+          phrase, like, ...(chats ? [chats] : []), limit,
         )
         : sql.all<RecallRow & { text: string }>(
-          "SELECT m.chat, m.id, m.at, m.role, m.kind, m.text, m.from_name FROM messages m " +
-            "WHERE m.rid > (SELECT coalesce(max(rid), 0) FROM messages) - ? AND lower(m.text) LIKE ? ESCAPE '\\' " +
-            `AND m.kind IN ('text', 'activity')${scoped} ORDER BY m.at DESC LIMIT ?`,
-          SHORT_NEEDLE_WINDOW, `%${needle.replace(/([\\%_])/g, "\\$1")}%`, ...(chats ? [chats] : []), limit,
+          `SELECT m.chat, m.id, m.at, m.role, m.kind, m.text, m.from_name FROM messages m INDEXED BY ${chats && (request.chats?.length ?? 0) <= FEW_CHATS ? "messages_chat_at" : "messages_at"} ` +
+            `WHERE ${matching}${scoped} ORDER BY m.at DESC, m.rid DESC LIMIT ?`,
+          like, ...(chats ? [chats] : []), limit,
         );
       return rows.map((row) => ({
         threadId: row.chat,

@@ -44,7 +44,7 @@ describe("comparing the home's copy with the chat objects message by message", (
   });
 
   it("leaves out chats still sending to their objects and too-big messages the objects never take", async () => {
-    const big = { id: "huge", json: JSON.stringify({ text: "x".repeat(1_900_000) }) };
+    const big = { id: "huge", json: JSON.stringify({ text: "x".repeat(24_100_000) }) };
     const local = { busy: { rows: [row("a")], leaf: "a" }, big: { rows: [row("b"), big], leaf: "b" } };
     const remote = { busy: { rows: [], leaf: null }, big: { rows: [row("b")], leaf: "b" } };
     const pass = await audit(local, remote, new Set(["busy"])).full();

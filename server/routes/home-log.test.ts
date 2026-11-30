@@ -62,4 +62,17 @@ describe("the home log route", () => {
     expect(sent.map((entry) => entry.status)).toEqual([400, 405]);
     expect(await route(ctx("/api/storage", owner, sent))).toBe(PASS);
   });
+
+  it("gives only the owner the home's health log, with the start script's own lines", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-health-"));
+    made.push(dir);
+    const file = join(dir, "home-health.log");
+    writeFileSync(file, "a\nstart: the server answered 12.0 s after the start script began\n");
+    const route = createHomeLogRoutes({ dir: () => dir, health: () => file });
+    const sent: Sent[] = [];
+    await route(ctx("/api/home-log/health", owner, sent));
+    expect(sent[0]).toMatchObject({ status: 200, body: "a\nstart: the server answered 12.0 s after the start script began\n" });
+    for (const auth of [guest, dogTools, service]) await route(ctx("/api/home-log/health", auth, sent));
+    expect(sent.slice(1).map((reply) => reply.status)).toEqual([403, 403, 403]);
+  });
 });

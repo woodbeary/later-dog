@@ -157,6 +157,14 @@ export function queuedThreadPosition(botId: string, threadId: string): number | 
   return null;
 }
 
+export function waitingForRoom(): Array<{ botId: string; threadId: string; reasons: Array<string | undefined> }> {
+  const waiting: Array<{ botId: string; threadId: string; reasons: Array<string | undefined> }> = [];
+  for (const [threadId, entry] of queues) {
+    if (entry.items.some((item) => item.reason === "capacity")) waiting.push({ botId: entry.botId, threadId, reasons: entry.items.map((item) => item.reason) });
+  }
+  return waiting;
+}
+
 export function hasQueuedSteeredMessages(botId: string, threadId: string): boolean {
   const entry = queues.get(threadId);
   return entry?.botId === botId && entry.items.length > 0;

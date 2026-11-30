@@ -282,8 +282,9 @@ it("gives the edge only its routing name and the server the contract, never a ga
   const relay = { LATERDOG_CLOUD_ARCHIVE_TOKEN: "archive-fixture-private", LATERDOG_CLOUD_BOAT_TOKEN: `box_laterdog_${"b".repeat(43)}`, LATERDOG_CLOUD_VOICE_TOKEN: `laterdog_voice_${"v".repeat(43)}`, LATERDOG_CLOUD_DECIDER_TOKEN: `laterdog_decide_${"d".repeat(43)}` };
   const config = cloudHomeConfiguration(withGateway())!;
   const folders = { LATERDOG_WORK_FOLDER_LAYOUT: "/run/laterdog-work-folders/placement.json", LATERDOG_WORK_FOLDER_CHECKPOINT_SOCKET: "/run/laterdog-work-folders/checkpoint.sock" };
-  const { server, edge, secrets } = cloudHomeChildEnvironments(config, { ...withGateway(), ...relay, ...folders, LATERDOG_ARCHIVE_CODEX_SESSIONS: "1", PATH: "/usr/bin" }, "/data");
+  const { server, edge, secrets } = cloudHomeChildEnvironments(config, { ...withGateway(), ...relay, ...folders, LATERDOG_ARCHIVE_CODEX_SESSIONS: "1", LATERDOG_MESSAGES_LATER: "1", LATERDOG_MESSAGES_REBUILD: "1", PATH: "/usr/bin" }, "/data");
   expect(server).toMatchObject(folders);
+  expect(server).toMatchObject({ LATERDOG_MESSAGES_LATER: "1", LATERDOG_MESSAGES_REBUILD: "1" });
   for (const name of Object.keys(folders)) expect(edge).not.toHaveProperty(name);
   expect(server.LATERDOG_ARCHIVE_CODEX_SESSIONS).toBe("1");
   expect(edge).not.toHaveProperty("LATERDOG_ARCHIVE_CODEX_SESSIONS");

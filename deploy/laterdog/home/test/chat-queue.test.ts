@@ -91,6 +91,27 @@ describe("chat history mirror", () => {
   });
 });
 
+describe("big messages in the chat object", () => {
+  it("keeps a message too big for the object's row in storage, reads it back whole, and counts its real size", async () => {
+    const stored = new Map<string, string>();
+    const p = { ...ports(), blobs: { put: async (key: string, json: string) => void stored.set(key, json), get: async (key: string) => stored.get(key) ?? null } };
+    const big = JSON.stringify({ id: "b1", role: "bot", kind: "text", text: "é".repeat(1_000_000) });
+    const small = JSON.stringify({ id: "s1", role: "user", kind: "text", text: "hi" });
+    const write = await serveHistory({ op: "write", changes: [{ op: "put", id: "s1", at: 1, json: small }, { op: "put", id: "b1", at: 2, json: big }], leaf: { id: "b1" } }, claims("c"), p, p.blobs);
+    expect(write.status).toBe(200);
+    expect([...stored.keys()]).toHaveLength(1);
+    expect([...stored.keys()][0]).toMatch(new RegExp(`^history-blobs/${HOME}/c/b1-[0-9a-f]{64}$`));
+    const after = await (await serveHistory({ op: "after", after: 0, limit: 10 }, claims("c"), p, p.blobs)).json() as { rows: Array<{ id: string; json: string }> };
+    expect(after.rows.map((row) => [row.id, row.json])).toEqual([["s1", small], ["b1", big]]);
+    const before = await (await serveHistory({ op: "before", before: null, limit: 1 }, claims("c"), p, p.blobs)).json() as { rows: Array<{ json: string }> };
+    expect(before.rows[0]!.json).toBe(big);
+    const stats = await (await serveHistory({ op: "stats" }, claims("c"), p, p.blobs)).json() as { count: number; bytes: number };
+    expect(stats).toMatchObject({ count: 2, bytes: [...small].length + [...big].length });
+    const refused = await serveHistory({ op: "write", changes: [{ op: "put", id: "b2", at: 3, json: big }] }, claims("d"), ports());
+    expect(refused.status).toBe(400);
+  });
+});
+
 describe("queue route", () => {
   it("restores every chat's rows and the dog's slots, and releases a slot's started rows", async () => {
     const p = ports();
