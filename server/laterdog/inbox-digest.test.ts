@@ -72,7 +72,7 @@ describe("an FYI between dogs", () => {
     expect(unreadFyis(path).map((note) => note.id)).toEqual(["a"]);
     expect(withFyis(unreadFyis(path), (name, text) => `[${name}] ${text}`, "What's new?"))
       .toBe(`${FYI_PREAMBLE}\n- [Pip] the fields are limitsHit and restingUntil\n\nWhat's new?`);
-    expect(withFyis([], (name, text) => text, "What's new?")).toBe("What's new?");
+    expect(withFyis([], (_name, text) => text, "What's new?")).toBe("What's new?");
   });
 
   it("counts only notes held since the receiver's last turn, and refuses past the limit", () => {
