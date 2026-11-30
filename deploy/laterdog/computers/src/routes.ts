@@ -28,7 +28,7 @@ export type Route =
   | { kind: "decide" }
   | { kind: "mcp" }
   | { kind: "voices" }
-  | { kind: "chat" | "chat_grant" }
+  | { kind: "chat" | "chat_grant" | "chat_models" }
   | { kind: "complete" }
   | { kind: "plan"; op: "status" | "checkout" | "cancel" }
   | { kind: "plan_done" }
@@ -111,6 +111,7 @@ export function route(method: string, pathname: string): Route {
   if (pathname === "/v1/complete") return method === "POST" ? { kind: "complete" } : { kind: "method_not_allowed", allow: ["POST"] };
   if (pathname === "/v1/ai/grant") return method === "POST" ? { kind: "chat_grant" } : { kind: "method_not_allowed", allow: ["POST"] };
   if (pathname === "/v1/ai/chat/completions") return method === "POST" ? { kind: "chat" } : { kind: "method_not_allowed", allow: ["POST"] };
+  if (pathname === "/v1/ai/models") return method === "GET" ? { kind: "chat_models" } : { kind: "method_not_allowed", allow: ["GET"] };
   if (pathname === "/v1/plan") {
     const op = method === "GET" ? "status" : method === "DELETE" ? "cancel" : undefined;
     return op ? { kind: "plan", op } : { kind: "method_not_allowed", allow: ["GET", "DELETE"] };

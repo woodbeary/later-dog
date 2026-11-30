@@ -569,7 +569,7 @@ Measured).
 Trial, home and plan keys (`ldt_…`) may use later.dog's included AI, voice, dictation and decisions. Each has a daily
 allowance per key and one for all keys together, reset at midnight UTC and kept in `TrialRegistry`.
 
-- Chat (`POST /v1/ai/chat/completions`): Kimi K2.6 on Workers AI first, xAI Grok when Kimi does not answer. A free
+- Chat (`POST /v1/ai/chat/completions`): DeepSeek V4.1 Flash on Workers AI (`@cf/deepseek-ai/deepseek-v4.1-flash-1017`, `TRIAL_AI_WORKERS_MODEL`) first, xAI Grok when it does not answer. Cloudflare retired the earlier model, the Workers AI model K2.6, on 2026-11-20. A free
   trial key gets 300,000 tokens a day, a home or plan key 1,500,000, and all keys together 100,000,000. Before calling a
   model the Worker reserves the request's estimate: its JSON size divided by 3 (an inline image counts as 2,000 tokens,
   not its base64 text) plus `max_tokens`. When the answer's usage arrives it keeps only what was used, or the whole
@@ -583,32 +583,42 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   or GIF, which is all the desktop sends. Image links (`https://…`), audio, files and other part types get 400
   `invalid_request`, so no model fetches anything the estimate did not count. Every image counts as 2,000 tokens, so
   more than 50 images in one request get 413 `prompt_too_large`.
+- When no model answers, the Worker says which ones failed and why, in one plain line: 503 `busy` only when every
+  model that was tried was at capacity, otherwise 502 `upstream_failed`, for example "The free models did not answer:
+  Cloudflare retired @cf/… on 2026-11-20 (5028); Grok refused the request (400)." The home shows that line instead of
+  calling the model busy.
+- Tool schemas sent to Grok keep only regular expressions every JSON-schema reader takes: a bare `[` inside a
+  character class is escaped, and a `pattern` (or `patternProperties` key) with lookaround, backreferences or named
+  groups is left out. The home still checks every tool call against the original schema.
+- `GET /v1/ai/models` (a key or a chat grant) answers whether the Workers AI model is still in Cloudflare's catalog and
+  its planned retirement date, if any: `{"workers":{"model":"…","listed":true,"retiresOn":null},"grok":true}`. Homes
+  ask once a day and write a warning to their log when the model is gone or has a date.
 - Asking for a `grok…` model sends a home or plan key to Grok first, from its own allowance of 200,000 Grok tokens a day
-  (20,000,000 for all keys). When that is used up, the request goes to Kimi. A free trial key's Grok pick goes to Kimi;
-  it reaches Grok only when Kimi does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
-  Grok used as Kimi's fallback, or first through `TRIAL_AI_FIRST`, is charged to the chat allowance above, not to the
+  (20,000,000 for all keys). When that is used up, the request goes to the Workers AI model. A free trial key's Grok pick goes to the Workers AI model;
+  it reaches Grok only when the Workers AI model does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
+  Grok used as the Workers AI model's fallback, or first through `TRIAL_AI_FIRST`, is charged to the chat allowance above, not to the
   Grok allowance, so the 20,000,000 Grok total covers only Grok picked by name.
 - Claude Haiku first (`src/anthropic.ts`), off by default. With `ANTHROPIC_FIRST` set to `1`, chat that did not pick a
   `grok…` model goes to Claude Haiku 5.5 (`claude-haiku-5-5`, or `TRIAL_AI_ANTHROPIC_MODEL`) first, then the order
-  above (Kimi, then Grok). It goes through the AI Gateway's `anthropic` provider at `v1/messages` with no
+  above (the Workers AI model, then Grok). It goes through the AI Gateway's `anthropic` provider at `v1/messages` with no
   `x-api-key`, so the gateway adds its stored Anthropic key (BYOK, stored under the `default` alias), and with
-  `cf-aig-no-wholesale: true`, so a missing key is a 400 that falls through to Kimi, never Unified Billing. The Worker turns the OpenAI request into a Messages
+  `cf-aig-no-wholesale: true`, so a missing key is a 400 that falls through to the Workers AI model, never Unified Billing. The Worker turns the OpenAI request into a Messages
   request and the answer, streamed or not, back into OpenAI chunks with tool calls and one final usage, so the desktop
   sees the same contract. Thinking is off (an OpenAI client cannot hand thinking blocks back with tool results), the
   prompt is cached (`cache_control`), and `temperature`, `top_p` and `seed` are dropped because Haiku 5.5 refuses
   anything but their defaults. `reasoning_effort` becomes `output_config.effort`. Requests it cannot carry faithfully
-  go straight to Kimi without calling Claude: a last assistant turn (prefill), a system message after the first turn,
+  go straight to the Workers AI model without calling Claude: a last assistant turn (prefill), a system message after the first turn,
   non-function tools, tool names outside `[A-Za-z0-9_-]{1,128}`, unparseable tool arguments, image links, or
-  `response_format` `json_object`. Tool-call ids Claude would refuse (Kimi writes ids like
+  `response_format` `json_object`. Tool-call ids Claude would refuse (the earlier model wrote ids like
   `functions.computer_list:0`) are rewritten the same way on the call and on its result: characters outside
-  `[A-Za-z0-9_-]` become `_` and a short hash of the original id is added, so conversations Kimi started still reach
+  `[A-Za-z0-9_-]` become `_` and a short hash of the original id is added, so conversations it started still reach
   Claude. A streamed tool call Claude gave no input arrives with `{}` as its arguments. A streamed Claude answer
   that has not started within 20 seconds (`cf-aig-request-timeout`, which counts to the first byte) falls through to
-  Kimi; an answer that is not streamed gets 120 seconds. A Claude error, an
-  empty answer or a refusal before any text falls through to Kimi; a refusal after text ends the stream with
+  the Workers AI model; an answer that is not streamed gets 120 seconds. A Claude error, an
+  empty answer or a refusal before any text falls through to the Workers AI model; a refusal after text ends the stream with
   `finish_reason` `content_filter`. Tokens count against the same chat allowance, and also against
   `ANTHROPIC_TOKENS_PER_DAY` (40,000,000 by default), one daily total of Claude tokens for all keys together.
-  When that total is used up, Claude is skipped and Kimi answers; `0` turns Claude off without a flag change. That
+  When that total is used up, Claude is skipped and the Workers AI model answers; `0` turns Claude off without a flag change. That
   total and the gateway's per-provider spend limit are what cap the Anthropic bill. `pnpm run eval:haiku` replays recorded chat, tool and computer turns against
   Kimi and Claude and fails unless Claude matches Kimi on every turn and the run is valid (see Checks).
 - When the rate limiter (`INCLUDED_LIMIT`, `TRIAL_FORM_LIMIT`) cannot be reached, chat, speech, dictation and trial
