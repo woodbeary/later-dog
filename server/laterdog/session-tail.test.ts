@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { sessionTail as chatSessionTail } from "../../deploy/laterdog/home/src/session-tail.ts";
 import { verifyCapabilitySync, capabilitySecret } from "./signed-capability-node.ts";
-import { SESSION_TAIL_PART_BYTES, SessionTail } from "./session-tail.ts";
+import { SESSION_READ_GENERATION, SESSION_TAIL_PART_BYTES, SessionTail } from "./session-tail.ts";
 
 const HOME = "h0123456789abcdef01234567";
 const SECRET = "bootstrap-secret";
@@ -23,7 +23,7 @@ function chatObject() {
     const token = String(new Headers(init.headers).get("authorization")).replace(/^Bearer /, "");
     const check = verifyCapabilitySync(capabilitySecret(SECRET), token, { home: HOME, now: Date.now() });
     if (!check.ok) return Response.json({ error: "capability" }, { status: 401 });
-    kinds.push(check.claims.kind);
+    kinds.push(`${check.claims.kind}:${check.claims.generation}`);
     const body = JSON.parse(String(init.body));
     if (body.op === "head") return Response.json({ ok: true, head: await store.sessionHead(body.name) });
     appended.push(body.from);
@@ -53,7 +53,7 @@ describe("keeping a chat's session tail with the chat", () => {
     expect(await fresh.keep("dog-1", "chat-1", NAME, file)).toMatchObject({ size: 19 });
     expect(chat.appended.at(-1)).toBe(0);
     expect(new TextDecoder().decode((await chat.store.readSession(NAME, 0, 100))!)).toBe('{"rewritten":true}\n');
-    expect(new Set(chat.kinds)).toEqual(new Set(["turns"]));
+    expect(new Set(chat.kinds)).toEqual(new Set(["turns:session-tail"]));
   });
 
   it("hands the machine a read-only pass for this chat's session and a link that starts where the machine's copy ends", async () => {
@@ -61,8 +61,8 @@ describe("keeping a chat's session tail with the chat", () => {
     const tail = new SessionTail({ origin: "https://home.example", home: HOME, bootstrapSecret: SECRET, fetch: chat.fetch });
     const fetchable = tail.fetchFor("dog-1", "chat-1", NAME, { size: 10, hash: "a".repeat(64) });
     expect(fetchable.url(4)).toBe(`https://home.example/api/internal/coordinator/session?name=${NAME}&from=4`);
-    const check = verifyCapabilitySync(capabilitySecret(SECRET), fetchable.token, { home: HOME, now: Date.now(), kinds: ["session"] });
-    expect(check.ok && check.claims).toMatchObject({ dog: "dog-1", chat: "chat-1", kind: "session" });
+    const check = verifyCapabilitySync(capabilitySecret(SECRET), fetchable.token, { home: HOME, now: Date.now(), kinds: ["turns"] });
+    expect(check.ok && check.claims).toMatchObject({ dog: "dog-1", chat: "chat-1", kind: "turns", generation: SESSION_READ_GENERATION });
     expect(await tail.head("dog-1", "chat-2", NAME)).toBeNull();
   });
 });

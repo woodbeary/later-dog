@@ -11,7 +11,7 @@ vi.mock("cloudflare:workers", () => ({
   },
 }));
 
-const { sessionTail, SESSION_PART_MAX_BYTES } = await import("../src/session-tail.ts");
+const { sessionTail, SESSION_PART_MAX_BYTES, SESSION_READ_GENERATION } = await import("../src/session-tail.ts");
 const { coordinate, SESSION_ROUTE } = await import("../src/coordinator.ts");
 const { CAPABILITY_CLAIMS_HEADER } = await import("../src/edge-routes.ts");
 type Claims = import("../../../../shared/signed-capability.ts").SignedCapabilityClaims;
@@ -65,21 +65,22 @@ describe("a chat's session tail kept with the chat object", () => {
       dog: () => { throw new Error("not used"); },
       chat: (home: string, chat: string) => (chats.get(`${home}/${chat}`) ?? chats.set(`${home}/${chat}`, sessionTail(sql())).get(`${home}/${chat}`)!) as never,
     };
-    const call = (kind: Claims["kind"], chat: string, init: RequestInit & { query?: string } = {}) => {
-      const claims: Claims = { home: HOME, dog: "bot-1", chat, generation: "g", kind, issuedAt: 1, expiresAt: Date.now() + 60_000 };
+    const call = (pass: "read" | "write", chat: string, init: RequestInit & { query?: string } = {}) => {
+      const claims: Claims = { home: HOME, dog: "bot-1", chat, generation: pass === "read" ? SESSION_READ_GENERATION : "session-tail", kind: "turns", issuedAt: 1, expiresAt: Date.now() + 60_000 };
       return coordinate(new Request(`https://home${SESSION_ROUTE}${init.query ?? ""}`, { ...init, headers: { [CAPABILITY_CLAIMS_HEADER]: JSON.stringify(claims), "content-type": "application/json" } }), (() => ({})) as never, undefined, queues as never);
     };
     const whole = text('{"turn":1}\n');
     const append = { op: "append", name: NAME, from: 0, data: Buffer.from(whole).toString("base64"), prefixHash: null, size: whole.byteLength, hash: hash(whole) };
-    expect((await call("session", "t1", { method: "POST", body: JSON.stringify(append) })).status).toBe(403);
-    expect((await call("turns", "t1", { method: "POST", body: JSON.stringify(append) })).status).toBe(200);
-    const read = await call("session", "t1", { query: `?name=${NAME}&from=0` });
+    expect((await call("read", "t1", { method: "POST", body: JSON.stringify(append) })).status).toBe(403);
+    expect((await call("write", "t1", { method: "POST", body: JSON.stringify(append) })).status).toBe(200);
+    const read = await call("read", "t1", { query: `?name=${NAME}&from=0` });
     expect(read.status).toBe(200);
     expect(read.headers.get("x-session-hash")).toBe(hash(whole));
     expect(new Uint8Array(await read.arrayBuffer())).toEqual(whole);
-    expect((await call("session", "t2", { query: `?name=${NAME}&from=0` })).status).toBe(404);
-    expect((await call("session", "t1", { query: `?name=${NAME}&from=0`, method: "GET" })).status).toBe(200);
-    const elsewhere = await coordinate(new Request("https://home/api/internal/coordinator/queue", { method: "POST", body: "{}", headers: { [CAPABILITY_CLAIMS_HEADER]: JSON.stringify({ home: HOME, dog: "bot-1", chat: "t1", generation: "g", kind: "session", issuedAt: 1, expiresAt: Date.now() + 60_000 }) } }), (() => ({})) as never, undefined, queues as never);
-    expect(elsewhere.status).toBe(403);
+    expect((await call("read", "t2", { query: `?name=${NAME}&from=0` })).status).toBe(404);
+    for (const path of ["queue", "history", "turns", "ping", "admission", "routines", "inbox"]) {
+      const elsewhere = await coordinate(new Request(`https://home/api/internal/coordinator/${path}`, { method: "POST", body: JSON.stringify({ op: "take", action: "open" }), headers: { [CAPABILITY_CLAIMS_HEADER]: JSON.stringify({ home: HOME, dog: "bot-1", chat: "t1", generation: SESSION_READ_GENERATION, kind: "turns", issuedAt: 1, expiresAt: Date.now() + 60_000 }) } }), (() => ({ openTurn: async () => true })) as never, undefined, queues as never, undefined, () => ({ take: async () => [] }) as never);
+      expect([path, elsewhere.status]).toEqual([path, 403]);
+    }
   });
 });

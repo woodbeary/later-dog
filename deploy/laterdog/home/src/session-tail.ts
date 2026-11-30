@@ -1,3 +1,4 @@
+export const SESSION_READ_GENERATION = "session-read";
 export const SESSION_TAIL_MAX_BYTES = 64 * 1024 * 1024;
 export const SESSION_PART_MAX_BYTES = 1024 * 1024;
 export const SESSION_READ_BYTES = 8 * 1024 * 1024;

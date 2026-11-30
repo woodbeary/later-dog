@@ -4,6 +4,7 @@ import { capabilitySecret, signCapabilitySync } from "./signed-capability-node.t
 import type { KeptSessionFetch } from "./engine-remote.ts";
 
 export const SESSION_TAIL_ROUTE = "/api/internal/coordinator/session";
+export const SESSION_READ_GENERATION = "session-read";
 export const SESSION_TAIL_MAX_BYTES = 64 * 1024 * 1024;
 export const SESSION_TAIL_PART_BYTES = 768 * 1024;
 const READ_PASS_MS = 15 * 60_000;
@@ -52,9 +53,9 @@ export class SessionTail {
     this.#now = options.now ?? Date.now;
   }
 
-  #pass(dog: string, chat: string, kind: "session" | "turns", lifetimeMs: number): string {
+  #pass(dog: string, chat: string, generation: string, lifetimeMs: number): string {
     const issuedAt = this.#now();
-    return signCapabilitySync(this.#secret, { home: this.#options.home, dog, chat, generation: "session-tail", kind, issuedAt, expiresAt: issuedAt + lifetimeMs });
+    return signCapabilitySync(this.#secret, { home: this.#options.home, dog, chat, generation, kind: "turns", issuedAt, expiresAt: issuedAt + lifetimeMs });
   }
 
   #remember(key: string, head: SessionTailHead | null): void {
@@ -67,7 +68,7 @@ export class SessionTail {
   async #post(dog: string, chat: string, body: Record<string, unknown>, timeoutMs = CALL_MS): Promise<{ status: number; body: Record<string, any> | null }> {
     const response = await this.#send(`${this.#options.origin}${SESSION_TAIL_ROUTE}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${this.#pass(dog, chat, "turns", WRITE_PASS_MS)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${this.#pass(dog, chat, "session-tail", WRITE_PASS_MS)}`, "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -147,7 +148,7 @@ export class SessionTail {
   }
 
   fetchFor(dog: string, chat: string, name: string, head: SessionTailHead): Omit<KeptSessionFetch, "root"> {
-    const token = this.#pass(dog, chat, "session", READ_PASS_MS);
+    const token = this.#pass(dog, chat, SESSION_READ_GENERATION, READ_PASS_MS);
     const base = `${this.#options.origin}${SESSION_TAIL_ROUTE}?name=${encodeURIComponent(name)}`;
     return { path: name, size: head.size, hash: head.hash, token, url: (from) => `${base}&from=${from}` };
   }

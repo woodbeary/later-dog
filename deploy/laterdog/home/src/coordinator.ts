@@ -12,7 +12,7 @@ import { serveHistory } from "./chat-history.ts";
 import { ADMISSION_DOG, ADMISSION_PATH, ADMIT_PATH, homeAdmission, validConfig, type AdmissionConfig, type AdmissionPort } from "./edge-admission.ts";
 
 export { serveHistory };
-import { SESSION_READ_BYTES, validSessionName, type SessionTailPort } from "./session-tail.ts";
+import { SESSION_READ_BYTES, SESSION_READ_GENERATION, validSessionName, type SessionTailPort } from "./session-tail.ts";
 import { ChatQueue, dogSlots, validQueueRow, validSlot, QUEUE_ROW_STATUSES, type ChatHistoryPort, type ChatQueuePort, type DogSlot, type DogSlotsPort, type QueueRowStatus } from "./chat-queue.ts";
 
 export { ChatQueue, DogIndex, PersonIndex };
@@ -183,7 +183,7 @@ function base64Bytes(text: unknown): Uint8Array | null {
 export async function serveSession(request: Request, claims: SignedCapabilityClaims, port: SessionTailPort): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === "GET") {
-    if (claims.kind !== "session" && claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
+    if (claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
     const name = url.searchParams.get("name");
     const from = Number(url.searchParams.get("from") ?? "0");
     if (!validSessionName(name) || !Number.isSafeInteger(from) || from < 0) return answer(400, { error: "bad_request" });
@@ -202,7 +202,7 @@ export async function serveSession(request: Request, claims: SignedCapabilityCla
     return new Response(body, { headers: { "content-type": "application/octet-stream", "content-length": String(head.size - from), "x-session-size": String(head.size), "x-session-hash": head.hash, "cache-control": "no-store" } });
   }
   if (request.method !== "POST") return answer(405, { error: "method_not_allowed" });
-  if (claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
+  if (claims.kind !== "turns" || claims.generation === SESSION_READ_GENERATION) return answer(403, { error: "capability_read_only" });
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body || typeof body !== "object" || !validSessionName(body.name)) return answer(400, { error: "bad_body" });
   if (body.op === "head") return answer(200, { ok: true, head: await port.sessionHead(body.name) });
@@ -277,7 +277,7 @@ export async function coordinate(request: Request, dogFor: (home: string, dog: s
   if (!claims) return answer(401, { error: "capability_required" });
   const path = new URL(request.url).pathname;
   if (path === SESSION_ROUTE) return queues ? serveSession(request, claims, queues.chat(claims.home, claims.chat)) : answer(404, { error: "not_found" });
-  if (claims.kind === "session") return answer(403, { error: "capability_wrong-kind" });
+  if (claims.generation === SESSION_READ_GENERATION) return answer(403, { error: "capability_read_only" });
   if ((path === ADMIT_PATH || path === ADMISSION_PATH) && request.method === "POST") {
     if (claims.kind !== "turns") return answer(403, { error: "capability_wrong-kind" });
     if (!admissionFor) return answer(404, { error: "not_found" });
