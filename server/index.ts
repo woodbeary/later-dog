@@ -334,6 +334,7 @@ import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts"
 import { getOrCreateChannel } from "./comms-visibility.ts";
 import { openMessagesFile, answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
+import { createSearchCompareRoutes } from "./routes/search-compare.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
 import { MESSAGES_REBUILD_ENV, rebuildUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
 import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
@@ -14926,6 +14927,14 @@ ROUTES.push(createSearchIndexRoutes({
   },
 }));
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
+ROUTES.push(createSearchCompareRoutes({
+  available: () => searchIndex !== null,
+  compare: (ask) => compareSearches({
+    local: (query, limit) => searchMessagesAsync(query, limit),
+    index: (query, limit) => searchIndex!.indexSearch(query, limit),
+    sample: (count) => sampleNeedles(readForIndex, count),
+  }, ask),
+}));
 ROUTES.push(createHomeStateRoutes({
   status: () => ({ ...homeStateStatus(), audit: historyAudit?.state() ?? null }),
   moveBack: () => ({ moved: moveHomeStateBack() }),
@@ -18243,20 +18252,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       res.writeHead(200, { ...headers, "content-length": String(size) });
       return res.end(attachment.bytes);
-    }
-
-    if (method === "POST" && path === "/api/search/compare") {
-      if (!auth.scopes.includes("admin") || !searchIndex) return json(res, 403, { error: "Only the owner can compare searches." });
-      const body = await readBody(req) as { queries?: unknown; sample?: unknown; limits?: unknown };
-      const queries = Array.isArray(body?.queries) ? body.queries.filter((query): query is string => typeof query === "string").slice(0, 500) : [];
-      const limits = Array.isArray(body?.limits) ? body.limits.filter((value): value is number => Number.isInteger(value) && value > 0 && value <= 1_000).slice(0, 4) : [];
-      const sample = Number.isInteger(body?.sample) ? Math.min(Math.max(Number(body.sample), 0), 500) : 0;
-      const index = searchIndex;
-      return json(res, 200, await compareSearches({
-        local: (query, limit) => searchMessagesAsync(query, limit),
-        index: (query, limit) => index.indexSearch(query, limit),
-        sample: (count) => sampleNeedles(readForIndex, count),
-      }, { queries, sample, limits }));
     }
 
     if (method === "GET" && path === "/api/search") {
