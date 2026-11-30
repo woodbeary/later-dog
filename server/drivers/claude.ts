@@ -19,6 +19,7 @@ import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
 import { claudeResumeRefusal, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
+import { IDLE_COMPACT_COMMAND, type IdleCompaction } from "../laterdog/idle-compaction.ts";
 
 import type {
   CompactionEvent,
@@ -1098,6 +1099,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       resumeRefused?: string;
       nativePermissionMode: string | null;
       replaysUserMessages: boolean;
+      idleCompaction?: { resolve: (outcome: IdleCompaction) => void; compacted?: Extract<CompactionEvent, { type: "session.compacted" }> } | null;
       turn: {
         turnId: string;
         input: SendTurnInput;
@@ -1491,7 +1493,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         startPhases.mark(threadId, "sign-in gate");
         checkStart();
         const live = sessions.get(threadId);
-        if (!turn.sessionReset && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (!sessionId || sessionId === live.sessionId)) {
+        if (!turn.sessionReset && live && !live.turn && !live.idleCompaction && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (!sessionId || sessionId === live.sessionId)) {
           warmEngines.wake(live);
           live.helpers.beginTurn();
           live.helperTurnId = turnId;
@@ -1522,7 +1524,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         if (live) {
           const changed = Object.keys(argsParts).filter((key) => live.argsParts[key] !== argsParts[key]);
-          if (live.turn || live.helpers.running()) throw new Error("The previous engine is still working.");
+          if (live.turn || live.idleCompaction || live.helpers.running()) throw new Error("The previous engine is still working.");
           appendNative(threadId, { dir: "out", source: "claude.session", msg: turn.sessionReset ? { close: "context reset" } : { changed } });
           const servers = changed.includes("mcpServers") ? toolServerChanges(live.argsParts.mcpServers, argsParts.mcpServers) : "";
           const groups = changed.includes("system") ? promptChanges(live.argsParts.system, argsParts.system) : "";
@@ -1688,7 +1690,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       sessions.set(threadId, session);
       warmEngines.own(ownershipKey(threadId), session, {
         adapter: adapterOwner,
-        idle: () => !session.turn && !session.helpers.running(),
+        idle: () => !session.turn && !session.idleCompaction && !session.helpers.running(),
         drain: () => drainSession(threadId, session),
         abandon: () => {
           notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} starts a new engine: the old one's stop was not confirmed twice`);
@@ -1894,6 +1896,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 session.volatile = null;
                 rememberVolatile(threadId, session);
               }
+              const idle = !session.turn ? session.idleCompaction : undefined;
+              if (idle && compaction?.type === "session.compacted") {
+                idle.compacted = { ...idle.compacted, ...compaction, preTokens: compaction.preTokens ?? idle.compacted?.preTokens, postTokens: compaction.postTokens ?? idle.compacted?.postTokens };
+                if (compaction.trigger) compaction.trigger = "auto";
+              }
               if (compaction) emit({ ...base(threadId, currentTurnId()), ...compaction, ...(compaction.type === "session.compacting" && summaryHook ? { summaryHook } : {}) });
             }
             break;
@@ -2027,6 +2034,21 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             break;
           }
           case "result": {
+            const idle = !session.turn ? session.idleCompaction : undefined;
+            if (idle) {
+              session.idleCompaction = null;
+              const total = typeof o.total_cost_usd === "number" ? o.total_cost_usd : null;
+              const costUsd = turnCostFromRunningTotal(total, session.costTotal ?? null);
+              if (total !== null) session.costTotal = total;
+              const done = idle.compacted;
+              idle.resolve(o.is_error === true || done?.ok === false
+                ? { kind: "failed", why: done?.error ?? (typeof o.result === "string" && o.result.trim() ? o.result.trim().slice(0, 300) : "the engine could not compact the chat") }
+                : !done || done.skipped ? { kind: "skipped", why: "the engine found nothing to compact" }
+                  : { kind: "compacted", preTokens: done.preTokens, postTokens: done.postTokens, costUsd,
+                    ...(o.usage ? { usage: { input: (o.usage.input_tokens || 0) + (o.usage.cache_read_input_tokens || 0) + (o.usage.cache_creation_input_tokens || 0), output: o.usage.output_tokens || 0,
+                      ...(typeof o.usage.cache_read_input_tokens === "number" ? { cachedInput: o.usage.cache_read_input_tokens } : {}) } } : {}) });
+              break;
+            }
             const replied = session.repliedSinceResult;
             session.repliedSinceResult = false;
             if (o.origin?.kind === "task-notification") {
@@ -2582,6 +2604,34 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return live && !live.closing ? live.contextAsk.ask() : { kind: "none" };
         },
         rareToolsOnDemand: (threadId) => rareLaunches.get(threadId),
+        compactIdle: async (threadId, signal) => {
+          const live = sessions.get(threadId);
+          if (!live) return { kind: "skipped", why: "the chat has no warm engine" };
+          if (live.turn || live.idleCompaction || live.closing || live.child.exitCode !== null || live.helpers.running() || active.has(threadId) || starting.has(threadId)) {
+            return { kind: "skipped", why: "the engine is busy" };
+          }
+          signal.throwIfAborted();
+          warmEngines.wake(live);
+          live.helperTurnId = newId();
+          const finished = new Promise<IdleCompaction>((resolve) => { live.idleCompaction = { resolve }; });
+          const stop = () => {
+            live.idleCompaction?.resolve({ kind: "failed", why: "stopped" });
+            live.idleCompaction = null;
+            closeSession(threadId, "idle compaction stopped");
+          };
+          signal.addEventListener("abort", stop, { once: true });
+          try {
+            if (!await writeUser(live, threadId, claudeUserMessage(IDLE_COMPACT_COMMAND, undefined))) {
+              live.idleCompaction = null;
+              return { kind: "failed", why: "the engine did not take the request" };
+            }
+            return await Promise.race([finished, live.closed.then((): IdleCompaction => ({ kind: "failed", why: "the engine closed" }))]);
+          } finally {
+            signal.removeEventListener("abort", stop);
+            if (live.idleCompaction) live.idleCompaction = null;
+            if (sessions.get(threadId) === live && !live.closing && live.child.exitCode === null) armIdle(threadId);
+          }
+        },
         compactionSigns: async (threadId, taskFolder) => {
           const env = environment();
           const read = (path: string): unknown => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } };

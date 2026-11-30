@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CARRY_ON_AFTER_COMPACTION, CONTINUE_AFTER_CONTEXT, ContextCarryOn, afterCompaction, contextOverflowed } from "./compaction-continue.ts";
+import { CARRY_ON_AFTER_COMPACTION, CONTINUE_AFTER_CONTEXT, ContextCarryOn, START_FRESH_LINE, START_FRESH_NOTE, afterCompaction, checkStartFresh, contextOverflowed, startFreshTool } from "./compaction-continue.ts";
 
 const ended = (stopReason: string | null, ok = false) => ({ type: "turn.completed", threadId: "t", ok, stopReason });
 
@@ -64,5 +64,49 @@ describe("a turn that reaches the model's context", () => {
     expect(carry.carries(ended("error"), kept, false)).toBe(false);
     carry.note("t", "API Error: 529 Overloaded");
     expect(carry.carries(ended("error"), kept, false)).toBe(false);
+  });
+});
+
+describe("a request that outgrew the context even after two rebuilds", () => {
+  it("offers to start fresh once instead of leaving a plain failure", () => {
+    const offer = vi.fn();
+    const carry = new ContextCarryOn(2, { offer });
+    const kept = { requestMessageId: "ask", rerun: vi.fn(async () => undefined) };
+    const steps = { take: () => kept, rewind: vi.fn(), notice: vi.fn(), failed: vi.fn() };
+    for (let i = 0; i < 2; i += 1) {
+      expect(carry.carries(ended("Prompt is too long"), kept, false)).toBe(true);
+      carry.resume(ended("Prompt is too long"), steps);
+    }
+    expect(offer).not.toHaveBeenCalled();
+    expect(carry.carries(ended("Prompt is too long"), kept, false)).toBe(false);
+    expect(carry.carries(ended("Prompt is too long"), kept, false)).toBe(false);
+    expect(offer.mock.calls).toEqual([["t", "ask"]]);
+    carry.startedFresh("t", "ask");
+    expect(carry.carries(ended("Prompt is too long"), kept, false)).toBe(false);
+    expect(offer).toHaveBeenCalledTimes(2);
+  });
+
+  it("never offers for a stopped turn, another failure or a turn it cannot run again", () => {
+    const offer = vi.fn();
+    const carry = new ContextCarryOn(0, { offer });
+    expect(carry.carries(ended("Prompt is too long"), { requestMessageId: "a", rerun: vi.fn() }, true)).toBe(false);
+    expect(carry.carries(ended("API Error: 529 Overloaded"), { requestMessageId: "a", rerun: vi.fn() }, false)).toBe(false);
+    expect(carry.carries(ended("Prompt is too long"), { requestMessageId: "a" }, false)).toBe(false);
+    expect(offer).not.toHaveBeenCalled();
+  });
+
+  it("marks the failure with a start-fresh action and checks the row before starting fresh", () => {
+    const tool = startFreshTool("ask");
+    expect(tool).toEqual({ name: `error: ${START_FRESH_LINE}`, ok: false, startFresh: { requestMessageId: "ask" } });
+    const path = [
+      { id: "ask", role: "user", kind: "text" },
+      { id: "row", role: "bot", kind: "activity", tool },
+    ];
+    expect(checkStartFresh(path, "row", false)).toEqual({ ok: true, requestMessageId: "ask" });
+    expect(checkStartFresh(path, "row", true)).toMatchObject({ ok: false, status: 409 });
+    expect(checkStartFresh(path, "ask", false)).toMatchObject({ ok: false, status: 404 });
+    expect(checkStartFresh([...path, { id: "later", role: "user", kind: "text" }], "row", false)).toMatchObject({ ok: false, status: 409 });
+    expect(START_FRESH_NOTE).toMatch(/chose to start fresh/);
+    expect(START_FRESH_NOTE).toMatch(/smaller steps/);
   });
 });

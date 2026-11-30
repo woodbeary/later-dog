@@ -614,6 +614,18 @@ const ActivityChip = memo(function ActivityChip({ message }: { message: Message 
   if (!tool) return null;
   if (message.cloudTask) return <CloudTaskCard message={message} />;
   if (message.threadRef) return <PlainNoteLine message={message} />;
+  if (message.fyi && message.from) {
+    const withBot = bots.find((b) => b.id === message.from?.botId);
+    const name = message.fyi.to ?? message.from.name;
+    return (
+      <div className="flex justify-start" data-fyi-row="">
+        <div className="flex max-w-[min(42rem,78%)] items-start gap-2 rounded-xl border border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">
+          <BotAvatar bot={withBot ?? { name: message.from.name, color: message.from.color }} state="idle" size={16} animated={false} />
+          <span className="min-w-0 break-words">{t(message.fyi.to ? "chat.fyi.to" : "chat.fyi.from", { name })}: {message.fyi.text}</span>
+        </div>
+      </div>
+    );
+  }
   const comm = message.comm;
   if (comm) {
     const withBot = bots.find((b) => b.id === comm.withBotId);
@@ -830,11 +842,12 @@ const MessagesList = memo(function MessagesList({
                     engine={engine}
                     botId={botId}
                     threadId={threadId}
+                    messageId={m.id}
                     onRetry={m.id === lookups.retryableId && canRetryLast ? onRetry : undefined}
                   />
                 );
               }
-              if (!m.comm && !m.threadRef && !m.cloudTask) return null;
+              if (!m.comm && !m.threadRef && !m.cloudTask && !m.fyi) return null;
               return <ActivityChip message={m} />;
             }
             case "digest":

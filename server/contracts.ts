@@ -9,6 +9,7 @@ import type { ProviderIcon } from "../shared/provider-icon.ts";
 import type { VolatileSection } from "./laterdog/volatile-sections.ts";
 import type { HelperModelChoice } from "./laterdog/helper-model.ts";
 import type { CompactionSigns } from "./laterdog/native-compaction.ts";
+import type { IdleCompaction } from "./laterdog/idle-compaction.ts";
 import type { EngineContextReply } from "./laterdog/engine-context-ask.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
@@ -185,6 +186,7 @@ export interface ProviderAdapter {
   forksAtPoint?(): Promise<boolean>;
   compactionSigns?(threadId?: string, folder?: string | null): Promise<CompactionSigns>;
   contextUsage?(threadId: ThreadId): Promise<EngineContextReply>;
+  compactIdle?(threadId: ThreadId, signal: AbortSignal): Promise<IdleCompaction>;
   rareToolsOnDemand?(threadId: ThreadId): boolean | undefined;
   stopAll(): Promise<void>;
   onEvent(listener: RuntimeEventListener): () => void;
