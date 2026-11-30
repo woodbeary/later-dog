@@ -141,6 +141,7 @@ import { createSharedJoins } from "./laterdog/shared-join.ts";
 import { configuredSpeechKey, SpeechCache } from "./laterdog/speech-cache.ts";
 import { mp3DurationMs } from "./laterdog/mp3-duration.ts";
 import { HOME_HEALTH_FILE, startHomeHealthLog } from "./laterdog/home-health-log.ts";
+import { startIncludedModelWatch } from "./laterdog/included-model-watch.ts";
 import { HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
 import { startMemoryGuard } from "./laterdog/memory-guard.ts";
 import { parseHelperModelChoice } from "./laterdog/helper-model.ts";
@@ -1146,6 +1147,7 @@ const CLOUD_HOME = cloudHomeConfiguration(CLOUD_ENV);
 const cloudHomeBuild = CLOUD_HOME ? homeRuntimeBuild(import.meta.url) : null;
 if (CLOUD_HOME) installHomeServerLog({ dir: join(DATA_DIR, HOME_SERVER_LOG_DIR) });
 if (CLOUD_HOME) startHomeHealthLog({ file: join(DATA_DIR, HOME_HEALTH_FILE) });
+if (CLOUD_HOME) startIncludedModelWatch();
 if (CLOUD_HOME) startMemoryGuard();
 const vaultStore = new VaultStore(join(DATA_DIR, "vault.json"), CLOUD_HOME
   ? cloudVaultKey(CLOUD_HOME.bootstrapSecret, CLOUD_HOME.machineId)

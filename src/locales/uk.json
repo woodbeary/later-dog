@@ -508,7 +508,7 @@
   "onboarding.profile.error": "Не вдалося зберегти ваші дані. Спробуйте ще раз або оберіть «Може пізніше».",
   "onboarding.maybeLater": "Може пізніше",
   "onboarding.engines.ready": "Готово",
-  "onboarding.engines.freeAi.name": "Kimi та Grok",
+  "onboarding.engines.freeAi.name": "DeepSeek та Grok",
   "onboarding.perms.mic": "Мікрофон і мовлення",
   "permissions.micDetail": "Говоріть замість введення тексту. Готові голосові нотатки надсилаються до сервісу розпізнавання мовлення.",
   "permissions.staleHint": "Уже ввімкнено в Системних параметрах? Поки {app} не підписано, macOS прив'язує перемикач до кожної збірки: вимкніть і знову ввімкніть його там.",
