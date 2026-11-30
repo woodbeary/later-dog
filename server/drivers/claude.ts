@@ -33,6 +33,7 @@ import type {
   RuntimeEventListener,
   SendTurnInput,
   SteerOutcome,
+  EngineWarmOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
 import { gateServer, resultBudget } from "../mcp-gate-config.ts";
@@ -361,6 +362,7 @@ export function claudeCliUpdate(version: string | null, cli: string): ProviderSn
 }
 
 const DRIVER_KIND = "claudeAgent";
+const REMEMBERED_TURNS = 400;
 
 const NO_ANTHROPIC_KEY = "No Anthropic API key — add one in the model picker.";
 
@@ -1138,6 +1140,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const sessions = new Map<string, Session>();
     const adapterOwner = {};
     const starting = new Map<string, AbortController>();
+    const warming = new Map<string, Promise<EngineWarmOutcome>>();
+    const lastTurns = new Map<string, { input: SendTurnInput; sessionId: string | null }>();
+    const rememberTurn = (threadId: string, input: SendTurnInput, sessionId: string | null) => {
+      lastTurns.delete(threadId);
+      lastTurns.set(threadId, { input, sessionId });
+      for (const oldest of lastTurns.keys()) {
+        if (lastTurns.size <= REMEMBERED_TURNS) break;
+        lastTurns.delete(oldest);
+      }
+    };
     const ownershipKey = (threadId: string) => JSON.stringify([DATA_DIR, "claude", threadId]);
     const drainSession = async (threadId: string, session: Session) => {
       if (sessions.get(threadId) !== session || session.turn || session.helpers.running()) throw new Error("The previous engine is no longer idle.");
@@ -1236,6 +1248,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       starting.get(turn.threadId)?.abort();
       starting.set(turn.threadId, controller);
       try {
+        await warming.get(turn.threadId);
         return await warmEngines.launch(ownershipKey(turn.threadId), adapterOwner, controller.signal,
           (check) => sendOwnedTurn(turn, logicalTurnId, check));
       } catch (error) {
@@ -1249,7 +1262,30 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (starting.get(turn.threadId) === controller) starting.delete(turn.threadId);
       }
     };
-    const sendOwnedTurn = async (turn: SendTurnInput, logicalTurnId: string | undefined, checkStart: () => void) => {
+    const warm = (threadId: string): Promise<EngineWarmOutcome> => {
+      const already = warming.get(threadId);
+      if (already) return already;
+      if (active.has(threadId) || starting.has(threadId)) return Promise.resolve("busy");
+      const live = sessions.get(threadId);
+      if (live && !live.closing && live.child.exitCode === null) {
+        if (!live.turn && !live.idleCompaction && !live.helpers.running()) armIdle(threadId);
+        return Promise.resolve("warm");
+      }
+      const last = lastTurns.get(threadId);
+      if (!last?.sessionId) return Promise.resolve("unknown");
+      const input: SendTurnInput = { ...last.input, text: "", images: undefined, resumeCursor: last.sessionId, sessionReset: false,
+        fork: undefined, recoveryText: undefined, recoveryIsReplay: undefined };
+      const controller = new AbortController();
+      const run = warmEngines.launch(ownershipKey(threadId), adapterOwner, controller.signal, (check) => sendOwnedTurn(input, undefined, check, true))
+        .then((): EngineWarmOutcome => "started", (error: unknown): EngineWarmOutcome => {
+          notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} could not start ahead: ${error instanceof Error ? error.message : String(error)}`);
+          return "failed";
+        })
+        .finally(() => { if (warming.get(threadId) === run) warming.delete(threadId); });
+      warming.set(threadId, run);
+      return run;
+    };
+    const sendOwnedTurn = async (turn: SendTurnInput, logicalTurnId: string | undefined, checkStart: () => void, ahead = false) => {
       startPhases.begin(turn.threadId);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       if (config.managedModels && (!turn.model || !config.managedModels.includes(turn.model))) throw new Error("This model is not assigned to this workspace.");
@@ -1260,7 +1296,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
       const { threadId, botId } = turn;
       const relaunch = logicalTurnId !== undefined;
-      if (!relaunch) {
+      if (!relaunch && !ahead) {
         const stopped = sessions.get(threadId);
         if (stopped?.turn?.stopRequested && active.get(threadId)?.turnId === stopped.turn.turnId &&
             await killCliTree(stopped.child)) await stopped.closed;
@@ -1494,6 +1530,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         checkStart();
         const live = sessions.get(threadId);
         if (!turn.sessionReset && live && !live.turn && !live.idleCompaction && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (!sessionId || sessionId === live.sessionId)) {
+          if (ahead) {
+            cleanupUnownedLaunch();
+            armIdle(threadId);
+            return { turnId };
+          }
+          rememberTurn(threadId, turn, live.sessionId);
           warmEngines.wake(live);
           live.helpers.beginTurn();
           live.helperTurnId = turnId;
@@ -1655,7 +1697,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         child = remote && "plan" in remote
           ? spawnPlacedEngine(remote.plan, (plan, signal) => opener!.open(botId!, plan, signal), required ? undefined : local, (where, why, steps) =>
             notePlacement(DATA_DIR, `[engine] ${botId!.slice(0, 8)} ${threadId.slice(0, 8)} runs on the ${where === "computer" ? "dog's cloud computer" : "home"}${why ? ` (${why})` : ""}${steps ? `; start: ${steps}` : ""}`), undefined,
-            { openBudgetMs: opener!.openBudgetMs, onWaiting: (wait) => emit({ ...base(threadId, turnId), ...engineWaitEvent(wait) }), onNotice: (message) => emit({ ...base(threadId, turnId), type: "runtime.notice", message }) }) as unknown as ReturnType<typeof spawnCli>
+            { openBudgetMs: opener!.openBudgetMs, ...(ahead ? {} : { onWaiting: (wait) => emit({ ...base(threadId, turnId), ...engineWaitEvent(wait) }), onNotice: (message) => emit({ ...base(threadId, turnId), type: "runtime.notice", message }) }) }) as unknown as ReturnType<typeof spawnCli>
           : local();
       } catch (error) {
         cleanupUnownedLaunch();
@@ -1676,7 +1718,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         passedHelperFlag: args.includes(SUBAGENT_PROMPT_FLAG),
         nativePermissionMode: null,
         replaysUserMessages,
-        turn: { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, pendingSteers: new Map(), deferred: null, continuationGrace: null, continuationSilence: null },
+        turn: ahead ? null : { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, pendingSteers: new Map(), deferred: null, continuationGrace: null, continuationSilence: null },
         helperTurnId: turnId,
         helpers: new ClaudeTasks((helper) => emit({ ...base(threadId, session.turn?.turnId ?? session.helperTurnId), type: "helper.updated", helper })),
         nativeActivity: new ClaudeNativeActivity((observation) => emit({ ...base(threadId, session.turn?.turnId ?? session.helperTurnId), type: "native.observed", observation }), { version: cliVersion?.join("."), sessionId: sessionId ?? newSessionId ?? undefined }),
@@ -1688,6 +1730,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         costTotal: undefined,
       };
       sessions.set(threadId, session);
+      if (!ahead) rememberTurn(threadId, turn, session.sessionId);
       warmEngines.own(ownershipKey(threadId), session, {
         adapter: adapterOwner,
         idle: () => !session.turn && !session.idleCompaction && !session.helpers.running(),
@@ -2360,6 +2403,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         void session.finishClose().finally(markClosed);
       });
 
+      if (ahead) {
+        retryState.delete(threadId);
+        notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} started ahead of a message`);
+        armIdle(threadId);
+        return { turnId };
+      }
       const stop = () => {
         if (session.turn) session.turn.stopRequested = true;
         closeSession(threadId, "interrupted");
@@ -2586,6 +2635,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           backgroundWork: true,
         },
         sendTurn,
+        warm,
         steer,
         interruptTurn: async (threadId) => {
           starting.get(threadId)?.abort();

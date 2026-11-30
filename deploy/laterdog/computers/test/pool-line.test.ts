@@ -173,8 +173,26 @@ describe("the warm engine pool", () => {
     await tick(w, 31_000);
     const back = await open(w, "chat-1");
     expect(back.status).toBe(201);
-    expect(back.body).toMatchObject({ state: "cold", sticky: false });
+    expect(back.body).toMatchObject({ state: "cold", sticky: true });
     expect(agent.evictions).toEqual([{ chat: "chat-1", reason: "idle" }]);
+  });
+
+  it("brings a closed chat back to its last host while that host has room, even when another host has more, and counts the returns", async () => {
+    const w = await world();
+    const made = agents(w, () => new FakeAgent(4096 * MIB, 400 * MIB, 1000 * MIB));
+    const first = await open(w, "chat-1");
+    await open(w, "chat-2");
+    const firstAgent = [...made.values()][0]!;
+    for (const engine of firstAgent.engines.values()) engine.attached = true;
+    await tick(w, 31_000);
+    await open(w, "chat-3");
+    expect(made.size).toBe(2);
+    for (const engine of firstAgent.engines.values()) engine.attached = false;
+    expect((await w.fetch(apiRequest("DELETE", "/v1/pool/engines/chat-1", OWNER_KEY))).status).toBe(200);
+    await tick(w, 31_000);
+    const back = await open(w, "chat-1");
+    expect(back.body).toMatchObject({ host: first.body.host, state: "cold", sticky: true });
+    expect((await pool(w)).returns).toEqual({ lastHost: 1, moved: 0, firstPlace: 3 });
   });
 
   it("lets a host close its least recently used idle engine under memory pressure at the pool's largest size and forgets that chat's route", async () => {

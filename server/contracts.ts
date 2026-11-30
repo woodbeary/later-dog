@@ -169,6 +169,7 @@ export interface ProviderAdapter {
     guestTurns?: "confined";
   };
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
+  warm?(threadId: ThreadId): Promise<EngineWarmOutcome>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
   stopNativeActor?(threadId: ThreadId, actor: { id: string; nativeThreadId?: string; nativeTurnId?: string; generation?: string }): Promise<void>;
   respondToRequest(
@@ -193,6 +194,8 @@ export interface ProviderAdapter {
 }
 
 export type SteerOutcome = "steered" | "refused" | "indeterminate";
+
+export type EngineWarmOutcome = "warm" | "started" | "busy" | "unknown" | "failed";
 
 export interface ProviderSnapshot {
   chatgptPlan?: boolean;

@@ -55,6 +55,16 @@ export interface RemoteLaunch {
   socketPath: string;
   stateFile: string;
   lockFile: string;
+  sessionFetch?: KeptSessionFetch;
+}
+
+export interface KeptSessionFetch {
+  root: string;
+  path: string;
+  size: number;
+  hash: string;
+  url: (from: number) => string;
+  token: string;
 }
 
 export class NotDispatched extends Error {
@@ -166,9 +176,26 @@ export class RemoteSession extends EventEmitter {
     this.#send({ type: "file_end" });
   }
   readonly sent = { files: 0, bytes: 0, wire: 0 };
+  readonly fetched = { files: 0, bytes: 0, refused: 0 };
+
+  async #fetchKept(file: EngineFile, prefix: { size: number; hash: string } | undefined): Promise<boolean> {
+    const kept = this.#launch.sessionFetch;
+    if (!kept || kept.root !== file.root || kept.path !== file.path || kept.size !== file.size || kept.hash !== file.hash) return false;
+    const from = prefix?.size ?? 0;
+    const reply = await this.#request({ type: "file_fetch", prefix, file, url: kept.url(from), token: kept.token }, SYNC_REPLY_MS, true).catch(() => null);
+    if (!reply?.fetched) {
+      this.fetched.refused += 1;
+      return false;
+    }
+    this.fetched.files += 1;
+    this.fetched.bytes += file.size - from;
+    this.#onFileProgress();
+    return true;
+  }
 
   async #sendWorkingFile(root: EngineFileRoot, file: EngineFile, before?: EngineFile): Promise<void> {
     const prefix = await runFileWork(transcriptPrefixWork(root, file, before), this.#fileAbort.signal);
+    if (selectedTranscript(root, file.path) && await this.#fetchKept(file, prefix)) return;
     this.sent.files += 1;
     this.sent.bytes += file.size - (prefix?.size ?? 0);
     const begin = { type: "file_begin", prefix, file: { ...file, mode: root.readOnly ? (file.mode & 0o444) | 0o400 : file.mode } };
@@ -291,7 +318,7 @@ export class RemoteSession extends EventEmitter {
       await this.#request({ type: "prepared" }, SYNC_REPLY_MS);
     } catch (error) { throw new NotDispatched((error as Error).message); }
     if (this.#closed) throw new NotDispatched("The cloud computer's connection closed before launch.");
-    mark = this.#step(`${this.sent.files} files (${(this.sent.bytes / 1e6).toFixed(1)} MB${this.sent.wire < this.sent.bytes ? ` as ${(this.sent.wire / 1e6).toFixed(1)} MB` : ""}) sent`, mark);
+    mark = this.#step(`${this.sent.files} files (${(this.sent.bytes / 1e6).toFixed(1)} MB${this.sent.wire < this.sent.bytes ? ` as ${(this.sent.wire / 1e6).toFixed(1)} MB` : ""}) sent${this.fetched.files ? `, ${(this.fetched.bytes / 1e6).toFixed(1)} MB fetched from the chat` : ""}`, mark);
     this.#launchSent = true;
     let body: any;
     try {

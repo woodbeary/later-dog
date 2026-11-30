@@ -12,7 +12,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { existsSync, readFileSync, readdirSync, realpathSync, mkdirSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { writeFileAtomic } from "./atomic.ts";
-import { rm as removeDirectory } from "node:fs/promises";
+import { rm as removeDirectory, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
 import { extname, join } from "node:path";
@@ -134,7 +134,7 @@ import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
 import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
-import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageStart, type PageView } from "./message-pages.ts";
+import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageReached, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
 import { helperSelection, startedFromTask } from "./laterdog/dog-tasks.ts";
 import { createSharedJoins } from "./laterdog/shared-join.ts";
@@ -334,9 +334,12 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { openMessagesFile, answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
+import { createSearchCompareRoutes } from "./routes/search-compare.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
+import { MESSAGES_REBUILD_ENV, rebuildUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
+import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
 import { warmExecutable } from "./laterdog/warm-executable.ts";
@@ -349,6 +352,7 @@ import { HistoryReads } from "./laterdog/history-reads.ts";
 import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index-wiring.ts";
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
+import { PERSON_SEARCH_MAX_CHARS, compareSearches, sampleNeedles } from "./laterdog/person-search-compare.ts";
 import { createSearchIndexRoutes } from "./routes/search-index.ts";
 import { createCoordinatorRoutes } from "./routes/coordinator.ts";
 import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broadcasts.ts";
@@ -973,6 +977,12 @@ import { askFirstRules } from "../shared/ask-first.ts";
 import { createDogActivityRoutes } from "./routes/dog-activity.ts";
 import { createScreenGoalRoutes } from "./routes/screen-goals.ts";
 import { createChatContextRoutes } from "./routes/chat-context.ts";
+import { createWarmIntentRoutes } from "./routes/warm-on-intent.ts";
+import { createWarmOnIntent } from "./laterdog/warm-on-intent.ts";
+import { announcePlaces, ENGINE_COMPUTER_RESOURCE, engineRoomText, type EngineRoomWait } from "./laterdog/engine-waiting.ts";
+import { engineRoomLine } from "./admission.ts";
+import { waitingForRoom } from "./steer-queue.ts";
+import { SessionTail, setSessionTail } from "./laterdog/session-tail.ts";
 import { ChatContextBreakdowns } from "./laterdog/chat-context-breakdowns.ts";
 import { homeToolSizes } from "./laterdog/context-tool-sizes.ts";
 import { createDeviceRoutes } from "./routes/devices.ts";
@@ -4358,6 +4368,16 @@ const store = new Store(
   CLOUD_HOME ? CLOUD_HOME_THREAD_CACHE : {},
 );
 startPhases.mark("boot", "chats loaded");
+if (historyWriter && process.env[MESSAGES_REBUILD_ENV] === "1" && !messagesMirrorReady()) {
+  void rebuildUntilDone({
+    file: join(DATA_DIR, "messages.db"),
+    open: openMessagesFile,
+    chats: () => [...store.knownThreadIds(), ...historyDatabase.read(coveredHistory).keys()],
+    page: (threadId, after, limit) => historyWriter.pageAfter(threadId, after, limit),
+    memory: () => rebuiltMemoryFiles(store.bots.map((bot) => bot.id), (dog) => searchIndex?.memoryFiles(dog) ?? Promise.resolve(null), (dog, path) => stat(join(workspaceDir(dog), path)).catch(() => null)),
+    log: (line) => console.log(line),
+  });
+}
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
@@ -6089,7 +6109,9 @@ function slimMessage(stored: Message): Message | Record<string, unknown> {
 function messagePage(threadId: string, limit: number, before?: string | null, view: PageView = {}) {
   const slim = (message: Message) => slimMessage(view.brief ? briefStep(message) : message);
   if (!before) {
-    const tail = store.messagesTail(threadId, view.shown ? SHOWN_PAGE_ROW_CAP : limit);
+    const tail = view.shown
+      ? store.shownTail(threadId, SHOWN_PAGE_ROW_CAP, (messages, complete) => complete || shownPageReached(messages, limit))
+      : store.messagesTail(threadId, limit);
     const start = view.shown ? shownPageStart(tail.messages, tail.messages.length, limit) : 0;
     return { messages: tail.messages.slice(start).map(slim), hasMore: start > 0 || tail.hasMore, activeLeafId: tail.activeLeafId };
   }
@@ -14972,12 +14994,24 @@ ROUTES.push(createSearchIndexRoutes({
   },
 }));
 if (searchIndex) searchIndex.setMode(readSearchIndexMode(DATA_DIR));
+ROUTES.push(createSearchCompareRoutes({
+  available: () => searchIndex !== null,
+  compare: (ask) => compareSearches({
+    local: (query, limit) => searchMessagesAsync(query, limit),
+    index: (query, limit) => searchIndex!.indexSearch(query, limit),
+    sample: (count) => sampleNeedles(readForIndex, count),
+  }, ask),
+}));
 ROUTES.push(createHomeStateRoutes({
   status: () => ({ ...homeStateStatus(), audit: historyAudit?.state() ?? null }),
   moveBack: () => ({ moved: moveHomeStateBack() }),
   audit: () => {
     if (historyAudit) void historyAudit.full();
     return { audit: historyAudit?.state() ?? null };
+  },
+  messagesSaves: (save) => {
+    const file = join(DATA_DIR, MESSAGES_SAVES_FILE);
+    return { ...(save === undefined ? readMessagesSaves(file) : writeMessagesSaves(file, save)), carry: carryNote?.note() ?? null };
   },
 }));
 ROUTES.push(createCoordinatorRoutes({
@@ -15013,7 +15047,7 @@ ROUTES.push(createThreadHistoryRoutes({
   defaultPage: DEFAULT_PAGE,
 }));
 ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), clean: () => runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
-ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null) }));
+ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null), health: () => (CLOUD_HOME ? join(DATA_DIR, HOME_HEALTH_FILE) : null) }));
 ROUTES.push(createLinkPreviewRoutes());
 ROUTES.push(createBotMemoryRoutes({
   bot: (id) => store.bot(id),
@@ -15262,6 +15296,32 @@ ROUTES.push(createChatContextRoutes({ breakdown: (threadId) => {
   const bot = store.botByThread(threadId);
   return bot ? contextBreakdowns.read(threadId, store.taskByThread(bot.id, threadId)?.usage?.context) : undefined;
 } }));
+const warmOnIntent = createWarmOnIntent({ log: (line) => notePlacement(DATA_DIR, line), warm: (botId, threadId) => {
+  const bot = store.projectBotForTask(botId, threadId);
+  const adapter = bot ? registry.get(bot.modelSelection.instanceId)?.adapter : undefined;
+  return bot && adapter?.warm && !threadBusy(botId, threadId) && !hasQueuedSteeredMessages(botId, threadId) ? adapter.warm(threadId) : null;
+} });
+ROUTES.push(createWarmIntentRoutes({ intent: (person, botId, threadId) => warmOnIntent.intent(person, botId, threadId), target: (auth, botId, threadId) => {
+  if (!store.projectBotForTask(botId, threadId)) return { status: 404, error: "no such task" };
+  const refusal = cloudGuestSendRefusal(auth, threadId) ?? directThreadRefusal(botId, threadId)?.body.error;
+  if (refusal) return { status: 403, error: String(refusal) };
+  return { botId, threadId, person: auth.kind === "session" ? auth.session.userId ?? auth.session.email ?? auth.session.id : "this computer" };
+} }));
+setSessionTail(CLOUD_HOME ? new SessionTail({ origin: CLOUD_HOME.publicOrigin, home: CLOUD_HOME.machineId, bootstrapSecret: CLOUD_HOME.bootstrapSecret, log: (line) => notePlacement(DATA_DIR, line) }) : null);
+const engineRoomShown = new Map<string, number>();
+const poolRoomShown = new Map<string, number>();
+const sayEngineRoom = (threadId: string, wait: EngineRoomWait) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: engineRoomText(wait) } });
+onSteeredQueueChange(() => {
+  const waiting = waitingForRoom();
+  if (!waiting.length && !engineRoomShown.size) return;
+  announcePlaces(engineRoomShown, engineRoomLine(waiting, (botId) => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length, maxConcurrentBotThreads(cfg)), sayEngineRoom);
+});
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.wait_ended" && event.resource === ENGINE_COMPUTER_RESOURCE) poolRoomShown.delete(event.threadId);
+  if (event.type !== "turn.wait_started" || event.resource !== ENGINE_COMPUTER_RESOURCE || !event.position || poolRoomShown.get(event.threadId) === event.position) return;
+  poolRoomShown.set(event.threadId, event.position);
+  sayEngineRoom(event.threadId, { place: event.position });
+});
 ROUTES.push(createDeviceRoutes({ sessions }));
 ROUTES.push(createPhonePushRoutes({ push: phonePush }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
@@ -18362,7 +18422,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((m) => m.id))));
         return ids.has(messageId);
       };
-      const found = await searchMessagesAsync(q, visible.everything ? limit : Math.min(limit * 10, 1_000), threadId);
+      const searchLimit = visible.everything ? limit : Math.min(limit * 10, 1_000);
+      const found = searchIndex && q.trim() && q.trim().length <= PERSON_SEARCH_MAX_CHARS
+        ? await searchIndex.search({ query: q, limit: searchLimit, chats: threadId ? [threadId] : store.knownThreadIds(), scoped: Boolean(threadId) }, (chats) => searchMessagesAsync(q, searchLimit, threadId, chats))
+        : await searchMessagesAsync(q, searchLimit, threadId);
       if (HOSTED_WORKSPACE && auth.kind === "session") {
         const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth)
           : { status: 503, error: "Workspace sign-in is unavailable." };

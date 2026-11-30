@@ -1,5 +1,8 @@
 export const HISTORY_ROUTE = "/api/internal/coordinator/history";
 export const MAX_HISTORY_MESSAGE_BYTES = 1_800_000;
+export const MAX_HISTORY_ROW_BYTES = 24_000_000;
+export const HISTORY_BLOB_PREFIX = "history-blobs/";
+const BLOB_STUB_HEAD = '{"laterdogBlob":';
 export const HISTORY_BATCH_BYTES = 4_000_000;
 export const HISTORY_PAGE_MAX = 500;
 
@@ -43,7 +46,7 @@ export function validHistoryRow(value: unknown): value is HistoryRow {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   return typeof row.id === "string" && ID.test(row.id) && typeof row.at === "number" && Number.isSafeInteger(row.at) &&
-    typeof row.json === "string" && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES;
+    typeof row.json === "string" && jsonBytes(row.json) <= MAX_HISTORY_ROW_BYTES;
 }
 
 export function validHistoryChange(value: unknown): value is HistoryChange {
@@ -55,4 +58,23 @@ export function validHistoryChange(value: unknown): value is HistoryChange {
 
 export function historyIdOk(id: string): boolean {
   return ID.test(id);
+}
+
+export interface HistoryBlobStub {
+  key: string;
+  chars: number;
+}
+
+export function historyBlobStub(key: string, json: string): string {
+  return JSON.stringify({ laterdogBlob: { key, chars: [...json].length } });
+}
+
+export function historyBlobOf(json: string): HistoryBlobStub | null {
+  if (!json.startsWith(BLOB_STUB_HEAD)) return null;
+  try {
+    const stub = (JSON.parse(json) as { laterdogBlob?: { key?: unknown; chars?: unknown } }).laterdogBlob;
+    return stub && typeof stub.key === "string" && stub.key.startsWith(HISTORY_BLOB_PREFIX) && typeof stub.chars === "number" ? { key: stub.key, chars: stub.chars } : null;
+  } catch {
+    return null;
+  }
 }

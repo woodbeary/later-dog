@@ -1476,12 +1476,16 @@ export class Store {
     return this.threads.has(threadId) ? local() : mdb.openInTail(threadId, limit, local);
   }
 
-  messagesTail(threadId: string, limit: number): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
+  shownTail(threadId: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
+    return this.messagesTail(threadId, cap, () => mdb.readShownTail(threadId, messagesFile(threadId), cap, enough));
+  }
+
+  messagesTail(threadId: string, limit: number, read = () => mdb.readThreadTail(threadId, messagesFile(threadId), limit)): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
     let state = this.threads.get(threadId);
     if (state) {
       this.touchCachedThread(threadId, state);
     } else {
-      const tail = mdb.readThreadTail(threadId, messagesFile(threadId), limit);
+      const tail = read();
       const legacyRows = tail.hasMore !== undefined && tail.messages.some((m) => m.parentId === undefined);
       if (legacyRows || tail.hasMore === undefined) {
         state = this.cacheThread(threadId, legacyRows ? mdb.readThread(threadId, messagesFile(threadId)) : tail);
