@@ -1,3 +1,4 @@
+import { failedTurnTool } from "../../shared/failed-turn.ts";
 export const CARRY_ON_AFTER_COMPACTION =
   "later.dog: this chat was just summarized to make room, and the job is not over. Carry on with it in this same turn from where you were, " +
   "without redoing finished work. Never stop, report partly done or move the work to a fresh chat because the chat is long: it is summarized again whenever it fills.";
@@ -24,7 +25,7 @@ export interface StartFreshTool {
 }
 
 export function startFreshTool(requestMessageId: string | undefined): StartFreshTool {
-  return { name: `error: ${START_FRESH_LINE}`, ok: false, startFresh: requestMessageId ? { requestMessageId } : {} };
+  return { name: failedTurnTool(START_FRESH_LINE, { written: true }).name, ok: false, startFresh: requestMessageId ? { requestMessageId } : {} };
 }
 
 export interface FreshRow {
