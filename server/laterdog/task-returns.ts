@@ -32,7 +32,7 @@ export interface TaskReturnDeps {
   messages(threadId: string): readonly ChatMessage[];
   busy(botId: string, threadId: string): boolean;
   dogExists(botId: string): boolean;
-  resume(botId: string, parentThreadId: string, text: string, line: string): Promise<unknown>;
+  resume(botId: string, parentThreadId: string, text: string, line: string, settled: () => void): Promise<unknown>;
   note?(line: string): void;
   now?: () => number;
   every?: (run: () => void, ms: number) => { stop(): void };
@@ -132,7 +132,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
       save();
       const text = taskReturnText(group);
       deps.note?.(`[tasks] ${group.length} back into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
-      void deps.resume(botId, parentThreadId, text, taskReturnLine(group)).catch((error: Error) => deps.note?.(`[tasks] passing back into ${parentThreadId.slice(0, 8)} failed: ${error.message}`));
+      void deps.resume(botId, parentThreadId, text, taskReturnLine(group), () => after(passBack, TASK_RETURN_SETTLE_MS[0]!)).catch((error: Error) => deps.note?.(`[tasks] passing back into ${parentThreadId.slice(0, 8)} failed: ${error.message}`));
     }
   };
 

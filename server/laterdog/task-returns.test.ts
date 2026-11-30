@@ -15,7 +15,7 @@ function home(start = 1_000) {
   let clock = start;
   const chats = new Map<string, ChatMessage[]>();
   const busy = new Set<string>();
-  const resumed: { botId: string; parentThreadId: string; text: string; line: string }[] = [];
+  const resumed: { botId: string; parentThreadId: string; text: string; line: string; settled: () => void }[] = [];
   const later: Array<() => void> = [];
   const watchers: Array<() => void> = [];
   const deps = {
@@ -23,7 +23,7 @@ function home(start = 1_000) {
     messages: (threadId: string) => chats.get(threadId) ?? [],
     busy: (_botId: string, threadId: string) => busy.has(threadId),
     dogExists: (botId: string) => botId !== "gone",
-    resume: async (botId: string, parentThreadId: string, text: string, line: string) => { resumed.push({ botId, parentThreadId, text, line }); },
+    resume: async (botId: string, parentThreadId: string, text: string, line: string, settled: () => void) => { resumed.push({ botId, parentThreadId, text, line, settled }); },
     now: () => clock,
     every: (run: () => void) => { watchers.push(run); return { stop: () => {} }; },
     after: (run: () => void) => { later.push(run); },
@@ -65,6 +65,24 @@ it("passes each task's result back into the chat that started it, as soon as tha
   expect(h.resumed[1]!.text).toContain("Hotel near Shibuya booked on hold.");
   h.watch();
   expect(h.resumed).toHaveLength(2);
+});
+
+it("passes on tasks that finished while it was passing on an earlier one as soon as that turn ends, without waiting for the watch", async () => {
+  const h = home();
+  await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "a", instruction: "a" }, { title: "b", instruction: "b" }, { title: "c", instruction: "c" }] }), 1_000, h.returns);
+  h.finish("task-a", "A is done.");
+  expect(h.resumed).toHaveLength(1);
+  h.busy.add("lead");
+  h.finish("task-b", "B is done.");
+  h.finish("task-c", "C is done.");
+  expect(h.resumed).toHaveLength(1);
+  h.busy.delete("lead");
+  h.resumed[0]!.settled();
+  h.drain();
+  expect(h.resumed).toHaveLength(2);
+  expect(h.resumed[1]!.line).toBe("2 of 2 tasks came back, passing them on");
+  expect(h.resumed[1]!.text).toContain("B is done.");
+  expect(h.resumed[1]!.text).toContain("C is done.");
 });
 
 it("remembers started tasks across a restart and still passes their results back", async () => {

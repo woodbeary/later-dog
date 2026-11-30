@@ -15397,7 +15397,7 @@ INTERNAL_ROUTES.push(createPhoneToolRoute({
   request: (job, capability, sender) => usePhone(job, capability as InternalCapability, sender),
 }));
 const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line),
-  resume: (botId, parentThreadId, text, line) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); markInternalTurn(parentThreadId); return startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true }); } });
+  resume: (botId, parentThreadId, text, line, settled) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); markInternalTurn(parentThreadId); return startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled }); } });
 INTERNAL_ROUTES.push(createDogTaskRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),
