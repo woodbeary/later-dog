@@ -3071,7 +3071,7 @@ function newCapabilityToken(capability: Pick<InternalCapability, "botId" | "thre
 
 function mintInternalCapability(capability: Omit<InternalCapability, "orphanExpiresAt">, { perTurn = false } = {}): string {
   if (activeInternalGenerationByThread.get(capability.threadId) !== capability.generation) {
-    throw new Error("cannot mint an integration capability for an inactive turn");
+    throw new DirectTurnSetupCancelled("turn stopped during setup");
   }
   const token = perTurn ? newCapabilityToken(capability, capability.generation) : sessionBearer(capability);
   if (internalCapabilities.get(token)?.generation !== capability.generation) {
