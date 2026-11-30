@@ -423,11 +423,55 @@ export function poolLaunch(plan: ClaudeRemotePlan, slot: number, computerProxy: 
   mkdirSync(plan.stagingDir, { recursive: true, mode: 0o700 });
 }
 
-export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeRemotePlan, computerProxy: string, signal?: AbortSignal, layout: PoolLayout = POOL_LAYOUT, onLost?: (why: string) => void): Promise<{ link: EngineLink; state: string; slot: number; kept: boolean; lastHost: boolean }> {
+export const POOL_EARLY_KEPT_MS = 90_000;
+
+interface EarlyOpen { at: number; pool: PoolService; opened: Promise<PoolOpened | null>; timer: ReturnType<typeof setTimeout> }
+
+export function createEarlyPool(service: () => PoolService | null, now: () => number = Date.now, keptMs = POOL_EARLY_KEPT_MS) {
+  const early = new Map<string, EarlyOpen>();
+  const counts = { opened: 0, used: 0, unused: 0, failed: 0 };
+  const drop = (chat: string, found: EarlyOpen) => {
+    early.delete(chat);
+    clearTimeout(found.timer);
+    counts.unused += 1;
+    void found.opened.then((answer) => { if (answer?.status === 201) void found.pool.close(chat); });
+  };
+  const start = (botId: string, threadId: string): boolean => {
+    const chat = poolChat(botId, threadId);
+    if (early.has(chat) || onPool(threadId)) return false;
+    const pool = service();
+    if (!pool) return false;
+    const opened = pool.open(chat, { LATERDOG_ENGINE_FILES: relayFiles(), [POOL_KEEP_ENV]: "1" }).then(
+      (answer) => { if (answer.status !== 201 || answer.slot === undefined) counts.failed += 1; return answer; },
+      () => { counts.failed += 1; return null; });
+    const found: EarlyOpen = { at: now(), pool, opened, timer: setTimeout(() => { if (early.get(chat) === found) drop(chat, found); }, keptMs) };
+    found.timer.unref?.();
+    early.set(chat, found);
+    counts.opened += 1;
+    return true;
+  };
+  const take = (chat: string, keep: boolean): Promise<PoolOpened | null> | null => {
+    const found = early.get(chat);
+    if (!found) return null;
+    if (!keep || now() - found.at > keptMs) { drop(chat, found); return null; }
+    early.delete(chat);
+    clearTimeout(found.timer);
+    counts.used += 1;
+    return found.opened;
+  };
+  return { start, take, counts: () => ({ ...counts, waiting: early.size }) };
+}
+
+export const earlyPool = createEarlyPool(() => poolService());
+
+export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeRemotePlan, computerProxy: string, signal?: AbortSignal, layout: PoolLayout = POOL_LAYOUT, onLost?: (why: string) => void, early: Pick<ReturnType<typeof createEarlyPool>, "take"> = earlyPool): Promise<{ link: EngineLink; state: string; slot: number; kept: boolean; lastHost: boolean }> {
   const chat = poolChat(botId, plan.threadId);
-  const env = { LATERDOG_ENGINE_FILES: relayFiles(), ...(plan.launch.roots.some((root) => root.id === "session" && root.transcript) ? { [POOL_KEEP_ENV]: "1" } : {}) };
+  const keep = plan.launch.roots.some((root) => root.id === "session" && root.transcript);
+  const env = { LATERDOG_ENGINE_FILES: relayFiles(), ...(keep ? { [POOL_KEEP_ENV]: "1" } : {}) };
+  const ahead = early.take(chat, keep);
   for (let attempt = 0; ; attempt++) {
-    let opened = await pool.open(chat, env, signal);
+    const started = attempt === 0 && ahead ? await ahead : null;
+    let opened = started && (started.status === 200 || (started.status === 201 && started.slot !== undefined)) ? started : await pool.open(chat, env, signal);
     if (opened.status === 200) {
       await pool.close(chat);
       opened = await pool.open(chat, env, signal);

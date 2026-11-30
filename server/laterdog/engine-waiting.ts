@@ -17,8 +17,10 @@ export const ordinal = (n: number): string => {
 };
 
 export function engineRoomText(wait: EngineRoomWait): string {
-  const busy = wait.running !== undefined && wait.cap !== undefined ? `, ${wait.running} of ${wait.cap} of this dog's chats busy` : "";
-  return `Waiting for a free engine — ${ordinal(wait.place)} in line${busy}. Starts automatically when one frees up.`;
+  if (wait.running === undefined || wait.cap === undefined) {
+    return `Starting this chat's engine${wait.place > 1 ? `, one of ${wait.place} starting at once` : ""}. It answers as soon as it is up.`;
+  }
+  return `Waiting for a free engine — ${ordinal(wait.place)} in line, ${wait.running} of ${wait.cap} of this dog's chats busy. Starts automatically when one frees up.`;
 }
 
 export interface EngineLine {

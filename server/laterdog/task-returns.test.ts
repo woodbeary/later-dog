@@ -1,0 +1,105 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { startTasks, startTasksInput, type TaskStarter } from "./dog-tasks.ts";
+import { markedRead } from "./read-text.ts";
+import { installTaskReturns, TASK_QUIET_MS, TASK_RETURN_SETTLE_MS, type ChatMessage } from "./task-returns.ts";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+function home(start = 1_000) {
+  const dir = mkdtempSync(join(tmpdir(), "ldtask-returns-"));
+  dirs.push(dir);
+  let clock = start;
+  const chats = new Map<string, ChatMessage[]>();
+  const busy = new Set<string>();
+  const resumed: { botId: string; parentThreadId: string; text: string; line: string }[] = [];
+  const later: Array<() => void> = [];
+  const watchers: Array<() => void> = [];
+  const deps = {
+    file: join(dir, "task-returns.json"),
+    messages: (threadId: string) => chats.get(threadId) ?? [],
+    busy: (_botId: string, threadId: string) => busy.has(threadId),
+    dogExists: (botId: string) => botId !== "gone",
+    resume: async (botId: string, parentThreadId: string, text: string, line: string) => { resumed.push({ botId, parentThreadId, text, line }); },
+    now: () => clock,
+    every: (run: () => void) => { watchers.push(run); return { stop: () => {} }; },
+    after: (run: () => void) => { later.push(run); },
+  };
+  const returns = installTaskReturns(deps);
+  const starter: TaskStarter = {
+    open: (title) => { const threadId = `task-${title}`; chats.set(threadId, [{ role: "user", kind: "text", text: title, at: clock }]); busy.add(threadId); return threadId; },
+    run: async (threadId, _instruction, onSettled) => { settlers.set(threadId, onSettled ?? (() => {})); },
+  };
+  const settlers = new Map<string, () => void>();
+  const finish = (threadId: string, text: string) => {
+    clock += 5_000;
+    chats.get(threadId)!.push({ role: "bot", kind: "text", text, at: clock });
+    busy.delete(threadId);
+    settlers.get(threadId)!();
+    for (const run of later.splice(0)) run();
+  };
+  return { returns, starter, finish, resumed, busy, chats, deps, tick: (ms: number) => { clock += ms; }, watch: () => watchers.forEach((run) => run()), drain: () => { for (const run of later.splice(0)) run(); } };
+}
+
+const dog = { id: "dog-olive", name: "Olive" };
+
+it("passes each task's result back into the chat that started it, as soon as that chat is free, the way a swarm gathers its parts", async () => {
+  const h = home();
+  const result = await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "flights", instruction: "Find flights." }, { title: "hotel", instruction: "Find a hotel." }] }), 1_000, h.returns);
+  expect(result.started).toHaveLength(2);
+  h.busy.add("lead");
+  h.finish("task-flights", "Two flights on Friday, both under $400.");
+  expect(h.resumed).toEqual([]);
+  h.busy.delete("lead");
+  h.watch();
+  expect(h.resumed).toHaveLength(1);
+  expect(h.resumed[0]).toMatchObject({ botId: "dog-olive", parentThreadId: "lead", line: "Task “flights” came back, passing it on" });
+  const read = markedRead(h.resumed[0]!.text.slice(h.resumed[0]!.text.indexOf("<read_text")));
+  expect(read?.source).toBe("your tasks");
+  expect(JSON.parse(read!.body)).toEqual([{ title: "flights", state: "done", task: "task-flights", reply: "Two flights on Friday, both under $400." }]);
+  h.finish("task-hotel", "Hotel near Shibuya booked on hold.");
+  expect(h.resumed).toHaveLength(2);
+  expect(h.resumed[1]!.text).toContain("Hotel near Shibuya booked on hold.");
+  h.watch();
+  expect(h.resumed).toHaveLength(2);
+});
+
+it("remembers started tasks across a restart and still passes their results back", async () => {
+  const h = home();
+  await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "report", instruction: "Write it." }] }), 1_000, h.returns);
+  const again = installTaskReturns({ ...h.deps, every: () => ({ stop: () => {} }) });
+  h.chats.get("task-report")!.push({ role: "bot", kind: "text", text: "The report is done.", at: 9_000 });
+  h.busy.delete("task-report");
+  again.watch();
+  expect(h.resumed.map((entry) => entry.parentThreadId)).toEqual(["lead"]);
+  expect(h.resumed[0]!.text).toContain("The report is done.");
+});
+
+it("says a task stopped without a reply only after it has been quiet a while, and passes nothing back after the person stops the work", async () => {
+  const h = home();
+  await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "quiet", instruction: "a" }, { title: "stopped", instruction: "b" }] }), 1_000, h.returns);
+  h.busy.delete("task-quiet");
+  h.watch();
+  expect(h.resumed).toEqual([]);
+  h.tick(TASK_QUIET_MS + 1);
+  h.watch();
+  expect(h.resumed).toHaveLength(1);
+  expect(h.resumed[0]!.text).toContain("it stopped without a reply");
+  expect(h.returns.stopFrom("dog-olive", "lead")).toBe(1);
+  h.busy.delete("task-stopped");
+  h.chats.get("task-stopped")!.push({ role: "bot", kind: "text", text: "late words", at: 99_999_999 });
+  h.watch();
+  expect(h.resumed).toHaveLength(1);
+});
+
+it("drops a task that could not start, so nothing waits on it", async () => {
+  const h = home();
+  const failing: TaskStarter = { open: h.starter.open, run: async () => { throw new Error("no room"); } };
+  const result = await startTasks(failing, dog, "lead", startTasksInput.parse({ tasks: [{ title: "x", instruction: "y" }] }), 1_000, h.returns);
+  expect(result.failed).toHaveLength(1);
+  expect(h.returns.list()).toEqual([]);
+  expect(TASK_RETURN_SETTLE_MS.length).toBeGreaterThan(0);
+});
