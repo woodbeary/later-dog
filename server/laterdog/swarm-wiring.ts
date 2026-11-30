@@ -32,6 +32,7 @@ export interface SwarmWiring {
   markInternalTurn: (threadId: string) => void;
   capabilityActive: (capability: unknown) => boolean;
   dogThreadLimit: () => number;
+  changed?: (parentThreadId: string) => void;
   now?: () => number;
 }
 
@@ -106,6 +107,7 @@ export function installSwarm(deps: SwarmWiring) {
     }
     const partThread = threadId;
     book.launched(record, index, partThread, instanceId ?? sender.modelSelection.instanceId);
+    deps.changed?.(record.parentThreadId);
     note(`${record.id.slice(0, 8)} part ${index + 1}/${record.parts.length} on ${instanceId} in ${partThread.slice(0, 8)}${part.tries ? ` (try ${part.tries + 1})` : ""}`);
     void deps.startTurn(sender.id, part.instruction, { threadId: partThread, onTurnSettled: () => settledSoon(partThread) }).catch((error: Error & { status?: number }) => {
       const began = store.activePath(partThread).some((message) => message.role === "user");
@@ -145,12 +147,26 @@ export function installSwarm(deps: SwarmWiring) {
     const path = store.activePath(threadId);
     const since = part.launchedAt ?? record.startedAt;
     const reply = path.findLast((message) => message.role === "bot" && message.kind === "text" && Boolean(message.text) && (message.at ?? 0) >= since)?.text;
-    if (reply) return Boolean(book.ended(threadId, "done", reply));
+    if (reply) return ended(record, book.ended(threadId, "done", reply));
     if (!quietCheck) return false;
     const lastAt = path.at(-1)?.at ?? since;
     const quietFor = Math.min(book.quiet(threadId, true) ?? 0, now() - lastAt);
     if (quietFor < QUIET_PART_MS) return false;
-    return Boolean(book.ended(threadId, "failed", undefined, "it stopped without a reply"));
+    return ended(record, book.ended(threadId, "failed", undefined, "it stopped without a reply"));
+  };
+
+  const ended = (record: SwarmRecord, result: SwarmRecord | undefined): boolean => {
+    if (result) deps.changed?.(record.parentThreadId);
+    return Boolean(result);
+  };
+
+  const stopFrom = (botId: string, parentThreadId: string) => {
+    const stopped = book.stopFrom(botId, parentThreadId);
+    if (!stopped.length) return stopped;
+    for (const swarm of stopped) note(`${swarm.id.slice(0, 8)} stopped from ${parentThreadId.slice(0, 8)}: ${swarm.done} done, ${swarm.stopped} stopped, ${swarm.unstarted} never started`);
+    deps.changed?.(parentThreadId);
+    pump();
+    return stopped;
   };
 
   const gather = () => {
@@ -216,7 +232,7 @@ export function installSwarm(deps: SwarmWiring) {
     recent: () => book.list().filter((record) => record.gatheredAt !== undefined).slice(-10),
   }));
 
-  return { book, pump, watch, stop: () => clearInterval(timer) };
+  return { book, pump, watch, stopFrom, runningFrom: (parentThreadId: string) => book.runningFrom(parentThreadId), stop: () => clearInterval(timer) };
 }
 
 export function swarmOn(dataDir: string, botId: string, insideTask: boolean): boolean {
