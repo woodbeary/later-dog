@@ -334,11 +334,11 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { recordAnswerScope, type GrantLookup } from "./laterdog/answer-scope.ts";
 import { getOrCreateChannel } from "./comms-visibility.ts";
-import { openMessagesFile, answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
+import { answerFromHomeIndex, historyDatabase, historyMirrorReads, homeStateStatus, watchUnsendableWrites, indexCoverageTable, indexOutbox, keepHistoryOutbox, messagesMirrorReady, moveHomeStateBack, readForIndex, watchMessageRows, watchMessageWrites, whenMessagesMirrorReady } from "./message-db.ts";
 import { createHomeStateRoutes } from "./routes/home-state.ts";
 import { createSearchCompareRoutes } from "./routes/search-compare.ts";
 import { MESSAGES_CARRY_FILE, messagesCarryNoter } from "./laterdog/messages-carry-note.ts";
-import { MESSAGES_REBUILD_ENV, rebuildUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
+import { MESSAGES_REBUILD_ENV, rebuildOffThreadUntilDone, rebuiltMemoryFiles } from "./laterdog/messages-rebuild.ts";
 import { MESSAGES_SAVES_FILE, readMessagesSaves, writeMessagesSaves } from "./laterdog/messages-saves.ts";
 import { HistoryAudit } from "./laterdog/history-audit.ts";
 import { readFolderToolAhead } from "./laterdog/folder-tool.ts";
@@ -1305,12 +1305,14 @@ async function readChatHistory(threadId: string): Promise<void> {
   if (!store.hasCachedThread(threadId) && historyWriter && !messagesMirrorReady()) await installWhileRestoring(threadId);
 }
 const RESTORING_READ_MS = 30_000;
-const RESTORING_PREFETCH_CHATS = 400;
-const RESTORING_PREFETCH_PARALLEL = 8;
+const RESTORING_PREFETCH_CHATS = 60;
+const RESTORING_PREFETCH_RECENT_MS = 6 * 60 * 60_000;
+const RESTORING_PREFETCH_PARALLEL = 2;
 async function prefetchWhileRestoring(): Promise<void> {
   if (!historyWriter || !chatIndex || messagesMirrorReady()) return;
   const known = store.knownThreadIds();
-  const recent = [...chatIndex.latestAts(known)].sort((left, right) => right[1] - left[1]).slice(0, RESTORING_PREFETCH_CHATS).map(([threadId]) => threadId);
+  const since = Date.now() - RESTORING_PREFETCH_RECENT_MS;
+  const recent = [...chatIndex.latestAts(known)].filter(([, at]) => at >= since).sort((left, right) => right[1] - left[1]).slice(0, RESTORING_PREFETCH_CHATS).map(([threadId]) => threadId);
   let next = 0;
   let installed = 0;
   const worker = async () => {
@@ -1319,6 +1321,7 @@ async function prefetchWhileRestoring(): Promise<void> {
       if (store.hasCachedThread(threadId)) continue;
       await installWhileRestoring(threadId);
       if (store.hasCachedThread(threadId)) installed += 1;
+      await new Promise((resolve) => setImmediate(resolve));
     }
   };
   await Promise.all(Array.from({ length: RESTORING_PREFETCH_PARALLEL }, worker));
@@ -4368,15 +4371,18 @@ const store = new Store(
   CLOUD_HOME ? CLOUD_HOME_THREAD_CACHE : {},
 );
 startPhases.mark("boot", "chats loaded");
-if (historyWriter && process.env[MESSAGES_REBUILD_ENV] === "1" && !messagesMirrorReady()) {
-  void rebuildUntilDone({
+if (historyWriter && CLOUD_HOME && process.env[MESSAGES_REBUILD_ENV] === "1" && !messagesMirrorReady()) {
+  void rebuildOffThreadUntilDone({
     file: join(DATA_DIR, "messages.db"),
-    open: openMessagesFile,
-    chats: () => [...store.knownThreadIds(), ...historyDatabase.read(coveredHistory).keys()],
-    page: (threadId, after, limit) => historyWriter.pageAfter(threadId, after, limit),
+    origin: CLOUD_HOME.publicOrigin,
+    home: CLOUD_HOME.machineId,
+    bootstrapSecret: CLOUD_HOME.bootstrapSecret,
+    chats: () => [...new Set([...store.knownThreadIds(), ...historyDatabase.read(coveredHistory).keys()])].map((chat) => {
+      const owner = store.botByThread(chat)?.id ?? (store.groupByThread(chat) ? `room-${store.groupByThread(chat)!.id}` : null);
+      return { chat, dog: owner && /^[A-Za-z0-9_.:-]{1,128}$/.test(owner) ? owner : "home" };
+    }),
     memory: () => rebuiltMemoryFiles(store.bots.map((bot) => bot.id), (dog) => searchIndex?.memoryFiles(dog) ?? Promise.resolve(null), (dog, path) => stat(join(workspaceDir(dog), path)).catch(() => null)),
-    log: (line) => console.log(line),
-  });
+  }, (line) => console.log(line));
 }
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
 let followupsReady = false;

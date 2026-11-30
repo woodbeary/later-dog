@@ -1,4 +1,5 @@
 import { existsSync, renameSync, rmSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import type { DatabaseSync } from "node:sqlite";
 
 export const MESSAGES_REBUILD_ENV = "LATERDOG_MESSAGES_REBUILD";
@@ -160,4 +161,55 @@ export async function rebuiltMemoryFiles(
     }
   }
   return out;
+}
+
+export interface RebuildJobOptions {
+  file: string;
+  origin: string;
+  home: string;
+  bootstrapSecret: string;
+  chats(): Array<{ chat: string; dog: string }>;
+  memory(): Promise<RebuiltMemoryFile[]>;
+}
+
+export function rebuildOffThread(options: RebuildJobOptions): () => Promise<MessagesRebuildResult> {
+  return async (): Promise<MessagesRebuildResult> => {
+    const memory = await options.memory().catch(() => []);
+    const source = new URL("./messages-rebuild.worker.ts", import.meta.url);
+    const worker = new Worker(existsSync(source) ? source : new URL("./laterdog/messages-rebuild.worker.js", import.meta.url), {
+      workerData: { file: options.file, origin: options.origin, home: options.home, bootstrapSecret: options.bootstrapSecret, chats: options.chats(), memory },
+      execArgv: [],
+    });
+    try {
+      return await new Promise<MessagesRebuildResult>((resolve, reject) => {
+        worker.once("message", (reply: { result?: MessagesRebuildResult; error?: string; stopped?: boolean }) => {
+          if (reply.result) resolve(reply.result);
+          else reject(reply.stopped ? new MessagesRebuildStopped(reply.error ?? "stopped") : new Error(reply.error ?? "the rebuild stopped"));
+        });
+        worker.once("error", reject);
+        worker.once("exit", (code) => reject(new Error(`the rebuild worker exited with code ${code}`)));
+      });
+    } finally {
+      void worker.terminate();
+    }
+  };
+}
+
+export async function rebuildOffThreadUntilDone(options: RebuildJobOptions, log: (line: string) => void, wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))): Promise<MessagesRebuildResult | null> {
+  const run = rebuildOffThread(options);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await run();
+      log(`[messages-rebuild] ${result.placed ? "brought back" : "built but did not need"} messages.db from ${result.chats} chat object(s) off the main thread: ${result.messages} message(s), ${result.memoryFiles} memory file(s) in ${Math.round(result.ms / 100) / 10} s`);
+      return result;
+    } catch (error) {
+      if (error instanceof MessagesRebuildStopped || existsSync(options.file)) {
+        log(`[messages-rebuild] stopped: ${(error as Error).message}`);
+        return null;
+      }
+      const delay = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!;
+      log(`[messages-rebuild] could not bring back messages.db from the chat objects (${(error as Error).message}); trying again in ${delay / 1000} s while the home serves from its index and the objects`);
+      await wait(delay);
+    }
+  }
 }

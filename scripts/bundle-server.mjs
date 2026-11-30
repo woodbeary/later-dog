@@ -35,6 +35,7 @@ const ENTRY_POINTS = [
   "laterdog/bridge.ts",
   "index.ts",
   "message-search.worker.ts",
+  "laterdog/messages-rebuild.worker.ts",
   "skills-prompt.worker.ts",
   "skills.worker.ts",
   "laterdog.ts",
