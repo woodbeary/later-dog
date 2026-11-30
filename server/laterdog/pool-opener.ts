@@ -10,6 +10,7 @@ import { computersConnection, computersKey, savedTrial } from "./cloud-computers
 import { engineScripts } from "./engine-computer.ts";
 import { notePlacement, REMOTE_ENGINE_BASE, REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
+import { sessionTail } from "./session-tail.ts";
 
 export const POOL_RELAY = `${REMOTE_ENGINE_BASE}/cli/pool-relay`;
 export const POOL_ROOT = "/pool";
@@ -24,6 +25,7 @@ const CLAUDE_CLI = "@anthropic-ai/claude-code";
 export const POOL_AVOID_MS = 10 * 60_000;
 export const POOL_LOST_REASON = "engine machine lost";
 export const POOL_WARM_MS = 10 * 60_000;
+export const POOL_KEEP_ENV = "LATERDOG_ENGINE_KEEP";
 const poolThreads = new Set<string>();
 export const onPool = (threadId: string): boolean => poolThreads.has(threadId);
 export const POOL_NOTE = "\n\nWhere you work: this chat runs on a shared engine machine. Your built-in file, search and shell tools act on a scratch folder there. Scratch is not your working folder: it is not saved and can be cleared at any time, so never tell the person a file you made in scratch is saved. For your own files use the folder tool (list, read, search, write, edit, delete); if it says a change was not saved, tell the person it was not saved. For builds, tests, installs and long or heavy commands use run_on_computer.\n";
@@ -86,7 +88,7 @@ export function poolChat(botId: string, threadId: string): string {
   return `c${createHash("sha256").update(`${botId}\0${threadId}`).digest("hex").slice(0, 32)}`;
 }
 
-export interface PoolOpened { status: number; slot?: number; state?: string; refusal?: string }
+export interface PoolOpened { status: number; slot?: number; state?: string; refusal?: string; kept?: boolean; lastHost?: boolean }
 export interface PoolService {
   open(chat: string, env: Record<string, string>, signal?: AbortSignal): Promise<PoolOpened>;
   close(chat: string): Promise<boolean>;
@@ -120,9 +122,9 @@ export function poolService(): PoolService | null {
     async open(chat, env, signal) {
       const timeout = AbortSignal.timeout(OPEN_TIMEOUT_MS);
       const response = await fetch(base, { method: "POST", headers, body: JSON.stringify({ chat, command: [POOL_RELAY], env }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-      const body = await response.json().catch(() => null) as { engine?: { slot?: unknown }; state?: unknown; error?: { code?: unknown; message?: unknown } } | null;
+      const body = await response.json().catch(() => null) as { engine?: { slot?: unknown; kept?: unknown }; state?: unknown; sticky?: unknown; error?: { code?: unknown; message?: unknown } } | null;
       const slot = typeof body?.engine?.slot === "number" ? body.engine.slot : undefined;
-      return { status: response.status, slot, state: typeof body?.state === "string" ? body.state : undefined,
+      return { status: response.status, slot, state: typeof body?.state === "string" ? body.state : undefined, kept: body?.engine?.kept === true, lastHost: body?.sticky === true,
         refusal: response.ok ? undefined : `${String(body?.error?.code ?? response.status)}: ${String(body?.error?.message ?? "the pool refused the engine")}` };
     },
     async close(chat) {
@@ -421,9 +423,9 @@ export function poolLaunch(plan: ClaudeRemotePlan, slot: number, computerProxy: 
   mkdirSync(plan.stagingDir, { recursive: true, mode: 0o700 });
 }
 
-export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeRemotePlan, computerProxy: string, signal?: AbortSignal, layout: PoolLayout = POOL_LAYOUT, onLost?: (why: string) => void): Promise<{ link: EngineLink; state: string; slot: number }> {
+export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeRemotePlan, computerProxy: string, signal?: AbortSignal, layout: PoolLayout = POOL_LAYOUT, onLost?: (why: string) => void): Promise<{ link: EngineLink; state: string; slot: number; kept: boolean; lastHost: boolean }> {
   const chat = poolChat(botId, plan.threadId);
-  const env = { LATERDOG_ENGINE_FILES: relayFiles() };
+  const env = { LATERDOG_ENGINE_FILES: relayFiles(), ...(plan.launch.roots.some((root) => root.id === "session" && root.transcript) ? { [POOL_KEEP_ENV]: "1" } : {}) };
   for (let attempt = 0; ; attempt++) {
     let opened = await pool.open(chat, env, signal);
     if (opened.status === 200) {
@@ -434,13 +436,26 @@ export async function openOnPool(pool: PoolService, botId: string, plan: ClaudeR
     try {
       const socket = await pool.stream(chat, signal, 0);
       poolLaunch(plan, opened.slot, computerProxy, layout);
-      return { link: poolLink(socket, () => pool.close(chat), undefined, onLost, (from) => pool.stream(chat, undefined, from)), state: opened.state ?? "cold", slot: opened.slot };
+      return { link: poolLink(socket, () => pool.close(chat), undefined, onLost, (from) => pool.stream(chat, undefined, from)), state: opened.state ?? "cold", slot: opened.slot, kept: opened.kept === true, lastHost: opened.lastHost === true };
     } catch (error) {
       if (attempt === 0 && error instanceof PoolNotWarm && !signal?.aborted) continue;
       await pool.close(chat);
       throw error;
     }
   }
+}
+
+export async function keepSessionWithChat(botId: string, plan: ClaudeRemotePlan, kept: boolean, link: EngineLink): Promise<boolean> {
+  const tail = sessionTail();
+  const root = plan.launch.roots.find((entry) => entry.id === "session" && entry.transcript);
+  const name = root?.files?.length === 1 ? root.files[0] : undefined;
+  if (!tail || !root || !name) return false;
+  link.once("close", () => { void tail.keep(botId, plan.threadId, name, join(root.path, name)); });
+  if (kept) return false;
+  const head = await tail.head(botId, plan.threadId, name);
+  if (!head) return false;
+  plan.launch.sessionFetch = { root: root.id, ...tail.fetchFor(botId, plan.threadId, name, head) };
+  return true;
 }
 
 export function poolEngineOpener(computer: EngineOpener, dataDir: string, service: () => PoolService | null = poolService, makeFolder: (path: string) => Promise<void> = async () => {}): EngineOpener {
@@ -468,7 +483,8 @@ export function poolEngineOpener(computer: EngineOpener, dataDir: string, servic
           notePoolLoss(botId, plan.threadId, why);
           notePlacement(dataDir, `[pool] ${who} lost its pool engine (${why})`);
         });
-        notePlacement(dataDir, `[pool] ${who} engine opened on pool slot ${opened.slot} in ${Date.now() - began} ms`);
+        const fetchable = await keepSessionWithChat(botId, plan, opened.kept, opened.link);
+        notePlacement(dataDir, `[pool] ${who} engine opened on pool slot ${opened.slot} in ${Date.now() - began} ms${opened.lastHost ? " on its last host" : ""}${opened.kept ? " with its folder kept there" : fetchable ? ", its session to come from the chat" : ""}`);
         poolThreads.add(plan.threadId);
         opened.link.once("close", () => poolThreads.delete(plan.threadId));
         return opened.link;

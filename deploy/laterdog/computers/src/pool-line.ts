@@ -22,6 +22,13 @@ import {
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const WAIT_STEP_MS = 500;
 const MISSED_CHECKS_BEFORE_RESTART = 3;
+export const LAST_HOST_KEPT_MS = 7 * 24 * 60 * 60_000;
+
+export interface HostReturns {
+  lastHost: number;
+  moved: number;
+  firstPlace: number;
+}
 
 type HostRow = {
   id: string;
@@ -62,6 +69,7 @@ export interface PoolView {
   hosts: Array<{ id: string; state: string; face: MachineFace; startedAt: string; readyAt?: string; bootMs?: number; load?: HostLoad; hourlyUsd: number }>;
   chats: number;
   hourlyUsd: number;
+  returns: HostReturns;
   agents?: Record<string, AgentStatus | null>;
 }
 
@@ -130,6 +138,29 @@ export class PoolLine extends DurableObject<Env> {
       missed INTEGER NOT NULL DEFAULT 0
     )`);
     sql.exec(`CREATE TABLE IF NOT EXISTS chats (chat TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS last_hosts (chat TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS returns (kind TEXT PRIMARY KEY, count INTEGER NOT NULL)`);
+  }
+
+  private lastHost(chat: string): string | undefined {
+    return this.sticky(chat) ?? this.ctx.storage.sql.exec<{ host: string }>("SELECT host FROM last_hosts WHERE chat = ?", chat).toArray()[0]?.host;
+  }
+
+  private forgetHost(id: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM chats WHERE host = ?", id);
+    this.ctx.storage.sql.exec("DELETE FROM last_hosts WHERE host = ?", id);
+  }
+
+  private countReturn(kind: keyof HostReturns): void {
+    this.ctx.storage.sql.exec("INSERT INTO returns (kind, count) VALUES (?, 1) ON CONFLICT(kind) DO UPDATE SET count = count + 1", kind);
+  }
+
+  private returns(): HostReturns {
+    const counts: HostReturns = { lastHost: 0, moved: 0, firstPlace: 0 };
+    for (const row of this.ctx.storage.sql.exec<{ kind: string; count: number }>("SELECT kind, count FROM returns").toArray()) {
+      if (row.kind in counts) counts[row.kind as keyof HostReturns] = row.count;
+    }
+    return counts;
   }
 
   private home(home?: string): string {
@@ -185,7 +216,7 @@ export class PoolLine extends DurableObject<Env> {
     if (late) {
       console.error(`laterdog computers: [pool] ${host.id} did not answer; starting it again`);
       this.saveHost({ ...host, state: "starting", startedAt: Date.now() }, 0);
-      this.ctx.storage.sql.exec("DELETE FROM chats WHERE host = ?", host.id);
+      this.forgetHost(host.id);
       await this.stub(host.id).ensure({ id: host.id, home: this.home() }).catch(() => undefined);
     }
     return undefined;
@@ -219,12 +250,13 @@ export class PoolLine extends DurableObject<Env> {
       await this.addHost();
       scaledOut = true;
     }
+    const last = this.lastHost(spec.chat);
     for (let attempt = 0; attempt <= 2 * this.settings.maxHosts + 2; attempt++) {
       const hosts = this.hostsCountingArrivals();
-      let target = place(hosts, spec.chat, this.sticky(spec.chat), skip);
+      let target = place(hosts, spec.chat, last, skip);
       const live = hosts.filter((host) => host.state !== "draining");
       const growing = live.length < this.settings.maxHosts || live.some((host) => host.state === "starting" && !skip.has(host.id) && (this.heading.get(host.id) ?? 0) < ENGINES_PER_HOST);
-      if (target.host && target.scaleOut && growing) target = { sticky: false, scaleOut: true };
+      if (target.host && target.scaleOut && growing && !target.sticky) target = { sticky: false, scaleOut: true };
       let arrived: () => void = () => {};
       if (!target.host) {
         const starting = hosts.filter((host) => host.state === "starting" && !skip.has(host.id));
@@ -246,7 +278,7 @@ export class PoolLine extends DurableObject<Env> {
           continue;
         }
         target = { host: ready.id, sticky: false, scaleOut: false };
-      } else if (!target.sticky) arrived = this.headFor(target.host);
+      } else if (!target.warm) arrived = this.headFor(target.host);
       const id = target.host!;
       const answer = await this.stub(id).open(spec).catch(() => undefined);
       arrived();
@@ -257,6 +289,10 @@ export class PoolLine extends DurableObject<Env> {
         for (const evicted of engine.evicted) onHost.delete(evicted);
         this.opened.set(id, onHost);
         this.ctx.storage.sql.exec("INSERT OR REPLACE INTO chats (chat, host, at) VALUES (?, ?, ?)", spec.chat, id, Date.now());
+        this.ctx.storage.sql.exec("INSERT OR REPLACE INTO last_hosts (chat, host, at) VALUES (?, ?, ?)", spec.chat, id, Date.now());
+        this.ctx.storage.sql.exec("DELETE FROM last_hosts WHERE at < ?", Date.now() - LAST_HOST_KEPT_MS);
+        const returned = last === id;
+        this.countReturn(returned ? "lastHost" : last ? "moved" : "firstPlace");
         const row = this.hostRow(id);
         if (row?.load) {
           const load = JSON.parse(row.load) as HostLoad;
@@ -272,7 +308,7 @@ export class PoolLine extends DurableObject<Env> {
           this.ctx.storage.sql.exec("UPDATE hosts SET load = ? WHERE id = ?", JSON.stringify(load), id);
         }
         const warm = answer.status === 200;
-        console.log(`laterdog computers: [pool] ${warm ? "warm" : "cold"} ${spec.chat} on ${id} in ${Date.now() - began} ms${target.sticky && warm ? " (sticky)" : ""}`);
+        console.log(`laterdog computers: [pool] ${warm ? "warm" : "cold"} ${spec.chat} on ${id} in ${Date.now() - began} ms${returned ? " (last host)" : last ? ` (moved from ${last})` : ""}`);
         await this.arm(Date.now() + CHECK_MS);
         const now = this.hosts();
         const live = now.filter((host) => host.state !== "draining");
@@ -280,7 +316,7 @@ export class PoolLine extends DurableObject<Env> {
           void this.addHost().catch(() => undefined);
           scaledOut = true;
         }
-        return { value: { chat: spec.chat, host: id, state: warm ? "warm" : "cold", sticky: target.sticky && warm, placeMs: Date.now() - began, engine, scaledOut, stream: streamPath(spec.chat) } };
+        return { value: { chat: spec.chat, host: id, state: warm ? "warm" : "cold", sticky: returned, placeMs: Date.now() - began, engine, scaledOut, stream: streamPath(spec.chat) } };
       }
       if (answer && answer.status === 400) {
         const error = answer.body.error;
@@ -329,6 +365,7 @@ export class PoolLine extends DurableObject<Env> {
       })),
       chats,
       hourlyUsd: hourlyCost(hosts),
+      returns: this.returns(),
       ...(detail ? { agents } : {}),
     };
   }
@@ -345,6 +382,7 @@ export class PoolLine extends DurableObject<Env> {
     for (const host of this.hosts()) await this.stub(host.id).remove().catch(() => undefined);
     this.ctx.storage.sql.exec("DELETE FROM hosts");
     this.ctx.storage.sql.exec("DELETE FROM chats");
+    this.ctx.storage.sql.exec("DELETE FROM last_hosts");
     await this.ctx.storage.deleteAlarm();
     console.log("laterdog computers: [pool] stopped");
     return this.view(home);
@@ -362,7 +400,7 @@ export class PoolLine extends DurableObject<Env> {
     for (const id of plan.remove) {
       await this.stub(id).remove().catch(() => undefined);
       this.ctx.storage.sql.exec("DELETE FROM hosts WHERE id = ?", id);
-      this.ctx.storage.sql.exec("DELETE FROM chats WHERE host = ?", id);
+      this.forgetHost(id);
       console.log(`laterdog computers: [pool] remove ${id}`);
     }
     if (this.hosts().length > 0) await this.ctx.storage.setAlarm(Date.now() + (this.hosts().some((host) => host.state === "starting") ? 2_000 : CHECK_MS));

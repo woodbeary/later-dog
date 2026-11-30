@@ -1,7 +1,11 @@
 import type { SignedCapabilityClaims } from "../../../../shared/signed-capability.ts";
 import {
+  HISTORY_BLOB_PREFIX,
   HISTORY_PAGE_MAX,
   MAX_HISTORY_MESSAGE_BYTES,
+  historyBlobOf,
+  historyBlobStub,
+  jsonBytes,
   validHistoryChange,
   validHistoryRow,
   type HistoryChange,
@@ -110,7 +114,10 @@ export function chatHistory(sql: Sql): ChatHistoryPort {
       return page(sql.exec("SELECT id, ord, at, json FROM history WHERE ord > ? ORDER BY ord LIMIT ?", after, size + 1).toArray(), size, false);
     },
     async stats() {
-      const row = sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(json)), 0) AS bytes, COALESCE(MAX(ord), 0) AS top FROM history").toArray()[0] ?? {};
+      const row = sql.exec(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN json LIKE '{\"laterdogBlob\":%' THEN json_extract(json, '$.laterdogBlob.chars') ELSE LENGTH(json) END), 0) AS bytes, " +
+        "COALESCE(MAX(ord), 0) AS top FROM history",
+      ).toArray()[0] ?? {};
       return { count: Number(row.n ?? 0), bytes: Number(row.bytes ?? 0), maxOrd: Number(row.top ?? 0), leaf: leaf() };
     },
   };
@@ -124,20 +131,59 @@ function whole(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+export interface HistoryBlobs {
+  put(key: string, json: string): Promise<void>;
+  get(key: string): Promise<string | null>;
+}
+
+async function hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function stubbed(changes: HistoryChange[], claims: SignedCapabilityClaims, blobs: HistoryBlobs | undefined): Promise<HistoryChange[] | null> {
+  const out: HistoryChange[] = [];
+  for (const change of changes) {
+    if (change.op !== "put" || jsonBytes(change.json) <= MAX_HISTORY_MESSAGE_BYTES) {
+      out.push(change);
+      continue;
+    }
+    if (!blobs) return null;
+    const key = `${HISTORY_BLOB_PREFIX}${claims.home}/${claims.chat}/${change.id}-${await hex(change.json)}`;
+    await blobs.put(key, change.json);
+    out.push({ ...change, json: historyBlobStub(key, change.json) });
+  }
+  return out;
+}
+
+async function expanded<T extends { rows: Array<{ json: string }> }>(page: T, blobs: HistoryBlobs | undefined): Promise<T> {
+  if (!page.rows.some((row) => historyBlobOf(row.json))) return page;
+  const rows = await Promise.all(page.rows.map(async (row) => {
+    const stub = historyBlobOf(row.json);
+    if (!stub) return row;
+    const json = blobs ? await blobs.get(stub.key) : null;
+    if (json === null) throw new Error(`the body of message ${(row as { id?: string }).id ?? "?"} is missing from storage`);
+    return { ...row, json };
+  }));
+  return { ...page, rows };
+}
+
 export type ChatHistoryLookup = ((home: string, chat: string) => ChatHistoryPort) | { chat(home: string, chat: string): ChatHistoryPort };
 
-export async function serveHistory(body: Record<string, unknown>, claims: SignedCapabilityClaims, chats: ChatHistoryLookup): Promise<Response> {
+export async function serveHistory(body: Record<string, unknown>, claims: SignedCapabilityClaims, chats: ChatHistoryLookup, blobs?: HistoryBlobs): Promise<Response> {
   const chat = typeof chats === "function" ? chats(claims.home, claims.chat) : chats.chat(claims.home, claims.chat);
   const limit = whole(body.limit) ?? 100;
   switch (body.op) {
     case "append": {
       const rows = Array.isArray(body.messages) ? body.messages : [];
       if (!rows.every(validHistoryRow)) return answer(400, { error: "bad_messages" });
-      return answer(200, { ok: true, stored: await chat.append(rows) });
+      const kept = await stubbed(rows.map((row) => ({ op: "put" as const, ...row })), claims, blobs);
+      if (!kept) return answer(400, { error: "too_big" });
+      return answer(200, { ok: true, stored: await chat.append(kept.map(({ op: _op, ...row }) => row as HistoryRow)) });
     }
     case "page": {
       const after = typeof body.after === "string" ? body.after : null;
-      return answer(200, { ok: true, ...(await chat.page(after, limit)) });
+      return answer(200, { ok: true, ...(await expanded(await chat.page(after, limit), blobs)) });
     }
     case "write": {
       const changes = Array.isArray(body.changes) ? body.changes : [];
@@ -145,19 +191,21 @@ export async function serveHistory(body: Record<string, unknown>, claims: Signed
       const leaf = body.leaf === undefined ? undefined : body.leaf && typeof body.leaf === "object" && "id" in body.leaf &&
         (typeof (body.leaf as HistoryLeaf).id === "string" || (body.leaf as HistoryLeaf).id === null) ? body.leaf as HistoryLeaf : false;
       if (leaf === false) return answer(400, { error: "bad_leaf" });
-      return answer(200, { ok: true, stored: await chat.write(changes, leaf) });
+      const kept = await stubbed(changes as HistoryChange[], claims, blobs);
+      if (!kept) return answer(400, { error: "too_big" });
+      return answer(200, { ok: true, stored: await chat.write(kept, leaf) });
     }
     case "clear":
       return answer(200, { ok: true, cleared: await chat.clear() });
     case "before": {
       const before = body.before === null || body.before === undefined ? null : whole(body.before);
       if (before === null && body.before !== null && body.before !== undefined) return answer(400, { error: "bad_cursor" });
-      return answer(200, { ok: true, ...(await chat.pageBefore(before, limit)) });
+      return answer(200, { ok: true, ...(await expanded(await chat.pageBefore(before, limit), blobs)) });
     }
     case "after": {
       const after = whole(body.after);
       if (after === null) return answer(400, { error: "bad_cursor" });
-      return answer(200, { ok: true, ...(await chat.pageAfter(after, limit)) });
+      return answer(200, { ok: true, ...(await expanded(await chat.pageAfter(after, limit), blobs)) });
     }
     case "stats":
       return answer(200, { ok: true, ...(await chat.stats()) });

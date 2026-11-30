@@ -1,4 +1,4 @@
-import { historyIdOk, jsonBytes, MAX_HISTORY_MESSAGE_BYTES } from "../../shared/history-object.ts";
+import { historyIdOk, jsonBytes, MAX_HISTORY_ROW_BYTES } from "../../shared/history-object.ts";
 
 export interface AuditRow {
   id: string;
@@ -47,7 +47,7 @@ export interface HistoryAuditState {
 
 const KEPT_DIFFERENCES = 20;
 
-const sendable = (row: AuditRow) => historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES;
+const sendable = (row: AuditRow) => historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_ROW_BYTES;
 
 export class HistoryAudit {
   private readonly options: HistoryAuditOptions;

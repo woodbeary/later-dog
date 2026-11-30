@@ -592,7 +592,7 @@ it("places the engine when the computer takes 95 seconds to wake, because the re
   const result = await turn(engine, "slow wake");
   expect(placed).toEqual(["computer"]);
   expect(result.cwd).toBe(w.mirror(w.cwd));
-  expect(waits).toEqual([{ waiting: true }, { waiting: false, opened: true, waitedMs: expect.any(Number) }]);
+  expect(waits).toEqual([{ waiting: true, place: 1 }, { waiting: false, opened: true, waitedMs: expect.any(Number) }]);
   expect(w.localLaunches()).toBe(0);
   engine.stdin.end();
   expect(await closed(engine)).toBe(0);
@@ -610,7 +610,7 @@ it("runs on the home with the reason when the computer never gets ready within i
   expect(placed).toEqual(["home"]);
   expect(reasons).toEqual(["The cloud computer did not wake and get ready within 14 minutes."]);
   expect(result.cwd).toBe(w.cwd);
-  expect(waits).toEqual([{ waiting: true }, { waiting: false, opened: false, waitedMs: expect.any(Number) }]);
+  expect(waits).toEqual([{ waiting: true, place: 1 }, { waiting: false, opened: false, waitedMs: expect.any(Number) }]);
   expect(w.localLaunches()).toBe(1);
   engine.stdin.end();
   await closed(engine);
@@ -623,7 +623,7 @@ it("stops immediately and cleanly when cancelled while the computer is still wak
   const { engine, placed } = w.start(planned, () => new Promise<EngineLink>(() => {}), false, undefined,
     { onWaiting: (wait) => waits.push(wait), waitNoticeMs: 20 });
   await new Promise((resolve) => setTimeout(resolve, 60));
-  expect(waits).toEqual([{ waiting: true }]);
+  expect(waits).toEqual([{ waiting: true, place: 1 }]);
   const before = Date.now();
   const stopped = await killCliTree(engine as unknown as ChildProcess, 5_000);
   expect(stopped).toBe(true);
@@ -632,7 +632,7 @@ it("stops immediately and cleanly when cancelled while the computer is still wak
   expect(w.localLaunches()).toBe(0);
   expect(placedThreads.has("thread-1")).toBe(false);
   expect(existsSync(planned.stagingDir)).toBe(false);
-  expect(waits).toEqual([{ waiting: true }, { waiting: false, opened: false, waitedMs: expect.any(Number) }]);
+  expect(waits).toEqual([{ waiting: true, place: 1 }, { waiting: false, opened: false, waitedMs: expect.any(Number) }]);
 }, 60_000);
 
 it("gives the home's always-ask checks to a placed engine and leaves the home's disk guard off it", async () => {

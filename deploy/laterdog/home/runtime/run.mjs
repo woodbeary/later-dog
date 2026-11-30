@@ -3,7 +3,7 @@ import { projectPreviousCloudBackup } from "./previous-backup-compat.mjs";
 import { randomBytes } from "node:crypto";
 import { createArchiver, serveArchive } from "./archive.mjs";
 import { launcherOwnsNoFile } from "./archive-launcher.mjs";
-import { archiveCompatible, takesMessagesLater } from "./archive-capability.mjs";
+import { archiveCompatible, rebuildsMessages, takesMessagesLater } from "./archive-capability.mjs";
 import { fileIsUnopened } from "./archive-ownership.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -19,8 +19,9 @@ import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
 import { holdStopsWhileRestoring } from "./restore-signals.mjs";
-import { excludingAlso, mayCarryMessages, readCarryNote } from "./messages-carry.mjs";
+import { MESSAGES_REBUILDING, excludingAlso, mayCarryMessages, mayLeaveMessagesOut, readCarryNote, readMessagesSaves } from "./messages-carry.mjs";
 import { chosenSaveEngine, ENGINE_SAVE_PARALLEL, SaveEngineFailed } from "./save-engine.mjs";
+import { machineUptimeSeconds, startTiming, whenServerAnswers } from "./start-timing.mjs";
 
 const DATA = process.env.HOME || "/data";
 const SCRATCH = "/tmp/laterdog-sync";
@@ -53,18 +54,28 @@ function dogOwner() {
 }
 
 async function main() {
+  const timing = startTiming({ machineUp: await machineUptimeSeconds() });
   const url = process.env.LATERDOG_STATE_URL;
   const token = process.env.LATERDOG_STATE_TOKEN;
   const store = url && token ? createHttpStore(url, token) : null;
+  const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
+    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next),
+      idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
+      drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
+      undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
+    })
+    : null;
+  const firstCode = devCode ? devCode.first() : Promise.resolve(null);
   const placement = store ? await store.workFolderPlacement() : null;
   const mounts = folderMounts(DATA, placement);
   const capabilities = { workFolders: mounts.length > 0 };
-  const exclude = mounts.length ? folderExclusions(mounts) : undefined;
+  const exclude = MESSAGES_REBUILDING.reduce((kept, path) => excludingAlso(kept, path), mounts.length ? folderExclusions(mounts) : undefined);
   const exactScope = legacyWorkFolderScope(DATA, placement);
   let manifest = null;
   let upgraded = null;
   let restoring = null;
   let messagesLater = false;
+  let rebuildable = false;
   if (store) {
     const restoreStore = placement?.mode === "folders" ? { ...store, async manifest() {
       const current = await store.manifest();
@@ -72,11 +83,15 @@ async function main() {
     } } : store;
     const owner = dogOwner();
     const held = holdStopsWhileRestoring({ log });
+    timing.mark("work folder placement");
     const read = await restoreUntilDone(async () => ({ manifest: await restoreStore.manifest() }), { log });
     manifest = read.manifest;
+    timing.mark("reading the save list");
     messagesLater = messagesCanComeLater(manifest);
+    rebuildable = messagesLater && !manifest.entries.some((entry) => entry.path === MESSAGES_DB);
     restoring = manifest ? startRestore({ root: DATA, manifest, pieces: store.pieces, owner, exclude, exactScope, later: restoresLater(Date.now(), { messagesLater }), scratch: MEMORY_SCRATCH, parallel: RESTORE_PARALLEL, log }) : null;
     const booted = restoring ? await restoring.boot : null;
+    timing.mark("files needed to start");
     const servingFrom = Date.now();
     if (restoring?.pending().has(MESSAGES_DB)) {
       void restoring.want([MESSAGES_DB]).then(() => {
@@ -99,12 +114,25 @@ async function main() {
   } else {
     log("no state store: this home keeps nothing across restarts");
   }
+  timing.mark("restore notes");
   const included = await seedIncluded(process.env.LATERDOG_HOME || join(DATA, ".laterdog"), { key: process.env.LATERDOG_INCLUDED_KEY, api: process.env.LATERDOG_INCLUDED_API }, dogOwner());
   if (included === "seeded" || included === "replaced") log("included later.dog AI, voice and decisions are ready");
+  timing.mark("included services");
   if (store && !await archiveCompatible(LAUNCHER, capabilities)) throw new Error("the image cannot serve the active home storage format");
+  timing.mark("checking the image's server");
   const environment = { ...process.env };
   if (messagesLater && restoring?.pending().has(MESSAGES_DB)) environment.LATERDOG_MESSAGES_LATER = "1";
   const readyFor = async (next) => {
+    delete environment.LATERDOG_MESSAGES_REBUILD;
+    if (rebuildable && !existsSync(join(DATA, MESSAGES_DB))) {
+      if (await rebuildsMessages(next)) {
+        environment.LATERDOG_MESSAGES_LATER = environment.LATERDOG_MESSAGES_REBUILD = "1";
+        return;
+      }
+      delete environment.LATERDOG_MESSAGES_LATER;
+      log("this server cannot bring messages.db back from the chat objects; it starts with an empty one and fills each chat from its object as it checks it");
+      return;
+    }
     if (!restoring?.pending().has(MESSAGES_DB) || await takesMessagesLater(next)) return;
     log("this server reads messages.db as it starts; starting it once messages.db is back");
     await restoring.want([MESSAGES_DB]);
@@ -125,14 +153,9 @@ async function main() {
   delete environment.LATERDOG_RESTORE_POINTS;
   delete environment.LATERDOG_INCLUDED_KEY;
   delete environment.LATERDOG_INCLUDED_API;
-  const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
-    ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next),
-      idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
-      drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
-      undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
-    })
-    : null;
-  const offered = devCode ? await devCode.first() : null;
+  timing.mark("archive service");
+  const offered = await firstCode;
+  timing.mark("pushed server code");
   const pushed = offered && (!archive || await archiveCompatible(offered.launcher, capabilities)) ? offered : null;
   if (offered && !pushed) log("the pushed server cannot serve the active home storage format; using this image");
   if (pushed) log(`running pushed server code ${pushed.hash.slice(0, 12)}${pushed.label ? ` (${pushed.label})` : ""}`);
@@ -142,7 +165,9 @@ async function main() {
     (path) => { process.env.LATERDOG_FOLDER_HELPER = environment.LATERDOG_FOLDER_HELPER = path; },
     (error) => log(`the folder helper of ${from} could not be pinned: ${error.message}`),
   );
+  timing.mark("checking the pushed server");
   await pinHelper(launcher);
+  timing.mark("folder tool");
   const folderMount = await startWorkFolderMounts({ home: DATA, placement, mounts, owner: dogOwner(), server: SERVER_DIR,
     onLost: () => { log("Work folder transport stopped; restarting the coordinator."); if (child) child.kill("SIGTERM"); else process.exit(1); },
   });
@@ -166,6 +191,12 @@ async function main() {
     entry: manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB),
     serverTakesMessagesLater: await takesMessagesLater(launcher),
   });
+  let leftOut = false;
+  const leavesMessagesOut = async () => mayLeaveMessagesOut({
+    saves: await readMessagesSaves(HEALTH_DIR),
+    note: await readCarryNote(HEALTH_DIR),
+    serverRebuilds: await rebuildsMessages(launcher),
+  });
   const save = ({ final = false } = {}) => {
     if (!store || (!final && !restoredAll) || !existsSync(join(DATA, CLOUD_HOME_MARKER))) return Promise.resolve();
     if (running) return running;
@@ -177,7 +208,15 @@ async function main() {
         const carry = new Map(restoring ? restoring.pending() : []);
         let saveExclude = exclude;
         const entry = manifest?.entries.find((candidate) => candidate.path === MESSAGES_DB);
-        if (final && !carry.has(MESSAGES_DB) && entry && await willCarryMessages()) {
+        const leaving = !carry.has(MESSAGES_DB) && await leavesMessagesOut();
+        if (leaving !== leftOut) {
+          leftOut = leaving;
+          const line = leaving ? "saves leave messages.db out: every chat's object holds every message, and a restart brings messages.db back from them" : "saves copy messages.db again";
+          log(line);
+          noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+        }
+        if (leaving) saveExclude = excludingAlso(exclude, MESSAGES_DB);
+        else if (final && !carry.has(MESSAGES_DB) && entry && await willCarryMessages()) {
           carry.set(MESSAGES_DB, entry);
           saveExclude = excludingAlso(exclude, MESSAGES_DB);
           carriedMessages = true;
@@ -306,10 +345,21 @@ async function main() {
     if (!switched && stopping) await shutdown(0, null);
     return switched;
   };
+  timing.mark("work folders");
   letNewTurnsStart(SWITCH_DRAIN_FILE);
   await readyFor(launcher);
+  timing.mark("waiting for messages.db");
   start();
+  timing.mark("starting the server");
   devCode?.start();
+  const first = child;
+  void whenServerAnswers(SERVER_PORT, { alive: () => child === first && alive() }).then((answered) => {
+    if (!answered) return;
+    timing.mark("server start until it answered");
+    const line = timing.line(timing.sinceStart());
+    log(line);
+    noteHomeHealth(HEALTH_DIR, line, { owner: dogOwner(), home: DATA });
+  });
 }
 
 main().catch((error) => {

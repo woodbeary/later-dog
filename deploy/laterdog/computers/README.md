@@ -191,8 +191,10 @@ entrypoint. Pool hosts are placed by their own load, outside the task line's cap
 | `GET /v1/pool/engines/:chat/stream` (WebSocket) | the warm engine's input and output; 404 `not_warm` when it was closed |
 | `DELETE /v1/pool/engines/:chat` | closes that chat's engine |
 
-- **Sticky.** A chat goes back to the host where its engine is warm. If that engine idled out, the chat starts cold on
-  the host with the most memory to spare. A caller keeps the route from `open`, and on `not_warm` opens again once.
+- **Sticky.** A chat goes back to the last host it ran on whenever that host is live and has room, whether or not its
+  engine is still warm there, because the host keeps the chat's folder (below). It moves only when that host is full,
+  draining or gone, and then starts cold on the host with the most memory to spare. `GET /v1/pool` counts `returns`:
+  `lastHost`, `moved` and `firstPlace`. A caller keeps the route from `open`, and on `not_warm` opens again once.
 - **Scale.** Out by one host when every host has been above 80% memory for 2 minutes, or when no host can take a chat
   because every engine on it is in a turn; in by draining one host that has been below 30% for 15 minutes, removed
   once none of its engines is in a turn. Never fewer than one host, never more than `POOL_HOSTS_MAX` (4).
@@ -226,7 +228,12 @@ sending output, to prove the resume under load.
 port 7171 and keeps one engine per chat warm:
 
 - **One user per engine.** Each engine runs as its own user (uid 20001 and up, no sudo) in its own scratch folder,
-  `/pool/slot-N` (`home`, `work`, `tmp`), wiped when the engine closes. `/proc` is remounted with `hidepid=invisible`,
+  `/pool/slot-N` (`home`, `work`, `tmp`).
+- **Kept folders.** When an engine closes (idle, closed, exited or for memory) its slot folder, the chat's session
+  included, stays on the host if it is under 256 MB (`LATERDOG_POOL_KEEP_CHAT_MB`), up to 4 GB for the host
+  (`LATERDOG_POOL_KEEP_TOTAL_MB`), oldest given up first. The same chat gets the same slot back (`open` says
+  `kept: true`), so the home sends only what changed. A new chat takes a slot nobody kept, and a kept slot is wiped
+  before any other chat uses it. `/status` reports `kept` (chats, bytes, kept, returned, dropped). `/proc` is remounted with `hidepid=invisible`,
   so an engine sees only its own processes, never another's command line or environment.
 - **One network per engine.** Each slot has its own network namespace (`ldpoolN`) joined to the host by its own
   link (`ldpN`, a `/30` in `10.202.0.0/16`), and the engine enters it before it drops to its user. Its `127.0.0.1` is

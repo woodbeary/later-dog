@@ -338,9 +338,9 @@ it("tells the chat it is waiting on the computer only when opening takes a while
   const slow = fakeLink(); slow.opening = true;
   watchEngineOpening(slow, (wait) => waits.push(wait), 2_000, () => clock);
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(waits).toEqual([{ waiting: true }]);
+  expect(waits).toEqual([{ waiting: true, place: 1 }]);
   clock = 95_500; slow.emit("open");
-  expect(waits).toEqual([{ waiting: true }, { waiting: false, opened: true, waitedMs: 95_000 }]);
+  expect(waits).toEqual([{ waiting: true, place: 1 }, { waiting: false, opened: true, waitedMs: 95_000 }]);
   const lost = fakeLink(); lost.opening = true;
   watchEngineOpening(lost, (wait) => waits.push(wait), 2_000, () => clock);
   await vi.advanceTimersByTimeAsync(2_000);
@@ -351,6 +351,7 @@ it("tells the chat it is waiting on the computer only when opening takes a while
   await vi.advanceTimersByTimeAsync(10);
   expect(waits).toHaveLength(4);
   expect(engineWaitEvent({ waiting: true })).toEqual({ type: "turn.wait_started", resource: ENGINE_COMPUTER_RESOURCE });
+  expect(engineWaitEvent({ waiting: true, place: 3 })).toEqual({ type: "turn.wait_started", resource: ENGINE_COMPUTER_RESOURCE, position: 3 });
   expect(engineWaitEvent({ waiting: false, opened: true, waitedMs: 9 })).toEqual({ type: "turn.wait_ended", resource: ENGINE_COMPUTER_RESOURCE, waitedMs: 9, outcome: "acquired" });
   expect(engineWaitEvent({ waiting: false, opened: false, waitedMs: 9 })).toMatchObject({ outcome: "gave_up" });
 });

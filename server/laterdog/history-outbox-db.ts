@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { historyIdOk, jsonBytes, MAX_HISTORY_MESSAGE_BYTES } from "../../shared/history-object.ts";
+import { historyIdOk, jsonBytes, MAX_HISTORY_ROW_BYTES } from "../../shared/history-object.ts";
 
 export interface OutboxMessage {
   id: string;
@@ -164,7 +164,7 @@ export interface MirrorResult {
 }
 
 export function objectSendable(row: { id: string; json: string }): boolean {
-  return historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_MESSAGE_BYTES;
+  return historyIdOk(row.id) && jsonBytes(row.json) <= MAX_HISTORY_ROW_BYTES;
 }
 
 export function mirrorObject(

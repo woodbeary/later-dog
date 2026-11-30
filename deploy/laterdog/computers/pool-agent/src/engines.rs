@@ -35,6 +35,8 @@ pub struct Config {
     pub max_engines: u32,
     pub buffer_bytes: usize,
     pub cut_ms: u64,
+    pub keep_chat_bytes: u64,
+    pub keep_total_bytes: u64,
 }
 
 pub enum Frame {
@@ -93,6 +95,7 @@ struct Engine {
     reuses: u64,
     output_closed: u8,
     exited_ms: Option<u64>,
+    keep: bool,
 }
 
 pub struct Pool {
@@ -105,9 +108,27 @@ pub struct Pool {
     cpu_sample: (Instant, u64),
     cpu_share: f64,
     streams: Streams,
+    kept: HashMap<String, Kept>,
+    keeping: Keeping,
     pub networks: bool,
     ready_networks: HashSet<u32>,
 }
+
+struct Kept {
+    slot: u32,
+    at: u64,
+    bytes: u64,
+}
+
+#[derive(Default)]
+struct Keeping {
+    kept: u64,
+    returned: u64,
+    dropped: u64,
+}
+
+const KEPT_REASONS: [&str; 4] = ["idle", "closed", "exited", "memory"];
+pub const KEEP_ENV: &str = "LATERDOG_ENGINE_KEEP";
 
 #[derive(Default)]
 struct Streams {
@@ -179,7 +200,7 @@ fn uid_of(slot: u32) -> u32 {
 
 impl Pool {
     pub fn new(config: Config) -> Pool {
-        Pool { config, engines: HashMap::new(), evictions: VecDeque::new(), host: memory::host(), next_attach: 1, started: Instant::now(), cpu_sample: (Instant::now(), memory::cpu().0), cpu_share: 0.0, streams: Streams::default(), networks: false, ready_networks: HashSet::new() }
+        Pool { config, engines: HashMap::new(), evictions: VecDeque::new(), host: memory::host(), next_attach: 1, started: Instant::now(), cpu_sample: (Instant::now(), memory::cpu().0), cpu_share: 0.0, streams: Streams::default(), kept: HashMap::new(), keeping: Keeping::default(), networks: false, ready_networks: HashSet::new() }
     }
 
     fn slot_dir(&self, slot: u32) -> PathBuf {
@@ -193,8 +214,47 @@ impl Pool {
             .collect()
     }
 
-    fn free_slot(&self) -> Option<u32> {
-        (1..=self.config.max_engines).find(|slot| self.engines.values().all(|engine| engine.slot != *slot))
+    fn take_slot(&mut self, chat: &str) -> Option<(u32, bool)> {
+        let busy: Vec<u32> = self.engines.values().map(|engine| engine.slot).collect();
+        if let Some(kept) = self.kept.remove(chat) {
+            if !busy.contains(&kept.slot) {
+                self.keeping.returned += 1;
+                return Some((kept.slot, true));
+            }
+            self.drop_kept_dir(kept.slot);
+        }
+        let free: Vec<u32> = (1..=self.config.max_engines).filter(|slot| !busy.contains(slot)).collect();
+        if let Some(slot) = free.iter().find(|slot| self.kept.values().all(|kept| kept.slot != **slot)) {
+            return Some((*slot, false));
+        }
+        let oldest = self.kept.iter().filter(|(_, kept)| free.contains(&kept.slot)).min_by_key(|(_, kept)| kept.at).map(|(other, kept)| (other.clone(), kept.slot))?;
+        self.kept.remove(&oldest.0);
+        self.keeping.dropped += 1;
+        Some((oldest.1, false))
+    }
+
+    fn drop_kept_dir(&mut self, slot: u32) {
+        self.keeping.dropped += 1;
+        let _ = fs::remove_dir_all(self.slot_dir(slot));
+    }
+
+    fn keep(&mut self, chat: &str, slot: u32, reason: &str) -> bool {
+        if !KEPT_REASONS.contains(&reason) || self.config.keep_chat_bytes == 0 {
+            return false;
+        }
+        let bytes = memory::dir_bytes(&self.slot_dir(slot));
+        if bytes > self.config.keep_chat_bytes {
+            return false;
+        }
+        self.kept.insert(chat.to_string(), Kept { slot, at: now_ms(), bytes });
+        self.keeping.kept += 1;
+        while self.kept.values().map(|kept| kept.bytes).sum::<u64>() > self.config.keep_total_bytes {
+            let Some(oldest) = self.kept.iter().min_by_key(|(_, kept)| kept.at).map(|(other, _)| other.clone()) else { break };
+            if let Some(gone) = self.kept.remove(&oldest) {
+                self.drop_kept_dir(gone.slot);
+            }
+        }
+        self.kept.contains_key(chat)
     }
 
     fn engine_env(&self, slot: u32, extra: &[(String, String)]) -> Vec<(String, String)> {
@@ -224,10 +284,12 @@ impl Pool {
         env
     }
 
-    fn prepare_slot(&self, slot: u32) -> Result<PathBuf, String> {
+    fn prepare_slot(&self, slot: u32, kept: bool) -> Result<PathBuf, String> {
         let uid = uid_of(slot);
         let dir = self.slot_dir(slot);
-        let _ = fs::remove_dir_all(&dir);
+        if !kept {
+            let _ = fs::remove_dir_all(&dir);
+        }
         for part in ["home", "work", "tmp"] {
             fs::create_dir_all(dir.join(part)).map_err(|error| format!("could not make the scratch folder: {error}"))?;
         }
@@ -242,9 +304,9 @@ impl Pool {
         Ok(dir)
     }
 
-    fn spawn(&mut self, shared: &Shared, chat: &str, command: &[String], env: &[(String, String)]) -> Result<(), OpenError> {
-        let slot = self.free_slot().ok_or_else(|| OpenError::Full(format!("the host already runs {} engines.", self.config.max_engines)))?;
-        let dir = self.prepare_slot(slot).map_err(OpenError::Failed)?;
+    fn spawn(&mut self, shared: &Shared, chat: &str, command: &[String], env: &[(String, String)]) -> Result<bool, OpenError> {
+        let (slot, kept) = self.take_slot(chat).ok_or_else(|| OpenError::Full(format!("the host already runs {} engines.", self.config.max_engines)))?;
+        let dir = self.prepare_slot(slot, kept).map_err(OpenError::Failed)?;
         let uid = uid_of(slot);
         let as_root = unsafe { libc::geteuid() } == 0;
         let file_limit = self.config.scratch_bytes;
@@ -317,6 +379,7 @@ impl Pool {
                 reuses: 0,
                 output_closed: 0,
                 exited_ms: None,
+                keep: env.iter().any(|(name, value)| name == KEEP_ENV && value == "1"),
             },
         );
         if let Some(out) = stdout {
@@ -325,7 +388,7 @@ impl Pool {
         if let Some(err) = stderr {
             read_into(shared.clone(), chat.to_string(), pid, 2, err);
         }
-        Ok(())
+        Ok(kept)
     }
 
     pub fn stop(&mut self, chat: &str, reason: &str) {
@@ -335,7 +398,10 @@ impl Pool {
         if let Some((_, sink)) = engine.attached.take() {
             let _ = sink.send(if reason == "exited" { Frame::Exit(code.unwrap_or(-1)) } else { Frame::Closed(reason.to_string()) });
         }
-        let _ = fs::remove_dir_all(self.slot_dir(engine.slot));
+        let kept = engine.keep && self.keep(chat, engine.slot, reason);
+        if !kept {
+            let _ = fs::remove_dir_all(self.slot_dir(engine.slot));
+        }
         let now = now_ms();
         self.evictions.push_back(json!({
             "chat": chat,
@@ -345,6 +411,7 @@ impl Pool {
             "warmMs": now.saturating_sub(engine.started_ms),
             "idleMs": now.saturating_sub(engine.last_used_ms),
             "reuses": engine.reuses,
+            "kept": kept,
         }));
         while self.evictions.len() > EVICTIONS_KEPT {
             self.evictions.pop_front();
@@ -399,13 +466,21 @@ impl Pool {
                 "cutSeconds": self.config.cut_ms / 1000,
             },
             "engines": engines,
+            "kept": {
+                "chats": self.kept.len(),
+                "bytes": self.kept.values().map(|kept| kept.bytes).sum::<u64>(),
+                "limitBytes": self.config.keep_total_bytes,
+                "kept": self.keeping.kept,
+                "returned": self.keeping.returned,
+                "dropped": self.keeping.dropped,
+            },
             "evictions": self.evictions.iter().cloned().collect::<Vec<Value>>(),
         })
     }
 
-    fn engine_view(&self, chat: &str, warm: bool, evicted: &[String]) -> Value {
+    fn engine_view(&self, chat: &str, warm: bool, kept: bool, evicted: &[String]) -> Value {
         let engine = &self.engines[chat];
-        json!({ "chat": chat, "warm": warm, "pid": engine.pid, "slot": engine.slot, "startMs": engine.start_took_ms, "memoryBytes": engine.memory, "reuses": engine.reuses, "evicted": evicted })
+        json!({ "chat": chat, "warm": warm, "kept": kept, "pid": engine.pid, "slot": engine.slot, "startMs": engine.start_took_ms, "memoryBytes": engine.memory, "reuses": engine.reuses, "evicted": evicted })
     }
 
     fn refresh_memory(&mut self) {
@@ -490,7 +565,7 @@ pub fn open(shared: &Shared, chat: &str, command: &[String], env: &[(String, Str
         if engine.attached.is_none() {
             engine.last_used_ms = now_ms();
         }
-        return Ok((200, pool.engine_view(chat, true, &[])));
+        return Ok((200, pool.engine_view(chat, true, true, &[])));
     }
     if pool.engines.contains_key(chat) {
         pool.stop(chat, "exited");
@@ -510,8 +585,8 @@ pub fn open(shared: &Shared, chat: &str, command: &[String], env: &[(String, Str
     for other in &evict {
         pool.stop(other, "memory");
     }
-    pool.spawn(shared, chat, command, env)?;
-    Ok((201, pool.engine_view(chat, false, &evict)))
+    let kept = pool.spawn(shared, chat, command, env)?;
+    Ok((201, pool.engine_view(chat, false, kept, &evict)))
 }
 
 pub fn close(shared: &Shared, chat: &str) -> bool {
@@ -672,6 +747,95 @@ mod tests {
         for name in ["HOME", "PATH", "SHELL", "LATERDOG_POOL_COMMAND_SECONDS", "lower", "1X"] {
             assert!(valid_env(&[(name.into(), "x".into())]).is_err(), "{name}");
         }
+    }
+
+
+    fn keeping_pool(name: &str, max_engines: u32, keep_total_bytes: u64) -> (Shared, PathBuf) {
+        let root = std::env::temp_dir().join(format!("laterdog-pool-keep-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let config = Config {
+            root: root.clone(),
+            engine_root: "/bin/".into(),
+            shell_dir: root.join("shell"),
+            limits: Limits { budget_percent: 95, idle_ms: 600_000, estimate_floor: 0 },
+            scratch_bytes: 64 * 1024 * 1024,
+            command_seconds: 60,
+            command_bytes: 1024 * 1024,
+            max_engines,
+            buffer_bytes: 1024,
+            cut_ms: 0,
+            keep_chat_bytes: 1024 * 1024,
+            keep_total_bytes,
+        };
+        (Arc::new(Mutex::new(Pool::new(config))), root)
+    }
+
+    fn start(shared: &Shared, chat: &str) -> Value {
+        open(shared, chat, &["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[(KEEP_ENV.into(), "1".into())]).ok().expect("the engine starts").1
+    }
+
+    fn slot_file(shared: &Shared, slot: u64) -> PathBuf {
+        shared.lock().unwrap().slot_dir(slot as u32).join("tmp").join("session.jsonl")
+    }
+
+    #[test]
+    fn gives_a_returning_chat_its_own_kept_folder_back_and_never_another_chats() {
+        let (shared, root) = keeping_pool("return", 2, 64 * 1024 * 1024);
+        let first = start(&shared, "chat-a");
+        assert_eq!(first["kept"], false);
+        let slot = first["slot"].as_u64().unwrap();
+        fs::write(slot_file(&shared, slot), "turn one\n").unwrap();
+        assert!(close(&shared, "chat-a"));
+        assert!(slot_file(&shared, slot).exists(), "the closed chat's folder stays on the host");
+
+        let other = start(&shared, "chat-b");
+        assert_ne!(other["slot"].as_u64().unwrap(), slot, "a new chat takes a slot nobody kept");
+        assert_eq!(other["kept"], false);
+
+        let back = start(&shared, "chat-a");
+        assert_eq!(back["kept"], true);
+        assert_eq!(back["slot"].as_u64().unwrap(), slot);
+        assert_eq!(fs::read_to_string(slot_file(&shared, slot)).unwrap(), "turn one\n");
+        let status = shared.lock().unwrap().status();
+        assert_eq!(status["kept"]["returned"], 1);
+        close(&shared, "chat-a");
+        close(&shared, "chat-b");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn wipes_a_kept_folder_before_another_chat_uses_its_slot_and_stays_under_its_total() {
+        let (shared, root) = keeping_pool("crowd", 1, 64 * 1024 * 1024);
+        let first = start(&shared, "chat-a");
+        let slot = first["slot"].as_u64().unwrap();
+        fs::write(slot_file(&shared, slot), "private to chat a\n").unwrap();
+        close(&shared, "chat-a");
+        let other = start(&shared, "chat-b");
+        assert_eq!(other["slot"].as_u64().unwrap(), slot);
+        assert_eq!(other["kept"], false);
+        assert!(!slot_file(&shared, slot).exists(), "chat b never sees chat a's files");
+        close(&shared, "chat-b");
+        let back = start(&shared, "chat-a");
+        assert_eq!(back["kept"], false, "chat a's folder was given up for chat b");
+        close(&shared, "chat-a");
+        let _ = fs::remove_dir_all(root);
+
+        let (once, root) = keeping_pool("once", 2, 64 * 1024 * 1024);
+        let one = open(&once, "one-shot", &["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[]).ok().expect("the engine starts").1;
+        fs::write(slot_file(&once, one["slot"].as_u64().unwrap()), "x").unwrap();
+        close(&once, "one-shot");
+        assert_eq!(once.lock().unwrap().status()["kept"]["chats"], 0, "an engine the home did not ask to keep leaves nothing behind");
+        assert!(!slot_file(&once, one["slot"].as_u64().unwrap()).exists());
+        let _ = fs::remove_dir_all(root);
+
+        let (tight, root) = keeping_pool("tight", 3, 1);
+        let one = start(&tight, "chat-a");
+        fs::write(slot_file(&tight, one["slot"].as_u64().unwrap()), "x".repeat(8192)).unwrap();
+        close(&tight, "chat-a");
+        let status = tight.lock().unwrap().status();
+        assert_eq!(status["kept"]["chats"], 0, "nothing is kept past the host's total");
+        assert!(!slot_file(&tight, one["slot"].as_u64().unwrap()).exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

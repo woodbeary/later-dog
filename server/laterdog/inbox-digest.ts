@@ -161,7 +161,7 @@ export function sentFyi(sender: FyiSender, to: string, text: string) {
   };
 }
 
-export const FYI_PREAMBLE = "[Notes teammates sent you since your last turn, for your information only. No reply is wanted and they will not see one; act on them only if they change what you are doing:]";
+export const FYI_PREAMBLE = "[Notes teammates left for you since your last turn, for your information. Use them and tell the person about them whenever they are relevant; the teammate is not waiting for an answer:]";
 export const FYI_MAX_NOTES = FYI_WAITING_LIMIT;
 
 export interface HeldFyi {

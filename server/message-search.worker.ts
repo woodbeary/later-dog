@@ -3,7 +3,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { searchMessagesInDatabase } from "./message-search-query.ts";
 import { BUDGET_FUNCTION, type ReadQuery } from "./message-search-worker.ts";
 
-type Request = { id: number } & ({ query: string; limit: number; threadId?: string } | { reads: ReadQuery[] });
+type Request = { id: number } & ({ query: string; limit: number; threadId?: string; chats?: string[] } | { reads: ReadQuery[] });
 
 parentPort!.on("message", (request: Request) => {
   let db: DatabaseSync | undefined;
@@ -18,7 +18,7 @@ parentPort!.on("message", (request: Request) => {
       });
       parentPort!.postMessage({ id: request.id, rows: request.reads.map((read) => database.prepare(read.sql).all(...read.params)) });
     } else {
-      parentPort!.postMessage({ id: request.id, hits: searchMessagesInDatabase(db, request.query, request.limit, request.threadId) });
+      parentPort!.postMessage({ id: request.id, hits: searchMessagesInDatabase(db, request.query, request.limit, request.threadId, request.chats) });
     }
   } catch {
     parentPort!.postMessage({ id: request.id, failed: true });

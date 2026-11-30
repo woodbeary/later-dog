@@ -114,3 +114,21 @@ export function admit(
     }
   }
 }
+
+export interface WaitingForRoom {
+  botId: string;
+  threadId: string;
+  reasons: ReadonlyArray<string | undefined>;
+}
+
+export function engineRoomLine(waiting: readonly WaitingForRoom[], running: (botId: string) => number, cap: number): Array<{ threadId: string; place: number; running: number; cap: number }> {
+  const places = new Map<string, number>();
+  const line: Array<{ threadId: string; place: number; running: number; cap: number }> = [];
+  for (const chat of waiting) {
+    if (!chat.reasons.includes("capacity")) continue;
+    const place = (places.get(chat.botId) ?? 0) + 1;
+    places.set(chat.botId, place);
+    line.push({ threadId: chat.threadId, place, running: running(chat.botId), cap });
+  }
+  return line;
+}

@@ -49,7 +49,7 @@ it("delivers an FYI into the receiving dog's next turn without starting one, and
     expect((await cli("wait", "--bot", quill.id, "--task", quill.activeTaskId, "--timeout", "60")).status).toBe("settled");
     expect(quillTurns()).toHaveLength(1);
     expect(told(quillTurns()[0])).toContain("FIELD_NAMES_FYI: the fields are limitsHit and restingUntil.");
-    expect(told(quillTurns()[0])).toContain("No reply is wanted");
+    expect(told(quillTurns()[0])).toContain("the teammate is not waiting for an answer");
 
     await cli("send", "--bot", quill.id, "--task", quill.activeTaskId, "--text", "And now?");
     expect((await cli("wait", "--bot", quill.id, "--task", quill.activeTaskId, "--timeout", "60")).status).toBe("settled");

@@ -36,6 +36,8 @@ fn config() -> Config {
         max_engines: number("LATERDOG_POOL_MAX_ENGINES", 40).clamp(1, 500) as u32,
         buffer_bytes: (number("LATERDOG_POOL_BUFFER_KB", 4096) * 1024) as usize,
         cut_ms: number("LATERDOG_POOL_CUT_SECONDS", 0) * 1000,
+        keep_chat_bytes: number("LATERDOG_POOL_KEEP_CHAT_MB", 256) * MIB,
+        keep_total_bytes: number("LATERDOG_POOL_KEEP_TOTAL_MB", 4096) * MIB,
     }
 }
 
