@@ -100,7 +100,7 @@ describe("home data sync", () => {
     let inFlight = 0, most = 0;
     const slow = { ...store, async get(hash: string) {
       inFlight += 1; most = Math.max(most, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 50));
       inFlight -= 1;
       return store.get(hash);
     } };
