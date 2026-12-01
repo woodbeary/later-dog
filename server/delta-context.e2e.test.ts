@@ -43,7 +43,7 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
         "let botId = null;",
         'try { for (const s of Object.values(JSON.parse(readFileSync(after("--mcp-config"), "utf8")).mcpServers ?? {})) botId = s?.env?.LATERDOG_BOT_ID ?? botId; } catch {}',
         `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ botId, pid: process.pid, resume: after("--resume"), sessionId: after("--session-id"), mode: process.env.FAKE_CLAUDE_MODE ?? "happy" }) + "\\n");`,
-        `else if (argv[0] === "app-server") appendFileSync(${JSON.stringify(codexLaunchesPath)}, JSON.stringify({ botId: process.env.LATERDOG_BOT_ID ?? null }) + "\\n");`,
+        `else if (argv[0] === "app-server") appendFileSync(${JSON.stringify(codexLaunchesPath)}, JSON.stringify({ botId: process.env.LATERDOG_BOT_ID ?? null, pid: process.pid }) + "\\n");`,
         `if (botId) process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(join(dataDir, "consumed-"))} + botId + ".jsonl";`,
         ...(name === "claude" ? [
           'if (after("--resume") || after("--session-id")) {',
@@ -59,7 +59,20 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
           "  };",
           '  setInterval(() => { if (idle && modeNow() !== launched) write("", () => process.exit(0)); }, 50).unref();',
           "}",
-        ] : []),
+        ] : [
+          'if (argv[0] === "app-server") {',
+          `  const modeNow = () => existsSync(${JSON.stringify(modePath(name))}) ? readFileSync(${JSON.stringify(modePath(name))}, "utf8") : "";`,
+          "  const launched = modeNow();",
+          "  let idle = false;",
+          "  const write = process.stdout.write.bind(process.stdout);",
+          "  process.stdout.write = (chunk, ...rest) => {",
+          `    if (String(chunk).includes('"method":"turn/completed"')) idle = true;`,
+          "    return write(chunk, ...rest);",
+          "  };",
+          `  process.stdin.on("data", (chunk) => { if (String(chunk).includes('"method":"turn/start"')) idle = false; });`,
+          '  setInterval(() => { if (idle && modeNow() !== launched) write("", () => process.exit(0)); }, 50).unref();',
+          "}",
+        ]),
         'process.stdin.on("end", () => process.exit(0));',
         `if (after("--resume") && modes.holdresume) { while (!existsSync(${JSON.stringify(join(dataDir, "resume-hold.gate"))})) await new Promise((r) => setTimeout(r, 20)); }`,
         `await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "server", "testing", fake)).href)});`,
@@ -111,7 +124,7 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
     const setMode = async (mode?: string, engine = "claude") => {
       if (mode) writeFileSync(modePath(engine), mode);
       else rmSync(modePath(engine), { force: true });
-      const pid = engine === "claude" ? launches().at(-1)?.pid : undefined;
+      const pid = engine === "claude" ? launches().at(-1)?.pid : codexLaunches().at(-1)?.pid;
       if (pid) await expect.poll(() => alive(pid), { timeout: 30_000 }).toBe(false);
     };
     const delegate = (key: string, to: any[], message: string, extra: Record<string, unknown> = {}) =>
@@ -706,11 +719,11 @@ it("does not offer a message or steer the person stopped before any reply again"
 
 it("does not offer a message the person stopped before any reply again on Codex", () => fixture(async (f) => {
   await f.useModel("codex");
-  f.plan[f.chief.id] = { turns: [{ reply: "Noted." }, { reply: "never shown", gateFile: f.gate("slow") }, { reply: "Listed" }] };
+  f.plan[f.chief.id] = { turns: [{ reply: "Noted." }, { reply: "never shown", gateFile: f.gate("slow"), readyFile: f.gate("slow-ready") }, { reply: "Listed" }] };
   await f.send("Warm up.");
   await f.wait();
   await f.send("CODEX_STOPPED_ASK please drop the staging database");
-  await expect.poll(() => f.codexLaunches().length, { timeout: 15_000 }).toBe(2);
+  await expect.poll(() => existsSync(f.gate("slow-ready")), { timeout: 15_000 }).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   await f.idle();
   f.open(f.gate("slow"));
@@ -1047,8 +1060,8 @@ it("moves a Codex chat to a new thread with its history when the person clears a
   f.plan[f.chief.id] = { reply: "On high effort" };
   await f.send("Think harder about this one.");
   await f.wait();
-  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(1);
-  expect(f.codexCalls().find((call: any) => call.method === "turn/start")?.params.effort).toBe("high");
+  expect(f.turns().at(-1).resumedThread).toBeTruthy();
+  expect(f.codexCalls().filter((call: any) => call.method === "turn/start").at(-1)?.params.effort).toBe("high");
 
   await f.selectModel(model);
   f.plan[f.chief.id] = { reply: "On default effort" };

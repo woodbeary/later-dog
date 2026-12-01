@@ -58,6 +58,7 @@ const shellEnvironmentPolicy = (): unknown => {
 };
 let developerInstructions = "";
 let resumedThread: string | null = null;
+const turnedThreads = new Set<string>();
 let decision: unknown = null;
 let experimentalApi = false;
 
@@ -215,6 +216,11 @@ process.stdin.on("data", (chunk) => {
     }
 
     if (msg.method) calls.push({ method: msg.method, params: msg.params ?? null });
+    if (msg.method === "turn/start") {
+      const continued = String(msg.params?.threadId ?? nativeThreadId);
+      if (turnedThreads.has(continued)) resumedThread = continued;
+      turnedThreads.add(continued);
+    }
     if (threads && msg.id !== undefined && (msg.method === "thread/start" || msg.method === "thread/resume" || msg.method === "thread/fork")) {
       if (process.env.FAKE_CODEX_CALLS_LOG) appendFileSync(process.env.FAKE_CODEX_CALLS_LOG, `${JSON.stringify({ pid: process.pid, method: msg.method, params: msg.params ?? null })}\n`);
       developerInstructions = msg.params?.developerInstructions ?? "";
