@@ -4135,17 +4135,18 @@ function checkedModelSelection(
   return { ok: true, selection };
 }
 
+function accountTurnedOff(instanceId: string, kept: readonly string[]): boolean {
+  return registry.get(instanceId)?.enabled === false && !kept.includes(instanceId);
+}
+
 function checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefault: boolean,
   resetApprovalToAsk: boolean, requireAvailableModel = false, trusted = false) {
   if (current.approvalGrant) return { ok: false as const, status: 409, error: "Wait for the approval change to finish before switching models" };
   const checked = checkedModelSelection(raw, undefined, requireAvailableModel);
   if (!checked.ok) return checked;
   const profile = store.bot(current.id)!;
-  if (updateBotDefault) {
-    const defaults = checkedModelSelection(checked.selection, {
-      selection: profile.modelSelection, busy: Boolean(activeGroupTurnForBot(current.id)),
-    });
-    if (!defaults.ok) return defaults;
+  if (accountTurnedOff(checked.selection.instanceId, [current.modelSelection.instanceId, ...(updateBotDefault ? [profile.modelSelection.instanceId] : [])])) {
+    return { ok: false as const, status: 409, error: "this account is off — turn it on in Settings before giving it to a dog" };
   }
   for (const target of updateBotDefault ? [current, profile] : [current]) {
     const mode = approvalModeFor(target);
