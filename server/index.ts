@@ -58,6 +58,7 @@ import {
   credentialIsConfigured,
   isPendingCredentialRequest,
   isCredentialTargetId,
+  VAULT_SECRET_TARGET,
   type CredentialTargetId,
 } from "../shared/credential-request.ts";
 
@@ -176,7 +177,7 @@ import * as boat from "./computers.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts";
 import { pageToolsEnabled } from "./laterdog/page-tools.ts";
 import { TeamComputers, teamComputerAssignment, teamComputerCreate, teamComputerOwner, type TeamComputerRecord } from "./team-computers.ts";
-import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SteerQueueReason, type WireBot, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
+import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SecretRequestCardData, type SteerQueueReason, type WireBot, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
 import { waitingOn } from "./laterdog/waiting-on.ts";
 import { personAsk } from "./laterdog/asks-person.ts";
 import { engineRefusesEffort, fittedEffort, offeredEffortLevels } from "./laterdog/effort-levels.ts";
@@ -14057,6 +14058,7 @@ type SecretResumeEntry = {
   messageId: string;
   label: string;
   outcome: "provided" | "dismissed";
+  vaultName?: string;
 };
 const pendingSecretResumes = new Map<string, SecretResumeEntry>();
 const credentialNeeds = new SharedNeeds();
@@ -14092,6 +14094,45 @@ function credentialDesktopHandoff(label: string): string {
   return `Securely provide the ${label} from later.dog on your phone or computer. It is never added to chat.`;
 }
 
+function vaultCardHandoff(label: string): string {
+  return `Securely provide the ${label} in later.dog on your Mac. It goes to your vault and is never added to chat.`;
+}
+
+function secretCardSaved(secret: SecretRequestCardData): boolean {
+  if (secret.target !== VAULT_SECRET_TARGET) return credentialIsConfigured(cfg, secret.target);
+  const name = secret.vaultName;
+  return Boolean(name && vaultStore.secrets().some((item) => item.site === name));
+}
+
+function askForVaultSecret(input: { name: string; label: string; reason: string; senderId: string; threadId: string }): { text: string } | { error: string; status: number } {
+  const from = store.bot(input.senderId);
+  const owner = from ? connectorThread(from.id, input.threadId) : null;
+  if (!from || !owner) return { error: "source conversation does not belong to sender", status: 403 };
+  if (!vaultStore.available) return { error: "The vault is part of later.dog Cloud, and this later.dog has none. Tell the person in one line what the key is for and that saving it needs later.dog Cloud; never ask them to paste it into chat.", status: 409 };
+  const message = store.appendMessage(input.threadId, {
+    role: "bot",
+    kind: "secret",
+    text: vaultCardHandoff(input.label),
+    ...(owner.group ? { from: { botId: from.id, name: from.name, color: from.color } } : {}),
+    secret: {
+      target: VAULT_SECRET_TARGET,
+      vaultName: input.name,
+      label: input.label,
+      description: `${input.reason || `${from.name} needs it to carry on.`} It is saved in your vault as ${input.name}; ${from.name} can use it but never read it back.`,
+      placeholder: "Paste it here",
+      helpUrl: "",
+      requestKey: randomUUID(),
+    },
+  });
+  for (const prior of store.activePath(input.threadId)) {
+    if (prior.id === message.id || prior.kind !== "secret" || !prior.secret) continue;
+    if (prior.secret.target !== VAULT_SECRET_TARGET || prior.secret.vaultName !== input.name) continue;
+    if (prior.secret.provided || prior.secret.dismissed || prior.secret.superseded) continue;
+    store.patchMessage(input.threadId, prior.id, { secret: { ...prior.secret, superseded: true } });
+  }
+  return { text: `A sealed card asking for the ${input.label} is showing; it saves as ${input.name}. End your turn now: later.dog wakes you when they save it or decline.` };
+}
+
 function secretMessage(botId: string, threadId: string, messageId: string): Message | null {
   const owner = connectorThread(botId, threadId);
   if (!owner) return null;
@@ -14122,7 +14163,7 @@ function dispatchSecretResume(entry: SecretResumeEntry) {
   if (!owner) return;
   const prompt =
     entry.outcome === "provided"
-      ? `later.dog credential update: the person securely provided ${entry.label}. Continue the task that paused for it. You do not receive the secret and must not ask them to paste it into chat.`
+      ? `later.dog credential update: the person securely provided ${entry.label}.${entry.vaultName ? ` It is in the vault as ${entry.vaultName}: hand it to a command by that name with the vault field of your command tools.` : ""} Continue the task that paused for it. You do not receive the secret and must not ask them to paste it into chat.`
       : `later.dog credential update: the person declined to provide ${entry.label}. Continue without it if possible, or briefly explain the limitation. Do not ask them to paste it into chat.`;
   if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
     pendingSecretResumes.set(`${entry.threadId}:${entry.messageId}`, entry);
@@ -14193,7 +14234,7 @@ function resumeSecretCard(botId: string, threadId: string, messageId: string, ou
       error: undefined,
     },
   });
-  dispatchSecretResume({ botId, threadId, messageId, label: message.secret.label, outcome });
+  dispatchSecretResume({ botId, threadId, messageId, label: message.secret.label, outcome, ...(message.secret.vaultName ? { vaultName: message.secret.vaultName } : {}) });
   for (const waiter of credentialNeeds.settled(message.secret.target, threadId, message.id)) dispatchSecretResume({ botId: waiter.botId, threadId: waiter.threadId, messageId: waiter.ref, label: message.secret.label, outcome });
   return true;
 }
@@ -14219,7 +14260,7 @@ async function provideSecretFromPhone(
     );
   }
   if (message.secret.phoneOperationId === operationId && !message.secret.provided) {
-    if (!credentialIsConfigured(cfg, message.secret.target)) {
+    if (!secretCardSaved(message.secret)) {
       throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
     }
     if (!resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
@@ -14236,7 +14277,7 @@ async function provideSecretFromPhone(
         409,
       );
     }
-    if (!credentialIsConfigured(cfg, message.secret.target)) {
+    if (!secretCardSaved(message.secret)) {
       throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
     }
     if (!message.secret.resumed && !resumeSecretCard(
@@ -14270,7 +14311,7 @@ async function provideSecretFromPhone(
     if (current.secret.superseded) {
       throw new PhoneSecretError("This credential request was superseded by a newer one", 409);
     }
-    if (!credentialIsConfigured(cfg, current.secret.target)) {
+    if (!secretCardSaved(current.secret)) {
       throw new PhoneSecretError(`${current.secret.label} was not saved yet`, 409);
     }
     store.patchMessage(context.threadId, current.id, {
@@ -15660,6 +15701,7 @@ INTERNAL_ROUTES.push(createVaultSecretRoute({
   by: (senderId) => store.bot(senderId)?.name ?? "a dog",
   list: () => vaultStore.secrets().filter((item) => !isGoogleAccountItem(item.site)).map((item) => ({ name: item.site, ...(item.createdBy ? { createdBy: item.createdBy } : {}), updatedAt: item.updatedAt })),
   save: (name, value, by) => ({ replaced: vaultStore.saveSecret(name, value, by).replaced }),
+  ask: (input) => askForVaultSecret(input),
 }));
 
 INTERNAL_ROUTES.push(createBoxSharedRoutes({
@@ -23133,6 +23175,32 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 200, state);
     }
 
+    m = path.match(/^\/api\/bots\/([\w-]+)\/secret-cards\/([\w-]+)\/vault$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      const threadId = String(body.threadId ?? "");
+      const message = secretMessage(m[1], threadId, m[2]);
+      const secret = message?.secret;
+      if (!message || !secret || secret.target !== VAULT_SECRET_TARGET || !secret.vaultName) return json(res, 404, { error: "no such vault request" });
+      if (secret.dismissed) return json(res, 409, { error: "this request was dismissed" });
+      if (secret.superseded) return json(res, 409, { error: "this request was replaced by a newer one" });
+      const value = typeof body.value === "string" ? body.value.trim() : "";
+      if (!value) return json(res, 400, { error: "Paste the value first." });
+      if (!secret.provided) {
+        try {
+          vaultStore.saveSecret(secret.vaultName, value, store.bot(m[1])?.name ?? "a dog");
+        } catch (error) {
+          return json(res, 409, { error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      if (!resumeSecretCard(m[1], threadId, message.id, "provided")) {
+        return json(res, 409, { error: "this request is no longer available" });
+      }
+      const state = currentSecretState(m[1], threadId, message.id);
+      if (!state) return json(res, 409, { error: "this request is no longer available" });
+      return json(res, 200, state);
+    }
+
     m = path.match(/^\/api\/bots\/([\w-]+)\/secret-cards\/([\w-]+)\/(provided|resume|dismiss)$/);
     if (m && method === "POST") {
       const body = await readBody(req);
@@ -23147,7 +23215,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (m[3] === "provided") {
         if (message.secret.dismissed) return json(res, 409, { error: "this credential request was dismissed" });
         if (message.secret.superseded) return json(res, 409, { error: "this credential request was superseded by a newer one" });
-        if (!credentialIsConfigured(cfg, message.secret.target)) {
+        if (!secretCardSaved(message.secret)) {
           return json(res, 409, { error: `${message.secret.label} was not saved yet` });
         }
         if (!resumeSecretCard(m[1], threadId, message.id, "provided")) {
@@ -23163,7 +23231,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!outcome) {
           return json(res, 409, { error: "this credential request is not ready to resume" });
         }
-        if (outcome === "provided" && !credentialIsConfigured(cfg, message.secret.target)) {
+        if (outcome === "provided" && !secretCardSaved(message.secret)) {
           return json(res, 409, { error: `${message.secret.label} is no longer configured` });
         }
         if (!resumeSecretCard(m[1], threadId, message.id, outcome)) {

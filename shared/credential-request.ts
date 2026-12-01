@@ -20,6 +20,8 @@ export const CREDENTIAL_TARGETS = {
 } as const;
 
 export type CredentialTargetId = keyof typeof CREDENTIAL_TARGETS;
+export const VAULT_SECRET_TARGET = "vaultItem";
+export type SecretCardTarget = CredentialTargetId | typeof VAULT_SECRET_TARGET;
 export type CredentialConfig = {
   xai?: { key?: string };
   tts?: { key?: string };
