@@ -773,7 +773,7 @@ layers (Node, Chrome's libraries, agent-browser and its Chrome) and adds:
   prints that version; `--build-arg CURSOR_VERSION=` leaves it out. This pin
   has not yet been built or signed in to on a real Cloud home;
 - the engine CLIs from `CLOUD_HOME_ENGINES` (default Claude Code 2.1.316 and
-  Codex 0.163.0, pinned so an image build installs known versions);
+  Codex 0.172.0, pinned so an image build installs known versions);
 - the app files, root's, with `server/cloud-home-start.ts` (bundled to
   `dist-server/cloud-home-start.js`) as the entry point. The build fails if
   any file under `/app`, or Caddy, is not root's or is writable by others.
