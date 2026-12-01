@@ -115,6 +115,7 @@ export interface SendTurnInput {
   mcpFromUserConfig?: boolean;
   mcpCallTimeoutMs?: number;
   compactWindow?: number;
+  toolFence?: Promise<void>;
 }
 
 export interface StdioMcpSpec {
@@ -155,6 +156,7 @@ export interface ProviderAdapter {
     strictResume?: boolean;
     replaysTranscript?: boolean;
     hooks?: boolean;
+    toolFence?: boolean;
     backgroundWork?: boolean;
     guestTurns?: "confined";
   };

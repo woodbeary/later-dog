@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { CODEX_GUARD_COMMAND, CODEX_GUARD_REQUIREMENTS, CODEX_HOOK_MATCHER, CODEX_MANAGED_HOOKS, verifiedCodexGuard } from "./codex-computer-guard.ts";
+import { CODEX_GUARD_COMMAND, CODEX_GUARD_REQUIREMENTS, CODEX_HOOK_MATCHER, CODEX_MANAGED_HOOKS, verifiedCodexGuard, codexHooksReachHome } from "./codex-computer-guard.ts";
 import { codexGuardInstall } from "./engine-computer.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "codex-guard-"));
@@ -24,6 +24,18 @@ describe("the Codex guard on a dog's computer", () => {
     const read = (text: string) => ({ requirements: { hooks: { managedDir: CODEX_MANAGED_HOOKS, PreToolUse: [{ matcher: matcherIn(text), hooks: [{ command: CODEX_GUARD_COMMAND }] }] } } });
     expect(verifiedCodexGuard(read(CODEX_GUARD_REQUIREMENTS))).toBe(true);
     expect(verifiedCodexGuard(read(OLD_REQUIREMENTS))).toBe(false);
+  });
+
+  it("knows when every tool call reaches the home, on the home image or on a computer, so a turn may start before its file snapshot lands", () => {
+    const read = (matcher: string, command: string, managedDir = CODEX_MANAGED_HOOKS) => ({ requirements: { hooks: { managedDir, PreToolUse: [{ matcher, hooks: [{ command }] }] } } });
+    const home = readFileSync(join(import.meta.dirname, "../../deploy/laterdog/home/codex-requirements.toml"), "utf8");
+    const homeCommand = /^command = "(.*)"$/m.exec(home)![1]!;
+    expect(codexHooksReachHome(read(matcherIn(home), homeCommand, "/app/dist-server/hooks"))).toBe(true);
+    expect(codexHooksReachHome(read(CODEX_HOOK_MATCHER, CODEX_GUARD_COMMAND))).toBe(true);
+    expect(codexHooksReachHome(read("^Bash$", homeCommand, "/app/dist-server/hooks"))).toBe(false);
+    expect(codexHooksReachHome(read(CODEX_HOOK_MATCHER, "node /tmp/other-hook.js"))).toBe(false);
+    expect(codexHooksReachHome({ requirements: null })).toBe(false);
+    expect(codexHooksReachHome(null)).toBe(false);
   });
 
   it("replaces the older shell-only guard already on a computer instead of failing the engine start", () => {

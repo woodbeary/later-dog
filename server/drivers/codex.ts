@@ -60,7 +60,7 @@ import { readEngineModels } from "../laterdog/wait-at-most.ts";
 import { SteerReads } from "./steer-reads.ts";
 import { prepareCodexShellGuard } from "../laterdog/codex-shell-guard.ts";
 import { codexPendingDispatch, type codexCheckpoint } from "../laterdog/codex-checkpoint.ts";
-import { verifiedCodexGuard } from "../laterdog/codex-computer-guard.ts";
+import { codexHooksReachHome, verifiedCodexGuard } from "../laterdog/codex-computer-guard.ts";
 import { planCodexRemote } from "../laterdog/codex-placement.ts";
 import { recoverCodexRollout } from "../laterdog/codex-recover.ts";
 import { DEFAULT_ENGINE_OPEN_BUDGET_MS, acceptedEnginePlacement, engineOpener, notePlacement, recordEngineTurn, remoteEngineChoice, spawnPlacedEngine } from "../laterdog/engine-placement.ts";
@@ -1645,8 +1645,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }, remote ? (opener?.openBudgetMs ?? DEFAULT_ENGINE_OPEN_BUDGET_MS) + 60_000 : 60_000);
         nativeActivity.capabilities(typeof initialized?.userAgent === "string" ? initialized.userAgent.match(/\b\d+\.\d+\.\d+(?:[-+][^\s()]+)?/)?.[0] : undefined);
         send({ jsonrpc: "2.0", method: "initialized", params: {} });
-        if (remote?.plan.launch.hooks.length && !verifiedCodexGuard(await request("configRequirements/read", {}))) {
-          throw new Error("Codex could not verify the home shell guard on its computer.");
+        let toolsReachHome = false;
+        if (remote?.plan.launch.hooks.length) {
+          if (!verifiedCodexGuard(await request("configRequirements/read", {}))) throw new Error("Codex could not verify the home shell guard on its computer.");
+          toolsReachHome = true;
+        } else if (turn.toolFence && turn.integrations?.hooks?.guardShell === true && env.LATERDOG_HOOK_URL) {
+          toolsReachHome = codexHooksReachHome(await request("configRequirements/read", {}).catch(() => null));
         }
         if (externalAuth) await externalAuth.signIn();
         let effectiveConfig: unknown;
@@ -1846,6 +1850,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...(promptText ? [{ type: "text" as const, text: promptText }] : []),
           ...(remote?.imagePaths ?? turn.images?.map(image => image.path) ?? []).map(path => ({ type: "localImage" as const, path })),
         ];
+        if (turn.toolFence && !toolsReachHome) {
+          await turn.toolFence;
+          if (stopRequested || state.settled || abandoned) throw new Error("The turn was stopped before its prompt was sent.");
+        }
         const startTurn = () => {
           if (remote) pendingDispatch?.start();
           promptSubmitted = true;
@@ -2015,6 +2023,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
         strictResume: true,
         hooks: true,
+        toolFence: true,
       },
       sendTurn,
       interruptTurn: async (threadId) => {

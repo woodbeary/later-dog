@@ -833,6 +833,7 @@ import { createDeskPrompts, createDeskVerifier, deskDogs, deskReplyFrom } from "
 import { createDeskBrainRoute, recordDeskExchange } from "./laterdog/desk-exchange.ts";
 import { createTurnTiming } from "./laterdog/turn-timing.ts";
 import { createTurnPhases, earlySnapshot, type EarlySnapshot } from "./laterdog/turn-head-start.ts";
+import { createToolFences, FILES_STILL_SAVING } from "./laterdog/tool-fence.ts";
 import { engineWaitEvent } from "./laterdog/engine-waiting.ts";
 import { watchEventLoop } from "./laterdog/loop-watch.ts";
 import { createHoldProfiler } from "./laterdog/hold-profile.ts";
@@ -7189,6 +7190,8 @@ const liveTurnByThread = new Map<string, string>();
 const compactionCarry = new CompactionCarry();
 const handoffCompactions = new HandoffCompactions();
 
+const toolFences = createToolFences();
+
 function forgetTurnCheckpoint(threadId: string): void {
   const checkpoint = turnCheckpoints.get(threadId);
   if (!checkpoint) return;
@@ -7198,6 +7201,7 @@ function forgetTurnCheckpoint(threadId: string): void {
 
 function clearTurnDigestState(threadId: string): void {
   turnStartedAt.delete(threadId);
+  toolFences.close(threadId);
   forgetTurnCheckpoint(threadId);
   liveTurnByThread.delete(threadId);
   memoryRowsByThread.delete(threadId);
@@ -7295,6 +7299,7 @@ async function scheduleTurnDigest(input: {
   const at = Date.now();
   const startedAt = turnStartedAt.get(input.threadId);
   turnStartedAt.delete(input.threadId);
+  toolFences.close(input.threadId);
   const checkpoint = turnCheckpoints.get(input.threadId);
   turnCheckpoints.delete(input.threadId);
   const memoryRows = memoryRowsByThread.get(input.threadId);
@@ -10221,6 +10226,7 @@ async function startTurn(
 
   void (async () => {
     let snapshotHead: EarlySnapshot<string> | null = null;
+    let toolFence: Promise<void> | undefined;
     let memoryHead: Promise<ReadonlyMap<string, string> | null> | null = null;
     let memoryDocs: ReadonlyMap<string, string> | null = null;
     if (mountedFolderLayout && remoteEngineChoice(DATA_DIR, bot.id).computer && !poolChosen(DATA_DIR, bot.id)) void boat.engineComputer(bot.id).catch(() => {});
@@ -10754,7 +10760,19 @@ async function startTurn(
       }
       const assignedSkills = skillsLibraryEnabled(cfg) ? (store.bot(bot.id)?.assignedSkills ?? bot.assignedSkills) : undefined;
       const skillsFromCache = privateWorkspace && promptFromIndex() && skillsPrompts ? (await skillsPrompts.get(bot.id, assignedSkills)).text : null;
-      if (checkpointCwd && snapshotHead) {
+      if (checkpointCwd && snapshotHead && instance.adapter.capabilities.toolFence === true && integrations.hooks) {
+        const snapshotStarted = Date.now();
+        toolFence = snapshotHead.claim().then((before) => {
+          const kept = Boolean(before) && toolFences.accepts(threadId, dispatchClaimId);
+          if (kept) {
+            forgetTurnCheckpoint(threadId);
+            turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: before!, pin: dispatchClaimId });
+          } else if (before) void checkpoints.release(bot.id, checkpointCwd, dispatchClaimId);
+          console.log(`[files] ${threadId.slice(0, 8)} snapshot ${before ? kept ? "ready" : "ended with its turn" : "unavailable"} after ${((Date.now() - snapshotStarted) / 1000).toFixed(1)} s, tools held meanwhile`);
+        });
+        toolFences.raise(threadId, dispatchClaimId, toolFence);
+        turnPhases.mark(threadId, "file snapshot started");
+      } else if (checkpointCwd && snapshotHead) {
         const before = await snapshotHead.claim();
         turnPhases.mark(threadId, "file snapshot wait");
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
@@ -10924,6 +10942,7 @@ async function startTurn(
         mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,
         ...(handoffWindow ? { compactWindow: handoffWindow } : {}),
         cwd,
+        ...(toolFence ? { toolFence } : {}),
       }), () => !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await instance.adapter.interruptTurn(threadId).catch(() => {});
       });
@@ -10973,6 +10992,7 @@ async function startTurn(
       }
     } catch (cause) {
       snapshotHead?.abandon();
+      toolFences.close(threadId, dispatchClaimId);
       let e = cause;
       const mayRecover = e instanceof TurnNotStartedError &&
         directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId);
@@ -16565,6 +16585,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const body = await readInternalBody();
         const hookName = body && typeof body === "object" ? (body as { event?: unknown }).event : undefined;
         const hookPayload = hookName === "PreToolUse" && body && typeof body === "object" && (body as { payload?: unknown }).payload && typeof (body as { payload?: unknown }).payload === "object" ? (body as { payload: Record<string, unknown> }).payload : null;
+        if (hookName === "PreToolUse" && !(await toolFences.hold(internalCapability.threadId))) {
+          console.log(`[files] held chat=${internalCapability.threadId} tool=${String(hookPayload?.tool_name ?? "")} until the turn's file snapshot lands`);
+          return json(res, 200, { ok: true, hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: FILES_STILL_SAVING } });
+        }
         const refused = hookPayload ? await alwaysRefused(hookPayload, hookGuardContext(internalCapability.botId, internalCapability.threadId, typeof hookPayload.cwd === "string" ? hookPayload.cwd : undefined)) : null;
         if (refused) return json(res, 200, { ok: true, hookSpecificOutput: refused });
         const guarded = hookName === "PreToolUse" ? ingestEngineHook(internalCapability, body) : null;

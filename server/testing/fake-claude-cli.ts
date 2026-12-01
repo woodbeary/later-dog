@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createPuppies } from "./fake-claude-puppies.ts";
 import { createNativeActivity } from "./fake-claude-native-activity.ts";
 import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
@@ -802,10 +802,27 @@ const playTurn = async (prompt: JsonValue, late = false) => {
       : { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 };
   const stream = streamPlan();
   if (scriptedToolCalls) {
+    const asksFirst = process.env.FAKE_CLAUDE_ASK_BEFORE_TOOLS === "1";
+    if (asksFirst) out({ type: "assistant", message: { content: [{ type: "text", text: "On it." }], usage } });
     for (const call of scriptedToolCalls) {
       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
       if (call.pending) continue;
+      if (asksFirst) {
+        let denied = 0;
+        for (;;) {
+          const answer = runHooks("PreToolUse", { tool_name: call.name, tool_input: call.input, tool_use_id: id });
+          if (!answer.includes('"permissionDecision":"deny"')) break;
+          denied += 1;
+          if (process.env.FAKE_CLAUDE_DENIALS) appendFileSync(process.env.FAKE_CLAUDE_DENIALS, `${JSON.stringify({ tool: call.name, at: Date.now() })}\n`);
+          if (denied >= 40) break;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        if (denied < 40 && call.name === "Write" && typeof call.input.file_path === "string" && typeof call.input.content === "string") {
+          writeFileSync(resolve(process.cwd(), call.input.file_path), call.input.content);
+          if (process.env.FAKE_CLAUDE_WRITES) appendFileSync(process.env.FAKE_CLAUDE_WRITES, `${JSON.stringify({ file: call.input.file_path, at: Date.now() })}\n`);
+        }
+      }
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !call.ok, content: call.output }] } });
       runHooks("PostToolUse", { tool_name: call.name, tool_input: call.input, tool_response: call.output, tool_use_id: id });
     }

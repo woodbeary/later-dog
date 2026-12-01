@@ -19,3 +19,12 @@ export function verifiedCodexGuard(value: unknown): boolean {
   return hooks?.managedDir === CODEX_MANAGED_HOOKS && Array.isArray(hooks.PreToolUse)
     && hooks.PreToolUse.some(group => group.matcher === CODEX_HOOK_MATCHER && Array.isArray(group.hooks) && group.hooks.some(handler => handler.command === CODEX_GUARD_COMMAND));
 }
+
+const HOME_HOOK_COMMAND = /^node \/app\/dist-server\/hooks\/laterdog-hook\.js$/;
+
+export function codexHooksReachHome(value: unknown): boolean {
+  if (verifiedCodexGuard(value)) return true;
+  const hooks = (value as { requirements?: { hooks?: { PreToolUse?: Array<{ matcher?: unknown; hooks?: Array<{ command?: unknown }> }> } } } | null)?.requirements?.hooks;
+  return Array.isArray(hooks?.PreToolUse) && hooks.PreToolUse.some(group => group.matcher === CODEX_HOOK_MATCHER && Array.isArray(group.hooks)
+    && group.hooks.some(handler => typeof handler.command === "string" && HOME_HOOK_COMMAND.test(handler.command)));
+}
