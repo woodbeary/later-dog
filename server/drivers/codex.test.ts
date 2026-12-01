@@ -186,6 +186,44 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(JSON.stringify({ argv: seen.argv, calls: seen.calls })).not.toContain("synthetic-hook-authority");
   });
 
+  it("keeps a chat's engine warm between messages, hands it each message's new tool sign-in by file, and starts a new one when settings change", async () => {
+    const dump = join(scratch, "warm.json"); process.env.FAKE_CODEX_DUMP = dump;
+    await create({ mode: "resume", fullAuto: true, environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex") } });
+    const agents = (token: string) => ({ command: process.execPath, args: ["synthetic-agents.js"], env: { LATERDOG_COMMS_TOKEN: token } });
+    const timed = async (input: Parameters<typeof instance.adapter.sendTurn>[0]) => {
+      const began = performance.now();
+      const { turnId } = await instance.adapter.sendTurn(input);
+      const completed = await recorder.until(event => event.type === "turn.completed" && event.turnId === turnId);
+      const seen = JSON.parse(readFileSync(dump, "utf8"));
+      return { completed, seen, ms: performance.now() - began, turnId };
+    };
+    const first = await timed({ threadId: "warm", text: "One", approvalMode: "full", integrations: { agents: agents("synthetic-token-one") } });
+    expect(first.completed).toMatchObject({ ok: true });
+    const started = recorder.events.find(event => event.type === "session.started" && event.turnId === first.turnId);
+    const session = started?.type === "session.started" ? started.sessionId : "";
+    expect(session).toBeTruthy();
+    expect(processIsAlive(first.seen.pid)).toBe(true);
+    const tokenFile = first.seen.env.LATERDOG_COMMS_TOKEN_FILE;
+    expect(readFileSync(tokenFile, "utf8")).toBe("synthetic-token-one");
+
+    const second = await timed({ threadId: "warm", text: "Two", approvalMode: "full", resumeCursor: session, integrations: { agents: agents("synthetic-token-two") } });
+    expect(second.completed).toMatchObject({ ok: true });
+    expect(second.seen.pid).toBe(first.seen.pid);
+    expect(second.seen.calls.filter((call: { method: string }) => call.method === "initialize")).toHaveLength(1);
+    expect(second.seen.calls.filter((call: { method: string }) => call.method === "turn/start").map((call: { params: { input: Array<{ text?: string }> } }) => call.params.input[0]?.text))
+      .toEqual(["One", "Two"]);
+    expect(readFileSync(tokenFile, "utf8")).toBe("synthetic-token-two");
+    expect(JSON.stringify({ argv: second.seen.argv, calls: second.seen.calls })).not.toContain("synthetic-token");
+    expect(recorder.events.filter(event => event.type === "turn.started" && event.turnId === second.turnId)).toHaveLength(1);
+
+    const third = await timed({ threadId: "warm", text: "Three", approvalMode: "ask", resumeCursor: session, integrations: { agents: agents("synthetic-token-three") } });
+    expect(recorder.events.filter(event => event.type === "runtime.error")).toEqual([]);
+    expect(third.completed).toMatchObject({ ok: true });
+    expect(third.seen.pid).not.toBe(first.seen.pid);
+    expect(processIsAlive(first.seen.pid)).toBe(false);
+    console.log(`[codex warm engine] first message ${first.ms.toFixed(0)} ms (new engine), second ${second.ms.toFixed(0)} ms (warm), third ${third.ms.toFixed(0)} ms (new engine after a settings change)`);
+  });
+
   it("refuses native selection before a Codex prompt, including resumed Full-access turns", async () => {
     const dump = join(scratch, "scope-refused.json"); process.env.FAKE_CODEX_DUMP = dump;
     await create({ fullAuto: true, environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex") } });
@@ -639,6 +677,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.at(-1)).toMatchObject({ type: "turn.completed", ok: true, usage: { input: 7, output: 3, cachedInput: 4 } });
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(processIsAlive(seen.pid)).toBe(true);
+    await instance.adapter.stopAll();
     expect(processIsAlive(seen.pid)).toBe(false);
     expect(seen.env.OPENAI_API_KEY).toBeUndefined();
     expect(seen.env.BOX_TOKEN).toBeUndefined();
@@ -1182,7 +1222,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(seen.argv.join(" ")).toContain("LATERDOG_CONNECTOR_TOKEN");
     expect(seen.argv.join(" ")).not.toContain("per-turn-connector-token");
     expect(seen.env.LATERDOG_CONNECTOR_TOKEN).toBe("per-turn-connector-token");
-    expect(seen.env.LATERDOG_COMMS_TOKEN).toBe("peer-comms-secret");
+    expect(seen.env.LATERDOG_COMMS_TOKEN).toBeUndefined();
+    expect(readFileSync(seen.env.LATERDOG_COMMS_TOKEN_FILE, "utf8")).toBe("peer-comms-secret");
   });
 
   it("mounts custom MCP servers on-request while built-ins stay pre-quieted", async () => {
@@ -1310,7 +1351,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(seen.argv).toContain("features.shell_snapshot=false");
     expect(seen.calls.find((call: { method: string }) => call.method === "thread/start").params.config["shell_environment_policy.exclude"]).toEqual([
       "USER_SECRET_*", "LATERDOG_MCP_HEADER_*",
-      "ELECTRON_RUN_AS_NODE", "GITHUB_PERSONAL_ACCESS_TOKEN", "LATERDOG_COMMS_TOKEN", "LATERDOG_CONNECTORS_TOKEN", "OVERRIDDEN",
+      "ELECTRON_RUN_AS_NODE", "GITHUB_PERSONAL_ACCESS_TOKEN", "LATERDOG_COMMS_TOKEN_FILE", "LATERDOG_CONNECTORS_TOKEN", "OVERRIDDEN",
     ]);
   });
 
@@ -1592,7 +1633,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(seen.argv.join(" ")).toContain("/tmp/agents-proxy.js");
     expect(seen.argv.join(" ")).toContain("LATERDOG_COMMS_TOKEN");
     expect(seen.argv.join(" ")).not.toContain("peer-comms-secret");
-    expect(seen.env.LATERDOG_COMMS_TOKEN).toBe("peer-comms-secret");
+    expect(seen.env.LATERDOG_COMMS_TOKEN).toBeUndefined();
+    expect(readFileSync(seen.env.LATERDOG_COMMS_TOKEN_FILE, "utf8")).toBe("peer-comms-secret");
     expect(instance.adapter.capabilities.agentsMcp).toBe(true);
   });
 
@@ -1629,7 +1671,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(seen.argv).toContain('mcp_servers.browser.default_tools_approval_mode="auto"');
     expect(seen.argv.join(" ")).toContain("/tmp/harness-mcp-proxy.js");
     expect(seen.argv.join(" ")).not.toContain("browser-capability-secret");
-    expect(seen.env.LATERDOG_MCP_TOKEN).toBe("browser-capability-secret");
+    expect(seen.env.LATERDOG_MCP_TOKEN).toBeUndefined();
+    expect(readFileSync(seen.env.LATERDOG_MCP_TOKEN_FILE, "utf8")).toBe("browser-capability-secret");
     for (const method of ["thread/start", "turn/start"]) {
       expect(seen.calls.find((call: { method: string }) => call.method === method)?.params).toMatchObject({
         approvalPolicy: "on-request",
@@ -1790,6 +1833,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
         method: index ? "thread/resume" : "thread/start",
         params: { model: expectedModel, modelProvider, ...(index ? { threadId: "codex-thread-1" } : {}) },
       });
+      await instance.adapter.stopAll();
     }
     expect(pids.size).toBe(selections.length);
     expect(token).toHaveBeenCalledTimes("authMode" in opts ? selections.length : 0);
@@ -2643,6 +2687,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     await instance.adapter.respondToRequest("t-codex-steer", opened.requestId!, { behavior: "deny" });
     await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: true });
     expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+    expect(processIsAlive(snapshot.pid)).toBe(true);
+    await instance.adapter.stopAll();
     await expect.poll(() => processIsAlive(snapshot.pid), { timeout: 5_000 }).toBe(false);
   }, 20_000);
 
@@ -2758,7 +2804,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   }, 20_000);
 
   it.each([false, true])("ends the turn once Codex itself has exited, even when its programs cannot be confirmed closed (exits before the stop gives up: %s)", async (closeFirst) => {
-    await create();
+    await create({ mode: "safety-completion" });
     const stopping = vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => {
       if (closeFirst && child.exitCode === null && child.signalCode === null) {
         const closed = once(child, "close");
@@ -2785,7 +2831,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([
         expect.objectContaining({ message: leftoverProgramsNotice("Codex") }),
       ]);
-      expect(recorder.events.filter((event) => event.type === "runtime.error")).toHaveLength(closeFirst ? 0 : 1);
+      expect(recorder.events.filter((event) => event.type === "runtime.error" && event.message.includes("did not shut down"))).toHaveLength(closeFirst ? 0 : 1);
     } finally {
       stopping.mockRestore();
     }

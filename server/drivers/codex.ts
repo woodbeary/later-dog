@@ -67,6 +67,8 @@ import { DEFAULT_ENGINE_OPEN_BUDGET_MS, acceptedEnginePlacement, engineOpener, n
 import { codexExternalAuthChannel, redactCodexExternalAuthFrame } from "../laterdog/codex-external-auth.ts";
 import { renewCodex } from "../laterdog/account-keeper.ts";
 import { chatEngineEnvironment } from "../laterdog/chat-environment.ts";
+import { commsTokenByFile, commsTokenFile, MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV, tokenByFile, toolTokenFile, type TurnCommsToken, writeTurnCommsToken } from "../laterdog/comms-token-file.ts";
+import { engineIdleLimit, warmEngines } from "../laterdog/warm-engines.ts";
 import { codexToolTouch } from "../laterdog/tool-touches.ts";
 import { codexCompactionEvent } from "../laterdog/native-compaction.ts";
 import { helpersStoppedLine } from "../laterdog/helpers-stopped.ts";
@@ -566,6 +568,42 @@ export function codexNativeIncomingLogMessage(
   return message;
 }
 
+const PER_TURN_FIELDS = ["threadId", "sourceMessageId", "text", "images", "effort", "resumeCursor", "sessionReset", "startupRecovery", "recoveryText",
+  "recoveryIsReplay", "fork", "transcript", "systemVolatile", "systemVolatileSections", "mentionTurn", "toolFence"] as const;
+
+export function codexTokensByFile(turn: SendTurnInput): { turn: SendTurnInput; tokens: Array<TurnCommsToken | null> } {
+  const integrations = turn.integrations;
+  if (!integrations) return { turn, tokens: [] };
+  const next = { ...integrations };
+  const tokens: Array<TurnCommsToken | null> = [];
+  if (integrations.agents) {
+    const byFile = commsTokenByFile(integrations.agents, commsTokenFile(DATA_DIR, turn.threadId, turn.botId));
+    next.agents = byFile.server;
+    tokens.push(byFile.token);
+  }
+  if (integrations.localComputer) {
+    const byFile = tokenByFile(integrations.localComputer, toolTokenFile(DATA_DIR, turn.threadId, turn.botId, "computer"), MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV);
+    next.localComputer = byFile.server;
+    tokens.push(byFile.token);
+  }
+  if (integrations.browser) {
+    const byFile = tokenByFile(integrations.browser, toolTokenFile(DATA_DIR, turn.threadId, turn.botId, "browser"), MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV);
+    next.browser = byFile.server;
+    tokens.push(byFile.token);
+  }
+  return { turn: { ...turn, integrations: next }, tokens };
+}
+
+export function codexWarmKey(turn: SendTurnInput, env: Record<string, string | undefined>, placement: unknown): string {
+  const steady: Record<string, unknown> = { ...turn };
+  for (const field of PER_TURN_FIELDS) delete steady[field];
+  if (typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string") delete steady.system;
+  else delete steady.systemStable;
+  if (turn.integrations?.hooks) steady.integrations = { ...turn.integrations, hooks: { url: turn.integrations.hooks.url, guardShell: turn.integrations.hooks.guardShell === true } };
+  const environment = Object.entries(env).filter(([, value]) => value !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return createHash("sha256").update(JSON.stringify({ steady, environment, placement: placement ?? null })).digest("hex");
+}
+
 function mountMcpServer(
   appServerArgs: string[],
   env: Record<string, string | undefined>,
@@ -707,6 +745,20 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       asks: Map<string, (behavior: "allow" | "deny" | "answer", message?: string, source?: "user" | "timeout" | "system") => void>;
     }
     const active = new Map<string, Turn>();
+    interface WarmTurn {
+      turn: SendTurnInput;
+      turnId: ReturnType<typeof newId>;
+      stopSignal: AbortController;
+      pendingDispatch: ReturnType<typeof codexPendingDispatch> | null;
+    }
+    interface ParkedEngine {
+      key: string;
+      session: string;
+      adopt: (next: WarmTurn) => void;
+      close: (why: string) => Promise<void>;
+    }
+    const parked = new Map<string, ParkedEngine>();
+    const closeParked = (why: string) => Promise.all([...parked.values()].map((engine) => engine.close(why)));
 
     let nativeSequence = 0;
     const emit = (event: RuntimeEvent) => {
@@ -759,7 +811,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let promptSubmitted = false;
       let recoveredMissingSession = false;
       let freshOnComputer = false;
-      const stopSignal = new AbortController();
+      let stopSignal = new AbortController();
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
       for (const [name, server] of Object.entries(turn.integrations?.custom ?? {})) {
@@ -771,7 +823,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       }
       let autoAcceptPermissions = approvalMode === "full";
       if (active.has(threadId)) throw new Error("a turn is already running on this thread");
-      const turnId = newId();
+      const byFile = codexTokensByFile(turn);
+      turn = byFile.turn;
+      writeTurnCommsToken(byFile.tokens);
+      let turnId = newId();
       const retryScale = Number(process.env.FAKE_CODEX_RETRY_SCALE ?? "1");
 
       const chatgptTurn = ownLogin &&
@@ -781,15 +836,30 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : "Codex could not open the selected session." });
         emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "engine_open_failed", cost: null });
       };
-      const pendingDispatch = turn.botId ? codexPendingDispatch(DATA_DIR, turn.botId, threadId, turnId, turn.sourceMessageId) : null;
+      let pendingDispatch = turn.botId ? codexPendingDispatch(DATA_DIR, turn.botId, threadId, turnId, turn.sourceMessageId) : null;
       if (pendingDispatch?.sameSource() || (!turn.sourceMessageId && turn.startupRecovery && pendingDispatch?.has())) throw new Error("The previous Codex turn was sent to the computer. Check its work before sending another message.");
       let startedNoticeSent = false;
       let binding: ReturnType<typeof codexCheckpoint> | undefined;
-      const launchAttempt = async (attempt: number, homeOnly = false): Promise<void> => {
+      const launchEnv = () => {
         const env = childEnv();
         prepareCodexShellGuard(env, threadId, turn.integrations?.hooks);
         Object.assign(env, chatEngineEnvironment(threadId, env));
         if (planToken) env.LATERDOG_CHATGPT_TOKEN = planToken;
+        return env;
+      };
+      const warmKey = codexWarmKey(turn, launchEnv(), turn.botId ? remoteEngineChoice(DATA_DIR, turn.botId) : undefined);
+      const warmable = !turn.images?.length && !turn.fork && !turn.sessionReset && !turn.startupRecovery && typeof turn.resumeCursor === "string";
+      const resting = parked.get(threadId);
+      if (resting) {
+        if (warmable && resting.key === warmKey && resting.session === turn.resumeCursor) {
+          const next: WarmTurn = { turn, turnId, stopSignal, pendingDispatch };
+          resting.adopt(next);
+          return { turnId };
+        }
+        await resting.close("its settings changed");
+      }
+      const launchAttempt = async (attempt: number, homeOnly = false): Promise<void> => {
+        const env = launchEnv();
         const opener = engineOpener();
         const placement = turn.botId ? remoteEngineChoice(DATA_DIR, turn.botId) : undefined;
         const required = placement?.required === true;
@@ -912,13 +982,21 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let abandoned = false;
       let codexThreadId: string | null = null;
       let codexTurnId: string | null = null;
-      const steerReads = new SteerReads();
+      let steerReads = new SteerReads();
       let startingNativeTurn = false;
       let unconfirmedTurnStart = false;
       let compacted = false;
       const earlyNotifications: any[] = [];
-      const helpers = new CodexHelpers(helper => emit({ ...base(threadId, turnId), type: "helper.updated", helper }));
-      const nativeActivity = new CodexNativeActivity(observation => emit({ ...base(threadId, turnId), type: "native.observed", observation }), Date.now, items => enginePlans.report(threadId, items));
+      const newHelpers = () => new CodexHelpers(helper => emit({ ...base(threadId, turnId), type: "helper.updated", helper }));
+      const newNativeActivity = () => new CodexNativeActivity(observation => emit({ ...base(threadId, turnId), type: "native.observed", observation }), Date.now, items => enginePlans.report(threadId, items));
+      let helpers = newHelpers();
+      let nativeActivity = newNativeActivity();
+      let lastTotal: { input: number; output: number; cachedInput: number } | undefined;
+      let engineVersion: string | undefined;
+      let parkedAs: ParkedEngine | undefined;
+      let toolsReachHome = false;
+      let developerInstructions = "";
+      let approvalParams: CodexApprovalParams = undefined as unknown as CodexApprovalParams;
       const state = {
         settled: false,
         lastError: "",
@@ -1081,6 +1159,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const forkPoint = ok && codexThreadId && codexTurnId ? { session: codexThreadId, at: codexTurnId } : undefined;
           emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...(forkPoint ? { forkPoint } : {}) });
         };
+        if (ok && park(complete)) return;
         completeStoppedTurn = complete;
         if (!(await stop()) && !rootExited()) {
           emit({ ...base(threadId, turnId), type: "runtime.error", message: "Codex did not shut down after it was asked to stop." });
@@ -1322,6 +1401,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           if (!codexTurnId && msg.method === "thread/tokenUsage/updated" && p.tokenUsage?.total) {
             const t = p.tokenUsage.total;
             state.usageBaseline = { input: t.inputTokens ?? 0, output: t.outputTokens ?? 0, cachedInput: t.cachedInputTokens ?? 0 };
+            lastTotal = state.usageBaseline;
             return;
           }
           if (!codexTurnId) {
@@ -1457,6 +1537,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             if (t) {
               const b = state.usageBaseline ?? { input: 0, output: 0, cachedInput: 0 };
               const now = shape(t);
+              lastTotal = now;
               state.usage = {
                 input: Math.max(0, now.input - b.input),
                 output: Math.max(0, now.output - b.output),
@@ -1565,6 +1646,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         externalAuth?.close();
         if (abandoned) return;
         if (state.settled) {
+          if (parkedAs && parked.get(threadId) === parkedAs) parked.delete(threadId);
+          if (parkedAs) warmEngines.forget(parkedAs);
+          parkedAs = undefined;
           void stop();
           return;
         }
@@ -1634,6 +1718,129 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const target = nativeActivity.stopTarget(actor);
         await request("turn/interrupt", target, 10_000);
       };
+      const beginTurn = async (resumedNativeThread: boolean, promptText: string, rebuiltFromReplay: boolean, startedModel: string | null) => {
+        const session = codexThreadId;
+        if (!session) throw new Error("Codex did not return a native thread id");
+        const promptSplit = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string";
+        const { note: volatileNote, commitVolatile } = await syncCodexInstructions(
+          threadId,
+          session,
+          developerInstructions,
+          promptSplit ? turn.systemVolatile ?? "" : "",
+          resumedNativeThread,
+          request,
+          Boolean(turn.mentionTurn),
+          promptSplit ? turn.systemVolatileSections : undefined,
+        );
+        promptText = withContextNote(volatileNote, promptText);
+        emit({ ...base(threadId, turnId), type: "session.started", sessionId: session, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay ? { rebuilt: true } : {}) });
+        const turnInput = [
+          ...(promptText ? [{ type: "text" as const, text: promptText }] : []),
+          ...(turn.images?.length ? remote?.imagePaths ?? turn.images.map(image => image.path) : []).map(path => ({ type: "localImage" as const, path })),
+        ];
+        if (turn.toolFence && !toolsReachHome) {
+          await turn.toolFence;
+          if (stopRequested || state.settled || abandoned) throw new Error("The turn was stopped before its prompt was sent.");
+        }
+        const startTurn = () => {
+          if (remote) pendingDispatch?.start();
+          promptSubmitted = true;
+          startingNativeTurn = true;
+          unconfirmedTurnStart = true;
+          return request("turn/start", {
+            threadId: codexThreadId,
+            input: turnInput,
+            ...approvalParams.turn,
+            ...(turn.guestConfined ? { environments: [] } : {}),
+            ...(turn.effort ? { effort: turn.effort } : {}),
+          });
+        };
+        try {
+          await startTurn();
+        } catch (error) {
+          if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
+          approvalParams = approvalParams.fallback;
+          await startTurn();
+        }
+        recordEngineTurn(DATA_DIR, DRIVER_KIND, instanceId, turn, turnId, acceptedEnginePlacement(child));
+        if (commitVolatile && !compacted) commitVolatile();
+      };
+
+      const park = (complete: () => Promise<void>): boolean => {
+        if (stopRequested || abandoned || rootExited() || !codexThreadId || disposed || planSigningOut || generation !== planGeneration) return false;
+        if (remote || (turn.botId && remoteEngineChoice(DATA_DIR, turn.botId).computer)) return false;
+        const engine: ParkedEngine = {
+          key: warmKey,
+          session: codexThreadId,
+          adopt,
+          close: async (why) => {
+            if (parkedAs !== engine) return;
+            parkedAs = undefined;
+            if (parked.get(threadId) === engine) parked.delete(threadId);
+            warmEngines.forget(engine);
+            notePlacement(DATA_DIR, `[engine] Codex for ${threadId.slice(0, 8)} closes: ${why}`);
+            abandoned = true;
+            await terminate();
+          },
+        };
+        parkedAs = engine;
+        parked.set(threadId, engine);
+        warmEngines.rest(engine, {
+          pid: child.pid,
+          idleMs: engineIdleLimit("CODEX"),
+          close: (why) => { void engine.close(why); },
+        });
+        void complete();
+        return true;
+      };
+
+      const adopt = (next: WarmTurn) => {
+        const engine = parkedAs;
+        if (!engine) throw new Error("This engine is no longer resting.");
+        parkedAs = undefined;
+        if (parked.get(threadId) === engine) parked.delete(threadId);
+        warmEngines.wake(engine);
+        turn = next.turn;
+        turnId = next.turnId;
+        stopSignal = next.stopSignal;
+        pendingDispatch = next.pendingDispatch;
+        stopRequested = false;
+        promptSubmitted = false;
+        recoveredMissingSession = false;
+        autoAcceptPermissions = approvalMode === "full";
+        codexTurnId = null;
+        startingNativeTurn = false;
+        unconfirmedTurnStart = false;
+        compacted = false;
+        earlyNotifications.splice(0);
+        asks.clear();
+        nativeRequests.clear();
+        completeStoppedTurn = undefined;
+        leftoversNoted = false;
+        interruptRequested = false;
+        reviewWarning = false;
+        timedOutReview = false;
+        stderrSinceOutput = "";
+        buf = "";
+        Object.assign(state, { settled: false, lastError: "", lastErrorSetup: false, retryError: "", authRecovery: false, usageLimited: false,
+          lastText: "", sawStreamDelta: false, usage: undefined, usageBaseline: lastTotal });
+        helpers = newHelpers();
+        nativeActivity = newNativeActivity();
+        steerReads = new SteerReads();
+        active.set(threadId, { stop, stopNativeActor, turnId, asks, steer: steerActiveTurn });
+        notePlacement(DATA_DIR, `[engine] Codex for ${threadId.slice(0, 8)} reuses its warm engine`);
+        setImmediate(() => {
+          emit({ ...base(threadId, turnId), type: "turn.started" });
+          nativeActivity.capabilities(engineVersion);
+          void beginTurn(true, turn.text, false, null).catch(async (error: unknown) => {
+            if (state.settled || abandoned) return;
+            const raw = error instanceof Error ? error.message : String(error);
+            emit({ ...base(threadId, turnId), type: "runtime.error", message: codexUserError(raw, plan) });
+            await settle(false, "rpc_error");
+          });
+        });
+      };
+
       active.set(threadId, { stop, stopNativeActor, turnId, asks, steer: steerActiveTurn });
       if (!startedNoticeSent) { startedNoticeSent = true; emit({ ...base(threadId, turnId), type: "turn.started" }); }
       nativeActivity.capabilities();
@@ -1643,9 +1850,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           clientInfo: { name: "laterdog", title: "later.dog", version: serverVersion() },
           capabilities: { experimentalApi: true },
         }, remote ? (opener?.openBudgetMs ?? DEFAULT_ENGINE_OPEN_BUDGET_MS) + 60_000 : 60_000);
-        nativeActivity.capabilities(typeof initialized?.userAgent === "string" ? initialized.userAgent.match(/\b\d+\.\d+\.\d+(?:[-+][^\s()]+)?/)?.[0] : undefined);
+        engineVersion = typeof initialized?.userAgent === "string" ? initialized.userAgent.match(/\b\d+\.\d+\.\d+(?:[-+][^\s()]+)?/)?.[0] : undefined;
+        nativeActivity.capabilities(engineVersion);
         send({ jsonrpc: "2.0", method: "initialized", params: {} });
-        let toolsReachHome = false;
         if (remote?.plan.launch.hooks.length) {
           if (!verifiedCodexGuard(await request("configRequirements/read", {}))) throw new Error("Codex could not verify the home shell guard on its computer.");
           toolsReachHome = true;
@@ -1706,12 +1913,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"
           ? turn.systemStable
           : null;
-        const promptSplit = stableInstructions !== null;
-        const developerInstructions = codexDeveloperInstructions(
+        developerInstructions = codexDeveloperInstructions(
           effectiveConfig,
           stableInstructions ?? turn.system ?? "",
         );
-        let approvalParams: CodexApprovalParams;
         if (approvalMode === "custom") {
           approvalParams = customApprovalParams(effectiveConfig);
         } else {
@@ -1834,48 +2039,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const selected = remote.selectedRollout(codexThreadId, nativePath);
           if (selected.needsSelection && !await placedChild.selectTranscript("sessions", selected.name)) throw new Error("The computer did not acknowledge the native Codex checkpoint path.");
         }
-        const { note: volatileNote, commitVolatile } = await syncCodexInstructions(
-          threadId,
-          codexThreadId,
-          developerInstructions,
-          promptSplit ? turn.systemVolatile ?? "" : "",
-          resumedNativeThread,
-          request,
-          Boolean(turn.mentionTurn),
-          promptSplit ? turn.systemVolatileSections : undefined,
-        );
-        promptText = withContextNote(volatileNote, promptText);
-        emit({ ...base(threadId, turnId), type: "session.started", sessionId: codexThreadId, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay ? { rebuilt: true } : {}) });
-        const turnInput = [
-          ...(promptText ? [{ type: "text" as const, text: promptText }] : []),
-          ...(remote?.imagePaths ?? turn.images?.map(image => image.path) ?? []).map(path => ({ type: "localImage" as const, path })),
-        ];
-        if (turn.toolFence && !toolsReachHome) {
-          await turn.toolFence;
-          if (stopRequested || state.settled || abandoned) throw new Error("The turn was stopped before its prompt was sent.");
-        }
-        const startTurn = () => {
-          if (remote) pendingDispatch?.start();
-          promptSubmitted = true;
-          startingNativeTurn = true;
-          unconfirmedTurnStart = true;
-          return request("turn/start", {
-            threadId: codexThreadId,
-            input: turnInput,
-            ...approvalParams.turn,
-            ...(turn.guestConfined ? { environments: [] } : {}),
-            ...(turn.effort ? { effort: turn.effort } : {}),
-          });
-        };
-        try {
-          await startTurn();
-        } catch (error) {
-          if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
-          approvalParams = approvalParams.fallback;
-          await startTurn();
-        }
-        recordEngineTurn(DATA_DIR, DRIVER_KIND, instanceId, turn, turnId, acceptedEnginePlacement(child));
-        if (commitVolatile && !compacted) commitVolatile();
+        await beginTurn(resumedNativeThread, promptText, rebuiltFromReplay, startedModel);
       } catch (e) {
         if (e instanceof CodexComputerSessionLost && !state.settled && !abandoned && !stopRequested) {
           freshOnComputer = true;
@@ -1987,6 +2151,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     signOut: async () => {
       if (!planAuth) {
         const mark = loginMark();
+        await closeParked("its account signed out");
         await authentication.signOut();
         loginAccepted(mark);
         return;
@@ -1996,6 +2161,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       try {
         const stopped = await Promise.all([...active.values()].map(({ stop }) => stop()));
         if (stopped.some(value => !value)) throw new Error("A ChatGPT task could not stop safely. Stop the task before signing out.");
+        await closeParked("its account signed out");
         models = { default: "", options: [] };
         await planAuth.signOut();
         planWarning = undefined;
@@ -2050,6 +2216,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       forksAtPoint: async () => true,
       stopAll: async () => {
         await Promise.all([...active.values()].map(({ stop }) => stop()));
+        await closeParked("later.dog is stopping its engines");
       },
       onEvent: (listener) => {
         listeners.add(listener);
@@ -2062,6 +2229,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       await authentication.dispose();
       await planAuth?.dispose();
       await Promise.all([...active.values()].map(({ stop }) => stop()));
+      await closeParked("this provider was removed");
       listeners.clear();
     },
   };
