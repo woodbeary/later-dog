@@ -11,3 +11,10 @@ export async function quickMemorySnapshot(
   if (first) return first;
   return last.size ? last : null;
 }
+
+export function knownMemory(
+  cached: ReadonlyMap<string, { text: string }>,
+  saved: () => ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  return cached.size ? new Map([...cached].map(([path, file]) => [path, file.text])) : saved();
+}
