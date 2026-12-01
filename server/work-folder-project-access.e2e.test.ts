@@ -11,7 +11,7 @@ import { projectAccessAuthority, projectAccessPath } from "../shared/work-folder
 import { ProjectAccessController } from "./laterdog/project-access.ts";
 import { cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { freePortBlock } from "./testing/ports.ts";
+import { leasePortBlock } from "./testing/ports.ts";
 
 it("saves the owner's new dog and shared room selections, retains other grants and rejects home internals", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "dog-project-access-"))),
@@ -93,7 +93,7 @@ it("saves the owner's new dog and shared room selections, retains other grants a
     checkpoint.listen(socket);
     await once(checkpoint, "listening");
     const endpoint = "http://127.0.0.1:" + (edge.address() as { port: number }).port;
-    const port = await freePortBlock([0, 1]),
+    const port = await leasePortBlock([0, 1]),
       appUrl = "http://127.0.0.1:" + port;
     const prelude =
       "const real=globalThis.fetch;globalThis.fetch=(url,opt)=>String(url).startsWith(" +
