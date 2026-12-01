@@ -27,6 +27,19 @@ describe("skills prompt cache", () => {
     expect(feed.asked).toBe(3);
   });
 
+  it("waits the full time only for a dog it never read, and a moment for one it already knows", async () => {
+    let release: (text: string) => void = () => {};
+    const feed = source([async () => "skills one", () => new Promise<string>((resolve) => { release = resolve; })]);
+    const cache = new SkillsPromptCache(feed, 2_000, 10);
+    expect(await cache.get("dog", undefined)).toEqual({ text: "skills one", fresh: true });
+    const started = Date.now();
+    expect(await cache.get("dog", undefined)).toEqual({ text: "skills one", fresh: false });
+    expect(Date.now() - started).toBeLessThan(500);
+    release("skills two");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await cache.get("dog", undefined)).text).toBe("skills two");
+  });
+
   it("answers empty for a dog it never read when the read is stuck or fails", async () => {
     const cache = new SkillsPromptCache(source([() => Promise.reject(new Error("ETIMEDOUT"))]), 20);
     expect(await cache.get("other", ["a"])).toEqual({ text: "", fresh: false });
