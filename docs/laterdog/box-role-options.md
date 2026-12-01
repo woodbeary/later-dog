@@ -1,6 +1,7 @@
 # What the personal box is for: options
 
-For the owner to decide. Nothing here is implemented. Numbers come from the computers README
+The owner chose **B** on 2026-12-01; see [Decision: B](#decision-b) at the end. The rest of this page is the comparison as it
+was written before the choice. Numbers come from the computers README
 ([deploy/laterdog/computers](../../deploy/laterdog/computers/README.md)) and
 [handoff-2026-11-30.md](handoff-2026-11-30.md); a figure measured on stand-in dogs is labelled as such.
 
@@ -102,3 +103,25 @@ shared logins, and send engines to the pool and heavy commands to per-dog comput
 the measured speed where it matters, takes builds and installs off the shared kernel, and makes a box restart cost
 only the browser dogs. If the owner prefers A for its steady speed, fix three things first: save every changed dog,
 soften the 44 s restart for all dogs at once, and move the retire job off the Mac.
+
+## Decision: B
+
+The owner chose B on 2026-12-01. What changed in the home server:
+
+- **Two places per dog.** The box file (`laterdog/box-screens.json`) now says, per dog, whether its browser is on the
+  box (`dogs`) and, separately, whether its commands and engine are too (`work`, always a subset of `dogs`).
+  `screenOnBox` decides the desktop, the computer tool's screen and `share_login`; `workOnBox` decides
+  `engineComputer`, `jobComputer`, `heavyRunBox`, the computer tool's `exec`, shared box tools and the work-folder
+  mounts (`server/laterdog/box-screen.ts`).
+- **Dogs already on the box stay as they are.** A box file from before the split (version 1, no `work`) is read as
+  every listed dog having its browser, commands, engine and files on the box, exactly as before. The first write keeps
+  them in `work` explicitly (version 2). Nothing is moved, so no file, sign-in or desktop profile is lost.
+- **New placements are browser only.** Switching a dog onto the box (`PUT /api/laterdog/box-screens/<dog>` with
+  `{"box": true}`) puts only its browser there; its commands and engine stay on its own computer (or the pool when the
+  pool is on for it). `{"box": true, "work": true}` also moves commands and engine; `{"box": true, "work": false}`
+  takes them off the box while the browser stays; `{"box": false}` takes the dog off the box entirely.
+- **No automatic placement.** New dogs no longer start on the box because another dog is there; the box is opt in per
+  dog. `server/laterdog/box-default.ts` is gone.
+
+Not done here: moving an existing dog's files from the box back to its own computer. A dog switched to `work: false`
+keeps its old files on the box (its browser's home still sees them), while its commands start from its own computer.

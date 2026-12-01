@@ -5,13 +5,14 @@ import { BOX_TOOLS_PATH, SHARE_LOGIN_PATH, createBoxSharedRoutes, shareQuestion,
 
 const DOG = { id: "dog-a", name: "Drawer" } as BotRecord;
 
-async function call(path: string, body: unknown, options: { onBox?: boolean; answer?: string | null; box?: { status: number; body: Record<string, unknown> } } = {}) {
+async function call(path: string, body: unknown, options: { onBox?: boolean; work?: boolean; answer?: string | null; box?: { status: number; body: Record<string, unknown> } } = {}) {
   const asked: string[] = [];
   const sent: Array<{ path: string; body: unknown }> = [];
   const box: BoxCall = async (to, payload) => { sent.push({ path: to, body: payload }); return options.box ?? { status: 200, body: { dogs: 3 } }; };
   const route = createBoxSharedRoutes({
     active: () => true,
-    onBox: () => options.onBox ?? true,
+    screenOnBox: () => options.onBox ?? true,
+    workOnBox: () => options.work ?? true,
     ask: async (_sender, _thread, site) => { asked.push(site); return options.answer === undefined ? null : options.answer; },
     call: box,
   });
@@ -52,6 +53,14 @@ describe("sharing one sign-in across a person's dogs on the box", () => {
     expect(bad.status).toBe(400);
     expect(bad.asked).toEqual([]);
     expect(bad.sent).toEqual([]);
+  });
+
+  it("shares a sign-in from a dog whose browser alone is on the box, but installs box tools only for a dog whose commands run there", async () => {
+    const shared = await call(SHARE_LOGIN_PATH, { site: "github.com" }, { work: false });
+    expect(shared.sent).toEqual([{ path: "/box/desktops/dog-a/share-login", body: { site: "github.com" } }]);
+    const tools = await call(BOX_TOOLS_PATH, { manager: "apt", packages: ["jq"] }, { work: false });
+    expect(tools.status).toBe(409);
+    expect(tools.sent).toEqual([]);
   });
 
   it("installs listed shared tools for the whole box without a card, and checks the names first", async () => {

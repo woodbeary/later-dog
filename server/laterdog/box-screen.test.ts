@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { AppConfig } from "../config.ts";
 import { cloudComputerRpc } from "../cloud-computer-tools.ts";
-import { boxScreenExec, readBoxScreens, screensOnBox, setBoxScreen } from "./box-screen.ts";
+import { boxScreenExec, readBoxPlaces, readBoxScreens, screensOnBox, setBoxScreen, setBoxWork, workOnBoxIn } from "./box-screen.ts";
 
 const scratch: string[] = [];
 afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -19,6 +19,33 @@ it("keeps every dog on its own computer until the owner switches one to the box"
   setBoxScreen(file, "dog-1", false);
   expect([...readBoxScreens(file)]).toEqual([]);
   expect(screensOnBox(file, "../x")).toBe(false);
+});
+
+it("puts only a dog's browser on the box when it is switched there, and its commands and engine only when asked", () => {
+  const file = join(folder(), "laterdog", "box-screens.json");
+  setBoxScreen(file, "dog-1", true);
+  expect(screensOnBox(file, "dog-1")).toBe(true);
+  expect(workOnBoxIn(file, "dog-1")).toBe(false);
+  setBoxWork(file, "dog-1", true);
+  expect(workOnBoxIn(file, "dog-1")).toBe(true);
+  setBoxWork(file, "dog-1", false);
+  expect(screensOnBox(file, "dog-1")).toBe(true);
+  expect(workOnBoxIn(file, "dog-1")).toBe(false);
+  setBoxWork(file, "dog-2", true);
+  setBoxScreen(file, "dog-2", false);
+  expect(readBoxPlaces(file)).toEqual({ screens: new Set(["dog-1"]), work: new Set() });
+});
+
+it("keeps every dog already on the box there, browser, commands, engine and files, when its home still has the first box file", () => {
+  const dir = folder();
+  const file = join(dir, "box-screens.json");
+  writeFileSync(file, `${JSON.stringify({ version: 1, dogs: ["old-a", "old-b"] })}\n`);
+  expect(workOnBoxIn(file, "old-a")).toBe(true);
+  expect(workOnBoxIn(file, "old-b")).toBe(true);
+  setBoxScreen(file, "new-dog", true);
+  expect(readBoxPlaces(file)).toEqual({ screens: new Set(["new-dog", "old-a", "old-b"]), work: new Set(["old-a", "old-b"]) });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 2, dogs: ["new-dog", "old-a", "old-b"], work: ["old-a", "old-b"] });
+  expect([...readBoxScreens(file)].sort()).toEqual(["new-dog", "old-a", "old-b"]);
 });
 
 it("runs a screen command on the dog's own desktop in the box", async () => {
@@ -41,11 +68,11 @@ it("runs a screen command on the dog's own desktop in the box", async () => {
   delete process.env.LATERDOG_COMPUTERS_KEY_FILE;
 });
 
-it("sends a switched dog's screen tools and commands to its box desktop, never waking its own computer", async () => {
+it("sends the screen tools and commands of a dog whose commands are on the box to its box desktop, never waking its own computer", async () => {
   const commands: string[] = [];
   const screen = async (command: string) => { commands.push(command); return { ok: true, exitCode: 0, stdout: "here", stderr: "" }; };
   let folderAsked = false;
-  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: true, blockedReason: "the dog's own computer did not start" }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen, workingFolder: async () => { folderAsked = true; return { cwd: "/x", save: async () => {} }; } };
+  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: true, blockedReason: "the dog's own computer did not start" }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen, screenCommands: true, workingFolder: async () => { folderAsked = true; return { cwd: "/x", save: async () => {} }; } };
   const clicked = await cloudComputerRpc({ method: "tools/call", params: { name: "click", arguments: { x: 10, y: 20 } } }, deps);
   expect("isError" in clicked && clicked.isError).toBeFalsy();
   expect(commands[0]).toContain("xdotool");
@@ -54,6 +81,18 @@ it("sends a switched dog's screen tools and commands to its box desktop, never w
   expect(commands).toHaveLength(2);
   expect(commands[1]).toContain("ls");
   expect(folderAsked).toBe(false);
+});
+
+it("runs exec on the dog's own computer while only its browser is on the box", async () => {
+  const commands: string[] = [];
+  const screen = async (command: string) => { commands.push(command); return { ok: true, exitCode: 0, stdout: "here", stderr: "" }; };
+  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: true, blockedReason: "the dog's own computer did not start" }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen };
+  const clicked = await cloudComputerRpc({ method: "tools/call", params: { name: "click", arguments: { x: 10, y: 20 } } }, deps);
+  expect("isError" in clicked && clicked.isError).toBeFalsy();
+  expect(commands).toHaveLength(1);
+  const ran = await cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "ls" } } }, deps);
+  expect(ran).toMatchObject({ isError: true, content: [{ text: "the dog's own computer did not start" }] });
+  expect(commands).toHaveLength(1);
 });
 
 it("keeps exec on the dog's own computer while the dog is not on the box", async () => {

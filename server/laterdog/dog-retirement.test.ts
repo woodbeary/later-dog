@@ -2,9 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { boxIsOn, startBoxDefault } from "./box-default.ts";
 import { boxLeftoverCommand } from "./box-leftovers.ts";
-import { readBoxScreens, setBoxScreen } from "./box-screen.ts";
 import { createDogRetirement, dogFolderIds, type DogRetirementDeps } from "./dog-retirement.ts";
 import { DogGone, readRetiredDogs, refuseRetiredDog, retiredDog, useRetiredDogs } from "./retired-dogs.ts";
 
@@ -211,34 +209,5 @@ describe("deleting a dog", () => {
     expect(command).toContain("/task-workspaces/dog-g/t1'");
     expect(command).toMatch(/^rm -rf -- /);
     expect(command.endsWith("echo laterdog-box-clear")).toBe(true);
-  });
-});
-
-describe("a new dog on a home whose box is on", () => {
-  let dir = "";
-  let file = "";
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "laterdog-box-default-"));
-    file = join(dir, "box-screens.json");
-  });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  it("starts on the box, while dogs already there and changes to existing dogs stay as they are", () => {
-    setBoxScreen(file, "old-on-box", true);
-    const defaults = startBoxDefault({ file, dogs: () => ["old-on-box", "old-own-computer"], boxCloud: () => true, log: () => {} });
-    expect(defaults.notice({ type: "bot", botId: "old-own-computer" })).toBe(false);
-    expect(defaults.notice({ type: "bot", botId: "new-dog" })).toBe(true);
-    expect(defaults.notice({ type: "bot", botId: "new-dog" })).toBe(false);
-    expect([...readBoxScreens(file)].sort()).toEqual(["new-dog", "old-on-box"]);
-  });
-
-  it("keeps new dogs off the box when no dog uses the box or the home has no Cloud computers", () => {
-    const empty = startBoxDefault({ file, dogs: () => [], boxCloud: () => true, log: () => {} });
-    expect(empty.notice({ type: "bot", botId: "first" })).toBe(false);
-    setBoxScreen(file, "someone", true);
-    expect(boxIsOn({ file, boxCloud: () => false })).toBe(false);
-    const trial = startBoxDefault({ file, dogs: () => ["someone"], boxCloud: () => false, log: () => {} });
-    expect(trial.notice({ type: "bot", botId: "second" })).toBe(false);
-    expect([...readBoxScreens(file)]).toEqual(["someone"]);
   });
 });

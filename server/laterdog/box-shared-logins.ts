@@ -15,7 +15,8 @@ export type BoxCall = (path: string, body: unknown, timeoutMs: number) => Promis
 
 export interface BoxSharedDeps {
   active(capability: unknown): boolean;
-  onBox(dog: string): boolean;
+  screenOnBox(dog: string): boolean;
+  workOnBox(dog: string): boolean;
   ask(sender: BotRecord, threadId: string, site: string, signal: AbortSignal): Promise<string | null>;
   call?: BoxCall;
 }
@@ -59,7 +60,8 @@ export function createBoxSharedRoutes(deps: BoxSharedDeps): InternalRouteHandler
   return async ({ req, res, path, method, json, readBody, capability, sender, threadId }) => {
     if ((path !== SHARE_LOGIN_PATH && path !== BOX_TOOLS_PATH) || method !== "POST") return PASS;
     if (!deps.active(capability)) return json(res, 401, { error: "the internal turn capability has expired" });
-    if (!deps.onBox(sender.id)) return json(res, 409, { error: "This dog's browser and commands are not on the personal box, so there is nothing to share there." });
+    if (!deps.screenOnBox(sender.id)) return json(res, 409, { error: "This dog's browser is not on the personal box, so there is nothing to share there." });
+    if (path === BOX_TOOLS_PATH && !deps.workOnBox(sender.id)) return json(res, 409, { error: "This dog's commands run on its own computer, not the personal box, so install tools there instead." });
     const body = await readBody();
     if (path === BOX_TOOLS_PATH) {
       const manager = body?.manager;

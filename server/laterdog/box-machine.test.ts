@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 import { boxDogHome, boxGuestId, boxMachine } from "./box-machine.ts";
-import { onBox, setBoxScreen, useBoxScreens } from "./box-screen.ts";
+import { screenOnBox, setBoxScreen, setBoxWork, useBoxScreens, workOnBox } from "./box-screen.ts";
 import { useMachineHome } from "./engine-opener.ts";
 import { processStreamLink } from "./engine-computer.ts";
 
@@ -83,13 +83,16 @@ describe("a switched dog's machine on the personal box", () => {
     expect(JSON.parse(seen[0]!.body)).toEqual({ command: "echo hi", timeoutMs: 5_000 });
   });
 
-  it("sends a switched dog's computer calls to the box and leaves its own computer alone", async () => {
+  it("sends a dog's commands and engine to the box only when they were put there, never for a browser alone", async () => {
     const file = join(dir, "laterdog", "box-screens.json");
     const computers = await import("../computers.ts");
     useBoxScreens(file);
-    expect(onBox(DOG)).toBe(false);
+    expect(workOnBox(DOG)).toBe(false);
     setBoxScreen(file, DOG, true);
-    expect(onBox(DOG)).toBe(true);
+    expect(screenOnBox(DOG)).toBe(true);
+    expect(workOnBox(DOG)).toBe(false);
+    setBoxWork(file, DOG, true);
+    expect(workOnBox(DOG)).toBe(true);
     const engine = await computers.engineComputer(DOG);
     expect(engine.box.computerId).toBe(boxGuestId(DOG));
     expect(engine.home).toBe(boxDogHome(DOG));
@@ -99,7 +102,8 @@ describe("a switched dog's machine on the personal box", () => {
     await expect(computers.heavyRunBox(DOG, { expectedId: "cmp_oldcomputer1" })).rejects.toThrow("no longer assigned");
     expect(seen.filter((call) => call.url.includes("/computers"))).toEqual([]);
     setBoxScreen(file, DOG, false);
-    expect(onBox(DOG)).toBe(false);
+    expect(screenOnBox(DOG)).toBe(false);
+    expect(workOnBox(DOG)).toBe(false);
   });
 
   it("gives an engine on the box the dog's own home instead of the shared one", () => {

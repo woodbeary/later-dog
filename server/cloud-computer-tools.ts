@@ -211,6 +211,7 @@ export async function cloudComputerRpc(
     vault?: VaultItems;
     workingFolder?(boxId: string): Promise<{ cwd: string; save(): Promise<void> }>;
     screen?: RemoteExec;
+    screenCommands?: boolean;
     screenGate?(): Promise<{ held: boolean; blockedReason?: string }>;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
@@ -240,7 +241,7 @@ export async function cloudComputerRpc(
     const answered = deps.secureForms.result(formId, result, said);
     return { ...(answered.ok ? {} : { isError: true }), content: [{ type: "text", text: answered.text }] };
   }
-  const onScreen = deps.screen;
+  const onScreen = params.name === "exec" && deps.screenCommands !== true ? undefined : deps.screen;
   const gate = onScreen && deps.screenGate ? deps.screenGate : deps.gate;
   const control = await gate();
   deps.assertActive();
