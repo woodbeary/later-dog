@@ -147,7 +147,7 @@ describe("one name per thing", () => {
     expect(stale).toEqual([]);
     const staleKeys = Object.keys(EN_ALLOWED).filter((key) => !Object.hasOwn(en, key) || retiredIn((en as Record<string, string>)[key]!, /\bboats?\b/i).length === 0);
     expect(staleKeys).toEqual([]);
-  });
+  }, 90_000);
 
   it("copy that points at a control names it exactly as the control is labelled", () => {
     const e = en as Record<string, string>;

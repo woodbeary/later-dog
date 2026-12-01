@@ -338,11 +338,11 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       clearTimeout(timer);
     }
   };
-  const once = async <T>(path: string, op: () => Promise<T>, label?: string, needsComputer = false, patienceMs = 0): Promise<T> => {
+  const once = async <T>(path: string, op: () => Promise<T>, label?: string, needsComputer = false, patienceMs?: number): Promise<T> => {
     const folder = folderOf(path);
     if (!folder) return op();
     const state = stateOf(folder);
-    if (needsComputer) await computerUp(folder, state, patienceMs > 0 ? patienceMs : MOUNT_WRITE_PATIENCE_MS);
+    if (needsComputer) await computerUp(folder, state, patienceMs ?? MOUNT_WRITE_PATIENCE_MS);
     if (state.downUntil > now()) throw unavailable(folder, state.trouble ?? "down");
     if (state.trouble !== null && !(await recovered(folder, state))) throw unavailable(folder, state.trouble ?? "down");
     return guarded(folder, state, op, label);

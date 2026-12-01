@@ -948,6 +948,7 @@ import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdo
 import { retryUntilDone } from "./laterdog/retry-until.ts";
 import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
 import { expireStaleApprovals } from "./laterdog/stale-approvals.ts";
+import { answerLate, carryOpenApprovals, LateDecisions, type LateHost } from "./laterdog/late-approval.ts";
 import { createUndoRoutes } from "./routes/undo.ts";
 import { createVoiceTranscribeRoutes } from "./routes/voice-transcribe.ts";
 import { createVoiceStreamRoutes } from "./routes/voice-stream.ts";
@@ -3084,7 +3085,7 @@ function newCapabilityToken(capability: Pick<InternalCapability, "botId" | "thre
 
 function mintInternalCapability(capability: Omit<InternalCapability, "orphanExpiresAt">, { perTurn = false } = {}): string {
   if (activeInternalGenerationByThread.get(capability.threadId) !== capability.generation) {
-    throw new Error("cannot mint an integration capability for an inactive turn");
+    throw new DirectTurnSetupCancelled("turn stopped during setup");
   }
   const token = perTurn ? newCapabilityToken(capability, capability.generation) : sessionBearer(capability);
   if (internalCapabilities.get(token)?.generation !== capability.generation) {
@@ -3783,6 +3784,12 @@ function clearDirectTurnDispatch(threadId: string, claimId: string): void {
 
 const compactionControllers = new Map<string, { generation: string; controller: AbortController }>();
 
+const stoppedDirectClaims = new Set<string>();
+function noteStoppedDirectClaim(claimId: string): void {
+  stoppedDirectClaims.add(claimId);
+  if (stoppedDirectClaims.size > 1_000) stoppedDirectClaims.delete(stoppedDirectClaims.values().next().value!);
+}
+
 function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): DirectTurnDispatchClaim | null {
   const threadId = expectedThreadId ?? store.bot(botId)?.threadId;
   if (!threadId) return null;
@@ -3791,6 +3798,7 @@ function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): Dir
   const compacting = compactionControllers.get(threadId);
   if (compacting?.generation === claim.id) compacting.controller.abort(new DirectTurnSetupCancelled("context summarization stopped"));
   directTurnDispatchClaims.delete(threadId);
+  noteStoppedDirectClaim(claim.id);
   if (directTurnGenerationByThread.get(threadId) === claim.id) clearTurnDigestState(threadId);
   if (claim.phase === "dispatching") {
     markCancelledProviderHandshake(claim.threadId, `direct:${claim.id}`);
@@ -6391,6 +6399,19 @@ onSteeredQueueChange(() => broadcast({ kind: "bot.queued", queues: publicBotQueu
 
 const toolMessageByItem = new Map<string, string>();
 const askMessageByRequest = new Map<string, string>();
+const lateDecisions = new LateDecisions();
+const lateHost: LateHost = {
+  card: (threadId, requestId) => {
+    const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId);
+    return message?.card ? { id: message.id, card: message.card } : undefined;
+  },
+  dog: (threadId) => restartPickupHost.dog(threadId),
+  source: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user")?.id,
+  patch: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch),
+  start: (botId, threadId, prompt, requestMessageId) => startContinuation(botId, threadId, prompt, requestMessageId),
+  decided: ({ allowed, ...row }) => appendDecision(DATA_DIR, { ...row, decision: allowed ? "user-approved" : "user-denied", source: "user", rule: "after-restart" }),
+  failed: (threadId, line) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(line, { written: true }) }); },
+};
 async function answerRequest(
   threadId: string,
   instanceId: string,
@@ -6432,6 +6453,7 @@ async function answerRequest(
       source: "user",
     });
   }
+  if (outcome === "unavailable") outcome = answerLate(lateHost, lateDecisions, threadId, requestId, behavior) ?? outcome;
   if (outcome === "unavailable") {
     const messageId = askMessageByRequest.get(`${threadId}:${requestId}`);
     const thread = store.messagesFor(threadId);
@@ -8533,8 +8555,9 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       const unattended = permission && asker && event.requestId ? isUnattended(asker.id, event.threadId) : false;
       const guestDriven = cloudGuestDriven(event.threadId);
       const effectiveApprovalMode = asker && !guestDriven ? approvalModeForTurn(asker, isInternalTurn(event.threadId), event.threadId) : "ask";
-      const ownerAuto = Boolean(asker && event.requestId) && ownerAutoAnswers(effectiveApprovalMode, ownerAutoScope(event.threadId, guestDriven));
-      const always = permission && asker && event.requestId && !ownerAuto
+      const lateYes = Boolean(permission && asker && event.requestId && lateDecisions.takeAllow(event.threadId, event.tool, event.summary));
+      const ownerAuto = !lateYes && Boolean(asker && event.requestId) && ownerAutoAnswers(effectiveApprovalMode, ownerAutoScope(event.threadId, guestDriven));
+      const always = permission && asker && event.requestId && !ownerAuto && !lateYes
         ? alwaysAsks({ tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd))
         : null;
       const lastingBase = permission && asker && event.requestId
@@ -8544,7 +8567,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const listed = always || alwaysAsks({ tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd));
         rememberLastingRequest(`${event.threadId}:${event.requestId}`, { botId: asker.id, threadId: event.threadId, request: lastingBase, alwaysAsks: Boolean(listed) });
       }
-      const verdict = permission && asker && event.requestId
+      const verdict = lateYes ? { approve: `approved ${event.tool} (you allowed it before the restart)`, source: "late-allow" as const }
+        : permission && asker && event.requestId
         ? autoVerdict(effectiveApprovalMode, event.tool, {
           requiresExplicitApproval: event.requiresExplicitApproval,
         })
@@ -10954,6 +10978,9 @@ async function startTurn(
         retireProviderTurn(e.turnId);
         if (!mayRecover) e = new DirectTurnSetupCancelled("turn stopped during provider setup");
       }
+      if (stoppedDirectClaims.delete(dispatchClaimId) && !(e instanceof DirectTurnSetupCancelled) && !(e instanceof ComputerWaitParked)) {
+        e = new DirectTurnSetupCancelled("turn stopped during setup");
+      }
       handoffs.abandon(threadId, dispatchClaimId);
       if (computerSelectionTurns.get(threadId)?.generation === dispatchClaimId) computerSelectionTurns.delete(threadId);
       clearCancelledProviderHandshake(threadId, `direct:${dispatchClaimId}`);
@@ -11683,6 +11710,7 @@ const TOO_LATE = "Too late: the dog stopped waiting for this answer, so nothing 
 async function askPersonFirst(bot: BotRecord, threadId: string, request: AlwaysAskRequest, hit: AlwaysAsk, caller: AbortSignal): Promise<string | null> {
   const input = request.input ?? {};
   const detail = [input.command, input.url, input.path].find((value): value is string => typeof value === "string") ?? request.tool;
+  if (lateDecisions.takeAllow(threadId, request.tool, detail.slice(0, 600))) return null;
   let cardId: string | undefined;
   const answer = await holdForPerson({
     caller,
@@ -12192,7 +12220,7 @@ function roomRoutingInput(
 
 startPhases.mark("boot", "webhooks and rooms");
 const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAccessForSource };
-const macApprovals = new MacApprovals({ store, notify, file: join(DATA_DIR, "mac-access.json") });
+const macApprovals = new MacApprovals({ store, notify, file: join(DATA_DIR, "mac-access.json"), shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }) });
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
 
 function dogSupportsFull(bot: BotRecord): boolean {
@@ -17450,7 +17478,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           sourceApprovalMode(creator.id, fromThreadId),
           newBotDefaultsOrBuiltIn(cfg.newBotDefaults).profile.approvalMode,
           (mode) => supportsApprovalMode(created.modelSelection, mode),
+          { cloudHome: Boolean(CLOUD_HOME), fullAccessAll: fullAccessAll.enabled(), sharedWorkspace: ownerWorkspaceShared(), guestDriven: cloudGuestDriven(fromThreadId) },
         ))!;
+        if (safeBot.approvalMode === "full") store.setAllThreadApprovalMode(safeBot.id, "full");
         internalCapability.createdBots += 1;
         const greeted = greetNewDog(store, safeBot, { creatorName: creator.name, threadId: fromThreadId, profileName: cfg.profile?.name });
         return json(res, 201, {
@@ -19675,6 +19705,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (ownersRoutines) cloudRoutineAuthors?.wrote(created.id, ownersRoutines);
         }
         if (checkedCwd.cwd) await selectProjects(cloudOwnerSession(auth), [{subject:"dog:"+bot.id, cwd:checkedCwd.cwd, members:[bot.id]}]);
+        if (CLOUD_HOME && cloudOwnerSession(auth) && !ownerWorkspaceShared() && fullAccessAll.enabled() && dogSupportsFull(bot)) {
+          store.setAllThreadApprovalMode(bot.id, "full");
+        }
       } catch (error) {
         for (const routine of createdRoutines) routines!.remove(routine.id);
         store.deleteBot(bot.id);
@@ -23688,8 +23721,14 @@ restoreSteeredMessages();
 restoreChannelMessages();
 
 try {
-  expireStaleApprovals({
+  const carried = carryOpenApprovals({
     cards: openPermissionCards,
+    owns: (threadId) => restartPickupHost.dog(threadId) !== null,
+    patch: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch),
+  }, lateDecisions);
+  if (carried) console.log(`approval cards: ${carried} left open by the last run still wait for an answer`);
+  expireStaleApprovals({
+    cards: () => openPermissionCards().filter(({ threadId, message }) => !lateDecisions.carries(threadId, message.card?.requestId ?? "")),
     owns: (threadId) => Boolean(store.botByThread(threadId) || store.groupByThread(threadId)),
     patch: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch),
   });

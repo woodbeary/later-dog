@@ -24,6 +24,12 @@ describe("approval modes", () => {
     expect(modelSwitchNeedsAsk("full", "claudeAgent", "claudeAgent")).toBe(false);
     expect(modelSwitchNeedsAsk("full", "codex", undefined)).toBe(true);
   });
+  it("keeps a Full dog on Full when its turn falls back to a free engine", () => {
+    for (const free of ["laterdogAi", "laterdogGrok"]) {
+      expect(modelSwitchNeedsAsk("full", "claudeAgent", free)).toBe(false);
+      expect(modelSwitchNeedsAsk("full", "codex", free)).toBe(false);
+    }
+  });
   it("only exposes implemented provider capabilities", () => {
     for (const driver of ["codex", "claudeAgent", "antigravityAgent", "cursorAgent", "grokAgent", "opencodeGo", "qwenAgent", "geminiAgent"]) {
       expect(supportsApprovalMode(driver, "full")).toBe(true);
@@ -47,7 +53,7 @@ describe("approval modes", () => {
     expect(hasNativeAutoReview(driver)).toBe(false);
   });
 
-  it.each(["grok", "openai-compat", "minimax"])("offers harness-implemented Full on %s, but never native Auto", (driver) => {
+  it.each(["grok", "openai-compat", "minimax", "laterdogAi", "laterdogGrok"])("offers harness-implemented Full on %s, but never native Auto", (driver) => {
     expect(supportsApprovalMode(driver, "ask")).toBe(true);
     expect(supportsApprovalMode(driver, "auto")).toBe(true);
     expect(supportsApprovalMode(driver, "full")).toBe(true);
