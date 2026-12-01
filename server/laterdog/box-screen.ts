@@ -11,41 +11,73 @@ const FILE_LIMIT = 256 * 1024;
 const RUN_TIMEOUT_MS = 330_000;
 const RESULT_LIMIT = 8 * 1024 * 1024;
 
-export function readBoxScreens(file: string): Set<string> {
+export interface BoxPlaces {
+  screens: Set<string>;
+  work: Set<string>;
+}
+
+const dogsIn = (value: unknown): string[] => Array.isArray(value) ? value.filter((dog): dog is string => typeof dog === "string" && DOG.test(dog)) : [];
+
+export function readBoxPlaces(file: string): BoxPlaces {
   try {
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > FILE_LIMIT) return new Set();
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { dogs?: unknown };
-    return new Set(Array.isArray(parsed.dogs) ? parsed.dogs.filter((dog): dog is string => typeof dog === "string" && DOG.test(dog)) : []);
+    if (!stat.isFile() || stat.size > FILE_LIMIT) return { screens: new Set(), work: new Set() };
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; dogs?: unknown; work?: unknown };
+    const screens = new Set(dogsIn(parsed.dogs));
+    const work = parsed.version === 2 ? new Set(dogsIn(parsed.work).filter((dog) => screens.has(dog))) : new Set(screens);
+    return { screens, work };
   } catch {
-    return new Set();
+    return { screens: new Set(), work: new Set() };
   }
 }
 
-export function setBoxScreen(file: string, dog: string, on: boolean): Set<string> {
-  const dogs = readBoxScreens(file);
-  if (on) dogs.add(dog); else dogs.delete(dog);
+export const readBoxScreens = (file: string): Set<string> => readBoxPlaces(file).screens;
+
+function writeBoxPlaces(file: string, places: BoxPlaces): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileAtomic(file, `${JSON.stringify({ version: 1, dogs: [...dogs].sort() })}\n`, { mode: 0o600 });
-  return dogs;
+  writeFileAtomic(file, `${JSON.stringify({ version: 2, dogs: [...places.screens].sort(), work: [...places.work].sort() })}\n`, { mode: 0o600 });
 }
 
-export const screensOnBox = (file: string, dog: string): boolean => DOG.test(dog) && readBoxScreens(file).has(dog);
+export function setBoxScreen(file: string, dog: string, on: boolean): Set<string> {
+  const places = readBoxPlaces(file);
+  if (on) places.screens.add(dog);
+  else { places.screens.delete(dog); places.work.delete(dog); }
+  writeBoxPlaces(file, places);
+  return places.screens;
+}
+
+export function setBoxWork(file: string, dog: string, on: boolean): BoxPlaces {
+  const places = readBoxPlaces(file);
+  if (on) { places.screens.add(dog); places.work.add(dog); } else places.work.delete(dog);
+  writeBoxPlaces(file, places);
+  return places;
+}
+
+export const screensOnBox = (file: string, dog: string): boolean => DOG.test(dog) && readBoxPlaces(file).screens.has(dog);
+export const workOnBoxIn = (file: string, dog: string): boolean => DOG.test(dog) && readBoxPlaces(file).work.has(dog);
 
 let boxScreensFile: string | undefined;
-let boxScreensSeen: { stamp: string; dogs: Set<string> } | undefined;
+let boxPlacesSeen: { stamp: string; places: BoxPlaces } | undefined;
 
 export function useBoxScreens(file: string | undefined): void {
   boxScreensFile = file;
-  boxScreensSeen = undefined;
+  boxPlacesSeen = undefined;
 }
 
-export function onBox(dog: string): boolean {
-  if (!boxScreensFile || !DOG.test(dog)) return false;
+function currentPlaces(): BoxPlaces | undefined {
+  if (!boxScreensFile) return undefined;
   let stamp = "none";
   try { const stat = statSync(boxScreensFile); stamp = `${stat.mtimeMs}:${stat.size}:${stat.ino}`; } catch {}
-  if (boxScreensSeen?.stamp !== stamp) boxScreensSeen = { stamp, dogs: stamp === "none" ? new Set() : readBoxScreens(boxScreensFile) };
-  return boxScreensSeen.dogs.has(dog);
+  if (boxPlacesSeen?.stamp !== stamp) boxPlacesSeen = { stamp, places: stamp === "none" ? { screens: new Set(), work: new Set() } : readBoxPlaces(boxScreensFile) };
+  return boxPlacesSeen.places;
+}
+
+export function screenOnBox(dog: string): boolean {
+  return DOG.test(dog) && Boolean(currentPlaces()?.screens.has(dog));
+}
+
+export function workOnBox(dog: string): boolean {
+  return DOG.test(dog) && Boolean(currentPlaces()?.work.has(dog));
 }
 
 export function boxScreenExec(dog: string, send: typeof fetch = fetch): RemoteExec {
@@ -88,14 +120,22 @@ export function createBoxScreenRoutes(deps: { file: string; allowed(auth: Reques
     if (!deps.allowed(auth)) return json(res, 403, { error: "Only the owner can choose where dogs' screens run." });
     res.setHeader("cache-control", "no-store");
     const dog = match[1];
-    if (!dog) return method === "GET" ? json(res, 200, { dogs: [...readBoxScreens(deps.file)] }) : json(res, 405, { error: "method not allowed" });
+    if (!dog) {
+      if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+      const places = readBoxPlaces(deps.file);
+      return json(res, 200, { dogs: [...places.screens], work: [...places.work] });
+    }
     if (!deps.dogExists(dog)) return json(res, 404, { error: "No such dog." });
-    if (method === "GET") return json(res, 200, { dog, box: screensOnBox(deps.file, dog) });
+    const answer = () => { const places = readBoxPlaces(deps.file); return { dog, box: places.screens.has(dog), work: places.work.has(dog) }; };
+    if (method === "GET") return json(res, 200, answer());
     if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
     if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
-    const body = await readBody(req, 1024).catch(() => null) as { box?: unknown } | null;
+    const body = await readBody(req, 1024).catch(() => null) as { box?: unknown; work?: unknown } | null;
     if (typeof body?.box !== "boolean") return json(res, 400, { error: "box must be true or false" });
+    if (body.work !== undefined && typeof body.work !== "boolean") return json(res, 400, { error: "work must be true or false" });
+    if (body.work === true && !body.box) return json(res, 400, { error: "A dog's commands and engine can be on the box only while its browser is too." });
     setBoxScreen(deps.file, dog, body.box);
-    return json(res, 200, { dog, box: body.box });
+    if (body.box && body.work !== undefined) setBoxWork(deps.file, dog, body.work);
+    return json(res, 200, answer());
   };
 }

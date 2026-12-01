@@ -17,7 +17,7 @@ import { syncComputerWorkFolder } from "./laterdog/engine-opener.ts";
 import { withOperationDeadline } from "./laterdog/work-folder-op-deadline.ts";
 import { FOLDER_SERVICE_LOG_PREFIX, HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
 import { join } from "node:path";
-import { onBox, useBoxScreens } from "./laterdog/box-screen.ts";
+import { useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
 import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
 
 export const FOLDER_SERVICE_LOG_SEGMENT_BYTES = 1024 * 1024;
@@ -73,7 +73,7 @@ async function main() {
     if (!reply.ok) throw folderError("EIO");
     const head = await reply.json() as WorkFolderHead;
     if (head.state === "tombstone") return;
-    const guest = onBox(scope.owner) ? { state: "asleep" as const } : await jobComputer(scope.owner);
+    const guest = workOnBox(scope.owner) ? { state: "asleep" as const } : await jobComputer(scope.owner);
     if (guest.state === "unsure") throw folderError("EBUSY");
     if (guest.state === "running") {
       const session = await open(scope);
@@ -97,7 +97,7 @@ async function main() {
     if (!committed.ok) throw folderError(committed.status === 409 ? "EBUSY" : "EIO");
   };
   const coldView = coldViews(
-    async (scope: FolderScope) => onBox(scope.owner) || readsFromStorage((await jobComputer(scope.owner)).state),
+    async (scope: FolderScope) => workOnBox(scope.owner) || readsFromStorage((await jobComputer(scope.owner)).state),
     async (scope: FolderScope) => new DurableFolderRead(workFolderBaseUrl(origin, scope.owner, scope.id), await workFolderAuthority(secret, scope.owner, scope.id), uid, gid),
   );
   const router = new WorkFolderMountRouter(names, open, remove, uid, gid, say, coldView, (scope, inside, target) => projectLink(layout, dataDir, scope, inside, target), makeRoot);

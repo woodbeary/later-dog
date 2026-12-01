@@ -163,11 +163,10 @@ import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
 import { MachineSizeBook } from "./laterdog/machine-size.ts";
-import { computersSelected, ownComputersChosen } from "./laterdog/cloud-computers.ts";
+import { computersSelected } from "./laterdog/cloud-computers.ts";
 import { createDogRetirement } from "./laterdog/dog-retirement.ts";
 import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
 import { clearDogOnBox } from "./laterdog/box-leftovers.ts";
-import { startBoxDefault } from "./laterdog/box-default.ts";
 import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
@@ -958,7 +957,7 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
-import { boxScreenExec, createBoxScreenRoutes, onBox, readBoxScreens, screensOnBox, setBoxScreen, useBoxScreens } from "./laterdog/box-screen.ts";
+import { boxScreenExec, createBoxScreenRoutes, readBoxScreens, screenOnBox, screensOnBox, setBoxScreen, useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
 import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
@@ -4596,14 +4595,12 @@ const dogRetirement = createDogRetirement({
   computerIds: (id) => boat.dogComputerIds(id),
   boxGuestId,
   removeComputers: (id) => boat.removeDogComputers(id),
-  onBox,
+  onBox: screenOnBox,
   clearBox: (id, folders) => clearDogOnBox(boxMachine(id).box, id, folders),
   leaveBox: (id) => { setBoxScreen(BOX_SCREENS_FILE, id, false); },
   boxDogs: () => CLOUD_HOME ? [...readBoxScreens(BOX_SCREENS_FILE)] : [],
 });
 dogRetirement.start();
-const boxDefault = startBoxDefault({ file: BOX_SCREENS_FILE, dogs: () => store.bots.map((bot) => bot.id), boxCloud: () => Boolean(CLOUD_HOME) && ownComputersChosen() });
-store.onChange((change) => boxDefault.notice(change));
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);
   let ask: string | undefined | null = null;
@@ -15667,7 +15664,8 @@ INTERNAL_ROUTES.push(createVaultSecretRoute({
 
 INTERNAL_ROUTES.push(createBoxSharedRoutes({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
-  onBox,
+  screenOnBox,
+  workOnBox,
   ask: (sender, threadId, site, signal) => askPersonFirst(sender, threadId, { tool: "mcp__agents__share_login", input: { url: `https://${site}` } },
     { id: "deletes-or-shares", ask: shareQuestion(sender.name, site), refusal: `later.dog did not share ${site}: sharing a sign-in always needs the person's yes. Ask them in the chat first.` }, signal),
 }));
@@ -16693,6 +16691,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           tabs: (boxId, tool) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, boxId, tool),
           vault: vaultItemsFor(internalCapability),
           screen,
+          screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
         }) });
       }
