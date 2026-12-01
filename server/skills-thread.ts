@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 
 import { dogFoldersMounted, mountGuard } from "./laterdog/dog-mounts.ts";
@@ -117,11 +117,45 @@ export function skillWorkers(): number {
 }
 
 const lastPrompts = new Map<string, string>();
+let promptsFile: string | null = null;
 
-export async function skillsPromptReady(botId: string, assignedLibrary?: readonly string[], budgetMs = MOUNTED_FOLDER_ANSWER_MS): Promise<string> {
+export const KNOWN_SKILLS_WAIT_MS = 300;
+
+export function keepSkillsPrompts(file: string | null): void {
+  promptsFile = file;
+  lastPrompts.clear();
+  if (!file) return;
+  try {
+    const saved = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    if (!saved || typeof saved !== "object") return;
+    for (const [botId, text] of Object.entries(saved)) if (typeof text === "string") lastPrompts.set(botId, text);
+  } catch {}
+}
+
+function rememberPrompt(botId: string, text: string): void {
+  if (lastPrompts.get(botId) === text) return;
+  lastPrompts.set(botId, text);
+  if (!promptsFile) return;
+  const temporary = `${promptsFile}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(Object.fromEntries(lastPrompts)));
+    renameSync(temporary, promptsFile);
+  } catch (error) {
+    console.error("skills: could not keep the skills prompt for the next start:", error instanceof Error ? error.message : error);
+  }
+}
+
+export async function skillsPromptReady(
+  botId: string,
+  assignedLibrary?: readonly string[],
+  budgetMs = MOUNTED_FOLDER_ANSWER_MS,
+  read: () => Promise<string> = () => skillsCall(botId, "skillsSystemPrompt", botId, assignedLibrary),
+): Promise<string> {
+  const known = lastPrompts.get(botId);
+  const wait = known === undefined ? budgetMs : Math.min(budgetMs, KNOWN_SKILLS_WAIT_MS);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); timer.unref?.(); });
-  const fresh = skillsCall(botId, "skillsSystemPrompt", botId, assignedLibrary).then((text) => { lastPrompts.set(botId, text); return text; }, () => null);
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), wait); timer.unref?.(); });
+  const fresh = read().then((text) => { rememberPrompt(botId, text); return text; }, () => null);
   const text = await Promise.race([fresh, late]);
   clearTimeout(timer);
   return text ?? lastPrompts.get(botId) ?? "";

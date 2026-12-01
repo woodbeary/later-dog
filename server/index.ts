@@ -373,7 +373,7 @@ import { OwnerOnlyThreads } from "./laterdog/owner-only-threads.ts";
 import { ObjectInbox } from "./laterdog/object-inbox.ts";
 import { turnCapabilitySigner } from "./laterdog/turn-capability-signer.ts";
 import { SkillsPromptCache, skillsPromptWorker } from "./skills-prompt-cache.ts";
-import { messageTextOf, readMessageText, recallMemoryOffThread, recallMessagesOffThread, recentMessagesOffThread, searchMessagesAsync, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, openPermissionCards, questionCardsCountingDown, latestMessageAts, reclaimFreePages } from "./message-db.ts";
+import { indexedMemoryTexts, messageTextOf, readMessageText, recallMemoryOffThread, recallMessagesOffThread, recentMessagesOffThread, searchMessagesAsync, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, openPermissionCards, questionCardsCountingDown, latestMessageAts, reclaimFreePages } from "./message-db.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
 import { parseSince, parseUntil, recentWork, recentWorkPrompt, turnOutcomeLine } from "./recent-work.ts";
 import { IncidentLedger, incidentChip, type Incident, type IncidentKind } from "./incidents.ts";
@@ -522,10 +522,10 @@ import { MountDown } from "./laterdog/mount-guard.ts";
 import { dogFiles, dogFoldersMounted, guardMountedFolders, mountGuard } from "./laterdog/dog-mounts.ts";
 import { wakeDogFolderAhead } from "./laterdog/folder-wake.ts";
 import { armSyncTripwire, onMountedSyncCall } from "./laterdog/sync-tripwire.ts";
-import { skillsCall, skillsPromptReady } from "./skills-thread.ts";
+import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-thread.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { prepareTurnFolders } from "./laterdog/turn-folders.ts";
-import { quickMemorySnapshot } from "./laterdog/memory-prompt-snapshot.ts";
+import { knownMemory, quickMemorySnapshot } from "./laterdog/memory-prompt-snapshot.ts";
 import { SearchUnavailable } from "./message-search-worker.ts";
 import {
   beginMemoryTurnInBackground,
@@ -1188,6 +1188,7 @@ const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivit
 })) : null;
 const turnTiming = createTurnTiming({ log: (line) => console.log(line) });
 const turnPhases = createTurnPhases({ log: (line) => console.log(line) });
+keepSkillsPrompts(join(DATA_DIR, "skills-prompts.json"));
 const startPhases = createTurnPhases({ log: (line) => console.log(line), name: "server start" });
 startPhases.begin("boot");
 if (CLOUD_HOME) watchEventLoop({ log: (line) => console.warn(line), context: () => turnPhases.current() });
@@ -2535,6 +2536,14 @@ function indexedRecallLookups(botId: string): RecallLookups | undefined {
 
 function memoryDocsWithin(read: Promise<ReadonlyMap<string, string> | null>): Promise<ReadonlyMap<string, string> | null> {
   return Promise.race([read, new Promise<null>((resolve) => setTimeout(() => resolve(null), MOUNTED_FOLDER_ANSWER_MS).unref())]);
+}
+
+function lastKnownMemory(botId: string): ReadonlyMap<string, string> {
+  return knownMemory(memorySnapshotFiles(botId), () => indexedMemoryTexts(botId));
+}
+
+async function memoryDocsSoon(botId: string, read: Promise<ReadonlyMap<string, string> | null>): Promise<ReadonlyMap<string, string> | null> {
+  return await quickMemorySnapshot(read, lastKnownMemory(botId)) ?? await memoryDocsWithin(read);
 }
 
 function withRecalled(recalled: string, text: string): string {
@@ -10656,7 +10665,7 @@ async function startTurn(
       turnPhases.mark(threadId, "computer and prompt");
       if (memoryHead) {
         const head = memoryHead;
-        memoryDocs = await quickMemorySnapshot(head, new Map([...memorySnapshotFiles(bot.id)].map(([path, file]) => [path, file.text])))
+        memoryDocs = await quickMemorySnapshot(head, lastKnownMemory(bot.id))
           ?? (promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, head)
           : await Promise.race([head, new Promise<null>((resolve) => setTimeout(() => resolve(null), MOUNTED_FOLDER_ANSWER_MS).unref())]));
         turnPhases.mark(threadId, "memory snapshot wait");
@@ -12649,7 +12658,7 @@ async function runGroupMemberTurn(
   const workspace = worksInWorkspace ? await ensureWorkspaceReady(bot.id) : undefined;
   const roomDocs = bot.memoryEnabled === false ? null
     : promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, workspace ? beginMemoryTurnInBackground(bot.id, threadId) : null)
-    : await memoryDocsWithin(workspace ? beginMemoryTurnInBackground(bot.id, threadId) : memoryDocsOrNull(bot.id));
+    : await memoryDocsSoon(bot.id, workspace ? beginMemoryTurnInBackground(bot.id, threadId) : memoryDocsOrNull(bot.id));
   const cwd = assignedCwd(mountedFolderLayout, DATA_DIR, bot.id, workspace && cloudGuestOpened(threadId)
     ? await ensureTaskWorkspaceReady(bot.id, threadId)
     : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId)));

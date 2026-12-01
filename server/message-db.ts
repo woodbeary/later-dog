@@ -1202,6 +1202,12 @@ export function indexedMemoryFiles(botId: string): MemoryFileStat[] {
   return rows.map((row) => ({ path: row.path, mtimeMs: row.mtime_ms, bytes: row.bytes }));
 }
 
+export function indexedMemoryTexts(botId: string): Map<string, string> {
+  if (!messagesMirrorReady()) return new Map();
+  const rows = statement(db(), "SELECT path, text FROM memory_files WHERE bot_id = ? ORDER BY path").all(botId) as Array<{ path: string; text: string }>;
+  return new Map(rows.map((row) => [row.path, row.text]));
+}
+
 export interface MemoryHit {
   file: string;
   snippet: string;

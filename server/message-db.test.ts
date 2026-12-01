@@ -9,6 +9,7 @@ import { closeMessageDb,
   hasPendingRequest,
   indexMemoryFile,
   indexedMemoryFiles,
+  indexedMemoryTexts,
   insertMessage,
   latestSaidByBot,
   readMessageText,
@@ -295,6 +296,15 @@ describe("message-db", () => {
     removeMemoryFile("bot-a", "memory/deploys.md");
     expect(recallMemory("fly deploy", "bot-a")).toEqual([]);
     expect(indexedMemoryFiles("bot-a").map((file) => file.path).sort()).toEqual(["MEMORY.md", "memory/log/2026-09-01.md"]);
+  });
+
+  it("keeps each dog's memory text so a turn after a restart has notes before its folder answers", () => {
+    indexMemoryFile("bot-a", "MEMORY.md", "- prefers short replies\n", { mtimeMs: 1000, bytes: 24 });
+    indexMemoryFile("bot-a", "memory/deploys.md", "deploy from main\n", { mtimeMs: 2000, bytes: 17 });
+    indexMemoryFile("bot-b", "MEMORY.md", "- bot-b's own note\n", { mtimeMs: 3000, bytes: 19 });
+    closeMessageDb();
+    expect([...indexedMemoryTexts("bot-a")]).toEqual([["MEMORY.md", "- prefers short replies\n"], ["memory/deploys.md", "deploy from main\n"]]);
+    expect([...indexedMemoryTexts("bot-c")]).toEqual([]);
   });
 
   it("recall indexes rows that predate the index", () => {

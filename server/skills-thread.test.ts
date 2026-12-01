@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { skillsCall, skillsPromptReady, skillWorkers } from "./skills-thread.ts";
+import { keepSkillsPrompts, skillsCall, skillsPromptReady, skillWorkers } from "./skills-thread.ts";
 import { workspaceDir } from "./workspace.ts";
 
 const SKILL = (name: string, description = "Reviews a PR the way this team reviews PRs.") =>
@@ -110,5 +110,26 @@ describe("skills on a mounted dog folder run off the main thread with the same s
     if ("error" in created) throw new Error(created.error);
     const result = await skillsCall(bot, "applyStagedSkillWrite", bot, created.id, { onApplied: () => { throw new Error("the card is no longer available"); } }).catch((error: Error) => error.message);
     expect(result).toBe("the card is no longer available");
+  });
+});
+
+describe("a dog's skills prompt survives a restart", () => {
+  it("answers from the kept prompt instead of waiting out a slow folder", async () => {
+    const file = join(scratch, `prompts-${process.pid}.json`);
+    const bot = freshBot();
+    keepSkillsPrompts(file);
+    expect(await skillsPromptReady(bot, undefined, 5_000, async () => "- reviewer: kept")).toBe("- reviewer: kept");
+    keepSkillsPrompts(file);
+    const slow = () => new Promise<string>((resolve) => setTimeout(() => resolve("- reviewer: fresh"), 3_000));
+    const started = Date.now();
+    expect(await skillsPromptReady(bot, undefined, 5_000, slow)).toBe("- reviewer: kept");
+    expect(Date.now() - started).toBeLessThan(1_500);
+    keepSkillsPrompts(null);
+  });
+
+  it("still waits for a dog it has never seen", async () => {
+    keepSkillsPrompts(null);
+    const bot = freshBot();
+    expect(await skillsPromptReady(bot, undefined, 2_000, () => new Promise((resolve) => setTimeout(() => resolve("- first"), 600)))).toBe("- first");
   });
 });
