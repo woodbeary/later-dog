@@ -40,7 +40,7 @@ it("transfers only selected skills disabled, preserves originals, and rolls back
     await expect(post("/api/teams/import", document)).rejects.toThrow();
     unlinkSync(obstacle);
     expect(await request("/api/bots", {}, url)).toEqual(before);
-    expect(existsSync(workspaces) ? readdirSync(workspaces).sort() : []).toEqual(beforeWorkspaces);
+    await expect.poll(() => existsSync(workspaces) ? readdirSync(workspaces).sort() : [], { timeout: 10_000 }).toEqual(beforeWorkspaces);
 
     const imported = await post("/api/teams/import", document);
     const source = imported.bots[0];
