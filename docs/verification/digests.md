@@ -62,6 +62,18 @@ that the empty receipt is absent, and saves `digest-only-recorded-work.png`.
 - File capture has a three-second budget and is cancelled on expiry. The
   workspace remains claimed until capture settles; late results may only
   update their original, still-active message and task generation.
+- The before-turn file snapshot no longer holds the message. For Claude and
+  Codex dogs whose tools all pass the home's `PreToolUse` hook, the prompt goes
+  to the engine as soon as the rest of the turn is ready and the snapshot keeps
+  running. Every tool call waits at the hook until the snapshot is saved (at
+  most 2.5 s per call, then the dog is told to call it again), so nothing reads
+  or changes the folder before the copy is taken and the file list stays exact.
+  A Codex engine whose hooks do not reach the home, and every other engine,
+  waits for the snapshot before its prompt as before. The home log names each
+  hold (`[files] held chat=…`) and when the snapshot landed
+  (`[files] <chat> snapshot ready after N s, tools held meanwhile`).
+  `npx vitest run server/turn-file-fence.e2e.test.ts` proves it on an isolated
+  fake-engine home with a five-second snapshot.
 - `full` means every recorded tool row delivered an untruncated result through
   the hook. It does not mean tests passed. Otherwise evidence is `preview` or
   `none`. Hooks have their own four-second timeout, a bounded input and no

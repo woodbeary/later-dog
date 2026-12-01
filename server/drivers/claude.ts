@@ -1248,6 +1248,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       starting.get(turn.threadId)?.abort();
       starting.set(turn.threadId, controller);
       try {
+        if (turn.toolFence && turn.integrations?.hooks?.guardShell !== true) await turn.toolFence;
         await warming.get(turn.threadId);
         return await warmEngines.launch(ownershipKey(turn.threadId), adapterOwner, controller.signal,
           (check) => sendOwnedTurn(turn, logicalTurnId, check));
@@ -2632,6 +2633,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           },
           localComputerMcp: true,
           hooks: true,
+          toolFence: true,
           backgroundWork: true,
         },
         sendTurn,
