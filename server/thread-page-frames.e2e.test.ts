@@ -42,6 +42,13 @@ describe("transcript pages on bot and room frames", () => {
     return stream.frames.slice(start);
   }
 
+  async function quietFor(id: string): Promise<void> {
+    for (let round = 0; round < 20; round++) {
+      if ((await framesFor("bot", id, async () => {})).length === 0) return;
+    }
+    throw new Error(`bot ${id} kept sending frames after it was imported`);
+  }
+
   async function longBot(length = LONG): Promise<{ id: string; threadId: string }> {
     const source = (await api("POST", "/api/bots", { name: "Long Source" })).body.bot;
     const backup = (await api("POST", "/api/teams/export", { format: "backup", name: "Fixture" })).body;
@@ -54,7 +61,9 @@ describe("transcript pages on bot and room frames", () => {
     const imported = await api("POST", "/api/teams/import", { ...backup, bots: [bot], groups: [], routines: [] });
     expect(imported.status, JSON.stringify(imported.body)).toBe(201);
     expect((await api("DELETE", `/api/bots/${source.id}`)).status).toBe(200);
-    return imported.body.bots[0];
+    const made = imported.body.bots[0];
+    await quietFor(made.id);
+    return made;
   }
 
   const texts = (messages: Array<{ text?: string }>) => messages.map((message) => message.text);
