@@ -51,3 +51,31 @@ describe("home Worker edge wiring", () => {
     expect(await other.text()).toBe("from the home");
   });
 });
+
+describe("home Worker when the way to the home throws", () => {
+  function throwing(message: string) {
+    const namespace = { idFromName: (name: string) => name, get: () => ({ fetch: async () => { throw new Error(message); } }) };
+    return { HOME_SECRET: SECRET, HOME_HOST_SUFFIX: "-home.later.dog", LARGE_HOME_ACCOUNTS: "", HOMES: namespace, HOMES_LARGE: namespace };
+  }
+
+  it("answers a read with a waking reply the apps already retry, naming the reason, instead of the platform's error page", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const response = await worker.fetch(new Request(`https://${HOME}-home.later.dog/api/bots?messages=0`), throwing("Durable Object is overloaded. Too many requests queued.") as never);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("x-laterdog-home")).toBe("waking");
+    expect(response.headers.get("retry-after")).toBe("2");
+    expect(response.headers.get("x-laterdog-unreached")).toBe("Durable Object is overloaded. Too many requests queued.");
+    expect(await response.json()).toEqual({ error: "waking", retryAfter: 2 });
+    expect(logged.mock.calls[0]?.[0]).toContain("GET /api/bots did not reach the home: Durable Object is overloaded");
+    logged.mockRestore();
+  });
+
+  it("tells a write it may not have arrived, without inviting an automatic resend", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const response = await worker.fetch(new Request(`https://${HOME}-home.later.dog/api/bots/a/messages`, { method: "POST", body: "{}" }), throwing("Network connection lost.") as never);
+    expect(response.status).toBe(502);
+    expect(response.headers.get("x-laterdog-home")).toBeNull();
+    expect(await response.json()).toEqual({ error: "unreached", delivered: "unknown", reason: "Network connection lost." });
+    logged.mockRestore();
+  });
+});

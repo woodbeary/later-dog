@@ -14,7 +14,7 @@ import { seedIncluded } from "./included.mjs";
 import { SAVE_STATUS_PATH, saveRecorder, slowCopies, writeSaveStatus } from "./save-status.mjs";
 import { RESTORE_POINTS, appRelease, upgradeFrom, upgradeKeeper } from "./restore-points.mjs";
 import { FINAL_SAVE_MS, collectGarbageWithin, createHttpStore, settleWithin, snapshot } from "./sync.mjs";
-import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, messagesCanComeLater, restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
+import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, pieceSpread, messagesCanComeLater, restoredFirst, restoresLater, startRestore } from "./restore-engine.mjs";
 import { restoreUntilDone } from "./restore-until-done.mjs";
 import { switchLauncher } from "./launcher-switch.mjs";
 import { pinFolderHelper } from "./folder-helper.mjs";
@@ -123,7 +123,7 @@ async function main() {
     }
     const signalled = held.release();
     upgraded = upgradeFrom(manifest, APP);
-    const restoredLine = booted ? `restored ${booted.files} files needed to start in ${Math.round(booted.ms / 1000)} s after ${booted.attempts} attempt(s); ${restoring.pending().size} more come back while the home serves` : "a new home: nothing to restore";
+    const restoredLine = booted ? `restored ${booted.files} files needed to start in ${Math.round(booted.ms / 1000)} s after ${booted.attempts} attempt(s)${pieceSpread(booted.pieceMs) ? `, pieces ${pieceSpread(booted.pieceMs)}` : ""}; ${restoring.pending().size} more come back while the home serves` : "a new home: nothing to restore";
     log(restoredLine);
     for (const note of [...read.notes, ...(booted?.notes ?? []), ...signalled.map(({ signal, at }) => `${signal} arrived ${Math.round((at - Date.now() + read.ms + (booted?.ms ?? 0)) / 1000)} s into the restore and was held until it finished`), restoredLine]) noteHomeHealth(HEALTH_DIR, note, { owner, home: DATA });
     restoring?.done.then((all) => {

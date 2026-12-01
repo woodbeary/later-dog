@@ -8,6 +8,8 @@ import { CAPABILITY_CLAIMS_HEADER, edgeDeps, routeAtEdge, type EdgeEnv } from ".
 import { admitAtEdge } from "./edge-admission.ts";
 import { homeIdentity, machineFromHost } from "./identity.ts";
 import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
+import { replayable } from "./connect-retry.ts";
+import { wakeResponse } from "./waking.ts";
 
 export { CloudHomeHost, CloudHomeHostLarge, ContainerProxy };
 
@@ -88,6 +90,19 @@ export class HomesApi extends WorkerEntrypoint<Env> {
   }
 }
 
+export const UNREACHED_HEADER = "x-laterdog-unreached";
+
+function unreached(request: Request, machineId: string, error: unknown): Response {
+  const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 160);
+  console.error(`laterdog home ${machineId}: ${request.method} ${new URL(request.url).pathname} did not reach the home: ${reason}`);
+  if (replayable(request)) {
+    const waking = wakeResponse(request, "waking");
+    waking.headers.set(UNREACHED_HEADER, reason);
+    return waking;
+  }
+  return Response.json({ error: "unreached", delivered: "unknown", reason }, { status: 502, headers: { "cache-control": "no-store", [UNREACHED_HEADER]: reason } });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -100,7 +115,11 @@ export default {
     if (routed) return routed;
     const headers = new Headers(request.headers);
     headers.set(CLIENT_IP_HEADER, request.headers.get("cf-connecting-ip") ?? "");
-    const stub = await hostForMachine(env, machineId);
-    return stub.fetch(new Request(request, { headers }));
+    try {
+      const stub = await hostForMachine(env, machineId);
+      return await stub.fetch(new Request(request, { headers }));
+    } catch (error) {
+      return unreached(request, machineId, error);
+    }
   },
 } satisfies ExportedHandler<Env>;

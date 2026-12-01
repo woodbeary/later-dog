@@ -40,3 +40,31 @@ describe("a request that reaches the home while its server code is switching", (
     expect(tries).toBe(1);
   });
 });
+
+describe("a request whose way to the home breaks while the home restarts", () => {
+  it("tries a read again when the platform throws instead of answering", async () => {
+    const time = clock();
+    let tries = 0;
+    const response = await fetchThroughRestart(async () => {
+      tries += 1;
+      if (tries < 3) throw new Error("Container suddenly disconnected, try again");
+      return new Response("ok");
+    }, new Request("https://home.test/api/bots?messages=0"), time);
+    expect(await response.text()).toBe("ok");
+    expect(tries).toBe(3);
+  });
+
+  it("throws the last failure once its time is spent", async () => {
+    let tries = 0;
+    await expect(fetchThroughRestart(async () => { tries += 1; throw new Error("Network connection lost."); }, new Request("https://home.test/api/health"), { ...clock(), waitMs: 500, everyMs: 250 }))
+      .rejects.toThrow("Network connection lost.");
+    expect(tries).toBe(3);
+  });
+
+  it("never sends a write twice when it throws", async () => {
+    let tries = 0;
+    await expect(fetchThroughRestart(async () => { tries += 1; throw new Error("Network connection lost."); }, new Request("https://home.test/api/bots/a/messages", { method: "POST", body: "{}" }), clock()))
+      .rejects.toThrow("Network connection lost.");
+    expect(tries).toBe(1);
+  });
+});
