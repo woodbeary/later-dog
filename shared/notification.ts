@@ -2,6 +2,7 @@ export type NotifyKind =
   | "approval"
   | "question"
   | "done"
+  | "plan-done"
   | "routine-failed"
   | "routine-deferred"
   | "turn-failed"

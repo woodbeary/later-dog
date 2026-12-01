@@ -14,6 +14,7 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
   const env = { ...process.env, FAKE_CLAUDE_VERSION: "2.1.316" };
   const session = await launchVerificationServer(env, undefined, undefined, undefined, undefined, { scripted: true });
   let restarted: ChildProcess | undefined;
+  let after: Awaited<ReturnType<typeof openSse>> | undefined;
   const stream = await openSse(session.info.url + "/api/events");
   try {
     const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: session.info.url } }) as Promise<any>;
@@ -46,6 +47,7 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
           { tool: "set_plan", toolUseId: "toolu_dog_2", arguments: { items: second } },
         ], reply: "Login fixed." },
         { steps: [{ tool: "set_plan", toolUseId: "toolu_dog_3", arguments: { items: finished } }], reply: "The release note is written." },
+        { steps: [{ tool: "set_plan", toolUseId: "toolu_dog_4", arguments: { items: finished } }], reply: "Both are still done." },
       ] },
       [other.id]: { steps: [{ tool: "set_plan", arguments: { items: [item("Other dog's work", "pending")] } }], reply: "Noted." },
     }));
@@ -70,6 +72,8 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
       try { return (await fetch(`${session.info.url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: 20_000 }).toBe(true);
     expect((await wirePlan(dog)).items).toEqual(first);
+    after = await openSse(session.info.url + "/api/events");
+    const notices = () => after!.frames.filter((frame: any) => frame.kind === "notify" && frame.notification?.threadId === dog.activeTaskId).map((frame: any) => frame.notification);
 
     await turn(dog, "thanks, carry on");
     expect(stepResults(dog.id).slice(1)).toEqual([
@@ -89,6 +93,7 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
     await expect.poll(plansFile, { timeout: 5_000 }).toEqual([dog.activeTaskId]);
     expect((await wirePlan(dog)).items).toEqual(second);
 
+    const beforeFinish = notices().length;
     await turn(dog, "and the release note?");
     expect(stepResults(dog.id).slice(1)).toEqual([
       "Not recorded: the plan belongs to the dog that talks to the person. Report your progress in your last message instead.",
@@ -97,12 +102,17 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
       "Plan recorded: 2 of 2 done. A finished plan leaves the chat, which is expected. Add items only for new work.",
     ]);
     expect((await wirePlan(dog)).items).toEqual(finished);
+    await expect.poll(() => notices().slice(beforeFinish).map((notice: any) => notice.kind), { timeout: 5_000 }).toEqual(["plan-done"]);
+    expect(notices().at(-1)).toMatchObject({ title: "Plan dog finished the plan", body: "All 2 steps done" });
+    await turn(dog, "is it all still done?");
+    await expect.poll(() => notices().slice(beforeFinish).map((notice: any) => notice.kind), { timeout: 5_000 }).toEqual(["plan-done", "done"]);
     const storedFinished = JSON.parse(readFileSync(join(session.info.dataDir, "dog-plans.json"), "utf8"));
     expect(storedFinished.map((row: any) => row.threadId)).toEqual([dog.activeTaskId]);
     writeFileSync(`${session.info.logPath}.plan.json`, JSON.stringify({ stored, storedFinished, turns: evidence() }, null, 2), { mode: 0o600 });
     console.info(`Plan evidence: ${session.info.logPath}.plan.json`);
   } finally {
     stream.close();
+    after?.close();
     if (restarted) await waitForExit(restarted, { signal: "SIGTERM" });
     await session.close();
   }

@@ -59,7 +59,7 @@ export function createPushGate(options: {
   };
 }
 
-const HELPER_QUIET_KINDS: ReadonlySet<Notification["kind"]> = new Set(["done", "delegation-settled", "turn-failed", "incident", "routine-failed", "routine-deferred"]);
+const HELPER_QUIET_KINDS: ReadonlySet<Notification["kind"]> = new Set(["done", "plan-done", "delegation-settled", "turn-failed", "incident", "routine-failed", "routine-deferred"]);
 
 export function pushWorthy(notification: Notification, state: { fullAccess: boolean; helper: boolean }): boolean {
   if (notification.kind === "approval" && !notification.mustAsk && state.fullAccess) return false;
