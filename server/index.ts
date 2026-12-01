@@ -644,6 +644,7 @@ import { OutboundRequestService } from "./outbound-requests.ts";
 import { connectorCallsIn } from "../shared/outbound.ts";
 import { TurnToolkits, connectorAllowKey, connectorSendDecision, toolkitOf } from "./laterdog/connector-ask.ts";
 import { bindThreadLogCapProvider } from "./thread-log-rotation.ts";
+import { CLOUD_NATIVE_LIMITS, limitNativeLog } from "./drivers/native.ts";
 import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, DISK_CHECK_MS, diskUse, isLowDisk, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
 import { TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
 import { TabKeeper } from "./laterdog/tab-keeper.ts";
@@ -1600,6 +1601,7 @@ if (hostedModels) {
   cfg.defaultModelSelection = selection;
 }
 bindThreadLogCapProvider(() => threadLogCap());
+limitNativeLog(CLOUD_HOME ? CLOUD_NATIVE_LIMITS : null);
 bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays));
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const typingSuggestions = createTypingWiring({ config: () => cfg, decider });
