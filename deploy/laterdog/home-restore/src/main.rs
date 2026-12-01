@@ -17,6 +17,7 @@ const DEFAULT_PARALLEL: usize = 32;
 const MAX_RETRY_MS: u64 = 30_000;
 const DEFAULT_RETRY_MS: u64 = 1_000;
 const RESTORING_PREFIX: &str = ".laterdog-restoring-";
+const DEFAULT_PROGRESS_MS: u64 = 10_000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,7 +81,8 @@ struct Store {
 }
 
 impl Store {
-    fn piece(&self, hash: &str, file: &File, offset: u64, buffer: &mut [u8]) -> Result<u64, Failure> {
+    fn piece(&self, hash: &str, file: &File, offset: u64, buffer: &mut [u8], first_byte: &mut Option<Duration>) -> Result<u64, Failure> {
+        let asked = Instant::now();
         let mut request = self.agent.get(&format!("{}{}", self.pieces, hash));
         if let Some(authorization) = &self.authorization {
             request = request.header("authorization", authorization);
@@ -89,6 +91,7 @@ impl Store {
             request = request.header("host", host);
         }
         let response = request.call().map_err(|error| Failure::Retry(error.to_string()))?;
+        *first_byte = Some(asked.elapsed());
         let mut reader = response.into_body().into_reader();
         let mut hasher = Sha256::new();
         let mut written: u64 = 0;
@@ -143,6 +146,24 @@ struct Piece {
     file: Arc<File>,
 }
 
+#[derive(Default)]
+struct Timings {
+    window: Vec<u64>,
+    by_phase: HashMap<usize, Vec<u64>>,
+    first_byte_window: Vec<u64>,
+    retries_window: u64,
+}
+
+fn spread(samples: &[u64]) -> Value {
+    if samples.is_empty() {
+        return json!({ "count": 0 });
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let at = |share: f64| sorted[((sorted.len() - 1) as f64 * share).round() as usize];
+    json!({ "count": sorted.len(), "p50": at(0.5), "p90": at(0.9), "p99": at(0.99), "max": sorted[sorted.len() - 1] })
+}
+
 struct Queue {
     pieces: VecDeque<Piece>,
     files: VecDeque<usize>,
@@ -162,6 +183,8 @@ struct Engine {
     phase_moved: Condvar,
     store: Store,
     retry_ms: u64,
+    timings: Mutex<Timings>,
+    reading: AtomicUsize,
     out: Mutex<io::Stdout>,
     bytes: AtomicU64,
     installed: AtomicUsize,
@@ -260,7 +283,13 @@ impl Engine {
         let hash = &job.entry.chunks[piece.index];
         let offset = piece.index as u64 * CHUNK_BYTES;
         for attempt in 1u64.. {
-            match self.store.piece(hash, &piece.file, offset, buffer) {
+            let started = Instant::now();
+            let mut first_byte = None;
+            self.reading.fetch_add(1, Ordering::Relaxed);
+            let fetched = self.store.piece(hash, &piece.file, offset, buffer, &mut first_byte);
+            self.reading.fetch_sub(1, Ordering::Relaxed);
+            self.timed(job.phase, started.elapsed(), first_byte, fetched.is_ok());
+            match fetched {
                 Ok(written) => {
                     self.bytes.fetch_add(written, Ordering::Relaxed);
                     return Ok(());
@@ -273,6 +302,39 @@ impl Engine {
             }
         }
         unreachable!()
+    }
+
+    fn timed(&self, phase: usize, took: Duration, first_byte: Option<Duration>, ok: bool) {
+        let mut timings = self.timings.lock().unwrap();
+        if !ok {
+            timings.retries_window += 1;
+            return;
+        }
+        let millis = took.as_millis() as u64;
+        timings.window.push(millis);
+        timings.by_phase.entry(phase).or_default().push(millis);
+        if let Some(first_byte) = first_byte {
+            timings.first_byte_window.push(first_byte.as_millis() as u64);
+        }
+    }
+
+    fn progress(&self) {
+        let (pieces, first_bytes, retries) = {
+            let mut timings = self.timings.lock().unwrap();
+            let taken = (std::mem::take(&mut timings.window), std::mem::take(&mut timings.first_byte_window), timings.retries_window);
+            timings.retries_window = 0;
+            taken
+        };
+        self.emit(json!({
+            "progress": true,
+            "files": self.installed.load(Ordering::Relaxed) + self.kept.load(Ordering::Relaxed),
+            "bytes": self.bytes.load(Ordering::Relaxed),
+            "ms": self.started.elapsed().as_millis() as u64,
+            "reading": self.reading.load(Ordering::Relaxed),
+            "retries": retries,
+            "pieceMs": spread(&pieces),
+            "firstByteMs": spread(&first_bytes),
+        }));
     }
 
     fn finish(&self, job_id: usize, file: &File) -> Result<(), Failure> {
@@ -417,7 +479,14 @@ impl Engine {
             .unwrap_or(0)
     }
 
-    fn report(&self, key: &str, name: &str) {
+    fn report(&self, key: &str, name: &str, phase: Option<usize>) {
+        let pieces: Vec<u64> = {
+            let timings = self.timings.lock().unwrap();
+            match phase {
+                Some(index) => timings.by_phase.get(&index).cloned().unwrap_or_default(),
+                None => timings.by_phase.values().flatten().copied().collect(),
+            }
+        };
         self.emit(json!({
             key: name,
             "files": self.installed.load(Ordering::Relaxed),
@@ -425,6 +494,7 @@ impl Engine {
             "bytes": self.bytes.load(Ordering::Relaxed),
             "ms": self.started.elapsed().as_millis() as u64,
             "peakMemoryBytes": Engine::peak_memory(),
+            "pieceMs": spread(&pieces),
         }));
     }
 }
@@ -465,6 +535,8 @@ fn engine(plan: Plan, store: Store, retry_ms: u64) -> Engine {
         phase_moved: Condvar::new(),
         store,
         retry_ms,
+        timings: Mutex::new(Timings::default()),
+        reading: AtomicUsize::new(0),
         out: Mutex::new(io::stdout()),
         bytes: AtomicU64::new(0),
         installed: AtomicUsize::new(0),
@@ -539,6 +611,12 @@ fn main() {
         }
         std::process::exit(1)
     });
+    let progress_ms = std::env::var("LATERDOG_RESTORE_PROGRESS_MS").ok().and_then(|value| value.parse().ok()).filter(|&value: &u64| value > 0).unwrap_or(DEFAULT_PROGRESS_MS);
+    let reporter = Arc::clone(&engine);
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_millis(progress_ms));
+        reporter.progress();
+    });
     let workers: Vec<_> = (0..parallel)
         .map(|_| {
             let worker = Arc::clone(&engine);
@@ -554,18 +632,26 @@ fn main() {
         if let Err(failure) = engine.hardlinks(phase) {
             engine.stop(failure);
         }
-        engine.report("phase", &phase.name);
+        engine.report("phase", &phase.name, Some(index));
     }
     for worker in workers {
         let _ = worker.join();
     }
     engine.date_dirs(&dirs);
-    engine.report("finished", "all");
+    engine.report("finished", "all", None);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spreads_name_the_middle_and_the_slowest_piece() {
+        assert_eq!(spread(&[]), json!({ "count": 0 }));
+        let samples: Vec<u64> = (1..=100).collect();
+        assert_eq!(spread(&samples), json!({ "count": 100, "p50": 51, "p90": 90, "p99": 99, "max": 100 }));
+        assert_eq!(spread(&[7]), json!({ "count": 1, "p50": 7, "p90": 7, "p99": 7, "max": 7 }));
+    }
 
     #[test]
     fn moments_are_whole_milliseconds() {

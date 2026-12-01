@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, addressed, messagesCanComeLater, restore, restoredFirst, restorePlan, restoresLater, startRestore } from "../runtime/restore-engine.mjs";
+import { BOOT_RESTORE_PARALLEL, MESSAGES_DB, addressed, pieceSpread, progressLine, messagesCanComeLater, restore, restoredFirst, restorePlan, restoresLater, startRestore } from "../runtime/restore-engine.mjs";
 import { takesMessagesLater } from "../runtime/archive-capability.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { parseManifest, snapshot } from "../runtime/sync.mjs";
@@ -309,6 +309,36 @@ describe("an engine of its own", () => {
     expect((await restoring.done).attempts).toBe(1);
     expect(lines.filter((line) => line.includes("stopped"))).toEqual([]);
     await served.close();
+  });
+});
+
+describe("a restore that explains its own speed", () => {
+  it("says every stretch how far it is and how long pieces take, and names the boot pieces' spread when the home can start", async () => {
+    const { store, manifest } = await savedHome();
+    const served = await piecesServer(store, 600);
+    const plan = restorePlan(manifest, { later: restoresLater(NOW) });
+    const slow = plan.boot.files[0];
+    for (const hash of slow.chunks) served.held.add(hash);
+    const lines: string[] = [];
+    const restoring = startRestore({ root: folder(), manifest, pieces: served.pieces, later: restoresLater(NOW), scratch: folder(), progressMs: 150, log: (line: string) => lines.push(line) });
+    const booted = await restoring.boot;
+    const bootPieces = plan.boot.files.reduce((sum: number, entry: { chunks: string[] }) => sum + entry.chunks.length, 0);
+    expect(booted.pieceMs.count).toBe(bootPieces);
+    expect(booted.pieceMs.max).toBeGreaterThanOrEqual(550);
+    expect(booted.pieceMs.p50).toBeLessThan(550);
+    const progress = lines.filter((line) => line.startsWith("restoring: "));
+    expect(progress.length).toBeGreaterThan(0);
+    expect(progress.some((line) => line.includes(" 1 reading now"))).toBe(true);
+    await restoring.done;
+    await served.close();
+  });
+
+  it("words a stretch with no finished piece, failed reads and the boot spread plainly", () => {
+    expect(progressLine({ files: 10, bytes: 25_000_000, ms: 12_400, reading: 96, retries: 3, pieceMs: { count: 0 }, firstByteMs: { count: 0 } }, 6641))
+      .toBe("restoring: 10 of 6641 files, 25 MB in 12 s, 96 reading now; last stretch no piece finished; 3 piece read(s) failed and were tried again");
+    expect(progressLine({ files: 900, bytes: 0, ms: 20_000, reading: 4, retries: 0, pieceMs: { count: 40, p50: 120, p90: 900, p99: 4100, max: 9000 }, firstByteMs: { count: 40, p50: 80, p90: 800, p99: 4000, max: 8800 } }, 6641))
+      .toBe("restoring: 900 of 6641 files, 0 MB in 20 s, 4 reading now; last stretch p50 120 ms, p99 4100 ms, slowest 9000 ms over 40 piece(s); first byte p50 80 ms, slowest 8800 ms");
+    expect(pieceSpread(null)).toBeNull();
   });
 });
 

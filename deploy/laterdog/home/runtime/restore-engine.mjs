@@ -19,6 +19,17 @@ export const SAVED_TOOLS = ".laterdog/tools/";
 const NEEDLE = /^[A-Za-z0-9_.-]{8,200}$/;
 
 export const BOOT_RESTORE_PARALLEL = 96;
+
+export function pieceSpread(spread) {
+  if (!spread?.count) return null;
+  return `p50 ${spread.p50} ms, p99 ${spread.p99} ms, slowest ${spread.max} ms over ${spread.count} piece(s)`;
+}
+
+export function progressLine(event, total) {
+  const pieces = pieceSpread(event.pieceMs);
+  const firstByte = event.firstByteMs?.count ? `; first byte p50 ${event.firstByteMs.p50} ms, slowest ${event.firstByteMs.max} ms` : "";
+  return `restoring: ${event.files} of ${total} files, ${Math.round((event.bytes ?? 0) / 1e6)} MB in ${Math.round((event.ms ?? 0) / 1000)} s, ${event.reading ?? 0} reading now; last stretch ${pieces ?? "no piece finished"}${firstByte}${event.retries ? `; ${event.retries} piece read(s) failed and were tried again` : ""}`;
+}
 export const MESSAGES_DB = ".laterdog/messages.db";
 export const HOME_STATE_DB = ".laterdog/home-state.db";
 
@@ -81,19 +92,20 @@ export async function addressed(url, resolve = lookup) {
   return { url: target.href, host };
 }
 
-async function engineEnvironment(pieces, parallel, retryMs) {
+async function engineEnvironment(pieces, parallel, retryMs, progressMs) {
   const { url, host } = await addressed(pieces.url);
   const environment = { PATH: process.env.PATH ?? "/usr/bin:/bin", LATERDOG_RESTORE_PIECES: url };
   if (host) environment.LATERDOG_RESTORE_HOST = host;
   if (pieces.token) environment.LATERDOG_RESTORE_TOKEN = pieces.token;
   if (parallel) environment.LATERDOG_RESTORE_PARALLEL = String(parallel);
   if (retryMs !== undefined) environment.LATERDOG_RESTORE_RETRY_MS = String(retryMs);
+  if (progressMs !== undefined) environment.LATERDOG_RESTORE_PROGRESS_MS = String(progressMs);
   return environment;
 }
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function startRestore({ root, manifest, pieces, owner = null, exclude, exactScope, later, laterAfter = null, engine = ENGINE, parallel, retryMs, scratch = tmpdir(), log = () => {}, wait = pause, now = Date.now }) {
+export function startRestore({ root, manifest, pieces, owner = null, exclude, exactScope, later, laterAfter = null, engine = ENGINE, parallel, retryMs, progressMs, scratch = tmpdir(), log = () => {}, wait = pause, now = Date.now }) {
   if (!pieces?.url) throw new Error("this store cannot hand pieces to the restore engine");
   const plan = restorePlan(manifest, { exclude, exactScope, later });
   const started = now();
@@ -113,6 +125,7 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
   let stopped = false;
   let attempts = 0;
   let peakMemoryBytes = 0;
+  let bootPieceMs = null;
   let bytes = 0;
   let settle;
   let settleBoot;
@@ -125,7 +138,7 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
   const boot = new Promise((resolve) => { settleBoot = resolve; });
   done.catch(() => {});
   const bootReady = () => {
-    if (bootPending.size === 0) settleBoot({ files: plan.boot.files.length + plan.boot.hardlinks.length, ms: now() - started, attempts, notes: [...notes], peakMemoryBytes });
+    if (bootPending.size === 0) settleBoot({ files: plan.boot.files.length + plan.boot.hardlinks.length, ms: now() - started, attempts, notes: [...notes], peakMemoryBytes, pieceMs: bootPieceMs });
   };
   const arrived = (path, how) => {
     if (!pending.delete(path)) return;
@@ -154,7 +167,7 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
       await writeFile(file, JSON.stringify({ root, owner, dirs: plan.dirs, phases: [{ name: "boot", ...phase(plan.boot, true) }, ...(laterNow ? [{ name: "later", ...phase(plan.later, false) }] : [])] }), { mode: 0o600 });
       let finished = null;
       let failure = null;
-      const environment = await engineEnvironment(pieces, parallel, retryMs).catch((error) => { failure = `could not find the store: ${error.message}`; return null; });
+      const environment = await engineEnvironment(pieces, parallel, retryMs, progressMs).catch((error) => { failure = `could not find the store: ${error.message}`; return null; });
       const exited = !environment ? null : await new Promise((resolve) => {
         child = spawn(engine, [file], { stdio: ["pipe", "pipe", "inherit"], env: environment });
         child.stdin.on("error", () => {});
@@ -165,7 +178,8 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
         createInterface({ input: child.stdout }).on("line", (line) => {
           let event;
           try { event = JSON.parse(line); } catch { return; }
-          if (typeof event.installed === "string") arrived(event.installed, "installed");
+          if (event.progress === true) log(progressLine(event, fileCount));
+          else if (typeof event.installed === "string") arrived(event.installed, "installed");
           else if (typeof event.kept === "string") arrived(event.kept, "kept");
           else if (typeof event.retry === "string") {
             const count = (retries.get(event.retry) ?? 0) + 1;
@@ -174,7 +188,10 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
           } else if (typeof event.error === "string") failure = event.error;
           if (typeof event.peakMemoryBytes === "number") peakMemoryBytes = Math.max(peakMemoryBytes, event.peakMemoryBytes);
           if (typeof event.bytes === "number") bytes = Math.max(bytes, event.bytes);
-          if (event.phase === "boot") bootReady();
+          if (event.phase === "boot") {
+            if (event.pieceMs?.count) bootPieceMs = event.pieceMs;
+            bootReady();
+          }
           if (event.finished) finished = event;
         });
       });
