@@ -82,5 +82,3 @@ export function createUsageWatch(host: UsageWatchHost, options: { everyMs?: numb
     },
   };
 }
-
-export type UsageWatch = ReturnType<typeof createUsageWatch>;

@@ -104,9 +104,6 @@ export const newBotDefaultsSchema = z.object({
   "Dog defaults must fit within 900 KB");
 
 export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
-export type BotDefaultsProfile = NewBotDefaults["profile"];
-export type BotRoutineTemplate = NewBotDefaults["routines"][number];
-export type BotSkillTemplate = NewBotDefaults["skills"][number];
 
 export const BUILT_IN_NEW_BOT_DEFAULTS: NewBotDefaults = newBotDefaultsSchema.parse({ profile: { approvalMode: "auto" } });
 

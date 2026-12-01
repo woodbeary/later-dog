@@ -14,22 +14,6 @@ import type { BotRecord } from "./store.ts";
 
 export { fitsOnOneLine } from "../shared/bot-profile.ts";
 
-export const BOT_PROFILE_PATCH_FIELDS = [
-  "name",
-  "title",
-  "description",
-  "soul",
-  "notifications",
-  "avatarUrl",
-  "avatarCrop",
-  "avatarZoom",
-  "avatarFocusX",
-  "avatarFocusY",
-  "mascotBody",
-  "voice",
-  "speakReplies",
-] as const;
-
 export const profilePatchSchema = z.object({
   name: z
     .string({ error: "name must be a string" })

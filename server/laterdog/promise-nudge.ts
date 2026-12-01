@@ -173,5 +173,3 @@ export function createPromiseNudges(host: PromiseNudgeHost) {
     },
   };
 }
-
-export type PromiseNudges = ReturnType<typeof createPromiseNudges>;

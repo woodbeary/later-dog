@@ -126,8 +126,6 @@ export interface IndexMemoryText {
   mtime: number;
 }
 
-export interface IndexStatsRequest extends IndexShardChoice {}
-
 export interface IndexStats {
   messages: number;
   memoryFiles: number;

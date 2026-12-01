@@ -18,7 +18,6 @@ export const COMPUTER_SIZES = JOB_COMPUTER_SIZES;
 export type ComputerSize = typeof COMPUTER_SIZES[number];
 export const COMPUTER_PREFIX = "laterdog-job-";
 export const DEFAULT_CLAUDE_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
-export const SECRET_ENV_NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"] as const;
 export const MAX_PATCH_BYTES = 16 * 1000 * 1000;
 const SHA = /^[0-9a-f]{40}$/;
 const OWNER_KEY = /^ldc_[!-~]{8,1024}$/;

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, readdirSync, readSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -43,16 +43,6 @@ export function engineFilePath(root: EngineFileRoot, name: string, allowLeafLink
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   return target;
-}
-
-export function readEngineFile(root: EngineFileRoot, name: string): Buffer {
-  const path = engineFilePath(root, name);
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > ENGINE_FILE_LIMIT) throw new Error("Engine file cannot be transferred safely");
-    return readFileSync(fd);
-  } finally { closeSync(fd); }
 }
 
 export function selectedTranscript(root: EngineFileRoot, name: string): boolean {

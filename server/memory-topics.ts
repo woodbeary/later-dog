@@ -1,7 +1,4 @@
-import { closeSync, openSync, readSync } from "node:fs";
-
 export const TOPIC_HEAD_BYTES = 2_048;
-const HEAD_BYTES = TOPIC_HEAD_BYTES;
 export const TOPIC_INDEX_MAX_TOPICS = 40;
 export const TOPIC_INDEX_MAX_CHARS = 2_000;
 
@@ -61,20 +58,6 @@ export function topicBody(text: string): string {
   const lead = /^(?:\s*\r?\n|#{1,6}[ \t]+[^\r\n]*\r?\n)*/.exec(text)?.[0] ?? "";
   const rest = text.slice(lead.length).replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
   return rest.trim();
-}
-
-export function readTopicHead(path: string): string {
-  let fd: number | undefined;
-  try {
-    fd = openSync(path, "r");
-    const buffer = Buffer.alloc(HEAD_BYTES);
-    const read = readSync(fd, buffer, 0, HEAD_BYTES, 0);
-    return buffer.subarray(0, read).toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
 }
 
 export function renderTopicIndex(topics: ReadonlyArray<{ name: string; header: TopicHeader }>): string {

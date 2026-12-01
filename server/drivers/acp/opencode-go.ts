@@ -387,8 +387,6 @@ export function resetOpenCodeModelCache() {
   paidModels.clear();
 }
 
-export const resetOpenCodeGoModelCache = resetOpenCodeModelCache;
-
 export function openCodeProviderKeysAllowed(state: {
   cloudHome: boolean;
   hostedWorkspace: boolean;
@@ -770,12 +768,8 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
   return undefined;
 }
 
-export const classifyOpenCodeGoError = classifyOpenCodeError;
-
 export function createOpenCodeDriver(loadCatalog: OpenCodeCatalogLoader = discoverOpenCodeModels) {
   return createAcpDriver(support(loadCatalog));
 }
 
-export const createOpenCodeGoDriver = createOpenCodeDriver;
 export const OpenCodeDriver = createOpenCodeDriver();
-export const OpenCodeGoDriver = OpenCodeDriver;

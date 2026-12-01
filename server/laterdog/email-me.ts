@@ -50,8 +50,6 @@ export const emailMeInput = z.object({
   attachments: z.array(z.union([fromText, fromBase64, fromMac])).max(EMAIL_ME_MAX_ATTACHMENTS).optional(),
 }).strict();
 
-export type EmailMeInput = z.infer<typeof emailMeInput>;
-
 export interface OutgoingAttachment {
   filename: string;
   type: string;

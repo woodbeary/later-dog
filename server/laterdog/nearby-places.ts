@@ -56,8 +56,6 @@ export const nearbyPlacesInput = z.object({
   if (point && input.near) context.addIssue({ code: "custom", path: ["near"], message: "Give either near or latitude and longitude, not both." });
 });
 
-export type NearbyPlacesInput = z.infer<typeof nearbyPlacesInput>;
-
 export interface NearbyPlace {
   name: string;
   kind: string;

@@ -227,8 +227,6 @@ export function createStatusLines(host: StatusLineHost, timing: StatusLineTiming
   };
 }
 
-export type StatusLines = ReturnType<typeof createStatusLines>;
-
 export interface ThreadWorkSources {
   botByThread(threadId: string): { id: string } | null;
   groupByThread(threadId: string): unknown;

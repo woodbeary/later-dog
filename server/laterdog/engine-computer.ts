@@ -1,5 +1,5 @@
 import { guestCliPreparation } from "./guest-cli-runtime.ts";
-import { GUEST_FOLDER_HELPER, GUEST_FOLDER_TOOL, GUEST_FOLDER_TOOL_OFF, folderToolShell } from "./engine-folder-process.ts";
+import { GUEST_FOLDER_HELPER, GUEST_FOLDER_TOOL, GUEST_FOLDER_TOOL_OFF } from "./engine-folder-process.ts";
 import { homeFolderTool } from "./folder-tool.ts";
 import { pinnedFolderHelper } from "./engine-folder-helper-source.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -98,10 +98,6 @@ export async function prepareEngineFolderTools(box: EngineBox, folders: readonly
     await box.exec(`touch ${quote(GUEST_FOLDER_TOOL_OFF)}`, ENGINE_STEP_BUDGET_MS);
     console.warn("The folder tool could not be installed on this computer; its folder calls run on node");
   }
-}
-
-export function guestWorkFolderCommand(action:"hydrate"|"checkpoint", path:string) {
-  return folderToolShell([action, path], homeFolderTool() !== undefined);
 }
 
 export const ENGINE_STEP_BUDGET_MS = 60_000;

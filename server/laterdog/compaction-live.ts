@@ -240,8 +240,6 @@ export function createCompactionLive(host: CompactionHost) {
   };
 }
 
-export type CompactionLive = ReturnType<typeof createCompactionLive>;
-
 function isOpenCompaction(value: unknown): value is OpenCompaction {
   const open = value as Partial<OpenCompaction> | null;
   return Boolean(open) && typeof open!.threadId === "string" && typeof open!.messageId === "string" &&
