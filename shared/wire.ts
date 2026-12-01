@@ -4,7 +4,7 @@ import type { CommandAllowlistCandidate } from "./command-allowlist.ts";
 import type { TurnDigest } from "./digest.ts";
 import type { BotAvatarCrop } from "./bot-avatar.ts";
 import type { MascotBodyId } from "./mascot-bodies.ts";
-import type { CredentialTargetId } from "./credential-request.ts";
+import type { SecretCardTarget } from "./credential-request.ts";
 import type { DeviceApprovalCardData } from "./device-approval.ts";
 import type { RoutineRequestCardData } from "./routine-request.ts";
 import type { ProfileRequestCardData } from "./profile-request.ts";
@@ -425,7 +425,8 @@ export interface ConnectorCardData {
 }
 
 export interface SecretRequestCardData {
-  target: CredentialTargetId;
+  target: SecretCardTarget;
+  vaultName?: string;
   label: string;
   description: string;
   placeholder: string;

@@ -548,6 +548,13 @@ const playTurn = async (prompt: JsonValue, late = false) => {
     process.exit(1);
   }
 
+  if (mode === "dead-session-after-init" && argv.includes("--resume")) {
+    out({ type: "system", subtype: "init", session_id: argAfter("--resume"), model, permissionMode, tools });
+    await new Promise((resolve) => process.stdout.write("", resolve));
+    process.stderr.write(`No conversation found with session ID: ${argAfter("--resume")}\n`);
+    process.exit(1);
+  }
+
   if (mode === "dead-session" && argv.includes("--resume")) {
     process.stderr.write(`fake-claude: No conversation found with session ID: ${argAfter("--resume")}\n`);
     process.exit(1);

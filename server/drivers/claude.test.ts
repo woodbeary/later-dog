@@ -4371,6 +4371,7 @@ describe("ClaudeDriver resume recovery (fake CLI)", () => {
 
   it.each([
     ["an exit with the refusal on stderr", "dead-session", undefined],
+    ["an exit with the refusal on stderr after the engine started", "dead-session-after-init", undefined],
     ["an error result naming the session", "dead-session-result", undefined],
     ["the error result Claude Code 2.1.316 returned live", "dead-session-result", join(dirname(FAKE_CLI), "claude-lost-session-result.json")],
   ])("starts a fresh session carrying the rebuild when --resume is refused by %s", async (_shape, mode, captured) => {

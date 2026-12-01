@@ -8,6 +8,7 @@ import { SHORT_ON_IT_NOTE } from "./work-updates.ts";
 import { EXISTING_ACCESS } from "./sign-in-passage.ts";
 import {
   ACTING,
+  BLOCKED,
   ANSWER_FIRST,
   CHECK_WORK,
   DECIDE_DONT_ASK,
@@ -209,15 +210,30 @@ describe("the guidance every dog gets", () => {
       expect(dogGuidance({ engine, model: engine === "claude" ? "claude-opus-5-5" : "gpt-5.6" })).toContain(needsPerson(engine));
     }
     expect(SENDING).toMatch(/covers exactly that message to the people it names, once/);
-    expect(ROUTINE_OFFER).toMatch(/Offer a routine in one sentence when a request recurs/);
+    expect(ROUTINE_OFFER).toMatch(/When a request recurs, is time-based or is a "tell me when" or "keep an eye on", propose a routine instead of doing it once/);
     expect(ROUTINE_OFFER).toMatch(/with nothing new for the person, end without a message/);
     expect(BETWEEN_DOGS).toMatch(/message several about one thing only when the person asked for that/);
     expect(BETWEEN_DOGS).toMatch(/never their frustration/);
     expect(BETWEEN_DOGS).toMatch(/do not answer a thank-you or an FYI/);
   });
 
+  it("finds a safer way when an action is blocked instead of going around it", () => {
+    expect(BLOCKED).toMatch(/^When an action is blocked or refused, look for a genuinely safer way to the same goal/);
+    expect(BLOCKED).toMatch(/Never route around it: do not read cookies, tokens or key files to get access, drive a signed-in session by hand, or rename, encode or split a command to get past a check/);
+    for (const engine of ["claude", "codex", "other"] as const) {
+      expect(dogGuidance({ engine, model: engine === "codex" ? "gpt-5.6" : "claude-opus-5-5" })).toContain(BLOCKED);
+    }
+  });
+
+  it("names one place for each kind of work and uses connected apps before websites", () => {
+    expect(kitPrompt({ ownComputer: true })).toMatch(/quick commands run here, and installs, builds, test suites and media work go there/);
+    expect(connectedNowPrompt({ mac: true })).toMatch(/only for what only that Mac has .* and never for work your own computer can do/);
+    expect(EVIDENCE_FIRST).toMatch(/Use a service's connected app before its website, and the browser only for a service with no connected app/);
+    expect(HAND_OFF).toMatch(/browser or screen work beyond a quick look/);
+  });
+
   it("writes replies the way the person reads them", () => {
-    for (const rule of [/Match their length, in whole sentences, not clipped fragments/, /times in their time zone/, /Do not guess a name from an email address or handle/,
+    for (const rule of [/like a warm, clear friend who knows the subject: plain words, contractions, no help-desk phrasing/, /Most replies are one or two sentences/, /Match their warmth and length, in whole sentences, not clipped fragments/, /times in their time zone/, /Do not guess a name from an email address or handle/,
       /Never make up numbers, quotes, sources or where something is in the app, and label example data as an example/, /Use what you remember only where it changes the answer, without announcing/]) {
       expect(REPLY_STYLE).toMatch(rule);
     }
@@ -229,7 +245,7 @@ describe("the guidance every dog gets", () => {
     expect(kit).toMatch(/the vault \(vault_secret\)/);
     expect(kit).not.toMatch(/GitHub|lent Mac|Google|gmail/);
     expect(connectedNowPrompt({ google: true })).toBe(" Connected now: Google through connect_google and the gmail tools.");
-    expect(connectedNowPrompt({ github: true, mac: true })).toBe(" Connected now: GitHub, signed in on this home; a lent Mac through shared_computer.");
+    expect(connectedNowPrompt({ github: true, mac: true })).toBe(" Connected now: GitHub, signed in on this home; a lent Mac through shared_computer, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do.");
     expect(connectedNowPrompt({ ownComputer: true, vault: true })).toBe("");
     expect(kit).not.toMatch(/before asking/);
     expect(EXISTING_ACCESS).toMatch(/^Before any sign-in or credential card, check the access you already have .*vault_secret list, signed-in command-line tools, your signed-in browser, a lent Mac/);

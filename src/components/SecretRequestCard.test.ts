@@ -142,3 +142,34 @@ describe("SecretRequestCard save recovery", () => {
     expect(fixture.api).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("SecretRequestCard for a vault item", () => {
+  const item = { target: "vaultItem", vaultName: "STRIPE_SECRET_KEY", label: "Stripe secret key", placeholder: "Paste it here", helpUrl: "" };
+
+  it("asks for the value without a key link or Mac key picker", () => {
+    const html = view(item);
+    expect(html).toContain("Save securely");
+    expect(html).not.toContain("Where to get this key");
+    expect(html).not.toContain("platform.openai.com/api-keys");
+  });
+
+  it("sends the value to the vault save for that card and never to the app's own keys", async () => {
+    const setCredential = vi.fn();
+    window.laterdog = { setCredential } as unknown as Window["laterdog"];
+    fixture.api.mockResolvedValueOnce({ provided: true, resumed: true });
+    render(item).nodes.find((node) => node.type === "input")!.props.onChange!({ target: { value: " sk_live_fixture " } });
+    render(item).nodes.find((node) => node.type === "form")!.props.onSubmit!({ preventDefault: vi.fn() });
+    await flush();
+    expect(setCredential).not.toHaveBeenCalled();
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/bot-1/secret-cards/secret-card/vault", { method: "POST", body: JSON.stringify({ threadId: "thread-1", value: "sk_live_fixture" }) });
+    expect(render(item).nodes.find((node) => node.type === "input")!.props.value).toBe("");
+  });
+
+  it("shows why the vault turned a value down", async () => {
+    fixture.api.mockRejectedValueOnce(new Error("Your vault holds up to 500 items. Remove some first."));
+    render(item).nodes.find((node) => node.type === "input")!.props.onChange!({ target: { value: "sk_live_fixture" } });
+    render(item).nodes.find((node) => node.type === "form")!.props.onSubmit!({ preventDefault: vi.fn() });
+    await flush();
+    expect(render(item).html).toContain("Your vault holds up to 500 items");
+  });
+});

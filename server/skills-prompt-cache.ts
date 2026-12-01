@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 
 export const SKILLS_PROMPT_WAIT_MS = 3_000;
+export const SKILLS_PROMPT_KNOWN_WAIT_MS = 150;
 const STUCK_MS = 60_000;
 
 type Reply = { id: number; text?: string; failed?: string };
@@ -64,10 +65,12 @@ export class SkillsPromptCache {
   private readonly running = new Map<string, Promise<string>>();
   private readonly source: SkillsPromptSource;
   private readonly waitMs: number;
+  private readonly knownWaitMs: number;
 
-  constructor(source: SkillsPromptSource, waitMs = SKILLS_PROMPT_WAIT_MS) {
+  constructor(source: SkillsPromptSource, waitMs = SKILLS_PROMPT_WAIT_MS, knownWaitMs = Math.min(waitMs, SKILLS_PROMPT_KNOWN_WAIT_MS)) {
     this.source = source;
     this.waitMs = waitMs;
+    this.knownWaitMs = knownWaitMs;
   }
 
   async get(botId: string, assigned: readonly string[] | undefined): Promise<{ text: string; fresh: boolean }> {
@@ -82,7 +85,8 @@ export class SkillsPromptCache {
       this.running.set(key, work);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.waitMs); });
+    const waitMs = this.last.has(key) ? this.knownWaitMs : this.waitMs;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs); });
     try {
       const text = await Promise.race([work, late]);
       if (text !== null) return { text, fresh: true };

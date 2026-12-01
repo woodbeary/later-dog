@@ -31,7 +31,7 @@ describe("the one sign-in passage", () => {
       expect(passage).toContain("Respect a denied or disconnected Mac: do not work around it or require it.");
       expect(passage).toContain([CREDENTIAL_RULES, TAKEOVER_PROMPT.trim(), DEVICE_APPROVAL_PROMPT.trim()].join("\n"));
       expect(passage.endsWith(SECRETS_AND_CARDS)).toBe(true);
-      expect(passage).toContain("secure credential request");
+      expect(passage).toContain("vault_secret ask, a sealed card that saves it under a name");
       expect(passage).toContain("never echo, cat, print or generate a secret in your own commands or replies");
       expect(passage).toContain("A delegated card stays Needs you until it is answered or dismissed");
       expect(passage.split("request_takeover").length - 1).toBe(1);

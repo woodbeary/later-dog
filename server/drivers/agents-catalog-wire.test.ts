@@ -54,14 +54,14 @@ const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_googl
 const BUDGET_BASELINE: Record<string, number> = {
   "direct": 44978,
   "direct+voice": 45719,
-  "direct+shared": 50107,
-  "direct+shared+voice": 50848,
+  "direct+shared": 51142,
+  "direct+shared+voice": 51883,
   "direct+skills": 46842,
   "direct+skills+voice": 47583,
   "direct+skills+shared": 51971,
   "direct+skills+shared+voice": 52712,
-  "direct+skills+shared+voice+cloud-home": 58791,
-  "direct+skills+shared+voice+cloud-home+phone": 62821,
+  "direct+skills+shared+voice+cloud-home": 60667,
+  "direct+skills+shared+voice+cloud-home+phone": 64697,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';

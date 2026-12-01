@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   claudeResumeRefusal,
+  claudeResumeRefusalInOutput,
   classifyResumeFailure,
   mayReplay,
   recoveryPromptFor,
@@ -91,5 +92,18 @@ describe("a saved session Claude Code refuses", () => {
     expect(claudeResumeRefusal({ is_error: true, errors: ["API Error: 529 overloaded"] })).toBeNull();
     expect(claudeResumeRefusal({ is_error: false, errors: ["No conversation found with session ID: x"] })).toBeNull();
     expect(claudeResumeRefusal({ is_error: true, result: "No conversation found with session ID: x" })).toBeNull();
+  });
+});
+
+describe("a saved session Claude Code refuses before it writes a result", () => {
+  it("is recognised in what the engine printed as it exited", () => {
+    expect(claudeResumeRefusalInOutput("No conversation found with session ID: e413c2e0-58de-489b-82af-976ce43bd00f\n")).toBe("No conversation found with session ID: e413c2e0-58de-489b-82af-976ce43bd00f");
+    expect(claudeResumeRefusalInOutput("warming up\nError: Failed to resume session: transcript unreadable")).toBe("Failed to resume session: transcript unreadable");
+  });
+
+  it("is not read into other exits", () => {
+    expect(claudeResumeRefusalInOutput(undefined)).toBeNull();
+    expect(claudeResumeRefusalInOutput("")).toBeNull();
+    expect(claudeResumeRefusalInOutput("API Error: 529 overloaded")).toBeNull();
   });
 });
