@@ -41,6 +41,13 @@ export function recoveryPromptFor(input: RecoveryPromptInput): RecoveryPrompt {
 
 export const CLAUDE_RESUME_REFUSALS = ["No conversation found with session ID", "Failed to resume session"] as const;
 
+export function claudeResumeRefusalInOutput(text: string | undefined): string | null {
+  const line = text?.split("\n").map((entry) => entry.trim()).find((entry) => CLAUDE_RESUME_REFUSALS.some((start) => entry.includes(start)));
+  if (!line) return null;
+  const start = CLAUDE_RESUME_REFUSALS.map((refusal) => line.indexOf(refusal)).filter((at) => at >= 0).sort((a, b) => a - b)[0];
+  return line.slice(start);
+}
+
 export function claudeResumeRefusal(frame: { is_error?: unknown; errors?: unknown; result?: unknown }): string | null {
   if (frame.is_error !== true || !Array.isArray(frame.errors)) return null;
   const refusal = frame.errors.find((error): error is string =>
