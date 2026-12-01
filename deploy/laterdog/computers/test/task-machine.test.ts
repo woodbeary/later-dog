@@ -97,6 +97,21 @@ describe("task machines", () => {
     expect((await describeMachine(w, id)).status).toBe(404);
   });
 
+  it("names what the folder tool said when a save fails, without its progress lines", async () => {
+    const w = await world();
+    const ticket = await take(w, "t1");
+    const id = ticket.machine.id;
+    const container = w.containers.get(id)!;
+    container.reply = (cmd) => (cmd.join(" ").includes("flush-all") ? { exitCode: 1, stderr: "folder-progress\nfolder-progress\nWorking folder access renewal returned 401\n" } : undefined);
+    await release(w, ticket.id);
+    await w.advance(6 * MINUTE);
+    await settle();
+    expect(container.running).toBe(true);
+    const lines = w.errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("could not be saved"));
+    expect(lines.at(-1)).toContain("could not be committed to durable storage: Working folder access renewal returned 401");
+    expect(lines.at(-1)).not.toContain("folder-progress");
+  });
+
   it("reuses a thread's idle machine for its next turn without starting it again", async () => {
     const w = await world();
     const first = await take(w, "t1");

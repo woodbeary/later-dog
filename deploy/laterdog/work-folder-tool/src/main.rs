@@ -61,9 +61,12 @@ fn base64url(input: &str) -> Vec<u8> {
     bytes
 }
 
-struct Busy(String);
+enum Skip {
+    Busy(String),
+    Gone(String),
+}
 
-fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), Result<Busy, Fail>> {
+fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), Result<Skip, Fail>> {
     let dir = guest_folder_dir(path, state).map_err(Err)?;
     mkdir_p(&dir, 0o700).map_err(Err)?;
     let give_up = Instant::now() + LOCK_WAIT;
@@ -87,11 +90,14 @@ fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), 
         if code == Some(0) {
             return Ok(());
         }
+        if code == Some(FOLDER_GONE_EXIT) {
+            return Err(Ok(Skip::Gone(path.to_string())));
+        }
         if code != Some(74) {
             return Err(Err(failure("Working folder checkout did not complete")));
         }
         if Instant::now() >= give_up {
-            return Err(Ok(Busy(path.to_string())));
+            return Err(Ok(Skip::Busy(path.to_string())));
         }
     }
 }
@@ -99,7 +105,8 @@ fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), 
 fn locked(path: &str, state: &str, input: &str, action: &str) -> R<()> {
     match run_locked(path, state, input, action) {
         Ok(()) => Ok(()),
-        Err(Ok(Busy(p))) => fail(format!("Another checkout still holds this working folder: {p}")),
+        Err(Ok(Skip::Busy(p))) => fail(format!("Another checkout still holds this working folder: {p}")),
+        Err(Ok(Skip::Gone(p))) => coded(&format!("The assigned working folder is deleted or was never published in durable storage: {p}"), FOLDER_GONE),
         Err(Err(e)) => Err(e),
     }
 }
@@ -211,8 +218,11 @@ fn main_inner(args: &[String]) -> R<()> {
             }
             match run_locked(&bpath, ENGINE_FOLDER_STATE, "", "save-locked") {
                 Ok(()) => {}
-                Err(Ok(_)) => {
+                Err(Ok(Skip::Busy(_))) => {
                     let _ = std::io::stderr().write_all(format!("skipped a working folder another checkout holds; its saved copy stays in durable storage: {bpath}\n").as_bytes());
+                }
+                Err(Ok(Skip::Gone(_))) => {
+                    let _ = std::io::stderr().write_all(format!("skipped a working folder that is deleted or was never published in durable storage, so there is nothing to save it into: {bpath}\n").as_bytes());
                 }
                 Err(Err(e)) => return Err(e),
             }
@@ -275,6 +285,6 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Err(e) = main_inner(&args) {
         let _ = std::io::stderr().write_all(format!("{}\n", e.message).as_bytes());
-        std::process::exit(1);
+        std::process::exit(if e.code.as_deref() == Some(FOLDER_GONE) { FOLDER_GONE_EXIT } else { 1 });
     }
 }

@@ -565,11 +565,14 @@ pub fn sync_folder(binding_in: &Obj, state: &str, progress: Arc<Progress>, data_
         let head = match head {
             Some(h) if h.state == "live" && h.manifest.is_some() => h,
             other => {
-                return fail(if other.is_some_and(|h| h.state == "tombstone") {
-                    "The assigned working folder was deleted in durable storage. The computer's files were preserved."
-                } else {
-                    "The assigned working folder has not been published yet"
-                })
+                return coded(
+                    if other.is_some_and(|h| h.state == "tombstone") {
+                        "The assigned working folder was deleted in durable storage. The computer's files were preserved."
+                    } else {
+                        "The assigned working folder has not been published yet"
+                    },
+                    FOLDER_GONE,
+                )
             }
         };
         let manifest = head.manifest.clone().unwrap();

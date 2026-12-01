@@ -33,6 +33,10 @@ import {
   type FolderVisit,
 } from "./engine-folder-files.ts";
 
+export const FOLDER_GONE_EXIT = 75;
+
+export class FolderGone extends Error {}
+
 export function keptAsideName(key: string, now = new Date()): string {
   return `${key}.computer-${now.toISOString().replace(/[:.]/g, "-")}.preserved`;
 }
@@ -306,7 +310,7 @@ export async function syncFolder(
   for (let attempt = 0; attempt < 4; attempt++) {
     const head = await store.head();
     if (!head || head.state !== "live" || !head.manifest)
-      throw new Error(
+      throw new FolderGone(
         head?.state === "tombstone"
           ? "The assigned working folder was deleted in durable storage. The computer's files were preserved."
           : "The assigned working folder has not been published yet",
