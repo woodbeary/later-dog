@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { peerDeliveryReceipt } from "./peer-delivery.ts";
+import { peerDeliveryReceipt, startedReceipts } from "./peer-delivery.ts";
 
 describe("peerDeliveryReceipt", () => {
   it("keeps the ids and tickets and clips a hostile detail onto one line", () => {
@@ -34,5 +34,20 @@ describe("peerDeliveryReceipt", () => {
   it("drops blank optional fields instead of shipping empty strings", () => {
     expect(peerDeliveryReceipt({ botId: "b", outcome: "injected", detail: "delivered", botName: "", taskId: "", requestId: "" }))
       .toEqual({ botId: "b", outcome: "injected", detail: "delivered" });
+  });
+});
+
+describe("startedReceipts", () => {
+  const queued = peerDeliveryReceipt({ botId: "nova", botName: "Nova", outcome: "queued", detail: "sent to Nova's conversation; it runs after anything still running there", requestId: "r1", threadId: "t1" });
+
+  it("says a request to an idle dog has started instead of calling it queued", () => {
+    const [receipt] = startedReceipts([queued], (id) => id === "r1");
+    expect(receipt).toEqual({ ...queued, outcome: "started", detail: "Nova started on it now" });
+  });
+
+  it("keeps the queued word while the dog is still busy, and leaves other outcomes alone", () => {
+    const failed = peerDeliveryReceipt({ botId: "nova", outcome: "failed", detail: "no", requestId: "r2" });
+    expect(startedReceipts([queued, failed], () => false)).toEqual([queued, failed]);
+    expect(startedReceipts([failed], () => true)).toEqual([failed]);
   });
 });

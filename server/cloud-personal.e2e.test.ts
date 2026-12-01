@@ -554,7 +554,7 @@ it("work and its follow-up from the same conversation land in the teammate's one
     return JSON.parse(result.content[0].text).receipts[0];
   };
   const first = await send("Get the writer drafting.", "Draft the launch post.");
-  expect(first).toMatchObject({ outcome: "queued", threadId: writer.threadId });
+  expect(first).toMatchObject({ outcome: "started", threadId: writer.threadId });
   await until(async () => (await writerTasks()).find((task) => task.threadId === first.threadId)?.busy === true, "the writer to start");
   const engine = () => { try { return JSON.parse(readFileSync(held(), "utf8")); } catch { return undefined; } };
   await until(() => engine()?.mcpConfig?.mcpServers?.agents?.env?.LATERDOG_BOT_ID === writer.id && JSON.stringify(engine().prompt).includes("Draft the launch post"), "the writer's engine to start");

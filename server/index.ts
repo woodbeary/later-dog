@@ -443,7 +443,7 @@ import { answeredReady, readingReady } from "./laterdog/cli-version.ts";
 import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines, type ComputerEngineMove } from "./computer-engine-removal.ts";
 import { namesRetiredInstance, retiredEngineMoveText, retiredInstanceIds } from "./laterdog/engine-trim.ts";
 import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerCards, peerApprovalFailure, requestPeerApproval, resolvePeerComms, type ApprovalBus } from "./peer-approval.ts";
-import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
+import { peerDeliveryReceipt, startedReceipts, type PeerDeliveryReceipt } from "./peer-delivery.ts";
 import { peerProvenanceNote } from "./peer-provenance.ts";
 import {
   isProjectEmoji,
@@ -17330,7 +17330,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             }
           }
           const sent = refused.length < receipts.length;
-          return json(res, sent ? 200 : 409, { receipts,
+          if (sent) {
+            try { roomHandoffs.tick(); } catch (error) { console.error("room handoffs:", error); }
+          }
+          const delivered = startedReceipts(receipts, (id) => roomHandoffs.nodes.get(id)?.status === "running");
+          return json(res, sent ? 200 : 409, { receipts: delivered,
             ...(sent ? { message: parsed.data.reply === "none"
               ? "Sent without waiting for a reply: these teammates do the work in their own conversations and their results will not come back to you. Carry on or finish your turn; read their chats later with session_search if you need to."
               : "End your turn after sending all work. These actual teammates will reply and resume you automatically. Do not poll or wait." } : { error: refused.join("; ") }),

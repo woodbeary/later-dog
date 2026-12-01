@@ -293,7 +293,7 @@ it("receipts a retried duplicate of a failed hand-off as failed, not queued behi
   const [assigned, retried] = f.provider().filter((turn: any) => turn.botId === f.sender.id);
   expect(assigned.resumed).toBe(false);
   const first = JSON.parse(assigned.evidence.find((entry: any) => entry.step).response.result.content[0].text);
-  expect(first.receipts[0]).toMatchObject({ botId: f.target.id, outcome: "queued" });
+  expect(first.receipts[0]).toMatchObject({ botId: f.target.id, outcome: "started" });
   expect(retried.resumed).toBe(true);
   const retry = retried.evidence.find((entry: any) => entry.step).response.result;
   expect(retry.isError).toBe(true);
