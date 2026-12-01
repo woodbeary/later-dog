@@ -17,7 +17,7 @@ import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts"
 import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
-import { claudeResumeRefusal, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
+import { claudeResumeRefusal, claudeResumeRefusalInOutput, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
 import { IDLE_COMPACT_COMMAND, type IdleCompaction } from "../laterdog/idle-compaction.ts";
 
@@ -2246,7 +2246,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           const message = `claude exited ${code} before result${session.stderr ? `: ${session.stderr.trim().slice(-300)}` : ""}`;
           const verdict = classifyError({ exitCode: code, stderr: message });
           const endedBeforeTurn = session.turn.awaitingInit === true;
-          const refusedResume = Boolean(session.resumeRefused);
+          const refusedResume = Boolean(session.resumeRefused) || (Boolean(sessionId || turn.fork) && !session.turn.sawStreamDelta && claudeResumeRefusalInOutput(session.stderr) !== null);
           const refusedHelperFlag = !session.sawInit && helperFlagRefused(config.cli, cliVersion?.join(".") ?? null, session.stderr, session.passedHelperFlag);
           const lostPool = Boolean(turn.botId) && takePoolLoss(turn.botId!, threadId) && retry.attempt < RETRY_MAX_ATTEMPTS - 1;
           if (
