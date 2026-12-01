@@ -303,6 +303,18 @@ describe("writing to a dog's folder while its computer sleeps", () => {
     expect(Date.now() - began).toBeLessThan(2_000);
   });
 
+  it("keeps to the caller's patience when a retry starts with none of it left", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const start = Date.now();
+    vi.spyOn(Date, "now").mockReturnValueOnce(start).mockReturnValueOnce(start + 1);
+    const guard = createMountGuard({ roots: () => [ROOT], computerState: async () => "asleep", wakeComputer: () => new Promise(() => {}), log: () => {} });
+    let settled: unknown = "pending";
+    void guard.run(`${ROOT}/edge/x`, fast, { op: "write", needsComputer: true, patienceMs: 100 }).catch((thrown: unknown) => { settled = thrown; });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(settled).toBeInstanceOf(MountWaking);
+    vi.restoreAllMocks();
+  });
+
   it("wakes the computer to make a folder inside a dog's folder, but not to make the dog's or a chat's own folder", async () => {
     const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");

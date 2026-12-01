@@ -162,6 +162,7 @@ export interface MacApprovalDeps {
   file: string;
   cardMs?: number;
   sweepMs?: number;
+  shown?: (card: { threadId: string; requestId: string; botId: string; botName: string; tool: MacTool; summary: string }) => void;
 }
 
 export interface MacCheck {
@@ -334,6 +335,7 @@ export class MacApprovals {
       avatarUrl: bot.avatarUrl,
       group: room && !room.dm ? { id: room.id, name: room.name } : undefined,
     }));
+    this.deps.shown?.({ threadId, requestId, botId: bot.id, botName: bot.name, tool, summary: detail });
     return card;
   }
 

@@ -28,6 +28,7 @@ interface QueueEntry {
     trigger?: UsageTrigger;
     queuedAt: number;
     via?: "api" | "call";
+    landedId?: string;
   }>;
 }
 
@@ -87,7 +88,7 @@ const changed = () => {
 export function queuedSteerSnapshot(ownsThread: (botId: string, threadId: string) => boolean): BotQueuedMessages {
   return Object.fromEntries([...queues]
     .filter(([threadId, entry]) => ownsThread(entry.botId, threadId))
-    .map(([threadId, entry]) => [threadId, entry.items.map((item) => ({
+    .map(([threadId, entry]) => [threadId, entry.items.filter((item) => !item.landedId).map((item) => ({
       queueId: item.messageId, text: item.text,
       ...(item.sendId ? { sendId: item.sendId } : {}),
       ...(item.reason ? { reason: item.reason } : {}),
@@ -187,6 +188,7 @@ export function drainSteeredMessages(
     head: SteerQueueHead,
   ) => void | Promise<void>,
   isBlocked?: (botId: string, threadId: string) => boolean,
+  landed: (threadId: string, messageId: string) => Message | undefined = () => undefined,
 ): void {
   for (const [threadId, entry] of queues) {
     const bot = store.projectBotForTask
@@ -208,6 +210,11 @@ export function drainSteeredMessages(
     changed();
     const appended: Message[] = [];
     for (const item of group) {
+      if (item.landedId) {
+        const message = landed(threadId, item.landedId);
+        if (message) appended.push(message);
+        continue;
+      }
       appended.push(
         store.appendMessage(threadId, {
           role: "user",
@@ -223,7 +230,10 @@ export function drainSteeredMessages(
       );
     }
     const last = appended.at(-1);
-    if (!last) continue;
+    if (!last) {
+      settle(entry.botId, threadId, ids, "cancelled");
+      continue;
+    }
     const prompt = group.map((item) => item.prompt).join("\n\n");
     const running = run(
       entry.botId,
