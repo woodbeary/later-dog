@@ -12,11 +12,11 @@ const HOW_RECORDED = "pnpm exec vitest run --reporter=default --reporter=json --
 const recorded = (name: string, root: string) => JSON.parse(readFileSync(new URL(`./testing/merge-gate-fixtures/${name}`, import.meta.url), "utf8").replaceAll("<root>", root));
 const passing = " ✓ server/a.test.ts (3 tests) 20ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n";
 const failing = " FAIL  server/b.test.ts > b > breaks\nAssertionError\n FAIL  server/b.test.ts > b > breaks again\n FAIL  src/c.test.ts [ src/c.test.ts ]\n\n Test Files  2 failed | 4 passed (6)\n      Tests  2 failed | 9 passed (11)\n";
-const shard = { name: "suite 1/8", kind: "vitest", command: [] };
+const shard = { name: "suite 1/16", kind: "vitest", command: [] };
 
 describe("merge gate verdict", () => {
   it("runs every test set in the repository, in this order", () => {
-    expect(gateSteps().map((step) => step.name)).toEqual(["typecheck", "lint", "electron", "broker", "packaged-server", ...Array.from({ length: 8 }, (_, index) => `suite ${index + 1}/8`), "edge", "control-plane", "computers"]);
+    expect(gateSteps().map((step) => step.name)).toEqual(["typecheck", "lint", "electron", "broker", "packaged-server", ...Array.from({ length: 16 }, (_, index) => `suite ${index + 1}/16`), "edge", "control-plane", "computers"]);
     const step = (name: string) => gateSteps().find((candidate) => candidate.name === name);
     expect(step("electron")).toMatchObject({ kind: "check", command: ["pnpm", "test:electron"] });
     expect(step("broker")).toMatchObject({ kind: "vitest", command: ["pnpm", "exec", "vitest", "run", "--config", "cloudflare/composio-broker/vitest.config.ts"] });
@@ -39,24 +39,24 @@ describe("merge gate verdict", () => {
     const clean = recorded("stray.json", "/repo");
     const strayLog = readFileSync(new URL("./testing/merge-gate-fixtures/stray.log", import.meta.url), "utf8");
     expect(judgeStep(shard, 0, passing, clean, "/repo")).toMatchObject({ failed: false, failing: [] });
-    expect(judgeStep(shard, 0, strayLog, clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/8 (1 unhandled error)"] });
+    expect(judgeStep(shard, 0, strayLog, clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/16 (1 unhandled error)"] });
     expect(judgeStep(shard, 0, passing, recorded("fails.json", "/repo"), "/repo")).toMatchObject({ failed: true, failing: ["scripts/testing/fails.test.mjs"] });
-    expect(judgeStep(shard, 0, passing, null)).toMatchObject({ failed: true, failing: ["suite 1/8 (no JSON report)"] });
-    expect(judgeStep(shard, 0, passing, { ...clean, numTotalTests: 0, testResults: [] })).toMatchObject({ failed: true, failing: ["suite 1/8 (no tests ran)"] });
-    expect(judgeStep(shard, 0, " Test Files  1 failed (1)\n      Tests  1 failed (1)\n", clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/8 (its summary counts failed files)"] });
+    expect(judgeStep(shard, 0, passing, null)).toMatchObject({ failed: true, failing: ["suite 1/16 (no JSON report)"] });
+    expect(judgeStep(shard, 0, passing, { ...clean, numTotalTests: 0, testResults: [] })).toMatchObject({ failed: true, failing: ["suite 1/16 (no tests ran)"] });
+    expect(judgeStep(shard, 0, " Test Files  1 failed (1)\n      Tests  1 failed (1)\n", clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/16 (its summary counts failed files)"] });
     expect(judgeStep(shard, 1, failing, clean, "/repo")).toMatchObject({ failed: true, failing: ["server/b.test.ts", "src/c.test.ts"] });
-    expect(judgeStep(shard, 137, "killed", clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/8 (no test summary; exit 137)"] });
+    expect(judgeStep(shard, 137, "killed", clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/16 (no test summary; exit 137)"] });
   });
 
   it("fails a suite part with no test summary, or whose report is older than the step", () => {
     const clean = recorded("stray.json", "/repo");
-    expect(judgeStep(shard, 0, "", clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/8 (no test summary)"] });
+    expect(judgeStep(shard, 0, "", clean, "/repo")).toMatchObject({ failed: true, failing: ["suite 1/16 (no test summary)"] });
     const dir = mkdtempSync(join(tmpdir(), "laterdog-gate-report-"));
     const file = join(dir, "old.json");
     writeFileSync(file, JSON.stringify(clean));
     utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
     expect(readReport(file, Date.now() - 1000)).toBe(NOT_THIS_RUN);
-    expect(judgeStep(shard, 0, passing, readReport(file, Date.now() - 1000))).toMatchObject({ failed: true, failing: ["suite 1/8 (its JSON report was not written by this run)"] });
+    expect(judgeStep(shard, 0, passing, readReport(file, Date.now() - 1000))).toMatchObject({ failed: true, failing: ["suite 1/16 (its JSON report was not written by this run)"] });
     expect(readReport(file, 0)).toMatchObject({ numTotalTests: 2 });
     writeFileSync(file, "{ not json");
     expect(readReport(file, 0)).toBeNull();
@@ -96,7 +96,7 @@ describe("merge gate verdict", () => {
     expect(verdict([])).toEqual({ pass: false, label: "FAIL", failing: [], skippedNoBrowser: [], notRun: [], gaps: [] });
     expect(verdict([judgeStep(shard, 0, passing, clean)], { partial: true })).toMatchObject({ pass: false, label: "PARTIAL" });
     expect(verdict([judgeStep(shard, 0, passing, clean)])).toEqual({ pass: true, label: "PASS", failing: [], skippedNoBrowser: [], notRun: [], gaps: [] });
-    const report = formatVerdict([judgeStep(shard, 0, passing, clean), judgeStep({ ...shard, name: "suite 2/8" }, 1, failing, clean)]);
+    const report = formatVerdict([judgeStep(shard, 0, passing, clean), judgeStep({ ...shard, name: "suite 2/16" }, 1, failing, clean)]);
     expect(report).toContain("VERDICT: FAIL");
     expect(report.split("Failing:\n")[1]).toBe("  server/b.test.ts\n  src/c.test.ts");
   });
@@ -153,7 +153,7 @@ const words = process.argv.slice(2).join(" ");
 if (${JSON.stringify(failOn)} && words.includes(${JSON.stringify(failOn)})) { console.log(${JSON.stringify(failing)}); process.exit(1); }
 if (words.includes("vitest") && process.env.FAKE_VITEST_SILENT) process.exit(0);
 const out = process.argv.find((word) => word.startsWith("--outputFile.json="))?.slice("--outputFile.json=".length);
-const skip = words.includes("--shard=2/8") && process.env.FAKE_NO_BROWSER;
+const skip = words.includes("--shard=2/16") && process.env.FAKE_NO_BROWSER;
 if (out) require("node:fs").writeFileSync(out, (skip ? ${JSON.stringify(JSON.stringify(recorded("skip.json", "<cwd>")))} : ${JSON.stringify(JSON.stringify(recorded("stray.json", "<cwd>")))}).replaceAll("<cwd>", process.cwd()));
 if (words.includes("tsc -b") && process.env.FAKE_TYPE_ERROR) console.log("src/a.ts(1,1): error TS2322: no");
 console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includes("tsc -b") ? "Building project '/repo/tsconfig.json'...\\nFiles: 10" : words.includes("lint") ? '{ "diagnostics": [], "number_of_files": 10 }' : words.includes("test:electron") ? "ℹ tests 3\\nℹ fail 0" : words.includes("test:packaged-server") ? "packaged backup worker exported an encrypted archive ✓" : "checked");
@@ -187,7 +187,7 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
   });
 
   it("exits 1 and lists the failing files when one suite part fails", () => {
-    const run = gate([], { failOn: "--shard=3/8" });
+    const run = gate([], { failOn: "--shard=3/16" });
     expect(run.stdout).toContain("VERDICT: FAIL");
     expect(run.stdout).toContain("Failing:\n  server/b.test.ts\n  src/c.test.ts");
     expect(run.status).toBe(1);
@@ -223,7 +223,7 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
     expect(present.stdout).toContain("ok   computers exit 0");
     expect(present.stdout).toContain("VERDICT: PASS WITH GAPS");
     expect(present.status).toBe(4);
-    for (const name of ["suite 1/8", "nosuchstep"]) {
+    for (const name of ["suite 1/16", "nosuchstep"]) {
       const refused = gate([], { env: { LATERDOG_GATE_UNAVAILABLE: name } });
       expect(refused.stderr).toContain("LATERDOG_GATE_UNAVAILABLE names");
       expect(refused.status).toBe(2);
@@ -268,7 +268,7 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
     const first = gate([], { env: { LATERDOG_GATE_LOGS: logs } });
     expect(first.status).toBe(0);
     const second = gate([], { env: { LATERDOG_GATE_LOGS: logs, FAKE_VITEST_SILENT: "1" } });
-    expect(second.stdout).toContain("suite 1/8 (no JSON report; no test summary)");
+    expect(second.stdout).toContain("suite 1/16 (no JSON report; no test summary)");
     expect(second.stdout).toContain("VERDICT: FAIL");
     expect(second.status).toBe(1);
   });
