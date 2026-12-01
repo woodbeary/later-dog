@@ -38,7 +38,7 @@ async function measure(dumpDir?: string): Promise<Measurement> {
     const guide = await import("../server/laterdog/dog-guidance.ts").catch(() => null);
     const passage = await import("../server/laterdog/sign-in-passage.ts").catch(() => null);
     const browserText = (browser as Record<string, unknown>).BROWSER_PAGE_PROMPT && passage ? String((browser as Record<string, unknown>).BROWSER_PAGE_PROMPT) : browser.BUILT_IN_BROWSER_SYSTEM_PROMPT;
-    const credentialFor = (box: boolean) => passage ? passage.signInPassage({ secureForm: box }) : sp.CREDENTIAL_PROMPT;
+    const credentialFor = (box: boolean) => passage ? passage.signInPassage({ secureForm: box }) : "";
 
     const dogId = "dog-scout";
     const dir = ws.workspaceDir(dogId);

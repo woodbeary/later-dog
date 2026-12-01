@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, ExternalLink, KeyRound, Loader2, LockKeyhole, RefreshCw, X } from "lucide-react";
 
-import { credentialConfigPatch, credentialResumeOutcome } from "../../shared/credential-request";
+import { credentialConfigPatch, credentialResumeOutcome, VAULT_SECRET_TARGET } from "../../shared/credential-request";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api, type ConfigStatus, type Message } from "@/state/store";
@@ -32,6 +32,7 @@ export function SecretRequestCard({
   const declined = outcome === "dismissed";
   const superseded = secret.superseded === true;
   const pending = !provided && !declined && !superseded;
+  const vaultTarget = secret.target === VAULT_SECRET_TARGET ? null : secret.target;
   const description = superseded
     ? "This request was replaced by a newer one for the same key. Use the newest card to provide it."
     : provided
@@ -51,15 +52,15 @@ export function SecretRequestCard({
 
   useEffect(() => {
     const find = window.laterdog?.findSavedCredential;
-    if (!pending || !find) return;
+    if (!pending || !find || !vaultTarget) return;
     let live = true;
-    void find(secret.target).then((found) => {
+    void find(vaultTarget).then((found) => {
       if (live) setSavedOnMac(found);
     });
     return () => {
       live = false;
     };
-  }, [pending, secret.target]);
+  }, [pending, vaultTarget]);
 
   if (declined && (secret.resumed || !error)) return null;
 
@@ -93,13 +94,21 @@ export function SecretRequestCard({
     setLocalError(null);
     let saved = savedLocally;
     try {
+      if (!vaultTarget) {
+        await api(`${endpoint}/vault`, {
+          method: "POST",
+          body: JSON.stringify({ threadId, value: value.trim() }),
+        });
+        setValue("");
+        return;
+      }
       if (!savedLocally) {
         const next = value.trim();
         const status: ConfigStatus = window.laterdog?.setCredential
-          ? await window.laterdog.setCredential(secret.target, next)
+          ? await window.laterdog.setCredential(vaultTarget, next)
           : await api("/api/config", {
               method: "PUT",
-              body: JSON.stringify(credentialConfigPatch(secret.target, next)),
+              body: JSON.stringify(credentialConfigPatch(vaultTarget, next)),
             });
         dispatch({ type: "configStatus", config: status });
         setValue("");
@@ -108,7 +117,7 @@ export function SecretRequestCard({
       }
       await notifyProvided();
     } catch (error) {
-      setLocalError(saved ? plainClientError(error) : t("credentialStore.saveFailed"));
+      setLocalError(saved || !vaultTarget ? plainClientError(error) : t("credentialStore.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -116,12 +125,12 @@ export function SecretRequestCard({
 
   const useSaved = async (id: string) => {
     const use = window.laterdog?.useSavedCredential;
-    if (saving || !use) return;
+    if (saving || !use || !vaultTarget) return;
     setSaving(true);
     setLocalError(null);
     try {
       if (!savedLocally) {
-        dispatch({ type: "configStatus", config: await use(secret.target, id) });
+        dispatch({ type: "configStatus", config: await use(vaultTarget, id) });
         setSavedLocally(true);
       }
       await notifyProvided();
@@ -195,14 +204,14 @@ export function SecretRequestCard({
               className="h-9 w-full rounded-xl bg-composer px-3 font-mono text-[13px] text-ink outline-none ring-[0.5px] ring-ink/15 transition-shadow placeholder:font-sans placeholder:text-ink-tertiary focus:ring-2 focus:ring-focus disabled:opacity-60 motion-reduce:transition-none"
             />
             <div className="mt-2.5 flex items-center justify-between gap-2">
-              <a
+              {secret.helpUrl ? <a
                 href={secret.helpUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={cn(REQUEST_QUIET, "-ml-2 px-2 text-[12px]")}
               >
                 Where to get this key <ExternalLink size={11} aria-hidden="true" />
-              </a>
+              </a> : <span />}
               <button type="submit" disabled={saving || (!value.trim() && !savedLocally)} className={REQUEST_PRIMARY}>
                 {saving && <Loader2 size={13} className="animate-spin" />}
                 {savedLocally ? "Continue task" : localError ? t("chat.retry") : "Save securely"}
