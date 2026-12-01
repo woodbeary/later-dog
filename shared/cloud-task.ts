@@ -46,7 +46,6 @@ export interface CloudTaskSummary {
 
 export interface CloudTaskActivityPage { steps: CloudTaskStep[]; cursor: number; live: boolean; available: boolean; reason?: string }
 
-export const CLOUD_TASK_STAGES = ["starting", "install", "clone", "setup", "claude", "done"] as const;
 export const MAX_STEP_TEXT = 4000;
 export const MAX_STEP_DETAIL = 300;
 export const MAX_ACTIVITY_PAGE_BYTES = 256 * 1024;

@@ -233,29 +233,6 @@ export function EngineUpdateNotice({
   );
 }
 
-export function EngineWarningNotice({
-  warning,
-  className,
-}: {
-  warning: NonNullable<InstanceInfo["snapshot"]["warning"]>;
-  className?: string;
-}) {
-  return (
-    <div
-      data-engine-warning-notice
-      className={cn("rounded-xl border border-warning/25 bg-warning/5 p-2.5", className)}
-    >
-      <div className="flex items-start gap-2">
-        <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-        <div className="min-w-0">
-          <div className="text-[12.5px] font-semibold text-ink">{warning.title}</div>
-          <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-secondary">{warning.message}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ManagedEngineSetup({ instance, signInOnly }: { instance: InstanceInfo; signInOnly: boolean }) {
   const { refreshInstances, refreshModels } = useStore();
   const [busy, setBusy] = useState<"install" | "signin" | "complete" | "check" | null>(null);

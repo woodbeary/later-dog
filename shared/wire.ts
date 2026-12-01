@@ -502,10 +502,6 @@ export interface SkillsLibrarySkillWire {
   assignedBots: Array<{ id: string; name: string }>;
 }
 
-export interface BotAssignedSkillsWire {
-  skills: string[];
-}
-
 export type ServerFrame =
   | { kind: "native.run.updated"; threadId: string; run: import("./native-runs.ts").NativeRun }
   | { kind: "sections"; sections: string[] }

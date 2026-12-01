@@ -36,6 +36,8 @@ steps on 4-processor task machines of the computers service, one suite part per 
 pushed head of the branch with `origin/main` merged in, streams each step's line, joins the
 machines' results into the same verdict and exits with the same code. Several remote runs can go
 at once; logs and `results.json` land locally ([docs/verification/README.md](docs/verification/README.md)).
+`pnpm pr-check` is the fast answer on a branch, in about two to three minutes: it runs only what the
+diff against `origin/main` touches and ends with `PR-CHECK: PASS` or `FAIL`; it is focused and never replaces the gate.
 
 Before claiming a server or conversation change works, follow
 [`docs/verification/README.md`](docs/verification/README.md). Always launch an

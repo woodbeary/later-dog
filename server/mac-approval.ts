@@ -83,10 +83,6 @@ export function macTool(action: string): MacTool | null {
   return Object.hasOwn(TOOLS, action) ? TOOLS[action]! : null;
 }
 
-export function isMacTool(tool: string | undefined): tool is MacTool {
-  return tool !== undefined && Object.hasOwn(KINDS, tool);
-}
-
 type MacOperation = { action: string; path?: string; command?: string; tool_name?: string; arguments?: Record<string, unknown> };
 const FOLLOW_UPS = new Set(["command_output", "command_input", "command_stop"]);
 

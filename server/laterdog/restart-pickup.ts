@@ -239,8 +239,6 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
   };
 }
 
-export type InflightTurns = ReturnType<typeof createInflightTurns>;
-
 export interface RestartPickupHost {
   path(threadId: string): readonly Message[];
   dog(threadId: string): { botId: string; name: string } | null;

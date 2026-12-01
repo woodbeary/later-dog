@@ -212,7 +212,7 @@ export function baseCheck(root, { offline = false } = {}) {
   return { code: problems.length ? 1 : 0, commits, log: `head ${head}; ${BASE} ${base.text}${offline ? " (offline: not fetched)" : ""}${problems.length ? `; ${problems.join("; ")}` : " is merged in; the tree matches the commit"}` };
 }
 
-function runStep(root, step, wrapper, logFile, reportPath) {
+export function runStep(root, step, wrapper, logFile, reportPath) {
   return new Promise((done) => {
     const cwd = step.cwd ? join(root, step.cwd) : root;
     const out = createWriteStream(logFile);

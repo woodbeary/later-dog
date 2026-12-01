@@ -3,8 +3,6 @@ import { z } from "zod";
 
 export type SidebarDensity = "comfortable" | "icons";
 
-export const SIDEBAR_DENSITIES: readonly SidebarDensity[] = ["comfortable", "icons"];
-
 export const SIDEBAR_DENSITY_KEY = "laterdog.sidebarDensity";
 export const SIDEBAR_WIDTH_KEY = "laterdog.sidebarWidth";
 export const SIDEBAR_COLLAPSED_SECTIONS_KEY = "laterdog.sidebarCollapsedSections.v1";

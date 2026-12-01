@@ -37,8 +37,6 @@ export function screenSizeCommand(fullSize = false): string {
   return scaled('echo "$(( W * P / 100 )) $(( H * P / 100 ))"', fullSize);
 }
 
-export const SCREEN_SIZE_COMMAND = screenSizeCommand();
-
 export const SCREENSHOT_COMMAND = scaled([
   'd=$(mktemp -d) || exit 1',
   `trap 'rm -rf "$d"' EXIT`,

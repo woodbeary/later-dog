@@ -393,5 +393,3 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     },
   };
 }
-
-export type MacQueue = ReturnType<typeof createMacQueue>;

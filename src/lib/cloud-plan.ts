@@ -1,6 +1,5 @@
 import type { CloudAccountState } from "../../electron/cloud-account.mjs";
 import { openExternalLink } from "@/lib/app-links";
-import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 
 const PLAN_LABEL: Record<string, string> = { personal: "Personal", pro: "Pro", max: "Max" };
@@ -34,22 +33,6 @@ export function cloudPlanView(account: CloudAccountState | null | undefined): Cl
   if (entitlement?.plan === "pro") return { kind: "attention", label: cloudPlanLabel(entitlement.tier) };
   if (account.machine) return { kind: "attention", label: null };
   return { kind: "free" };
-}
-
-export function buyOfferAllowed(view: CloudPlanView): boolean {
-  return view.kind === "signed-out" || view.kind === "free";
-}
-
-export function cloudPlanLine(view: CloudPlanView): string | null {
-  switch (view.kind) {
-    case "paid": return t("cloudAccount.pro", { plan: view.label });
-    case "attention": return t("cloudAccount.inactive", { plan: view.label ?? "later.dog Cloud" });
-    case "purchase": return t("cloudAccount.purchaseReceived", { plan: view.label ?? "later.dog Cloud" });
-    case "unverified": return view.label ? t("cloudAccount.lastPlan", { plan: view.label }) : null;
-    case "reauth": return view.label ? t("cloudAccount.planName", { plan: view.label }) : null;
-    case "free": return t("cloudAccount.free");
-    default: return null;
-  }
 }
 
 export async function startCloudPlan(): Promise<void> {

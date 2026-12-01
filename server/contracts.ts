@@ -28,16 +28,6 @@ export type ProviderErrorCode =
   | "upstream_outage"
   | "model_catalog_outage";
 
-export class ProviderError extends Error {
-  readonly code: ProviderErrorCode;
-
-  constructor(code: ProviderErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ProviderError";
-    this.code = code;
-  }
-}
-
 export class TurnNotStartedError extends Error {
   readonly turnId: TurnId;
 

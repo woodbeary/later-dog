@@ -107,19 +107,6 @@ export function computerEngineOpener(options: { workFolders?: EngineWorkFolders 
   };
 }
 
-export async function syncGuestWorkFolders(
-  botId: string,
-  assignment: (computerId: string) => Promise<EngineWorkFolder[]>,
-  action: "hydrate" | "checkpoint",
-  signal?: AbortSignal,
-): Promise<void> {
-  signal?.throwIfAborted();
-  const { box, stream } = await engineComputer(botId, signal);
-  if (!box.computerId) throw new Error("Missing working folder computer identity");
-  const folders = await assignment(box.computerId);
-  for (const folder of folders) await syncComputerWorkFolder({ box, stream }, folder, action, signal);
-}
-
 export async function syncComputerWorkFolder(
   machine: Awaited<ReturnType<typeof engineComputer>>,
   scope: EngineWorkFolder,

@@ -53,10 +53,3 @@ export interface WebhookAttempt {
   runId?: string;
   reason?: string;
 }
-
-export interface WebhookIngressStatus {
-  available: boolean;
-  baseUrl: string;
-  error?: string;
-}
-

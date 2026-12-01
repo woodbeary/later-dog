@@ -402,5 +402,3 @@ export function createStallWatch(host: StallWatchHost, options: { everyMs?: numb
     },
   };
 }
-
-export type StallWatch = ReturnType<typeof createStallWatch>;
