@@ -17,6 +17,7 @@ import type { PoolLine } from "./pool-line";
 import { parseEngineSpec } from "./pool-policy";
 import { BOX_DOGS_PER_BOX, boxRequest, boxRoute } from "./box-routes";
 import { knownHomeKeys } from "./home-keys";
+import { runRetireDaily } from "./retire-daily";
 import type { TaskLine } from "./task-line";
 import { machinesMax, parseSettings, parseTicketRequest, parseWaitSeconds } from "./task-line-policy";
 import { LINE_HEADER, chooseLine } from "./task-lines";
@@ -1262,6 +1263,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
 
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> => serve(request, env, "public", ctx),
+  scheduled: (_controller: ScheduledController, env: Env, ctx: ExecutionContext): void => ctx.waitUntil(runRetireDaily(env)),
 } satisfies ExportedHandler<Env>;
 
 export class ComputersApi extends WorkerEntrypoint<Env> {

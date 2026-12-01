@@ -25,6 +25,7 @@ import {
   setupRunKey,
 } from "./environments";
 import { type Collected, collect, json, outputText, within } from "./http";
+import { withoutFolderProgress } from "./folder-progress";
 import { type IdlePolicy, MINUTE, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, commandEnv, redact } from "./inputs";
 import { route } from "./routes";
@@ -1442,7 +1443,7 @@ export class DogComputer extends DurableObject<Env> {
     const child = await this.container().exec(["bash", "-c", script], {env:DOG_ENV,user:DOG,cwd:DOG_HOME});
     const stdout = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
     let activeAt = Date.now();
-    const progress = (child.stderr as ReadableStream<Uint8Array> | null)?.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({transform(chunk,controller){activeAt=Date.now();controller.enqueue(chunk);}}));
+    const progress = (child.stderr as ReadableStream<Uint8Array> | null)?.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({transform(chunk,controller){activeAt=Date.now();const said=withoutFolderProgress(chunk);if(said)controller.enqueue(said);}}));
     const stderr = collect(progress, 4096);
     const exit = child.exitCode;
     const stallMs = 3 * MINUTE;
@@ -1456,8 +1457,10 @@ export class DogComputer extends DurableObject<Env> {
       }
       code = await within(exit,left);
     }
-    await Promise.all([stdout.settle(2_000),stderr.settle(2_000)]);
-    if (code !== 0) throw new Error("The assigned working folder could not be committed to durable storage");
+    const [, said] = await Promise.all([stdout.settle(2_000),stderr.settle(2_000)]);
+    const told = outputText(said).trim();
+    if (code !== 0) throw new Error(`The assigned working folder could not be committed to durable storage${told ? `: ${told.slice(-600)}` : ""}`);
+    if (told) console.warn(`laterdog computers: ${this.load()?.id ?? "computer"} folder save: ${told.slice(-600)}`);
   }
 
   private async run(argv: string[], options: RunOptions): Promise<RunResult> {

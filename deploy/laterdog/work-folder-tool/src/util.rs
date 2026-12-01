@@ -14,6 +14,9 @@ pub struct Fail {
 
 pub type R<T> = Result<T, Fail>;
 
+pub const FOLDER_GONE: &str = "FOLDER_GONE";
+pub const FOLDER_GONE_EXIT: i32 = 75;
+
 pub fn fail<T>(message: impl Into<String>) -> R<T> {
     Err(Fail { message: message.into(), code: None })
 }

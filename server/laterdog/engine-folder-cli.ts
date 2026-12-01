@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE_FOLDER_STATE, guestFolderDir, retireEmptyGuestFolder, syncFolder, type EngineWorkFolder } from "./engine-folder-sync.ts";
+import { ENGINE_FOLDER_STATE, FOLDER_GONE_EXIT, FolderGone, guestFolderDir, retireEmptyGuestFolder, syncFolder, type EngineWorkFolder } from "./engine-folder-sync.ts";
 
 const entry = fileURLToPath(import.meta.url);
 
@@ -42,6 +42,7 @@ async function runLocked(path: string, state: string, input: string, waitMs = LO
       child.stdin.end(input);
     });
     if (code === 0) return;
+    if (code === FOLDER_GONE_EXIT) throw new FolderGone("The assigned working folder is deleted or was never published in durable storage: " + path);
     if (code !== 74) throw new Error("Working folder checkout did not complete");
     if (Date.now() >= giveUpAt) throw new FolderBusy(path);
   }
@@ -83,6 +84,10 @@ async function main() {
       try {
         await runLocked(binding.path, ENGINE_FOLDER_STATE, "", LOCK_WAIT_MS, "save-locked");
       } catch (error) {
+        if (error instanceof FolderGone) {
+          process.stderr.write(`skipped a working folder that is deleted or was never published in durable storage, so there is nothing to save it into: ${binding.path}\n`);
+          continue;
+        }
         if (!(error instanceof FolderBusy)) throw error;
         process.stderr.write(`skipped a working folder another checkout holds; its saved copy stays in durable storage: ${binding.path}\n`);
       }
@@ -127,5 +132,5 @@ async function main() {
 if (process.argv[1] === entry)
   void main().catch((e: Error) => {
     console.error(e.message);
-    process.exitCode = 1;
+    process.exitCode = e instanceof FolderGone ? FOLDER_GONE_EXIT : 1;
   });

@@ -21,7 +21,7 @@ import { handleWorkFolder, type WorkFolderBucket } from "../../deploy/laterdog/h
 import { workFolderAuthority, type WorkFolderGrant } from "../../shared/work-folder-store.ts";
 import { folderHash, FolderStore } from "./engine-folder-store.ts";
 import { publishInitialWorkFolder } from "./engine-folder-files.ts";
-import { retireEmptyGuestFolder as retireOnNode, syncFolder as syncOnNode } from "./engine-folder-sync.ts";
+import { FolderGone, retireEmptyGuestFolder as retireOnNode, syncFolder as syncOnNode } from "./engine-folder-sync.ts";
 import { nativeFolderTool } from "../testing/folder-tool-native.ts";
 
 const native = nativeFolderTool();
@@ -122,6 +122,15 @@ describe("assigned working folders on guest computers", () => {
     expect(await retireEmptyGuestFolder(f.left, f.state)).toBe(true);
     expect((await f.store.head())?.state).toBe("tombstone");
     expect(existsSync(f.left)).toBe(false);
+  });
+  it("reports a save into a folder that was never published or was deleted as a folder that is gone", async () => {
+    const f = await fixture();
+    await expect(syncOnNode({ path: f.left, grant: f.a }, f.state, undefined, () => {}, "/data", "save")).rejects.toBeInstanceOf(FolderGone);
+    await publishInitialWorkFolder(f.src, f.store);
+    await syncOnNode({ path: f.right, grant: f.b }, f.state);
+    expect(await retireOnNode(f.right, f.state)).toBe(true);
+    expect((await f.store.head())?.state).toBe("tombstone");
+    await expect(syncOnNode({ path: f.left, grant: f.a }, f.state, undefined, () => {}, "/data", "save")).rejects.toBeInstanceOf(FolderGone);
   });
   it("hydrates exact durable data and permissions, refreshes a scoped token, checkpoints and restores an evicted guest tree", async () => {
     const f = await fixture();

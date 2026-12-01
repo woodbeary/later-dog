@@ -311,6 +311,12 @@ engines, folder helpers and desktops, so it keeps them apart:
   so the sign-in takes, and records the site so a dog that joins later gets it when its browser first opens. Nothing
   else of the dog's crosses. The home calls it only after the person taps Allow on a card for that dog and site, whatever
   the dog's approval setting (`box_share` with `share_login`, `server/laterdog/box-shared-logins.ts`).
+- **Retiring old computers.** Every day at 12:17 UTC (`triggers.crons`) the Worker deletes a dog's own computer once its
+  whole state has moved to the box, the stored package matches the move record, it has slept untouched for 14 days since
+  the move (`GET /v1/box/retirement` reports the same check), and the dog is placed on the box. `RETIRE_DAILY` is
+  `delete`, `report` or `off`; `RETIRE_DAILY_MAX` caps deletes per day (10); dogs in `RETIRE_KEEP_DOGS` keep theirs. Each
+  delete records its retire claim first, as an API delete does, and the package stays in storage. Every run logs one
+  `[retire-daily]` line per person and one per computer it held back, with the reason.
 - **Moving to a new box program.** A box started by an earlier version (no key), on an older image or on a smaller machine restarts on its
   next use, after saving every dog on it.
 - **Machine size.** A box runs on `standard-4` (4 vCPU, 12 GiB). Engines are processor-bound while they start: on a
