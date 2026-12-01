@@ -126,7 +126,7 @@ export function followSwitchFile(drain: SwitchDrain, options: SwitchFileOptions 
   return every(look, SWITCH_FILE_EVERY_MS).stop;
 }
 
-interface ProfileNode {
+export interface ProfileNode {
   id: number;
   callFrame: { functionName: string; url: string; lineNumber: number };
   children?: number[];
@@ -138,9 +138,9 @@ export interface CpuProfile {
   timeDeltas?: number[];
 }
 
-const RUNTIME_FRAMES = new Set(["(idle)", "(program)", "(garbage collector)", "(root)"]);
+export const RUNTIME_FRAMES = new Set(["(idle)", "(program)", "(garbage collector)", "(root)"]);
 
-function frameName(node: ProfileNode): string {
+export function frameName(node: ProfileNode): string {
   const { functionName, url, lineNumber } = node.callFrame;
   const where = url ? `${basename(url)}:${lineNumber + 1}` : "native";
   return `${functionName || "(anonymous)"} ${where}`;

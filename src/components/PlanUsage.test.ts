@@ -6,10 +6,11 @@ vi.mock("@/state/store", () => ({ api: vi.fn() }));
 import { AccountUsage, creditsLine, keepLastGood, resetDistance, usageLines, type PlanProvider } from "./PlanUsage";
 
 const HOUR = 60 * 60 * 1000;
+const NOW = Date.parse("2026-10-08T12:00:00Z");
 const provider = (overrides: Partial<PlanProvider> = {}): PlanProvider => ({
   id: "fixture", name: "Fixture provider", driver: "claude", plan: "Pro", ok: true, error: null,
-  fiveHour: { available: true, remainingPercent: 68, usedPercent: 32, resetsAt: new Date(Date.now() + 2 * HOUR + 10 * 60_000).toISOString() },
-  weekly: { available: true, remainingPercent: 30, usedPercent: 70, resetsAt: new Date(Date.now() + 3 * 24 * HOUR + 4 * HOUR).toISOString() },
+  fiveHour: { available: true, remainingPercent: 68, usedPercent: 32, resetsAt: new Date(NOW + 2 * HOUR + 10 * 60_000).toISOString() },
+  weekly: { available: true, remainingPercent: 30, usedPercent: 70, resetsAt: new Date(NOW + 3 * 24 * HOUR + 4 * HOUR).toISOString() },
   extra: [], models: [],
   ...overrides,
 });
@@ -32,12 +33,12 @@ describe("reset distance", () => {
 describe("Account usage presentation", () => {
   it("shows paid credits with an exhausted included allowance and without reported plan windows", () => {
     const funded = provider({ driver: "codex", credits: { unlimited: false, balance: "49383.7272235000" }, weekly: { available: true, usedPercent: 100, remainingPercent: 0, resetsAt: null } });
-    const html = renderToStaticMarkup(createElement(AccountUsage, { provider: funded, now: Date.now() }));
+    const html = renderToStaticMarkup(createElement(AccountUsage, { provider: funded, now: NOW }));
     expect(html).toContain("49,383.73 credits remaining");
     expect(html).toContain("Weekly · 0% left");
-    expect(usageLines(funded, Date.now())).toContain("49,383.73 credits remaining");
+    expect(usageLines(funded, NOW)).toContain("49,383.73 credits remaining");
     const unknown = { available: false, usedPercent: null, remainingPercent: null, resetsAt: null };
-    const creditsOnly = renderToStaticMarkup(createElement(AccountUsage, { provider: { ...funded, fiveHour: unknown, weekly: unknown }, now: Date.now() }));
+    const creditsOnly = renderToStaticMarkup(createElement(AccountUsage, { provider: { ...funded, fiveHour: unknown, weekly: unknown }, now: NOW }));
     expect(creditsOnly).toContain("49,383.73 credits remaining");
     expect(creditsOnly).not.toContain('role="meter"');
     expect(creditsLine(provider({ credits: { unlimited: true, balance: null } }))).toBe("Unlimited credits");
@@ -57,7 +58,7 @@ describe("Account usage presentation", () => {
     ["positive", { unlimited: false, balance: "12.5" }, "12.5 credits remaining"],
     ["unlimited", { unlimited: true, balance: null }, "Unlimited credits"],
   ] as const)("shows the bar and the resting state unless %s credits are spendable", (_, credits, line) => {
-    const now = Date.now();
+    const now = NOW;
     const usedUp = provider({ driver: "codex", weekly: { available: true, usedPercent: 100, remainingPercent: 0, resetsAt: new Date(now + 72 * HOUR).toISOString() }, ...(credits ? { credits: { ...credits } } : {}) });
     expect(creditsLine(usedUp)).toBe(line);
     const html = renderToStaticMarkup(createElement(AccountUsage, { provider: usedUp, now }));
@@ -70,7 +71,7 @@ describe("Account usage presentation", () => {
   });
 
   it("shows each window as a bar that fills as it is used, warming as it runs low, with what is left and its reset", () => {
-    const html = renderToStaticMarkup(createElement(AccountUsage, { provider: provider(), now: Date.now() }));
+    const html = renderToStaticMarkup(createElement(AccountUsage, { provider: provider(), now: NOW }));
     expect(html.match(/role="meter"/g)).toHaveLength(2);
     expect(html).toContain('aria-valuenow="68"');
     expect(html).toContain('aria-valuenow="30"');
@@ -84,14 +85,14 @@ describe("Account usage presentation", () => {
 
   it("turns the bar to danger when less than a tenth is left, and leaves out a window that is not reported", () => {
     const hot = provider({ fiveHour: { available: true, remainingPercent: 5, usedPercent: 95, resetsAt: null }, weekly: { available: false, remainingPercent: null, usedPercent: null, resetsAt: null } });
-    const html = renderToStaticMarkup(createElement(AccountUsage, { provider: hot, now: Date.now() }));
+    const html = renderToStaticMarkup(createElement(AccountUsage, { provider: hot, now: NOW }));
     expect(html).toContain("bg-danger");
     expect(html).toContain("5-hour · 5% left");
     expect(html).not.toContain("Weekly");
   });
 
   it("puts a resting account to sleep with a line that recharges until it is back, and shows nothing when there is nothing real to report", () => {
-    const now = Date.now();
+    const now = NOW;
     const rest = { since: new Date(now - HOUR).toISOString(), until: new Date(now + HOUR).toISOString() };
     const resting = renderToStaticMarkup(createElement(AccountUsage, { provider: provider(), now, resting: rest }));
     expect(resting).toContain("Recharging");
@@ -108,15 +109,15 @@ describe("Account usage presentation", () => {
     const over = renderToStaticMarkup(createElement(AccountUsage, { provider: provider(), now, resting: { ...rest, until: new Date(now - 1).toISOString() } }));
     expect(over).not.toContain("Recharging");
     expect(over).toContain('role="meter"');
-    const none = renderToStaticMarkup(createElement(AccountUsage, { provider: undefined, now: Date.now() }));
+    const none = renderToStaticMarkup(createElement(AccountUsage, { provider: undefined, now: NOW }));
     expect(none).toBe("");
-    const failed = renderToStaticMarkup(createElement(AccountUsage, { provider: provider({ ok: false, error: "Could not reach Claude" }), now: Date.now() }));
+    const failed = renderToStaticMarkup(createElement(AccountUsage, { provider: provider({ ok: false, error: "Could not reach Claude" }), now: NOW }));
     expect(failed).toBe("");
   });
 
   it("never tells a signed-in account to sign in again, and never names Codex", () => {
     for (const error of ["Sign in again in Claude", "Sign in again in Codex", "Could not reach Codex", "Codex returned an unexpected usage response"]) {
-      const html = renderToStaticMarkup(createElement(AccountUsage, { provider: provider({ ok: false, error }), now: Date.now() }));
+      const html = renderToStaticMarkup(createElement(AccountUsage, { provider: provider({ ok: false, error }), now: NOW }));
       expect(html).toBe("");
     }
   });

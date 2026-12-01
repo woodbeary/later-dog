@@ -7,7 +7,7 @@ export function supportsApprovalMode(driverKind: string | undefined, mode: Appro
   if (mode === "edits") return ["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent"].includes(driverKind ?? "");
   if (mode !== "full") return true;
   return ["codex", "claudeAgent", "antigravityAgent", "cursorAgent", "grokAgent", "opencodeGo", "qwenAgent", "geminiAgent",
-    "openai-compat", "grok", "minimax", "mistral", "cerebras"].includes(driverKind ?? "");
+    "openai-compat", "grok", "minimax", "mistral", "cerebras", "laterdogAi", "laterdogGrok"].includes(driverKind ?? "");
 }
 
 export function modelSwitchNeedsAsk(

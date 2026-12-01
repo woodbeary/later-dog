@@ -9,10 +9,11 @@ const opening = () => Object.assign(new EventEmitter(), { opening: true, send() 
 afterEach(() => { vi.useRealTimers(); });
 
 describe("a turn waiting for engine room", () => {
-  it("says its place in line the way task machines do", () => {
-    expect(engineRoomText({ place: 1 })).toBe("Waiting for a free engine — 1st in line. Starts automatically when one frees up.");
+  it("says its place in line only when the chat really waits for room, and says an engine is starting when it only takes a moment to open", () => {
     expect(engineRoomText({ place: 3, running: 3, cap: 3 })).toBe("Waiting for a free engine — 3rd in line, 3 of 3 of this dog's chats busy. Starts automatically when one frees up.");
-    expect(engineRoomText({ place: 12 })).toContain("12th in line");
+    expect(engineRoomText({ place: 1 })).toBe("Starting this chat's engine. It answers as soon as it is up.");
+    expect(engineRoomText({ place: 12 })).toBe("Starting this chat's engine, one of 12 starting at once. It answers as soon as it is up.");
+    expect(engineRoomText({ place: 12 })).not.toContain("in line");
   });
 
   it("gives chats waiting for an engine machine their place, and moves them up as the ones ahead open", async () => {

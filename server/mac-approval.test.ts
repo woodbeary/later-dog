@@ -15,6 +15,7 @@ import {
   macDetail,
   macPathLabel,
   macTool,
+  type MacApprovalDeps,
   type MacCheck,
 } from "./mac-approval.ts";
 import { closeMessageDb } from "./message-db.ts";
@@ -33,7 +34,7 @@ describe("Mac approval gate", () => {
   let notes: Array<Notification | null>;
   let gate: MacApprovals;
 
-  const make = (extra: { cardMs?: number; sweepMs?: number } = {}) =>
+  const make = (extra: { cardMs?: number; sweepMs?: number; shown?: MacApprovalDeps["shown"] } = {}) =>
     new MacApprovals({ store, file: join(folder, "mac-access.json"), notify: (note) => notes.push(note), ...extra });
 
   const ask = (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) =>
@@ -147,6 +148,19 @@ describe("Mac approval gate", () => {
     expect(await verdict).toEqual({ ok: true });
     expect(store.messagesFor(dog.threadId).find((message) => message.id === card!.id)?.card?.answered).toBe("allow");
     expect(gate.pending(dog.threadId)).toBe(false);
+  });
+
+  it("reports each card it shows so the home can count them", async () => {
+    const shown: Array<Parameters<NonNullable<MacApprovalDeps["shown"]>>[0]> = [];
+    gate = make({ shown: (card) => shown.push(card) });
+    asking();
+    const verdict = ask({ action: "list_files", path: "Downloads" });
+    const [card] = openCards();
+    expect(shown).toEqual([{ threadId: dog.threadId, requestId: card!.card!.requestId, botId: dog.id, botName: "Biscuit", tool: "mac_list_files", summary: "Wants to look in a folder on your Mac: ~/Downloads" }]);
+    gate.resolve(card!.card!.requestId!, "allow");
+    await verdict;
+    expect(await ask({ action: "read_file", path: "~/Downloads/a.pdf" })).toEqual({ ok: true });
+    expect(shown).toHaveLength(1);
   });
 
   it("keeps an Allow for the rest of the same request, per kind of action", async () => {

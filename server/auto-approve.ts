@@ -41,6 +41,7 @@ export type AutoVerdictSource =
   | "outbound-guard"
   | "owner-auto"
   | "owner-guard"
+  | "late-allow"
   | "no-grant";
 
 export interface AutoVerdict {
