@@ -649,11 +649,6 @@ export function splitTranscriptAttachments(
   return { display: trimDisplay ? display.trim() : display, images, files };
 }
 
-export function splitAttachedImages(text: string): { display: string; images: string[] } {
-  const { display, images } = splitTranscriptAttachments(text);
-  return { display, images: images.map((image) => image.path) };
-}
-
 export function attachmentBasename(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] ?? "";

@@ -1,15 +1,6 @@
-import { t } from "./i18n";
-
 export interface FeatureFlagConfig {
   features?: { skillAuthoring?: boolean; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; callButton?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
-}
-
-export function browserUnavailableReason(config: FeatureFlagConfig | null | undefined): string {
-  const engine = config?.browserEngine;
-  if (engine?.kind === "unavailable" && engine.installable) return t("browser.notInstalled");
-  if (engine?.kind === "unavailable" && engine.reason) return engine.reason;
-  return t("browser.noEngine");
 }
 
 export function skillAuthoringEnabled(config: FeatureFlagConfig | null | undefined): boolean {

@@ -23,10 +23,6 @@ export function brand(): Brand {
   return current.brand;
 }
 
-export function brandStatus(): BrandStatus {
-  return current;
-}
-
 const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
 
 export function luminance(hex: string): number {

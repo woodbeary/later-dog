@@ -2,7 +2,6 @@ export const APP_NAME = "later.dog";
 export const APP_REPOSITORY = "https://github.com/woodbeary/later-dog";
 export const DOCS_URL = `${APP_REPOSITORY}/tree/main/docs/laterdog`;
 export const HELP_CENTER_URL = DOCS_URL;
-export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
 export const FEEDBACK_URL = `${APP_REPOSITORY}/issues`;
 export const RELEASES_URL = `${APP_REPOSITORY}/releases`;
 export const LICENSE_URL = `${APP_REPOSITORY}/blob/main/LICENSE`;

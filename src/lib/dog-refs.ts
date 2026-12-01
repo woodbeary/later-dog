@@ -32,7 +32,3 @@ export function freshenDogName(text: string, dog: DogRef | undefined, stored?: s
     }), result);
   }, text);
 }
-
-export function dogRefOf(dogs: readonly DogRef[], id: string | undefined): DogRef | undefined {
-  return dogs.find((dog) => dog.id === id);
-}

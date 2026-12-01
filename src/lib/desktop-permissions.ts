@@ -17,12 +17,6 @@ export const DESKTOP_PERMISSIONS: readonly DesktopPermission[] = ["microphone", 
 
 export const COMPUTER_PERMISSIONS: readonly MacCuaPermission[] = ["accessibility", "screen"];
 
-export const UNAVAILABLE_CHECKLIST: DesktopPermissionChecklist = Object.freeze({
-  microphone: "unavailable",
-  accessibility: "unavailable",
-  screen: "unavailable",
-}) as DesktopPermissionChecklist;
-
 type PermissionHost = { permissions?: Partial<DesktopPermissionsBridge>; cloudPermissions?: Partial<DesktopPermissionsBridge> };
 
 export function permissionBridge(laterdog: PermissionHost | undefined): DesktopPermissionsBridge | undefined {
