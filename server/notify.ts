@@ -69,7 +69,9 @@ export function buildNotification(
                 ? `${who} hit a problem`
                 : kind === "delegation-settled"
                   ? `${who} resumed with results`
-                  : `${who} finished`;
+                  : kind === "plan-done"
+                    ? `${who} finished the plan`
+                    : `${who} finished`;
 
   if (kind === "done" && !body) return null;
 

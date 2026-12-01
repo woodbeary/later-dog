@@ -33,6 +33,7 @@ import { restingFor } from "@/lib/account-rests";
 import { usePlanUsage, useRefreshAfterTurn, warmPlanUsage } from "./PlanUsage";
 import { chatContextFigure, chatContextReading, type ChatContextLevel } from "@/lib/chat-context";
 import { ChatUsageButton } from "./ChatUsageButton";
+import { useChatBackgroundWork } from "./ChatBackgroundWork";
 import { crossEngine, routedLine, withEngine } from "@/lib/routed-line";
 import { EffortPanel, effortIsDefault } from "./EffortPanel";
 import { FadingScroll } from "./FadingScroll";
@@ -450,6 +451,7 @@ export function ModelPicker({
   const instances = useStoreSelector((state) => state.instances);
   const config = useStoreSelector((state) => state.config);
   const profile = useStoreSelector((state) => dogIn(state, bot.id)) ?? bot;
+  const background = useChatBackgroundWork(profile, threadId ?? bot.threadId, part === "chat");
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
   const [railId, setRailId] = useState<string | null>(null);
@@ -834,7 +836,7 @@ export function ModelPicker({
       <InstanceProviderMark instance={inUse ?? active} size={14} />
     </UsageRing>
   ) : null;
-  const usageMark = ring ? triggerMark : contextMark;
+  const usageMark = ring ? triggerMark : contextMark ?? (background.going > 0 ? triggerMark : null);
 
   const chatTrigger = (
     <button data-tour="model"
@@ -876,6 +878,7 @@ export function ModelPicker({
       provider={activeProvider}
       resting={activeRestNow}
       now={usage.now}
+      background={background}
       onOpen={() => {
         setOpen(false);
         warmPlanUsage();

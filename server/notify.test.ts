@@ -15,6 +15,7 @@ describe("buildNotification", () => {
     });
     expect(buildNotification("question", bot, "thread-1", "which branch?")?.title).toBe("Scout has a question");
     expect(buildNotification("done", bot, "thread-1", "pushed the branch")?.title).toBe("Scout finished");
+    expect(buildNotification("plan-done", bot, "thread-1", "All 6 steps done")).toMatchObject({ kind: "plan-done", title: "Scout finished the plan", body: "All 6 steps done" });
     expect(buildNotification("routine-failed", bot, "thread-1", "boom")?.title).toBe("Scout's routine failed");
     expect(buildNotification("routine-deferred", bot, "thread-1", "target busy for 30 minutes")?.title)
       .toBe("Scout's routine is waiting");

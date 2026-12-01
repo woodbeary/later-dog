@@ -781,6 +781,8 @@ import { createStreamWatchRoutes } from "./routes/stream-watch.ts";
 import { createReactRoute } from "./routes/react.ts";
 import { createPlanRoute, PLAN_CALLER_WAIT_MS } from "./routes/dog-plan.ts";
 import { enginePlans, forgetDeletedChats, PlanStore } from "./laterdog/dog-plan.ts";
+import { FinishedPlans, planDoneDetail, planJustFinished } from "./laterdog/plan-finish.ts";
+import type { PlanItem } from "../shared/dog-plan.ts";
 import {
   PHONE_SECRET_PROTOCOL_VERSION,
   PhoneSecretBridge,
@@ -4144,17 +4146,18 @@ function checkedModelSelection(
   return { ok: true, selection };
 }
 
+function accountTurnedOff(instanceId: string, kept: readonly string[]): boolean {
+  return registry.get(instanceId)?.enabled === false && !kept.includes(instanceId);
+}
+
 function checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefault: boolean,
   resetApprovalToAsk: boolean, requireAvailableModel = false, trusted = false) {
   if (current.approvalGrant) return { ok: false as const, status: 409, error: "Wait for the approval change to finish before switching models" };
   const checked = checkedModelSelection(raw, undefined, requireAvailableModel);
   if (!checked.ok) return checked;
   const profile = store.bot(current.id)!;
-  if (updateBotDefault) {
-    const defaults = checkedModelSelection(checked.selection, {
-      selection: profile.modelSelection, busy: Boolean(activeGroupTurnForBot(current.id)),
-    });
-    if (!defaults.ok) return defaults;
+  if (accountTurnedOff(checked.selection.instanceId, [current.modelSelection.instanceId, ...(updateBotDefault ? [profile.modelSelection.instanceId] : [])])) {
+    return { ok: false as const, status: 409, error: "this account is off — turn it on in Settings before giving it to a dog" };
   }
   for (const target of updateBotDefault ? [current, profile] : [current]) {
     const mode = approvalModeFor(target);
@@ -4613,6 +4616,20 @@ const planChanged = (threadId: string) => {
   if (bot) botBroadcasts.soon(bot.id);
 };
 forgetDeletedChats(store, dogPlans);
+const finishedPlans = new FinishedPlans();
+const planDoneNotice = (bot: BotRecord, threadId: string, steps: number) =>
+  buildNotification("plan-done", bot, threadId, planDoneDetail(steps), { avatarUrl: bot.avatarUrl });
+const leadChat = (bot: BotRecord, threadId: string) =>
+  !store.groupByThread(threadId) && !helperTurn(bot.id, threadId) && !store.taskByThread(bot.id, threadId)?.openedBy?.botId;
+const recordPlan = (threadId: string, items: PlanItem[], botId?: string) => {
+  const before = dogPlans.get(threadId);
+  const plan = dogPlans.set(threadId, items, botId, planAnchor(threadId));
+  const bot = store.botByThread(threadId);
+  if (!bot || !planJustFinished(before, plan) || !leadChat(bot, threadId)) return plan;
+  if (threadBusy(bot.id, threadId) || liveTurnByThread.has(threadId)) finishedPlans.hold(threadId, plan.items.length);
+  else notify(planDoneNotice(bot, threadId, plan.items.length));
+  return plan;
+};
 const engineForks = new EngineForks(join(DATA_DIR, "engine-forks.json"));
 const planAnchor = (threadId: string) => store.activePath(threadId).findLast(isPersonText)?.id;
 const markRewound = (botId: string, threadId: string) => {
@@ -4621,7 +4638,7 @@ const markRewound = (botId: string, threadId: string) => {
   if (dogPlans.follow(threadId, (id) => kept.has(id))) planChanged(threadId);
 };
 enginePlans.listen((threadId, items) => {
-  dogPlans.set(threadId, items, store.botByThread(threadId)?.id, planAnchor(threadId));
+  recordPlan(threadId, items, store.botByThread(threadId)?.id);
   planChanged(threadId);
 });
 const liveSteps = liveStepsFrom(nativeRunDatabase);
@@ -9002,13 +9019,16 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         liveTurnByThread.delete(event.threadId);
         const routineReportThread = routineRun ? routineSourceThread(routineRun) : null;
         if (!routineReportThread && !quiet) store.patchTask(bot.id, event.threadId, { unread: true });
+        const planSteps = carryingOn ? undefined : finishedPlans.take(event.threadId);
         if (!carryingOn && (!routineRun || routineRun.status === "completed") && !quiet && !computerSelectionTurns.get(event.threadId)?.selected) {
           const completionDetail = routineRun
             ? reply || routineRun.output || routineRun.routineName
             : reply;
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || bot;
-          notify(buildNotification("done", notificationBot, routineReportThread ?? event.threadId, completionDetail, { avatarUrl: notificationBot.avatarUrl }));
-        }
+          notify(planSteps !== undefined && !routineReportThread
+            ? planDoneNotice(bot, event.threadId, planSteps)
+            : buildNotification("done", notificationBot, routineReportThread ?? event.threadId, completionDetail, { avatarUrl: notificationBot.avatarUrl }));
+        } else if (planSteps !== undefined && !quiet) notify(planDoneNotice(bot, event.threadId, planSteps));
         if (screenPollers.has(event.threadId)) {
           const settleLeafId = store.activePath(event.threadId).at(-1)?.id;
           let timeout: ReturnType<typeof setTimeout>;
@@ -15696,7 +15716,7 @@ INTERNAL_ROUTES.push(createReactRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
 }));
 INTERNAL_ROUTES.push(createPlanRoute({
-  set: (threadId, items, botId) => dogPlans.set(threadId, items, botId, planAnchor(threadId)),
+  set: (threadId, items, botId) => recordPlan(threadId, items, botId),
   caller: (toolUseId) => enginePlans.callers.of(toolUseId, PLAN_CALLER_WAIT_MS),
   changed: planChanged,
   shown: (threadId) => !store.groupByThread(threadId),
