@@ -287,6 +287,7 @@ import { createAccountUsageRoute } from "./routes/account-usage.ts";
 import { createSwitchAccountRoute } from "./routes/switch-account.ts";
 import { createDogAccountsRoute, matchDogs } from "./routes/dog-accounts.ts";
 import { createVaultSecretRoute } from "./routes/vault-secret.ts";
+import { createVaultCardRoute } from "./routes/vault-card.ts";
 import { vaultInput, withoutSecret } from "./laterdog/vault-input.ts";
 import { finishMacVault, prepareMacVault, type VaultItems } from "./laterdog/vault-commands.ts";
 import { CommandSecrets } from "./laterdog/vault-refs.ts";
@@ -14104,6 +14105,25 @@ function secretCardSaved(secret: SecretRequestCardData): boolean {
   return Boolean(name && vaultStore.secrets().some((item) => item.site === name));
 }
 
+function saveVaultCard(botId: string, threadId: string, messageId: string, value: string): { status: number; body: Record<string, unknown> } {
+  const message = secretMessage(botId, threadId, messageId);
+  const secret = message?.secret;
+  if (!message || !secret || secret.target !== VAULT_SECRET_TARGET || !secret.vaultName) return { status: 404, body: { error: "no such vault request" } };
+  if (secret.dismissed) return { status: 409, body: { error: "this request was dismissed" } };
+  if (secret.superseded) return { status: 409, body: { error: "this request was replaced by a newer one" } };
+  if (!value) return { status: 400, body: { error: "Paste the value first." } };
+  if (!secret.provided) {
+    try {
+      vaultStore.saveSecret(secret.vaultName, value, store.bot(botId)?.name ?? "a dog");
+    } catch (error) {
+      return { status: 409, body: { error: error instanceof Error ? error.message : String(error) } };
+    }
+  }
+  if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { error: "this request is no longer available" } };
+  const state = currentSecretState(botId, threadId, message.id);
+  return state ? { status: 200, body: state } : { status: 409, body: { error: "this request is no longer available" } };
+}
+
 function askForVaultSecret(input: { name: string; label: string; reason: string; senderId: string; threadId: string }): { text: string } | { error: string; status: number } {
   const from = store.bot(input.senderId);
   const owner = from ? connectorThread(from.id, input.threadId) : null;
@@ -15480,6 +15500,7 @@ ROUTES.push(createTakeoverRoutes({
 }));
 ROUTES.push(createSecureFormRoutes({ forms: secureForms }));
 ROUTES.push(createVaultRoutes({ vault: vaultStore }));
+ROUTES.push(createVaultCardRoute({ save: saveVaultCard }));
 ROUTES.push(createDogActivityRoutes({
   threads: (botId) => {
     const bot = store.bot(botId);
@@ -23172,32 +23193,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         messageId: m[2],
         target: parsed.data.target,
       }, authenticatedDeviceId);
-      return json(res, 200, state);
-    }
-
-    m = path.match(/^\/api\/bots\/([\w-]+)\/secret-cards\/([\w-]+)\/vault$/);
-    if (m && method === "POST") {
-      const body = await readBody(req);
-      const threadId = String(body.threadId ?? "");
-      const message = secretMessage(m[1], threadId, m[2]);
-      const secret = message?.secret;
-      if (!message || !secret || secret.target !== VAULT_SECRET_TARGET || !secret.vaultName) return json(res, 404, { error: "no such vault request" });
-      if (secret.dismissed) return json(res, 409, { error: "this request was dismissed" });
-      if (secret.superseded) return json(res, 409, { error: "this request was replaced by a newer one" });
-      const value = typeof body.value === "string" ? body.value.trim() : "";
-      if (!value) return json(res, 400, { error: "Paste the value first." });
-      if (!secret.provided) {
-        try {
-          vaultStore.saveSecret(secret.vaultName, value, store.bot(m[1])?.name ?? "a dog");
-        } catch (error) {
-          return json(res, 409, { error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-      if (!resumeSecretCard(m[1], threadId, message.id, "provided")) {
-        return json(res, 409, { error: "this request is no longer available" });
-      }
-      const state = currentSecretState(m[1], threadId, message.id);
-      if (!state) return json(res, 409, { error: "this request is no longer available" });
       return json(res, 200, state);
     }
 
