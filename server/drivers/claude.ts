@@ -2334,7 +2334,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             promptSubmitted: session.sawInit && !refusedResume,
             producedOutput: session.turn.sawStreamDelta,
           });
-          if (!required && mayReplay(resumeFailure) && !retry.cancelled) {
+          if ((!required || refusedResume) && mayReplay(resumeFailure) && !retry.cancelled) {
             const recovery = recoveryPromptFor({
               recoveryText: turn.recoveryText,
               currentText: turn.text,
