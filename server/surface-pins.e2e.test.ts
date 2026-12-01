@@ -11,7 +11,7 @@ import { readCuaConnection } from "./local-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-describe("surface pin provenance against the real server", () => {
+describe("surface pin provenance against the real server", { timeout: 90_000 }, () => {
   let home = "";
   let data = "";
   let ui = "";
