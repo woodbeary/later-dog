@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import type { AccountRest } from "./AccountCharge";
 import { ChatContextBreakdown, contextRowShown } from "./ChatContextBreakdown";
 import { useMenuMotion } from "./MenuMotion";
+import { ChatBackgroundWork, type ChatBackground } from "./ChatBackgroundWork";
 import { AccountUsage, type PlanProvider } from "./PlanUsage";
 import { USAGE_NOTICE_FROM } from "@/lib/usage-notice";
 import { CONTEXT_NEAR_PERCENT } from "@/lib/chat-context";
@@ -24,25 +25,28 @@ export interface ChatUsageButtonProps {
   provider: PlanProvider | undefined;
   resting: AccountRest | undefined;
   now: number;
+  background?: ChatBackground;
   onOpen(): void;
   onSeeAll(): void;
 }
 
 const windowUsed = (window: PlanProvider["weekly"]) => (window.available && typeof window.usedPercent === "number" ? window.usedPercent : 0);
 
-export function chatUsageRingShown(provider: PlanProvider | undefined, resting: AccountRest | undefined, reading: ChatContextReading | null): boolean {
-  if (!provider || resting) return true;
+export function chatUsageRingShown(provider: PlanProvider | undefined, resting: AccountRest | undefined, reading: ChatContextReading | null, backgroundGoing = 0): boolean {
+  if (backgroundGoing > 0 || !provider || resting) return true;
   if ((reading?.percent ?? 0) >= CONTEXT_NEAR_PERCENT) return true;
   return Math.max(windowUsed(provider.weekly), windowUsed(provider.fiveHour)) >= USAGE_NOTICE_FROM;
 }
 
-export function ChatUsageButton({ mark, title, reading, threadId, chat, accountName, provider, resting, now, onOpen, onSeeAll }: ChatUsageButtonProps) {
+export function ChatUsageButton({ mark, title, reading, threadId, chat, accountName, provider, resting, now, background, onOpen, onSeeAll }: ChatUsageButtonProps) {
   const [open, setOpen] = useState(false);
   const breakdown = useContextBreakdown(threadId, open);
   const contextShown = contextRowShown(reading, breakdown);
   const rootRef = useRef<HTMLDivElement>(null);
   const motion = useMenuMotion(open);
-  const shown = chatUsageRingShown(provider, resting, reading);
+  const going = background?.going ?? 0;
+  const shown = chatUsageRingShown(provider, resting, reading, going);
+  const backgroundShown = Boolean(background?.rows.length);
 
   useEffect(() => {
     if (!open) return;
@@ -69,14 +73,16 @@ export function ChatUsageButton({ mark, title, reading, threadId, chat, accountN
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={t("model.usage.title")}
-        title={title}
+        title={going > 0 ? [title, t("backgroundWork.going", { count: going })].filter(Boolean).join("\n") : title}
+        data-chat-background-going={going || undefined}
         onClick={() => {
           if (!open) onOpen();
           setOpen(!open);
         }}
-        className={cn("flex size-8 items-center justify-center rounded-full hover:bg-control", open && "bg-control")}
+        className={cn("relative flex size-8 items-center justify-center rounded-full hover:bg-control", open && "bg-control")}
       >
         {mark}
+        {going > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-2 rounded-full bg-accent" />}
       </button>
       {motion.shown && (
         <div
@@ -88,8 +94,14 @@ export function ChatUsageButton({ mark, title, reading, threadId, chat, accountN
           className={cn("absolute bottom-full left-0 z-30 mb-2 flex max-w-[calc(100vw-2rem)] origin-bottom-left flex-col overflow-hidden rounded-menu border border-hairline/50 bg-card shadow-popover", motion.className)}
         >
           {contextShown && <ChatContextBreakdown reading={reading} view={breakdown} now={now} chat={chat} />}
+          {background && backgroundShown && (
+            <ChatBackgroundWork
+              divided={contextShown}
+              background={{ ...background, open: (row) => { setOpen(false); background.open(row); } }}
+            />
+          )}
           {(provider || resting) && (
-            <section data-chat-usage-account className={cn("flex flex-col gap-2.5 px-3.5 pb-3 pt-3", contextShown && "border-t border-hairline/40")}>
+            <section data-chat-usage-account className={cn("flex flex-col gap-2.5 px-3.5 pb-3 pt-3", (contextShown || backgroundShown) && "border-t border-hairline/40")}>
               {accountName && <p className="truncate text-[13px] font-medium text-ink">{accountName}</p>}
               <AccountUsage provider={provider} now={now} resting={resting} />
             </section>

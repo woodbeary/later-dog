@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlanProvider } from "./PlanUsage";
+import type { ChatBackground } from "./ChatBackgroundWork";
+import type { BackgroundRow } from "@/lib/background-work";
 
 vi.mock("@/state/store", () => ({ api: vi.fn() }));
 
@@ -17,9 +19,9 @@ const account = (weekly: number, fiveHour = 0): PlanProvider => ({
 
 let host: HTMLDivElement;
 let root: Root;
-const render = async (provider: PlanProvider, resting?: { until: string }, reading = chatContextReading({ tokens: 10_000, window: 200_000 })) => {
+const render = async (provider: PlanProvider, resting?: { until: string }, reading = chatContextReading({ tokens: 10_000, window: 200_000 }), background?: ChatBackground) => {
   await act(async () => root.render(createElement(ChatUsageButton, {
-    mark: "M", title: "Usage", reading, threadId: "t", accountName: null, provider, resting, now: 0, onOpen: () => {}, onSeeAll: () => {},
+    mark: "M", title: "Usage", reading, threadId: "t", accountName: null, provider, resting, now: 0, background, onOpen: () => {}, onSeeAll: () => {},
   })));
   return host.querySelector("[data-chat-usage]");
 };
@@ -49,5 +51,32 @@ describe("the composer's usage ring", () => {
   it("shows while the account rests or the chat's context is nearly full", async () => {
     expect(await render(account(10), { until: "2026-11-17T15:00:00Z" })).not.toBeNull();
     expect(await render(account(10), undefined, chatContextReading({ tokens: 160_000, window: 200_000 }))).not.toBeNull();
+  });
+
+  it("shows while background work goes on and lists it with open and stop", async () => {
+    const rows: BackgroundRow[] = [
+      { id: "job:j1", kind: "job", title: "Fix login", status: "running", at: 0, open: { to: "job", jobId: "j1" }, stop: { kind: "job", jobId: "j1" } },
+      { id: "teammate:fido:", kind: "teammate", title: "Fido", status: "needsYou", at: 0, open: { to: "dog", botId: "fido" } },
+      { id: "task:t2", kind: "task", title: "Old task", status: "finished", at: 0, open: { to: "task", botId: "rex", threadId: "t2" } },
+    ];
+    const open = vi.fn();
+    const stop = vi.fn(async () => {});
+    const button = await render(account(10), undefined, undefined, { rows, going: 2, open, stop });
+    expect(button).not.toBeNull();
+    expect(button?.getAttribute("data-chat-background-going")).toBe("2");
+    await act(async () => (button as HTMLButtonElement).click());
+    const section = host.querySelector("[data-chat-background]");
+    expect(section?.textContent).toContain("Background work");
+    expect([...host.querySelectorAll("[data-background-row]")].map((row) => row.getAttribute("data-status"))).toEqual(["running", "needsYou", "finished"]);
+    expect(host.querySelectorAll("[data-background-stop]")).toHaveLength(1);
+    await act(async () => (host.querySelector("[data-background-stop]") as HTMLButtonElement).click());
+    expect(stop).toHaveBeenCalledWith(rows[0]);
+    await act(async () => (host.querySelector("[data-background-row=teammate] button") as HTMLButtonElement).click());
+    expect(open).toHaveBeenCalledWith(rows[1]);
+  });
+
+  it("stays hidden when the only background work has finished", async () => {
+    const rows: BackgroundRow[] = [{ id: "task:t2", kind: "task", title: "Old task", status: "finished", at: 0 }];
+    expect(await render(account(10), undefined, undefined, { rows, going: 0, open: () => {}, stop: async () => {} })).toBeNull();
   });
 });
