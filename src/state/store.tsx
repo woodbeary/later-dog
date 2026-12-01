@@ -152,7 +152,8 @@ export interface ConnectorCardData {
 }
 
 export interface SecretRequestCardData {
-  target: import("../../shared/credential-request").CredentialTargetId;
+  target: import("../../shared/credential-request").SecretCardTarget;
+  vaultName?: string;
   label: string;
   description: string;
   placeholder: string;

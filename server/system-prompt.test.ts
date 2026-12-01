@@ -19,7 +19,6 @@ import {
   COMPOSIO_PROMPT,
   composioSystemPrompt,
   customMcpPrompt,
-  CREDENTIAL_PROMPT,
   LEARN_PROMPT,
   PROFILE_PROMPT,
   PROPOSAL_RESULT_PROMPT,
@@ -187,7 +186,7 @@ describe("buildSystemPrompt", () => {
   });
 
   it("always tells the dog to talk to the person as you, not about the user, and not to itself", () => {
-    expect(VOICE_PROMPT).toContain('Talk to them as "you";');
+    expect(VOICE_PROMPT).toContain('Talk to them as "you", like a warm, clear friend');
     expect(voicePrompt("Sam").match(/use (?:their name|it) when it helps/g)).toHaveLength(1);
     expect(VOICE_PROMPT).toContain('say "the person" only because they are written to you');
     expect(VOICE_PROMPT).toContain("rather than narrating your reasoning");
@@ -303,7 +302,7 @@ describe("computerPrompt", () => {
 
 describe("shared sentences", () => {
   it("each begins with one space so they concatenate onto the persona line", () => {
-    for (const sentence of [COMPOSIO_PROMPT, CREDENTIAL_PROMPT, ROUTINE_PROMPT, ROUTINE_EXECUTION_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT]) {
+    for (const sentence of [COMPOSIO_PROMPT, ROUTINE_PROMPT, ROUTINE_EXECUTION_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT]) {
       expect(sentence.startsWith(" ")).toBe(true);
       expect(sentence.startsWith("  ")).toBe(false);
     }
@@ -344,8 +343,6 @@ describe("shared sentences", () => {
     expect(all.split(PROPOSAL_RESULT_PROMPT.trim()).length - 1).toBe(1);
     for (const prompt of [PROFILE_PROMPT, ROUTINE_PROMPT, LEARN_PROMPT]) expect(prompt).not.toContain("Full Access does not grant");
     expect(buildSystemPrompt("p", "", [{ id: "recall", label: "Recall", text: " Search." }]).stable).not.toContain("Full Access does not grant");
-    expect(CREDENTIAL_PROMPT).toContain("secure credential request");
-    expect(CREDENTIAL_PROMPT).not.toContain("applied immediately");
   });
 });
 
