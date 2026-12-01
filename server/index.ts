@@ -133,6 +133,7 @@ import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
 import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
+import { installTaskReturns } from "./laterdog/task-returns.ts";
 import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
 import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageReached, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
@@ -835,6 +836,7 @@ import { createTurnTiming } from "./laterdog/turn-timing.ts";
 import { createTurnPhases, earlySnapshot, type EarlySnapshot } from "./laterdog/turn-head-start.ts";
 import { engineWaitEvent } from "./laterdog/engine-waiting.ts";
 import { watchEventLoop } from "./laterdog/loop-watch.ts";
+import { createHoldProfiler } from "./laterdog/hold-profile.ts";
 import { keepWarm } from "./laterdog/keep-warm.ts";
 import { instanceTouchedBy } from "./laterdog/snapshot-cache.ts";
 import { createEmailMeRoute } from "./routes/email-me.ts";
@@ -1026,7 +1028,7 @@ import { NEW_TASK_MS, publishNewTaskFolders } from "./laterdog/task-machine-fold
 import { seedNewDogFolder, type NewDogFolderSeed } from "./laterdog/new-folder-seed.ts";
 import { alwaysRefused } from "./laterdog/hard-refusals.ts";
 import { claudeSignInRefresh } from "./laterdog/claude-sign-in-refresh.ts";
-import { poolChosen, poolEngineOpener, poolService, poolSetting, savePoolSetting } from "./laterdog/pool-opener.ts";
+import { earlyPool, poolAvoided, poolChosen, poolEngineOpener, poolService, poolSetting, savePoolSetting } from "./laterdog/pool-opener.ts";
 import { createEnginePoolRoutes } from "./routes/engine-pool.ts";
 
 const mountedFolderLayout = mountedWorkFolders();
@@ -1196,7 +1198,8 @@ const turnPhases = createTurnPhases({ log: (line) => console.log(line) });
 keepSkillsPrompts(join(DATA_DIR, "skills-prompts.json"));
 const startPhases = createTurnPhases({ log: (line) => console.log(line), name: "server start" });
 startPhases.begin("boot");
-if (CLOUD_HOME) watchEventLoop({ log: (line) => console.warn(line), context: () => turnPhases.current() });
+const holdProfiler = createHoldProfiler({ log: (line) => console.warn(line) });
+if (CLOUD_HOME) watchEventLoop({ log: (line) => { console.warn(line); holdProfiler.heard(line); }, context: () => turnPhases.current() });
 let coordinatorSetting: CoordinatorSetting = readCoordinatorSetting(DATA_DIR);
 const capabilitySigner = CLOUD_HOME ? turnCapabilitySigner({ home: CLOUD_HOME.machineId, bootstrapSecret: CLOUD_HOME.bootstrapSecret }) : null;
 const objectQueue = CLOUD_HOME ? new ObjectQueue({ origin: CLOUD_HOME.publicOrigin, home: CLOUD_HOME.machineId, bootstrapSecret: CLOUD_HOME.bootstrapSecret }) : null;
@@ -5648,6 +5651,7 @@ function handoffLine(root: RoomHandoff, name: string): void {
 }
 
 const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
+  stopping: () => companyShutdown,
   needsYou: (node) => syncDelegatedNeedsYou(node),
   longWork: handoffLongWork,
   continued: (old, _root, end) => handoffLine(old, autoContinuedLine(end, roomHandoffLimits(cfg).idleMs)),
@@ -10385,6 +10389,7 @@ async function startTurn(
       turnPhases.mark(threadId, "connections");
       const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       const poolTurn = instance.driverKind === "claudeAgent" && poolChosen(DATA_DIR, bot.id);
+      if (poolTurn && !poolAvoided(bot.id, threadId)) earlyPool.start(bot.id, threadId);
       const poolFolders = worksInWorkspace && poolTurn && await mountedFolderGate.answers(workspaceDir(bot.id));
       if (worksInWorkspace && poolTurn) {
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
@@ -15486,6 +15491,8 @@ INTERNAL_ROUTES.push(createPhoneToolRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   request: (job, capability, sender) => usePhone(job, capability as InternalCapability, sender),
 }));
+const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line),
+  resume: (botId, parentThreadId, text, line, settled) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); markInternalTurn(parentThreadId); return startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled }); } });
 INTERNAL_ROUTES.push(createDogTaskRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),
@@ -15497,14 +15504,15 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
       threadStarters.set(task.threadId, openerFrom(threadId));
       return task.threadId;
     },
-    run: (taskThreadId, instruction) => startTurn(sender.id, instruction, { threadId: taskThreadId }),
+    run: (taskThreadId, instruction, onSettled) => startTurn(sender.id, instruction, { threadId: taskThreadId, onTurnSettled: onSettled }),
   }),
+  returns: taskReturns,
 }));
 const swarms = installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {
-  stopSwarms: (botId, threadId) => swarms.stopFrom(botId, threadId),
+  stopSwarms: (botId, threadId) => { taskReturns.stopFrom(botId, threadId); return swarms.stopFrom(botId, threadId); },
   childTasks: (botId, threadId) => store.tasks(botId)
     .filter((task) => !task.archivedAt && task.openedBy?.kind === "work" && task.openedBy.botId === botId && task.openedBy.threadId === threadId)
     .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), personWrote: store.messagesTail(task.threadId, 200).messages.filter((message) => message.role === "user").length > 1 })),

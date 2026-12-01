@@ -39,6 +39,32 @@ describe("addressed room request tree", () => {
     expect(child.status).toBe("completed");
     expect(hooks.run).toHaveBeenCalledTimes(2);
   }));
+  it("leaves a handoff whose turn fails while later.dog stops to the next start, which records the restart, whichever comes first", () => fixture(async (engine, hooks, file) => {
+    for (const ending of ["failed", "threw"] as const) {
+      let stopping = false;
+      let finish: () => void = () => {};
+      hooks.stopping = () => stopping;
+      hooks.run = vi.fn(() => new Promise<HandoffRunResult>((resolve, reject) => {
+        finish = () => ending === "failed" ? resolve({ ok: false, text: "engine closed" }) : reject(new Error("engine closed"));
+      }));
+      const child = engine.enqueue({ botId: "chief", threadId: `chief-${ending}` }, `turn-${ending}`, undefined, { botId: "lead", threadId: `lead-${ending}` }, ending, "Build it").node;
+      engine.tick(); await flush();
+      expect(child.status).toBe("running");
+      stopping = true;
+      finish(); await flush(); await flush();
+      expect(child.status).toBe("running");
+      expect(child.endedBy).toBeUndefined();
+      const restarted = new RoomHandoffs(file, { ...hooks, stopping: () => false }); restarted.tick();
+      expect(restarted.nodes.get(child.id)?.endedBy).toBe("restart");
+    }
+  }));
+  it("ends a handoff whose turn fails while later.dog keeps running as a problem", () => fixture(async (engine, hooks) => {
+    hooks.stopping = () => false;
+    hooks.run = vi.fn(async () => ({ ok: false, text: "engine closed" }));
+    const child = engine.enqueue({ botId: "chief", threadId: "chief-chat" }, "turn", undefined, { botId: "lead", threadId: "lead-chat" }, "build", "Build it").node;
+    engine.tick(); await flush(); await flush();
+    expect(child.endedBy).toBe("problem");
+  }));
   it("never leaves a handoff waiting with nothing under it: it resumes its dog instead", () => fixture(async (engine, hooks) => {
     const source = { botId: "chief", threadId: "chief-chat" };
     const child = engine.enqueue(source, "turn", undefined, { botId: "builder", threadId: "builder-chat" }, "build", "Build it").node;

@@ -18,7 +18,13 @@ export type StartTasksInput = z.infer<typeof startTasksInput>;
 
 export interface TaskStarter {
   open(title: string, openedBy: TaskOpenedBy, machine?: MachineSize): string | null;
-  run(threadId: string, instruction: string): Promise<unknown>;
+  run(threadId: string, instruction: string, onSettled?: () => void): Promise<unknown>;
+}
+
+export interface TaskReturnHooks {
+  started(task: { botId: string; parentThreadId: string; threadId: string; title: string }): void;
+  settled(threadId: string): void;
+  forget(threadId: string): void;
 }
 
 export interface StartedTasks {
@@ -38,6 +44,7 @@ export async function startTasks(
   fromThreadId: string,
   input: StartTasksInput,
   now = Date.now(),
+  returns?: TaskReturnHooks,
 ): Promise<StartedTasks> {
   const result: StartedTasks = { started: [], failed: [] };
   for (const task of input.tasks) {
@@ -46,10 +53,12 @@ export async function startTasks(
       result.failed.push({ title: task.title, error: "it couldn't be opened" });
       continue;
     }
+    returns?.started({ botId: dog.id, parentThreadId: fromThreadId, threadId, title: task.title });
     try {
-      await starter.run(threadId, task.instruction);
+      await starter.run(threadId, task.instruction, returns ? () => returns.settled(threadId) : undefined);
       result.started.push({ threadId, title: task.title });
     } catch (error) {
+      returns?.forget(threadId);
       result.failed.push({ title: task.title, error: error instanceof Error ? error.message : String(error) });
     }
   }
@@ -62,7 +71,7 @@ export function startedWords(result: StartedTasks): string {
   const lines: string[] = [];
   if (result.started.length) {
     const count = result.started.length === 1 ? "a task" : `${result.started.length} tasks`;
-    lines.push(`Started ${count}: ${quoted(result.started)}. Each works in its own conversation of yours and shows in the person's Tasks list, where they follow it, answer it and mark it done. Its replies stay there, not here. Tell the person in a sentence what you started.`);
+    lines.push(`Started ${count}: ${quoted(result.started)}. Each works in its own conversation of yours and shows in the person's Tasks list, where they follow it, answer it and mark it done. When each one finishes, its result comes back here and you pass it on to the person. Tell the person in a sentence what you started, then stop; don't wait for or check on the tasks.`);
   }
   if (result.failed.length) {
     lines.push(`Couldn't start ${quoted(result.failed)}: ${result.failed.map((task) => task.error).join("; ")}. Do that work here instead.`);

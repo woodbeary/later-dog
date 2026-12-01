@@ -41,7 +41,7 @@ describe("a dog starting tasks of its own", () => {
     ]);
     expect(ran).toEqual([{ threadId: "task-1", instruction: "Find flights to Tokyo for Nov 12-19." }, { threadId: "task-2", instruction: "Find a hotel near Shibuya." }]);
     expect(result).toEqual({ started: [{ threadId: "task-1", title: "Book the flights" }, { threadId: "task-2", title: "Find a hotel" }], failed: [] });
-    expect(startedWords(result)).toBe("Started 2 tasks: “Book the flights”, “Find a hotel”. Each works in its own conversation of yours and shows in the person's Tasks list, where they follow it, answer it and mark it done. Its replies stay there, not here. Tell the person in a sentence what you started.");
+    expect(startedWords(result)).toBe("Started 2 tasks: “Book the flights”, “Find a hotel”. Each works in its own conversation of yours and shows in the person's Tasks list, where they follow it, answer it and mark it done. When each one finishes, its result comes back here and you pass it on to the person. Tell the person in a sentence what you started, then stop; don't wait for or check on the tasks.");
   });
 
   it("says which tasks couldn't start and why, so the dog does that work itself", async () => {
