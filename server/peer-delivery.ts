@@ -1,7 +1,7 @@
 
 import { clip } from "./peer-roster.ts";
 
-export type PeerDeliveryOutcome = "queued" | "injected" | "failed";
+export type PeerDeliveryOutcome = "queued" | "started" | "injected" | "failed";
 
 export interface PeerDeliveryReceipt {
   botId: string;
@@ -25,4 +25,9 @@ export function peerDeliveryReceipt(receipt: PeerDeliveryReceipt): PeerDeliveryR
     ...(receipt.requestId ? { requestId: receipt.requestId } : {}),
     ...(receipt.threadId ? { threadId: receipt.threadId } : {}),
   };
+}
+
+export function startedReceipts(receipts: readonly PeerDeliveryReceipt[], started: (requestId: string) => boolean): PeerDeliveryReceipt[] {
+  return receipts.map((receipt) => receipt.outcome !== "queued" || !receipt.requestId || !started(receipt.requestId) ? receipt
+    : peerDeliveryReceipt({ ...receipt, outcome: "started", detail: `${receipt.botName ?? "The teammate"} started on it now` }));
 }

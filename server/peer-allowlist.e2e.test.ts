@@ -188,7 +188,7 @@ describe("peer allow-list", () => {
       );
       const openAsk = await ask(patch.id, "Patch, still there?");
       expect(openAsk.status).toBe(200);
-      expect(openAsk.body.receipts).toEqual([expect.objectContaining({ botId: patch.id, outcome: "queued" })]);
+      expect(openAsk.body.receipts).toEqual([expect.objectContaining({ botId: patch.id, outcome: "started" })]);
 
       expect((await api("PATCH", `/api/bots/${asker.id}`, { peers: [quill.id] })).status).toBe(200);
       expect(await peerNames(asker.id, token)).toEqual(["Quill"]);

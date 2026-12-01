@@ -84,7 +84,8 @@ export function QuietLine({
 }) {
   const body = "flex max-w-full items-center justify-center gap-1.5 rounded-md px-1.5 py-0.5 text-[13px] leading-[18px] text-ink-secondary";
   return (
-    <div data-quiet-line={kind ?? ""} className="flex w-full flex-wrap items-center justify-center gap-x-1">
+    <div data-quiet-line={kind ?? ""} className={after ? "grid w-full grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-x-1" : "flex w-full flex-wrap items-center justify-center gap-x-1"}>
+      {after && <span aria-hidden="true" />}
       {onClick ? (
         <button
           type="button"
@@ -100,7 +101,7 @@ export function QuietLine({
       ) : (
         <div title={title} className={cn(body, className)}>{children}</div>
       )}
-      {after}
+      {after && <span data-quiet-after="" className="flex min-w-0 items-center justify-self-start">{after}</span>}
     </div>
   );
 }

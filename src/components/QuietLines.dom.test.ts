@@ -198,6 +198,21 @@ it("says what a waiting exchange is waiting on", async () => {
   expect(host.querySelector("[data-exchange-waiting]")?.textContent).toBe("Waiting for Patch");
 });
 
+it("keeps a line with a details toggle centred on its words, with the toggle balanced on the other side", async () => {
+  await draw([sentTo(record({ status: "running" }))]);
+  const line = host.querySelector("[data-quiet-line]")!;
+  expect(line.classList.contains("grid")).toBe(true);
+  expect(line.classList.contains("grid-cols-[1fr_minmax(0,auto)_1fr]")).toBe(true);
+  expect(line.children).toHaveLength(3);
+  expect(line.children[0]!.getAttribute("aria-hidden")).toBe("true");
+  expect(line.children[0]!.textContent).toBe("");
+  expect(line.children[1]!.querySelector("[data-exchange-name]")?.textContent).toBe("Scout");
+  expect(line.children[2]!.querySelector("[data-exchange-toggle]")).not.toBeNull();
+  await draw([sentTo(undefined)]);
+  expect(host.querySelector("[data-quiet-line]")!.classList.contains("justify-center")).toBe(true);
+  expect(host.querySelector("[data-quiet-line]")!.children).toHaveLength(1);
+});
+
 it("an old record with no handoff on the wire keeps the plain line with no details toggle", async () => {
   await draw([sentTo(undefined)]);
   expect(host.querySelector("[data-exchange-toggle]")).toBeNull();

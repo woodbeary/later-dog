@@ -351,7 +351,7 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
   for (const brief of briefs) expect(leadTurns.every((turn: any) => !turn.system.includes(brief))).toBe(true);
   const receipts = sendReceipts(f, f.chief.id);
   expect(receipts.map((receipt: any) => receipt.threadId)).toEqual([main, main, main]);
-  for (const receipt of receipts) expect(receipt.detail).toBe("sent to Engineering lead's conversation; it runs after anything still running there");
+  for (const receipt of receipts) expect(receipt).toMatchObject({ outcome: "started", detail: "Engineering lead started on it now" });
   const chips = (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.comm?.withBotId === f.lead.id && message.comm.direction === "to");
   expect(chips.filter((message: any) => message.tool?.name === "Sent to Engineering lead")).toHaveLength(3);
 }, { FAKE_CLAUDE_VERSION: "2.1.270" }), 90_000);
@@ -471,7 +471,7 @@ it.each<[string, Record<string, unknown>, string]>([
   expect(repeated.content[0].text).toContain(refusal);
   if (how === "finished") expect(results[2].content[0].text).toContain("Only use rework=true for concrete additional work.");
   const [first, again] = [sent, rerun].map((result: any) => JSON.parse(result.content[0].text).receipts[0]);
-  expect(again).toMatchObject({ outcome: "queued", threadId: first.threadId });
+  expect(again).toMatchObject({ outcome: "started", threadId: first.threadId });
   expect(again.requestId).not.toBe(first.requestId);
   expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).map((turn: any) => turn.threadId)).toEqual([first.threadId, first.threadId]);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The suite is green")).toBe(true);

@@ -286,7 +286,7 @@ describe("coordinate_bots on a teammate", () => {
       const token = await heldTurn(pm, "Hand it to QA.");
       const sent = await api("POST", "/api/internal/coordinate-bots", { botIds: [qa.id], message: "Test it." }, token);
       expect(sent.status).toBe(200);
-      expect(sent.body.receipts).toEqual([expect.objectContaining({ botId: qa.id, outcome: "queued" })]);
+      expect(sent.body.receipts).toEqual([expect.objectContaining({ botId: qa.id, outcome: "started" })]);
       expect((await messages(pm.threadId)).some((message) => message.card?.tool === "delegate_bot")).toBe(false);
       release(pm.threadId);
       await expect.poll(async () => (await botState(pm.id)).busy, { timeout: 15_000 }).toBe(false);
@@ -317,7 +317,7 @@ describe("coordinate_bots on a teammate", () => {
       } else {
         const sent = await pending;
         expect(sent.status).toBe(200);
-        expect(sent.body.receipts).toEqual([expect.objectContaining({ botId: qa.id, outcome: "queued" })]);
+        expect(sent.body.receipts).toEqual([expect.objectContaining({ botId: qa.id, outcome: "started" })]);
         expect(handoffs().find(n => n.botId === qa.id)).toMatchObject({ approvalGranted: true });
       }
       release(pm.threadId);
