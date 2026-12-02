@@ -207,9 +207,12 @@ describe("a home that serves while the rest comes back", () => {
     expect(readFileSync(join(target, LATER_LOG), "utf8")).toBe("event 39\n".repeat(50));
     expect(restoring.pending().size).toBeGreaterThan(30);
     const session = "0b8c0a0e-1111-4222-8333-444455556666";
-    const sessionWait = restoredFirst(archiver, restoring).restoreSessions([session]);
+    const waits: string[] = [];
+    let clock = 0;
+    const sessionWait = restoredFirst(archiver, restoring, (line: string) => waits.push(line), () => (clock += 1_000)).restoreSessions([session]);
     served.open();
     await sessionWait;
+    expect(waits).toEqual(["restore of engine sessions waited 1000 ms for the home's file restore to bring back 1 file(s) first"]);
     expect(readFileSync(join(target, ".laterdog/providers/claude-a/projects/p", `${session}.jsonl`), "utf8")).toBe("a session");
     await restoring.done;
     await served.close();

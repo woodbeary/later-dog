@@ -110,6 +110,8 @@ async function diskFree(root) {
   return Number(disk.bavail) * Number(disk.bsize);
 }
 
+export const SLOW_RESTORE_MS = 1_000;
+
 export function createArchiver({ root, store, owner = null, log = () => {}, now = Date.now, canRemove = async () => true, archiveCodexSessions = false, previousBackupSecret=process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, freeBytes = () => diskFree(root) }) {
   let index = null;
   const highQueue = [];
@@ -136,8 +138,14 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     drain();
   });
 
+  let indexLoadMs = null;
   const load = async () => {
-    if (!index) index = parseIndex(await store.archiveIndex());
+    if (!index) {
+      const began = now();
+      index = parseIndex(await store.archiveIndex());
+      indexLoadMs = now() - began;
+      log(`archive index loaded in ${indexLoadMs} ms (${Object.keys(index.entries).length} entries)`);
+    }
     return index;
   };
 
@@ -290,19 +298,33 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     }
   };
 
-  const restore = (needles, exactPaths = null) => restoreMatching((path) => exactPaths
+  const restore = (needles, exactPaths = null) => timedRestore(exactPaths ? "chat logs" : "matching files", (path) => exactPaths
     ? exactPaths.includes(path)
     : needles.filter((needle) => typeof needle === "string" && NEEDLE.test(needle)).some((needle) => path.includes(needle)));
 
   const restoreSessions = (sessions) => {
     const wanted = new Set(sessions.filter((session) => typeof session === "string" && SESSION_ID.test(session)));
-    return restoreMatching((path) => wanted.has(sessionOf(path)));
+    return timedRestore("engine sessions", (path) => wanted.has(sessionOf(path)));
+  };
+
+  const timedRestore = async (what, wanted) => {
+    const asked = now();
+    const timing = { began: asked, loadMs: null };
+    const result = await restoreMatching(wanted, timing);
+    const took = now() - asked;
+    if (took >= SLOW_RESTORE_MS || timing.loadMs !== null) {
+      log(`restore of ${what} took ${took} ms: waited ${timing.began - asked} ms in the archive queue, ${timing.loadMs === null ? "index already loaded" : `loaded the index in ${timing.loadMs} ms`}, brought back ${result.restored} file(s), ${result.bytes} bytes`);
+    }
+    return result;
   };
 
   let restoresUnsaved = false;
 
-  const restoreMatching = (wanted) => serial(async () => {
+  const restoreMatching = (wanted, timing) => serial(async () => {
+    timing.began = now();
+    const loadedBefore = indexLoadMs;
     const current = await load();
+    if (indexLoadMs !== loadedBefore) timing.loadMs = indexLoadMs;
     const matches = Object.entries(current.entries).filter(([path]) => wanted(path));
     let restored = 0;
     let bytes = 0;
@@ -372,7 +394,9 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     return { files, bytes, paths, sessions, ...counts };
   }, "high");
 
-  return { archive, restore, restoreSessions, status, previousBackup: previousBackupHandler(store,previousBackupSecret) };
+  const loadIndex = () => serial(load, "high").then(() => undefined);
+
+  return { archive, restore, restoreSessions, status, loadIndex, previousBackup: previousBackupHandler(store,previousBackupSecret) };
 }
 
 function authorized(request, token) {

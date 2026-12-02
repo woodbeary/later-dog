@@ -197,6 +197,7 @@ export type LogArchiveBridge = {
   restoreContaining?(needles: string[]): Promise<{ restored: number; failed: number }>;
 };
 
+export const SLOW_SAVED_LOGS_MS = 1_000;
 export const ARCHIVE_CALL_MS = 120_000;
 export const ARCHIVE_CALL_MS_PER_MB = 2000;
 export const ARCHIVE_CALL_MAX_MS = 30 * 60_000;
@@ -426,16 +427,25 @@ export class LogArchiveCoordinator {
       this.touch(id);
       try {
         if (!await this.roomFor(id)) throw new NoRoom();
+        const asked = this.now();
         return await this.gate(id, async () => {
           if (!current()) return false;
+          const began = this.now();
           await this.options.bridge.restore(threadLogPaths(id));
+          const logsAt = this.now();
           for (;;) {
             const sessions = this.sessionsOf(id);
             await this.holding(sessions, async () => {
               if (sessions.length) await this.options.bridge.restoreSessions(sessions);
             });
             if (!current()) return false;
-            if (this.sessionsOf(id).join() === sessions.join()) return true;
+            if (this.sessionsOf(id).join() === sessions.join()) {
+              const done = this.now();
+              if (done - asked >= SLOW_SAVED_LOGS_MS) {
+                this.report(`${id.slice(0, 8)} saved logs took ${done - asked} ms: ${began - asked} ms waiting for this chat's turn, ${logsAt - began} ms for its logs, ${done - logsAt} ms for ${sessions.length} engine session(s)`);
+              }
+              return true;
+            }
           }
         });
       } catch (error) {

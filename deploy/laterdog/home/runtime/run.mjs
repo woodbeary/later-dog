@@ -164,8 +164,9 @@ async function main() {
     const clear = await fileIsUnopened(file, { asOwner: dogOwner(), launcherPid: launcher.pid, maxDescriptors: 50_000 });
     return clear && launcher === child && launcher.exitCode === null && launcher.signalCode === null;
   } }) : null;
-  const archive = archiver ? await serveArchive(restoring ? restoredFirst(archiver, restoring) : archiver, { token: environment.LATERDOG_CLOUD_ARCHIVE_TOKEN = randomBytes(32).toString("hex") }) : null;
+  const archive = archiver ? await serveArchive(restoring ? restoredFirst(archiver, restoring, log) : archiver, { token: environment.LATERDOG_CLOUD_ARCHIVE_TOKEN = randomBytes(32).toString("hex") }) : null;
   if (archive) environment.LATERDOG_CLOUD_ARCHIVE_URL = archive.url;
+  if (archiver) void archiver.loadIndex().catch((error) => log(`archive index not loaded early: ${error.message}`));
   delete environment.LATERDOG_STATE_URL;
   delete environment.LATERDOG_STATE_TOKEN;
   delete environment.LATERDOG_SYNC_INTERVAL_MS;

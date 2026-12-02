@@ -264,3 +264,20 @@ it("rotates orphan log sweeps across threadLimit without starving later orphans"
   await coordinator.scan();
   expect(ids.map(id => existsSync(join(f.root, threadLogPaths(id)[0])))).toEqual([false, false, false]);
 });
+
+it("says where the time went when a chat's saved logs are slow to come back", async () => {
+  const f = await fixture();
+  put(f.root);
+  await f.archiver.archive([PATH]);
+  let clock = 0;
+  const bridge = { ...f.bridge, async restore(paths: string[]) { clock += 1_200; return f.bridge.restore(paths); } };
+  const reports: string[] = [];
+  const coordinator = new LogArchiveCoordinator({ root: f.root, bridge, threads: () => [ID], idle: () => true, retryMs: 5, now: () => clock, report: message => reports.push(message) });
+  expect(await coordinator.beforeTurn(ID, () => true)).toBe(true);
+  expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
+  expect(reports).toEqual(["thread-1 saved logs took 1200 ms: 0 ms waiting for this chat's turn, 1200 ms for its logs, 0 ms for 0 engine session(s)"]);
+  clock = 0;
+  const quick = new LogArchiveCoordinator({ root: f.root, bridge: f.bridge, threads: () => [ID], idle: () => true, retryMs: 5, now: () => clock, report: message => reports.push(message) });
+  expect(await quick.beforeTurn(ID, () => true)).toBe(true);
+  expect(reports).toHaveLength(1);
+});
