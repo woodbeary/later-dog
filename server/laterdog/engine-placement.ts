@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dogFiles } from "./dog-mounts.ts";
+import { withinOr } from "./kept-answers.ts";
+import { MOUNTED_FOLDER_ANSWER_MS } from "./mounted-folder-gate.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { killCliTree, registerTreeStopper } from "../procs.ts";
 import { homedir } from "node:os";
@@ -323,10 +325,10 @@ export const BOT_FOLDER_TOTAL_BYTES = 64 * 1024 * 1024;
 
 const botFolderPath = (dataDir: string, botId: string) => /^[A-Za-z0-9_-]{1,128}$/.test(botId) ? join(resolve(dataDir), "workspaces", botId) : null;
 
-export async function botFolderPresent(dataDir: string, botId: string): Promise<boolean> {
+export async function botFolderPresent(dataDir: string, botId: string, waitMs = MOUNTED_FOLDER_ANSWER_MS): Promise<boolean> {
   const path = botFolderPath(dataDir, botId);
   if (!path) return false;
-  try { return (await dogFiles.lstat(path))?.isDirectory() === true; } catch { return false; }
+  return withinOr(dogFiles.lstat(path).then((found) => found?.isDirectory() === true), waitMs, () => false);
 }
 
 export function botFolderRoot(dataDir: string, botId: string, cwd: string, configDir: string, stagingDir: string, present: boolean): EngineFileRoot | null {

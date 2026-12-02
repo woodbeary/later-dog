@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 
 import { dogFoldersMounted, mountGuard } from "./laterdog/dog-mounts.ts";
+import type { MountGuard } from "./laterdog/mount-guard.ts";
 import { MOUNTED_FOLDER_ANSWER_MS } from "./laterdog/mounted-folder-gate.ts";
 import * as skillFunctions from "./skills.ts";
 import { migrateBotSkillsToLibrary } from "./skills-library-migration.ts";
@@ -38,6 +39,7 @@ interface Pending {
 }
 
 const POOL = 4;
+const helperStopped = () => Object.assign(new Error("The skills helper stopped."), { code: "EIO" });
 const idle: Worker[] = [];
 const busy = new Map<Worker, Pending>();
 let sequence = 0;
@@ -65,7 +67,7 @@ function spawn(): Worker {
     busy.delete(worker);
     const at = idle.indexOf(worker);
     if (at >= 0) idle.splice(at, 1);
-    pending?.reject(Object.assign(new Error("The skills helper stopped."), { code: "EIO" }));
+    pending?.reject(helperStopped());
   };
   worker.on("error", lost);
   worker.on("exit", lost);
@@ -93,24 +95,33 @@ function withoutHook(op: SkillOp, args: unknown[]): { plain: unknown[]; onApplie
   return { plain: args };
 }
 
-export async function skillsCall<K extends SkillOp>(botId: string, op: K, ...args: Args<K>): Promise<Result<K>> {
-  if (!dogFoldersMounted()) return (skills[op] as unknown as (...inner: Args<K>) => Result<K>)(...args);
-  const { plain, onApplied } = withoutHook(op, args);
-  let started: { worker: Worker; work: Promise<Result<K>> } | undefined;
-  try {
-    return await mountGuard.run(workspaceDir(botId), () => {
-      started = onThread(op, plain, onApplied);
-      return started.work;
-    });
-  } catch (error) {
-    if (started && busy.has(started.worker)) {
-      busy.delete(started.worker);
-      void started.work.catch(() => {});
-      void started.worker.terminate();
+export function createSkillsCall(guard: Pick<MountGuard, "run">) {
+  return async function skillsCall<K extends SkillOp>(botId: string, op: K, ...args: Args<K>): Promise<Result<K>> {
+    if (!dogFoldersMounted()) return (skills[op] as unknown as (...inner: Args<K>) => Result<K>)(...args);
+    const { plain, onApplied } = withoutHook(op, args);
+    let started: { worker: Worker; work: Promise<Result<K>> } | undefined;
+    try {
+      return await guard.run(workspaceDir(botId), () => {
+        started = onThread(op, plain, onApplied);
+        return started.work;
+      });
+    } catch (error) {
+      if (started) stopHelper(started.worker, started.work);
+      throw error;
     }
-    throw error;
-  }
+  };
 }
+
+function stopHelper(worker: Worker, work: Promise<unknown>): void {
+  const pending = busy.get(worker);
+  if (!pending) return;
+  busy.delete(worker);
+  void work.catch(() => {});
+  void worker.terminate();
+  pending.reject(helperStopped());
+}
+
+export const skillsCall = createSkillsCall(mountGuard);
 
 export function skillWorkers(): number {
   return idle.length + busy.size;

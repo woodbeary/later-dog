@@ -204,7 +204,23 @@ describe("many dogs' folders answering at once", () => {
     expect(guard.isDown(`${ROOT}/queued`)).toBe(false);
     expect(await first).toBe("ok");
     expect(await guard.run(`${ROOT}/queued/c`, () => fast("now"))).toBe("now");
-    expect(lines).toEqual([]);
+    expect(lines).toEqual([expect.stringMatching(/^mount guard: 1 call waited 0\.06 s for a turn and got none, the last on \/mnt\/dogs\/queued; 1 of 12 file threads are held, the longest for 0 s on \/mnt\/dogs\/queued$/)]);
+  });
+
+  it("says which call has held a file thread longest when calls keep getting no turn, once a minute at most", async () => {
+    const lines: string[] = [];
+    let clock = 1_000_000;
+    const guard = createMountGuard({ roots: () => [ROOT], timeoutMs: 20, queueMs: 30, threadsInAll: 2, coolMs: 1, now: () => clock, log: (line) => lines.push(line) });
+    await Promise.all(["a", "b"].map((dog) => guard.run(`${ROOT}/never-${dog}/f`, never).catch(() => "down")));
+    clock += 19 * 60_000;
+    const refusals = await Promise.all(["c", "d", "e"].map((dog) => guard.run(`${ROOT}/fine-${dog}/f`, fast).catch((error: unknown) => error)));
+    expect(refusals.every((refusal) => refusal instanceof MountBusy)).toBe(true);
+    clock += 61_000;
+    expect(await guard.run(`${ROOT}/fine-f/f`, fast).catch((error: unknown) => error)).toBeInstanceOf(MountBusy);
+    expect(lines.filter((line) => line.includes("for a turn"))).toEqual([
+      `mount guard: 1 call waited 0.03 s for a turn and got none, the last on ${ROOT}/fine-c; 2 of 2 file threads are held, the longest for 1140 s on ${ROOT}/never-a`,
+      `mount guard: 3 calls waited 0.03 s for a turn and got none, the last on ${ROOT}/fine-f; 2 of 2 file threads are held, the longest for 1201 s on ${ROOT}/never-a`,
+    ]);
   });
 
   it("says waking, not down, when the dog's computer is still starting, and lets it try again soon", async () => {
