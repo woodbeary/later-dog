@@ -57,6 +57,43 @@ describe("archive room and size", () => {
   });
 });
 
+describe("a turn whose saved logs are already back", () => {
+  it("answers at once without rewriting the index or waiting behind another chat's upload", async () => {
+    const root = folder();
+    const base = memory();
+    let writes = 0;
+    let release!: () => void;
+    let holding = false;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const store = { ...base,
+      async putArchiveIndex(next: unknown) { writes += 1; await base.putArchiveIndex(next); },
+      async putArchived(hash: string, bytes: Uint8Array) { if (holding) await held; await base.putArchived(hash, bytes); } };
+    put(root);
+    const archiver = createArchiver({ root, store });
+    expect(await archiver.archive([PATH])).toMatchObject({ archived: 1 });
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 1, failed: 0 });
+    const afterFirstRestore = writes;
+
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 0, failed: 0 });
+    expect(writes).toBe(afterFirstRestore);
+
+    const OTHER = ".laterdog/events/thread-999999.ndjson";
+    put(root, OTHER, "another chat");
+    holding = true;
+    const uploading = archiver.archive([OTHER]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const began = performance.now();
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 0, failed: 0 });
+    expect(performance.now() - began).toBeLessThan(500);
+    release();
+    expect(await uploading).toMatchObject({ archived: 1 });
+
+    rmSync(join(root, PATH));
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 1, failed: 0 });
+    expect(readFileSync(join(root, PATH), "utf8")).toBe("original transcript");
+  });
+});
+
 describe("verified cold archive", () => {
   it("round-trips the exact bytes after an archiver restart and preserves the remote copy", async () => {
     const root = folder();
