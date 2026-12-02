@@ -299,22 +299,9 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     return restoreMatching((path) => wanted.has(sessionOf(path)));
   };
 
-  const presentFile = (path) => lstat(join(root, path)).then((found) => found.isFile() && !found.isSymbolicLink(), () => false);
+  let restoresUnsaved = false;
 
-  const markedBack = (wanted) => {
-    if (!index) return null;
-    const matches = Object.entries(index.entries).filter(([path]) => wanted(path));
-    return matches.every(([, entry]) => entry.restoredAt) ? matches.map(([path]) => path) : null;
-  };
-
-  const restoreMatching = async (wanted) => {
-    const marked = markedBack(wanted);
-    if (!marked) return restoreQueued(wanted);
-    if ((await Promise.all(marked.map(presentFile))).every(Boolean)) return { restored: 0, bytes: 0, failed: 0, paths: [] };
-    return restoreQueued(wanted);
-  };
-
-  const restoreQueued = (wanted) => serial(async () => {
+  const restoreMatching = (wanted) => serial(async () => {
     const current = await load();
     const matches = Object.entries(current.entries).filter(([path]) => wanted(path));
     let restored = 0;
@@ -352,10 +339,12 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     index = next;
     counts.restoredFiles += restored;
     counts.restoredBytes += bytes;
-    if (marked) {
+    if (marked || restoresUnsaved) {
       try {
         await store.putArchiveIndex(next);
+        restoresUnsaved = false;
       } catch (error) {
+        restoresUnsaved = true;
         log(`could not record restored files: ${error.message}`);
       }
     }
