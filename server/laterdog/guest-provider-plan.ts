@@ -1,4 +1,6 @@
 import { realFolderPath } from "./dog-mounts.ts";
+import { withinOr } from "./kept-answers.ts";
+import { MOUNTED_FOLDER_ANSWER_MS } from "./mounted-folder-gate.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -38,8 +40,8 @@ function guestIntegrations(turn: SendTurnInput, proxy: string, socket: string) {
   return { integrations, mcp };
 }
 
-export async function guestProviderPlan(dataDir: string, driver: string, profile: GuestProviderProfile, turn: SendTurnInput, opener: EngineOpener) {
-  const turnCwd = turn.cwd ? await realFolderPath(turn.cwd) : undefined;
+export async function guestProviderPlan(dataDir: string, driver: string, profile: GuestProviderProfile, turn: SendTurnInput, opener: EngineOpener, folderWaitMs = MOUNTED_FOLDER_ANSWER_MS) {
+  const turnCwd = turn.cwd ? await withinOr(realFolderPath(turn.cwd), folderWaitMs, () => undefined) : undefined;
   if (turn.cwd && turnCwd === undefined) throw new Error("The selected working folder did not answer.");
   if (!turn.botId || !/^[\w-]{1,128}$/.test(turn.botId)) throw new Error("The engine needs a dog to select its computer.");
   if (!/^[\w-]{1,160}$/.test(turn.threadId)) throw new Error("The engine needs a valid chat identity.");

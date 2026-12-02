@@ -123,7 +123,7 @@ describe("server code that reads or writes a dog's mounted folder", () => {
       expect(claudeProject.physicalClaudePath(cwd)).toBe(cwd);
       expect(claudeProject.claudeSessionWorkspace(cwd, "/no-config", "11111111-2222-3333-4444-555555555555").physical).toBe(cwd);
     }
-    expect(await codex.codexComputerWorkspace(DATA_DIR, bot, "launch", task)).toBe(true);
+    expect(await codex.codexComputerWorkspace(DATA_DIR, bot, "launch", task)).toBe("inside");
     expect(touched).toEqual([]);
   });
 
