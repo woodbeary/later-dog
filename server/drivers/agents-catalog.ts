@@ -647,7 +647,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "send_voice_note",
     description:
-      "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said — no lists, links or markdown meant for screens. The same text becomes the note's visible caption and transcript, so the person can read or listen. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said — no lists, links or markdown meant for screens. The same text becomes the note's visible caption and transcript, so the person can read or listen. Use it for warmth, tone or emphasis a written line cannot carry, and whenever they ask to hear the answer spoken or for something meant to be heard: then the note is the whole reply, with no text before it. Use ordinary text otherwise.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -658,6 +658,18 @@ const TOOL_DEFINITIONS = [
           maxLength: 1000,
           description: "The note verbatim: short, speakable text, at most 1000 characters.",
         },
+      },
+      required: ["text"],
+    },
+  },
+  {
+    name: "send_message",
+    description: "Send the person one short chat message now, before your reply, as its own bubble. Use it when a reply has two or three distinct parts: send the first ones here and give the last as your reply. Never split one answer into fragments, and never repeat what you send in the reply.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        text: { type: "string", minLength: 1, maxLength: 2000, description: "The message verbatim, as the person should read it." },
       },
       required: ["text"],
     },
@@ -1006,13 +1018,41 @@ const CLOUD_HOME_NEEDS = {
 
 export const GOOGLE_TOOL_NAMES: ReadonlySet<string> = new Set(["connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"]);
 
+const MAC_COMMAND_PROPERTIES = {
+  computer: { type: "string", enum: ["cloud", "mac"], description: "cloud (default): your own cloud computer. mac: the person's Mac, only for what only that Mac has." },
+  computer_id: { type: "string", description: "computer mac: which Mac, when more than one is connected." },
+  cwd: { type: "string", description: "computer mac: the folder on the Mac to run in." },
+  vault: VAULT_USES_SCHEMA,
+  vault_capture: VAULT_CAPTURE_SCHEMA,
+};
+
+const RUN_ON_MAC =
+  " With computer \"mac\" the same tool runs the command on the person's Mac instead, as the person in its own shell setup (Homebrew, nvm, their git identity: commit as them, never setting git user.name or user.email), in cwd, after a SEPARATE terminal grant. Use it only for what only that Mac has: Xcode and simulators, publishing from the Mac, its files, apps and sign-ins. It waits up to 10 seconds; a command still going returns a command_id: pass it back as run_id (with computer \"mac\") for new output and its end, which stops waiting as soon as the person messages you. vault hands saved secrets in by name and vault_capture keeps its stdout as a vault item; never echo, cat, print or generate a secret yourself.";
+
+const MAC_COMMANDS_MOVED =
+  "Commands on this Mac run through run_on_computer with computer \"mac\". command_input types into one still going, by its command_id (input, close_input to end input, or vault_login to type a password saved in the owner's vault for sudo -S or a password prompt, without you seeing it); command_stop stops it. ";
+
+type CatalogTool = { name: string; description: string; inputSchema: { properties: Record<string, unknown> } & Record<string, unknown> } & Record<string, unknown>;
+
+const MAC_COMMAND_ONLY = new Set(["command", "cwd", "wait_seconds", "vault", "vault_capture"]);
+
+function withMacCommands<T extends CatalogTool>(tool: T): T {
+  if (tool.name === "run_on_computer") {
+    return { ...tool, description: tool.description + RUN_ON_MAC, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, ...MAC_COMMAND_PROPERTIES } } };
+  }
+  if (tool.name !== "shared_computer") return tool;
+  const description = tool.description.replace(/run_command needs a SEPARATE terminal grant.*?then check back\. /s, MAC_COMMANDS_MOVED);
+  const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => !MAC_COMMAND_ONLY.has(key)));
+  const action = properties.action as { enum: string[] };
+  return { ...tool, description, inputSchema: { ...tool.inputSchema, properties: { ...properties, action: { ...action, enum: action.enum.filter((name) => name !== "run_command" && name !== "command_output") } } } };
+}
+
 export function availableTools(profile: CatalogProfile) {
   const tools = catalogTools(profile);
-  return profile.cloudHome
-    ? tools.map(tool => tool.name === "select_computer"
-      ? { ...tool, description: `${COMPUTER_RULE} Call with no arguments to inspect the choices. The Mac needs no switch: use shared_computer. A pending result means end this turn at once; later.dog resumes the request on that computer, so don't use the old tools or claim the action is done.`, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE, needs: CLOUD_HOME_NEEDS } } }
-      : tool)
-    : tools;
+  if (!profile.cloudHome) return tools;
+  return tools.map((tool) => tool.name === "select_computer"
+    ? { ...tool, description: `${COMPUTER_RULE} Call with no arguments to inspect the choices. The Mac needs no switch: use run_on_computer with computer "mac" for its commands and shared_computer for its files and apps. A pending result means end this turn at once; later.dog resumes the request on that computer, so don't use the old tools or claim the action is done.`, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE, needs: CLOUD_HOME_NEEDS } } }
+    : profile.sharedComputers ? withMacCommands(tool) : tool);
 }
 
 function catalogTools(profile: CatalogProfile) {

@@ -74,6 +74,9 @@ function seenOf(request: AlwaysAskRequest): Seen {
   const server = serverOf(request.tool);
   const base: Seen = { tool: request.tool, place: "home", writes: [], deletes: [], ...(request.input ? { input: request.input } : {}) };
   if (isShellTool(request.tool)) return { ...base, shell: request.command ?? text(input.command) ?? request.summary };
+  if (name === "run_on_computer" && input.computer === "mac") {
+    return { ...base, place: "mac", cwd: text(input.cwd), ...(typeof input.command === "string" ? { shell: input.command } : {}) };
+  }
   if ((server === "computer" && name === "exec") || name === "run_on_computer") {
     return { ...base, place: "own-computer", shell: text(input.command) ?? request.command ?? request.summary };
   }

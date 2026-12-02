@@ -19,8 +19,8 @@ export const TURN_SHAPE_ROUNDS = 2;
 const QUESTION_TOOLS = /(?:^|__)(?:AskUserQuestion|request_user_input)$/;
 
 const HELPER_TOOLS = new Set(["Agent", "Task"]);
-const OPENING_TOOLS = /(?:^|__)react$/;
-const FREE_TOOLS = /(?:^|__)(?:react|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
+const OPENING_TOOLS = /(?:^|__)(?:react|send_message)$/;
+const FREE_TOOLS = /(?:^|__)(?:react|send_message|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
 
 type Turn = TurnShapeStart & { replied: boolean; rounds: number; resultSince: boolean; handedOff: boolean; held: number };
 

@@ -49,6 +49,8 @@ import {
   SAVE_STATE_REPLAYED,
   STOP_ALL_FIRST,
   STOP_MEANS_STOP,
+  SEVERAL_MESSAGES,
+  SAFETY_FLOOR,
   ANSWER_IN_FIRST_SENTENCE,
   PLAN_PROMPT,
   PAYMENTS_BLOCK,
@@ -156,6 +158,24 @@ describe("the guidance every dog gets", () => {
     expect(PRECEDENCE).toBe("A tool's description says how to use it; these instructions say when.");
   });
 
+  it("closes the last reply, account and helper habits", () => {
+    expect(REPLY_STYLE).toMatch(/Write a link as \[a short label\]\(url\), never a bare address/);
+    expect(REPLY_STYLE).toMatch(/one per line as - \[Name\]\(its own page\), \$price, short note/);
+    expect(REPLY_STYLE).toMatch(/times in their time zone with a short label such as PT, converting a timestamp that carries its own zone/);
+    expect(REPLY_STYLE).toMatch(/never narrate your own feelings or claim to be human, and call someone "they" unless their pronouns are known/);
+    expect(EVIDENCE_FIRST).toMatch(/Before saying a connected app cannot do something, look at its current tools\./);
+    expect(HAND_OFF).toMatch(/check on it before saying it is still working, and say plainly when it has stalled\.$/);
+    expect(SENDING).toMatch(/When you act through their accounts, write as them, in the first person\.$/);
+    expect(SAFETY_FLOOR).toMatch(/If the person sends their own card for their purchases, accept it without a lecture, never repeat it back, and offer to keep it in the vault\.$/);
+  });
+
+  it("lets a dog with send_message answer in two or three whole messages", () => {
+    expect(SEVERAL_MESSAGES).toMatch(/send the first ones with send_message and give the last as your reply/);
+    expect(SEVERAL_MESSAGES).toMatch(/never split one answer into fragments/);
+    expect(dogGuidance({ engine: "claude", agents: true, model: "claude-opus-5-5" })).toContain(SEVERAL_MESSAGES);
+    expect(dogGuidance({ engine: "other", model: "kimi-k2.6" })).not.toContain("send_message");
+  });
+
   it("tells every dog in three sentences to wait with one call, read parts of a file and start a long step small", () => {
     expect(LONG_WORK.split(/(?<=\.) /)).toHaveLength(3);
     for (const engine of ["claude", "codex", "other"] as const) expect(dogGuidance({ engine, agents: true, model: "claude-opus-5-5" })).toContain(LONG_WORK);
@@ -245,7 +265,7 @@ describe("the guidance every dog gets", () => {
     expect(kit).toMatch(/the vault \(vault_secret\)/);
     expect(kit).not.toMatch(/GitHub|lent Mac|Google|gmail/);
     expect(connectedNowPrompt({ google: true })).toBe(" Connected now: Google through connect_google and the gmail tools.");
-    expect(connectedNowPrompt({ github: true, mac: true })).toBe(" Connected now: GitHub, signed in on this home; a lent Mac through shared_computer, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do.");
+    expect(connectedNowPrompt({ github: true, mac: true })).toBe(" Connected now: GitHub, signed in on this home; a lent Mac, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do: its commands through run_on_computer with computer \"mac\", its files and apps through shared_computer.");
     expect(connectedNowPrompt({ ownComputer: true, vault: true })).toBe("");
     expect(kit).not.toMatch(/before asking/);
     expect(EXISTING_ACCESS).toMatch(/^Before any sign-in or credential card, check the access you already have .*vault_secret list, signed-in command-line tools, your signed-in browser, a lent Mac/);
@@ -271,7 +291,7 @@ describe("the guidance every dog gets", () => {
     const signedOut = () => false;
     expect(homeKit({ ...home, macsOnline: 0 }, signedOut).mac).toBe(false);
     expect(connectedNowPrompt(homeKit({ ...home, macsOnline: 0 }, signedOut))).toBe("");
-    expect(connectedNowPrompt(homeKit({ ...home, macsOnline: 1 }, signedOut))).toMatch(/a lent Mac through shared_computer/);
+    expect(connectedNowPrompt(homeKit({ ...home, macsOnline: 1 }, signedOut))).toMatch(/a lent Mac, only for what only that Mac has/);
     expect(homeKit({ ...home, cloudHome: false, macsOnline: 1 }, () => true)).toMatchObject({ mac: false, github: false, ownComputer: false });
   });
 
@@ -469,7 +489,7 @@ describe("the guidance every dog gets", () => {
     expect(alone.stable).not.toMatch(/lent Mac|GitHub, signed in/);
     expect(alone.volatileSections.map((section) => section.id)).toEqual(["today"]);
     expect(connected.volatileSections.map((section) => section.id)).toEqual(["connected", "today"]);
-    expect(connected.volatileSections[0]).toMatchObject({ label: "Connected now", text: expect.stringContaining("a lent Mac through shared_computer") });
+    expect(connected.volatileSections[0]).toMatchObject({ label: "Connected now", text: expect.stringContaining("a lent Mac, only for what only that Mac has") });
     expect(connected.volatileSections[1]).toEqual(alone.volatileSections[0]);
     expect(build(1, false).stable).toBe(alone.stable);
   });

@@ -51,15 +51,17 @@ const PHONE_TOOLS = ["read_phone", "add_to_phone", "change_on_phone", "nearby_pl
 const MAC_MESSAGE_TOOLS = ["send_text", "read_texts", "send_email"];
 const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"];
 
+const CLOUD_HOME_RESHAPED = ["select_computer", "run_on_computer", "shared_computer"];
+
 const BUDGET_BASELINE: Record<string, number> = {
-  "direct": 44978,
-  "direct+voice": 45719,
+  "direct": 46256,
+  "direct+voice": 47139,
   "direct+shared": 51142,
   "direct+shared+voice": 51883,
-  "direct+skills": 46842,
-  "direct+skills+voice": 47583,
-  "direct+skills+shared": 51971,
-  "direct+skills+shared+voice": 52712,
+  "direct+skills": 48120,
+  "direct+skills+voice": 49003,
+  "direct+skills+shared": 53543,
+  "direct+skills+shared+voice": 54426,
   "direct+skills+shared+voice+cloud-home": 60667,
   "direct+skills+shared+voice+cloud-home+phone": 64697,
 };
@@ -147,12 +149,28 @@ describe("agents proxy tools/list golden", () => {
     for (const [name, profile] of Object.entries(PROFILES)) {
       const full = new Map(toolsOf(wires[FULL[profile.family]]!).map((tool) => [tool.name, JSON.stringify(tool)]));
       for (const tool of toolsOf(wires[name]!)) {
-        if (profile.env.LATERDOG_CLOUD_HOME === "1" && tool.name === "select_computer") continue;
+        if (profile.env.LATERDOG_CLOUD_HOME === "1" && CLOUD_HOME_RESHAPED.includes(tool.name)) continue;
         if (profile.env.LATERDOG_PHONE === "1" && PHONE_TOOLS.includes(tool.name)) continue;
         if (profile.env.LATERDOG_CLOUD_HOME === "1" && CLOUD_HOME_ONLY.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
     }
+  });
+
+  it("gives a Cloud home's dogs one command tool for their own computer and the Mac", () => {
+    type Shaped = Tool & { description: string; inputSchema: { properties: Record<string, { enum?: string[] }> } };
+    const cloud = toolsOf(wires["direct+skills+shared+voice+cloud-home"]!) as Shaped[];
+    const run = cloud.find((tool) => tool.name === "run_on_computer")!;
+    expect(run.inputSchema.properties.computer?.enum).toEqual(["cloud", "mac"]);
+    expect(run.description).toMatch(/Use it only for what only that Mac has/);
+    const mac = cloud.find((tool) => tool.name === "shared_computer")!;
+    expect(mac.inputSchema.properties.action?.enum).not.toContain("run_command");
+    expect(mac.inputSchema.properties.action?.enum).not.toContain("command_output");
+    expect(mac.inputSchema.properties.action?.enum).toContain("command_input");
+    expect(mac.inputSchema.properties.command).toBeUndefined();
+    expect(mac.description).toMatch(/Commands on this Mac run through run_on_computer with computer "mac"\./);
+    const full = toolsOf(wires["direct+skills+shared+voice"]!) as Shaped[];
+    expect(full.find((tool) => tool.name === "shared_computer")!.inputSchema.properties.action?.enum).toContain("run_command");
   });
 
   it("gives a Cloud home's dogs the person's iPhone as three tools, and only reading goes unasked", () => {

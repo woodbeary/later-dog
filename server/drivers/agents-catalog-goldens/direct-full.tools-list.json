@@ -839,7 +839,7 @@
     },
     {
       "name": "send_voice_note",
-      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said — no lists, links or markdown meant for screens. The same text becomes the note's visible caption and transcript, so the person can read or listen. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said — no lists, links or markdown meant for screens. The same text becomes the note's visible caption and transcript, so the person can read or listen. Use it for warmth, tone or emphasis a written line cannot carry, and whenever they ask to hear the answer spoken or for something meant to be heard: then the note is the whole reply, with no text before it. Use ordinary text otherwise.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -849,6 +849,25 @@
             "minLength": 1,
             "maxLength": 1000,
             "description": "The note verbatim: short, speakable text, at most 1000 characters."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "send_message",
+      "description": "Send the person one short chat message now, before your reply, as its own bubble. Use it when a reply has two or three distinct parts: send the first ones here and give the last as your reply. Never split one answer into fragments, and never repeat what you send in the reply.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The message verbatim, as the person should read it."
           }
         },
         "required": [

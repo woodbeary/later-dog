@@ -341,9 +341,20 @@ export function callWaitMs(minutes: unknown): number {
   return asked + 2 * 60_000;
 }
 
+export function macCommand(args: Json): Json {
+  const target = typeof args.computer_id === "string" ? { computer_id: args.computer_id } : {};
+  if (typeof args.run_id === "string" && args.run_id) return { action: "command_output", command_id: args.run_id, ...target };
+  const picked = Object.fromEntries((["command", "cwd", "vault", "vault_capture"] as const).filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
+  return { action: "run_command", ...picked, ...target };
+}
+
 export async function callTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { botId: BOT_ID, threadId: THREAD_ID } = context;
   const { api, apiResponse } = context.client;
+  if (name === "run_on_computer" && args.computer === "mac") {
+    if (!context.sharedComputers) return { text: "Computer sharing is turned off in this workspace. There is no Mac to use.", isError: true };
+    return await callTool("shared_computer", macCommand(args), context);
+  }
   if (name === "run_on_computer") {
     const waitMs = callWaitMs(args.wait_minutes);
     const { ok, body } = context.client.apiWait
@@ -697,6 +708,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     } catch (error) {
       return { text: `Voice note not sent: ${error instanceof Error ? error.message : String(error)}`, isError: true };
     }
+  }
+  if (name === "send_message") {
+    const text = typeof args.text === "string" ? args.text.trim() : "";
+    if (!text) return { text: "send_message needs text: the message itself.", isError: true };
+    const { ok, body } = await apiResponse("/api/internal/send-message", {
+      method: "POST",
+      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, text }),
+    });
+    if (!ok || typeof body.text !== "string") return { text: String(body.error ?? "The message could not be sent."), isError: true };
+    return { text: body.text };
   }
   if (name === "react") {
     const emoji = typeof args.emoji === "string" ? args.emoji.trim() : "";

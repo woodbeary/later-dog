@@ -14,6 +14,7 @@ describe("the shape of a turn the person started", () => {
     expect(reason(shape.beforeTool("t", pre("mcp__agents__set_plan")))).toBe(REPLY_FIRST_HELD);
     expect(reason(shape.beforeTool("t", pre("Bash", { command: "ls" })))).toBe(REPLY_FIRST_HELD);
     expect(shape.beforeTool("t", pre("mcp__agents__react"))).toBeNull();
+    expect(shape.beforeTool("t", pre("mcp__agents__send_message"))).toBeNull();
     shape.replied("t");
     expect(shape.awaitsReply("t", pre("Bash"))).toBe(false);
     expect(shape.beforeTool("t", pre("Bash", { command: "ls" }))).toBeNull();

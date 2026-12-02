@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MEMORY_MAX_LINES, readMemoryFile, readMemoryTopic, updateMemory, writeMemoryFile } from "../workspace.ts";
-import { callTool, TOOL_USE_ID_META, withToolUseId, type ToolCallContext } from "./agents-call.ts";
+import { callTool, macCommand, TOOL_USE_ID_META, withToolUseId, type ToolCallContext } from "./agents-call.ts";
 
 function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   return {
@@ -83,6 +83,59 @@ describe("set_plan", () => {
       client: { api: async () => ({}), apiResponse: async () => ({ ok: false, status: 400, body: { error: "set_plan needs items." } }) },
     }), undefined));
     expect(refused).toEqual({ text: "set_plan needs items.", isError: true });
+  });
+});
+
+describe("run_on_computer on the Mac", () => {
+  it("maps a command and a check-back onto the lent Mac's command actions", () => {
+    expect(macCommand({ computer: "mac", command: "xcodebuild", cwd: "code/app", computer_id: "mac-1", vault: [{ name: "TOKEN", as: "env", env: "TOKEN" }] }))
+      .toEqual({ action: "run_command", command: "xcodebuild", cwd: "code/app", vault: [{ name: "TOKEN", as: "env", env: "TOKEN" }], computer_id: "mac-1" });
+    expect(macCommand({ computer: "mac", run_id: "cmd-7" })).toEqual({ action: "command_output", command_id: "cmd-7" });
+  });
+
+  it("sends the command through the lent Mac and passes its answer back", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("run_on_computer", { computer: "mac", command: "ls" }, context({
+      sharedComputers: true,
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { result: { exitCode: 0, output: "a.txt" } };
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    }));
+    expect(calls).toEqual([{ path: "/api/internal/shared-computers", body: { action: "run_command", command: "ls" } }]);
+    expect(result).toEqual({ text: JSON.stringify({ exitCode: 0, output: "a.txt" }) });
+  });
+
+  it("says there is no Mac when sharing is off", async () => {
+    expect(await callTool("run_on_computer", { computer: "mac", command: "ls" }, context())).toEqual({ text: "Computer sharing is turned off in this workspace. There is no Mac to use.", isError: true });
+  });
+});
+
+describe("send_message", () => {
+  it("posts the message to the home and passes its answer back", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("send_message", { text: " Found it. " }, context({
+      client: {
+        api: async () => ({}),
+        apiResponse: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { ok: true, status: 200, body: { text: "Sent." } };
+        },
+      },
+    }));
+    expect(result).toEqual({ text: "Sent." });
+    expect(calls).toEqual([{ path: "/api/internal/send-message", body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", text: "Found it." } }]);
+  });
+
+  it("asks for text and reports a refused message as a tool error", async () => {
+    expect(await callTool("send_message", { text: " " }, context())).toEqual({ text: "send_message needs text: the message itself.", isError: true });
+    const refused = await callTool("send_message", { text: "late" }, context({
+      client: { api: async () => ({}), apiResponse: async () => ({ ok: false, status: 409, body: { error: "This turn has ended." } }) },
+    }));
+    expect(refused).toEqual({ text: "This turn has ended.", isError: true });
   });
 });
 
