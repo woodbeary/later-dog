@@ -520,7 +520,7 @@ import {
   type RecallDog,
 } from "./laterdog/cross-dog-recall.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, syncMemoryIndex, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
-import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive } from "./laterdog/mounted-folder-gate.ts";
+import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive, type FolderWait } from "./laterdog/mounted-folder-gate.ts";
 import { MountDown } from "./laterdog/mount-guard.ts";
 import { dogFiles, dogFoldersMounted, guardMountedFolders, mountGuard } from "./laterdog/dog-mounts.ts";
 import { wakeDogFolderAhead } from "./laterdog/folder-wake.ts";
@@ -1014,7 +1014,8 @@ import { createAntigravityLeftoverRoutes } from "./routes/antigravity-leftovers.
 import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/antigravity-temp.ts";
 import { createLiveRoutes } from "./routes/live.ts";
 import { withScopeHint } from "./connector-scope-hint.ts";
-import { notePlacement, remoteEngineChoice, remoteEngineDefault, setRemoteEngineDefault, setEngineOpener, setRemoteEngineBot } from "./laterdog/engine-placement.ts";
+import { engineOpener, notePlacement, remoteEngineChoice, remoteEngineDefault, setRemoteEngineDefault, setEngineOpener, setRemoteEngineBot } from "./laterdog/engine-placement.ts";
+import { newChatFoldersPublished, turnFoldersBeforeEngine } from "./laterdog/chat-folder-on-computer.ts";
 import { preToolGuardDecision } from "./laterdog/placed-threads.ts";
 import { carryClaudeSession, type CarriedSession } from "./laterdog/session-carry.ts";
 import { carryCodexSession } from "./laterdog/codex-session-carry.ts";
@@ -1048,15 +1049,20 @@ function prepareNewFolders(botId: string, threadId: string): void {
 }
 const newDogFolderSeed: NewDogFolderSeed = { origin: process.env.LATERDOG_PUBLIC_URL ?? "", bootstrap: folderBootstrap ?? "",
   computerRunning: async (botId) => (await boat.jobComputer(botId)).state === "running", report: (line) => notePlacement(DATA_DIR, line) };
-const engineFolderOptions: { workFolders?: EngineWorkFolders } = mountedFolderLayout ? {
-  workFolders: async input => {
+function chatIsNew(botId: string, threadId: string): boolean {
+  const bot = store.bot(botId);
+  const created = threadId === bot?.threadId ? bot.createdAt : store.taskByThread(botId, threadId)?.createdAt;
+  return typeof created === "number" && Date.now() - created < NEW_TASK_MS;
+}
+const assignEngineFolders: EngineWorkFolders | undefined = mountedFolderLayout ? async input => {
     if (changingProjectMembers.has(input.botId)) throw new Error("This dog's shared project access is being updated.");
     const folders = engineFolderScopes(mountedFolderLayout, DATA_DIR, input);
     return Promise.all(folders.map(async scope => ({ path: scope.path, ...(scope.id === "loose" ? { aliases: visibleAliases(mountedFolderLayout, input.botId) } : {}), grant: await folderGrant(
       process.env.LATERDOG_PUBLIC_URL!, folderBootstrap!, scope, input.botId, input.computerId,
     ) })));
-  },
-} : {};
+} : undefined;
+const engineFolderOptions: { workFolders?: EngineWorkFolders } = assignEngineFolders ? { workFolders: newChatFoldersPublished(assignEngineFolders, chatIsNew,
+  (botId, threadId) => notePlacement(DATA_DIR, `[folders] ${botId.slice(0, 8)} ${threadId.slice(0, 8)} published the new chat's empty folder for its computer`)) } : {};
 setEngineOpener(taskMachineOpener(poolEngineOpener(computerEngineOpener(engineFolderOptions), DATA_DIR, poolService, (path) => dogFiles.mkdir(path)), {
   dataDir: DATA_DIR,
   ticketClass: (botId, threadId) => startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "task" : null,
@@ -1085,7 +1091,7 @@ setEngineOpener(taskMachineOpener(poolEngineOpener(computerEngineOpener(engineFo
 }));
 const taskMachineWaits = new Map<string, number>();
 function taskMachineFolderOptions(threadId: string): { workFolders?: EngineWorkFolders } {
-  const assign = engineFolderOptions.workFolders;
+  const assign = assignEngineFolders;
   if (!assign) return engineFolderOptions;
   return {
     workFolders: async (input) => {
@@ -3915,7 +3921,7 @@ function connectedAppsIntegration(bot: Pick<BotRecord, "id" | "connectorTools">,
 
 const computerControlRevision = new Map<string, number>();
 const takeoverWaits = new TakeoverWaits();
-const assignedJobFolders = managedJobFolders(mountedFolderLayout, CLOUD_HOME, DATA_DIR, id => changingProjectMembers.has(id));
+const assignedJobFolders = managedJobFolders(mountedFolderLayout, CLOUD_HOME, DATA_DIR, id => changingProjectMembers.has(id), chatIsNew);
 const checkpoints = turnFileCheckpoints(assignedJobFolders);
 const approvalPlace = managedDeviceApproval(assignedJobFolders, botId => remoteEngineChoice(DATA_DIR, botId).computer, boat.jobComputer);
 const deviceApprovals = new DeviceApprovalWatcher({
@@ -10401,13 +10407,16 @@ async function startTurn(
       if (worksInWorkspace && poolTurn) {
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       } else if (worksInWorkspace) {
-        await prepareTurnFolders({ workspace: workspaceDir(bot.id), task: taskWorkspacePath(bot.id, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
-          ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
-            report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${threadId.slice(0, 8)} turn folders: ${steps}`) } : {}),
-          gate: mountedFolderGate, active: mountedFoldersActive(), onWait: (wait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) });
+        const folders = await turnFoldersBeforeEngine({ botId: bot.id,
+          placement: { mounted: mountedFoldersActive(), required: Boolean(mountedFolderLayout) && remoteEngineChoice(DATA_DIR, bot.id).required === true, opener: engineOpener() !== null },
+          failed: (error) => notePlacement(DATA_DIR, `[folders] ${threadId.slice(0, 8)} turn folders failed: ${error instanceof Error ? error.message : String(error)}`),
+          prepare: ({ background, dogFolderReady }) => prepareTurnFolders({ workspace: workspaceDir(bot.id), task: taskWorkspacePath(bot.id, threadId), seed: { name: "MEMORY.md", text: MEMORY_SEED }, budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
+            ...(mountedFolderLayout ? { seedDirect: () => seedNewDogFolder(newDogFolderSeed, bot.id, { dirs: ["memory"], files: [{ name: "MEMORY.md", text: MEMORY_SEED }] }),
+              report: (steps: string) => notePlacement(DATA_DIR, `[folders] ${threadId.slice(0, 8)} turn folders${background ? " (engine on its computer)" : ""}: ${steps}`) } : {}),
+            gate: mountedFolderGate, active: mountedFoldersActive(), dogFolderReady, ...(background ? {} : { onWait: (wait: FolderWait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) }) }) });
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the computer woke");
         if (!mountedFoldersActive()) await ensureWorkspaceReady(bot.id);
-        if (bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
+        if (bot.memoryEnabled !== false && (folders === "waited" || await mountedFolderGate.answers(workspaceDir(bot.id)))) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       }
       const privateWorkspace = worksInWorkspace ? (poolTurn || mountedFoldersActive() ? taskWorkspacePath(bot.id, threadId) : await ensureTaskWorkspaceReady(bot.id, threadId)) : undefined;
       const skillInstructions = renderSkillInstructions(selectedSkills, {
