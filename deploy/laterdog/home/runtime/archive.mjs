@@ -299,6 +299,8 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     return restoreMatching((path) => wanted.has(sessionOf(path)));
   };
 
+  let restoresUnsaved = false;
+
   const restoreMatching = (wanted) => serial(async () => {
     const current = await load();
     const matches = Object.entries(current.entries).filter(([path]) => wanted(path));
@@ -309,6 +311,7 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     if (!matches.length) return { restored, bytes, failed, paths: [] };
     const next = { version: ARCHIVE_VERSION, entries: { ...current.entries } };
     const paths = [];
+    let marked = 0;
     for (const [path, entry] of matches) {
       try {
         const existing = await lstat(join(root, path)).catch(() => null);
@@ -324,7 +327,10 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
           bytes += entry.size;
           paths.push(path);
         }
-        next.entries[path] = { ...entry, restoredAt: now() };
+        if (!existing || !entry.restoredAt) {
+          next.entries[path] = { ...entry, restoredAt: now() };
+          marked += 1;
+        }
       } catch (error) {
         failed += 1;
         log(`could not restore ${path}: ${error.message}`);
@@ -333,10 +339,14 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     index = next;
     counts.restoredFiles += restored;
     counts.restoredBytes += bytes;
-    try {
-      await store.putArchiveIndex(next);
-    } catch (error) {
-      log(`could not record restored files: ${error.message}`);
+    if (marked || restoresUnsaved) {
+      try {
+        await store.putArchiveIndex(next);
+        restoresUnsaved = false;
+      } catch (error) {
+        restoresUnsaved = true;
+        log(`could not record restored files: ${error.message}`);
+      }
     }
     if (refused) log(`kept ${refused} archived file(s) in storage: the disk is too full to bring them back now`);
     return { restored, bytes, failed: failed + refused, paths, ...(refused ? { refused, reason: NO_ROOM_TO_RESTORE } : {}) };

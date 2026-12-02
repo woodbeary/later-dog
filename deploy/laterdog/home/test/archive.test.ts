@@ -57,6 +57,28 @@ describe("archive room and size", () => {
   });
 });
 
+describe("a turn whose saved logs are already back", () => {
+  it("restores without rewriting the archive index, and still brings back a file that went missing", async () => {
+    const root = folder();
+    const base = memory();
+    let writes = 0;
+    const store = { ...base,
+      async putArchiveIndex(next: unknown) { writes += 1; await base.putArchiveIndex(next); } };
+    put(root);
+    const archiver = createArchiver({ root, store });
+    expect(await archiver.archive([PATH])).toMatchObject({ archived: 1 });
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 1, failed: 0 });
+    const afterFirstRestore = writes;
+
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 0, failed: 0 });
+    expect(writes).toBe(afterFirstRestore);
+
+    rmSync(join(root, PATH));
+    expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 1, failed: 0 });
+    expect(readFileSync(join(root, PATH), "utf8")).toBe("original transcript");
+  });
+});
+
 describe("verified cold archive", () => {
   it("round-trips the exact bytes after an archiver restart and preserves the remote copy", async () => {
     const root = folder();
