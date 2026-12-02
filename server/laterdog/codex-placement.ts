@@ -131,6 +131,7 @@ export async function planCodexRemote(input: CodexPlacement) {
     if (bound && input.cursor) await binding.stage(input.cursor, sessions, bound);
   } catch (error) { rmSync(stagingDir, { recursive: true, force: true }); throw error; }
   let selectedPath: string | undefined;
+  let published: { path: string; hash: string } | null = bound;
   return {
     plan, binding, imagePaths, fresh,
     selectedRollout(cursor: string, nativePath: string) {
@@ -147,11 +148,17 @@ export async function planCodexRemote(input: CodexPlacement) {
       mcp[name] = spec;
       return { command: "node", args: [input.opener.proxyPath, "mcp", socketPath, name], env: {} };
     },
-    publish(cursor: string, nativePath: string, turnId: string) {
+    async publish(cursor: string, nativePath: string, turnId: string) {
       const name = relative(sessions, nativePath);
       if (!existsSync(sessions)) throw new Error("The Codex session did not reach the home.");
       if (name !== selectedPath) throw new Error("The native Codex thread changed its selected checkpoint.");
-      return binding.publish(cursor, sessions, name, bound, turnId);
+      published = await binding.publish(cursor, sessions, name, published, turnId);
+    },
+    staysWarm(): string | null {
+      if (!plan.launch.workFolders?.length) return "its computer does not refresh the working folders before each message";
+      try { if (readAuth().tokens.account_id !== accountId) return "the selected Codex account changed"; }
+      catch { return "the native Codex sign-in is unavailable"; }
+      return null;
     },
   } as const;
 }

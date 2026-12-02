@@ -103,6 +103,7 @@ export function codexCheckpoint(dataDir: string, accountHome: string, bot: strin
           renameWithRetry(temp, target);
         }
         remember(cursor, name, hash);
+        return { path: name, hash };
       } finally {
         rmSync(temp, { force: true });
       }
