@@ -10232,6 +10232,7 @@ async function startTurn(
     let memoryHead: Promise<ReadonlyMap<string, string> | null> | null = null;
     let memoryDocs: ReadonlyMap<string, string> | null = null;
     if (mountedFolderLayout && remoteEngineChoice(DATA_DIR, bot.id).computer && !poolChosen(DATA_DIR, bot.id)) void boat.engineComputer(bot.id).catch(() => {});
+    if (supportsWorkspaceFiles(instance.driverKind)) mountedFolderGate.warm(workspaceDir(bot.id));
     try {
       if (logArchive && !await logArchive.beforeTurn(threadId, () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId))) {
         throw new DirectTurnSetupCancelled("turn stopped while saved logs were restored");
