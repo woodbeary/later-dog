@@ -10,6 +10,7 @@ import { ClaudeTasks } from "./claude-tasks.ts";
 import { setEngineOpener, type ClaudeRemotePlan } from "../laterdog/engine-placement.ts";
 import * as placement from "../laterdog/engine-placement.ts";
 import { commandLink } from "../laterdog/engine-remote.ts";
+import { claudeProjectSlug } from "../laterdog/claude-project.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLI = join(here, "..", "testing", "fake-claude-cli.ts");
@@ -198,6 +199,43 @@ it("replays the kept conversation on a computer the turn must run on instead of 
   expect(home.cwd).toBe(cwd);
   expect(home.argv.slice(home.argv.indexOf("--resume"), home.argv.indexOf("--resume") + 3)).toEqual(["--resume", fork.session, "--fork-session"]);
   expect(home.argv[home.argv.indexOf("--resume-session-at") + 1]).toBe("kept-entry");
+}, 60_000);
+
+it("rebuilds a required dog's chat on its computer when the computer's engine refuses the saved session", async () => {
+  ensureDirs();
+  const base = realpathSync(mkdtempSync("/tmp/ldclaude-refused-"));
+  scratch.push(base);
+  const cwd = join(base, "work"); const config = join(base, "config"); const remoteRoot = join(base, "remote"); const remoteBase = join(base, "rb");
+  for (const dir of [cwd, config, remoteRoot]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(config, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3600_000 } }));
+  const session = "44444444-2222-4333-8444-555555555555";
+  const project = join(config, "projects", claudeProjectSlug(cwd));
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, `${session}.jsonl`), "");
+  const cli = fakePackage(join(base, "lib"));
+  const remoteBin = join(remoteBase, "cli", "claude-code-2.1.316", "node_modules", ".bin");
+  mkdirSync(remoteBin, { recursive: true });
+  writeFileSync(join(remoteBin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CLI}" "$@"\n`);
+  chmodSync(join(remoteBin, "claude"), 0o755);
+  symlinkSync(process.execPath, join(remoteBin, "node"));
+  const opened: string[] = [];
+  setEngineOpener({ proxyPath: PROXY, remoteBase, open: async (botId, plan) => { opened.push(botId); return fakeRelay(plan, remoteRoot); } });
+  vi.spyOn(placement, "remoteEngineChoice").mockImplementation((_dir, botId) => ({ botId, computer: true, fromEnvironment: false, required: true }));
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const instance = await ClaudeDriver.create({ instanceId: "claude-refused", displayName: "Claude", enabled: true,
+    environment: { CLAUDE_CONFIG_DIR: config, FAKE_CLAUDE_VERSION: "2.1.316", FAKE_CLAUDE_MODE: "dead-session-after-init" }, config: { cli, permissionMode: "acceptEdits" } });
+  onTestFinished(() => instance.dispose());
+  const recorder = recordEvents(instance.adapter);
+  const dump = join(base, "rebuilt.json");
+  process.env.FAKE_CLAUDE_DUMP = dump;
+  await instance.adapter.sendTurn({ threadId: "refused-thread", botId: "dog-required", text: "put the files back", resumeCursor: session, recoveryText: "THE CHAT SO FAR then put the files back", cwd });
+  expect(await recorder.until((event) => event.type === "turn.completed" && event.threadId === "refused-thread")).toMatchObject({ ok: true });
+  expect(recorder.events.find((event) => event.type === "turn.retrying")).toMatchObject({ reason: "resume_rejected" });
+  expect(opened.every((botId) => botId === "dog-required")).toBe(true);
+  expect(opened.length).toBe(2);
+  const rebuilt = JSON.parse(readFileSync(dump, "utf8"));
+  expect(rebuilt.argv).not.toContain("--resume");
+  expect(rebuilt.prompt.message.content).toBe("THE CHAT SO FAR then put the files back");
 }, 60_000);
 
 it("places a dog launched by bare name through PATH, as on a Linux Cloud home, and moves a warm engine when its placement changes", async () => {
