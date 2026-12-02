@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { codexCheckpoint } from "../server/laterdog/codex-checkpoint.ts";
 import { commandLink, EngineProcess, RemoteSession } from "../server/laterdog/engine-remote.ts";
 
 const [cli, scratch] = process.argv.slice(2);
@@ -20,6 +21,7 @@ const sessions = join(codexHome, "sessions");
 const relayPath = fileURLToPath(new URL("../server/laterdog/engine-relay.ts", import.meta.url));
 const firstMarker = `first-turn-${randomUUID()}`;
 const secondMarker = `resumed-turn-${randomUUID()}`;
+const warmMarkers = [`warm-turn-${randomUUID()}`, `warm-turn-${randomUUID()}`];
 const executionPath = `${dirname(process.execPath)}:/usr/bin:/bin`;
 mkdirSync(workspace);
 mkdirSync(sessions, { recursive: true });
@@ -162,15 +164,34 @@ requires_openai_auth=false
   assert.notEqual(resumedTurn, initialTurn);
   assert(readFileSync(join(sessions, file)).includes(secondMarker));
   assert.deepEqual(second.remote.conflicts, []);
-  assert.equal(requests.length, 2);
+  const binding = codexCheckpoint(join(root, "data"), join(root, "account"), "dog", "chat", "provider", "account");
+  let published = await binding.publish(threadId, sessions, file, null, resumedTurn);
+  const warmTurns = [];
+  const turnIds = new Set([initialTurn, resumedTurn]);
+  for (const marker of warmMarkers) {
+    const began = performance.now();
+    const warmTurn = await second.turn(threadId, marker);
+    await second.remote.checkpoint();
+    warmTurns.push(Math.round(performance.now() - began));
+    assert(!turnIds.has(warmTurn));
+    turnIds.add(warmTurn);
+    assert(readFileSync(join(sessions, file)).includes(marker), "A warm engine's later turn did not reach the home checkpoint.");
+    published = await binding.publish(threadId, sessions, file, published, warmTurn);
+    assert(readFileSync(join(root, "account", "sessions", file)).includes(marker), "The home did not publish the warm engine's later turn.");
+    assert.deepEqual(second.remote.conflicts, []);
+  }
+  assert.equal(requests.length, 4);
   assert(requests[0].raw.includes(firstMarker));
   assert(requests[1].raw.includes(firstMarker));
   assert(requests[1].raw.includes(secondMarker));
+  assert(requests[3].raw.includes(secondMarker));
+  assert(requests[3].raw.includes(warmMarkers[0]));
+  assert(requests[3].raw.includes(warmMarkers[1]));
   assert(requests.every(request => request.authorization === undefined));
   assert.equal(existsSync(join(codexHome, "auth.json")), false);
   assert.equal(existsSync(join(second.computer, codexHome, "auth.json")), false);
   await second.close();
-  console.log(JSON.stringify({ appServer, remoteTurns: 2, sameNativeThread: true, restoredOnFreshComputer: true,
+  console.log(JSON.stringify({ appServer, remoteTurns: 4, sameNativeThread: true, restoredOnFreshComputer: true, warmTurnsWithCheckpointMs: warmTurns,
     checkpointSha256: createHash("sha256").update(checkpoint).digest("hex"), providerQualified: false }));
 } finally {
   clearTimeout(deadline);

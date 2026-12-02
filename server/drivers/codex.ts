@@ -68,7 +68,9 @@ import { codexExternalAuthChannel, redactCodexExternalAuthFrame } from "../later
 import { renewCodex } from "../laterdog/account-keeper.ts";
 import { chatEngineEnvironment } from "../laterdog/chat-environment.ts";
 import { commsTokenByFile, commsTokenFile, MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV, tokenByFile, toolTokenFile, type TurnCommsToken, writeTurnCommsToken } from "../laterdog/comms-token-file.ts";
+import { keepWarm } from "../laterdog/keep-warm.ts";
 import { engineIdleLimit, warmEngines } from "../laterdog/warm-engines.ts";
+import { sessionIdlePolicy } from "./session-idle.ts";
 import { codexToolTouch } from "../laterdog/tool-touches.ts";
 import { codexCompactionEvent } from "../laterdog/native-compaction.ts";
 import { helpersStoppedLine } from "../laterdog/helpers-stopped.ts";
@@ -754,6 +756,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     interface ParkedEngine {
       key: string;
       session: string;
+      unfit: () => string | null;
       adopt: (next: WarmTurn) => void;
       close: (why: string) => Promise<void>;
     }
@@ -851,12 +854,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const warmable = !turn.images?.length && !turn.fork && !turn.sessionReset && !turn.startupRecovery && typeof turn.resumeCursor === "string";
       const resting = parked.get(threadId);
       if (resting) {
-        if (warmable && resting.key === warmKey && resting.session === turn.resumeCursor) {
+        const unfit = warmable && resting.key === warmKey && resting.session === turn.resumeCursor ? resting.unfit() : "its settings changed";
+        if (!unfit) {
           const next: WarmTurn = { turn, turnId, stopSignal, pendingDispatch };
           resting.adopt(next);
           return { turnId };
         }
-        await resting.close("its settings changed");
+        await resting.close(unfit);
       }
       const launchAttempt = async (attempt: number, homeOnly = false): Promise<void> => {
         const env = launchEnv();
@@ -1768,10 +1772,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       const park = (complete: () => Promise<void>): boolean => {
         if (stopRequested || abandoned || rootExited() || !codexThreadId || disposed || planSigningOut || generation !== planGeneration) return false;
-        if (remote || (turn.botId && remoteEngineChoice(DATA_DIR, turn.botId).computer)) return false;
+        if (remote ? remote.staysWarm() !== null : turn.botId && remoteEngineChoice(DATA_DIR, turn.botId).computer) return false;
         const engine: ParkedEngine = {
           key: warmKey,
           session: codexThreadId,
+          unfit: () => remote?.staysWarm() ?? null,
           adopt,
           close: async (why) => {
             if (parkedAs !== engine) return;
@@ -1787,7 +1792,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         parked.set(threadId, engine);
         warmEngines.rest(engine, {
           pid: child.pid,
-          idleMs: engineIdleLimit("CODEX"),
+          idleMs: remote ? keepWarm.idleMs(threadId, sessionIdlePolicy("CODEX").idleMs) : engineIdleLimit("CODEX"),
           close: (why) => { void engine.close(why); },
         });
         void complete();

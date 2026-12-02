@@ -10,7 +10,7 @@ Run with Node 24 and the Codex version installed in the target home. The scratch
 
 The first turn must reach the home with a completed native session file before the completion event arrives. The fixture removes the first computer's files, then starts another relay with a fresh directory. The second app-server must resume the same native thread and include the first turn in its model request. Both turns must complete without reading account files or sending authorization to the model service.
 
-The output records the app-server version, two native turns, and the first checkpoint's SHA-256. The two computer filesystems are simulated on the host. Cloud computer allocation, the deployed process stream, live accounts, and production throughput need their own evidence.
+The second app-server then takes two more turns without restarting, as a resting engine on a dog's computer does. After each one the home asks for a checkpoint, the new turn must be in the home's copy, and the home publishes it over the previous publish. The output records the app-server version, four native turns, the time of each warm turn with its checkpoint, and the first checkpoint's SHA-256. The two computer filesystems are simulated on the host. Cloud computer allocation, the deployed process stream, live accounts, and production throughput need their own evidence.
 
 ## Signed-in cloud computer
 

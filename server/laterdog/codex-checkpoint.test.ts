@@ -117,6 +117,48 @@ it("prepares the saved session and only the supplied image for a required comput
   expect(JSON.stringify(placed.plan)).not.toContain("only-home");
 });
 
+it("publishes every turn of an engine that stays on its computer and lets it rest only while it can refresh folders and keep its account", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "codex-warm-plan-"));
+  onTestFinished(() => rmSync(scratch, { recursive: true, force: true }));
+  const workspace = join(scratch, "task-workspaces", "dog", "chat");
+  const account = join(scratch, "account");
+  const pkg = join(scratch, "node_modules", "@openai", "codex");
+  for (const path of [workspace, account, join(pkg, "bin")]) mkdirSync(path, { recursive: true });
+  const cli = join(pkg, "bin", "codex.js");
+  writeFileSync(cli, "");
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@openai/codex", version: "0.163.0" }));
+  writeFileSync(join(account, "auth.json"), JSON.stringify({ tokens: { account_id: "selected", access_token: "scoped" } }));
+  const cursor = randomUUID();
+  const name = `2026/11/25/rollout-2026-11-25T12-00-00-${cursor}.jsonl`;
+  const home = join(account, "sessions", name);
+  const meta = JSON.stringify({ type: "session_meta", payload: { id: cursor, cwd: workspace } }) + "\n";
+  mkdirSync(dirname(home), { recursive: true });
+  writeFileSync(home, meta);
+  const placed = await planCodexRemote({ dataDir: scratch, botId: "dog", threadId: "chat", instanceId: "provider", cli, cwd: workspace, env: { CODEX_HOME: account },
+    cursor, required: true, opener: { proxyPath: "/proxy", open: async () => { throw new Error("unnecessary"); } }, guardShell: false, refresh: async () => {} });
+  if (!placed.plan) throw new Error(placed.stay);
+  const guest = join(placed.plan.launch.roots.find(root => root.id === "sessions")!.path, name);
+  placed.selectedRollout(cursor, guest);
+  let transcript = meta;
+  for (const turn of [randomUUID(), randomUUID(), randomUUID()]) {
+    transcript += JSON.stringify({ type: "event_msg", payload: { type: "task_complete", turn_id: turn } }) + "\n";
+    writeFileSync(guest, transcript);
+    await placed.publish(cursor, guest, turn);
+    expect(readFileSync(home, "utf8")).toBe(transcript);
+  }
+  writeFileSync(home, transcript + "\n");
+  const late = randomUUID();
+  writeFileSync(guest, transcript + JSON.stringify({ type: "event_msg", payload: { type: "task_complete", turn_id: late } }) + "\n");
+  await expect(placed.publish(cursor, guest, late)).rejects.toThrow("newer home checkpoint");
+  expect(placed.staysWarm()).toContain("does not refresh the working folders");
+  placed.plan.launch.workFolders = [{ path: workspace, grant: { baseUrl: "https://folders.example/f", token: "fixture" } }] as never;
+  expect(placed.staysWarm()).toBeNull();
+  writeFileSync(join(account, "auth.json"), JSON.stringify({ tokens: { account_id: "another", access_token: "scoped" } }));
+  expect(placed.staysWarm()).toContain("account changed");
+  rmSync(join(account, "auth.json"));
+  expect(placed.staysWarm()).toContain("sign-in is unavailable");
+});
+
 it("stages a large selected Codex rollout and atomically publishes only the matching completed turn", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "codex-large-rollout-"));
   onTestFinished(() => rmSync(scratch, { recursive: true, force: true }));
