@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { writeFileAtomic } from "../atomic.ts";
+import { writeFileAtomicWhileCurrent } from "../atomic.ts";
 
 export const SNAPSHOT_WAIT_MS = 1_500;
 export const SNAPSHOT_KEPT_MS = 24 * 60 * 60_000;
@@ -56,19 +56,38 @@ export function createSnapshotCache<S>(options: {
   const saved = savedAnswers<S>(options.file);
   const running = new Map<string, { owner: object; check: Promise<S> }>();
   let saving: ReturnType<typeof setTimeout> | null = null;
+  let writing = false;
+  let again = false;
+  let written = "";
+
+  const write = (file: string, identity: (owner: object) => string) => {
+    for (const [id, entry] of kept) saved.set(id, { identity: identity(entry.owner), snapshot: entry.snapshot, at: entry.at, took: entry.took });
+    const text = `${JSON.stringify(Object.fromEntries(saved))}\n`;
+    if (text === written) return;
+    writing = true;
+    void writeFileAtomicWhileCurrent(file, text, () => true, { mode: 0o600, durable: false })
+      .then(() => { written = text; }, () => undefined)
+      .finally(() => {
+        writing = false;
+        if (again) {
+          again = false;
+          save();
+        }
+      });
+  };
 
   const save = () => {
     const file = options.file;
     const identity = options.identity;
     if (!file || !identity || saving) return;
+    if (writing) {
+      again = true;
+      return;
+    }
     saving = setTimeout(() => {
       saving = null;
-      for (const [id, entry] of kept) saved.set(id, { identity: identity(entry.owner), snapshot: entry.snapshot, at: entry.at, took: entry.took });
-      try {
-        writeFileAtomic(file, `${JSON.stringify(Object.fromEntries(saved))}\n`, { mode: 0o600 });
-      } catch {
-        return;
-      }
+      if (writing) again = true;
+      else write(file, identity);
     }, SAVE_AFTER_MS);
     saving.unref?.();
   };

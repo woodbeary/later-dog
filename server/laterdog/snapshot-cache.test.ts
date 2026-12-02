@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -96,6 +96,23 @@ describe("account status for the accounts list", () => {
     expect(Date.now() - started).toBeLessThan(200);
     const another = createSnapshotCache<string>({ waitMs: 50, file, identity });
     await expect(another.read("claude", { name: "claude:codex" }, () => later(30, "a different engine"))).resolves.toBe("a different engine");
+  });
+
+  it("saves answers off the main thread, one write at a time, ending with the latest answers and no leftover files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "snapshot-cache-"));
+    dirs.push(dir);
+    const file = join(dir, "account-snapshots.json");
+    const identity = (owner: object) => (owner as { name: string }).name;
+    const cache = createSnapshotCache<string>({ waitMs: 50, file, identity });
+    await cache.read("claude", { name: "claude:claudeAgent" }, async () => "first");
+    await later(1_100, null);
+    cache.forget("claude");
+    await cache.read("claude", { name: "claude:claudeAgent" }, async () => "second");
+    await cache.read("codex", { name: "codex:codex" }, async () => "third");
+    await later(1_200, null);
+    expect(Object.fromEntries(Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, { snapshot: string }>).map(([id, saved]) => [id, saved.snapshot])))
+      .toEqual({ claude: "second", codex: "third" });
+    expect(readdirSync(dir)).toEqual(["account-snapshots.json"]);
   });
 
   it("after a restart answers at once from the saved check of a slow account, and checks it again straight away", async () => {

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { archivable, sessionOf } from "./archive.mjs";
+import { archivable, sessionOf, SLOW_RESTORE_MS } from "./archive.mjs";
 import { restoreBackoff, RESTORE_NOTES_KEPT } from "./restore-until-done.mjs";
 import { transient } from "./sync.mjs";
 
@@ -238,17 +238,23 @@ export function startRestore({ root, manifest, pieces, owner = null, exclude, ex
   };
 }
 
-export function restoredFirst(archiver, restoring) {
+export function restoredFirst(archiver, restoring, log = () => {}, now = Date.now) {
   const needed = (needles) => (path) => needles.some((needle) => typeof needle === "string" && NEEDLE.test(needle) && path.includes(needle));
+  const first = async (what, paths) => {
+    const began = now();
+    await restoring.want(paths);
+    const waited = now() - began;
+    if (waited >= SLOW_RESTORE_MS) log(`restore of ${what} waited ${waited} ms for the home's file restore to bring back ${paths.length} file(s) first`);
+  };
   return {
     ...archiver,
     async restore(needles, exactPaths = null) {
-      await restoring.want(exactPaths ?? restoring.matching(needed(needles)));
+      await first(exactPaths ? "chat logs" : "matching files", exactPaths ?? restoring.matching(needed(needles)));
       return archiver.restore(needles, exactPaths);
     },
     async restoreSessions(sessions) {
       const wanted = new Set(sessions);
-      await restoring.want(restoring.matching((path) => wanted.has(sessionOf(path))));
+      await first("engine sessions", restoring.matching((path) => wanted.has(sessionOf(path))));
       return archiver.restoreSessions(sessions);
     },
   };

@@ -57,6 +57,31 @@ describe("archive room and size", () => {
   });
 });
 
+describe("restore timing", () => {
+  it("loads the index once, early, and says where a slow restore spent its time", async () => {
+    const root = folder();
+    const store = memory();
+    put(root);
+    expect(await createArchiver({ root, store }).archive([PATH])).toMatchObject({ archived: 1 });
+    let reads = 0;
+    const counted = { ...store, async archiveIndex() { reads += 1; await new Promise((resolve) => setTimeout(resolve, 20)); return store.archiveIndex(); } };
+    const lines: string[] = [];
+    let clock = 0;
+    const archiver = createArchiver({ root, store: counted, log: (line: string) => lines.push(line), now: () => clock, freeBytes: async () => 4 * 1024 ** 3 });
+    await archiver.loadIndex();
+    expect(reads).toBe(1);
+    expect(lines).toEqual([expect.stringMatching(/^archive index loaded in \d+ ms \(1 entries\)$/)]);
+    clock = 5_000;
+    const slowStore = { ...counted, async getArchived(hash: string) { clock += 1_500; return store.getArchived(hash); } };
+    const timed = createArchiver({ root, store: slowStore, log: (line: string) => lines.push(line), now: () => clock, freeBytes: async () => 4 * 1024 ** 3 });
+    expect(await timed.restore([], [PATH])).toMatchObject({ restored: 1, failed: 0 });
+    expect(lines.at(-1)).toMatch(/^restore of chat logs took 1500 ms: waited 0 ms in the archive queue, loaded the index in 0 ms, brought back 1 file\(s\), 19 bytes$/);
+    expect(await archiver.restore([], [PATH])).toMatchObject({ restored: 0 });
+    expect(reads).toBe(2);
+    expect(lines.filter((line) => line.startsWith("restore of"))).toHaveLength(1);
+  });
+});
+
 describe("a turn whose saved logs are already back", () => {
   it("restores without rewriting the archive index, and still brings back a file that went missing", async () => {
     const root = folder();
