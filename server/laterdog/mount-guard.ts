@@ -60,6 +60,7 @@ export interface MountGuardOptions {
   computerState?: (folder: string) => Promise<ComputerState>;
   wakeComputer?: (folder: string, budgetMs: number) => Promise<unknown>;
   firstOpenMs?: number;
+  refusedSayMs?: number;
   log?: (line: string) => void;
 }
 
@@ -100,6 +101,7 @@ export const MOUNT_LATE_FINISH_LOG_MS = 10_000;
 export const MOUNT_COOL_MS = 5_000;
 export const MOUNT_COOL_MAX_MS = 120_000;
 export const MOUNT_QUEUE_MS = 60_000;
+export const MOUNT_REFUSED_SAY_MS = 60_000;
 export const MOUNT_OPS_PER_FOLDER = 4;
 export const MOUNT_OPS_IN_ALL = 8;
 export const MOUNT_THREADS_IN_ALL = 12;
@@ -118,6 +120,8 @@ interface Slot {
   counted: boolean;
   slowed: boolean;
   slow?: ReturnType<typeof setTimeout>;
+  folder: string;
+  began: number;
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
@@ -204,6 +208,20 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   };
   const waiters = new Set<{ folder: string; take: () => boolean }>();
   const offer = () => { for (const waiter of waiters) waiter.take(); };
+  const held = new Set<Slot>();
+  const refusedSayMs = options.refusedSayMs ?? MOUNT_REFUSED_SAY_MS;
+  let refused = 0;
+  let refusedSaidAt = Number.NEGATIVE_INFINITY;
+  const sayRefused = (folder: string) => {
+    refused += 1;
+    if (now() - refusedSaidAt < refusedSayMs) return;
+    let longest: Slot | undefined;
+    for (const slot of held) if (!longest || slot.began < longest.began) longest = slot;
+    const holding = longest ? `, the longest for ${Math.round((now() - longest.began) / 1000)} s on ${longest.folder}` : "";
+    log(`mount guard: ${refused} call${refused === 1 ? "" : "s"} waited ${queueMs / 1000} s for a turn and got none, the last on ${folder}; ${threadsRunning} of ${threadsInAll} file threads are held${holding}`);
+    refused = 0;
+    refusedSaidAt = now();
+  };
   const uncount = (slot: Slot) => {
     if (!slot.counted) return;
     slot.counted = false;
@@ -249,10 +267,11 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       take: () => {
         if (state.downUntil > now()) { finish(); reject(unavailable(folder, state.trouble ?? "down")); return true; }
         if (state.running >= (state.slow > 0 ? 1 : perFolder) || runningInAll >= inAll || threadsRunning >= threadsInAll) return false;
-        const slot: Slot = { counted: true, slowed: false };
+        const slot: Slot = { counted: true, slowed: false, folder, began: now() };
         state.running += 1;
         threadsRunning += 1;
         state.ops.add(slot);
+        held.add(slot);
         runningInAll += 1;
         finish();
         slot.slow = setTimeout(() => { slot.slowed = true; state.slow += 1; uncount(slot); }, slowAfterMs);
@@ -269,7 +288,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     waiters.add(waiter);
     queued = true;
     state.waiting += 1;
-    timer = setTimeout(() => { finish(); reject(new MountBusy(folder)); forgetIfQuiet(folder, state); }, queueMs);
+    timer = setTimeout(() => { finish(); sayRefused(folder); reject(new MountBusy(folder)); forgetIfQuiet(folder, state); }, queueMs);
     timer.unref?.();
   });
   const release = (_folder: string, state: FolderState, slot: Slot) => {
@@ -278,6 +297,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     state.running -= 1;
     threadsRunning -= 1;
     state.ops.delete(slot);
+    held.delete(slot);
     if (slot.counted) {
       slot.counted = false;
       runningInAll -= 1;

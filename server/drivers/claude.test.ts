@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -2291,6 +2292,27 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.mcpConfig.mcpServers.dog).toBeTruthy();
+  });
+
+  it.skipIf(process.platform === "win32")("starts the turn in a few seconds when the project's .mcp.json never answers", async () => {
+    await create();
+    const dump = join(scratch, "silent-mcp.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const projectDir = join(scratch, "silent-project");
+    mkdirSync(projectDir, { recursive: true });
+    const neverRead = join(projectDir, ".mcp.json");
+    execFileSync("mkfifo", [neverRead]);
+    try {
+      const began = Date.now();
+      await instance.adapter.sendTurn({ threadId: "t-silent-mcp", text: "hi", cwd: projectDir });
+      expect(Date.now() - began).toBeLessThan(8_000);
+      await recorder.until((e) => e.type === "turn.completed");
+      expect(JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dog).toBeTruthy();
+    } finally {
+      const writer = openSync(neverRead, constants.O_RDWR | constants.O_NONBLOCK);
+      rmSync(neverRead);
+      closeSync(writer);
+    }
   });
 
   it("lets Claude run helpers and commands in the background, so the dog stays free to answer", async () => {

@@ -1,10 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { keepSkillsPrompts, skillsCall, skillsPromptReady, skillWorkers } from "./skills-thread.ts";
+import { WORKSPACES_DIR } from "./laterdog/dog-mounts.ts";
+import { createMountGuard, MountDown } from "./laterdog/mount-guard.ts";
+import { createSkillsCall, keepSkillsPrompts, skillsCall, skillsPromptReady, skillWorkers } from "./skills-thread.ts";
 import { workspaceDir } from "./workspace.ts";
 
 const SKILL = (name: string, description = "Reviews a PR the way this team reviews PRs.") =>
@@ -110,6 +113,29 @@ describe("skills on a mounted dog folder run off the main thread with the same s
     if ("error" in created) throw new Error(created.error);
     const result = await skillsCall(bot, "applyStagedSkillWrite", bot, created.id, { onApplied: () => { throw new Error("the card is no longer available"); } }).catch((error: Error) => error.message);
     expect(result).toBe("the card is no longer available");
+  });
+});
+
+describe("a skills call the folder guard gave up on", () => {
+  it.skipIf(process.platform === "win32")("gives its place back, so the dog's folder is used again once it answers", async () => {
+    const bot = freshBot();
+    const folder = workspaceDir(bot);
+    mkdirSync(folder, { recursive: true });
+    const state = join(DATA_DIR, "skill-state", bot);
+    mkdirSync(state, { recursive: true });
+    const neverRead = join(state, "skills.json");
+    execFileSync("mkfifo", [neverRead]);
+    const guard = createMountGuard({ roots: () => [WORKSPACES_DIR], timeoutMs: 400, queueMs: 300, coolMs: 20, log: () => {} });
+    const call = createSkillsCall(guard);
+    try {
+      await expect(call(bot, "listSkills", bot)).rejects.toBeInstanceOf(MountDown);
+      await vi.waitFor(() => expect(guard.state().find((entry) => entry.folder === folder)?.running ?? 0).toBe(0), { timeout: 2_000 });
+      expect(await guard.run(folder, async () => "answered", { patienceMs: 2_000 })).toBe("answered");
+    } finally {
+      const writer = openSync(neverRead, constants.O_RDWR | constants.O_NONBLOCK);
+      rmSync(neverRead);
+      closeSync(writer);
+    }
   });
 });
 
