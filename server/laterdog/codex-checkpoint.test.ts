@@ -230,11 +230,11 @@ it("places the normal task workspace and rejects other chats and linked paths", 
   const sibling = join(data, "task-workspaces", "dog", "other");
   for (const path of [dog, task, sibling]) mkdirSync(path, { recursive: true });
   symlinkSync(sibling, join(task, "linked"), "dir");
-  expect(await codexComputerWorkspace(data, "dog", "chat", dog)).toBe(true);
-  expect(await codexComputerWorkspace(data, "dog", "chat", task)).toBe(true);
-  expect(await codexComputerWorkspace(data, "dog", "chat", sibling)).toBe(false);
-  expect(await codexComputerWorkspace(data, "dog", "chat", join(task, "linked"))).toBe(false);
-  expect(await codexComputerWorkspace(data, "other", "chat", dog)).toBe(false);
+  expect(await codexComputerWorkspace(data, "dog", "chat", dog)).toBe("inside");
+  expect(await codexComputerWorkspace(data, "dog", "chat", task)).toBe("inside");
+  expect(await codexComputerWorkspace(data, "dog", "chat", sibling)).toBe("outside");
+  expect(await codexComputerWorkspace(data, "dog", "chat", join(task, "linked"))).toBe("outside");
+  expect(await codexComputerWorkspace(data, "other", "chat", dog)).toBe("outside");
 });
 
 it("after a first start that never saved its session, the retry fetches it from the computer or starts fresh instead of refusing", async () => {

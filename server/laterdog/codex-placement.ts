@@ -10,24 +10,39 @@ import { ChangedCodexCheckpoint, codexCheckpoint } from "./codex-checkpoint.ts";
 import { codexExternalAccount } from "./codex-external-auth.ts";
 import { writeCodexFullAccessRules } from "./codex-full-access-rules.ts";
 import { MissingCodexSession, validatedCodexRollout } from "./codex-rollout.ts";
-import { realFolderPath } from "./dog-mounts.ts";
+import { dogFiles } from "./dog-mounts.ts";
+import { withinOr } from "./kept-answers.ts";
+import { MountDown } from "./mount-guard.ts";
+import { MOUNTED_FOLDER_ANSWER_MS } from "./mounted-folder-gate.ts";
 import { botFolderPresent, botFolderRoot, engineCliPackage, REMOTE_ENGINE_BASE, type EngineOpener, type PlacedEnginePlan } from "./engine-placement.ts";
 import type { StdioSpec } from "./engine-remote.ts";
 
 const quoted = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
-export async function codexComputerWorkspace(dataDir: string, bot: string, thread: string, cwd: string): Promise<boolean> {
-  if (![bot, thread].every(value => /^[\w-]{1,128}$/.test(value))) return false;
+export type CodexWorkspaceCheck = "inside" | "outside" | "unanswered";
+export const CODEX_FOLDER_OUTSIDE = "this working folder is outside the dog's cloud workspace";
+export const CODEX_FOLDER_UNANSWERED = "this dog's folder did not answer in time";
+
+export function codexNotPlaced(stay: string | undefined, unavailable: string | undefined): string {
+  const why = stay ? `${stay[0]!.toUpperCase()}${stay.slice(1)}.` : unavailable ?? "The selected session could not be placed.";
+  return `Codex could not start on this dog's computer. ${why} No prompt was sent.`;
+}
+
+export async function codexComputerWorkspace(dataDir: string, bot: string, thread: string, cwd: string, waitMs = MOUNTED_FOLDER_ANSWER_MS): Promise<CodexWorkspaceCheck> {
+  if (![bot, thread].every(value => /^[\w-]{1,128}$/.test(value))) return "outside";
   const data = resolve(dataDir);
   const folder = resolve(cwd);
   const owned = [join(data, "workspaces", bot), join(data, "task-workspaces", bot, thread)].some(root => {
     const rel = relative(root, folder);
     return rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel);
   });
-  if (!owned) return false;
-  const real = await realFolderPath(folder);
-  try { return real !== undefined && real === join(realpathSync(data), relative(data, folder)); }
-  catch { return false; }
+  if (!owned) return "outside";
+  const real = await withinOr<string | null | undefined>(dogFiles.realpath(folder).then(
+    (path) => path,
+    (error: unknown) => error instanceof MountDown ? null : undefined), waitMs, () => null);
+  if (real === null) return "unanswered";
+  try { return real !== undefined && real === join(realpathSync(data), relative(data, folder)) ? "inside" : "outside"; }
+  catch { return "outside"; }
 }
 
 export interface CodexPlacement {
@@ -66,7 +81,10 @@ export async function planCodexRemote(input: CodexPlacement) {
   const cli = engineCliPackage(input.cli, input.env.PATH, "@openai/codex");
   if (!cli) return { stay: "the selected Codex CLI package could not be identified" } as const;
   const cwd = resolve(input.cwd);
-  if (!await codexComputerWorkspace(input.dataDir, input.botId, input.threadId, cwd)) return { stay: "this working folder is outside the dog's cloud workspace" } as const;
+  const botFolder = botFolderPresent(input.dataDir, input.botId);
+  const workspace = await codexComputerWorkspace(input.dataDir, input.botId, input.threadId, cwd);
+  if (workspace === "unanswered") return { stay: CODEX_FOLDER_UNANSWERED } as const;
+  if (workspace === "outside") return { stay: CODEX_FOLDER_OUTSIDE } as const;
   let fresh = false;
   if (input.cursor && input.required && input.fresh) fresh = true;
   else if (input.cursor && input.required) {
@@ -102,7 +120,7 @@ export async function planCodexRemote(input: CodexPlacement) {
       socketPath, stateFile: `${remoteBase}/state/${binding.key}.json`, lockFile: `${remoteBase}/locks/${binding.key}.lock`,
     },
   };
-  const botRoot = botFolderRoot(input.dataDir, input.botId, cwd, home, stagingDir, await botFolderPresent(input.dataDir, input.botId));
+  const botRoot = botFolderRoot(input.dataDir, input.botId, cwd, home, stagingDir, await botFolder);
   if (botRoot) {
     plan.launch.roots.push(botRoot);
     plan.mkdirs.push(botRoot.path);
