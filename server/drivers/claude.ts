@@ -17,6 +17,7 @@ import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts"
 import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
+import { keptAnswers } from "../laterdog/kept-answers.ts";
 import { claudeResumeRefusal, claudeResumeRefusalInOutput, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
 import { IDLE_COMPACT_COMMAND, type IdleCompaction } from "../laterdog/idle-compaction.ts";
@@ -258,10 +259,13 @@ export function readClaudeAuthSettings(
   }
 }
 
+const projectFiles = keptAnswers<string | null>();
+const projectFileText = (path: string) => projectFiles(path, () => dogFiles.readText(path), null);
+
 async function projectMcpServers(cwd: string): Promise<Record<string, unknown>> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await dogFiles.readText(join(cwd, ".mcp.json")) ?? "");
+    parsed = JSON.parse(await projectFileText(join(cwd, ".mcp.json")) ?? "");
   } catch {
     return {};
   }
@@ -2689,7 +2693,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           const read = (path: string): unknown => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } };
           const inherited = inheritsUserConfig(env) ? read(join(resolveClaudeConfigDir(undefined, env), "settings.json")) : undefined;
           const folder = taskFolder ?? (threadId ? workFolders.get(threadId) : undefined);
-          const projectText = folder ? await dogFiles.readText(join(folder, ".claude", "settings.json")).catch(() => null) : null;
+          const projectText = folder ? await projectFileText(join(folder, ".claude", "settings.json")) : null;
           const project = projectText === null ? undefined : (() => { try { return JSON.parse(projectText) as unknown; } catch { return undefined; } })();
           return {
             switchedOff: claudeCompactionSwitchedOff(env, inherited) || claudeCompactionSwitchedOff({}, project),
