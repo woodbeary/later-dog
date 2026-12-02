@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { SendTurnInput } from "../contracts.ts";
-import { CODEX_FOLDER_UNANSWERED, codexComputerWorkspace, planCodexRemote } from "./codex-placement.ts";
+import { CODEX_FOLDER_UNANSWERED, codexComputerWorkspace, codexNotPlaced, planCodexRemote } from "./codex-placement.ts";
 import { guestProviderPlan } from "./guest-provider-plan.ts";
 import { MountBusy } from "./mount-guard.ts";
 
@@ -60,6 +60,12 @@ it("a Codex dog that must run on its computer hears within the folder wait that 
   expect(Date.now() - began).toBeLessThan(8_000);
   expect(placed.stay).toBe(CODEX_FOLDER_UNANSWERED);
 }, 15_000);
+
+it("tells the person why a Codex dog could not start in whole sentences", () => {
+  expect(codexNotPlaced(CODEX_FOLDER_UNANSWERED, undefined)).toBe("Codex could not start on this dog's computer. This dog's folder did not answer in time. No prompt was sent.");
+  expect(codexNotPlaced(undefined, "The computers service is unavailable.")).toBe("Codex could not start on this dog's computer. The computers service is unavailable. No prompt was sent.");
+  expect(codexNotPlaced(undefined, undefined)).toBe("Codex could not start on this dog's computer. The selected session could not be placed. No prompt was sent.");
+});
 
 it("an engine placed on the dog's computer gives up on a silent working folder within the folder wait", async () => {
   const { data, task } = chatFolder();

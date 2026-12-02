@@ -61,7 +61,7 @@ import { SteerReads } from "./steer-reads.ts";
 import { prepareCodexShellGuard } from "../laterdog/codex-shell-guard.ts";
 import { codexPendingDispatch, type codexCheckpoint } from "../laterdog/codex-checkpoint.ts";
 import { codexHooksReachHome, verifiedCodexGuard } from "../laterdog/codex-computer-guard.ts";
-import { planCodexRemote } from "../laterdog/codex-placement.ts";
+import { codexNotPlaced, planCodexRemote } from "../laterdog/codex-placement.ts";
 import { recoverCodexRollout } from "../laterdog/codex-recover.ts";
 import { DEFAULT_ENGINE_OPEN_BUDGET_MS, acceptedEnginePlacement, engineOpener, notePlacement, recordEngineTurn, remoteEngineChoice, spawnPlacedEngine } from "../laterdog/engine-placement.ts";
 import { codexExternalAuthChannel, redactCodexExternalAuthFrame } from "../laterdog/codex-external-auth.ts";
@@ -882,7 +882,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             recover: (cursor) => recoverCodexRollout(turn.botId!, join(DATA_DIR, "engine-launch"), cursor) }) : undefined;
         if (remoteChoice?.binding) binding = remoteChoice.binding;
         const remote = remoteChoice?.plan ? remoteChoice : undefined;
-        if (required && !remote) throw new Error(`Codex could not start on this dog's computer. ${remoteChoice?.stay ?? unavailable ?? "The selected session could not be placed."} No prompt was sent.`);
+        if (required && !remote) throw new Error(codexNotPlaced(remoteChoice?.stay, unavailable));
         if (placement?.computer && !remote) notePlacement(DATA_DIR, `[engine] Codex for ${threadId} on home: ${remoteChoice?.stay ?? unavailable ?? "this turn requires the home"}`);
         const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs() : config.managed ? managedCodexArgs(config.managed) : codexLocalProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(),
           ...(turn.toolScope === undefined ? [] : ["-c", "features.shell_snapshot=false"]),

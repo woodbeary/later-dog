@@ -23,6 +23,11 @@ export type CodexWorkspaceCheck = "inside" | "outside" | "unanswered";
 export const CODEX_FOLDER_OUTSIDE = "this working folder is outside the dog's cloud workspace";
 export const CODEX_FOLDER_UNANSWERED = "this dog's folder did not answer in time";
 
+export function codexNotPlaced(stay: string | undefined, unavailable: string | undefined): string {
+  const why = stay ? `${stay[0]!.toUpperCase()}${stay.slice(1)}.` : unavailable ?? "The selected session could not be placed.";
+  return `Codex could not start on this dog's computer. ${why} No prompt was sent.`;
+}
+
 export async function codexComputerWorkspace(dataDir: string, bot: string, thread: string, cwd: string, waitMs = MOUNTED_FOLDER_ANSWER_MS): Promise<CodexWorkspaceCheck> {
   if (![bot, thread].every(value => /^[\w-]{1,128}$/.test(value))) return "outside";
   const data = resolve(dataDir);
