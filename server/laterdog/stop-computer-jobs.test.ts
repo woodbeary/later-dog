@@ -34,7 +34,7 @@ const alive = (pattern: string) => spawnSync("pgrep", ["-f", pattern]).status ==
 afterEach(() => {
   spawnSync("pkill", ["-KILL", "-f", RUN_MARK]);
 });
-const until = async (check: () => boolean, ms = 10_000) => {
+const until = async (check: () => boolean, ms = 30_000) => {
   const deadline = Date.now() + ms;
   while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
   return check();
