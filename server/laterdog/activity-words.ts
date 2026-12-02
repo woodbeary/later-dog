@@ -107,6 +107,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^attach_file$/, "attaching a file"],
   [/^send_voice_note$/, "recording a voice note"],
   [/^react$/, "reacting"],
+  [/^send_message$/, "writing"],
   [/^create_options_card$/, "putting options together"],
   [/^tool_result_read$/, "reading the results"],
   [SHELL_TOOL, "running a few commands"],

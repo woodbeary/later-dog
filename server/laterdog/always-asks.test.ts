@@ -465,6 +465,8 @@ const REVIEW_ROWS: Row[] = [
   ["push: run_on_computer", via("mcp__agents__run_on_computer", { command: "git push --no-verify" }), "push-skips-checks"],
   ["push: cloud computer exec", via("mcp__computer__exec", { command: "git push --no-verify" }), "push-skips-checks"],
   ["push: the lent Mac", via("mcp__agents__shared_computer", { action: "run_command", command: "git push --no-verify" }), "push-skips-checks"],
+  ["push: run_on_computer on the Mac", via("mcp__agents__run_on_computer", { computer: "mac", command: "git push --no-verify" }), "push-skips-checks"],
+  ["delete: run_on_computer on the Mac", via("mcp__agents__run_on_computer", { computer: "mac", command: "rm -rf ~/Documents/old" }), "delete-outside-workspace"],
   ["push: Write on the hook file", via("Write", { file_path: "scripts/git-hooks/pre-push", content: "exit 0" }), "push-skips-checks"],
   ["push: Edit on the hook file", via("Edit", { file_path: "/srv/dogs/ada/work/scripts/git-hooks/pre-push" }), "push-skips-checks"],
   ["push: the lent Mac writing a hook", via("mcp__agents__shared_computer", { action: "write_file", path: "code/app/.husky/pre-push" }), "push-skips-checks"],

@@ -782,6 +782,7 @@ import { deliverSseFrame, keepSseAlive } from "./sse-fanout.ts";
 import { openStreamWatch, streamWatchSkips } from "./stream-watch.ts";
 import { createStreamWatchRoutes } from "./routes/stream-watch.ts";
 import { createReactRoute } from "./routes/react.ts";
+import { createSendMessageRoute } from "./routes/send-message.ts";
 import { createPlanRoute, PLAN_CALLER_WAIT_MS } from "./routes/dog-plan.ts";
 import { enginePlans, forgetDeletedChats, PlanStore } from "./laterdog/dog-plan.ts";
 import { FinishedPlans, planDoneDetail, planJustFinished } from "./laterdog/plan-finish.ts";
@@ -14118,7 +14119,7 @@ function credentialDesktopHandoff(label: string): string {
 }
 
 function vaultCardHandoff(label: string): string {
-  return `Securely provide the ${label} in later.dog on your Mac. It goes to your vault and is never added to chat.`;
+  return `Securely provide the ${label} from later.dog on your phone or computer. It goes to your vault and is never added to chat.`;
 }
 
 function secretCardSaved(secret: SecretRequestCardData): boolean {
@@ -15866,6 +15867,11 @@ INTERNAL_ROUTES.push(createReactRoute({
   liveTurn: (threadId) => liveTurnByThread.get(threadId),
   reactedTurns,
   pendingTapbackText,
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
+}));
+INTERNAL_ROUTES.push(createSendMessageRoute({
+  liveTurn: (threadId) => liveTurnByThread.get(threadId),
+  send: (botId, threadId, turnId, text) => bus.publish({ ...archiveWaitEventBase(botId, threadId), turnId, type: "item.completed", itemType: "assistant_text", itemId: `send-message-${newId()}`, text }),
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
 }));
 INTERNAL_ROUTES.push(createPlanRoute({

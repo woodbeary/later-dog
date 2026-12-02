@@ -496,6 +496,7 @@ describe("agents-proxy MCP surface", () => {
       "request_credential",
       "request_takeover",
       "request_device_approval",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",

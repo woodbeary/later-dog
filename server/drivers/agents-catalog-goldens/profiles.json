@@ -1,7 +1,7 @@
 {
   "direct": {
-    "bytes": 45719,
-    "sha256": "7c8d344054cf62c74922a9373473cdd158cd82483ed1936879bda08c9b01312c",
+    "bytes": 46256,
+    "sha256": "0b5a6d03aec351d2074615e2214c090afce577b86b86ff8889dbe64723363a22",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -25,6 +25,7 @@
       "request_credential",
       "request_takeover",
       "request_device_approval",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -40,8 +41,8 @@
     ]
   },
   "direct+voice": {
-    "bytes": 46460,
-    "sha256": "292a3c92ac9522c85396a0d900696768c30d309f148f0414a92284d4b3308529",
+    "bytes": 47139,
+    "sha256": "25b863c35f006b4e49ecad80aa9e8199ff1684ec0794459eb9e406db220bb0c6",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -66,6 +67,7 @@
       "request_takeover",
       "request_device_approval",
       "send_voice_note",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -81,8 +83,8 @@
     ]
   },
   "direct+shared": {
-    "bytes": 51142,
-    "sha256": "77358cd00636cfe5d3db85713e30fac90b3afd1dd2ced39cfca0a30207324f2a",
+    "bytes": 51679,
+    "sha256": "ea511e6bd08f5aa58ec3883598e5e4cac87fcfced04620a10ccd162b40bbb079",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -108,6 +110,7 @@
       "request_credential",
       "request_takeover",
       "request_device_approval",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -123,8 +126,8 @@
     ]
   },
   "direct+shared+voice": {
-    "bytes": 51883,
-    "sha256": "7f59c8e2fa6b9fb90b320f4c1b9b46bfe705f713bb627e4db5a9b168d019e0b2",
+    "bytes": 52562,
+    "sha256": "dea9b8f5b118ed37e6c0394150f390b80b743937de0c38e64026296ed6106e8e",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -151,6 +154,7 @@
       "request_takeover",
       "request_device_approval",
       "send_voice_note",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -166,8 +170,8 @@
     ]
   },
   "direct+skills": {
-    "bytes": 47583,
-    "sha256": "6bba0125db101556d6bb761b1d60d92d8fce2b41c488f54e506b60c28a217923",
+    "bytes": 48120,
+    "sha256": "fab2488abc0151e56fd5daf0b177a2595e6ff5b8ecceecf67e7fadf0e95efc02",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -191,6 +195,7 @@
       "request_credential",
       "request_takeover",
       "request_device_approval",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -208,8 +213,8 @@
     ]
   },
   "direct+skills+voice": {
-    "bytes": 48324,
-    "sha256": "ef3f2fa5b9e38bd3b6235f85a4d9d68cc78147ffe5069f335f61f82475c9ce20",
+    "bytes": 49003,
+    "sha256": "eb0e2d3cf00cfb03181cd5b488b79a1cafcf08555e43d86400598c56463c6c74",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -234,6 +239,7 @@
       "request_takeover",
       "request_device_approval",
       "send_voice_note",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -251,8 +257,8 @@
     ]
   },
   "direct+skills+shared": {
-    "bytes": 53006,
-    "sha256": "e7528177f44a0ad0442a4b322fcc9e6fb662f4a2861d730a665fc8d34f1beb9a",
+    "bytes": 53543,
+    "sha256": "196281e641504603ca49c33e5f8ca8678dc300c2ec3cb6b1552e31bab667830b",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -278,6 +284,7 @@
       "request_credential",
       "request_takeover",
       "request_device_approval",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -295,8 +302,8 @@
     ]
   },
   "direct+skills+shared+voice": {
-    "bytes": 53747,
-    "sha256": "4bea44a1a44a1b222febd862e51a770b66a0fe5db9960145616e30f1d8454468",
+    "bytes": 54426,
+    "sha256": "2563ff7e88a24d7d2eeddcdfdf43f13594ee19eea33bf6a0e90c630dc429c3d5",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -323,6 +330,7 @@
       "request_takeover",
       "request_device_approval",
       "send_voice_note",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -340,8 +348,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 60667,
-    "sha256": "cbf10a593127589392f43a5d861ffda66eb425f6d81025377205766be2af85f8",
+    "bytes": 61538,
+    "sha256": "fc87ab1d5d0ee52ebe1cc4f83ca11c9b62e6f721dbcc8ec4d9d2757814fadc01",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -376,6 +384,7 @@
       "gmail_read",
       "gmail_code_to_vault",
       "send_voice_note",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",
@@ -393,8 +402,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 64697,
-    "sha256": "17ef8698fc52f2b6ce8d62903244008a7f37131203ef7f68a8a84ac18c560604",
+    "bytes": 65568,
+    "sha256": "30937a9470e9c4383028f8070994c60d0d1627517f4fe156c9fbb10b687390cb",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -433,6 +442,7 @@
       "gmail_read",
       "gmail_code_to_vault",
       "send_voice_note",
+      "send_message",
       "react",
       "set_plan",
       "memory_update",

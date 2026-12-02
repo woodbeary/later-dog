@@ -139,7 +139,7 @@ describe.skipIf(process.platform === "win32")("a dog asking the person for a key
     const card = (await messages(dog.threadId)).find((m) => m.kind === "secret");
     expect(card.secret).toMatchObject({ target: "vaultItem", vaultName: "STRIPE_SECRET_KEY", label: "Stripe secret key", helpUrl: "" });
     expect(card.secret.description).toMatch(/It is saved in your vault as STRIPE_SECRET_KEY; Ledger can use it but never read it back\./);
-    expect(card.text).toBe("Securely provide the Stripe secret key in later.dog on your Mac. It goes to your vault and is never added to chat.");
+    expect(card.text).toBe("Securely provide the Stripe secret key from later.dog on your phone or computer. It goes to your vault and is never added to chat.");
 
     const empty = await api("POST", `/api/bots/${dog.id}/secret-cards/${card.id}/vault`, { threadId: dog.threadId, value: "  " });
     expect(empty.status).toBe(400);
