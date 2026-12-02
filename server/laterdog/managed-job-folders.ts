@@ -2,8 +2,10 @@ import { assignedCwd, linkedProjects, visibleAliases, scopeForPath, folderGrant,
 import type { WorkFolderLayout } from "../../shared/work-folder-layout.ts";
 import type { RunBox, SyncRunFolder } from "./computer-runs.ts";
 import { syncComputerWorkFolder } from "./engine-opener.ts";
+import { publishNewChatFolder } from "./chat-folder-on-computer.ts";
 
-export function managedJobFolders(layout: WorkFolderLayout | null, home: { publicOrigin: string; bootstrapSecret: string } | null, dataDir: string, changing = (_id: string) => false) {
+export function managedJobFolders(layout: WorkFolderLayout | null, home: { publicOrigin: string; bootstrapSecret: string } | null, dataDir: string, changing = (_id: string) => false,
+  newChat: (botId: string, threadId: string) => boolean = () => false) {
   if (!layout) return null;
   if (!home) throw new Error("Missing cloud home authority for assigned work folders.");
   const sync: SyncRunFolder = async (box: RunBox, botId: string, scope: FolderScope, action) => {
@@ -21,6 +23,7 @@ export function managedJobFolders(layout: WorkFolderLayout | null, home: { publi
     const folders = [...pending.values()].sort((a,b)=>Number(b.id.startsWith("project-"))-Number(a.id.startsWith("project-")));
     for (const folder of folders) {
       const grant = await folderGrant(home.publicOrigin, home.bootstrapSecret, folder, botId, box.computerId);
+      if (action === "hydrate") await publishNewChatFolder({ path: folder.path, grant }, folder.id, (threadId) => newChat(botId, threadId));
       await syncComputerWorkFolder({ box, stream: box.stream }, {
         path: folder.path, grant, linkProjects: dependencies.get(folder.path)!.map(project => project.path),
         ...(folder.id === "loose" ? { aliases: visibleAliases(layout, botId) } : {}),

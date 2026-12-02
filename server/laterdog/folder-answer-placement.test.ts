@@ -39,7 +39,9 @@ it("tells a chat folder that did not answer apart from one outside the dog's wor
   folder.realpath = (path) => Promise.reject(new MountBusy(path));
   expect(await codexComputerWorkspace(data, "dog", "chat", task, 100)).toBe("unanswered");
   folder.realpath = () => Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" }));
-  expect(await codexComputerWorkspace(data, "dog", "chat", task, 100)).toBe("outside");
+  expect(await codexComputerWorkspace(data, "dog", "chat", join(data, "workspaces", "dog"), 100)).toBe("outside");
+  expect(await codexComputerWorkspace(data, "dog", "chat", join(task, "inner"), 100)).toBe("outside");
+  expect(await codexComputerWorkspace(data, "dog", "chat", task, 100)).toBe("inside");
   folder.realpath = async () => join(data, "task-workspaces", "dog", "other");
   expect(await codexComputerWorkspace(data, "dog", "chat", task, 100)).toBe("outside");
 });
@@ -76,3 +78,15 @@ it("an engine placed on the dog's computer gives up on a silent working folder w
     { proxyPath: "/proxy", open: async () => { throw new Error("unnecessary"); } }, 100)).rejects.toThrow("The selected working folder did not answer.");
   expect(Date.now() - began).toBeLessThan(1_000);
 }, 10_000);
+
+it("a new chat's own folder that is not made yet still passes the checks before its engine opens on the computer", async () => {
+  const { data, task } = chatFolder();
+  rmSync(task, { recursive: true });
+  folder.realpath = () => Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" }));
+  const turn = { threadId: "chat", botId: "dog", cwd: task, text: "hi" } as SendTurnInput;
+  await expect(guestProviderPlan(data, "grok", {} as Parameters<typeof guestProviderPlan>[2], turn,
+    { proxyPath: "/proxy", open: async () => { throw new Error("unnecessary"); } }, 100)).rejects.toThrow("missing its provider runtime");
+  const other = { ...turn, cwd: join(data, "task-workspaces", "dog", "other") } as SendTurnInput;
+  await expect(guestProviderPlan(data, "grok", {} as Parameters<typeof guestProviderPlan>[2], other,
+    { proxyPath: "/proxy", open: async () => { throw new Error("unnecessary"); } }, 100)).rejects.toThrow("The selected working folder did not answer.");
+});

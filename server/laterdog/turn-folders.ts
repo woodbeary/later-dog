@@ -16,6 +16,7 @@ export interface TurnFolders {
   writeNew?: (path: string, text: string) => Promise<unknown>;
   exists?: (path: string) => Promise<boolean>;
   seedDirect?: () => Promise<boolean>;
+  dogFolderReady?: () => void;
   report?: (steps: string) => void;
   noticeMs?: number;
   retryMs?: number;
@@ -97,6 +98,7 @@ export async function prepareTurnFolders(input: TurnFolders): Promise<void> {
       }
       step("written through the folder");
     }
+    input.dogFolderReady?.();
     const failed = await chatFolder;
     if (failed) throw failed;
     step("chat folder");

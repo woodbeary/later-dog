@@ -13,6 +13,7 @@ import { MissingCodexSession, validatedCodexRollout } from "./codex-rollout.ts";
 import { dogFiles } from "./dog-mounts.ts";
 import { withinOr } from "./kept-answers.ts";
 import { MountDown } from "./mount-guard.ts";
+import { ownChatFolderStandIn } from "./chat-folder-on-computer.ts";
 import { MOUNTED_FOLDER_ANSWER_MS } from "./mounted-folder-gate.ts";
 import { botFolderPresent, botFolderRoot, engineCliPackage, REMOTE_ENGINE_BASE, type EngineOpener, type PlacedEnginePlan } from "./engine-placement.ts";
 import type { StdioSpec } from "./engine-remote.ts";
@@ -39,7 +40,7 @@ export async function codexComputerWorkspace(dataDir: string, bot: string, threa
   if (!owned) return "outside";
   const real = await withinOr<string | null | undefined>(dogFiles.realpath(folder).then(
     (path) => path,
-    (error: unknown) => error instanceof MountDown ? null : undefined), waitMs, () => null);
+    (error: unknown) => error instanceof MountDown ? null : ownChatFolderStandIn(dataDir, bot, thread, folder, error)), waitMs, () => null);
   if (real === null) return "unanswered";
   try { return real !== undefined && real === join(realpathSync(data), relative(data, folder)) ? "inside" : "outside"; }
   catch { return "outside"; }
