@@ -3,6 +3,7 @@ import { mountGuard } from "./dog-mounts.ts";
 
 export const MOUNTED_FOLDER_ANSWER_MS = 5_000;
 export const MOUNTED_FOLDER_STALL_RECHECK_MS = 15_000;
+export const MOUNTED_FOLDER_FRESH_ANSWER_MS = 10_000;
 
 export class MountedFolderStalled extends Error {
   readonly code = "ETIMEDOUT";
@@ -20,6 +21,7 @@ export interface MountedFolderGateOptions {
   probe?: Probe;
   answerMs?: number;
   recheckMs?: number;
+  freshMs?: number;
   now?: () => number;
   active?: () => boolean;
   unavailable?: (path: string) => boolean;
@@ -33,16 +35,27 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
   const probe = options.probe ?? ((path: string) => stat(path));
   const answerMs = options.answerMs ?? MOUNTED_FOLDER_ANSWER_MS;
   const recheckMs = options.recheckMs ?? MOUNTED_FOLDER_STALL_RECHECK_MS;
+  const freshMs = options.freshMs ?? MOUNTED_FOLDER_FRESH_ANSWER_MS;
   const now = options.now ?? Date.now;
   const active = options.active ?? mountedFoldersActive;
   const unavailable = options.unavailable ?? (() => false);
   const inFlight = new Map<string, Promise<void>>();
   const stalledAt = new Map<string, number>();
+  const answeredAt = new Map<string, number>();
+
+  function fresh(path: string): boolean {
+    const at = answeredAt.get(path);
+    if (at === undefined) return false;
+    if (now() - at < freshMs) return true;
+    answeredAt.delete(path);
+    return false;
+  }
 
   function start(path: string): Promise<void> {
     const running = inFlight.get(path);
     if (running) return running;
-    const settled = probe(path).then(() => undefined, () => undefined).finally(() => {
+    const began = now();
+    const settled = probe(path).then(() => { answeredAt.set(path, began); }, () => { answeredAt.delete(path); }).finally(() => {
       inFlight.delete(path);
       stalledAt.delete(path);
     });
@@ -55,6 +68,7 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
     if (unavailable(path)) return false;
     const stalled = stalledAt.get(path);
     if (stalled !== undefined && inFlight.has(path) && now() - stalled < recheckMs) return false;
+    if (fresh(path)) return true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), answerMs); });
     const answered = await Promise.race([start(path).then(() => true as const), late]);
@@ -69,6 +83,7 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
 
   async function wait(path: string, budgetMs: number, onWait?: (wait: FolderWait) => void): Promise<void> {
     if (!active()) return;
+    if (!unavailable(path) && fresh(path)) return;
     const began = now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let announced = false;
@@ -84,7 +99,12 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
     }
   }
 
-  return { answers, require, wait, stalledPaths: () => [...stalledAt.keys()] };
+  function warm(path: string): void {
+    if (!active() || unavailable(path) || fresh(path)) return;
+    void start(path);
+  }
+
+  return { answers, require, wait, warm, stalledPaths: () => [...stalledAt.keys()] };
 }
 
 export const mountedFolderGate = createMountedFolderGate({

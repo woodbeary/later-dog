@@ -350,3 +350,46 @@ describe("Claude's working-folder lookup on mounted dog folders", () => {
     expect(onMountedDogFolder("/data/.laterdog/workspaces/dog", {})).toBe(false);
   });
 });
+
+describe("the first write after a reply, while the folder service opens the dog's folder on its computer", () => {
+  const OPEN_MS = 9_400;
+  const WRITE_MS = 1_200;
+
+  it("waits for the folder to open instead of calling it down at ten seconds, and keeps reads flowing meanwhile", async () => {
+    vi.useFakeTimers();
+    const lines: string[] = [];
+    const guard = createMountGuard({ roots: () => [ROOT], log: (line) => lines.push(line) });
+    const began = Date.now();
+    const write = guard.run(`${ROOT}/lab/memory/logs/today.md`, () => new Promise<string>((resolve) => setTimeout(() => resolve("written"), OPEN_MS + WRITE_MS)), { op: "write", needsComputer: true });
+    await vi.advanceTimersByTimeAsync(2_000);
+    let read: string | undefined;
+    void guard.run(`${ROOT}/lab/MEMORY.md`, () => new Promise<string>((resolve) => setTimeout(() => resolve("memory"), 300)), { op: "read" }).then((value) => { read = value; });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(read).toBe("memory");
+    await vi.advanceTimersByTimeAsync(OPEN_MS + WRITE_MS);
+    await expect(write).resolves.toBe("written");
+    expect(Date.now() - began).toBeGreaterThanOrEqual(OPEN_MS + WRITE_MS);
+    expect(guard.trouble(`${ROOT}/lab`)).toBeNull();
+    expect(lines).toEqual([]);
+  });
+
+  it("still calls a write down when it never finishes, and says when the called-down write finally returns", async () => {
+    vi.useFakeTimers();
+    const lines: string[] = [];
+    const guard = createMountGuard({ roots: () => [ROOT], log: (line) => lines.push(line) });
+    const write = guard.run(`${ROOT}/lab/notes.md`, () => new Promise<string>((resolve) => setTimeout(() => resolve("late"), 110_000)), { op: "write", needsComputer: true }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(await write).toBeInstanceOf(MountDown);
+    expect(lines[0]).toContain("is not answering (write ETIMEDOUT after 45 s)");
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(lines.at(-1)).toBe(`mount guard: ${ROOT}/lab write that was called down finished after 110 s (ok)`);
+  });
+
+  it("keeps the ten second limit for reads", async () => {
+    vi.useFakeTimers();
+    const guard = createMountGuard({ roots: () => [ROOT], log: () => {} });
+    const read = guard.run(`${ROOT}/lab/MEMORY.md`, never, { op: "read" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await read).toBeInstanceOf(MountDown);
+  });
+});

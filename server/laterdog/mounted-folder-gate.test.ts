@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMountedFolderGate, MountedFolderStalled } from "./mounted-folder-gate.ts";
 
 const servers: Server[] = [];
@@ -109,5 +109,57 @@ describe("waiting for a waking computer's folder at the start of a turn", () => 
     const none: unknown[] = [];
     await quick.wait("/data/.laterdog/workspaces/awake", 1_000, (wait) => none.push(wait));
     expect(none).toEqual([]);
+  });
+});
+
+describe("looking at the dog's folder while the turn restores its saved logs", () => {
+  const PROBE_MS = 1_200;
+  const SAVED_LOGS_MS = 4_500;
+  const slowProbe = (counter: { probes: number }) => () => { counter.probes += 1; return new Promise<void>((resolve) => setTimeout(resolve, PROBE_MS)); };
+
+  it("answers the folders step at once when the look started with the turn has already answered", async () => {
+    vi.useFakeTimers();
+    try {
+      const counter = { probes: 0 };
+      const gate = createMountedFolderGate({ probe: slowProbe(counter), active: () => true });
+      const folder = "/data/.laterdog/workspaces/lab";
+      gate.warm(folder);
+      await vi.advanceTimersByTimeAsync(SAVED_LOGS_MS);
+      const began = Date.now();
+      await expect(gate.answers(folder)).resolves.toBe(true);
+      await gate.wait(folder, 30_000);
+      expect(Date.now() - began).toBe(0);
+      expect(counter.probes).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("waits only for the rest of a look that is still running, and looks again once an answer is ten seconds old", async () => {
+    vi.useFakeTimers();
+    try {
+      const counter = { probes: 0 };
+      const gate = createMountedFolderGate({ probe: slowProbe(counter), active: () => true });
+      const folder = "/data/.laterdog/workspaces/lab";
+      gate.warm(folder);
+      await vi.advanceTimersByTimeAsync(700);
+      const began = Date.now();
+      const answer = gate.answers(folder);
+      await vi.advanceTimersByTimeAsync(PROBE_MS - 700);
+      await expect(answer).resolves.toBe(true);
+      expect(Date.now() - began).toBe(PROBE_MS - 700);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const again = gate.answers(folder);
+      await vi.advanceTimersByTimeAsync(PROBE_MS);
+      await expect(again).resolves.toBe(true);
+      expect(counter.probes).toBe(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never answers yes from an earlier look for a folder the mount guard is cooling off", async () => {
+    let down = false;
+    const gate = createMountedFolderGate({ probe: async () => {}, active: () => true, unavailable: () => down });
+    const folder = "/data/.laterdog/workspaces/lab";
+    await expect(gate.answers(folder)).resolves.toBe(true);
+    down = true;
+    await expect(gate.answers(folder)).resolves.toBe(false);
   });
 });

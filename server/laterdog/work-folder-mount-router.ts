@@ -73,6 +73,10 @@ export class WorkFolderMountRouter {
     }
     throw folderError(request.op === "open" ? "EISDIR" : "EPERM");
   }
+  private storageIsCurrent(path: string): boolean {
+    const channel = this.channels.get(path);
+    return !channel || !channel.opened && channel.dirty === 0 && !this.unsaved.has(path);
+  }
   private lost(channel: Channel): boolean {
     return channel.opened?.channel.closed === true;
   }
@@ -247,7 +251,7 @@ export class WorkFolderMountRouter {
       if (!other || other.scope.path !== scope.path) throw folderError("EXDEV");
       cloned[field] = other.inside;
     }
-    if (!handle && !this.channels.has(scope.path) &&
+    if (!handle && this.storageIsCurrent(scope.path) &&
         (["getattr", "readlink", "opendir"].includes(request.op) || request.op === "open" && (Number(request.flags ?? 0) & (3 | 64 | 512)) === 0)) {
       const view = await this.coldView?.(scope);
       if (view) {

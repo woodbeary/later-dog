@@ -197,3 +197,34 @@ it("says why a guest folder connection closed, with what the helper printed", as
   expect(channel.closed).toBe(true);
   expect(channel.reason).toBe("relay exited 1: open /data/.laterdog/workspaces/lab: no such file or directory");
 });
+
+it("answers looks from storage while a dog folder is still opening on its computer for a write, then from the computer once it has written", async () => {
+  vi.useFakeTimers();
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "folder-mount-"));
+    folders.push(dir);
+    const names = new WorkFolderNamespace(layout, dir, join(dir, "visible"));
+    const OPEN_MS = 9_400;
+    const guestCalls: string[] = [];
+    const open = vi.fn(() => new Promise(resolve => setTimeout(() => resolve({
+      channel: { closed: false, close: vi.fn(), call: async (request: { op: string }) => { guestCalls.push(request.op); return { ok: true, handle: request.op === "create" ? "g1" : undefined, attr: { ino: "7", mode: 0o100600, size: "1" } }; } },
+      checkpoint: vi.fn(async () => {}),
+    }), OPEN_MS)));
+    const stored = { lookup: vi.fn(async () => ({ item: { kind: "dir" } })), attr: () => ({ ino: "1", mode: 0o40700, size: "0" }), operate: vi.fn(async () => ({ ok: true, attr: { ino: "1", mode: 0o40700, size: "0" } })) };
+    const router = new WorkFolderMountRouter(names, open as never, vi.fn(async () => {}), 1000, 1000, () => {}, async () => stored as never);
+    const look = () => router.dispatch({ op: "getattr", path: "dogs/lab", root: "work-folders" });
+    const write = router.dispatch({ op: "create", path: "dogs/lab/memory/today.md", root: "work-folders", flags: 65, mode: 0o600 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const began = Date.now();
+    expect((await look()).ok).toBe(true);
+    expect(Date.now() - began).toBe(0);
+    expect(guestCalls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect((await write).ok).toBe(true);
+    expect(guestCalls).toEqual(["create"]);
+    await look();
+    expect(guestCalls).toEqual(["create", "getattr"]);
+    expect(open).toHaveBeenCalledOnce();
+    await router.close();
+  } finally { vi.useRealTimers(); }
+});
