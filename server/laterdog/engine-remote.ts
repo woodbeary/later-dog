@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { inProcessProxy, type ProxyHandle } from "./in-process-proxies.ts";
 import { answerHook, hookBudget, laterdogHookTarget } from "../hooks/hook-answer.ts";
 import { EngineStartTimeline } from "./engine-start-timeline.ts";
+import { ATTACHMENT_ROOT, attachmentNames, attachmentRoot, placeAttachments } from "./engine-attachments.ts";
 
 export interface EngineLink extends EventEmitter {
   opening?: boolean;
@@ -56,6 +57,7 @@ export interface RemoteLaunch {
   stateFile: string;
   lockFile: string;
   sessionFetch?: KeptSessionFetch;
+  attachments?: string;
 }
 
 export interface KeptSessionFetch {
@@ -73,6 +75,7 @@ export class NotDispatched extends Error {
 }
 
 const HANDSHAKE_MS = 30_000;
+const latin1 = (text: string) => Buffer.from(text, "utf8").toString("latin1");
 const SYNC_REPLY_MS = 10 * 60_000;
 const PUSH_EVERY_MS = 30_000;
 const WORKING_NOTE_MS = 500;
@@ -112,6 +115,11 @@ export class RemoteSession extends EventEmitter {
   #proxies = new Map<string, ProxyHandle>();
   #pushed = new Map<string, string>();
   #pushTimer: NodeJS.Timeout | null = null;
+  #placedAttachments: string | null = null;
+  #attached = new Map<string, EngineFile>();
+  #carrying = 0;
+  #carryTurn: Promise<unknown> = Promise.resolve();
+  #queuedWrites = 0;
   conflicts: string[] = [];
 
   constructor(link: EngineLink, launch: RemoteLaunch) {
@@ -247,7 +255,8 @@ export class RemoteSession extends EventEmitter {
     await this.#ready;
     mark = this.#step("link", mark);
     const launch = this.#launch;
-    let configured: { files: EngineFile[]; trees?: string[]; refused?: string; transcripts?: { root: string; path: string; before: EngineFile | null }[] };
+    if (launch.attachments && !launch.roots.some(root => root.id === ATTACHMENT_ROOT)) launch.roots = [...launch.roots, attachmentRoot(launch.attachments)];
+    let configured: { files: EngineFile[]; trees?: string[]; refused?: string; attachments?: unknown; transcripts?: { root: string; path: string; before: EngineFile | null }[] };
     let home: EngineFile[];
     const pushedRoots = new Set(launch.roots.filter(root => root.pushOnly).map(root => root.id));
     const initialPush = launch.pushes?.() ?? [];
@@ -255,7 +264,7 @@ export class RemoteSession extends EventEmitter {
       if (!initialPush.some(file => file.root === id)) throw new NotDispatched("The selected sign-in is unavailable on the home.");
     }
     try {
-      home = await runFileWork(inventoryWork(launch.roots.filter((root) => !pushedRoots.has(root.id))), this.#fileAbort.signal, this.#onFileProgress);
+      home = await runFileWork(inventoryWork(launch.roots.filter((root) => !pushedRoots.has(root.id) && root.id !== ATTACHMENT_ROOT)), this.#fileAbort.signal, this.#onFileProgress);
     } catch (error) {
       throw new NotDispatched(`The working files cannot move to the cloud computer: ${(error as Error).message}`);
     }
@@ -272,6 +281,11 @@ export class RemoteSession extends EventEmitter {
     const trees = launch.roots.filter(streamedTree);
     if (trees.some(root => !configured.trees?.includes(root.id))) throw new NotDispatched("The computer could not verify its working folder checkpoint.");
     for (const file of received.resident) configured.files.push(file);
+    const attachments = launch.roots.find(root => root.id === ATTACHMENT_ROOT);
+    if (attachments) {
+      this.#placedAttachments = typeof configured.attachments === "string" && configured.attachments ? configured.attachments : attachments.path;
+      for (const file of configured.files) if (file.root === ATTACHMENT_ROOT) this.#attached.set(file.path, file);
+    }
     const remote = new Map(configured.files.map((file) => [engineFileKey(file), file]));
     const outputRoots = launch.roots.filter(root => launch.outputIds.includes(root.id));
     this.#receiver = new EngineFileReceiver(outputRoots, home.filter(file => launch.outputIds.includes(file.root)));
@@ -313,7 +327,7 @@ export class RemoteSession extends EventEmitter {
         if (streamedTree(root) ? sameEngineFile(before, file) : before?.hash === file.hash) continue;
         await this.#sendWorkingFile(root, file, before);
       }
-      for (const file of [...configured.files].reverse()) if (!present.has(engineFileKey(file)) && !pushedRoots.has(file.root)) this.#send({ type: "file_remove", file });
+      for (const file of [...configured.files].reverse()) if (!present.has(engineFileKey(file)) && !pushedRoots.has(file.root) && file.root !== ATTACHMENT_ROOT) this.#send({ type: "file_remove", file });
       this.#pushScoped(new Map([...remote].map(([key, file]) => [key, file.hash])), initialPush);
       await this.#request({ type: "prepared" }, SYNC_REPLY_MS);
     } catch (error) { throw new NotDispatched((error as Error).message); }
@@ -335,14 +349,17 @@ export class RemoteSession extends EventEmitter {
     if (this.#exited) return;
     if (this.#closed || this.#fileAbort.signal.aborted) throw new Error("The connection to the cloud computer ended before the engine could be used.");
     this.#started = true;
-    this.#pushTimer = setInterval(() => this.#pushScoped(new Map()), launch.pushEveryMs ?? PUSH_EVERY_MS);
+    this.#pushTimer = setInterval(() => { if (this.#carrying === 0) this.#pushScoped(new Map()); }, launch.pushEveryMs ?? PUSH_EVERY_MS);
     this.#pushTimer.unref();
   }
 
   write(bytes: Buffer): void {
     if (!this.#started || this.#closed) return;
     const managed = Boolean(this.#launch.workFolders?.length);
-    if (!this.#launch.acknowledgedInput && !managed) { this.#send({ type: "stdin", data: bytes.toString("base64") }); return; }
+    const direct = !this.#launch.acknowledgedInput && !managed;
+    const carry = this.#placedAttachments === null ? [] : attachmentNames(bytes.toString("latin1"), latin1(this.#launch.attachments!));
+    if (direct && !carry.length && this.#queuedWrites === 0) { this.#send({ type: "stdin", data: bytes.toString("base64") }); return; }
+    this.#queuedWrites += 1;
     this.#written = this.#written.then(async () => {
       if (managed) {
         let message;
@@ -352,11 +369,57 @@ export class RemoteSession extends EventEmitter {
           if (!receipt?.ready) throw new Error(receipt?.error ?? "The working folder could not be refreshed before the turn");
         }
       }
-      for (let offset = 0; offset < bytes.length; offset += 256 * 1024) {
-        await this.#request({ type: "stdin", data: bytes.subarray(offset, offset + 256 * 1024).toString("base64") }, SYNC_REPLY_MS);
+      const input = carry.length ? await this.#carryAttachments(bytes, carry) : bytes;
+      if (direct) { this.#send({ type: "stdin", data: input.toString("base64") }); return; }
+      for (let offset = 0; offset < input.length; offset += 256 * 1024) {
+        await this.#request({ type: "stdin", data: input.subarray(offset, offset + 256 * 1024).toString("base64") }, SYNC_REPLY_MS);
       }
-    }).catch(error => { this.#lost(managed && error instanceof Error ? error.message : "engine input interrupted"); this.#link.close(); });
+    }).catch(error => { this.#lost(managed && error instanceof Error ? error.message : "engine input interrupted"); this.#link.close(); })
+      .finally(() => { this.#queuedWrites -= 1; });
   }
+
+  async #placedText(text: string): Promise<string> {
+    if (this.#placedAttachments === null) return text;
+    const names = attachmentNames(latin1(text), latin1(this.#launch.attachments!));
+    return names.length ? (await this.#carryAttachments(Buffer.from(text), names)).toString() : text;
+  }
+
+  #carryAttachments(bytes: Buffer, names: string[]): Promise<Buffer> {
+    this.#carrying += 1;
+    const turn = this.#carryTurn.then(() => this.#carryNow(bytes, names));
+    this.#carryTurn = turn.catch(() => {});
+    return turn.finally(() => { this.#carrying -= 1; });
+  }
+
+  async #carryNow(bytes: Buffer, names: string[]): Promise<Buffer> {
+    const root = this.#launch.roots.find(entry => entry.id === ATTACHMENT_ROOT)!;
+    const carried: string[] = [];
+    for (const name of names) {
+      let file: EngineFile | undefined;
+      try { [file] = await runFileWork(inventoryWork([{ ...root, files: [name] }]), this.#fileAbort.signal); } catch { continue; }
+      if (!file) continue;
+      if (this.#attached.get(name)?.hash !== file.hash) {
+        const begun = await this.#request({ type: "file_begin", file: { ...file, mode: 0o444 } }, SYNC_REPLY_MS);
+        if (!begun?.accepted) continue;
+        let unacknowledged = 0;
+        for (const part of engineFileChunks(root, name, ENGINE_FRAME_BYTES, 0, file.size)) {
+          const chunk = encodeEngineChunk(part, this.#deflate);
+          this.#send({ type: "file_chunk", ...chunk });
+          this.sent.wire += wireBytes(chunk);
+          unacknowledged += wireBytes(chunk);
+          if (unacknowledged >= ENGINE_WINDOW_BYTES) { await this.#request({ type: "file_window" }, HANDSHAKE_MS); unacknowledged = 0; this.#onFileProgress(); }
+        }
+        this.#send({ type: "file_end" });
+        await this.#request({ type: "file_window" }, HANDSHAKE_MS);
+        this.sent.files += 1;
+        this.sent.bytes += file.size;
+        this.#attached.set(name, file);
+      }
+      carried.push(name);
+    }
+    return Buffer.from(placeAttachments(bytes.toString("latin1"), latin1(root.path), latin1(this.#placedAttachments!), carried), "latin1");
+  }
+
   end(): void {
     void this.#written.then(() => { if (this.#started && !this.#closed) this.#send({ type: "end" }); });
   }
@@ -448,7 +511,8 @@ export class RemoteSession extends EventEmitter {
       const asked = performance.now();
       const answer = await answerHook({ ...target, payload, budgetMs: hookBudget(env), requireReply: env.LATERDOG_REQUIRE_HOOK_REPLY === "1" });
       this.timeline.hookAnswered(performance.now() - asked);
-      if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: answer.stdout, stderr: "", code: answer.code } });
+      const stdout = await this.#placedText(answer.stdout).catch(() => answer.stdout);
+      if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout, stderr: "", code: answer.code } });
       return;
     }
     const child = spawn("/bin/sh", ["-c", command], { cwd: this.#launch.homeCwd ?? this.#launch.cwd, env: this.#launch.hookEnv, stdio: ["pipe", "pipe", "pipe"] });
@@ -460,7 +524,8 @@ export class RemoteSession extends EventEmitter {
     const timer = setTimeout(() => child.kill("SIGKILL"), 25_000);
     const code = await new Promise<number>((resolve) => { child.on("close", (value) => resolve(value ?? 0)); child.on("error", () => resolve(0)); });
     clearTimeout(timer);
-    if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout, stderr, code } });
+    const placed = await this.#placedText(stdout).catch(() => stdout);
+    if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: placed, stderr, code } });
   }
 
   #exit(code: number | null, signal: string | null): void {

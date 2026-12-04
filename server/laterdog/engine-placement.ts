@@ -19,6 +19,7 @@ import { EngineProcess, RemoteSession, type EngineLink, type PushedFile, type Re
 import { ENGINE_WAIT_NOTICE_MS, watchEngineOpening, type EngineWait } from "./engine-waiting.ts";
 import { claudeProjectSlug, claudeSessionWorkspace, physicalClaudePath } from "./claude-project.ts";
 import { placedThreads, type PlacedThreads } from "./placed-threads.ts";
+import { ATTACHMENTS_DIR } from "../attachments.ts";
 
 export const REMOTE_ENGINE_BASE = "/home/dog/.laterdog-engine";
 const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)$/i;
@@ -408,6 +409,7 @@ export function spawnPlacedEngine(plan: ClaudeRemotePlan, openLink: (plan: Claud
   catch (error) { opened = Promise.reject(error instanceof Error ? error : new Error(String(error))); }
   const link = deferredLink(opened, options.openBudgetMs, () => abort.abort());
   if (options.onWaiting) watchEngineOpening(link, options.onWaiting, options.waitNoticeMs ?? ENGINE_WAIT_NOTICE_MS);
+  plan.launch.attachments ??= ATTACHMENTS_DIR;
   const session = new RemoteSession(link, plan.launch);
   if (options.onNotice) session.on("notice", options.onNotice);
   const placed = options.placed ?? placedThreads;

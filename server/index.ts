@@ -171,6 +171,7 @@ import { clearDogOnBox } from "./laterdog/box-leftovers.ts";
 import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
+import { chatAttachmentPath } from "./laterdog/chat-attachments.ts";
 import { createStorageRoutes } from "./routes/storage.ts";
 import { createHomeLogRoutes } from "./routes/home-log.ts";
 import * as boat from "./computers.ts";
@@ -15863,6 +15864,7 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
 INTERNAL_ROUTES.push(createDogFolderRoute({
   owns: (botId, threadId) => connectorThread(botId, threadId) !== null,
   folders: (botId, threadId) => messageFileRootsForThread(botId, threadId).filter((root) => root !== ATTACHMENTS_DIR),
+  attachment: (_botId, threadId, path) => chatAttachmentPath(path, ATTACHMENTS_DIR, store.messagesFor(threadId)),
   run: (path, op) => mountGuard.run(path, op),
   ...(mountedFolderLayout ? { ready: async (botId: string, threadId: string) => {
     await boat.engineComputer(botId);
