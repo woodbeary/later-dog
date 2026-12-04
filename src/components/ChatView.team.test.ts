@@ -288,24 +288,21 @@ describe("a turn's hand-outs as one team block", () => {
   });
 });
 
-describe("standing facts about where a chat runs", () => {
-  it("leave no row in the chat, since the model line says which account runs it, while a notice that needs the person stays", async () => {
+describe("a chat moving to another account", () => {
+  it("says so once, as a row where it happened, next to a notice that needs the person", async () => {
     const moved: Message = { id: "moved", role: "bot", kind: "activity", at: START + 1_000, tool: { name: "notice: Running on Work — Home is recharging, back at 9:00 AM.", ok: true, carry: { from: "home", to: "work" } } };
     const resume: Message = { id: "resume", role: "bot", kind: "activity", at: START + 2_000, tool: { name: "notice: Work stopped partway. Carry on?", ok: true, resume: { handoffId: "h1" } } };
     await draw([you("open", START, "Keep going."), moved, resume, said("done", START + 40_000, "Done.")]);
-    expect(document.body.textContent).not.toContain("Running on Work");
-    expect(document.querySelector('[data-mid="moved"]')).toBeNull();
+    expect(document.querySelector('[data-mid="moved"]')?.textContent).toContain("Home is recharging, back at 9:00 AM.");
     expect(document.querySelector('[data-mid="resume"]')).not.toBeNull();
   });
 
-  it("keep the reason in view by the message box while the chat still runs on the other account, and drop it once it no longer does", async () => {
+  it("pins nothing by the message box while the chat still runs on the other account", async () => {
     const moved: Message = { id: "moved", role: "bot", kind: "activity", at: START + 1_000, tool: { name: "notice: Running on Work — Home is recharging, back at 9:00 AM.", ok: true, carry: { from: "home", to: "work" } } };
-    const routed = (on: string) => ({ accountBattery: { enabled: true, order: {}, resting: {}, routed: { "lead-thread": { from: "home", on, model: "m" } } } }) as unknown as AppState["config"];
-    await draw([you("open", START, "Keep going."), moved, said("done", START + 40_000, "Done.")], [], [], routed("work"));
-    expect(document.querySelector("[data-running-on]")?.textContent).toContain("Home is recharging, back at 9:00 AM.");
-    expect(document.querySelector('[data-mid="moved"]')).toBeNull();
-    await draw([you("open", START, "Keep going."), moved, said("done", START + 40_000, "Done.")], [], [], routed("home"));
-    expect(document.querySelector("[data-running-on]")).toBeNull();
+    const routed = { accountBattery: { enabled: true, order: {}, resting: {}, routed: { "lead-thread": { from: "home", on: "work", model: "m" } } } } as unknown as AppState["config"];
+    await draw([you("open", START, "Keep going."), moved, said("done", START + 40_000, "Done."), you("again", START + 60_000, "And this?"), said("again-done", START + 70_000, "Yes.")], [], [], routed);
+    expect(document.querySelectorAll("[data-running-on]")).toHaveLength(0);
+    expect(document.body.textContent?.match(/Home is recharging/g)).toHaveLength(1);
   });
 });
 

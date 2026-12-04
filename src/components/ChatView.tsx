@@ -48,9 +48,8 @@ import { BotAvatar } from "./Avatar";
 import { ExchangeLine, ExchangeThreadContext, PlainNoteLine } from "./QuietLines";
 import { FailedSendLine, TeamBlock } from "./TeamBlock";
 import { foldTeams } from "@/lib/team-block";
-import { RunningOnLine } from "./RunningOnLine";
 import { ExchangeViewHost } from "./ExchangeViewHost";
-import { foldExchanges, expandedExchange, quietTranscriptItemShown, shownInChat } from "@/lib/quiet-lines";
+import { foldExchanges, expandedExchange, quietTranscriptItemShown, shownToPerson } from "@/lib/quiet-lines";
 import { RecoveredLine } from "./RecoveredLine";
 import { freshenDogName } from "@/lib/dog-refs";
 import { ChatWorkLine } from "./TurnPresence";
@@ -943,7 +942,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
   const { messages: allMessages, activeLeafId } = bot;
   const thread = useMemo(() => visibleMessages({ messages: allMessages, activeLeafId }), [allMessages, activeLeafId]);
   const dockedQuestion = useMemo(() => openQuestion(thread)?.message, [thread]);
-  const messages = useMemo(() => thread.filter(shownInChat), [thread]);
+  const messages = useMemo(() => thread.filter(shownToPerson), [thread]);
   const exchangeThread = useMemo(() => ({ thread, working: Boolean(bot.busy) }), [thread, bot.busy]);
   const lookups = useMemo(() => transcriptLookups(allMessages, messages), [allMessages, messages]);
   const takeoverOpen = useMemo(
@@ -1273,7 +1272,6 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
       <LiveCallBar bot={bot} />
       {!takeoverOpen && <NeedsYouRow botId={bot.id} name={bot.name} />}
       <PaneErrorLine panes={[chatPane(bot.threadId)]} look="tray" />
-      <RunningOnLine messages={thread} threadId={bot.threadId} />
       <MacScreenTile threadId={bot.threadId} name={bot.name} busy={Boolean(bot.busy)} onStop={() => dispatch({ type: "interrupt", botId: bot.id, threadId: bot.threadId })} />
       {dockedQuestion && canWrite !== false && (
         <div data-docked-question={dockedQuestion.id} className="pointer-events-auto px-5 pb-2">

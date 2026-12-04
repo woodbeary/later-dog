@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/state/store";
 import { groupTranscript } from "./activity-runs";
-import { exchangeGist, foldExchanges, quietTranscriptItemShown, shownInChat, shownToPerson, singleExchange, type ExchangeItem } from "./quiet-lines";
+import { exchangeGist, foldExchanges, quietTranscriptItemShown, shownToPerson, singleExchange, type ExchangeItem } from "./quiet-lines";
 
 const comm = { groupId: "g", threadId: "x", withBotId: "clover", withName: "Clover", withColor: "yellow" as const, direction: "from" as const };
 const at = (n: number) => 1_000 + n;
@@ -22,8 +22,8 @@ describe("dog-to-dog traffic in a dog's chat", () => {
     expect([fromClover, request, reply, jacob, answer].filter(shownToPerson).map((message) => message.id)).toEqual(["c1", "u1", "b1"]);
   });
 
-  it("leaves the exchange text and a standing fact about where the chat runs out of the dog's chat, and keeps a notice that needs the person", () => {
-    expect([fromClover, request, reply, jacob, answer, moved, resume].filter(shownInChat).map((message) => message.id)).toEqual(["c1", "u1", "b1", "m2"]);
+  it("leaves the exchange text out of the dog's chat, and keeps the account switch where it happened and a notice that needs the person", () => {
+    expect([fromClover, request, reply, jacob, answer, moved, resume].filter(shownToPerson).map((message) => message.id)).toEqual(["c1", "u1", "b1", "m1", "m2"]);
   });
 
   it("shows each exchange as one row, never the full text", () => {
@@ -62,7 +62,7 @@ describe("dog-to-dog traffic in a dog's chat", () => {
 
   it("hides the exchange text in the dog's chat and gives the rows the whole thread for the gist", () => {
     const chat = readFileSync(new URL("../components/ChatView.tsx", import.meta.url), "utf8");
-    expect(chat).toContain("thread.filter(shownInChat)");
+    expect(chat).toContain("thread.filter(shownToPerson)");
     expect(chat).toContain("<ExchangeThreadContext.Provider value={exchangeThread}>");
     const line = readFileSync(new URL("../components/QuietLines.tsx", import.meta.url), "utf8");
     expect(line).toContain("exchangeSummary(item, exchangeThread?.thread ?? null, exchangeThread?.working ?? false)");
