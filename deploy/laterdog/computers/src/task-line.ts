@@ -19,7 +19,7 @@ import {
   queuedInOrder,
   settle,
 } from "./task-line-policy";
-import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { placedObject, reportPlacement } from "../../../../shared/placement";
 
 const ENDED_KEPT_MS = 24 * 60 * 60 * 1000;
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";

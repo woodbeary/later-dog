@@ -12,7 +12,7 @@ pnpm exec wrangler types >/dev/null
 
 url="${LATERDOG_COMPUTERS_URL:-https://cloud.later.dog}"
 url="${url%/}"
-pnpm exec wrangler deploy
+node ../../../scripts/live-deploy.mjs computers
 
 if [ ! -s "$key_file" ]; then
   (umask 077 && printf 'ldc_%s' "$(openssl rand -hex 32)" > "$key_file")

@@ -8,7 +8,7 @@ import { ownerKeys } from "./owner";
 import { paidThrough, squareConfigured, subscription } from "./square";
 import { type TrialRecord, trialListing } from "./trial";
 import { PROVIDERS, type Provider, type Service, type Spend, isSpend } from "./usage-cost";
-import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { placedObject, reportPlacement } from "../../../../shared/placement";
 
 const RETRY_MS = 60 * MINUTE;
 const DAY_MS = 24 * 60 * MINUTE;

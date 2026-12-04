@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { AGENT_PORT, type EngineSpec, type HostLoad, POOL_INSTANCE } from "./pool-policy";
 import { within } from "./http";
-import { reportPlacement } from "../../../../shared/placement.ts";
+import { reportPlacement } from "../../../../shared/placement";
 
 const RECORD = "pool-host";
 const AGENT = "/usr/local/bin/laterdog-pool-agent";

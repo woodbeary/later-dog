@@ -8,8 +8,8 @@
     "types": "wrangler types",
     "check": "wrangler types && tsc --noEmit",
     "test": "vitest run",
-    "dry-run": "wrangler deploy --dry-run --containers-rollout=none",
-    "deploy": "wrangler deploy"
+    "dry-run": "node ../../../scripts/live-deploy.mjs home --config wrangler.jsonc --dry-run --containers-rollout=none",
+    "deploy": "node ../../../scripts/live-deploy.mjs home"
   },
   "dependencies": {
     "@cloudflare/containers": "^0.3.7"

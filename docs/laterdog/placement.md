@@ -49,6 +49,10 @@ A container on the `default` policy moves at its next start once its Wrangler fi
 full `wrangler deploy` of that Worker moves it. A bucket or database moves by creating a new one in WNAM, copying, and
 switching the binding.
 
+Deploys that restart homes or computers go through `scripts/live-deploy.mjs`, which waits until nobody is using
+them and a prepared instance waits in the target region ([live-deploys.md](live-deploys.md)). The plan for moving
+existing computers is in [computers-west-move.md](computers-west-move.md).
+
 ## Per person later
 
 `DURABLE_OBJECT_REGION` and `CONTAINER_REGIONS` are single values today. When people outside the US West use

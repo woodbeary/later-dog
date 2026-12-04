@@ -2,7 +2,7 @@ import { type MoveRecord, type RetirementRow, type StoredPackage, moveRecords, r
 import { personalBox } from "./box-routes";
 import type { ComputerView, DogComputer } from "./computer";
 import type { ComputerRegistry } from "./registry";
-import { placedObject } from "../../../../shared/placement.ts";
+import { placedObject } from "../../../../shared/placement";
 
 export type RetireMode = "off" | "report" | "delete";
 

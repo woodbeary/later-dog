@@ -789,7 +789,8 @@ pnpm run setup
 `pnpm run setup` runs `scripts/deploy.sh`. It:
 
 1. installs this package on its own (`--ignore-workspace`);
-2. runs `wrangler deploy`, which builds and pushes the image and deploys the Worker;
+2. runs `wrangler deploy` through `scripts/live-deploy.mjs` (it refuses while anyone is using their home or computers,
+   [live-deploys.md](../../../docs/laterdog/live-deploys.md)), which builds and pushes the image and deploys the Worker;
 3. creates the API key once, in `~/.laterdog/computers-key` (mode 600), and sets the secret `COMPUTERS_KEY_SHA256` to its
    SHA-256 (the key never leaves the machine);
 4. sets `DESKTOP_SIGNING_KEY` to a random value if the Worker has none;
@@ -863,7 +864,7 @@ ones with `wrangler containers images delete <image:tag>`.
   `test/haiku-parity.test.ts` checks the eval itself against a fake upstream.
 - `pnpm run check`: `wrangler types` and `tsc --noEmit`.
 - `pnpm exec oxlint --deny-warnings deploy/laterdog/computers`, from the repository root.
-- `pnpm run dry-run`: `wrangler deploy --dry-run`. This builds the image too.
+- `pnpm run dry-run`: `wrangler deploy --dry-run` through `scripts/live-deploy.mjs`. This builds the image too.
 - Local image smoke test (native arch): `docker build -t laterdog-computer:dev container && docker run --rm -p 6080:6080 laterdog-computer:dev`,
   then open http://localhost:6080/vnc.html. Chromium runs with `--no-sandbox` there when the Docker engine refuses
   user namespaces (`container/chromium-flags` adds the flag only then); the managed policy hides its warning bar.
