@@ -925,7 +925,7 @@ import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
-import type { TakeoverRequestCardData } from "../shared/takeover.ts";
+import { isOpenTakeover, type TakeoverRequestCardData } from "../shared/takeover.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
 import { SEND_DELIVERIES, waitsForTurn, type SendDelivery } from "../shared/send-delivery.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
@@ -14457,13 +14457,13 @@ function settleTakeoverWaits(key: string, snapshot: { held: boolean; helpReason:
 
 function endTakeover(wait: TakeoverWait, outcome: "done" | "skipped" | "replied", controlKey: string): TakeoverRequestCardData | null {
   const card = takeoverCards.read(wait);
-  const next = card && finishTakeover(card, outcome);
+  const next = card && finishTakeover(card, outcome, { leased: computerControl.leased(controlKey) });
   if (!card || !next) return null;
   takeoverCards.write(wait, next);
   takeoverWaits.remove(wait);
   const control = computerControl.snapshot(controlKey);
-  if (control.held && outcome !== "replied") computerControl.release(controlKey);
-  else if (control.helpReason !== null && !control.held) computerControl.dismissHelp(controlKey);
+  if (control.held) computerControl.release(controlKey);
+  else if (control.helpReason !== null) computerControl.dismissHelp(controlKey);
   if (outcome !== "replied") dispatchTakeoverResume({ ...wait, prompt: takeoverResumePrompt(outcome, card.step) });
   return next;
 }
@@ -14528,7 +14528,7 @@ function answerTakeoverByTyping(botId: string, threadId: string): void {
   if (!bot) return;
   for (const message of store.activePath(threadId)) {
     const request = message.kind === "options" ? message.card?.takeoverRequest : undefined;
-    if (request?.status !== "waiting") continue;
+    if (!request || !isOpenTakeover(request.status)) continue;
     endTakeover({ botId: message.from?.botId ?? botId, threadId, messageId: message.id }, "replied", (store.bot(message.from?.botId ?? botId) ?? bot).id);
   }
 }

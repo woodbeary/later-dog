@@ -76,6 +76,19 @@ describe("computer control", () => {
     expect(changes.map((change) => change.snapshot.held)).toEqual([true, false]);
   });
 
+  it("tells a hold kept by a live viewer's lease from one taken with a tap", () => {
+    const { control } = tracked();
+    const lease = "33e62f3a-89d9-4117-b48a-15f7deae3252";
+    expect(control.leased("b1")).toBe(false);
+    control.take("b1");
+    expect(control.leased("b1")).toBe(false);
+    control.release("b1");
+    control.acquireLease("b1", lease);
+    expect(control.leased("b1")).toBe(true);
+    control.releaseLease("b1", lease);
+    expect(control.leased("b1")).toBe(false);
+  });
+
   it("requestHelp surfaces the plea but never grants control", () => {
     const { control } = tracked();
     const snapshot = control.requestHelp("b1", "  please log in for me  ");

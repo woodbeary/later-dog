@@ -211,6 +211,19 @@ it("hands one step to the person, keeps it theirs through a dropped screen, and 
     await api("POST", `/api/bots/${pepper.id}/takeover-cards/${pay.id}/done`, { threadId: checkout.threadId });
     expect((await cards(checkout.threadId)).find((message) => message.id === pay.id)?.card.takeoverRequest.status).toBe("replied");
 
+    const google = await startTurn(pepper, "Sign in to Google for the loan file");
+    await google.tool("request_takeover", { step: "Sign in to Google", reason: "sign-in" });
+    const signInGoogle = (await cards(google.threadId)).find((message) => message.card.takeoverRequest.status === "waiting")!;
+    google.finish();
+    await settled(pepper, google.threadId, "reply to: Sign in to Google for the loan file");
+    expect(await api("POST", `/api/bots/${pepper.id}/takeover-cards/${signInGoogle.id}/take`, { threadId: google.threadId })).toEqual({ status: "in-control" });
+    expect(await control(pepper)).toMatchObject({ held: true });
+    await api("POST", `/api/bots/${pepper.id}/messages`, { text: "just use the vault" }, 202, { authorization: `Bearer ${phone}` });
+    await settled(pepper, google.threadId, "reply to: just use the vault");
+    expect((await cards(google.threadId)).find((message) => message.id === signInGoogle.id)?.card.takeoverRequest.status).toBe("replied");
+    expect(await control(pepper)).toMatchObject({ held: false, helpReason: null });
+    expect(prompts().filter((prompt) => prompt.includes("\"Sign in to Google\""))).toEqual([]);
+
     const biscuit: Bot = (await api("POST", "/api/bots", { name: "Biscuit" }, 201)).bot;
     expect(biscuit.computer ?? null).toBeNull();
     const bank = await startTurn(biscuit, "Sign in to my bank and download last month's statement");
