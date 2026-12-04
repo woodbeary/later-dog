@@ -60,6 +60,7 @@ Use only mapped, tested commands:
 - [OpenAI-compatible structured tools](openai-tools.md)
 - [Per-bot tool selection and local-model checks](tool-selection.md)
 - [Bot setup, model scope, and file continuity](bot-continuity.md)
+- [Helper working folders and guest conversations](helper-folders-2026-11-25.md)
 - [The main dog](main-dog.md)
 - [Profile proposal and credential-card lifecycle](proposal-cards.md)
 - [Desktop progress and teammate names](desktop-polish.md)
