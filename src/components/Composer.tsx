@@ -1,4 +1,5 @@
 import { track } from "@/lib/analytics";
+import { guardAfterEdit, isRepeatSend, type LastSend } from "@/lib/repeat-send";
 import { shortcutLabel } from "./ShortcutHint";
 import type { SendDelivery } from "../../shared/send-delivery";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -654,6 +655,10 @@ export function Composer({
       dispatch({ type: "send", botId: bot.id, ...retry });
     }
   };
+  const lastSend = useRef<LastSend | null>(null);
+  useLayoutEffect(() => {
+    lastSend.current = guardAfterEdit(lastSend.current, composeMessage(text, attachments));
+  }, [text, attachments]);
   const send = (signedInNow = false, deliver?: SendDelivery) => {
     if (locked || attachmentPending) return;
     if (
@@ -687,6 +692,7 @@ export function Composer({
     }
     const body = composeMessage(text, attachments);
     if (!body) return;
+    if (isRepeatSend(lastSend.current, body, Date.now())) return;
     forgetClosedAnswer(threadId);
     const account = !group && bot ? instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId) : undefined;
     if (!signedInNow && account?.snapshot && signInFamily(account) && (needsSignIn(account) || needsCli(account))) {
@@ -714,7 +720,10 @@ export function Composer({
         replyToId: replyTo?.id,
         threadId,
         recovery: { draftId, text },
-        onError: () => restoreDraft(sentDraft),
+        onError: () => {
+          lastSend.current = null;
+          restoreDraft(sentDraft);
+        },
       });
       track("message_sent", { room: true, queued: busy });
     } else if (bot) {
@@ -727,10 +736,14 @@ export function Composer({
         replyToId: replyTo?.id,
         threadId,
         recovery: { draftId, text },
-        onError: () => restoreDraft(sentDraft),
+        onError: () => {
+          lastSend.current = null;
+          restoreDraft(sentDraft);
+        },
       });
       track("message_sent", { driver: bot.modelSelection?.instanceId, queued: busy && (!canSteer || deliver === "queue") });
     }
+    lastSend.current = { body, at: Date.now() };
     suggestion.sent(text);
     dropRecorder();
     setRecording(false);

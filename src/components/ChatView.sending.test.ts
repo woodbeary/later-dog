@@ -75,14 +75,36 @@ describe("a message sent while the dog is working", () => {
     expect(markup).toContain(">Read</div>");
   });
 
-  it("shows no receipt once the turn ends unread, or under a message sent between turns", () => {
+  it("shows no receipt once the turn ends unread", () => {
     const unread = renderToStaticMarkup(createElement(ChatView, {
       bot: bot([message("m1", "and also this", { steered: true })]),
     }));
-    const between = renderToStaticMarkup(createElement(ChatView, {
+    expect(unread).not.toContain("data-receipt");
+  });
+});
+
+describe("a message that starts the dog's turn", () => {
+  const reply = { id: "b1", role: "bot", kind: "text", text: "on it", at: 1_700_000_002_000 } as Message;
+
+  it("says Sent while the home prepares the turn, and Read once the dog's engine has taken it in", () => {
+    const preparing = renderToStaticMarkup(createElement(ChatView, {
       bot: { ...bot([message("m1", "hello")]), busy: true },
     }));
-    expect(unread).not.toContain("data-receipt");
-    expect(between).not.toContain("data-receipt");
+    const taken = renderToStaticMarkup(createElement(ChatView, {
+      bot: { ...bot([message("m1", "hello", { readAt: 1_700_000_001_000 })]), busy: true },
+    }));
+    expect(preparing).toContain('data-receipt="sent"');
+    expect(taken).toContain('data-receipt="read"');
+  });
+
+  it("shows no receipt once the dog's reply is in the chat, and none under a message still on its way", () => {
+    const replied = renderToStaticMarkup(createElement(ChatView, {
+      bot: { ...bot([message("m1", "hello", { readAt: 1_700_000_001_000 }), reply]), busy: true },
+    }));
+    const sending = renderToStaticMarkup(createElement(ChatView, {
+      bot: { ...bot([message("optimistic-b", "hello", { sendId: "b" })]), busy: true },
+    }));
+    expect(replied).not.toContain("data-receipt");
+    expect(sending).not.toContain("data-receipt");
   });
 });
