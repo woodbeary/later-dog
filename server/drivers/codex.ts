@@ -65,6 +65,7 @@ import { codexNotPlaced, planCodexRemote } from "../laterdog/codex-placement.ts"
 import { recoverCodexRollout } from "../laterdog/codex-recover.ts";
 import { DEFAULT_ENGINE_OPEN_BUDGET_MS, acceptedEnginePlacement, engineOpener, notePlacement, recordEngineTurn, remoteEngineChoice, spawnPlacedEngine } from "../laterdog/engine-placement.ts";
 import { codexExternalAuthChannel, redactCodexExternalAuthFrame } from "../laterdog/codex-external-auth.ts";
+import { codexListedModel, codexModelListed, codexModelListLine, codexModelUnlisted } from "../laterdog/codex-model-catalog.ts";
 import { renewCodex } from "../laterdog/account-keeper.ts";
 import { chatEngineEnvironment } from "../laterdog/chat-environment.ts";
 import { commsTokenByFile, commsTokenFile, MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV, tokenByFile, toolTokenFile, type TurnCommsToken, writeTurnCommsToken } from "../laterdog/comms-token-file.ts";
@@ -1864,7 +1865,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         } else if (turn.toolFence && turn.integrations?.hooks?.guardShell === true && env.LATERDOG_HOOK_URL) {
           toolsReachHome = codexHooksReachHome(await request("configRequirements/read", {}).catch(() => null));
         }
-        if (externalAuth) await externalAuth.signIn();
+        if (externalAuth) {
+          await externalAuth.signIn();
+          const listedModel = config.managed || plan ? null : codexListedModel(turn.model);
+          if (listedModel) {
+            const listing = await codexModelListed(request, listedModel);
+            notePlacement(DATA_DIR, codexModelListLine(threadId, listedModel, listing));
+            if (!listing.found) emit({ ...base(threadId, turnId), type: "runtime.notice", message: codexModelUnlisted(listedModel) });
+          }
+        }
         let effectiveConfig: unknown;
         try {
           const configured = await request("config/read", {
