@@ -80,6 +80,11 @@ export class ComputerControl {
     return { snapshot: this.changed(botId), owned: true, acquired: true };
   }
 
+  leased(botId: string): boolean {
+    const entry = this.entries.get(botId);
+    return entry?.heldSinceMs != null && entry.controlLeaseId !== null;
+  }
+
   ownsLease(botId: string, controlLeaseId: string): boolean {
     const entry = this.entries.get(botId);
     return entry?.heldSinceMs != null && entry.controlLeaseId === controlLeaseId;

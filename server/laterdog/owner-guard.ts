@@ -29,6 +29,7 @@ export interface OwnerGuardContext {
   git?: GitLookup;
   repositoryRoot?: (cwd: string) => string | null;
   fullAccess?: boolean;
+  neverAsk?: boolean;
 }
 
 export interface OwnerGuardRequest {

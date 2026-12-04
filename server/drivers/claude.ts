@@ -1580,6 +1580,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           checkStart();
         }
         writeTurnCommsToken([turnCommsToken, ...toolTokens]);
+        startPhases.mark(threadId, "engine checked");
       } catch (error) {
         cleanupUnownedLaunch();
         throw error;
@@ -1675,7 +1676,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       let child: ReturnType<typeof spawnCli>;
       try {
         checkStart();
+        startPhases.mark(threadId, "tools and permissions");
         await warmEngines.vacated(ownershipKey(threadId), RELAY_SELF_STOP_MS + 4_000);
+        startPhases.mark(threadId, "earlier engine left");
         const local = () => {
           warmEngines.makeRoom(ENGINE_BYTES);
           return spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
@@ -1690,6 +1693,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             try { await lendableClaudeSignIn(instanceId, cliCommand, env, input.displayName); }
             catch (error) { if (required) throw error; }
             checkStart();
+            startPhases.mark(threadId, "sign-in lent");
           }
           try {
             const botFolder = await botFolderPresent(DATA_DIR, botId!);
@@ -1699,6 +1703,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           if (required && "stay" in remote) throw new Error(`Claude could not start on this dog's computer. ${remote.stay}. No prompt was sent.`);
           if ("stay" in remote) notePlacement(DATA_DIR, `[engine] ${botId!.slice(0, 8)} ${threadId.slice(0, 8)} stays on the home: ${remote.stay}`);
         }
+        startPhases.end(threadId, "engine opening");
         child = remote && "plan" in remote
           ? spawnPlacedEngine(remote.plan, (plan, signal) => opener!.open(botId!, plan, signal), required ? undefined : local, (where, why, steps) =>
             notePlacement(DATA_DIR, `[engine] ${botId!.slice(0, 8)} ${threadId.slice(0, 8)} runs on the ${where === "computer" ? "dog's cloud computer" : "home"}${why ? ` (${why})` : ""}${steps ? `; start: ${steps}` : ""}`), undefined,

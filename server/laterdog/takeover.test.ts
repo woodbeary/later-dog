@@ -70,9 +70,11 @@ describe("the needs-you card following the screen's control", () => {
     }
   });
 
-  it("treats a typed reply as the answer only before the person took the screen", () => {
+  it("treats a typed reply as the answer unless the person is on the screen through a live viewer", () => {
     expect(finishTakeover(card("waiting"), "replied")).toMatchObject({ status: "replied" });
-    expect(finishTakeover(card("in-control"), "replied")).toBeNull();
+    expect(finishTakeover(card("in-control"), "replied")).toMatchObject({ status: "replied" });
+    expect(finishTakeover(card("in-control"), "replied", { leased: true })).toBeNull();
+    expect(finishTakeover(card("in-control"), "done", { leased: true })).toMatchObject({ status: "done" });
     expect(finishTakeover(card("in-control"), "done")).toMatchObject({ status: "done" });
     expect(finishTakeover(card("waiting"), "skipped")).toMatchObject({ status: "skipped" });
   });

@@ -522,6 +522,13 @@ describe("Store", () => {
     expect(bot.modelSelection).toEqual(selection());
   });
 
+  it("createBot seeds the greeting it is given, written once, so a dog being introduced never shows a greeting that changes", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Rover" }, { greeting: (name) => `Hi Jacob, I'm ${name}.` });
+
+    expect(store.messagesFor(bot.threadId).map((message) => message.text)).toEqual(["Hi Jacob, I'm Rover."]);
+  });
+
   it("clears provider-owned voice ids as one durable mutation", () => {
     const store = new Store(selection);
     const first = store.createBot();

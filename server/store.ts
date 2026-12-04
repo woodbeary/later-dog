@@ -1708,6 +1708,7 @@ export class Store {
     > = {},
     opts: {
       seedMessages?: boolean;
+      greeting?: (name: string) => string;
     } = {},
   ): BotRecord {
     const toolScope = parseToolScope(profile.toolScope);
@@ -1761,7 +1762,7 @@ export class Store {
       this.appendMessage(bot.threadId, {
         role: "bot",
         kind: "text",
-        text: `Hi, I'm ${name}. What would you like me to do?`,
+        text: opts.greeting?.(name) ?? `Hi, I'm ${name}. What would you like me to do?`,
       });
     }
     return bot;

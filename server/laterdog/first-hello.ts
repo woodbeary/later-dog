@@ -51,9 +51,10 @@ export async function sayFirstHello(deps: FirstHelloDeps, botId: string, introdu
   const messages = deps.messages(bot.threadId);
   if (messages.some((message) => message.role === "user")) return { greeted: false, asked: false };
   const person = deps.personName();
-  const seed = messages.find((message) => message.role === "bot" && message.kind === "text" && SEED_GREETING.test(message.text ?? ""));
-  const greeting = seed ? personalGreeting(person, bot.name) : undefined;
-  if (seed && greeting) deps.patchMessage(bot.threadId, seed.id, { text: greeting });
+  const personal = personalGreeting(person, bot.name);
+  const seed = messages.find((message) => message.role === "bot" && message.kind === "text" && (message.text === personal || SEED_GREETING.test(message.text ?? "")));
+  const greeting = seed ? personal : undefined;
+  if (seed && seed.text !== personal) deps.patchMessage(bot.threadId, seed.id, { text: personal });
   if (messages.length > 1 || !(await deps.canRun(bot.modelSelection.instanceId))) return { greeted: Boolean(seed), asked: false };
   await deps.start(bot.id, bot.threadId, firstHelloPrompt(person, bot.name, bot.title, greeting), introducedBy);
   return { greeted: true, asked: true };

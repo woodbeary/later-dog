@@ -76,7 +76,7 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
     return answered;
   }
 
-  async function answers(path: string): Promise<boolean> {
+  async function answers(path: string, budgetMs = answerMs): Promise<boolean> {
     if (!active()) return true;
     if (unavailable(path)) return false;
     const back = recovering(path);
@@ -85,11 +85,15 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
     if (stalled !== undefined && inFlight.has(path) && now() - stalled < recheckMs) return false;
     if (fresh(path)) return true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), answerMs); });
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), budgetMs); });
     const answered = await Promise.race([start(path).then(() => true as const), late]);
     if (timer) clearTimeout(timer);
-    if (!answered) stalledAt.set(path, now());
+    if (!answered && budgetMs >= answerMs) stalledAt.set(path, now());
     return answered;
+  }
+
+  function glance(path: string): Promise<boolean> {
+    return answers(path, glanceMs);
   }
 
   async function require(path: string): Promise<void> {
@@ -119,7 +123,7 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
     void start(path);
   }
 
-  return { answers, require, wait, warm, stalledPaths: () => [...stalledAt.keys()] };
+  return { answers, glance, require, wait, warm, stalledPaths: () => [...stalledAt.keys()] };
 }
 
 export const mountedFolderGate = createMountedFolderGate({
