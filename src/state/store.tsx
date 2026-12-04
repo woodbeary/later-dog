@@ -71,7 +71,7 @@ import {
 import { ApiError, api, type ApiInit } from "@/lib/api";
 import { queuedSteerResult, StillWaitingError } from "@/lib/queued-steer";
 import type { OutboxCard, OutboxItem, OutboxRecovery } from "@/lib/outbox";
-import { createSendOutbox, type SendOutbox } from "./send-outbox";
+import { createSendOutbox, queueRowsWithSendIds, type SendOutbox } from "./send-outbox";
 import { receiveHelperEvent, receiveHelpersSnapshot, forgetHelpers } from "@/lib/helpers-state";
 import { receiveNativeRun, forgetNativeRuns, refreshNativeRuns } from "@/lib/native-runs-state";
 import { receiveReasoningEvent, forgetReasoning } from "@/lib/turn-reasoning";
@@ -792,7 +792,7 @@ export interface AppState {
     nonce: number;
     kind: Exclude<DogMotion, "none">;
   } | null;
-  pendingQueued: Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason }>>;
+  pendingQueued: Record<string, QueuedRow[]>;
   consumedQueueIds: Record<string, true>;
   backgroundThreadEvents: Record<string, Array<Extract<Action, { type: "messageAdded" | "messagePatched" | "threadActive" | "optimisticMessageRemoved" }>>>;
   loadingOlder: Record<string, true>;
@@ -819,21 +819,41 @@ function forgetConsumedQueueId(state: AppState, queueId: string | undefined): Ap
   return { ...state, consumedQueueIds };
 }
 
+export interface QueuedRow {
+  queueId: string;
+  text: string;
+  sendId?: string;
+  reason?: SteerQueueReason;
+}
+
 interface QueueReceiptSnapshot {
   messages?: Message[];
+}
+
+const landedLine = (message: Message) => message.role === "user" && !message.id.startsWith("optimistic-");
+
+function rowLandedIn(messages: readonly Message[], row: { queueId: string; sendId?: string }): boolean {
+  return messages.some((message) => landedLine(message) && (
+    message.queueId === row.queueId || message.sendId === row.queueId || (row.sendId !== undefined && message.sendId === row.sendId)
+  ));
+}
+
+function threadMessages(state: AppState, threadId: string): readonly Message[] {
+  return [...state.bots, ...state.groups].find((chat) => chat.threadId === threadId)?.messages ?? [];
 }
 
 function reconcileSnapshotQueues(
   state: AppState,
   conversations: QueueReceiptSnapshot[],
 ): AppState {
-  const waitingUnderSendId = new Set(Object.values(state.pendingQueued).flatMap((entries) => entries.map((entry) => entry.queueId)));
+  const rows = Object.values(state.pendingQueued).flat();
   const landed: Array<{ queueId: string; at: number }> = [];
   for (const conversation of conversations) {
     for (const message of conversation.messages ?? []) {
       if (message.queueId) landed.push({ queueId: message.queueId, at: message.at });
-      if (message.role === "user" && message.sendId && message.sendId !== message.queueId && waitingUnderSendId.has(message.sendId)) {
-        landed.push({ queueId: message.sendId, at: message.at });
+      if (!landedLine(message) || !message.sendId) continue;
+      for (const row of rows) {
+        if (row.queueId !== message.queueId && (row.queueId === message.sendId || row.sendId === message.sendId)) landed.push({ queueId: row.queueId, at: message.at });
       }
     }
   }
@@ -940,7 +960,7 @@ export type Action =
       recovery?: OutboxRecovery;
       onError?: () => void;
     }
-  | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
+  | { type: "pendingQueued"; threadId: string; queueId: string; text: string; sendId?: string; reason?: SteerQueueReason }
   | { type: "consumePendingQueued"; threadId: string; queueId: string }
   | { type: "cancelQueued"; botId: string; queueId: string; threadId?: string; onCancelled?: () => void }
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
@@ -1970,31 +1990,34 @@ function baseReducer(state: AppState, action: Action): AppState {
         groups: state.groups.map((g) => (g.id === action.groupId ? revertGroupPatch(g, action.patch, action.previous) : g)),
       };
     case "pendingQueued": {
-      if (state.consumedQueueIds[action.queueId]) {
+      const sendId = action.sendId && action.sendId !== action.queueId ? action.sendId : undefined;
+      const consumed = [action.queueId, sendId].filter((id): id is string => Boolean(id && state.consumedQueueIds[id]));
+      if (consumed.length > 0) {
         const consumedQueueIds = { ...state.consumedQueueIds };
-        delete consumedQueueIds[action.queueId];
+        for (const id of consumed) delete consumedQueueIds[id];
         return { ...state, consumedQueueIds };
       }
+      if (rowLandedIn(threadMessages(state, action.threadId), { queueId: action.queueId, sendId })) return state;
       const prev = state.pendingQueued[action.threadId] ?? [];
       if (prev.some((entry) => entry.queueId === action.queueId)) return state;
       return {
         ...state,
         pendingQueued: {
           ...state.pendingQueued,
-          [action.threadId]: [...prev, { queueId: action.queueId, text: action.text, ...(action.reason ? { reason: action.reason } : {}) }],
+          [action.threadId]: [...prev, { queueId: action.queueId, text: action.text, ...(sendId ? { sendId } : {}), ...(action.reason ? { reason: action.reason } : {}) }],
         },
       };
     }
     case "consumePendingQueued": {
       const prev = state.pendingQueued[action.threadId] ?? [];
-      const at = prev.findIndex((entry) => entry.queueId === action.queueId);
-      if (at < 0) {
+      const matches = (entry: QueuedRow) => entry.queueId === action.queueId || entry.sendId === action.queueId;
+      if (!prev.some(matches)) {
         return {
           ...state,
           consumedQueueIds: rememberConsumedQueueId(state.consumedQueueIds, action.queueId),
         };
       }
-      const rest = prev.filter((_, i) => i !== at);
+      const rest = prev.filter((entry) => !matches(entry));
       const pendingQueued = { ...state.pendingQueued };
       if (rest.length) pendingQueued[action.threadId] = rest;
       else delete pendingQueued[action.threadId];
@@ -3340,6 +3363,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "bot.queued":
           sendOutbox().queued(frame.queues);
+          for (const { threadId, sendId } of queueRowsWithSendIds(frame.queues)) {
+            if (threadMessages(stateRef.current, threadId).some((message) => message.id === optimisticMessageId(sendId))) {
+              rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId });
+            }
+          }
           rawDispatch({ type: "botQueues", queues: frame.queues });
           break;
         case "message": {
@@ -3347,9 +3375,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (frame.message?.role === "user" && typeof frame.message.sendId === "string") {
             const landedSendId = frame.message.sendId;
             sendOutbox().echoed(landedSendId, { messageId: frame.message.id, threadId: frame.threadId, at: frame.message.at });
-            if (stateRef.current.pendingQueued[frame.threadId]?.some((entry) => entry.queueId === landedSendId)) {
-              rawDispatch({ type: "consumePendingQueued", threadId: frame.threadId, queueId: landedSendId });
-            }
+            rawDispatch({ type: "consumePendingQueued", threadId: frame.threadId, queueId: landedSendId });
           }
           if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
             rawDispatch({

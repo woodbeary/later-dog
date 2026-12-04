@@ -70,6 +70,8 @@ export class SendRefusedError extends Error {
 
 const QUEUE_REASONS = new Set(["capacity", "group-turn"]);
 
+const admittedAtEdge = (body: unknown): boolean => (body as { admitted?: unknown } | null)?.admitted === "edge";
+
 function pathFor(item: OutboxItem): string {
   return item.target.kind === "bot"
     ? `/api/bots/${item.target.botId}/messages`
@@ -81,7 +83,7 @@ function payloadFor(item: OutboxItem): Record<string, unknown> {
   return item.target.kind === "bot" ? { ...base, deliver: item.target.deliver } : base;
 }
 
-function queueRowsWithSendIds(queues: unknown): Array<{ threadId: string; queueId: unknown; sendId: string }> {
+export function queueRowsWithSendIds(queues: unknown): Array<{ threadId: string; queueId: unknown; sendId: string }> {
   if (typeof queues !== "object" || queues === null) return [];
   return Object.entries(queues as Record<string, unknown>).flatMap(([threadId, entries]) =>
     Array.isArray(entries)
@@ -333,6 +335,7 @@ export function createSendOutbox(deps: SendOutboxDeps): SendOutbox {
     if (body?.message && typeof body.threadId === "string") {
       deps.dispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });
     }
+    if (admittedAtEdge(body)) return false;
     const queuedIn = body?.queued && typeof body.queueId === "string" ? (typeof body.threadId === "string" ? body.threadId : item.threadId) : "";
     if (queuedIn) {
       deps.dispatch({ type: "optimisticMessageRemoved", threadId: queuedIn, sendId: item.sendId });
@@ -341,6 +344,7 @@ export function createSendOutbox(deps: SendOutboxDeps): SendOutbox {
         threadId: queuedIn,
         queueId: body.queueId,
         text: item.text,
+        sendId: item.sendId,
         reason: item.target.kind === "bot" && QUEUE_REASONS.has(body.reason) ? body.reason : undefined,
       });
       if (body.queueId === item.sendId) {
