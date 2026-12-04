@@ -37,12 +37,14 @@
   "r2_buckets": [{ "binding": "STATE", "bucket_name": "laterdog-homes" }],
   "services": [
     { "binding": "COMPUTERS", "service": "laterdog-computers", "entrypoint": "ComputersApi" },
-    { "binding": "ACCOUNTS", "service": "laterdog-control-plane", "entrypoint": "AccountsApi" }
+    { "binding": "ACCOUNTS", "service": "laterdog-control-plane", "entrypoint": "AccountsApi" },
+    { "binding": "COMPOSIO", "service": "laterdog-composio", "entrypoint": "HomesApi" }
   ],
   "vars": {
     "HOME_HOST_SUFFIX": "-home.later.dog",
     "ADMIN_ORIGIN": "https://accounts.later.dog",
     "INCLUDED_API": "https://cloud.later.dog/v1",
+    "COMPOSIO_BROKER_URL": "https://laterdog-composio.lopez731.workers.dev",
     "CODEX_ARCHIVE_ACCOUNTS": "",
     "LARGE_HOME_ACCOUNTS": "",
     "ALWAYS_ON_ACCOUNTS": "",

@@ -12,6 +12,7 @@ import { bootstrapSecret, type HomeIdentity } from "./identity.ts";
 import { parsePairingGrant, signedPairingRequest, type PairingGrant } from "./pairing.ts";
 import { handleOwnerEmail, type OwnerMail } from "./email.ts";
 import { GOOGLE_HOST, handleGoogle, type GoogleAccounts } from "./google.ts";
+import { composioEnvironment, composioRoute, installComposioHome, type ComposioHomes } from "./composio.ts";
 import { Handover, type HandoverPeer, type HomeStanding } from "./handover.ts";
 import { homeNamespace, largeHomeAccounts, otherSize, type HomeSize } from "./size.ts";
 import { fetchThroughRestart } from "./connect-retry.ts";
@@ -67,6 +68,7 @@ const BRAIN_REFRESH_MS = 5 * 60 * 1000;
 const PAIRING_OPEN_KEY = "pairing-open-until";
 const STATE_ROUTE_DEV_CODE_KEY = "state-route-machine-and-dev-code";
 const GOOGLE_ROUTE_KEY = "google-route";
+const COMPOSIO_ROUTE_KEY = "composio-route";
 const ANSWER_KEY = "answering";
 const KEEP_UP_DUE_KEY = "keep-up-due";
 const REFUSED_KEPT = 256;
@@ -210,6 +212,7 @@ export class CloudHomeHost extends Container<Env> {
       this.brain = (await ctx.storage.get<DeskBrain>(BRAIN_KEY)) ?? null;
       this.pairingOpenUntil = (await ctx.storage.get<number>(PAIRING_OPEN_KEY)) ?? 0;
       if (this.record) this.record = await this.routeGoogle(this.record);
+      if (this.record) await this.routeComposio(this.record);
       if (this.record) this.envVars = await this.environment(this.record);
       if (this.record) await this.routeState(this.record);
     });
@@ -230,6 +233,19 @@ export class CloudHomeHost extends Container<Env> {
     await this.setOutboundByHost(GOOGLE_HOST, "google", { token: record.googleToken, accountId: record.accountId });
     await this.ctx.storage.put(GOOGLE_ROUTE_KEY, routed);
     return record;
+  }
+
+  private async routeComposio(record: HomeRecord): Promise<void> {
+    const homes = (this.env as { COMPOSIO?: ComposioHomes }).COMPOSIO;
+    const route = await composioRoute(this.env.HOME_SECRET, record.accountId, this.env.COMPOSIO_BROKER_URL);
+    if (!route || !homes) return;
+    if ((await this.ctx.storage.get<string>(COMPOSIO_ROUTE_KEY)) === route.tokenHash) return;
+    try {
+      await installComposioHome(homes, record.accountId, route);
+      await this.ctx.storage.put(COMPOSIO_ROUTE_KEY, route.tokenHash);
+    } catch (error) {
+      console.error(`laterdog home ${record.machineId}: connected apps not set up (${error instanceof Error ? error.message : String(error)})`);
+    }
   }
 
   private stateHome(machineId: string): string {
@@ -312,6 +328,10 @@ export class CloudHomeHost extends Container<Env> {
       ...(record.includedKey ? { LATERDOG_INCLUDED_KEY: record.includedKey, LATERDOG_INCLUDED_API: this.env.INCLUDED_API } : {}),
       ...(largeHomeAccounts(this.env.CODEX_ARCHIVE_ACCOUNTS).includes(record.accountId) ? { LATERDOG_ARCHIVE_CODEX_SESSIONS: "1" } : {}),
       ...(devCodeOn(this.env.DEV_CODE, record.accountId) ? { LATERDOG_DEV_CODE: "1" } : {}),
+      ...composioEnvironment(
+        await composioRoute(this.env.HOME_SECRET, record.accountId, this.env.COMPOSIO_BROKER_URL),
+        await this.ctx.storage.get<string>(COMPOSIO_ROUTE_KEY),
+      ),
     };
   }
 
@@ -337,6 +357,7 @@ export class CloudHomeHost extends Container<Env> {
     await this.routeState(record, { always: true });
     await this.setOutboundByHost(EMAIL_HOST, "email", { token: record.emailToken, accountId: record.accountId });
     await this.routeGoogle(record);
+    await this.routeComposio(record);
     await this.ctx.storage.put(RECORD_KEY, record);
     this.record = record;
     this.envVars = await this.environment(record);
