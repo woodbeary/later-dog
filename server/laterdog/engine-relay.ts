@@ -9,6 +9,7 @@ import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { ATTACHMENT_ROOT } from "./engine-attachments.ts";
 import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, matchingTranscriptPrefix, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
 
 const TEST_ROOT = process.env.LATERDOG_ENGINE_TEST_ROOT ?? "";
@@ -461,7 +462,7 @@ async function handle(frame: any): Promise<void> {
           for (let i = 0; i < items.length; i += 128) await send({ type: "inventory_page", kind, files: items.slice(i, i + 128) });
         }
       }
-      await reply(frame.id, { files: trees.length ? [] : files, trees: trees.map(root => root.id), transcripts: readTranscriptReceipts() });
+      await reply(frame.id, { files: trees.length ? [] : files, trees: trees.map(root => root.id), transcripts: readTranscriptReceipts(), attachments: roots.find(root => root.id === ATTACHMENT_ROOT)?.path });
       return;
     case "recover_workspace": {
       if (child || !Array.isArray(frame.files) || frame.files.length > 64) throw new Error("Invalid working folder recovery selection");

@@ -856,3 +856,52 @@ it("never renews for an engine that ran on the home", async () => {
   engine.stdin.end();
   await closed(engine);
 }, 60_000);
+
+it("carries each attached file and picture to the computer before the text, warm or fresh, and points the dog at the copy there", async () => {
+  const w = world();
+  const attachments = join(w.base, "data", "attachments");
+  mkdirSync(attachments, { recursive: true });
+  const file = "d5110de9-db1c-4f10-b258-7fcb4521cd21.md";
+  const picture = "0b6e3f8e-2a8c-4c55-9a4e-5f7d8c9e1a2b.png";
+  writeFileSync(join(attachments, file), "# handoff\n");
+  writeFileSync(join(attachments, picture), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+  writeFileSync(join(attachments, "8e6c1b6a-0f6d-4f43-8f5e-0c2b0f6f3b11.txt"), "another chat's file");
+  const plan = w.plan();
+  plan.launch.attachments = attachments;
+  const { engine, placed } = w.start(plan);
+  const seen = (index: number) => readFileSync(join(w.cwd, `turn-${index}.txt`), "utf8");
+  await turn(engine, `read this\n\n<attached-file path="${join(attachments, file)}" name="task-handoff.md" />`);
+  expect(placed).toEqual(["computer"]);
+  const placedFile = w.mirror(join(attachments, file));
+  expect(seen(1)).toBe(`read this\n\n<attached-file path="${placedFile}" name="task-handoff.md" />`);
+  expect(readFileSync(placedFile, "utf8")).toBe("# handoff\n");
+  expect(existsSync(w.mirror(join(attachments, "8e6c1b6a-0f6d-4f43-8f5e-0c2b0f6f3b11.txt")))).toBe(false);
+  const missing = join(attachments, "11111111-2222-4333-8444-555555555555.pdf");
+  await turn(engine, `and these\n<attached-image path="${join(attachments, picture)}" name="shot.png" />\n<attached-file path="${missing}" name="gone.pdf" />`);
+  expect(seen(2)).toBe(`and these\n<attached-image path="${w.mirror(join(attachments, picture))}" name="shot.png" />\n<attached-file path="${missing}" name="gone.pdf" />`);
+  expect(readFileSync(w.mirror(join(attachments, picture)))).toEqual(readFileSync(join(attachments, picture)));
+  engine.stdin.end();
+  await closed(engine);
+  rmSync(placedFile);
+  const again = w.plan(true);
+  again.launch.attachments = attachments;
+  const second = w.start(again);
+  await turn(second.engine, `again <attached-file path="${join(attachments, file)}" name="task-handoff.md" />`);
+  expect(readFileSync(join(w.cwd, "turn-1.txt"), "utf8")).toBe(`again <attached-file path="${placedFile}" name="task-handoff.md" />`);
+  expect(readFileSync(placedFile, "utf8")).toBe("# handoff\n");
+});
+
+it("carries an attachment ahead of acknowledged engine input too, the way Codex and the guest engines take their turns", async () => {
+  const w = world();
+  const attachments = join(w.base, "data", "attachments");
+  mkdirSync(attachments, { recursive: true });
+  const file = "6a7b8c9d-1e2f-4a3b-8c4d-5e6f7a8b9c0d.csv";
+  writeFileSync(join(attachments, file), "a,b\n1,2\n");
+  const plan = w.plan();
+  plan.launch.attachments = attachments;
+  plan.launch.acknowledgedInput = true;
+  const { engine } = w.start(plan);
+  await turn(engine, `sum it <attached-file path="${join(attachments, file)}" name="n.csv" />`);
+  expect(readFileSync(join(w.cwd, "turn-1.txt"), "utf8")).toBe(`sum it <attached-file path="${w.mirror(join(attachments, file))}" name="n.csv" />`);
+  expect(readFileSync(w.mirror(join(attachments, file)), "utf8")).toBe("a,b\n1,2\n");
+});
