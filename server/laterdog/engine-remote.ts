@@ -117,7 +117,8 @@ export class RemoteSession extends EventEmitter {
   #pushTimer: NodeJS.Timeout | null = null;
   #placedAttachments: string | null = null;
   #attached = new Map<string, EngineFile>();
-  #carrying = false;
+  #carrying = 0;
+  #carryTurn: Promise<unknown> = Promise.resolve();
   #queuedWrites = 0;
   conflicts: string[] = [];
 
@@ -348,7 +349,7 @@ export class RemoteSession extends EventEmitter {
     if (this.#exited) return;
     if (this.#closed || this.#fileAbort.signal.aborted) throw new Error("The connection to the cloud computer ended before the engine could be used.");
     this.#started = true;
-    this.#pushTimer = setInterval(() => { if (!this.#carrying) this.#pushScoped(new Map()); }, launch.pushEveryMs ?? PUSH_EVERY_MS);
+    this.#pushTimer = setInterval(() => { if (this.#carrying === 0) this.#pushScoped(new Map()); }, launch.pushEveryMs ?? PUSH_EVERY_MS);
     this.#pushTimer.unref();
   }
 
@@ -377,37 +378,48 @@ export class RemoteSession extends EventEmitter {
       .finally(() => { this.#queuedWrites -= 1; });
   }
 
-  async #carryAttachments(bytes: Buffer, names: string[]): Promise<Buffer> {
+  async #placedText(text: string): Promise<string> {
+    if (this.#placedAttachments === null) return text;
+    const names = attachmentNames(latin1(text), latin1(this.#launch.attachments!));
+    return names.length ? (await this.#carryAttachments(Buffer.from(text), names)).toString() : text;
+  }
+
+  #carryAttachments(bytes: Buffer, names: string[]): Promise<Buffer> {
+    this.#carrying += 1;
+    const turn = this.#carryTurn.then(() => this.#carryNow(bytes, names));
+    this.#carryTurn = turn.catch(() => {});
+    return turn.finally(() => { this.#carrying -= 1; });
+  }
+
+  async #carryNow(bytes: Buffer, names: string[]): Promise<Buffer> {
     const root = this.#launch.roots.find(entry => entry.id === ATTACHMENT_ROOT)!;
     const carried: string[] = [];
-    this.#carrying = true;
-    try {
-      for (const name of names) {
-        let file: EngineFile | undefined;
-        try { [file] = await runFileWork(inventoryWork([{ ...root, files: [name] }]), this.#fileAbort.signal); } catch { continue; }
-        if (!file) continue;
-        if (this.#attached.get(name)?.hash !== file.hash) {
-          const begun = await this.#request({ type: "file_begin", file: { ...file, mode: 0o444 } }, SYNC_REPLY_MS);
-          if (!begun?.accepted) continue;
-          let unacknowledged = 0;
-          for (const part of engineFileChunks(root, name, ENGINE_FRAME_BYTES, 0, file.size)) {
-            const chunk = encodeEngineChunk(part, this.#deflate);
-            this.#send({ type: "file_chunk", ...chunk });
-            this.sent.wire += wireBytes(chunk);
-            unacknowledged += wireBytes(chunk);
-            if (unacknowledged >= ENGINE_WINDOW_BYTES) { await this.#request({ type: "file_window" }, HANDSHAKE_MS); unacknowledged = 0; this.#onFileProgress(); }
-          }
-          this.#send({ type: "file_end" });
-          await this.#request({ type: "file_window" }, HANDSHAKE_MS);
-          this.sent.files += 1;
-          this.sent.bytes += file.size;
-          this.#attached.set(name, file);
+    for (const name of names) {
+      let file: EngineFile | undefined;
+      try { [file] = await runFileWork(inventoryWork([{ ...root, files: [name] }]), this.#fileAbort.signal); } catch { continue; }
+      if (!file) continue;
+      if (this.#attached.get(name)?.hash !== file.hash) {
+        const begun = await this.#request({ type: "file_begin", file: { ...file, mode: 0o444 } }, SYNC_REPLY_MS);
+        if (!begun?.accepted) continue;
+        let unacknowledged = 0;
+        for (const part of engineFileChunks(root, name, ENGINE_FRAME_BYTES, 0, file.size)) {
+          const chunk = encodeEngineChunk(part, this.#deflate);
+          this.#send({ type: "file_chunk", ...chunk });
+          this.sent.wire += wireBytes(chunk);
+          unacknowledged += wireBytes(chunk);
+          if (unacknowledged >= ENGINE_WINDOW_BYTES) { await this.#request({ type: "file_window" }, HANDSHAKE_MS); unacknowledged = 0; this.#onFileProgress(); }
         }
-        carried.push(name);
+        this.#send({ type: "file_end" });
+        await this.#request({ type: "file_window" }, HANDSHAKE_MS);
+        this.sent.files += 1;
+        this.sent.bytes += file.size;
+        this.#attached.set(name, file);
       }
-    } finally { this.#carrying = false; }
+      carried.push(name);
+    }
     return Buffer.from(placeAttachments(bytes.toString("latin1"), latin1(root.path), latin1(this.#placedAttachments!), carried), "latin1");
   }
+
   end(): void {
     void this.#written.then(() => { if (this.#started && !this.#closed) this.#send({ type: "end" }); });
   }
@@ -499,7 +511,8 @@ export class RemoteSession extends EventEmitter {
       const asked = performance.now();
       const answer = await answerHook({ ...target, payload, budgetMs: hookBudget(env), requireReply: env.LATERDOG_REQUIRE_HOOK_REPLY === "1" });
       this.timeline.hookAnswered(performance.now() - asked);
-      if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: answer.stdout, stderr: "", code: answer.code } });
+      const stdout = await this.#placedText(answer.stdout).catch(() => answer.stdout);
+      if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout, stderr: "", code: answer.code } });
       return;
     }
     const child = spawn("/bin/sh", ["-c", command], { cwd: this.#launch.homeCwd ?? this.#launch.cwd, env: this.#launch.hookEnv, stdio: ["pipe", "pipe", "pipe"] });
@@ -511,7 +524,8 @@ export class RemoteSession extends EventEmitter {
     const timer = setTimeout(() => child.kill("SIGKILL"), 25_000);
     const code = await new Promise<number>((resolve) => { child.on("close", (value) => resolve(value ?? 0)); child.on("error", () => resolve(0)); });
     clearTimeout(timer);
-    if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout, stderr, code } });
+    const placed = await this.#placedText(stdout).catch(() => stdout);
+    if (!this.#closed) this.#send({ type: "hook_result", id, body: { stdout: placed, stderr, code } });
   }
 
   #exit(code: number | null, signal: string | null): void {

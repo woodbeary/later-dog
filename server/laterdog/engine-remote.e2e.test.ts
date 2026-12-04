@@ -905,3 +905,20 @@ it("carries an attachment ahead of acknowledged engine input too, the way Codex 
   expect(readFileSync(join(w.cwd, "turn-1.txt"), "utf8")).toBe(`sum it <attached-file path="${w.mirror(join(attachments, file))}" name="n.csv" />`);
   expect(readFileSync(w.mirror(join(attachments, file)), "utf8")).toBe("a,b\n1,2\n");
 });
+
+it("carries an attachment in a hook's answer, the way a typed answer to a dog's question reaches its engine", async () => {
+  const base = realpathSync(mkdtempSync("/tmp/ldatt-"));
+  scratch.push(base);
+  const attachments = join(base, "attachments");
+  mkdirSync(attachments);
+  const file = "2c4e6a8b-0d1f-4e3a-9b5c-7d9e1f3a5b7c.md";
+  writeFileSync(join(attachments, file), "answer notes\n");
+  const answer = JSON.stringify({ reason: `here <attached-file path="${join(attachments, file)}" name="notes.md" />` });
+  const w = world("s-1", { preToolUse: `printf '%s' '${answer}'` });
+  const plan = w.plan();
+  plan.launch.attachments = attachments;
+  const { engine } = w.start(plan);
+  const result = await turn(engine, "bash:ls");
+  expect(JSON.parse(result.preToolUse).reason).toBe(`here <attached-file path="${w.mirror(join(attachments, file))}" name="notes.md" />`);
+  expect(readFileSync(w.mirror(join(attachments, file)), "utf8")).toBe("answer notes\n");
+});
