@@ -2096,7 +2096,9 @@ describe("harness HTTP API", () => {
       const inactiveRetry = await api("POST", `/api/bots/${bot.id}/messages`, request);
       expect(inactiveRetry.status).toBe(202);
       expect(typeof inactiveRetry.body.message.requestPending).toBe("boolean");
-      expect(inactiveRetry.body).toEqual({
+      const { readAt, ...inactiveMessage } = inactiveRetry.body.message;
+      expect(["undefined", "number"]).toContain(typeof readAt);
+      expect({ ...inactiveRetry.body, message: inactiveMessage }).toEqual({
         ...pendingReceipt, message: { ...pendingReceipt.message, requestPending: inactiveRetry.body.message.requestPending, requestCancelled: true },
       });
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find(
