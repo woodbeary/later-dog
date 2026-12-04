@@ -9,6 +9,7 @@ import * as placement from "../laterdog/engine-placement.ts";
 import { setEngineOpener, type PlacedEnginePlan } from "../laterdog/engine-placement.ts";
 import { commandLink } from "../laterdog/engine-remote.ts";
 import { codexExternalAccount } from "../laterdog/codex-external-auth.ts";
+import { CODEX_MODEL_LIST_TRIES, codexModelUnlisted } from "../laterdog/codex-model-catalog.ts";
 
 const computer = vi.hoisted(() => ({ planned: [] as Array<{ publish: ReturnType<typeof vi.fn>; staysWarm: ReturnType<typeof vi.fn> }>, plan: null as null | ((input: { threadId: string; cwd: string }) => unknown) }));
 vi.mock("../laterdog/codex-placement.ts", async (importOriginal) => ({
@@ -33,7 +34,7 @@ function processIsAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-async function computerDog(unfit: () => string | null) {
+async function computerDog(unfit: () => string | null, fakeEnv: Record<string, string> = {}) {
   ensureDirs();
   const base = realpathSync(mkdtempSync("/tmp/ldcodex-warm-"));
   scratch.push(base);
@@ -56,7 +57,7 @@ async function computerDog(unfit: () => string | null) {
       cli: { name: "@openai/codex", version: "0.0.0" }, threadId, stagingDir, mkdirs: [cwd, sessions],
       launch: {
         cli, args: [], cwd,
-        env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: base, FAKE_CODEX_DUMP: dump, FAKE_CODEX_THREAD_PATH: join(sessions, "rollout.jsonl"), FAKE_CODEX_MCP_CONFIG: "{}", FAKE_CODEX_MODE: "resume" },
+        env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: base, FAKE_CODEX_DUMP: dump, FAKE_CODEX_THREAD_PATH: join(sessions, "rollout.jsonl"), FAKE_CODEX_MCP_CONFIG: "{}", FAKE_CODEX_MODE: "resume", ...fakeEnv },
         roots: [{ id: "workspace", path: cwd, writable: true }, { id: "sessions", path: sessions, writable: true, transcript: true, files: [] }],
         outputIds: ["workspace", "sessions"], mcp: {}, hookEnv: {}, proxyEnv: {}, hooks: [],
         socketPath: join(base, `${run}.sock`), stateFile: join(remoteRoot, `${run}.state.json`), lockFile: join(remoteRoot, `${run}.lock`),
@@ -141,4 +142,37 @@ it("does not keep a computer engine that cannot refresh its working folders", as
   expect(second.completed).toMatchObject({ ok: true });
   expect(dog.opened).toHaveLength(2);
   expect(existsSync(join(dirname(first.seen.env.FAKE_CODEX_DUMP), "staging", "0"))).toBe(false);
+}, 60_000);
+
+const calledMethods = (seen: { calls: Array<{ method: string }> }) => seen.calls.map((call) => call.method);
+const notices = (dog: Awaited<ReturnType<typeof computerDog>>) =>
+  dog.recorder.events.flatMap((event) => event.type === "runtime.notice" ? [event.message] : []);
+
+it("opens a computer engine's thread only once Codex there lists the dog's model", async () => {
+  const dog = await computerDog(() => null);
+  const first = await dog.send("One");
+  expect(first.completed).toMatchObject({ ok: true });
+  const methods = calledMethods(first.seen);
+  expect(methods.indexOf("model/list")).toBeGreaterThan(methods.indexOf("account/login/start"));
+  expect(methods.lastIndexOf("model/list")).toBeLessThan(methods.indexOf("thread/start"));
+  expect(first.seen.calls.find((call: { method: string }) => call.method === "model/list").params).toMatchObject({ includeHidden: true });
+  expect(notices(dog)).toEqual([]);
+}, 60_000);
+
+it("waits for a model list that loads late before opening the thread on the computer", async () => {
+  const dog = await computerDog(() => null, { FAKE_CODEX_UNLISTED_TRIES: "1" });
+  const first = await dog.send("One");
+  expect(first.completed).toMatchObject({ ok: true });
+  const methods = calledMethods(first.seen);
+  expect(methods.filter((method) => method === "model/list")).toHaveLength(4);
+  expect(methods.lastIndexOf("model/list")).toBeLessThan(methods.indexOf("thread/start"));
+  expect(notices(dog)).toEqual([]);
+}, 60_000);
+
+it("says so when Codex on the computer never lists the dog's model, and still answers", async () => {
+  const dog = await computerDog(() => null, { FAKE_CODEX_UNLISTED_TRIES: "99" });
+  const first = await dog.send("One");
+  expect(first.completed).toMatchObject({ ok: true });
+  expect(calledMethods(first.seen).filter((method) => method === "model/list")).toHaveLength(2 * CODEX_MODEL_LIST_TRIES);
+  expect(notices(dog)).toEqual([codexModelUnlisted("gpt-fixture")]);
 }, 60_000);

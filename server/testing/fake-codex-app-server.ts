@@ -58,6 +58,7 @@ const shellEnvironmentPolicy = (): unknown => {
 };
 let developerInstructions = "";
 let resumedThread: string | null = null;
+let listedModelPages = 0;
 const turnedThreads = new Set<string>();
 let decision: unknown = null;
 let experimentalApi = false;
@@ -271,6 +272,10 @@ process.stdin.on("data", (chunk) => {
       }
       case "model/list":
         if (msg.params?.cursor === "page-2") {
+          const listedLate = msg.params?.includeHidden === true && listedModelPages++ < Number(process.env.FAKE_CODEX_UNLISTED_TRIES ?? 0);
+          const listed = msg.params?.includeHidden === true && !listedLate
+            ? (process.env.FAKE_CODEX_LISTED ?? "gpt-fixture").split(",").filter(Boolean).map((id) => ({ id, displayName: id, hidden: true, isDefault: false }))
+            : [];
           out({
             jsonrpc: "2.0",
             id: msg.id,
@@ -278,6 +283,7 @@ process.stdin.on("data", (chunk) => {
               data: [
                 { id: "gpt-hidden", displayName: "Hidden", hidden: true, isDefault: false },
                 { id: "gpt-page-two", displayName: "GPT Page Two", hidden: false, isDefault: false },
+                ...listed,
               ],
               nextCursor: null,
             },
