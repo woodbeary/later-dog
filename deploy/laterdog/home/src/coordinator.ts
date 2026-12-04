@@ -14,6 +14,7 @@ import { ADMISSION_DOG, ADMISSION_PATH, ADMIT_PATH, homeAdmission, validConfig, 
 export { serveHistory };
 import { SESSION_READ_BYTES, SESSION_READ_GENERATION, validSessionName, type SessionTailPort } from "./session-tail.ts";
 import { ChatQueue, dogSlots, validQueueRow, validSlot, QUEUE_ROW_STATUSES, type ChatHistoryPort, type ChatQueuePort, type DogSlot, type DogSlotsPort, type QueueRowStatus } from "./chat-queue.ts";
+import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
 
 export { ChatQueue, DogIndex, PersonIndex };
 
@@ -69,6 +70,11 @@ export function dogTurns(storage: TurnStorage): DogTurns {
 }
 
 export class Dog extends DurableObject<CoordinatorEnv> implements DogTurns, DogSlotsPort, DogObjectPort {
+  constructor(ctx: DurableObjectState, env: CoordinatorEnv) {
+    super(ctx, env);
+    reportPlacement(ctx, "dog");
+  }
+
   private readonly turns = dogTurns(this.ctx.storage);
   private readonly held = dogSlots(this.ctx.storage);
   private routinesPart: DogRoutinesPort | null = null;
@@ -337,19 +343,19 @@ export class CoordinatorApi extends WorkerEntrypoint<CoordinatorEnv> {
   override fetch(request: Request): Promise<Response> {
     return coordinate(
       request,
-      (home, dog) => this.env.DOGS.get(this.env.DOGS.idFromName(`${home}/${dog}`)),
+      (home, dog) => placedObject(this.env.DOGS, `${home}/${dog}`),
       (home) => ({
-        person: () => this.env.PERSON_INDEX.get(this.env.PERSON_INDEX.idFromName(home)) as unknown as IndexPort,
-        dog: (dog) => this.env.DOG_INDEX.get(this.env.DOG_INDEX.idFromName(`${home}/${dog}`)) as unknown as IndexPort,
+        person: () => placedObject(this.env.PERSON_INDEX, home) as unknown as IndexPort,
+        dog: (dog) => placedObject(this.env.DOG_INDEX, `${home}/${dog}`) as unknown as IndexPort,
       }),
       {
-        dog: (home, dog) => this.env.DOGS.get(this.env.DOGS.idFromName(`${home}/${dog}`)),
-        chat: (home, chat) => this.env.CHATS.get(this.env.CHATS.idFromName(`${home}/${chat}`)),
+        dog: (home, dog) => placedObject(this.env.DOGS, `${home}/${dog}`),
+        chat: (home, chat) => placedObject(this.env.CHATS, `${home}/${chat}`),
         ...(this.env.HISTORY_BLOBS ? { blobs: r2Blobs(this.env.HISTORY_BLOBS) } : {}),
       },
-      (home, dog) => this.env.DOGS.get(this.env.DOGS.idFromName(`${home}/${dog}`)) as unknown as DogObjectPort,
+      (home, dog) => placedObject(this.env.DOGS, `${home}/${dog}`) as unknown as DogObjectPort,
       (home) => {
-        const stub = this.env.DOGS.get(this.env.DOGS.idFromName(`${home}/${ADMISSION_DOG}`));
+        const stub = placedObject(this.env.DOGS, `${home}/${ADMISSION_DOG}`);
         return {
           configure: (config) => stub.configureAdmission(config),
           admit: (input) => stub.admit(input),

@@ -43,6 +43,7 @@ import {
   type WakeCredential,
   type Wakers,
 } from "./wake-guard.ts";
+import { objectIdFor, placedObject, placedObjectById, reportPlacement } from "../../../../shared/placement.ts";
 
 export const HOME_PORT = 8080;
 const RECORD_KEY = "home";
@@ -197,6 +198,7 @@ export class CloudHomeHost extends Container<Env> {
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "home");
     void ctx.blockConcurrencyWhile(async () => {
       await this.cutover.load();
       this.record = (await ctx.storage.get<HomeRecord>(RECORD_KEY)) ?? null;
@@ -233,14 +235,14 @@ export class CloudHomeHost extends Container<Env> {
   }
 
   private stateHome(machineId: string): string {
-    return this.env.HOMES.idFromName(machineId).toString();
+    return objectIdFor(this.env.HOMES, machineId);
   }
 
   private sibling(): HandoverPeer {
     const record = this.record;
     if (!record) throw new Error("This home has no owner yet.");
     const namespace = homeNamespace(this.env, otherSize(this.size));
-    return namespace.get(namespace.idFromName(record.machineId));
+    return placedObject(namespace, record.machineId);
   }
 
   async controlWorkFolderReverse(machineId: string, nonce: string, request: ReverseRequest) {
@@ -925,7 +927,7 @@ export class CloudHomeHost extends Container<Env> {
 
   private otherSizeHost(record: HomeRecord): WakerList {
     const namespace = homeNamespace(this.env, otherSize(this.size));
-    return namespace.get(namespace.idFromName(record.machineId));
+    return placedObject(namespace, record.machineId);
   }
 
   private async siblingKnows(key: string): Promise<boolean> {
@@ -1097,7 +1099,7 @@ CloudHomeHost.outboundHandlers = {
     if (cutoverMutable(request)) {
       const stable = stateOwner(context);
       const namespace = stable === context.containerId ? env.HOMES : env.HOMES_LARGE;
-      return namespace.get(namespace.idFromString(context.containerId)).mutateHomeState(stable, context.params!.token, request);
+      return placedObjectById(namespace, context.containerId).mutateHomeState(stable, context.params!.token, request);
     }
     const path = new URL(request.url).pathname;
     if (workFolderControlPath(path)) {

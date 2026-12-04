@@ -19,6 +19,7 @@ import {
   queuedInOrder,
   settle,
 } from "./task-line-policy";
+import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
 
 const ENDED_KEPT_MS = 24 * 60 * 60 * 1000;
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -132,6 +133,7 @@ export class TaskLine extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "task-line");
     const sql = ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -275,7 +277,7 @@ export class TaskLine extends DurableObject<Env> {
 
   private async startMachine(machine: Machine, settings: TaskLineSettings, home: string): Promise<void> {
     try {
-      const started = await this.env.COMPUTER.get(this.env.COMPUTER.idFromName(machine.id)).initTask({
+      const started = await placedObject(this.env.COMPUTER, machine.id).initTask({
         id: machine.id,
         name: `task ${machine.thread}`.slice(0, 80),
         size: settings.sizes[machine.size],
@@ -291,8 +293,8 @@ export class TaskLine extends DurableObject<Env> {
 
   private async stopMachine(id: string): Promise<void> {
     try {
-      const retired = await this.env.COMPUTER.get(this.env.COMPUTER.idFromName(id)).retire("line");
-      if (!retired.ok && retired.refusal.code === "not_a_task_machine") await this.env.COMPUTER.get(this.env.COMPUTER.idFromName(id)).remove();
+      const retired = await placedObject(this.env.COMPUTER, id).retire("line");
+      if (!retired.ok && retired.refusal.code === "not_a_task_machine") await placedObject(this.env.COMPUTER, id).remove();
     } catch (error) {
       console.error(`laterdog computers: [task-line] stop ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
     }

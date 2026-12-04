@@ -11,6 +11,7 @@
       "class_name": "SupervisorHost",
       "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-supervisor-scope@sha256:9de367a3850507087525cddf6b65da11b1019c6c78089baa0dbfff8a290e2a17",
       "instance_type": "standard-3",
+      "constraints": { "regions": ["WNAM"] },
       "max_instances": 1,
       "observability": { "enabled": true }
     }

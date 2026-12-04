@@ -10,6 +10,7 @@ import { homeIdentity, machineFromHost } from "./identity.ts";
 import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
 import { replayable } from "./connect-retry.ts";
 import { wakeResponse } from "./waking.ts";
+import { placedObject } from "../../../../shared/placement.ts";
 
 export { CloudHomeHost, CloudHomeHostLarge, ContainerProxy };
 
@@ -18,7 +19,7 @@ const PAIRING_LABEL = /^[^\p{Cc}]{1,80}$/u;
 
 function hostFor(env: Env, size: HomeSize, machineId: string) {
   const namespace = homeNamespace(env, size);
-  return namespace.get(namespace.idFromName(machineId));
+  return placedObject(namespace, machineId);
 }
 
 async function homeFor(env: Env, accountId: string) {

@@ -16,6 +16,7 @@ import {
   environmentView,
   scriptHash,
 } from "./environments";
+import { reportPlacement } from "../../../../shared/placement.ts";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -67,6 +68,7 @@ type Row = {
 export class ComputerRegistry extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "registry");
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS computers (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,

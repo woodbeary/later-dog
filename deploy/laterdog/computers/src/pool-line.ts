@@ -18,6 +18,7 @@ import {
   planScale,
   poolSettings,
 } from "./pool-policy";
+import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const WAIT_STEP_MS = 500;
@@ -124,6 +125,7 @@ export class PoolLine extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "pool-line");
     const sql = ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), home TEXT NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS hosts (
@@ -186,7 +188,7 @@ export class PoolLine extends DurableObject<Env> {
   }
 
   private stub(id: string): DurableObjectStub<PoolHost> {
-    return this.env.POOL_HOST.get(this.env.POOL_HOST.idFromName(`pool-host:${this.home()}:${id}`));
+    return placedObject(this.env.POOL_HOST, `pool-host:${this.home()}:${id}`);
   }
 
   private sticky(chat: string): string | undefined {

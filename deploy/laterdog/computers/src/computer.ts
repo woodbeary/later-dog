@@ -35,6 +35,7 @@ import { trials } from "./trial-registry";
 import { QUIT_BROWSER_SCRIPT, QUIT_BROWSER_WAIT_MS } from "./quit-browser";
 import { DESKTOP_GRACE_MS, DESKTOP_SCRIPT, PAINT_GRACE_MS, READY_POLL_MS, type Upstream, answersRfb, desktopFromExit, holdUpstream } from "./ready";
 import { messagePage, newNonce, pageHeaders, viewerPage } from "./viewer";
+import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
 
 export type State = "starting" | "running" | "sleeping" | "stopping" | "error";
 
@@ -268,6 +269,7 @@ export class DogComputer extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "computer");
     const container = ctx.container;
     if (container?.running) {
       const timeoutMs = inactivityTimeoutMs(this.policyFor(this.load()));
@@ -380,7 +382,7 @@ export class DogComputer extends DurableObject<Env> {
     if (!outcome.ok) return outcome;
     const { id, line } = outcome.value;
     if (line && reason !== "line") {
-      await this.env.TASK_LINE.get(this.env.TASK_LINE.idFromName(`task-line:${line}`))
+      await placedObject(this.env.TASK_LINE, `task-line:${line}`)
         .machineGone(id)
         .catch((error) => console.error(`laterdog computers: [task] could not tell the task line a machine retired: ${describeError(error)}`));
     }
@@ -414,7 +416,7 @@ export class DogComputer extends DurableObject<Env> {
 
   async prepareEnvironment(input: { repository: string; setupScript?: string | null; registry: string }): Promise<Result<EnvironmentView>> {
     if (input.setupScript !== undefined) {
-      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(input.registry)).setEnvironmentScript({ repository: input.repository, script: input.setupScript });
+      await placedObject(this.env.REGISTRY, input.registry).setEnvironmentScript({ repository: input.repository, script: input.setupScript });
     }
     const plan = await this.planEnvironment(input.repository, input.registry);
     if (!plan) return fail(503, "not_configured", 'No "desktop" image is configured for this Worker.');
@@ -607,10 +609,10 @@ export class DogComputer extends DurableObject<Env> {
         this.deleting = false;
       }
       console.log(`laterdog computers: ${record.id} deleted`);
-      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(record.registry ?? "registry")).remove(record.id)
+      await placedObject(this.env.REGISTRY, record.registry ?? "registry").remove(record.id)
         .catch((error) => console.error(`laterdog computers: ${record.id} could not leave its listing after its delete: ${describeError(error)}`));
       if (record.kind === TASK_KIND && record.line) {
-        await this.env.TASK_LINE.get(this.env.TASK_LINE.idFromName(`task-line:${record.line}`))
+        await placedObject(this.env.TASK_LINE, `task-line:${record.line}`)
           .machineGone(record.id)
           .catch((error) => console.error(`laterdog computers: [task] could not tell the task line ${record.id} was deleted: ${describeError(error)}`));
       }
@@ -987,15 +989,15 @@ export class DogComputer extends DurableObject<Env> {
   private async planEnvironment(repository: string, registry: string): Promise<EnvironmentPlan | undefined> {
     const image = this.ctx.container?.images?.desktop;
     if (!image) return undefined;
-    const plan = await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(registry)).environmentPlan({ repository, image });
+    const plan = await placedObject(this.env.REGISTRY, registry).environmentPlan({ repository, image });
     if (plan.decision.build && plan.script !== undefined) {
       const job: BuildJob = { key: plan.key, repository, script: plan.script, registry, image };
       try {
-        const started = await this.env.COMPUTER.get(this.env.COMPUTER.idFromName(builderName(registry, plan.key))).buildEnvironment(job);
+        const started = await placedObject(this.env.COMPUTER, builderName(registry, plan.key)).buildEnvironment(job);
         if (!started.ok) console.error(`laterdog computers: the environment for ${repository} could not start building: ${started.refusal.message}`);
       } catch (error) {
         console.error(`laterdog computers: the environment for ${repository} could not start building: ${describeError(error)}`);
-        await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(registry))
+        await placedObject(this.env.REGISTRY, registry)
           .environmentBuilt({ key: plan.key, outcome: "failed", setupMs: 0, error: describeError(error) })
           .catch(() => undefined);
       }
@@ -1037,7 +1039,7 @@ export class DogComputer extends DurableObject<Env> {
     const job = record?.builder;
     if (!record || !job) return;
     try {
-      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(job.registry)).environmentBuilt(report);
+      await placedObject(this.env.REGISTRY, job.registry).environmentBuilt(report);
     } catch (error) {
       console.error(`laterdog computers: the environment ${job.key} could not be recorded: ${describeError(error)}`);
     }
@@ -1286,7 +1288,7 @@ export class DogComputer extends DurableObject<Env> {
           r.environment.restoredFrom = pending.snapshot.id;
           r.environment.restoredIn = r.generation;
         });
-        await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(record.registry ?? "registry"))
+        await placedObject(this.env.REGISTRY, record.registry ?? "registry")
           .environmentRestored(record.environment!.key)
           .catch((error) => console.error(`laterdog computers: ${record.id} could not note its environment restore: ${describeError(error)}`));
       } else {
@@ -1536,7 +1538,7 @@ export class DogComputer extends DurableObject<Env> {
     if (!record) return;
     this.lastPublished = Date.now();
     try {
-      await this.env.REGISTRY.get(this.env.REGISTRY.idFromName(record.registry ?? "registry")).update(view(record));
+      await placedObject(this.env.REGISTRY, record.registry ?? "registry").update(view(record));
     } catch (error) {
       console.error(`laterdog computers: registry update for ${record.id} failed: ${describeError(error)}`);
     }

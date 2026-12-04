@@ -2,6 +2,7 @@ import { type MoveRecord, type RetirementRow, type StoredPackage, moveRecords, r
 import { personalBox } from "./box-routes";
 import type { ComputerView, DogComputer } from "./computer";
 import type { ComputerRegistry } from "./registry";
+import { placedObject } from "../../../../shared/placement.ts";
 
 export type RetireMode = "off" | "report" | "delete";
 
@@ -88,8 +89,8 @@ export async function boxPersons(bucket: R2Bucket): Promise<string[]> {
 }
 
 export function retireDeps(env: Env): RetireDeps {
-  const registry = (person: string): DurableObjectStub<ComputerRegistry> => env.REGISTRY.get(env.REGISTRY.idFromName(person));
-  const computer = (id: string): DurableObjectStub<DogComputer> => env.COMPUTER.get(env.COMPUTER.idFromName(id));
+  const registry = (person: string): DurableObjectStub<ComputerRegistry> => placedObject(env.REGISTRY, person);
+  const computer = (id: string): DurableObjectStub<DogComputer> => placedObject(env.COMPUTER, id);
   return {
     persons: () => boxPersons(env.BOX_STATE),
     computers: async (person) => await registry(person).list(),

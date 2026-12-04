@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { AGENT_PORT, type EngineSpec, type HostLoad, POOL_INSTANCE } from "./pool-policy";
 import { within } from "./http";
+import { reportPlacement } from "../../../../shared/placement.ts";
 
 const RECORD = "pool-host";
 const AGENT = "/usr/local/bin/laterdog-pool-agent";
@@ -84,6 +85,7 @@ export function agentEnv(env: Env): Record<string, string> {
 export class PoolHost extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "pool-host");
     const container = ctx.container;
     if (!container?.running) return;
     void ctx.blockConcurrencyWhile(async () => {

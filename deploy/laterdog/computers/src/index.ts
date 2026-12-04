@@ -49,6 +49,7 @@ import { type MessagesRequest, anthropicBudget, anthropicFirst, anthropicGateway
 import { type Audio, SpeechCache, type SpeechKey, edgeSpeechStore } from "./speech-cache";
 import { type ChatSource, PROVIDERS, type Provider, type Spend, callSpend, chatSpend, dictationSpend, voiceSpend } from "./usage-cost";
 import type { Tier } from "./gateway";
+import { placedObject } from "../../../../shared/placement.ts";
 
 export { DogComputer } from "./computer";
 export { ComputerRegistry } from "./registry";
@@ -115,11 +116,11 @@ async function allowed(limiter: RateLimit | undefined, key: string, whenDown: Li
 const networkKey = (request: Request) => networkOf(request.headers.get("cf-connecting-ip")) ?? "unknown";
 
 function computer(env: Env, id: string): DurableObjectStub<DogComputer> {
-  return env.COMPUTER.get(env.COMPUTER.idFromName(id));
+  return placedObject(env.COMPUTER, id);
 }
 
 function registry(env: Env, name = "registry"): DurableObjectStub<ComputerRegistry> {
-  return env.REGISTRY.get(env.REGISTRY.idFromName(name));
+  return placedObject(env.REGISTRY, name);
 }
 
 function answer<T>(result: Result<T>, render: (value: T) => Response): Response {
@@ -183,7 +184,7 @@ async function environmentsRequest(op: "list" | "prepare", request: Request, env
   const input = parseEnvironmentRequest(body.value);
   if (!input.ok) return apiError(input.refusal);
   const name = registryName(caller);
-  const planner = env.COMPUTER.get(env.COMPUTER.idFromName(plannerName(name)));
+  const planner = placedObject(env.COMPUTER, plannerName(name));
   return answer(await planner.prepareEnvironment({ ...input.value, registry: name }), (value) => json({ environment: value }, 202));
 }
 
@@ -191,7 +192,7 @@ const NO_TASK_LINE: Refusal = { status: 403, code: "task_line_not_in_trial", mes
 const NO_TICKET: Refusal = { status: 404, code: "not_found", message: "No ticket with that id." };
 
 function taskLine(env: Env, home: string): DurableObjectStub<TaskLine> {
-  return env.TASK_LINE.get(env.TASK_LINE.idFromName(`task-line:${home}`));
+  return placedObject(env.TASK_LINE, `task-line:${home}`);
 }
 
 async function taskLineRequest(op: TaskLineOp, id: string | undefined, request: Request, env: Env, url: URL, caller: Caller): Promise<Response> {
@@ -235,7 +236,7 @@ const NO_POOL: Refusal = { status: 403, code: "pool_not_in_trial", message: "War
 const NOT_WARM: Refusal = { status: 404, code: "not_warm", message: "No warm engine for that chat; open it first." };
 
 function poolLine(env: Env, home: string): DurableObjectStub<PoolLine> {
-  return env.POOL_LINE.get(env.POOL_LINE.idFromName(`pool-line:${home}`));
+  return placedObject(env.POOL_LINE, `pool-line:${home}`);
 }
 
 async function poolRequest(op: PoolOp, chat: string | undefined, request: Request, env: Env, caller: Caller): Promise<Response> {
@@ -268,7 +269,7 @@ async function poolRequest(op: PoolOp, chat: string | undefined, request: Reques
       url.searchParams.set("chat", chat!);
       const from = new URL(request.url).searchParams.get("from");
       if (from !== null && /^\d{1,20}$/.test(from)) url.searchParams.set("from", from);
-      return env.POOL_HOST.get(env.POOL_HOST.idFromName(found.name)).fetch(new Request(url, { headers: request.headers }));
+      return placedObject(env.POOL_HOST, found.name).fetch(new Request(url, { headers: request.headers }));
     }
   }
 }
