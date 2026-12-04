@@ -2,7 +2,7 @@ import type { GuestDriverRuntime } from "./guest-cli-runtime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { coldStart } from "./cold-start-glance.ts";
+import { coldStart, type ColdStartReads } from "./cold-start-glance.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { killCliTree, registerTreeStopper } from "../procs.ts";
 import { homedir } from "node:os";
@@ -324,10 +324,10 @@ export const BOT_FOLDER_TOTAL_BYTES = 64 * 1024 * 1024;
 
 const botFolderPath = (dataDir: string, botId: string) => /^[A-Za-z0-9_-]{1,128}$/.test(botId) ? join(resolve(dataDir), "workspaces", botId) : null;
 
-export async function botFolderPresent(dataDir: string, botId: string): Promise<boolean> {
+export async function botFolderPresent(dataDir: string, botId: string, reads: ColdStartReads = coldStart.full): Promise<boolean> {
   const path = botFolderPath(dataDir, botId);
   if (!path) return false;
-  return coldStart.folder(path);
+  return reads.folder(path);
 }
 
 export function botFolderRoot(dataDir: string, botId: string, cwd: string, configDir: string, stagingDir: string, present: boolean): EngineFileRoot | null {

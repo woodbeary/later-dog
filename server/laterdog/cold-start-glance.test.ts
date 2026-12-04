@@ -1,24 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { coldStartGlances } from "./cold-start-glance.ts";
+import { coldStartReads } from "./cold-start-glance.ts";
 
-const GLANCE_MS = 40;
+const WAITS = { glanceMs: 40, textMs: 1_000, folderMs: 1_000 };
 
-function folder(state: "present" | "writing" | "missing") {
+function dogFolder(answer: "at once" | "slowly" | "while being written" | "never existed") {
   let finish: () => void = () => {};
   const written = new Promise<void>((resolve) => { finish = resolve; });
-  const files = {
-    readText: async (path: string) => {
-      if (state === "missing") return null;
-      if (state === "writing") await written;
-      return `{"read":"${path}"}`;
-    },
-    isFolder: async () => {
-      if (state === "missing") return false;
-      if (state === "writing") await written;
-      return true;
-    },
+  const settle = async () => {
+    if (answer === "slowly") await new Promise((resolve) => setTimeout(resolve, 200));
+    if (answer === "while being written") await written;
   };
-  return { glances: coldStartGlances(files, GLANCE_MS), finish };
+  const files = {
+    readText: async (path: string) => { await settle(); return answer === "never existed" ? null : `{"read":"${path}"}`; },
+    isFolder: async () => { await settle(); return answer !== "never existed"; },
+  };
+  return { reads: coldStartReads(files, WAITS), finish };
 }
 
 async function timed<T>(work: Promise<T>): Promise<{ value: T; ms: number }> {
@@ -27,30 +23,43 @@ async function timed<T>(work: Promise<T>): Promise<{ value: T; ms: number }> {
   return { value, ms: Date.now() - began };
 }
 
-describe("a cold engine start glances at the dog's folders instead of waiting for them", () => {
-  it("reads a folder and a project file that are there", async () => {
-    const { glances } = folder("present");
-    expect(await glances.folder("/data/.laterdog/workspaces/rex")).toBe(true);
-    expect(await glances.text("/w/rex/.mcp.json")).toBe('{"read":"/w/rex/.mcp.json"}');
-  });
-
-  it("goes on without a folder that is still being written, and uses it once it has answered", async () => {
-    const { glances, finish } = folder("writing");
-    const looked = await timed(glances.folder("/data/.laterdog/workspaces/new"));
-    const read = await timed(glances.text("/w/new/.mcp.json"));
-    expect(looked.value).toBe(false);
-    expect(read.value).toBeNull();
-    expect(looked.ms).toBeLessThan(1_000);
-    expect(read.ms).toBeLessThan(1_000);
+describe("only a brand-new dog's first engine start glances at its folder", () => {
+  it("starts a new dog's first chat without waiting for the folder still being written", async () => {
+    const { reads, finish } = dogFolder("while being written");
+    reads.newDogCreated("rex", "rex-chat");
+    const start = reads.forStart("rex", "rex-chat");
+    const looked = await timed(start.folder("/data/workspaces/rex"));
+    const read = await timed(start.text("/w/rex/.mcp.json"));
+    expect(looked).toMatchObject({ value: false });
+    expect(read).toMatchObject({ value: null });
+    expect(looked.ms + read.ms).toBeLessThan(500);
     finish();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(await glances.folder("/data/.laterdog/workspaces/new")).toBe(true);
-    expect(await glances.text("/w/new/.mcp.json")).toBe('{"read":"/w/new/.mcp.json"}');
   });
 
-  it("answers at once that a missing folder and file are not there", async () => {
-    const { glances } = folder("missing");
-    expect(await glances.folder("/data/.laterdog/workspaces/gone")).toBe(false);
-    expect(await glances.text("/w/gone/.mcp.json")).toBeNull();
+  it("gives an existing dog with a slow folder its folder root and its chat's files", async () => {
+    const { reads } = dogFolder("slowly");
+    const start = reads.forStart("old", "old-chat");
+    expect(await start.folder("/data/workspaces/old")).toBe(true);
+    expect(await start.text("/w/old/.mcp.json")).toBe('{"read":"/w/old/.mcp.json"}');
+  });
+
+  it("waits for the folder again once the new dog's first start has happened", async () => {
+    const { reads } = dogFolder("slowly");
+    reads.newDogCreated("rex", "rex-chat");
+    reads.started("rex");
+    expect(await reads.forStart("rex", "rex-chat").folder("/data/workspaces/rex")).toBe(true);
+  });
+
+  it("waits for the folder in a new dog's other chats", async () => {
+    const { reads } = dogFolder("slowly");
+    reads.newDogCreated("rex", "rex-chat");
+    expect(await reads.forStart("rex", "rex-task").folder("/data/workspaces/rex")).toBe(true);
+  });
+
+  it("answers at once that a folder and file that were never made are not there", async () => {
+    const { reads } = dogFolder("never existed");
+    const start = reads.forStart("gone", "gone-chat");
+    expect(await timed(start.folder("/data/workspaces/gone"))).toMatchObject({ value: false });
+    expect(await start.text("/w/gone/.mcp.json")).toBeNull();
   });
 });
