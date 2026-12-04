@@ -151,6 +151,27 @@ describe("the dog-folder mount guard", () => {
     await expect(guard.run(`${ROOT}/held/x`, fast)).rejects.toBeInstanceOf(MountDown);
   });
 
+  it("says nothing about a healthy folder, refuses at once while cooling, then checks back with one probe once the cool-off ends", async () => {
+    let now = 0;
+    let probes = 0;
+    let answering = false;
+    const ioError = () => Promise.reject(Object.assign(new Error("io"), { code: "EIO" }));
+    const guard = createMountGuard({ roots: () => [ROOT], timeoutMs: 30, coolMs: 1_000, now: () => now, probe: () => { probes += 1; return answering ? fast() : ioError(); } });
+    expect(guard.checkBack(`${ROOT}/fine/x`)).toBeNull();
+    await expect(guard.run(`${ROOT}/flaky/x`, ioError)).rejects.toBeInstanceOf(MountDown);
+    await expect(guard.checkBack(`${ROOT}/flaky/x`)).resolves.toBe(false);
+    expect(probes).toBe(0);
+    now = 1_500;
+    const first = guard.checkBack(`${ROOT}/flaky`);
+    await expect(guard.checkBack(`${ROOT}/flaky/y`)).resolves.toBe(false);
+    await expect(first).resolves.toBe(false);
+    expect(probes).toBe(1);
+    now = 10_000;
+    answering = true;
+    await expect(guard.checkBack(`${ROOT}/flaky/x`)).resolves.toBe(true);
+    expect(guard.checkBack(`${ROOT}/flaky/x`)).toBeNull();
+  });
+
   it("stays down when the probe after the cool-off does not answer", async () => {
     let now = 0;
     const guard = createMountGuard({ roots: () => [ROOT], timeoutMs: 30, coolMs: 1_000, now: () => now, probe: never });

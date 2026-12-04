@@ -28,6 +28,22 @@ describe("asking a mounted working folder before touching it", () => {
     await expect(gate.answers("/data/.laterdog/workspaces/up")).resolves.toBe(true);
   });
 
+  it("glances, not waits, while a folder that stopped answering has not been seen back yet", async () => {
+    let probes = 0;
+    const gate = createMountedFolderGate({ probe: () => { probes += 1; return never(); }, answerMs: 5_000, glanceMs: 40, active: () => true, recovering: (path) => path.endsWith("/flaky") ? never() : null });
+    const began = Date.now();
+    await expect(gate.answers("/data/.laterdog/workspaces/flaky")).resolves.toBe(false);
+    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(probes).toBe(0);
+  });
+
+  it("goes on to its usual look once the folder's check back answers within the glance", async () => {
+    const gate = createMountedFolderGate({ probe: async () => ({}), active: () => true, recovering: () => Promise.resolve(true) });
+    await expect(gate.answers("/data/.laterdog/workspaces/back")).resolves.toBe(true);
+    const refused = createMountedFolderGate({ probe: async () => ({}), active: () => true, recovering: () => Promise.resolve(false) });
+    await expect(refused.answers("/data/.laterdog/workspaces/still-down")).resolves.toBe(false);
+  });
+
   it("lets a folder that answers through at once", async () => {
     const gate = createMountedFolderGate({ probe: async () => ({}), active: () => true });
     await expect(gate.require("/data/.laterdog/workspaces/a")).resolves.toBeUndefined();
