@@ -150,6 +150,7 @@ it("a send during the intent's restore waits only for the session restore alread
   session.open();
   await Promise.all([ahead, turn, f.coordinator.logsSettled(ID)]);
   expect(started).toBe(true);
+  expect(f.calls.filter(call => call === "sessions")).toHaveLength(1);
   expect(readFileSync(join(f.root, EVENTS), "utf8")).toBe(LOG);
 });
 

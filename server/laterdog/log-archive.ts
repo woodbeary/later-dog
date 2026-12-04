@@ -483,14 +483,18 @@ export class LogArchiveCoordinator {
   }
 
   private ahead = new Map<string, Promise<void>>();
+  private sessionsAhead = new Map<string, Promise<string | null>>();
 
   prepare(id: string): Promise<void> {
     const already = this.ahead.get(id);
     if (already) return already;
     this.touch(id);
     const asked = this.now();
+    const sessionsReady = this.sessionsBack(id, () => true).then(() => this.sessionsOf(id).join(), () => null);
+    this.sessionsAhead.set(id, sessionsReady);
     const run = (async () => {
-      const sessions = await this.sessionsBack(id, () => true);
+      if (await sessionsReady === null) throw new Error("engine sessions are not back yet");
+      const sessions = this.sessionsOf(id).length;
       const sessionsAt = this.now();
       await this.gate(id, async () => {
         if (await this.logsMissing(id)) await this.options.bridge.restore(threadLogPaths(id));
@@ -498,7 +502,10 @@ export class LogArchiveCoordinator {
       const done = this.now();
       if (done - asked >= SLOW_SAVED_LOGS_MS) this.report(`${id.slice(0, 8)} brought back on intent in ${done - asked} ms: ${sessionsAt - asked} ms for ${sessions} engine session(s), ${done - sessionsAt} ms for its logs`);
     })().catch(error => this.report(`${id.slice(0, 8)} could not bring saved files back on intent: ${said(error)}`))
-      .finally(() => { if (this.ahead.get(id) === run) this.ahead.delete(id); });
+      .finally(() => {
+        if (this.ahead.get(id) === run) this.ahead.delete(id);
+        if (this.sessionsAhead.get(id) === sessionsReady) this.sessionsAhead.delete(id);
+      });
     this.ahead.set(id, run);
     return run;
   }
@@ -510,8 +517,10 @@ export class LogArchiveCoordinator {
       try {
         if (!await this.roomFor(id, false)) throw new NoRoom();
         const asked = this.now();
-        const sessions = await this.sessionsBack(id, current);
-        if (sessions === null) return false;
+        const ahead = this.sessionsAhead.get(id);
+        const restoredAhead = ahead !== undefined && await ahead === this.sessionsOf(id).join();
+        const sessions = restoredAhead ? this.sessionsOf(id).length : await this.sessionsBack(id, current);
+        if (sessions === null || !current()) return false;
         void this.logsBack(id);
         const done = this.now();
         if (done - asked >= SLOW_SAVED_LOGS_MS) {
