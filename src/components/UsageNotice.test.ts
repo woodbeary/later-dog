@@ -70,7 +70,7 @@ describe("the usage row in the composer", () => {
     await render(account(80));
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-usage-notice-hide]")!.click(); });
     expect(host.querySelector("[data-usage-notice]")).toBeNull();
-    expect(localStorage.getItem(USAGE_NOTICE_DISMISSED_KEY)).toBe(usageNoticeFor(account(80))!.key);
+    expect(JSON.parse(localStorage.getItem(USAGE_NOTICE_DISMISSED_KEY)!)).toEqual([{ key: usageNoticeFor(account(80))!.key, resetsAt: Date.parse("2026-11-20T09:00:00") }]);
     await remount(account(82));
     expect(host.querySelector("[data-usage-notice]")).toBeNull();
     await remount(account(91));
@@ -82,6 +82,29 @@ describe("the usage row in the composer", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-usage-notice-hide]")!.click(); });
     await remount(account(null, 80, "2026-11-17T20:00:00"));
     expect(host.textContent).toBe("Most of your use until 8 PM is gone");
+  });
+
+  it("stays hidden while the usage feed's reset time drifts on every refresh", async () => {
+    const drifting = (resetsAt: string): PlanProvider => ({ ...account(91), weekly: window(91, resetsAt) });
+    await render(drifting("2026-12-07T17:00:00.054Z"));
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-usage-notice-hide]")!.click(); });
+    await render(drifting("2026-12-07T16:59:59.755Z"));
+    expect(host.querySelector("[data-usage-notice]")).toBeNull();
+    await remount(drifting("2026-12-07T17:00:00.512Z"));
+    expect(host.querySelector("[data-usage-notice]")).toBeNull();
+    await remount(drifting("2026-12-14T17:00:00.020Z"));
+    expect(host.textContent).toBe("Almost all of this week's use is gone");
+  });
+
+  it("keeps each account's ×, and reads the one kept by the earlier build", async () => {
+    localStorage.setItem(USAGE_NOTICE_DISMISSED_KEY, "claude:weekly:almost:2026-12-07T17:00:00.054Z");
+    const other: PlanProvider = { ...account(80), id: "claude-other" };
+    await render(other);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-usage-notice-hide]")!.click(); });
+    await remount({ ...account(91), weekly: window(91, "2026-12-07T16:59:59.755Z") });
+    expect(host.querySelector("[data-usage-notice]")).toBeNull();
+    await remount(other);
+    expect(host.querySelector("[data-usage-notice]")).toBeNull();
   });
 
   it("shows nothing for an account whose usage could not be read", async () => {
