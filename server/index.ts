@@ -15546,7 +15546,7 @@ ROUTES.push(createChatContextRoutes({ breakdown: (threadId) => {
   const bot = store.botByThread(threadId);
   return bot ? contextBreakdowns.read(threadId, store.taskByThread(bot.id, threadId)?.usage?.context) : undefined;
 } }));
-const warmOnIntent = createWarmOnIntent({ log: (line) => notePlacement(DATA_DIR, line), warm: (botId, threadId) => {
+const warmOnIntent = createWarmOnIntent({ log: (line) => notePlacement(DATA_DIR, line), prepare: (_botId, threadId) => void logArchive?.prepare(threadId), warm: (botId, threadId) => {
   const bot = store.projectBotForTask(botId, threadId);
   const adapter = bot ? registry.get(bot.modelSelection.instanceId)?.adapter : undefined;
   return bot && adapter?.warm && !threadBusy(botId, threadId) && !hasQueuedSteeredMessages(botId, threadId) ? adapter.warm(threadId) : null;

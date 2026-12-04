@@ -111,6 +111,18 @@ async function diskFree(root) {
 }
 
 export const SLOW_RESTORE_MS = 1_000;
+export const RESTORE_FILES_AT_ONCE = 4;
+
+async function eachAtOnce(items, limit, visit) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      await visit(items[at], at);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
 
 export function createArchiver({ root, store, owner = null, log = () => {}, now = Date.now, canRemove = async () => true, archiveCodexSessions = false, previousBackupSecret=process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, freeBytes = () => diskFree(root) }) {
   let index = null;
@@ -137,6 +149,30 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     (priority === "high" ? highQueue : lowQueue).push({ work, resolve, reject });
     drain();
   });
+
+  let indexWriting = Promise.resolve();
+  const writingIndex = (work) => {
+    const run = indexWriting.then(work);
+    indexWriting = run.catch(() => {});
+    return run;
+  };
+  let restoresUnsaved = false;
+  let marksQueued = false;
+  const saveMarks = () => {
+    if (marksQueued) return;
+    marksQueued = true;
+    void writingIndex(async () => {
+      marksQueued = false;
+      if (!restoresUnsaved) return;
+      restoresUnsaved = false;
+      try {
+        await store.putArchiveIndex(index);
+      } catch (error) {
+        restoresUnsaved = true;
+        log(`could not record restored files: ${error.message}`);
+      }
+    });
+  };
 
   let indexLoadMs = null;
   const load = async () => {
@@ -211,9 +247,13 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
         const { history = [], ...version } = prior ?? {};
         next.entries[path] = prior ? { ...entry, history: [...history, version].slice(-MAX_HISTORY) } : entry;
       }
-      await store.putArchiveIndex(next);
-      const saved = parseIndex(await store.archiveIndex());
-      index = next;
+      const saved = await writingIndex(async () => {
+        await store.putArchiveIndex(next);
+        const back = parseIndex(await store.archiveIndex());
+        index = next;
+        restoresUnsaved = false;
+        return back;
+      });
       for (const { path, entry } of ready) {
         const kept = saved.entries[path];
         if (!kept || kept.size !== entry.size || !sameChunks(kept.chunks, entry.chunks)) {
@@ -318,8 +358,6 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     return result;
   };
 
-  let restoresUnsaved = false;
-
   const restoreMatching = (wanted, timing) => serial(async () => {
     timing.began = now();
     const loadedBefore = indexLoadMs;
@@ -334,15 +372,22 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
     const next = { version: ARCHIVE_VERSION, entries: { ...current.entries } };
     const paths = [];
     let marked = 0;
-    for (const [path, entry] of matches) {
+    let freeAtStart = null;
+    let spent = 0;
+    const room = async (size) => {
+      freeAtStart ??= freeBytes().catch(() => Number.POSITIVE_INFINITY);
+      if (await freeAtStart - spent - size < RESTORE_KEEP_FREE_BYTES) return false;
+      spent += size;
+      return true;
+    };
+    await eachAtOnce(matches, RESTORE_FILES_AT_ONCE, async ([path, entry]) => {
       try {
         const existing = await lstat(join(root, path)).catch(() => null);
         if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("unsafe restore target");
         if (!existing) {
-          const free = await freeBytes().catch(() => Number.POSITIVE_INFINITY);
-          if (free - entry.size < RESTORE_KEEP_FREE_BYTES) {
+          if (!await room(entry.size)) {
             refused += 1;
-            continue;
+            return;
           }
           await bringBack(path, entry);
           restored += 1;
@@ -357,19 +402,12 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
         failed += 1;
         log(`could not restore ${path}: ${error.message}`);
       }
-    }
+    });
     index = next;
     counts.restoredFiles += restored;
     counts.restoredBytes += bytes;
-    if (marked || restoresUnsaved) {
-      try {
-        await store.putArchiveIndex(next);
-        restoresUnsaved = false;
-      } catch (error) {
-        restoresUnsaved = true;
-        log(`could not record restored files: ${error.message}`);
-      }
-    }
+    if (marked) restoresUnsaved = true;
+    if (restoresUnsaved) saveMarks();
     if (refused) log(`kept ${refused} archived file(s) in storage: the disk is too full to bring them back now`);
     return { restored, bytes, failed: failed + refused, paths, ...(refused ? { refused, reason: NO_ROOM_TO_RESTORE } : {}) };
   }, "high");
@@ -396,7 +434,9 @@ export function createArchiver({ root, store, owner = null, log = () => {}, now 
 
   const loadIndex = () => serial(load, "high").then(() => undefined);
 
-  return { archive, restore, restoreSessions, status, loadIndex, previousBackup: previousBackupHandler(store,previousBackupSecret) };
+  const indexSaved = () => indexWriting;
+
+  return { archive, restore, restoreSessions, status, loadIndex, indexSaved, previousBackup: previousBackupHandler(store,previousBackupSecret) };
 }
 
 function authorized(request, token) {

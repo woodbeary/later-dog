@@ -2,6 +2,7 @@ import { lstat, readdir, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { heldThreadLogs, type HeldThreadLogs } from "./held-thread-logs.ts";
 import { scanYielding } from "./yielding-scan.ts";
 
 export const LOG_THREAD_ID = /^[\w-]{8,200}$/;
@@ -198,6 +199,7 @@ export type LogArchiveBridge = {
 };
 
 export const SLOW_SAVED_LOGS_MS = 1_000;
+export const LOG_RESTORE_WAIT_MS = 10 * 60_000;
 export const ARCHIVE_CALL_MS = 120_000;
 export const ARCHIVE_CALL_MS_PER_MB = 2000;
 export const ARCHIVE_CALL_MAX_MS = 30 * 60_000;
@@ -272,6 +274,8 @@ type Options = {
   sweep?(): Partial<SweepLimits>;
   room?(): boolean;
   retryMs?: number;
+  logWaitMs?: number;
+  held?: HeldThreadLogs;
   report?(message: string): void;
 };
 
@@ -409,16 +413,94 @@ export class LogArchiveCoordinator {
     return tracked || Boolean(outside);
   }
 
-  private async roomFor(id: string): Promise<boolean> {
+  private async roomFor(id: string, logsToo: boolean): Promise<boolean> {
     const room = this.options.room;
     if (!room || room()) return true;
     const pending = await this.options.bridge.pending?.().catch(() => null);
     if (!pending) return true;
-    const logs = new Set(threadLogPaths(id));
+    const logs = new Set(logsToo ? threadLogPaths(id) : []);
     const sessions = new Set(this.sessionsOf(id));
     if (!pending.some(path => logs.has(path) || sessions.has(archivedSessionOf(path) ?? ""))) return true;
     await this.scan().catch(() => {});
     return room();
+  }
+
+  private async sessionsBack(id: string, current: () => boolean): Promise<number | null> {
+    for (;;) {
+      const sessions = this.sessionsOf(id);
+      await this.holding(sessions, async () => {
+        if (sessions.length) await this.options.bridge.restoreSessions(sessions);
+      });
+      if (!current()) return null;
+      if (this.sessionsOf(id).join() === sessions.join()) return sessions.length;
+    }
+  }
+
+  private logsMissing(id: string): Promise<boolean> {
+    return Promise.all(threadLogPaths(id).map(path => lstat(join(this.options.root, path)).then(() => false, () => true)))
+      .then(missing => missing.some(Boolean));
+  }
+
+  private logsComing = new Map<string, Promise<void>>();
+
+  private logsBack(id: string): Promise<void> {
+    const held = this.options.held ?? heldThreadLogs;
+    held.hold(id);
+    const asked = this.now();
+    const run = this.gate(id, () => this.logsRestored(id, asked).finally(() => held.release(id)));
+    const settled = run.catch(() => {});
+    this.logsComing.set(id, settled);
+    void settled.finally(() => { if (this.logsComing.get(id) === settled) this.logsComing.delete(id); });
+    return settled;
+  }
+
+  private async logsRestored(id: string, asked: number): Promise<void> {
+    if (!await this.logsMissing(id)) return;
+    let warned = false;
+    for (;;) {
+      try {
+        if (!await this.roomFor(id, true)) throw new NoRoom();
+        await this.options.bridge.restore(threadLogPaths(id));
+        const took = this.now() - asked;
+        if (took >= SLOW_SAVED_LOGS_MS) this.report(`${id.slice(0, 8)} logs came back beside the turn in ${took} ms`);
+        return;
+      } catch (error) {
+        if (this.now() - asked >= (this.options.logWaitMs ?? LOG_RESTORE_WAIT_MS)) {
+          this.report(`${id.slice(0, 8)} saved logs stay in storage after ${this.now() - asked} ms (${said(error)}); new lines go to a fresh log`);
+          return;
+        }
+        if (!warned) this.report(error instanceof NoRoom
+          ? `${id.slice(0, 8)} no room to bring saved logs back yet; the turn runs and its new log lines wait`
+          : `${id.slice(0, 8)} saved logs unavailable (${said(error)}); the turn runs and its new log lines wait`);
+        warned = true;
+        await delay(this.options.retryMs ?? 5000);
+      }
+    }
+  }
+
+  logsSettled(id: string): Promise<void> {
+    return this.logsComing.get(id) ?? Promise.resolve();
+  }
+
+  private ahead = new Map<string, Promise<void>>();
+
+  prepare(id: string): Promise<void> {
+    const already = this.ahead.get(id);
+    if (already) return already;
+    this.touch(id);
+    const asked = this.now();
+    const run = (async () => {
+      const sessions = await this.sessionsBack(id, () => true);
+      const sessionsAt = this.now();
+      await this.gate(id, async () => {
+        if (await this.logsMissing(id)) await this.options.bridge.restore(threadLogPaths(id));
+      });
+      const done = this.now();
+      if (done - asked >= SLOW_SAVED_LOGS_MS) this.report(`${id.slice(0, 8)} brought back on intent in ${done - asked} ms: ${sessionsAt - asked} ms for ${sessions} engine session(s), ${done - sessionsAt} ms for its logs`);
+    })().catch(error => this.report(`${id.slice(0, 8)} could not bring saved files back on intent: ${said(error)}`))
+      .finally(() => { if (this.ahead.get(id) === run) this.ahead.delete(id); });
+    this.ahead.set(id, run);
+    return run;
   }
 
   async beforeTurn(id: string, current: () => boolean): Promise<boolean> {
@@ -426,33 +508,21 @@ export class LogArchiveCoordinator {
     while (current()) {
       this.touch(id);
       try {
-        if (!await this.roomFor(id)) throw new NoRoom();
+        if (!await this.roomFor(id, false)) throw new NoRoom();
         const asked = this.now();
-        return await this.gate(id, async () => {
-          if (!current()) return false;
-          const began = this.now();
-          await this.options.bridge.restore(threadLogPaths(id));
-          const logsAt = this.now();
-          for (;;) {
-            const sessions = this.sessionsOf(id);
-            await this.holding(sessions, async () => {
-              if (sessions.length) await this.options.bridge.restoreSessions(sessions);
-            });
-            if (!current()) return false;
-            if (this.sessionsOf(id).join() === sessions.join()) {
-              const done = this.now();
-              if (done - asked >= SLOW_SAVED_LOGS_MS) {
-                this.report(`${id.slice(0, 8)} saved logs took ${done - asked} ms: ${began - asked} ms waiting for this chat's turn, ${logsAt - began} ms for its logs, ${done - logsAt} ms for ${sessions.length} engine session(s)`);
-              }
-              return true;
-            }
-          }
-        });
+        const sessions = await this.sessionsBack(id, current);
+        if (sessions === null) return false;
+        void this.logsBack(id);
+        const done = this.now();
+        if (done - asked >= SLOW_SAVED_LOGS_MS) {
+          this.report(`${id.slice(0, 8)} engine sessions took ${done - asked} ms for ${sessions} session(s); its logs come back beside the turn`);
+        }
+        return true;
       } catch (error) {
         if (!warned) {
           this.report(error instanceof NoRoom
-            ? "no room to bring saved logs back; making room and keeping the pending turn"
-            : "saved logs unavailable; keeping the pending turn and retrying");
+            ? "no room to bring saved engine sessions back; making room and keeping the pending turn"
+            : "saved engine sessions unavailable; keeping the pending turn and retrying");
         }
         warned = true;
         await delay(this.options.retryMs ?? 5000);

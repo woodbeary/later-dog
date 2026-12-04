@@ -6,6 +6,7 @@ import { redactSecrets } from "../redact.ts";
 import { capThreadLog, currentThreadLogCap } from "../thread-log-rotation.ts";
 import { newId, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "../contracts.ts";
 import { SavingNoticeOnce } from "../laterdog/saving-notice.ts";
+import { heldThreadLogs } from "../laterdog/held-thread-logs.ts";
 
 const INCOMPLETE_LOG_MESSAGE =
   "Canonical event history is incomplete: later.dog could not write one or more events to disk. Live updates will continue.";
@@ -80,12 +81,13 @@ export class EventBus {
     const pendingWarning = this.pendingLogWarnings.get(event.threadId);
     const stored = event.type === "request.opened" && event.wholeInput !== undefined ? { ...event, wholeInput: undefined } : event;
     const persistedEvents = pendingWarning ? [pendingWarning, redactSecrets(stored)] : [redactSecrets(stored)];
+    const lines = persistedEvents.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+    if (heldThreadLogs.keep(event.threadId, join(EVENTS_DIR, `${event.threadId}.ndjson`), lines)) {
+      this.pendingLogWarnings.delete(event.threadId);
+      return;
+    }
     try {
-      this.appendLog(
-        join(EVENTS_DIR, `${event.threadId}.ndjson`),
-        persistedEvents.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
-        { mode: 0o600 },
-      );
+      this.appendLog(join(EVENTS_DIR, `${event.threadId}.ndjson`), lines, { mode: 0o600 });
       if (pendingWarning) this.pendingLogWarnings.delete(event.threadId);
       capThreadLog(join(EVENTS_DIR, `${event.threadId}.ndjson`), currentThreadLogCap());
     } catch (error) {

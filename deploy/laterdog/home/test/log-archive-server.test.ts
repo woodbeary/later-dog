@@ -9,7 +9,7 @@ import { spawnWithSecrets } from "../../../../server/cloud-home-start.ts";
 import { waitForExit } from "../../../../server/testing/cleanup.ts";
 import { createArchiver, serveArchive } from "../runtime/archive.mjs";
 
-it("retains a closed-chat pending send across server restart and dispatches only after logs return", async () => {
+it("answers a send to a closed chat during a log restore outage, then puts its history back ahead of the turn's events", async () => {
   const fixture = await launchVerificationServer({});
   const { dataDir, url, logPath } = fixture.info;
   let server: ChildProcess | undefined;
@@ -80,21 +80,17 @@ it("retains a closed-chat pending send across server restart and dispatches only
     await start();
     const baseline = attempts;
     await runControlLaterDog(["send", "--bot", bot.id, "--task", id, "--text", "CONTINUE_AFTER_ARCHIVE_OUTAGE", "--url", url]);
-    await expect.poll(() => attempts, { timeout: 10_000 }).toBeGreaterThan(baseline);
-    expect(existsSync(prompts)).toBe(false);
-    expect(existsSync(join(dataDir, eventPath))).toBe(false);
-    await waitForExit(server, { signal: "SIGTERM" });
-    server = undefined;
-    const priorRestart = attempts;
-    await start();
-    await expect.poll(() => attempts, { timeout: 20_000 }).toBeGreaterThan(priorRestart);
-    expect(existsSync(prompts)).toBe(false);
-    unavailable = false;
     await expect.poll(() => existsSync(prompts) ? readFileSync(prompts, "utf8") : "", { timeout: 30_000 }).toContain("CONTINUE_AFTER_ARCHIVE_OUTAGE");
-    expect(readFileSync(join(dataDir, eventPath), "utf8")).toContain("ARCHIVE_FIXTURE_HISTORY");
+    expect(attempts).toBeGreaterThan(baseline);
+    expect(existsSync(join(dataDir, eventPath))).toBe(false);
+    unavailable = false;
+    await expect.poll(() => existsSync(join(dataDir, eventPath)) ? readFileSync(join(dataDir, eventPath), "utf8").length : 0, { timeout: 30_000 }).toBeGreaterThan(saved.length);
+    const restored = readFileSync(join(dataDir, eventPath), "utf8");
+    expect(restored.startsWith(saved)).toBe(true);
+    expect(restored.slice(saved.length)).toContain(id);
     const history = await api(`/api/threads/${id}/events`);
     expect(JSON.stringify(history)).toContain("ARCHIVE_FIXTURE_HISTORY");
-    console.info(JSON.stringify({ logPath, archiveRestoreAttempts: attempts, closedChat: true, restarted: true }));
+    console.info(JSON.stringify({ logPath, archiveRestoreAttempts: attempts, closedChat: true, answeredDuringOutage: true }));
   } finally {
     await waitForExit(server, { signal: "SIGTERM" });
     await service?.close();

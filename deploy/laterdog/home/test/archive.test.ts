@@ -93,6 +93,7 @@ describe("a turn whose saved logs are already back", () => {
     const archiver = createArchiver({ root, store });
     expect(await archiver.archive([PATH])).toMatchObject({ archived: 1 });
     expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 1, failed: 0 });
+    await archiver.indexSaved();
     const afterFirstRestore = writes;
 
     expect(await archiver.restore(["thread-123456"])).toMatchObject({ restored: 0, failed: 0 });

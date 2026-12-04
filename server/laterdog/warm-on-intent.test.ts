@@ -50,4 +50,16 @@ describe("starting a chat's engine when the person starts typing", () => {
     for (const chat of ["a", "b", "c"]) expect(await failing.intent.intent("jo", "dog", chat)).toBe("failed");
     expect(await failing.intent.intent("jo", "dog", "d")).toBe("capped");
   });
+
+  it("starts bringing the chat's saved files back on every fresh intent, even when the engine has nothing to start ahead", async () => {
+    let clock = 1_000_000;
+    const prepared: string[] = [];
+    const intent = createWarmOnIntent({ now: () => clock, warm: () => Promise.resolve("unknown"), prepare: (botId, threadId) => { prepared.push(`${botId}/${threadId}`); } },
+      { repeatMs: 45_000, startsPerMinute: 1, atOnce: 1 });
+    expect(await intent.intent("jo", "dog", "t1")).toBe("unknown");
+    expect(await intent.intent("jo", "dog", "t1")).toBe("repeat");
+    clock += 46_000;
+    expect(await intent.intent("jo", "dog", "t1")).toBe("unknown");
+    expect(prepared).toEqual(["dog/t1", "dog/t1"]);
+  });
 });

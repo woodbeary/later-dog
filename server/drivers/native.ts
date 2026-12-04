@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { NATIVE_DIR } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
 import { capThreadLog, currentThreadLogCap } from "../thread-log-rotation.ts";
+import { heldThreadLogs } from "../laterdog/held-thread-logs.ts";
 
 export interface NativeEntry { dir: "in" | "out"; source: string; msg: unknown }
 let relay: ((threadId: string, entry: NativeEntry) => void) | undefined;
@@ -58,11 +59,9 @@ export function appendNative(threadId: string, entry: NativeEntry) {
   const file = join(NATIVE_DIR, `${threadId}.ndjson`);
   try {
     const msg = textLimit === null ? safe.msg : shortenLongText(safe.msg, textLimit);
-    appendFileSync(
-      file,
-      JSON.stringify({ at: new Date().toISOString(), ...safe, msg }) + "\n",
-      { mode: 0o600 },
-    );
+    const line = JSON.stringify({ at: new Date().toISOString(), ...safe, msg }) + "\n";
+    if (heldThreadLogs.keep(threadId, file, line)) return;
+    appendFileSync(file, line, { mode: 0o600 });
     capThreadLog(file, nativeLogCap(currentThreadLogCap()));
   } catch {}
 }
