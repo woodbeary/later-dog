@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "laterdog-composio",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-08-18",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
@@ -15,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "laterdog-composio",
-      "database_id": "<your-d1-database-id>",
+      "database_id": "8087a507-cb86-4188-a336-b370abd0f180",
       "migrations_dir": "migrations"
     }
   ],

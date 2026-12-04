@@ -35,6 +35,17 @@ describe.each(["wrangler.jsonc", "wrangler.production.json", "wrangler.bootstrap
     expect(worker.vars.LARGE_HOME_ACCOUNTS).toBe(name === "wrangler.production.json" ? OWNER : "");
   });
 
+  it("reaches the connected-apps broker through its home entrypoint, except in the first-deploy file", () => {
+    const composio = (worker.services ?? []).find((entry: { binding: string }) => entry.binding === "COMPOSIO");
+    if (name === "wrangler.bootstrap.json") {
+      expect(composio).toBeUndefined();
+      expect(worker.vars.COMPOSIO_BROKER_URL).toBe("");
+      return;
+    }
+    expect(composio).toEqual({ binding: "COMPOSIO", service: "laterdog-composio", entrypoint: "HomesApi" });
+    expect(worker.vars.COMPOSIO_BROKER_URL).toBe("https://laterdog-composio.lopez731.workers.dev");
+  });
+
   it("keeps the log of every request, so a request that never reached the home can be found afterwards", () => {
     expect(worker.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
   });

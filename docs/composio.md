@@ -15,6 +15,18 @@ Under **Connected**, every account has its own row. **Disconnect** revokes only 
 
 The desktop app validates the key before saving it. The key is encrypted using Electron's operating-system-backed `safeStorage`; the local JSON configuration stores only the non-secret Composio user and Session identifiers.
 
+## Cloud homes
+
+Every Cloud home gets connected apps from later.dog's broker (`cloudflare/composio-broker/`), never from the project key. The key lives only in the broker's `COMPOSIO_API_KEY` secret; a dog with a shell in its home cannot read it.
+
+1. The home Worker derives the home's broker token from its own secret and the account id, so the token is the same after every restart, restore or move between computer sizes.
+2. Before the home starts, the Worker hands the token's hash to the broker through the `COMPOSIO` service binding (the broker's `HomesApi` entrypoint, which is not reachable over the internet). The broker keeps one installation per account, `home_<account id>`, with one Composio user, `laterdog_home_<account id>`.
+3. The home's server receives `LATERDOG_COMPOSIO_BROKER_URL` and `LATERDOG_COMPOSIO_BROKER_TOKEN` and runs in managed mode: the Apps page on the phone and desktop asks the home, the home asks the broker for Connect Links, and dogs reach their tools through the broker's MCP proxy.
+
+If the broker does not answer, the home starts without connected apps and tries again at its next start. Changing the home secret changes every home's token; each home installs its new token at its next start and keeps its Composio user and connections.
+
+later.dog uses Composio sessions (one per installation) rather than the personal MCP endpoint at `connect.composio.dev/mcp`. That endpoint serves one person's own AI client with their own consumer key; later.dog serves many people from one project, each with their own Composio user, accounts, labels and per-dog tool grants, which sessions provide.
+
 ## Scoped key permissions
 
 A default project API key works without additional configuration. For a least-privilege scoped key, grant:
