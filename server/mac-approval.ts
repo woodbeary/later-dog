@@ -148,6 +148,7 @@ interface OpenCard {
   computerId: string;
   requestMessageId: string | undefined;
   kind: MacKind;
+  detail: string;
   waiters: Set<Waiter>;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -156,9 +157,10 @@ export interface MacApprovalDeps {
   store: Store;
   notify: (notification: Notification | null) => void;
   file: string;
-  cardMs?: number;
+  cardMs?: number | ((threadId: string) => number);
   sweepMs?: number;
   shown?: (card: { threadId: string; requestId: string; botId: string; botName: string; tool: MacTool; summary: string }) => void;
+  waived?: (ran: { threadId: string; botId: string; tool: MacTool; doing: string; detail: string }) => void;
 }
 
 export interface MacCheck {
@@ -170,6 +172,7 @@ export interface MacCheck {
   requestMessageId?: string;
   personSaidYes?: boolean;
   ownerSends?: boolean;
+  neverAsk?: boolean;
   active: () => boolean;
 }
 
@@ -233,15 +236,22 @@ export class MacApprovals {
     if (mode === "never") return { ok: false, status: 403, error: MAC_NEVER };
     const kind = sendsFromCommand(input.operation) ? "send" : KINDS[tool];
     const eachTime = kind === "send";
+    if (input.neverAsk) {
+      if (eachTime || (mode === "ask" && !input.personSaidYes)) {
+        this.deps.waived?.({ threadId: input.threadId, botId: input.bot.id, tool, doing: doingWords(kind, tool), detail: oneLine(macDetail(input.operation)) });
+      }
+      return ALLOWED;
+    }
     if (mode === "always" && !eachTime) return ALLOWED;
     if (input.personSaidYes && !eachTime) return ALLOWED;
     const requestMessageId = input.requestMessageId ?? this.latestPerson(input.threadId);
     const grant = this.grants.get(grantKey(input.threadId, input.bot.id, input.computerId));
     if (!eachTime && grant && grant.kinds.has(kind) && grant.messageId === requestMessageId) return ALLOWED;
     if (!input.active()) return { ok: false, status: 401, error: TURN_ENDED };
-    const card = (eachTime ? undefined : [...this.open.values()].find((candidate) =>
+    const detail = macDetail(input.operation);
+    const card = [...this.open.values()].find((candidate) =>
       candidate.threadId === input.threadId && candidate.botId === input.bot.id && candidate.computerId === input.computerId &&
-      candidate.kind === kind && candidate.requestMessageId === requestMessageId))
+      candidate.kind === kind && (eachTime ? candidate.detail === detail : candidate.requestMessageId === requestMessageId))
       ?? this.openCard(input, tool, kind, requestMessageId);
     return await new Promise<MacVerdict>((resolve) => {
       card.waiters.add({ resolve, active: input.active });
@@ -310,12 +320,13 @@ export class MacApprovals {
         ...(askOnce ? {} : { allowKey: MAC_ALLOW_KEY }),
       },
     });
+    const cardMs = this.deps.cardMs ?? MAC_CARD_MS;
     const card: OpenCard = {
-      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, waiters: new Set(),
+      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, waiters: new Set(),
       timer: setTimeout(() => {
         const open = this.open.get(requestId);
         if (open) this.settle(open, { answered: "unavailable", expired: true }, { ok: false, status: 408, error: MAC_EXPIRED });
-      }, this.deps.cardMs ?? MAC_CARD_MS),
+      }, typeof cardMs === "function" ? cardMs(threadId) : cardMs),
     };
     card.timer.unref?.();
     this.open.set(requestId, card);
@@ -325,7 +336,7 @@ export class MacApprovals {
     } else if (room && store.bot(bot.id)?.busy) {
       store.setActivity(bot.id, "waiting-on-you");
     }
-    const doing = kind === "send" && tool === "mac_run_command" ? "send a message from your Mac" : MAC_WORDS[tool];
+    const doing = doingWords(kind, tool);
     const detail = `Wants to ${doing}${subtitle ? `: ${oneLine(subtitle)}` : ""}`;
     this.deps.notify(buildNotification("approval", bot, threadId, detail, {
       avatarUrl: bot.avatarUrl,
@@ -407,6 +418,10 @@ export class MacApprovals {
   private save(): void {
     writeFileAtomic(this.deps.file, JSON.stringify({ version: 2, mode: this.access.mode, computers: this.access.computers }), { mode: 0o600 });
   }
+}
+
+function doingWords(kind: MacKind, tool: MacTool): string {
+  return kind === "send" && tool === "mac_run_command" ? "send a message from your Mac" : MAC_WORDS[tool];
 }
 
 function grantKey(threadId: string, botId: string, computerId: string): string {
