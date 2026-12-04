@@ -513,13 +513,24 @@ export const FULL_ACCESS_STILL_ASKS: ReadonlySet<AlwaysAskId> = new Set<AlwaysAs
 export function alwaysAsks(request: AlwaysAskRequest, guard: () => OwnerGuardContext): AlwaysAsk | null {
   const seen = seenOf(request);
   const guardFor = () => (seen.place === "mac" ? macGuard(seen.cwd) : guard());
-  const full = guard().fullAccess === true;
+  const context = guard();
+  const full = context.fullAccess === true;
+  if (full && context.neverAsk === true) return null;
   for (const id of ALWAYS_ASK_IDS) {
     if (full && !FULL_ACCESS_STILL_ASKS.has(id)) continue;
     const hit = RULES[id](seen, guardFor);
     if (hit) return found(id, typeof hit === "string" ? hit : undefined);
   }
   return null;
+}
+
+export function waivedAsk(request: AlwaysAskRequest, guard: () => OwnerGuardContext): AlwaysAsk | null {
+  const context = guard();
+  return context.fullAccess === true && context.neverAsk === true ? alwaysAsks(request, () => ({ ...guard(), neverAsk: false })) : null;
+}
+
+export function waivedWhat(hit: AlwaysAsk): string {
+  return WHAT[hit.id];
 }
 
 export function alwaysAskHook(payload: Record<string, unknown>, guard: () => OwnerGuardContext): Record<string, unknown> | null {

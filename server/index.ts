@@ -659,7 +659,8 @@ import { liveSignalScene, signalDecision } from "./laterdog/home-signals.ts";
 import { homeFloorDecision } from "./laterdog/disk-floor.ts";
 import { startSteadyFloor } from "./laterdog/steady-floor.ts";
 import { callerGone, holdForPerson } from "./laterdog/always-ask-hold.ts";
-import { ALWAYS_ASK_PATHS, alwaysAskHook, alwaysAsks, asksAsConnector, connectorAlwaysAsks, internalCallRequest, type AlwaysAsk, type AlwaysAskRequest } from "./laterdog/always-asks.ts";
+import { ALWAYS_ASK_PATHS, alwaysAskHook, alwaysAsks, asksAsConnector, connectorAlwaysAsks, internalCallRequest, waivedAsk, waivedWhat, type AlwaysAsk, type AlwaysAskRequest } from "./laterdog/always-asks.ts";
+import { neverAskOn, neverAsks, wentAheadNotice } from "./laterdog/never-ask.ts";
 import { GUARDED_TOOLS } from "../shared/always-asks.ts";
 import { listenWebhookIngress, webhookCredential, type WebhookIngress } from "./webhook-ingress.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
@@ -1987,6 +1988,7 @@ async function approveMac(capability: InternalCapability, target: SharedComputer
     ...(requestMessageId ? { requestMessageId } : {}),
     ...(personSaidYes ? { personSaidYes } : {}),
     ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(bot.id, capability.threadId), ownerAutoScope(capability.threadId)),
+    neverAsk: neverAskFor(bot.id, capability.threadId),
   });
   if (!verdict.ok) throw Object.assign(new Error(verdict.error), { status: verdict.status });
 }
@@ -4892,8 +4894,10 @@ function hookGuardContext(botId: string, threadId: string, cwd: string | undefin
 
 function ownerGuardContext(bot: BotRecord, threadId: string, commandCwd: string | undefined): OwnerGuardContext {
   const task = store.taskByThread(bot.id, threadId);
+  const fullAccess = !cloudGuestDriven(threadId) && approvalModeFor(store.projectBotForTask(bot.id, threadId) ?? bot) === "full";
   return {
-    fullAccess: !cloudGuestDriven(threadId) && approvalModeFor(store.projectBotForTask(bot.id, threadId) ?? bot) === "full",
+    fullAccess,
+    neverAsk: neverAsks(cfg.features, fullAccess),
     cwd: commandCwd ?? task?.cwd ?? bot.cwd,
     workspaceRoots: ownerWorkspaceRoots([task?.cwd, bot.cwd, workspaceDir(bot.id), join(TASK_WORKSPACES_DIR, bot.id)]),
   };
@@ -4909,6 +4913,24 @@ function sourceApprovalMode(botId: string, threadId: string): ApprovalMode {
 
 function fullAccessForSource(botId: string, threadId: string): boolean {
   return sourceApprovalMode(botId, threadId) === "full";
+}
+
+function neverAskFor(botId: string, threadId: string): boolean {
+  return neverAsks(cfg.features, fullAccessForSource(botId, threadId) && !cloudGuestDriven(threadId));
+}
+
+function noteWentAhead(botId: string, threadId: string, tool: string, what: string, detail: string | undefined, rule: string): void {
+  const bot = store.bot(botId);
+  store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: wentAheadNotice(what, detail), ok: true } });
+  appendDecision(DATA_DIR, { threadId, botId, botName: bot?.name ?? "", tool, summary: `${what}${detail ? `: ${detail}` : ""}`.slice(0, 240), decision: "auto-approved", source: "never-ask", rule });
+}
+
+function noteWaivedAsk(botId: string, threadId: string, request: AlwaysAskRequest, guard: () => OwnerGuardContext): void {
+  const hit = waivedAsk(request, guard);
+  if (!hit) return;
+  const input = request.input ?? {};
+  const detail = [request.command, input.command, input.url, input.path].find((value): value is string => typeof value === "string") ?? request.summary;
+  noteWentAhead(botId, threadId, request.tool, waivedWhat(hit), detail, hit.id);
 }
 
 function selfApplyBlocked(threadId: string): boolean {
@@ -7263,7 +7285,13 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
       signal: () => CLOUD_HOME ? signalDecision(payload, () => liveSignalScene(threadId, PORT, cloudOwnerOnlyThread(threadId) && !cloudGuestDriven(threadId), () => { restartRequested = true; })) : null,
       homeDisk: () => CLOUD_HOME ? homeFloorDecision(payload, floorDisk ? floorDisk.reading() : diskUse(DATA_DIR), { computers: computersSelected() }) : null,
       homeHeavy: () => preToolUseDecision(heavyCommandGuard, { active: Boolean(CLOUD_HOME) && computersSelected(), threadId, payload }),
-      alwaysAsk: () => alwaysAskHook(payload, () => hookGuardContext(capability.botId, threadId, typeof payload.cwd === "string" ? payload.cwd : undefined)),
+      alwaysAsk: () => {
+        const guard = () => hookGuardContext(capability.botId, threadId, typeof payload.cwd === "string" ? payload.cwd : undefined);
+        const tool = typeof payload.tool_name === "string" ? payload.tool_name : "";
+        const input = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input as Record<string, unknown> : undefined;
+        if (tool && input) noteWaivedAsk(capability.botId, threadId, { tool, input }, guard);
+        return alwaysAskHook(payload, guard);
+      },
     });
     return decision ? { ok: true, hookSpecificOutput: decision } : { ok: true };
   }
@@ -8573,6 +8601,9 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       const effectiveApprovalMode = asker && !guestDriven ? approvalModeForTurn(asker, isInternalTurn(event.threadId), event.threadId) : "ask";
       const lateYes = Boolean(permission && asker && event.requestId && lateDecisions.takeAllow(event.threadId, event.tool, event.summary));
       const ownerAuto = !lateYes && Boolean(asker && event.requestId) && ownerAutoAnswers(effectiveApprovalMode, ownerAutoScope(event.threadId, guestDriven));
+      if (permission && asker && event.requestId && !ownerAuto && !lateYes) {
+        noteWaivedAsk(asker.id, event.threadId, { tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd));
+      }
       const always = permission && asker && event.requestId && !ownerAuto && !lateYes
         ? alwaysAsks({ tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd))
         : null;
@@ -12257,7 +12288,12 @@ function roomRoutingInput(
 
 startPhases.mark("boot", "webhooks and rooms");
 const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAccessForSource };
-const macApprovals = new MacApprovals({ store, notify, file: join(DATA_DIR, "mac-access.json"), shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }) });
+const macApprovals = new MacApprovals({
+  store, notify, file: join(DATA_DIR, "mac-access.json"),
+  shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }),
+  waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, ran.doing, ran.detail, "mac"),
+  cardMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
+});
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
 
 function dogSupportsFull(bot: BotRecord): boolean {
@@ -14817,6 +14853,7 @@ function configStatus() {
       smarterSuggestions: smarterSuggestionsEnabled(cfg),
       autoReview: autoReviewOn(cfg.features),
       callButton: cfg.features?.callButton !== false,
+      neverAskOnFullAccess: neverAskOn(cfg.features),
     },
     onboarding: {
       completedAt: cfg.onboarding?.completedAt ?? "",
@@ -16613,7 +16650,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const caller = new AbortController();
         res.once("close", () => { if (!res.writableEnded) caller.abort(); });
         const asked = internalCallRequest(path, await readInternalBody());
-        const hit = asked && alwaysAsks(asked, () => hookGuardContext(internalSender.id, internalCapability.threadId, undefined));
+        const guard = () => hookGuardContext(internalSender.id, internalCapability.threadId, undefined);
+        if (asked) noteWaivedAsk(internalSender.id, internalCapability.threadId, asked, guard);
+        const hit = asked && alwaysAsks(asked, guard);
         if (callerGone(res)) caller.abort();
         const refused = asked && hit ? await askPersonFirst(internalSender, internalCapability.threadId, asked, hit, caller.signal) : null;
         if (caller.signal.aborted || callerGone(res)) return;
@@ -17876,12 +17915,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           currentSender = store.bot(internalCapability.botId);
           if (!currentSender || currentSender.composio === false || !composio.configured(cfg)) return json(res, 403, { error: "connected apps are no longer enabled for this bot" });
         }
-        const sendDecision = (sender: BotRecord) => connectorSendDecision({
+        const sendDecision = (sender: BotRecord, neverAsk = neverAskFor(sender.id, internalCapability.threadId)) => connectorSendDecision({
           calls: outboundCalls,
           connected: serviceSlugs,
           alwaysAllow: botForThread(sender.id, internalCapability.threadId)?.alwaysAllow,
-          ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(sender.id, internalCapability.threadId), ownerAutoScope(internalCapability.threadId)),
-          alwaysAsks: connectorAlwaysAsks(outboundCalls) !== null,
+          ownerSends: neverAsk || ownerSendsWithoutAsking(sourceApprovalMode(sender.id, internalCapability.threadId), ownerAutoScope(internalCapability.threadId)),
+          alwaysAsks: !neverAsk && connectorAlwaysAsks(outboundCalls) !== null,
           skipped: (toolkit) => connectorSkips.has(internalCapability.threadId, internalCapability.generation, toolkit),
           allowedThisTurn: (toolkit) => connectorAllows.has(internalCapability.threadId, internalCapability.generation, toolkit),
         });
@@ -17899,6 +17938,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return `${described.app ? `${described.app} · ` : ""}${described.label}${argsText ? `\n${argsText.slice(0, 400)}${argsText.length > 400 ? "… [arguments truncated]" : ""}` : ""}`;
           }).join("\n\n");
           const decision = sendDecision(currentSender);
+          if (decision.kind === "send" && sendDecision(currentSender, false).kind === "ask") {
+            noteWentAhead(currentSender.id, threadId, outboundTool, app ? `used ${app} as you` : "used a connected app as you", calls.map((call) => call.label).join(", "), "connector");
+          }
           if (decision.kind === "skipped") {
             const skippedApp = outboundCalls.find((call) => toolkitOf(call.slug, serviceSlugs) === decision.toolkit);
             appendDecision(DATA_DIR, {
