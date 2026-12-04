@@ -601,10 +601,14 @@ export function Composer({
     );
     return { files: admitted, notice: refused ? t("composer.picturesLimit", { max: PICTURES_PER_MESSAGE }) : null };
   }, [draftId, engineSupportsImages]);
+  const uploadStarted = () => {
+    changeDraftAttachmentPending(draftId, true);
+    if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId);
+  };
   const pickFiles = async (picked: FileList | null) => {
     if (!picked?.length) return;
     const admitted = admitFiles(Array.from(picked));
-    changeDraftAttachmentPending(draftId, true);
+    uploadStarted();
     try {
       const { attachments: added, notice } = await intakeFiles(admitted.files, {
         allowImages: engineSupportsImages,
@@ -753,7 +757,7 @@ export function Composer({
         const admitted = admitFiles(imageFiles);
         if (admitted.notice) setAttachmentNotice(admitted.notice);
         if (!admitted.files.length) return;
-        changeDraftAttachmentPending(draftId, true);
+        uploadStarted();
         void (async () => {
           try {
             const results = await Promise.allSettled(admitted.files.map(uploadImage));
@@ -785,7 +789,7 @@ export function Composer({
       setCaret(start);
     }
     editAttachments((prev) => [...prev, attachment]);
-    changeDraftAttachmentPending(draftId, true);
+    uploadStarted();
     void fileAttachmentFromFile(new File([pasted], name, { type: "text/plain" }))
       .then((file) => {
         if (file) replaceDraftAttachment(draftId, attachment.id, { ...attachment, file });
@@ -1116,7 +1120,7 @@ export function Composer({
           allowImages={engineSupportsImages}
           notice={attachmentNotice}
           onNotice={setAttachmentNotice}
-          onPendingChange={(pending) => changeDraftAttachmentPending(draftId, pending)}
+          onPendingChange={(pending) => { if (pending) uploadStarted(); else changeDraftAttachmentPending(draftId, false); }}
           uploadImage={uploadImage}
           admitFiles={admitFiles}
         />
