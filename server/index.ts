@@ -962,6 +962,7 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
+import { TurnReads, unreadUserTail } from "./laterdog/turn-reads.ts";
 import { boxScreenExec, createBoxScreenRoutes, readBoxScreens, screenOnBox, screensOnBox, setBoxScreen, useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
 import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
@@ -8483,6 +8484,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
     case "turn.started":
       turnStartedAt.set(event.threadId, Date.now());
       turnTouches.begin(event.threadId);
+      turnReads.started(event.threadId, directTurnDispatchClaims.get(event.threadId)?.id);
       break;
     case "session.started":
       if (bot && event.sessionId && event.providerInstanceId) {
@@ -9260,6 +9262,7 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
 }
 
 const unreadSteers = new UnreadSteers();
+const turnReads = new TurnReads(store);
 bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) {
     const engineKeeps = (event.providerInstanceId ? registry.get(event.providerInstanceId) : undefined)?.adapter.capabilities.replaysTranscript !== true;
@@ -10192,6 +10195,7 @@ async function startTurn(
   directFollowupSettlers.set(dispatchClaimId, { threadId, sourceGenerations: opts?.continuationSourceGenerations, settle: opts?.onTurnSettled });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" });
   directTurnBots.set(threadId, bot);
+  turnReads.dispatched(threadId, dispatchClaimId, opts?.cardContinuation || opts?.compactOnly ? [] : [userMessage.id, ...(opts?.excludeMessageIds ?? [])]);
   limitHold.release(threadId);
   const arrival = !opts?.compactOnly && picked ? accountBattery.arrive(threadId, picked.modelSelection, instanceId, batteryAccounts()) : undefined;
   if (arrival) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${arrival}`, ok: true,
@@ -12773,6 +12777,7 @@ async function runGroupMemberTurn(
     : "";
   const liveRosterBlock = !orchestration?.liveRoster || orchestration.resumed ? "" : `\n\n${orchestration.liveRoster}`;
   const text = `${roomContext}\n\n(Reply to the conversation above as ${bot.name}.)${cardContinuation ? `\n\n${cardContinuation}` : ""}${coordinationReminder}${liveRosterBlock}`;
+  const roomRead = { generation: randomUUID(), messageIds: unreadUserTail(store.messagesFor(threadId)) };
 
   const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
   if (worksInWorkspace) await prepareTurnFolders({ workspace: workspaceDir(bot.id), budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
@@ -12905,6 +12910,7 @@ async function runGroupMemberTurn(
       if (shouldIgnoreProviderEvent(e)) return;
       if (e.threadId !== threadId) return;
       if (providerTurnId && e.turnId && e.turnId !== providerTurnId) return;
+      if (e.type === "turn.started") turnReads.started(threadId, roomRead.generation);
       if (e.type === "item.completed" && e.itemType === "assistant_text") replyText += `\n${e.text}`;
       else if (e.type === "turn.completed") {
         usageLimited = automaticallyCarriesOn(e);
@@ -12933,6 +12939,7 @@ async function runGroupMemberTurn(
     runningTurnEngines.set(threadId, instance);
     if (roomDocs) readMemoryFromSnapshot(bot.id, roomDocs);
     const roomRecalled = roomRecall;
+    turnReads.dispatched(threadId, roomRead.generation, roomRead.messageIds);
     guardTurnDispatch(instance.adapter.sendTurn({
         threadId,
         botId: readyBot.id,
