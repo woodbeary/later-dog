@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { activeLocale, t } from "@/lib/i18n";
-import { dismissUsageNotice, resetClock, usageNoticeDismissed, usageNoticeFor } from "@/lib/usage-notice";
+import { dismissalCovers, dismissalOf, dismissUsageNotice, resetClock, usageNoticeDismissed, usageNoticeFor, type UsageNoticeDismissal } from "@/lib/usage-notice";
 import { usePlanUsage, type PlanProvider } from "./PlanUsage";
 
 export function usageNoticeWords(provider: PlanProvider | undefined): string | null {
@@ -21,9 +21,9 @@ export interface UsageNoticeProps {
 
 export function UsageNotice({ provider, onOpen }: UsageNoticeProps) {
   const notice = usageNoticeFor(provider);
-  const [hidden, setHidden] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<UsageNoticeDismissal | null>(null);
   const words = usageNoticeWords(provider);
-  if (!notice || !words || hidden === notice.key || usageNoticeDismissed(notice.key)) return null;
+  if (!notice || !words || (hidden && dismissalCovers(hidden, notice)) || usageNoticeDismissed(notice)) return null;
   return (
     <div data-usage-notice className="composer-usage-row">
       <button type="button" data-usage-notice-open onClick={onOpen} className="composer-usage-open">
@@ -35,8 +35,8 @@ export function UsageNotice({ provider, onOpen }: UsageNoticeProps) {
         data-usage-notice-hide
         aria-label={t("composer.usage.hide")}
         onClick={() => {
-          dismissUsageNotice(notice.key);
-          setHidden(notice.key);
+          dismissUsageNotice(notice);
+          setHidden(dismissalOf(notice));
         }}
         className="composer-usage-hide"
       >
