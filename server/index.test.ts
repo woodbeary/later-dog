@@ -6547,6 +6547,17 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("a new dog keeps the look it was created with, so no second save changes it on screen", async () => {
+    const made = await api("POST", "/api/bots", { name: "Dressed", color: "pink", mascotBody: "corgi" });
+    try {
+      expect(made.status).toBe(201);
+      expect(made.body.bot).toMatchObject({ color: "pink", mascotBody: "corgi" });
+      expect((await api("POST", "/api/bots", { name: "Odd", mascotBody: "cat" })).status).toBe(400);
+    } finally {
+      await api("DELETE", `/api/bots/${made.body.bot.id}`);
+    }
+  });
+
   it("validates approval decisions and reports a request that is no longer open", async () => {
     const { body } = await api("GET", "/api/bots");
     const bot = body.bots[0];
