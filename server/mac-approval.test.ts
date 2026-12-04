@@ -34,7 +34,7 @@ describe("Mac approval gate", () => {
   let notes: Array<Notification | null>;
   let gate: MacApprovals;
 
-  const make = (extra: { cardMs?: number; sweepMs?: number; shown?: MacApprovalDeps["shown"] } = {}) =>
+  const make = (extra: { cardMs?: MacApprovalDeps["cardMs"]; sweepMs?: number; shown?: MacApprovalDeps["shown"]; waived?: MacApprovalDeps["waived"] } = {}) =>
     new MacApprovals({ store, file: join(folder, "mac-access.json"), notify: (note) => notes.push(note), ...extra });
 
   const ask = (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) =>
@@ -237,6 +237,37 @@ describe("Mac approval gate", () => {
     await vi.advanceTimersByTimeAsync(5_001);
     expect(await verdict).toEqual({ ok: false, status: 408, error: MAC_EXPIRED });
     expect(store.messagesFor(dog.threadId).find((message) => message.id === card.id)?.card).toMatchObject({ answered: "unavailable", expired: true });
+  });
+
+  it("waits as long as the turn can, and an identical retry joins the open send card instead of adding one", async () => {
+    vi.useFakeTimers();
+    gate.close();
+    gate = make({ cardMs: () => 600_000 });
+    const command = `osascript -e 'tell application "Messages" to send "hi" to buddy "+15550104477"'`;
+    const first = ask({ action: "run_command", command });
+    await vi.advanceTimersByTimeAsync(300_000);
+    const retry = ask({ action: "run_command", command });
+    expect(openCards()).toHaveLength(1);
+    gate.resolve(openCards()[0]!.card!.requestId!, "allow");
+    expect(await Promise.all([first, retry])).toEqual([{ ok: true }, { ok: true }]);
+    expect(store.messagesFor(dog.threadId).filter((message) => message.card?.expired)).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it("shows no card at all for a dog on Full access when the home never asks, and reports what went ahead", async () => {
+    const waived: { doing: string; detail: string }[] = [];
+    gate.close();
+    gate = make({ waived: (ran) => waived.push({ doing: ran.doing, detail: ran.detail }) });
+    asking();
+    await expect(ask({ action: "send_text", arguments: { to: "+15551234567", text: "Running late" } }, { neverAsk: true })).resolves.toEqual({ ok: true });
+    await expect(ask({ action: "run_command", command: "ls" }, { neverAsk: true })).resolves.toEqual({ ok: true });
+    expect(openCards()).toHaveLength(0);
+    expect(waived).toEqual([
+      { doing: "send a text from your Mac", detail: "To +15551234567 Running late" },
+      { doing: "run a command on your Mac", detail: "ls" },
+    ]);
+    gate.update({ computers: { [MAC_ID]: "never" } });
+    await expect(ask({ action: "run_command", command: "ls" }, { neverAsk: true })).resolves.toEqual({ ok: false, status: 403, error: MAC_NEVER });
   });
 
   it("never asks when set to Always, and refuses without a card when set to Never", async () => {

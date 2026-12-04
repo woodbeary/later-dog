@@ -1,8 +1,12 @@
+import { codeReach, scriptReach, type CodeLanguage } from "./inline-code.ts";
+import { readShell, type ShellCommand, type ShellScript, type ShellWord } from "./shell-words.ts";
+
 export interface CommandSend {
   app: string;
   to?: string;
   text?: string;
   unread?: string;
+  reaches?: string;
 }
 
 const AT_COMMAND = String.raw`(?:^|[;&|(\n]\s*|\$\(\s*|\x60\s*)(?:(?:sudo|env|exec|command|nohup|time)\s+(?:-\S+\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*`;
@@ -63,48 +67,61 @@ function shortcutSend(command: string): CommandSend | null {
 }
 
 export function commandSends(command: string | undefined): CommandSend | null {
-  const text = (command ?? "").trim();
-  if (!text) return null;
-  return scriptSend(text) ?? shortcutSend(text) ?? mailSend(text) ?? unreadSend(text);
+  return sendsIn((command ?? "").trim(), 0);
 }
 
 export function commandSendWords(send: CommandSend, command: string): string {
   if (send.to && send.text) return `To ${send.to}\n\n${send.text}`;
   const shown = command.trim().replace(/\s+/g, " ");
   const clipped = shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
+  if (send.reaches) return `This runs ${send.app} that ${send.reaches}, so it could send a message from your Mac. It asks first.\n\n${clipped}`;
   if (send.unread) return `This ${send.unread}, which later.dog can't read, so it can't tell whether it sends a message from your Mac. It asks first.\n\n${clipped}`;
   const who = send.to ? ` to ${send.to}` : "";
   return `This sends a message${who} from your Mac with ${send.app}. later.dog can't read ${send.to ? "what it says" : "who it goes to or what it says"}, so it asks first.\n\n${clipped}`;
 }
 
-const SEGMENT_END = /[;&|\n]|\$\(|`/;
 const SYSTEM_PLACES = /^(?:\/usr\/bin|\/bin|\/usr\/sbin|\/sbin|\/usr\/libexec|\/opt\/homebrew\/(?:s?bin|opt)|\/usr\/local\/(?:s?bin|opt)|\/System|\/Library\/Apple)\//;
 const INTERPRETERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "python2", "node", "nodejs", "ruby", "perl", "php", "swift", "deno", "bun", "tsx", "ts-node", "osascript", "Rscript", "lua"]);
-const INLINE_FLAGS = new Set(["-c", "-e", "-E", "-r", "-m", "--eval", "--print", "-p", "--command"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "osascript"]);
 const SCRIPT_EXTENSION = /\.(?:sh|bash|zsh|fish|py|pyw|js|mjs|cjs|ts|mts|cts|rb|pl|php|swift|lua|r|applescript|scpt|jxa|command|tool)$/i;
-const LEADERS = new Set(["sudo", "env", "exec", "command", "nohup", "time", "nice", "caffeinate", "arch", "xcrun", "open"]);
+const LEADERS = new Set(["sudo", "env", "exec", "command", "nohup", "time", "nice", "caffeinate", "arch", "xcrun", "open", "xargs", "{", "!", "if", "then", "else", "elif", "do", "while", "until"]);
 const SCRIPT_FILE = /\.(?:scpt|scptd|applescript|jxa|workflow|shortcut)$/i;
 const READ_ONLY_SHORTCUT = /^(?:get|show|list|read|find|check|count|search|look\s?up|what|which|how|view)\b/i;
 const DECODER = /\b(?:base64\s+(?:-d|-D|--decode)|base32\s+(?:-d|--decode)|basenc\b[^|;&]*(?:-d|--decode)|xxd\s+(?:-r|-p\s+-r)|uudecode|openssl\s+(?:enc\b[^|;&]*-d|base64\b[^|;&]*-d)|gunzip|zcat|unxz|bunzip2|b64decode|atob\s*\(|fromCharCode|decode\s*\(\s*["']?(?:base64|hex|rot13)|Buffer\.from\([^)]*,\s*["'](?:base64|hex)["']\))/i;
-const PIPED_INTO = /\|\s*(?:sudo\s+)?(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|fish|osascript|python[23]?|node|ruby|perl|php)\b(?!\s+-[a-zA-Z]*[ceE]\b)(?!\s+[^\s|;&-])/;
+const PIPED_INTO = /\|\s*(?:sudo\s+)?(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|fish|osascript|python[23]?|node|ruby|perl|php)\b(?![^\S\n]+-[a-zA-Z]*[ceE]\b)(?![^\S\n]+[^\s|;&-])/;
 const DYNAMIC_RUN = /<\(|\b(?:exec|eval)\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\b__import__\s*\(|\bcompile\s*\(|\b(?:sh|bash|zsh|dash|ksh|fish|osascript)\s+(?:-[a-zA-Z]+\s+)*(?:-[a-zA-Z]*[ce][a-zA-Z]*)\s+["']?\$/;
 const EVAL_WORD = /(?:^|[;&|(\n]\s*)(?:sudo\s+)?eval\s+(.*)/;
 const KNOWN_EVAL = /^["']?\$\(\s*(?:\S*\/)?(?:brew\s+shellenv|ssh-agent\b|pyenv\s+(?:init|virtualenv-init)|rbenv\s+init|nodenv\s+init|direnv\s+hook|starship\s+init|fnm\s+env|zoxide\s+init|mise\s+activate|rtx\s+activate|goenv\s+init|jenv\s+init|conda\s+shell\.\w+\s+hook)\b[^`;]*\)["']?\s*$/;
 const KNOWN_SOURCE = /(?:^|\/)(?:\.nvm\/nvm\.sh|\.zshrc|\.zshenv|\.zprofile|\.bashrc|\.bash_profile|\.profile|\.cargo\/env|bin\/activate|\.venv\/bin\/activate)$/;
 
-function words(segment: string): string[] {
-  return segment.trim().match(/"(?:\\.|[^"\\])*"|'[^']*'|\S+/g) ?? [];
-}
+const MOST_NESTING = 6;
+const RUNNERS = new Set(["uv", "uvx", "poetry", "pipenv", "pdm", "rye", "hatch", "pixi", "conda", "pnpm", "npx", "yarn", "bunx", "mise", "pyenv", "rbenv", "nodenv", "timeout", "gtimeout"]);
+const RUNNER_STEPS = new Set(["run", "exec", "x", "dlx"]);
+const LOADS_FIRST = /(?:^|[\s;&|(])(?:export\s+)?(?:NODE_OPTIONS|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PYTHONUSERBASE|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV|ZDOTDIR|DYLD_\w+|LD_PRELOAD)=/;
+const NODE_PRELOAD = /^(?:-r|--require|--import|--loader|--experimental-loader)(?:=(.+))?$/;
+const PYTHONS = /^python(?:\d+(?:\.\d+)?)?$/;
+const JAVASCRIPTS = new Set(["node", "nodejs", "bun", "tsx", "ts-node", "deno"]);
+const OTHER_LANGUAGES: Record<string, CodeLanguage> = { perl: "Perl", ruby: "Ruby", php: "PHP", lua: "Lua", Rscript: "R" };
+const APPLESCRIPT_SHELL = /\bdo\s+shell\s+script\s+"((?:\\.|[^"\\])*)"(?!\s*&)/g;
+const JXA_SHELL = /\bdoShellScript\s*\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1\s*\)/g;
+const APPLESCRIPT_STARTS = /\b(?:ObjC|NSTask|NSAppleScript|run\s+script|load\s+script|store\s+script)\b|\$\.\w/;
 
-function unquote(word: string): string {
-  return word.replace(/^(["'])(.*)\1$/s, "$2");
-}
+type Inline = { language: "shell" | "AppleScript" | "JXA" | CodeLanguage | "Swift"; code: string; dynamic: boolean; ranges: [number, number][] };
 
-function commandWords(segment: string): string[] {
-  const all = words(segment).map(unquote);
+function commandWords(command: ShellCommand): ShellWord[] {
+  const all = command.words;
   let i = 0;
-  while (i < all.length && (/^[A-Za-z_]\w*=/.test(all[i]!) || LEADERS.has(all[i]!) || (i > 0 && LEADERS.has(all[i - 1]!) && all[i]!.startsWith("-")))) i++;
+  for (;;) {
+    const word = all[i]?.text;
+    const before = all[i - 1]?.text ?? "";
+    if (word === undefined) break;
+    const skip = /^[A-Za-z_]\w*=/.test(word) || LEADERS.has(word) || RUNNERS.has(word)
+      || ((LEADERS.has(before) || RUNNERS.has(before) || RUNNER_STEPS.has(before)) && word.startsWith("-"))
+      || (RUNNERS.has(before) && RUNNER_STEPS.has(word))
+      || (before === "timeout" && /^\d/.test(word));
+    if (!skip) break;
+    i++;
+  }
   return all.slice(i);
 }
 
@@ -112,9 +129,60 @@ function namedFile(word: string): boolean {
   return word.includes("/") && !SYSTEM_PLACES.test(word) && !/(?:^|\/)node_modules\/\.bin\//.test(word);
 }
 
-function scriptRun(segment: string): string | null {
-  const [name, ...rest] = commandWords(segment);
+function languageOf(base: string): Inline["language"] | null {
+  if (PYTHONS.test(base)) return "Python";
+  if (JAVASCRIPTS.has(base)) return "JavaScript";
+  if (SHELLS.has(base)) return base === "osascript" ? "AppleScript" : "shell";
+  if (base === "swift") return "Swift";
+  return OTHER_LANGUAGES[base] ?? null;
+}
+
+function inlineFlag(language: Inline["language"], word: string): boolean {
+  if (language === "Python") return /^-[A-Za-z]*c$/.test(word);
+  if (language === "JavaScript") return /^(?:-[a-z]*[ep]|--eval|--print)$/.test(word);
+  if (language === "shell") return /^-[A-Za-z]*c[A-Za-z]*$/.test(word) || word === "--command";
+  if (language === "PHP") return word === "-r";
+  return /^-[A-Za-z]*[eE]$/.test(word);
+}
+
+function fromWords(language: Inline["language"], code: ShellWord[]): Inline {
+  return { language, code: code.map((word) => word.text).join("\n"), dynamic: code.some((word) => word.dynamic), ranges: code.map((word) => [word.start, word.end]) };
+}
+
+function inlineProgram(command: ShellCommand): Inline | null {
+  const [name, ...rest] = commandWords(command);
   if (!name) return null;
+  const base = name.text.split("/").at(-1)!;
+  const found = languageOf(base);
+  if (!found) return null;
+  if (found === "AppleScript") {
+    const lines = rest.flatMap((word, i) => (word.text === "-e" && rest[i + 1] ? [rest[i + 1]!] : []));
+    const language = rest.some((word, i) => word.text === "-l" && /^javascript$/i.test(rest[i + 1]?.text ?? "")) ? "JXA" : "AppleScript";
+    if (lines.length) return fromWords(language, lines);
+  } else if (base === "deno" && rest[0]?.text === "eval" && rest[1]) {
+    return fromWords(found, [rest[1]]);
+  } else {
+    const flag = rest.findIndex((word) => inlineFlag(found, word.text));
+    if (flag >= 0) {
+      const code = rest.slice(flag + 1).find((word) => !word.text.startsWith("-") || word.quoted);
+      return code ? fromWords(found, [code]) : null;
+    }
+  }
+  if (!command.stdin.length || command.inputs.length) return null;
+  if (rest.some((word) => word.text === "-m" || (!word.text.startsWith("-") && !/^\d/.test(word.text)))) return null;
+  return {
+    language: found === "AppleScript" && rest.some((word, i) => word.text === "-l" && /^javascript$/i.test(rest[i + 1]?.text ?? "")) ? "JXA" : found,
+    code: command.stdin.map((input) => input.text).join("\n"),
+    dynamic: command.stdin.some((input) => input.dynamic),
+    ranges: command.stdin.map((input) => [input.start, input.end]),
+  };
+}
+
+function scriptRun(command: ShellCommand): string | null {
+  const [first, ...more] = commandWords(command);
+  if (!first) return null;
+  const name = first.text;
+  const rest = more.map((word) => word.text);
   const base = name.split("/").at(-1)!;
   if (SCRIPT_FILE.test(name)) return `runs ${name}`;
   if (name === "source" || name === ".") {
@@ -129,12 +197,14 @@ function scriptRun(segment: string): string | null {
   }
   if (/^shortcuts:\/\/|^x-callback-url:\/\/|^shortcuts:\/\//i.test(name) || rest.some((word) => /^shortcuts:\/\/(?:x-callback-url\/)?run-shortcut/i.test(word))) return "runs a shortcut";
   if (INTERPRETERS.has(base)) {
-    if (rest.some((word) => INLINE_FLAGS.has(word) || /^-[a-zA-Z]*[ce]$/.test(word))) return null;
-    if (/<<-?\s*["']?\w+/.test(segment)) return null;
+    const preload = rest.findIndex((word) => NODE_PRELOAD.test(word));
+    if (preload >= 0 && JAVASCRIPTS.has(base)) return `runs the script ${NODE_PRELOAD.exec(rest[preload]!)![1] ?? rest[preload + 1] ?? ""}`.trimEnd();
+    if (inlineProgram(command) || rest.includes("-m")) return null;
     const operands = rest.filter((word) => !word.startsWith("-") && !/^\d/.test(word));
     const operand = SHELLS.has(base) ? operands[0] : operands.find((word) => word.includes("/") || SCRIPT_EXTENSION.test(word));
     if (operand && operand !== "-") return `runs the script ${operand}`;
-    if (base === "osascript" && (/<\s*\S/.test(segment) || operand === "-")) return "runs an AppleScript from a file";
+    if (base === "osascript" && (command.inputs.length || operand === "-")) return "runs an AppleScript from a file";
+    if (command.inputs[0]) return `runs the script ${command.inputs[0]}`;
     return null;
   }
   if (namedFile(name)) return `runs the script ${name}`;
@@ -146,13 +216,68 @@ function evalsUnknown(command: string): boolean {
   return found !== null && !KNOWN_EVAL.test(found[1]!.split(/\s*(?:&&|\|\||;)\s*/)[0]!.trim());
 }
 
-function unreadSend(command: string): CommandSend | null {
-  const runsText = PIPED_INTO.test(command) || DYNAMIC_RUN.test(command) || evalsUnknown(command);
-  if (DECODER.test(command) && (runsText || /\$\(|`/.test(command))) return { app: "a decoded command", unread: "runs a command it decodes first" };
+function textSend(view: string): CommandSend | null {
+  if (LOADS_FIRST.test(view)) return { app: "a command", unread: "sets where programs load their code from" };
+  const runsText = PIPED_INTO.test(view) || DYNAMIC_RUN.test(view) || evalsUnknown(view);
+  if (DECODER.test(view) && (runsText || /\$\(|`/.test(view))) return { app: "a decoded command", unread: "runs a command it decodes first" };
   if (runsText) return { app: "a command built while it runs", unread: "runs text it builds or receives as a command" };
-  for (const segment of command.split(SEGMENT_END)) {
-    const run = scriptRun(segment);
+  return null;
+}
+
+function appleScriptSend(inline: Inline, depth: number): CommandSend | null {
+  const pattern = inline.language === "JXA" ? JXA_SHELL : APPLESCRIPT_SHELL;
+  const calls = inline.code.match(inline.language === "JXA" ? /\bdoShellScript\b/g : /\bdo\s+shell\s+script\b/g)?.length ?? 0;
+  const literals = [...inline.code.matchAll(pattern)].map((found) => found.at(-1)!.replace(/\\(["'\\])/g, "$1"));
+  if (literals.length !== calls) return { app: "AppleScript", unread: "runs a shell command it builds while it runs" };
+  for (const literal of literals) {
+    const send = sendsIn(literal, depth + 1);
+    if (send) return send;
+  }
+  if (APPLESCRIPT_STARTS.test(inline.code)) return { app: "AppleScript", reaches: "can start other programs" };
+  const reaches = scriptReach(inline.language === "JXA", inline.code);
+  return reaches ? { app: "AppleScript", reaches } : null;
+}
+
+function inlineSend(inline: Inline, depth: number): CommandSend | null {
+  if (inline.language === "shell") return inline.dynamic ? { app: "a command built while it runs", unread: "runs text it builds or receives as a command" } : sendsIn(inline.code, depth + 1);
+  if (inline.language === "AppleScript" || inline.language === "JXA") return inline.dynamic ? { app: "AppleScript", unread: "runs AppleScript it builds while it runs" } : appleScriptSend(inline, depth);
+  if (inline.language === "Swift") return { app: "Swift code", unread: "runs Swift code" };
+  if (inline.dynamic) return { app: `${inline.language} code`, unread: `runs ${inline.language} code it builds while it runs` };
+  const reaches = codeReach(inline.language, inline.code);
+  return reaches ? { app: `${inline.language} code`, reaches } : null;
+}
+
+function shellView(text: string, script: ShellScript, programs: (Inline | null)[]): string {
+  const ranges = script.commands.flatMap((command, i) => [
+    ...command.stdin.map((input): [number, number] => [input.start, input.end]),
+    ...(programs[i] && programs[i]!.language !== "shell" && programs[i]!.language !== "AppleScript" && programs[i]!.language !== "JXA" ? programs[i]!.ranges : []),
+  ]).sort((a, b) => b[0] - a[0]);
+  let view = text;
+  for (const [start, end] of ranges) view = `${view.slice(0, start)}_${view.slice(end)}`;
+  return view;
+}
+
+function sendsIn(text: string, depth: number): CommandSend | null {
+  if (!text.trim()) return null;
+  const shown = scriptSend(text);
+  if (shown) return shown;
+  if (depth > MOST_NESTING) return { app: "a command", unread: "runs commands nested too deep to follow" };
+  const script = readShell(text);
+  if (!script) return { app: "a command", unread: "runs a command whose quotes or brackets don't close" };
+  const programs = script.commands.map(inlineProgram);
+  const view = shellView(text, script, programs);
+  const found = shortcutSend(view) ?? mailSend(view) ?? textSend(view);
+  if (found) return found;
+  for (const [i, command] of script.commands.entries()) {
+    const run = scriptRun(command);
     if (run) return { app: "a script", unread: run };
+    const inline = programs[i];
+    const send = inline ? inlineSend(inline, depth) : null;
+    if (send) return send;
+  }
+  for (const nested of script.nested) {
+    const send = sendsIn(nested, depth + 1);
+    if (send) return send;
   }
   return null;
 }

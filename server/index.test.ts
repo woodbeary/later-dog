@@ -2096,7 +2096,9 @@ describe("harness HTTP API", () => {
       const inactiveRetry = await api("POST", `/api/bots/${bot.id}/messages`, request);
       expect(inactiveRetry.status).toBe(202);
       expect(typeof inactiveRetry.body.message.requestPending).toBe("boolean");
-      expect(inactiveRetry.body).toEqual({
+      const { readAt, ...inactiveMessage } = inactiveRetry.body.message;
+      expect(["undefined", "number"]).toContain(typeof readAt);
+      expect({ ...inactiveRetry.body, message: inactiveMessage }).toEqual({
         ...pendingReceipt, message: { ...pendingReceipt.message, requestPending: inactiveRetry.body.message.requestPending, requestCancelled: true },
       });
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find(
@@ -6547,6 +6549,17 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("a new dog keeps the look it was created with, so no second save changes it on screen", async () => {
+    const made = await api("POST", "/api/bots", { name: "Dressed", color: "pink", mascotBody: "corgi" });
+    try {
+      expect(made.status).toBe(201);
+      expect(made.body.bot).toMatchObject({ color: "pink", mascotBody: "corgi" });
+      expect((await api("POST", "/api/bots", { name: "Odd", mascotBody: "cat" })).status).toBe(400);
+    } finally {
+      await api("DELETE", `/api/bots/${made.body.bot.id}`);
+    }
+  });
+
   it("validates approval decisions and reports a request that is no longer open", async () => {
     const { body } = await api("GET", "/api/bots");
     const bot = body.bots[0];
@@ -8381,7 +8394,7 @@ describe("harness HTTP API", () => {
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillsLibrary: false, showToolCalls: false, sharedComputers: false, claudeUserMcp: false, autoRecall: true, llmThreadTitles: true, cloudDictation: true, typingSuggestions: true, smarterSuggestions: false, autoReview: true, callButton: true });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillsLibrary: false, showToolCalls: false, sharedComputers: false, claudeUserMcp: false, autoRecall: true, llmThreadTitles: true, cloudDictation: true, typingSuggestions: true, smarterSuggestions: false, autoReview: true, callButton: true, neverAskOnFullAccess: false });
     const untouched = JSON.parse(readFileSync(join(home, ".laterdog", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.sharedComputers).toBeUndefined();
@@ -8390,14 +8403,14 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillsLibrary: false, showToolCalls: false, sharedComputers: false, claudeUserMcp: false, autoRecall: true, llmThreadTitles: true, cloudDictation: true, typingSuggestions: true, smarterSuggestions: false, autoReview: true, callButton: true });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillsLibrary: false, showToolCalls: false, sharedComputers: false, claudeUserMcp: false, autoRecall: true, llmThreadTitles: true, cloudDictation: true, typingSuggestions: true, smarterSuggestions: false, autoReview: true, callButton: true, neverAskOnFullAccess: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".laterdog", "config.json"), "utf8"));
     expect(disk.features).toEqual({ ...untouched.features, skillAuthoring: false });
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillsLibrary: false, showToolCalls: true, sharedComputers: false, claudeUserMcp: false, autoRecall: true, llmThreadTitles: true, cloudDictation: true, typingSuggestions: true, smarterSuggestions: false, autoReview: true, callButton: true });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillsLibrary: false, showToolCalls: true, sharedComputers: false, claudeUserMcp: false, autoRecall: true, llmThreadTitles: true, cloudDictation: true, typingSuggestions: true, smarterSuggestions: false, autoReview: true, callButton: true, neverAskOnFullAccess: false });
 
     const hidden = await api("PATCH", "/api/config", { features: { callButton: false } });
     expect(hidden.body.features.callButton).toBe(false);

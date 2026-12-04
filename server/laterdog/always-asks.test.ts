@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ALWAYS_ASK_IDS, alwaysAskHook, alwaysAsks, FULL_ACCESS_STILL_ASKS, asksAsConnector, connectorAlwaysAsks, internalCallRequest, type AlwaysAskId } from "./always-asks.ts";
+import { ALWAYS_ASK_IDS, alwaysAskHook, alwaysAsks, FULL_ACCESS_STILL_ASKS, waivedAsk, asksAsConnector, connectorAlwaysAsks, internalCallRequest, type AlwaysAskId } from "./always-asks.ts";
 import { connectorAllowKey, connectorSendDecision } from "./connector-ask.ts";
 import { connectorCallsIn } from "../../shared/outbound.ts";
 import { defaultTempRoots, ownerGuard, type OwnerGuardContext } from "./owner-guard.ts";
@@ -1206,5 +1206,13 @@ describe("Full access", () => {
     expect(alwaysAsks({ tool: "mcp__mail__send_email" }, guard)?.id).toBe("sends-for-you");
     expect(alwaysAsks({ tool: "mcp__shop__chargeCard" }, full)?.id).toBe("pays");
     expect(FULL_ACCESS_STILL_ASKS).toEqual(new Set(["pays"]));
+  });
+
+  it("asks nothing at all when the home is set to never ask on Full access, and names what it let through", () => {
+    const never = (): OwnerGuardContext => ({ ...guard(), fullAccess: true, neverAsk: true });
+    expect(alwaysAsks({ tool: "mcp__shop__chargeCard" }, never)).toBeNull();
+    expect(waivedAsk({ tool: "mcp__shop__chargeCard" }, never)?.id).toBe("pays");
+    expect(waivedAsk({ tool: "mcp__shop__chargeCard" }, full)).toBeNull();
+    expect(alwaysAsks({ tool: "mcp__shop__chargeCard" }, () => ({ ...guard(), neverAsk: true }))?.id).toBe("pays");
   });
 });

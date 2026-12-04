@@ -44,6 +44,17 @@ describe("asking a mounted working folder before touching it", () => {
     await expect(refused.answers("/data/.laterdog/workspaces/still-down")).resolves.toBe(false);
   });
 
+  it("glances at a brand-new dog's folder that is still being written, without calling it stalled for the next turn", async () => {
+    let answer: () => void = () => {};
+    const gate = createMountedFolderGate({ probe: () => new Promise<void>((resolve) => { answer = resolve; }), answerMs: 5_000, glanceMs: 40, active: () => true });
+    const began = Date.now();
+    await expect(gate.glance("/data/.laterdog/workspaces/new")).resolves.toBe(false);
+    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(gate.stalledPaths()).toEqual([]);
+    answer();
+    await expect(gate.answers("/data/.laterdog/workspaces/new")).resolves.toBe(true);
+  });
+
   it("lets a folder that answers through at once", async () => {
     const gate = createMountedFolderGate({ probe: async () => ({}), active: () => true });
     await expect(gate.require("/data/.laterdog/workspaces/a")).resolves.toBeUndefined();

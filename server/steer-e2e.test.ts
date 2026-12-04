@@ -204,6 +204,10 @@ posixOnly("mid-turn steering e2e", () => {
       const steered = bot.messages.find((m: any) => m.text === "and also this");
       expect(steered.steered).toBe(true);
       expect(typeof steered.readAt).toBe("number");
+      const first = bot.messages.find((m: any) => m.role === "user" && m.text === "first");
+      const firstReply = bot.messages.find((m: any) => m.role === "bot" && m.text === "hello from fake claude");
+      expect(first.readAt).toBeGreaterThanOrEqual(first.at);
+      expect(first.readAt).toBeLessThanOrEqual(firstReply.at);
       expect(bot.messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.text.startsWith("reply to:"))).toHaveLength(1);
       const chip = bot.messages.find((m: any) => m.kind === "activity" && m.tool?.name === "Bash");
       expect(chip.tool).toMatchObject({ ok: true, summary: "echo hi" });
@@ -342,6 +346,8 @@ posixOnly("mid-turn steering e2e", () => {
       },
       { type: "text", text: withOnItNote("look at this\n\n\n\nand this\n\n") },
     ]);
+    const drained = (await getBot(created.id)).messages.filter((message: any) => message.text === firstAttachedText || message.text === secondAttachedText);
+    expect(drained.map((message: any) => typeof message.readAt)).toEqual(["number", "number"]);
   }, 40_000);
 
   it("delivers a queued room burst's non-last image natively in the coalesced turn", async () => {

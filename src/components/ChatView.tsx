@@ -566,7 +566,7 @@ const Bubble = memo(function Bubble({
       {!user && showRan && <TurnReceiptLine receipt={message.ran} />}
       {!user && showRan && <TurnResultsBlock results={message.results} />}
       {user && message.id.startsWith(OPTIMISTIC_PREFIX) && <SendingTrack at={message.at} held={message.held} />}
-      {user && receipt && message.steered && <ReadReceipt readAt={message.readAt} working={busy} name={botName} />}
+      {user && receipt && !message.id.startsWith(OPTIMISTIC_PREFIX) && <ReadReceipt readAt={message.readAt} working={busy} name={botName} />}
       {forks.length > 1 && (
         <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
           <button
@@ -657,6 +657,8 @@ function RoutineRunRow({ message, botId }: { message: Message; botId: string }) 
     />
   );
 }
+
+const isDogReply = (message: Message) => message.role !== "user" && message.kind === "text";
 
 function bubblesKept(plan: TranscriptPlan): TranscriptPlan {
   const spoken = new Set([...plan.byAnchorId.values()].flatMap((turn) => turn.messages.map((message) => message.id)));
@@ -754,10 +756,10 @@ const MessagesList = memo(function MessagesList({
     return <UnreadDivider />;
   };
   const newestMessageId = messages.at(-1)?.id;
-  let newestUserMessageId: string | undefined;
-  for (let i = messages.length - 1; i >= 0 && !newestUserMessageId; i--) {
-    if (messages[i]!.role === "user") newestUserMessageId = messages[i]!.id;
-  }
+  let newestUserAt = messages.length - 1;
+  while (newestUserAt >= 0 && messages[newestUserAt]!.role !== "user") newestUserAt -= 1;
+  const newestUserMessageId = newestUserAt < 0 ? undefined : messages[newestUserAt]!.id;
+  const receiptId = messages.slice(newestUserAt + 1).some(isDogReply) ? undefined : newestUserMessageId;
   const focusedId = focus && !focus.consumed ? focus.messageId : null;
   return (
     <>
@@ -870,7 +872,7 @@ const MessagesList = memo(function MessagesList({
                   onSubmitEdit={onSubmitEdit}
                   replyTarget={lookups.replyTarget(m)}
                   onReply={onReply}
-                  receipt={m.id === newestUserMessageId}
+                  receipt={m.id === receiptId}
                   joinAbove={bubbleSide(items[i - 1]) === bubbleSide(item)}
                   joinBelow={bubbleSide(items[i + 1]) === bubbleSide(item)}
                 />

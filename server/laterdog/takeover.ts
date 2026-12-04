@@ -46,9 +46,13 @@ export function nextTakeoverStatus(current: TakeoverStatus, control: TakeoverCon
   return "skipped";
 }
 
-export function finishTakeover(card: TakeoverRequestCardData, outcome: "done" | "skipped" | "replied"): TakeoverRequestCardData | null {
+export function finishTakeover(
+  card: TakeoverRequestCardData,
+  outcome: "done" | "skipped" | "replied",
+  screen: { leased: boolean } = { leased: false },
+): TakeoverRequestCardData | null {
   if (!isOpenTakeover(card.status)) return null;
-  if (outcome === "replied" && card.status !== "waiting") return null;
+  if (outcome === "replied" && screen.leased) return null;
   return { ...card, status: outcome };
 }
 

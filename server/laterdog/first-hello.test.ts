@@ -35,6 +35,13 @@ describe("the first dog speaks first", () => {
     );
   });
 
+  it("leaves a greeting that was made personal when the dog was created as it is, so the chat never shows it change", async () => {
+    const { deps, patched, started } = fixture([{ ...seed, text: "Hi Jacob, I'm Biscuit." }]);
+    expect(await sayFirstHello(deps, "dog")).toEqual({ greeted: true, asked: true });
+    expect(patched).toEqual([]);
+    expect(started[0]).toContain('The chat already shows your greeting, "Hi Jacob, I\'m Biscuit."');
+  });
+
   it("still asks for a hello when the chat has no greeting of its own", () => {
     const prompt = firstHelloPrompt("Jacob", "Biscuit");
     expect(prompt).toContain("Say hello first, in one warm message");
@@ -68,7 +75,8 @@ describe("the first dog speaks first", () => {
     expect(await sayFirstHello(talked.deps, "dog")).toEqual({ greeted: false, asked: false });
     expect(talked.patched).toEqual([]);
     const asked = fixture([{ ...seed, text: "Hi Jacob, I'm Biscuit." }, { id: "m2", role: "bot", kind: "card" }]);
-    expect(await sayFirstHello(asked.deps, "dog")).toEqual({ greeted: false, asked: false });
+    expect(await sayFirstHello(asked.deps, "dog")).toEqual({ greeted: true, asked: false });
+    expect(asked.patched).toEqual([]);
     expect(asked.started).toEqual([]);
   });
 

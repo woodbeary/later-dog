@@ -659,7 +659,8 @@ import { liveSignalScene, signalDecision } from "./laterdog/home-signals.ts";
 import { homeFloorDecision } from "./laterdog/disk-floor.ts";
 import { startSteadyFloor } from "./laterdog/steady-floor.ts";
 import { callerGone, holdForPerson } from "./laterdog/always-ask-hold.ts";
-import { ALWAYS_ASK_PATHS, alwaysAskHook, alwaysAsks, asksAsConnector, connectorAlwaysAsks, internalCallRequest, type AlwaysAsk, type AlwaysAskRequest } from "./laterdog/always-asks.ts";
+import { ALWAYS_ASK_PATHS, alwaysAskHook, alwaysAsks, asksAsConnector, connectorAlwaysAsks, internalCallRequest, waivedAsk, waivedWhat, type AlwaysAsk, type AlwaysAskRequest } from "./laterdog/always-asks.ts";
+import { neverAskOn, neverAsks, wentAheadNotice } from "./laterdog/never-ask.ts";
 import { GUARDED_TOOLS } from "../shared/always-asks.ts";
 import { listenWebhookIngress, webhookCredential, type WebhookIngress } from "./webhook-ingress.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
@@ -809,7 +810,7 @@ import { createLinkPreviewRoutes } from "./routes/link-preview.ts";
 import { createLaterDogRoutes } from "./routes/laterdog.ts";
 import { createDogHelloRoutes } from "./routes/dog-hello.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
-import { sayFirstHello, type FirstHelloDeps } from "./laterdog/first-hello.ts";
+import { personalGreeting, sayFirstHello, type FirstHelloDeps } from "./laterdog/first-hello.ts";
 import { DogCreateJournal, parseCreateId, parseHello } from "./laterdog/dog-create-once.ts";
 import { createHelpersRoutes } from "./routes/helpers.ts";
 import { availableDogMcpEnvironment } from "./laterdog/dog-access.ts";
@@ -924,7 +925,7 @@ import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
-import type { TakeoverRequestCardData } from "../shared/takeover.ts";
+import { isOpenTakeover, type TakeoverRequestCardData } from "../shared/takeover.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
 import { SEND_DELIVERIES, waitsForTurn, type SendDelivery } from "../shared/send-delivery.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
@@ -962,6 +963,7 @@ import { createVoiceStreams } from "./laterdog/voice-stream.ts";
 import { createTimeZoneRoutes, currentTimeZone, restoreTimeZone } from "./laterdog/time-zone.ts";
 import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
+import { TurnReads, unreadUserTail } from "./laterdog/turn-reads.ts";
 import { boxScreenExec, createBoxScreenRoutes, readBoxScreens, screenOnBox, screensOnBox, setBoxScreen, useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
 import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
@@ -1987,6 +1989,7 @@ async function approveMac(capability: InternalCapability, target: SharedComputer
     ...(requestMessageId ? { requestMessageId } : {}),
     ...(personSaidYes ? { personSaidYes } : {}),
     ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(bot.id, capability.threadId), ownerAutoScope(capability.threadId)),
+    neverAsk: neverAskFor(bot.id, capability.threadId),
   });
   if (!verdict.ok) throw Object.assign(new Error(verdict.error), { status: verdict.status });
 }
@@ -4892,8 +4895,10 @@ function hookGuardContext(botId: string, threadId: string, cwd: string | undefin
 
 function ownerGuardContext(bot: BotRecord, threadId: string, commandCwd: string | undefined): OwnerGuardContext {
   const task = store.taskByThread(bot.id, threadId);
+  const fullAccess = !cloudGuestDriven(threadId) && approvalModeFor(store.projectBotForTask(bot.id, threadId) ?? bot) === "full";
   return {
-    fullAccess: !cloudGuestDriven(threadId) && approvalModeFor(store.projectBotForTask(bot.id, threadId) ?? bot) === "full",
+    fullAccess,
+    neverAsk: neverAsks(cfg.features, fullAccess),
     cwd: commandCwd ?? task?.cwd ?? bot.cwd,
     workspaceRoots: ownerWorkspaceRoots([task?.cwd, bot.cwd, workspaceDir(bot.id), join(TASK_WORKSPACES_DIR, bot.id)]),
   };
@@ -4909,6 +4914,24 @@ function sourceApprovalMode(botId: string, threadId: string): ApprovalMode {
 
 function fullAccessForSource(botId: string, threadId: string): boolean {
   return sourceApprovalMode(botId, threadId) === "full";
+}
+
+function neverAskFor(botId: string, threadId: string): boolean {
+  return neverAsks(cfg.features, fullAccessForSource(botId, threadId) && !cloudGuestDriven(threadId));
+}
+
+function noteWentAhead(botId: string, threadId: string, tool: string, what: string, detail: string | undefined, rule: string): void {
+  const bot = store.bot(botId);
+  store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: wentAheadNotice(what, detail), ok: true } });
+  appendDecision(DATA_DIR, { threadId, botId, botName: bot?.name ?? "", tool, summary: `${what}${detail ? `: ${detail}` : ""}`.slice(0, 240), decision: "auto-approved", source: "never-ask", rule });
+}
+
+function noteWaivedAsk(botId: string, threadId: string, request: AlwaysAskRequest, guard: () => OwnerGuardContext): void {
+  const hit = waivedAsk(request, guard);
+  if (!hit) return;
+  const input = request.input ?? {};
+  const detail = [request.command, input.command, input.url, input.path].find((value): value is string => typeof value === "string") ?? request.summary;
+  noteWentAhead(botId, threadId, request.tool, waivedWhat(hit), detail, hit.id);
 }
 
 function selfApplyBlocked(threadId: string): boolean {
@@ -7263,7 +7286,13 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
       signal: () => CLOUD_HOME ? signalDecision(payload, () => liveSignalScene(threadId, PORT, cloudOwnerOnlyThread(threadId) && !cloudGuestDriven(threadId), () => { restartRequested = true; })) : null,
       homeDisk: () => CLOUD_HOME ? homeFloorDecision(payload, floorDisk ? floorDisk.reading() : diskUse(DATA_DIR), { computers: computersSelected() }) : null,
       homeHeavy: () => preToolUseDecision(heavyCommandGuard, { active: Boolean(CLOUD_HOME) && computersSelected(), threadId, payload }),
-      alwaysAsk: () => alwaysAskHook(payload, () => hookGuardContext(capability.botId, threadId, typeof payload.cwd === "string" ? payload.cwd : undefined)),
+      alwaysAsk: () => {
+        const guard = () => hookGuardContext(capability.botId, threadId, typeof payload.cwd === "string" ? payload.cwd : undefined);
+        const tool = typeof payload.tool_name === "string" ? payload.tool_name : "";
+        const input = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input as Record<string, unknown> : undefined;
+        if (tool && input) noteWaivedAsk(capability.botId, threadId, { tool, input }, guard);
+        return alwaysAskHook(payload, guard);
+      },
     });
     return decision ? { ok: true, hookSpecificOutput: decision } : { ok: true };
   }
@@ -8483,6 +8512,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
     case "turn.started":
       turnStartedAt.set(event.threadId, Date.now());
       turnTouches.begin(event.threadId);
+      turnReads.started(event.threadId, directTurnDispatchClaims.get(event.threadId)?.id);
       break;
     case "session.started":
       if (bot && event.sessionId && event.providerInstanceId) {
@@ -8573,6 +8603,9 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       const effectiveApprovalMode = asker && !guestDriven ? approvalModeForTurn(asker, isInternalTurn(event.threadId), event.threadId) : "ask";
       const lateYes = Boolean(permission && asker && event.requestId && lateDecisions.takeAllow(event.threadId, event.tool, event.summary));
       const ownerAuto = !lateYes && Boolean(asker && event.requestId) && ownerAutoAnswers(effectiveApprovalMode, ownerAutoScope(event.threadId, guestDriven));
+      if (permission && asker && event.requestId && !ownerAuto && !lateYes) {
+        noteWaivedAsk(asker.id, event.threadId, { tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd));
+      }
       const always = permission && asker && event.requestId && !ownerAuto && !lateYes
         ? alwaysAsks({ tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd))
         : null;
@@ -9260,6 +9293,7 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
 }
 
 const unreadSteers = new UnreadSteers();
+const turnReads = new TurnReads(store);
 bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "turn.completed" && !shouldIgnoreProviderEvent(event)) {
     const engineKeeps = (event.providerInstanceId ? registry.get(event.providerInstanceId) : undefined)?.adapter.capabilities.replaysTranscript !== true;
@@ -10192,6 +10226,7 @@ async function startTurn(
   directFollowupSettlers.set(dispatchClaimId, { threadId, sourceGenerations: opts?.continuationSourceGenerations, settle: opts?.onTurnSettled });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" });
   directTurnBots.set(threadId, bot);
+  turnReads.dispatched(threadId, dispatchClaimId, opts?.cardContinuation || opts?.compactOnly ? [] : [userMessage.id, ...(opts?.excludeMessageIds ?? [])]);
   limitHold.release(threadId);
   const arrival = !opts?.compactOnly && picked ? accountBattery.arrive(threadId, picked.modelSelection, instanceId, batteryAccounts()) : undefined;
   if (arrival) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${arrival}`, ok: true,
@@ -10404,7 +10439,7 @@ async function startTurn(
       const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       const poolTurn = instance.driverKind === "claudeAgent" && poolChosen(DATA_DIR, bot.id);
       if (poolTurn && !poolAvoided(bot.id, threadId)) earlyPool.start(bot.id, threadId);
-      const poolFolders = worksInWorkspace && poolTurn && await mountedFolderGate.answers(workspaceDir(bot.id));
+      const poolFolders = worksInWorkspace && poolTurn && await (chatIsNew(bot.id, threadId) ? mountedFolderGate.glance(workspaceDir(bot.id)) : mountedFolderGate.answers(workspaceDir(bot.id)));
       if (worksInWorkspace && poolTurn) {
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       } else if (worksInWorkspace) {
@@ -12257,7 +12292,12 @@ function roomRoutingInput(
 
 startPhases.mark("boot", "webhooks and rooms");
 const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAccessForSource };
-const macApprovals = new MacApprovals({ store, notify, file: join(DATA_DIR, "mac-access.json"), shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }) });
+const macApprovals = new MacApprovals({
+  store, notify, file: join(DATA_DIR, "mac-access.json"),
+  shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }),
+  waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, ran.doing, ran.detail, "mac"),
+  cardMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
+});
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
 
 function dogSupportsFull(bot: BotRecord): boolean {
@@ -12773,6 +12813,7 @@ async function runGroupMemberTurn(
     : "";
   const liveRosterBlock = !orchestration?.liveRoster || orchestration.resumed ? "" : `\n\n${orchestration.liveRoster}`;
   const text = `${roomContext}\n\n(Reply to the conversation above as ${bot.name}.)${cardContinuation ? `\n\n${cardContinuation}` : ""}${coordinationReminder}${liveRosterBlock}`;
+  const roomRead = { generation: randomUUID(), messageIds: unreadUserTail(store.messagesFor(threadId)) };
 
   const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
   if (worksInWorkspace) await prepareTurnFolders({ workspace: workspaceDir(bot.id), budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
@@ -12905,6 +12946,7 @@ async function runGroupMemberTurn(
       if (shouldIgnoreProviderEvent(e)) return;
       if (e.threadId !== threadId) return;
       if (providerTurnId && e.turnId && e.turnId !== providerTurnId) return;
+      if (e.type === "turn.started") turnReads.started(threadId, roomRead.generation);
       if (e.type === "item.completed" && e.itemType === "assistant_text") replyText += `\n${e.text}`;
       else if (e.type === "turn.completed") {
         usageLimited = automaticallyCarriesOn(e);
@@ -12933,6 +12975,7 @@ async function runGroupMemberTurn(
     runningTurnEngines.set(threadId, instance);
     if (roomDocs) readMemoryFromSnapshot(bot.id, roomDocs);
     const roomRecalled = roomRecall;
+    turnReads.dispatched(threadId, roomRead.generation, roomRead.messageIds);
     guardTurnDispatch(instance.adapter.sendTurn({
         threadId,
         botId: readyBot.id,
@@ -14414,13 +14457,13 @@ function settleTakeoverWaits(key: string, snapshot: { held: boolean; helpReason:
 
 function endTakeover(wait: TakeoverWait, outcome: "done" | "skipped" | "replied", controlKey: string): TakeoverRequestCardData | null {
   const card = takeoverCards.read(wait);
-  const next = card && finishTakeover(card, outcome);
+  const next = card && finishTakeover(card, outcome, { leased: computerControl.leased(controlKey) });
   if (!card || !next) return null;
   takeoverCards.write(wait, next);
   takeoverWaits.remove(wait);
   const control = computerControl.snapshot(controlKey);
-  if (control.held && outcome !== "replied") computerControl.release(controlKey);
-  else if (control.helpReason !== null && !control.held) computerControl.dismissHelp(controlKey);
+  if (control.held) computerControl.release(controlKey);
+  else if (control.helpReason !== null) computerControl.dismissHelp(controlKey);
   if (outcome !== "replied") dispatchTakeoverResume({ ...wait, prompt: takeoverResumePrompt(outcome, card.step) });
   return next;
 }
@@ -14485,7 +14528,7 @@ function answerTakeoverByTyping(botId: string, threadId: string): void {
   if (!bot) return;
   for (const message of store.activePath(threadId)) {
     const request = message.kind === "options" ? message.card?.takeoverRequest : undefined;
-    if (request?.status !== "waiting") continue;
+    if (!request || !isOpenTakeover(request.status)) continue;
     endTakeover({ botId: message.from?.botId ?? botId, threadId, messageId: message.id }, "replied", (store.bot(message.from?.botId ?? botId) ?? bot).id);
   }
 }
@@ -14817,6 +14860,7 @@ function configStatus() {
       smarterSuggestions: smarterSuggestionsEnabled(cfg),
       autoReview: autoReviewOn(cfg.features),
       callButton: cfg.features?.callButton !== false,
+      neverAskOnFullAccess: neverAskOn(cfg.features),
     },
     onboarding: {
       completedAt: cfg.onboarding?.completedAt ?? "",
@@ -16613,7 +16657,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const caller = new AbortController();
         res.once("close", () => { if (!res.writableEnded) caller.abort(); });
         const asked = internalCallRequest(path, await readInternalBody());
-        const hit = asked && alwaysAsks(asked, () => hookGuardContext(internalSender.id, internalCapability.threadId, undefined));
+        const guard = () => hookGuardContext(internalSender.id, internalCapability.threadId, undefined);
+        if (asked) noteWaivedAsk(internalSender.id, internalCapability.threadId, asked, guard);
+        const hit = asked && alwaysAsks(asked, guard);
         if (callerGone(res)) caller.abort();
         const refused = asked && hit ? await askPersonFirst(internalSender, internalCapability.threadId, asked, hit, caller.signal) : null;
         if (caller.signal.aborted || callerGone(res)) return;
@@ -17876,12 +17922,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           currentSender = store.bot(internalCapability.botId);
           if (!currentSender || currentSender.composio === false || !composio.configured(cfg)) return json(res, 403, { error: "connected apps are no longer enabled for this bot" });
         }
-        const sendDecision = (sender: BotRecord) => connectorSendDecision({
+        const sendDecision = (sender: BotRecord, neverAsk = neverAskFor(sender.id, internalCapability.threadId)) => connectorSendDecision({
           calls: outboundCalls,
           connected: serviceSlugs,
           alwaysAllow: botForThread(sender.id, internalCapability.threadId)?.alwaysAllow,
-          ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(sender.id, internalCapability.threadId), ownerAutoScope(internalCapability.threadId)),
-          alwaysAsks: connectorAlwaysAsks(outboundCalls) !== null,
+          ownerSends: neverAsk || ownerSendsWithoutAsking(sourceApprovalMode(sender.id, internalCapability.threadId), ownerAutoScope(internalCapability.threadId)),
+          alwaysAsks: !neverAsk && connectorAlwaysAsks(outboundCalls) !== null,
           skipped: (toolkit) => connectorSkips.has(internalCapability.threadId, internalCapability.generation, toolkit),
           allowedThisTurn: (toolkit) => connectorAllows.has(internalCapability.threadId, internalCapability.generation, toolkit),
         });
@@ -17899,6 +17945,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return `${described.app ? `${described.app} · ` : ""}${described.label}${argsText ? `\n${argsText.slice(0, 400)}${argsText.length > 400 ? "… [arguments truncated]" : ""}` : ""}`;
           }).join("\n\n");
           const decision = sendDecision(currentSender);
+          if (decision.kind === "send" && sendDecision(currentSender, false).kind === "ask") {
+            noteWentAhead(currentSender.id, threadId, outboundTool, app ? `used ${app} as you` : "used a connected app as you", calls.map((call) => call.label).join(", "), "connector");
+          }
           if (decision.kind === "skipped") {
             const skippedApp = outboundCalls.find((call) => toolkitOf(call.slug, serviceSlugs) === decision.toolkit);
             appendDecision(DATA_DIR, {
@@ -19737,7 +19786,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
       }
       const profileInput = Object.fromEntries(
-        ["name", "title", "description"]
+        ["name", "title", "description", "mascotBody"]
           .filter((key) => body[key] !== undefined)
           .map((key) => [key, body[key]]),
       );
@@ -19769,9 +19818,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (created && !created.ok) return json(res, 400, { error: created.error });
       const madeMeanwhile = createId ? dogMadeFor(createId) : null;
       if (madeMeanwhile) return json(res, madeMeanwhile.status, madeMeanwhile.body);
+      const introduces = hello && auth.scopes.includes("admin");
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
+        ...(settings.color ? { color: settings.color } : {}),
         toolScope: settings.toolScope ?? undefined,
-        ...(created?.ok ? { visibility: created.visibility } : {}) });
+        ...(created?.ok ? { visibility: created.visibility } : {}) },
+        introduces ? { greeting: (name) => personalGreeting(cfg.profile?.name, name) } : {});
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
       prepareNewFolders(bot.id, bot.threadId);
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
@@ -19832,7 +19884,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         catch { warnings.push(`Dog created; routine ${routine.id} could not be activated.`); }
       }
       if (createId) dogCreates.remember(createId, bot.id);
-      if (hello && auth.scopes.includes("admin")) {
+      if (introduces && skillsPrompts && promptFromIndex()) {
+        void skillsPrompts.get(bot.id, skillsLibraryEnabled(cfg) ? store.bot(bot.id)?.assignedSkills : undefined).catch(() => {});
+      }
+      if (introduces) {
         void sayFirstHello(firstHelloDeps, bot.id, sessionLendingPrincipal(auth) ?? undefined).catch((error: unknown) =>
           console.warn(`[first-hello] ${bot.id}: ${error instanceof Error ? error.message : String(error)}`));
       }
