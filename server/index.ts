@@ -809,7 +809,7 @@ import { createLinkPreviewRoutes } from "./routes/link-preview.ts";
 import { createLaterDogRoutes } from "./routes/laterdog.ts";
 import { createDogHelloRoutes } from "./routes/dog-hello.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
-import { sayFirstHello, type FirstHelloDeps } from "./laterdog/first-hello.ts";
+import { personalGreeting, sayFirstHello, type FirstHelloDeps } from "./laterdog/first-hello.ts";
 import { DogCreateJournal, parseCreateId, parseHello } from "./laterdog/dog-create-once.ts";
 import { createHelpersRoutes } from "./routes/helpers.ts";
 import { availableDogMcpEnvironment } from "./laterdog/dog-access.ts";
@@ -10404,7 +10404,7 @@ async function startTurn(
       const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       const poolTurn = instance.driverKind === "claudeAgent" && poolChosen(DATA_DIR, bot.id);
       if (poolTurn && !poolAvoided(bot.id, threadId)) earlyPool.start(bot.id, threadId);
-      const poolFolders = worksInWorkspace && poolTurn && await mountedFolderGate.answers(workspaceDir(bot.id));
+      const poolFolders = worksInWorkspace && poolTurn && await (chatIsNew(bot.id, threadId) ? mountedFolderGate.glance(workspaceDir(bot.id)) : mountedFolderGate.answers(workspaceDir(bot.id)));
       if (worksInWorkspace && poolTurn) {
         if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
       } else if (worksInWorkspace) {
@@ -19737,7 +19737,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
       }
       const profileInput = Object.fromEntries(
-        ["name", "title", "description"]
+        ["name", "title", "description", "mascotBody"]
           .filter((key) => body[key] !== undefined)
           .map((key) => [key, body[key]]),
       );
@@ -19769,9 +19769,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (created && !created.ok) return json(res, 400, { error: created.error });
       const madeMeanwhile = createId ? dogMadeFor(createId) : null;
       if (madeMeanwhile) return json(res, madeMeanwhile.status, madeMeanwhile.body);
+      const introduces = hello && auth.scopes.includes("admin");
       const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
+        ...(settings.color ? { color: settings.color } : {}),
         toolScope: settings.toolScope ?? undefined,
-        ...(created?.ok ? { visibility: created.visibility } : {}) });
+        ...(created?.ok ? { visibility: created.visibility } : {}) },
+        introduces ? { greeting: (name) => personalGreeting(cfg.profile?.name, name) } : {});
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
       prepareNewFolders(bot.id, bot.threadId);
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
@@ -19832,7 +19835,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         catch { warnings.push(`Dog created; routine ${routine.id} could not be activated.`); }
       }
       if (createId) dogCreates.remember(createId, bot.id);
-      if (hello && auth.scopes.includes("admin")) {
+      if (introduces && skillsPrompts && promptFromIndex()) {
+        void skillsPrompts.get(bot.id, skillsLibraryEnabled(cfg) ? store.bot(bot.id)?.assignedSkills : undefined).catch(() => {});
+      }
+      if (introduces) {
         void sayFirstHello(firstHelloDeps, bot.id, sessionLendingPrincipal(auth) ?? undefined).catch((error: unknown) =>
           console.warn(`[first-hello] ${bot.id}: ${error instanceof Error ? error.message : String(error)}`));
       }
