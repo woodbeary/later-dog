@@ -4,6 +4,7 @@ import { mountGuard } from "./dog-mounts.ts";
 export const MOUNTED_FOLDER_ANSWER_MS = 5_000;
 export const MOUNTED_FOLDER_STALL_RECHECK_MS = 15_000;
 export const MOUNTED_FOLDER_FRESH_ANSWER_MS = 10_000;
+export const MOUNTED_FOLDER_GLANCE_MS = 300;
 
 export class MountedFolderStalled extends Error {
   readonly code = "ETIMEDOUT";
@@ -25,6 +26,8 @@ export interface MountedFolderGateOptions {
   now?: () => number;
   active?: () => boolean;
   unavailable?: (path: string) => boolean;
+  recovering?: (path: string) => Promise<boolean> | null;
+  glanceMs?: number;
 }
 
 export function mountedFoldersActive(): boolean {
@@ -39,6 +42,8 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
   const now = options.now ?? Date.now;
   const active = options.active ?? mountedFoldersActive;
   const unavailable = options.unavailable ?? (() => false);
+  const recovering = options.recovering ?? (() => null);
+  const glanceMs = options.glanceMs ?? MOUNTED_FOLDER_GLANCE_MS;
   const inFlight = new Map<string, Promise<void>>();
   const stalledAt = new Map<string, number>();
   const answeredAt = new Map<string, number>();
@@ -63,9 +68,19 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
     return settled;
   }
 
+  async function backWithin(back: Promise<boolean>): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), glanceMs); });
+    const answered = await Promise.race([back.catch(() => false), late]);
+    if (timer) clearTimeout(timer);
+    return answered;
+  }
+
   async function answers(path: string): Promise<boolean> {
     if (!active()) return true;
     if (unavailable(path)) return false;
+    const back = recovering(path);
+    if (back && !(await backWithin(back))) return false;
     const stalled = stalledAt.get(path);
     if (stalled !== undefined && inFlight.has(path) && now() - stalled < recheckMs) return false;
     if (fresh(path)) return true;
@@ -109,4 +124,5 @@ export function createMountedFolderGate(options: MountedFolderGateOptions = {}) 
 
 export const mountedFolderGate = createMountedFolderGate({
   unavailable: (path) => { const trouble = mountGuard.trouble(path); return trouble === "down" || trouble === "busy"; },
+  recovering: (path) => mountGuard.checkBack(path),
 });

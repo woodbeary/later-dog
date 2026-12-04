@@ -89,6 +89,7 @@ export interface MountGuard {
   folderOf(path: string): string | null;
   isDown(path: string): boolean;
   trouble(path: string): FolderTrouble | null;
+  checkBack(path: string): Promise<boolean> | null;
   run<T>(path: string, op: () => Promise<T>, options?: RunOptions): Promise<T>;
   wake(path: string, warm?: () => Promise<unknown>): Promise<boolean>;
   state(): Array<{ folder: string; running: number; counted: number; waiting: number; downForMs: number; trouble: FolderTrouble | null; streak: number; waking: boolean }>;
@@ -422,6 +423,13 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       if (!state) return null;
       if (state.waking || state.computer) return "waking";
       return state.downUntil > now() ? state.trouble : null;
+    },
+    checkBack(path) {
+      const folder = folderOf(path);
+      const state = folder === null ? undefined : folders.get(folder);
+      if (!folder || !state || state.trouble === null || state.waking || state.computer) return null;
+      if (state.downUntil > now()) return Promise.resolve(false);
+      return recovered(folder, state);
     },
     run,
     wake(path, warm) {
