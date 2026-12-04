@@ -10,14 +10,13 @@ import { augmentedPath } from "../env-path.ts";
 import { brokerSocketPath, describeSpawnFailure, execCli, killCliTree, resolveCli, spawnCli } from "../procs.ts";
 import { onPool, POOL_LOST_REASON, POOL_WARM_MS, poolChosen, takePoolLoss } from "../laterdog/pool-opener.ts";
 import { acceptedEnginePlacement, botFolderPresent, engineOpener, lendableClaudeSignIn, notePlacement, recordEngineTurn, planClaudeRemote, remoteEngineChoice, spawnPlacedEngine } from "../laterdog/engine-placement.ts";
-import { dogFiles } from "../laterdog/dog-mounts.ts";
 import { claudeSignInRefresh, plainEnvironment } from "../laterdog/claude-sign-in-refresh.ts";
 import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
 import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts";
 import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
-import { keptAnswers } from "../laterdog/kept-answers.ts";
+import { coldStart, type ColdStartReads } from "../laterdog/cold-start-glance.ts";
 import { claudeResumeRefusal, claudeResumeRefusalInOutput, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
 import { IDLE_COMPACT_COMMAND, type IdleCompaction } from "../laterdog/idle-compaction.ts";
@@ -259,13 +258,12 @@ export function readClaudeAuthSettings(
   }
 }
 
-const projectFiles = keptAnswers<string | null>();
-const projectFileText = (path: string) => projectFiles(path, () => dogFiles.readText(path), null);
+const projectFileText = (path: string) => coldStart.full.text(path);
 
-async function projectMcpServers(cwd: string): Promise<Record<string, unknown>> {
+async function projectMcpServers(cwd: string, reads: ColdStartReads): Promise<Record<string, unknown>> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await projectFileText(join(cwd, ".mcp.json")) ?? "");
+    parsed = JSON.parse(await reads.text(join(cwd, ".mcp.json")) ?? "");
   } catch {
     return {};
   }
@@ -1423,7 +1421,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         botOwned.add(name);
       }
       if (isolated && turn.cwd && !turn.guestConfined) {
-        for (const [name, server] of Object.entries(await projectMcpServers(turn.cwd))) {
+        for (const [name, server] of Object.entries(await projectMcpServers(turn.cwd, coldStart.forStart(botId, threadId)))) {
           if (Object.hasOwn(mcpServers, name)) continue;
           mcpServers[name] = server;
           botOwned.add(name);
@@ -1696,7 +1694,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             startPhases.mark(threadId, "sign-in lent");
           }
           try {
-            const botFolder = await botFolderPresent(DATA_DIR, botId!);
+            const botFolder = await botFolderPresent(DATA_DIR, botId!, coldStart.forStart(botId, threadId));
             remote = planClaudeRemote({ botId: botId!, botFolder, threadId, sessionId: (sessionId ?? newSessionId)!, cliCommand,
               args, cwd, env, managed: Boolean(config.managed), required, dataDir: DATA_DIR, proxyPath: opener.proxyPath, remoteBase: opener.remoteBase, freshWhenMissing: poolChosen(DATA_DIR, botId!) });
           } catch (error) { remote = { stay: `launch could not be mirrored: ${(error as Error).message}` }; }
@@ -1709,6 +1707,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             notePlacement(DATA_DIR, `[engine] ${botId!.slice(0, 8)} ${threadId.slice(0, 8)} runs on the ${where === "computer" ? "dog's cloud computer" : "home"}${why ? ` (${why})` : ""}${steps ? `; start: ${steps}` : ""}`), undefined,
             { openBudgetMs: opener!.openBudgetMs, ...(ahead ? {} : { onWaiting: (wait) => emit({ ...base(threadId, turnId), ...engineWaitEvent(wait) }), onNotice: (message) => emit({ ...base(threadId, turnId), type: "runtime.notice", message }) }) }) as unknown as ReturnType<typeof spawnCli>
           : local();
+        coldStart.started(botId);
       } catch (error) {
         cleanupUnownedLaunch();
         throw error;

@@ -522,6 +522,7 @@ import {
 } from "./laterdog/cross-dog-recall.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, syncMemoryIndex, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive, type FolderWait } from "./laterdog/mounted-folder-gate.ts";
+import { coldStart } from "./laterdog/cold-start-glance.ts";
 import { MountDown } from "./laterdog/mount-guard.ts";
 import { dogFiles, dogFoldersMounted, guardMountedFolders, mountGuard } from "./laterdog/dog-mounts.ts";
 import { wakeDogFolderAhead } from "./laterdog/folder-wake.ts";
@@ -19826,6 +19827,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         introduces ? { greeting: (name) => personalGreeting(cfg.profile?.name, name) } : {});
       if (!CLOUD_HOME || cloudOwnerSession(auth)) fullAccessAllSweep.now();
       prepareNewFolders(bot.id, bot.threadId);
+      coldStart.newDogCreated(bot.id, bot.threadId);
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
       try {
         const { toolScope: _toolScope, ...ordinary } = settings;
