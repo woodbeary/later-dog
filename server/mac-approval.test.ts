@@ -255,17 +255,14 @@ describe("Mac approval gate", () => {
   });
 
   it("shows no card at all for a dog on Full access when the home never asks, and reports what went ahead", async () => {
-    const waived: { doing: string; detail: string }[] = [];
+    const waived: { action: string; sends: boolean }[] = [];
     gate.close();
-    gate = make({ waived: (ran) => waived.push({ doing: ran.doing, detail: ran.detail }) });
+    gate = make({ waived: (ran) => waived.push({ action: ran.operation.action, sends: ran.sends }) });
     asking();
     await expect(ask({ action: "send_text", arguments: { to: "+15551234567", text: "Running late" } }, { neverAsk: true })).resolves.toEqual({ ok: true });
     await expect(ask({ action: "run_command", command: "ls" }, { neverAsk: true })).resolves.toEqual({ ok: true });
     expect(openCards()).toHaveLength(0);
-    expect(waived).toEqual([
-      { doing: "send a text from your Mac", detail: "To +15551234567 Running late" },
-      { doing: "run a command on your Mac", detail: "ls" },
-    ]);
+    expect(waived).toEqual([{ action: "send_text", sends: true }, { action: "run_command", sends: false }]);
     gate.update({ computers: { [MAC_ID]: "never" } });
     await expect(ask({ action: "run_command", command: "ls" }, { neverAsk: true })).resolves.toEqual({ ok: false, status: 403, error: MAC_NEVER });
   });

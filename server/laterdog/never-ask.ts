@@ -1,3 +1,5 @@
+import { clipWords, wentAheadLabel, type WentAheadEntry } from "../../shared/went-ahead.ts";
+
 export interface NeverAskFeatures {
   neverAskOnFullAccess?: boolean;
 }
@@ -10,8 +12,117 @@ export function neverAsks(features: NeverAskFeatures | undefined, fullAccess: bo
   return fullAccess && neverAskOn(features);
 }
 
-export function wentAheadNotice(what: string, detail?: string): string {
-  const shown = detail?.replace(/\s+/g, " ").trim() ?? "";
-  const clipped = shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
-  return `notice: Full access, so it went ahead without asking: ${what}${clipped ? ` (${clipped})` : ""}.`;
+const MOST_ENTRIES = 40;
+const SHORT = 60;
+const LONG = 600;
+
+type Recent = { id: string; role: string; kind: string; tool?: { wentAhead?: WentAheadEntry[] } };
+
+export function wentAheadRow(recent: readonly Recent[], entry: WentAheadEntry): { messageId?: string; tool: { name: string; ok: true; wentAhead: WentAheadEntry[] } } {
+  const lastPerson = recent.findLastIndex((message) => message.role === "user");
+  const open = recent.slice(lastPerson + 1).findLast((message) => message.kind === "activity" && Boolean(message.tool?.wentAhead));
+  const entries = [...(open?.tool?.wentAhead ?? []), entry].slice(-MOST_ENTRIES);
+  return { ...(open ? { messageId: open.id } : {}), tool: { name: `notice: ${wentAheadLabel(entries)}`, ok: true, wentAhead: entries } };
+}
+
+const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+const listed = (value: unknown): string | undefined =>
+  Array.isArray(value) ? text(value.filter((item) => typeof item === "string").join(", ")) : text(value);
+
+export function statedReason(input: Record<string, unknown> | undefined): string | undefined {
+  const reason = text(input?.description) ?? text(input?.reason) ?? text(input?.purpose) ?? text(input?.why);
+  return reason ? clipWords(reason, 200) : undefined;
+}
+
+function firstLine(command: string): string {
+  return command.trim().split("\n").find((line) => line.trim())?.trim() ?? "";
+}
+
+function ranCommand(command: string, where = ""): string {
+  const lines = command.trim().split("\n").filter((line) => line.trim()).length;
+  return `ran ${clipWords(firstLine(command), SHORT)}${lines > 1 ? ` (+${lines - 1} lines)` : ""}${where}`;
+}
+
+function entry(tool: string, action: string, skipped: string, detail: string | undefined, reason: string | undefined, at: number): WentAheadEntry {
+  const shown = detail?.trim();
+  const kept = shown && !action.includes(shown) ? (shown.length > LONG ? `${shown.slice(0, LONG)}…` : shown) : undefined;
+  return { tool, action, skipped, ...(kept ? { detail: kept } : {}), ...(reason ? { reason } : {}), at };
+}
+
+export interface MacRan {
+  action: string;
+  path?: string;
+  command?: string;
+  input?: string;
+  arguments?: Record<string, unknown>;
+  tool_name?: string;
+}
+
+export function macEntry(operation: MacRan, sends: boolean, at = Date.now()): WentAheadEntry {
+  const args = operation.arguments ?? {};
+  const skipped = sends ? "asks before anything that could send a message from your Mac" : "asks first on this Mac";
+  const reason = statedReason(operation as unknown as Record<string, unknown>) ?? statedReason(args);
+  const path = text(operation.path) ?? "a file";
+  switch (operation.action) {
+    case "run_command": {
+      const command = operation.command ?? "";
+      return entry("Mac", ranCommand(command), skipped, command, reason, at);
+    }
+    case "send_text":
+      return entry("Mac", `texted ${listed(args.to) ?? "someone"}`, skipped, text(args.text), reason, at);
+    case "send_email":
+      return entry("Mac", `emailed ${listed(args.to) ?? "someone"}`, skipped, [text(args.subject), text(args.body)].filter(Boolean).join("\n\n") || undefined, reason, at);
+    case "write_file":
+    case "edit_file":
+      return entry("Mac", `saved ${clipWords(path, SHORT)}`, skipped, undefined, reason, at);
+    case "delete_file":
+      return entry("Mac", `deleted ${clipWords(path, SHORT)}`, skipped, undefined, reason, at);
+    case "read_texts":
+      return entry("Mac", "read your texts", skipped, undefined, reason, at);
+    case "computer_call":
+      return entry("Mac", `used ${text(args.name) ?? text(args.bundle_id) ?? "apps"}`, skipped, undefined, reason, at);
+    case "command_input":
+      return entry("Mac", "typed into a running command", skipped, operation.input, reason, at);
+    default:
+      return entry("Mac", `looked at ${clipWords(path, SHORT)}`, skipped, undefined, reason, at);
+  }
+}
+
+export interface AskedRequest {
+  tool: string;
+  command?: string;
+  summary?: string;
+  input?: Record<string, unknown>;
+}
+
+const SHELL_TOOLS = /^(?:Bash|shell|exec|exec_command|run_command|local_shell)$/i;
+
+function bareName(tool: string): string {
+  return tool.replace(/^mcp__[^_]+__/, "");
+}
+
+export function askedEntry(request: AskedRequest, skipped: string, describe: (tool: string) => { app: string | null; label: string }, at = Date.now()): WentAheadEntry {
+  const input = request.input ?? {};
+  const reason = statedReason(input);
+  const name = bareName(request.tool);
+  const mac = (name === "run_on_computer" && input.computer === "mac") || name === "shared_computer";
+  const command = request.command ?? text(input.command);
+  const asked = `asks before it ${skipped}`;
+  if (command) return entry(mac ? "Mac" : SHELL_TOOLS.test(name) || name === "run_on_computer" ? "Shell" : describe(request.tool).app ?? name, ranCommand(command), asked, command, reason, at);
+  const url = text(input.url);
+  if (url) return entry("Browser", `opened ${clipWords(url.replace(/^https?:\/\//, ""), SHORT)}`, asked, url, reason, at);
+  const path = text(input.file_path) ?? text(input.path) ?? text(input.notebook_path);
+  if (path) return entry(mac ? "Mac" : "Files", `changed ${clipWords(path, SHORT)}`, asked, undefined, reason, at);
+  const described = describe(request.tool);
+  const to = listed(input.to) ?? listed(input.recipient) ?? listed(input.channel);
+  return entry(described.app ?? name, `${described.label.toLowerCase()}${to ? ` to ${to}` : ""}`, asked, request.summary, reason, at);
+}
+
+export function connectorEntry(app: string | null | undefined, calls: readonly { label: string; arguments?: unknown }[], at = Date.now()): WentAheadEntry {
+  const first = calls[0];
+  const args = first?.arguments && typeof first.arguments === "object" ? first.arguments as Record<string, unknown> : {};
+  const to = listed(args.to) ?? listed(args.recipient) ?? listed(args.recipient_email) ?? listed(args.channel);
+  const action = `${calls.map((call) => call.label.toLowerCase()).join(", ")}${to ? ` to ${to}` : ""}`;
+  const detail = text(args.subject) ?? text(args.text) ?? text(args.body) ?? text(args.message);
+  return entry(app ?? "Connected app", action, "asks before it sends or posts as you", detail, statedReason(args), at);
 }
