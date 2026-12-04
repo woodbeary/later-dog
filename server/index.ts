@@ -661,7 +661,8 @@ import { homeFloorDecision } from "./laterdog/disk-floor.ts";
 import { startSteadyFloor } from "./laterdog/steady-floor.ts";
 import { callerGone, holdForPerson } from "./laterdog/always-ask-hold.ts";
 import { ALWAYS_ASK_PATHS, alwaysAskHook, alwaysAsks, asksAsConnector, connectorAlwaysAsks, internalCallRequest, waivedAsk, waivedWhat, type AlwaysAsk, type AlwaysAskRequest } from "./laterdog/always-asks.ts";
-import { neverAskOn, neverAsks, wentAheadNotice } from "./laterdog/never-ask.ts";
+import { askedEntry, connectorEntry, macEntry, neverAskOn, neverAsks, wentAheadRow } from "./laterdog/never-ask.ts";
+import type { WentAheadEntry } from "../shared/went-ahead.ts";
 import { GUARDED_TOOLS } from "../shared/always-asks.ts";
 import { listenWebhookIngress, webhookCredential, type WebhookIngress } from "./webhook-ingress.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
@@ -4921,18 +4922,18 @@ function neverAskFor(botId: string, threadId: string): boolean {
   return neverAsks(cfg.features, fullAccessForSource(botId, threadId) && !cloudGuestDriven(threadId));
 }
 
-function noteWentAhead(botId: string, threadId: string, tool: string, what: string, detail: string | undefined, rule: string): void {
+function noteWentAhead(botId: string, threadId: string, tool: string, ran: WentAheadEntry, rule: string): void {
   const bot = store.bot(botId);
-  store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: wentAheadNotice(what, detail), ok: true } });
-  appendDecision(DATA_DIR, { threadId, botId, botName: bot?.name ?? "", tool, summary: `${what}${detail ? `: ${detail}` : ""}`.slice(0, 240), decision: "auto-approved", source: "never-ask", rule });
+  const row = wentAheadRow(store.messagesTail(threadId, 200).messages, ran);
+  const patched = row.messageId ? store.patchMessage(threadId, row.messageId, { tool: row.tool }) : null;
+  if (!patched) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: row.tool });
+  appendDecision(DATA_DIR, { threadId, botId, botName: bot?.name ?? "", tool, summary: `${ran.tool} ${ran.action}${ran.detail ? `: ${ran.detail}` : ""}`.slice(0, 240), decision: "auto-approved", source: "never-ask", rule });
 }
 
 function noteWaivedAsk(botId: string, threadId: string, request: AlwaysAskRequest, guard: () => OwnerGuardContext): void {
   const hit = waivedAsk(request, guard);
   if (!hit) return;
-  const input = request.input ?? {};
-  const detail = [request.command, input.command, input.url, input.path].find((value): value is string => typeof value === "string") ?? request.summary;
-  noteWentAhead(botId, threadId, request.tool, waivedWhat(hit), detail, hit.id);
+  noteWentAhead(botId, threadId, request.tool, askedEntry(request, waivedWhat(hit), describeTool), hit.id);
 }
 
 function selfApplyBlocked(threadId: string): boolean {
@@ -12296,7 +12297,7 @@ const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAcce
 const macApprovals = new MacApprovals({
   store, notify, file: join(DATA_DIR, "mac-access.json"),
   shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }),
-  waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, ran.doing, ran.detail, "mac"),
+  waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, macEntry(ran.operation, ran.sends), "mac"),
   cardMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
 });
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
@@ -17947,7 +17948,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           }).join("\n\n");
           const decision = sendDecision(currentSender);
           if (decision.kind === "send" && sendDecision(currentSender, false).kind === "ask") {
-            noteWentAhead(currentSender.id, threadId, outboundTool, app ? `used ${app} as you` : "used a connected app as you", calls.map((call) => call.label).join(", "), "connector");
+            noteWentAhead(currentSender.id, threadId, outboundTool, connectorEntry(app, outboundCalls.map((call, index) => ({ label: calls[index]!.label, arguments: call.arguments }))), "connector");
           }
           if (decision.kind === "skipped") {
             const skippedApp = outboundCalls.find((call) => toolkitOf(call.slug, serviceSlugs) === decision.toolkit);

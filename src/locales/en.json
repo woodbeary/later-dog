@@ -1226,6 +1226,8 @@
   "chat.activity.handoff": "Handing off a task",
   "chat.activity.askTeammate": "Asking another dog",
   "chat.run.worked": "Worked",
+  "chat.wentAhead.why": "Why: {reason}",
+  "chat.wentAhead.usually": "Usually {skipped}",
   "chat.run.workedFor": "Worked for {elapsed}",
   "chat.run.showProgress": "Show what it said along the way",
   "chat.run.hideProgress": "Hide what it said along the way",

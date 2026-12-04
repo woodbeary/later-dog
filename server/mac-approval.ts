@@ -160,7 +160,7 @@ export interface MacApprovalDeps {
   cardMs?: number | ((threadId: string) => number);
   sweepMs?: number;
   shown?: (card: { threadId: string; requestId: string; botId: string; botName: string; tool: MacTool; summary: string }) => void;
-  waived?: (ran: { threadId: string; botId: string; tool: MacTool; doing: string; detail: string }) => void;
+  waived?: (ran: { threadId: string; botId: string; tool: MacTool; operation: MacOperation; sends: boolean }) => void;
 }
 
 export interface MacCheck {
@@ -238,7 +238,7 @@ export class MacApprovals {
     const eachTime = kind === "send";
     if (input.neverAsk) {
       if (eachTime || (mode === "ask" && !input.personSaidYes)) {
-        this.deps.waived?.({ threadId: input.threadId, botId: input.bot.id, tool, doing: doingWords(kind, tool), detail: oneLine(macDetail(input.operation)) });
+        this.deps.waived?.({ threadId: input.threadId, botId: input.bot.id, tool, operation: input.operation, sends: eachTime });
       }
       return ALLOWED;
     }

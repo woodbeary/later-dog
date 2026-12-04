@@ -1,3 +1,4 @@
+import type { WentAheadEntry } from "./went-ahead.ts";
 import type { ApprovalMode } from "./approval-mode.ts";
 import type { ToolScope } from "./tool-scope.ts";
 import type { CommandAllowlistCandidate } from "./command-allowlist.ts";
@@ -306,6 +307,7 @@ export interface WireMessage {
     compaction?: true;
     startFresh?: { requestMessageId?: string };
     repeats?: { count: number; since: number; kind: string; instanceId: string };
+    wentAhead?: WentAheadEntry[];
   };
   fyi?: { text: string; to?: string; read?: number };
   webhookPost?: boolean;

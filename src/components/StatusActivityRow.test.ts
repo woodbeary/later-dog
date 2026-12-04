@@ -108,3 +108,33 @@ describe("Continue after time runs out", () => {
     host.remove();
   });
 });
+
+describe("what a dog did without asking", () => {
+  const entries = [
+    { tool: "Mac", action: "texted Dana", detail: "Saturday at 10", skipped: "asks before anything that could send a message from your Mac", at: 1 },
+    { tool: "Shell", action: "ran git push origin claude/x", reason: "Publish the fix", skipped: "asks before it pushes code without running its checks", at: 2 },
+  ];
+  const message = (tool: Message["tool"]): Message => ({ id: "went", at: 1, role: "bot", kind: "activity", tool });
+
+  it("is one quiet line, closed until it is tapped, then lists the tool, what, why and the ask it skipped", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(StatusActivityRow, { message: message({ name: "notice: 2 without asking", ok: true, wentAhead: entries }) })));
+    const button = host.querySelector("[data-went-ahead] button")!;
+    expect(button.textContent).toBe("2 without asking");
+    expect(host.querySelector("[data-went-ahead-list]")).toBeNull();
+    await act(async () => (button as HTMLButtonElement).click());
+    expect(host.querySelector("[data-went-ahead-list]")?.textContent).toBe(
+      "Mac · texted DanaSaturday at 10Usually asks before anything that could send a message from your MacShell · ran git push origin claude/xWhy: Publish the fixUsually asks before it pushes code without running its checks",
+    );
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it("shows a row written before this as the same short line", () => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(StatusActivityRow, { message: message({ name: "notice: Full access, so it went ahead without asking: run a command on your Mac (ls -la).", ok: true }) }));
+    expect(host.querySelector("[data-went-ahead] button")?.textContent).toBe("Without asking · run a command on your Mac");
+  });
+});
