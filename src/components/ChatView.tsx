@@ -129,6 +129,7 @@ import { highlightCitationSource } from "@/lib/citations-dom";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { openQuestion } from "@/lib/open-question";
+import { useWarmWhileOpen } from "@/lib/warm-on-open";
 import { pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { tabForSection } from "./bot-settings/sections";
@@ -919,6 +920,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
   const canWrite = useCanWriteIn(bot.threadId);
+  useWarmWhileOpen(bot.id, bot.threadId, Boolean(bot.busy) || canWrite === false);
 
   const [findOpen, setFindOpen] = useState(false);
   const { replyTo, selectReply, clearReply, consumeReply, restoreReply } = useReplyDraft(
