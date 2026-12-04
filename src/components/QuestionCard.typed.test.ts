@@ -205,16 +205,30 @@ describe("answering a card in your own words", () => {
     expect(host.querySelector("[data-typed-answer-closed]")).toBeNull();
   });
 
-  it("when a file goes with the typed answer, sends nothing, keeps the words, the file and Other, and says an answer can't carry it", async () => {
+  it("when a file goes with the typed answer, the answer carries it to the dog and the message box clears", async () => {
     const threadId = `thread-${++n}`;
     restoreComposerDraft(`bot:biscuit:${threadId}`, { text: "see the picture", attachments: [{ kind: "file", id: "f1", path: "/work/notes.txt", name: "notes.txt", size: 4 }] });
     await act(async () => root.render(createElement(Fragment, null, question(threadId), createElement("div", { "data-tour": "composer" }, createElement(Composer, { bot: dog(threadId) })))));
     await click("Red");
     await enter();
-    expect(actions()).toEqual([]);
-    expect(host.querySelector("textarea")!.value).toBe("see the picture");
-    expect(host.textContent).toContain("notes.txt");
-    expect(host.querySelector("[data-typed-answer-files]")?.textContent).toBe("An answer can't carry attachments. Remove them to send your answer.");
-    expect(typedAnswerFor(threadId)).not.toBeNull();
+    expect(actions()).toEqual([expect.objectContaining({
+      type: "decideRequest", threadId, requestId: "req-q", behavior: "answer",
+      message: `${formatQuestionAnswers(QUESTIONS, [["Red"], ["see the picture"]])}\n\n<attached-file path="/work/notes.txt" name="notes.txt" />`,
+    })]);
+    expect(host.querySelector("textarea")!.value).toBe("");
+    expect(host.querySelector("[data-composer-attachments]")).toBeNull();
+    expect(typedAnswerFor(threadId)).toBeNull();
+  });
+
+  it("answers with the file's name when only a file is attached", async () => {
+    const threadId = `thread-${++n}`;
+    restoreComposerDraft(`bot:biscuit:${threadId}`, { text: "", attachments: [{ kind: "file", id: "f2", path: "/work/handoff.md", name: "handoff.md", size: 9 }] });
+    await act(async () => root.render(createElement(Fragment, null, question(threadId), createElement("div", { "data-tour": "composer" }, createElement(Composer, { bot: dog(threadId) })))));
+    await click("Red");
+    await enter();
+    expect(actions()).toEqual([expect.objectContaining({
+      type: "decideRequest", threadId, requestId: "req-q", behavior: "answer",
+      message: `${formatQuestionAnswers(QUESTIONS, [["Red"], ["handoff.md"]])}\n\n<attached-file path="/work/handoff.md" name="handoff.md" />`,
+    })]);
   });
 });

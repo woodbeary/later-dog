@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { composeMessage, type Attachment } from "./composer-attachments";
 
 export type Composed = { message: string } | { kept: true } | null;
 
@@ -68,19 +69,35 @@ export function useClosedAnswer(threadId: string | undefined): boolean {
 
 export type TypedAnswerResult = "sent" | "kept" | "waiting" | "too-long" | null;
 
-export function answerByTyping(threadId: string | undefined, text: string, send: TypedAnswerSend, restore: () => void): TypedAnswerResult {
+export interface CarriedFiles {
+  tags: string;
+  names: string;
+}
+
+export function carriedFiles(attachments: readonly Attachment[]): CarriedFiles | undefined {
+  if (!attachments.length) return undefined;
+  const names = attachments.flatMap((attachment) =>
+    attachment.kind === "file" || attachment.kind === "image" ? [attachment.name]
+    : attachment.kind === "paste" && attachment.file ? [attachment.file.name]
+    : []);
+  return { tags: composeMessage("", [...attachments]), names: names.join(", ") };
+}
+
+export function answerByTyping(threadId: string | undefined, text: string, send: TypedAnswerSend, restore: () => void, carried?: CarriedFiles): TypedAnswerResult {
   const target = typedAnswerFor(threadId);
-  if (!target || !text.trim()) return null;
+  const words = text.trim() || carried?.names.trim() || "";
+  if (!target || !words) return null;
   if (answerTooLong(target, text)) return "too-long";
-  const composed = target.compose(text.trim());
+  const composed = target.compose(words);
   if (!composed) return "waiting";
   if ("kept" in composed) return "kept";
+  const message = carried?.tags ? `${composed.message}\n\n${carried.tags}` : composed.message;
   publish(null);
-  target.sent?.(composed.message);
+  target.sent?.(message);
   send({
     threadId: target.threadId,
     requestId: target.requestId,
-    message: composed.message,
+    message,
     onError: () => {
       target.failed?.();
       publish(target);

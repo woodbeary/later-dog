@@ -9,7 +9,7 @@ import { useDrawnDogs, useStoreDispatch, useStoreSelector } from "@/state/store-
 import { chatPane } from "@/state/pane-errors";
 import { waitingOnPerson } from "@/lib/waiting-on-person";
 import { QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question";
-import { answerByTyping, answerTooLong, forgetClosedAnswer, useClosedAnswer, useTypedAnswer } from "@/lib/typed-answer";
+import { answerByTyping, answerTooLong, carriedFiles, forgetClosedAnswer, useClosedAnswer, useTypedAnswer } from "@/lib/typed-answer";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { activeLocale, t } from "@/lib/i18n";
@@ -620,7 +620,6 @@ export function Composer({
     refocusInput();
   };
   const hasContent = Boolean(text.trim()) || attachments.length > 0;
-  const answerWithFiles = Boolean(typedAnswer) && attachments.length > 0;
   const stopShown = (working || asking) && !hasContent && !recording && sharpening === 0;
   const expanded = textWrapped || attachments.length > 0 || Boolean(attachmentNotice) || Boolean(replyTo);
   const retryFailedSend = (failed: FailedComposerSend) => {
@@ -652,7 +651,7 @@ export function Composer({
     }
   };
   const send = (signedInNow = false, deliver?: SendDelivery) => {
-    if (locked || attachmentPending || answerWithFiles) return;
+    if (locked || attachmentPending) return;
     if (
       attachments.some((attachment) => attachment.kind === "image") &&
       !imageTargetsSupport(text)
@@ -662,8 +661,19 @@ export function Composer({
     }
     if (typedAnswer) {
       const typed = text;
-      const result = answerByTyping(threadId, typed, (answer) => dispatch({ type: "decideRequest", behavior: "answer", ...answer }), () => setText(typed));
+      const carried = [...attachments];
+      const result = answerByTyping(
+        threadId,
+        typed,
+        (answer) => dispatch({ type: "decideRequest", behavior: "answer", ...answer }),
+        () => { setText(typed); setAttachments(carried); },
+        carriedFiles(carried),
+      );
       if (result === "sent" || result === "kept") setText("");
+      if (result === "sent") {
+        setAttachments([]);
+        setAttachmentNotice(null);
+      }
       if (result) return;
     }
     const action = attachments.length === 0 ? typedAction(text, [...dogCommands, COMPACT_ACTION]) : null;
@@ -1112,9 +1122,6 @@ export function Composer({
         />
         {answerTooLong(typedAnswer, text) && (
           <p data-typed-answer-long role="status" className="px-1 pb-1 text-[12px] text-ink-secondary">{t("composer.answerTooLong", { limit: typedAnswer!.limit!.toLocaleString(), count: text.trim().length.toLocaleString() })}</p>
-        )}
-        {answerWithFiles && (
-          <p data-typed-answer-files role="status" className="px-1 pb-1 text-[12px] text-ink-secondary">{t("composer.answerNoFiles")}</p>
         )}
         {answerClosed && Boolean(text.trim()) && (
           <p data-typed-answer-closed role="status" className="px-1 pb-1 text-[12px] text-ink-secondary">{t("composer.answerClosed")}</p>

@@ -37,4 +37,10 @@ describe("answerSummary", () => {
     expect(answerSummary(formatQuestionAnswers([breed], [["A corgi,\nor a beagle"]]), [breed])).toBe("A corgi, or a beagle");
     expect(answerSummary("Corgi please", [breed])).toBe("Corgi please");
   });
+
+  it("names the files an answer carried instead of showing their tags", () => {
+    const answer = `${formatQuestionAnswers([breed], [["This one"]])}\n\n<attached-image path="/data/.laterdog/attachments/a1.png" name="corgi.png" />\n\n<attached-file path="/data/.laterdog/attachments/b2.md" name="notes.md" />`;
+    expect(settledAnswer(answer, [breed])).toBe("This one · notes.md · corgi.png");
+    expect(answerSummary(answer, [breed])).toBe("This one · notes.md · corgi.png");
+  });
 });
