@@ -169,7 +169,7 @@ it("shared-workspace helpers stay inside the creating chat's folder and cannot a
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
     const mounted = dumpSchema.parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"))).mcpConfig.mcpServers.agents;
     const create = (name: string, cwd?: string | null) => fetch(`${mounted.env.LATERDOG_HARNESS_URL}/api/internal/create-bot`, {
-      method: "POST", headers: { authorization: `Bearer ${mounted.env.LATERDOG_COMMS_TOKEN}`, "content-type": "application/json" },
+      method: "POST", headers: { authorization: `Bearer ${agentsToken(mounted)}`, "content-type": "application/json" },
       body: JSON.stringify({ name, role: "Shared checks", instructions: "Check this shared task.", cwd, ownerFull: true, fullAccessAll: true }),
     });
     const blocked = await create("Outside shared helper", fixture.info.dataDir);

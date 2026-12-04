@@ -550,7 +550,7 @@ it("dogs on the free engines join the owner's saved Full access, new and existin
 async function requestDogInFolder(agents: Spawn["mcpConfig"]["mcpServers"]["agents"], name: string, extra: Record<string, unknown> = {}) {
   return fetch(`${agents.env.LATERDOG_HARNESS_URL}/api/internal/create-bot`, {
     method: "POST",
-    headers: { authorization: `Bearer ${agents.env.LATERDOG_COMMS_TOKEN}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${agentsToken(agents)}`, "content-type": "application/json" },
     body: JSON.stringify({ name, role: "Checking results", instructions: "Check the fixture result.", ...extra }),
   });
 }
@@ -611,7 +611,7 @@ it("a guest-created default chat stays confined after global Full migration and 
   expect(target.approvalMode).toBe("full");
   await agentsFor(async () => {
     const sent = await fetch(`${childAgents.env.LATERDOG_HARNESS_URL}/api/internal/coordinate-bots`, {
-      method: "POST", headers: { authorization: `Bearer ${childAgents.env.LATERDOG_COMMS_TOKEN}`, "content-type": "application/json" },
+      method: "POST", headers: { authorization: `Bearer ${agentsToken(childAgents)}`, "content-type": "application/json" },
       body: JSON.stringify({ botIds: [target.id], message: "Check this guest-origin fixture task.", reply: "none" }),
     });
     expect(sent.status, await sent.clone().text()).toBe(200);

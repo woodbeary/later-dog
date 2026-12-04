@@ -17605,7 +17605,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         let cwd: string | undefined;
         if (body.cwd !== undefined) {
           const ownerFull = creatorOwnsWorkspace && fullAccessForSource(creator.id, fromThreadId);
-          const root = cloudGuestDriven(fromThreadId) ? ensureTaskWorkspace(creator.id, fromThreadId)
+          const root = cloudGuestDriven(fromThreadId) ? await ensureTaskWorkspaceReady(creator.id, fromThreadId)
             : store.taskByThread(creator.id, fromThreadId)?.cwd ?? creator.cwd ?? workspaceDir(creator.id);
           const checkedCwd = validateBotCwd(body.cwd, ownerFull ? undefined : [root]);
           if (!checkedCwd.ok) return json(res, checkedCwd.forbidden ? 403 : 400, { error: checkedCwd.error });
