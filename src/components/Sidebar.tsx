@@ -94,7 +94,6 @@ import { ConnectAppsPill, SidebarFooterNav } from "./SidebarFooterNav";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
 import { SidebarProfileMenu } from "./SidebarProfileMenu";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
-import { PlanBoard } from "./PlanBoard";
 import { dogRowFacts, type DogRowFacts, type RowDot as RowDotKind } from "@/lib/dog-row";
 import { roomRowLine } from "@/lib/work-state";
 import { botShowsUnread } from "@/lib/bot-unread";
@@ -1415,8 +1414,6 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
           <PinnedBotRoster bots={pinnedBots} density={density} row={dogRow} onPinDrop={dropPin} />
         </div>
       )}
-
-      {!iconRail && <PlanBoard dogs={state.bots} />}
 
       </GlassBar>
 
