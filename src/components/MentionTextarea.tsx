@@ -1,6 +1,7 @@
 import { cn } from "@/lib/cn";
 import { useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject, type TextareaHTMLAttributes } from "react";
 import { type MentionPeer } from "@/lib/mentions";
+import { laidOutLikeInput } from "@/lib/mirror-layout";
 import { textBoxHeightCanChange, type MeasuredTextBox } from "@/lib/textarea-height";
 import { MentionText } from "./MentionText";
 
@@ -16,7 +17,7 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     const input = inputRef.current;
     const mirror = mirrorRef.current;
     if (!input || !mirror) return;
-    mirror.style.width = `${input.clientWidth}px`;
+    laidOutLikeInput(input, mirror);
     mirror.scrollTop = input.scrollTop;
     mirror.scrollLeft = input.scrollLeft;
   }, [inputRef]);
@@ -50,7 +51,7 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
     return () => observer.disconnect();
   }, [inputRef, resize, sync]);
   return <div className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
-    <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden">
+    <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute left-0 top-0 overflow-hidden">
       <MentionText text={String(props.value ?? "")} peers={peers} everyone={everyone} />{ghost}{"\n"}
     </div>
     <textarea {...props} ref={inputRef} onScroll={(event) => { sync(); props.onScroll?.(event); }} />

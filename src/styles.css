@@ -25,10 +25,8 @@
   background-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 .mention-editor-mirror {
+  box-sizing: border-box;
   unicode-bidi: plaintext;
-  padding: 4px;
-  font-size: 14px;
-  line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   color: var(--color-ink);
