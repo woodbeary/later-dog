@@ -221,7 +221,7 @@ it("keeps a pending turn through a session restore outage and retries until the 
   dispatched = true;
   expect(attempts).toBe(4);
   expect(readFileSync(join(f.root, TRANSCRIPT))).toEqual(BYTES);
-  expect(f.reports.filter(report => report.startsWith("saved"))).toEqual(["saved logs unavailable; keeping the pending turn and retrying"]);
+  expect(f.reports.filter(report => report.startsWith("saved"))).toEqual(["saved engine sessions unavailable; keeping the pending turn and retrying"]);
   rmSync(join(f.root, TRANSCRIPT));
   f.store.getArchived = async () => { throw new Error("offline"); };
   let current = true;

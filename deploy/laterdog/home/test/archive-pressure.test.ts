@@ -252,6 +252,7 @@ it("archives younger logs and sessions only when the sweep it is given asks for 
   expect(f.reports[1]).toMatch(/^archived 1 logs \/ 16 bytes and 1 engine session files \/ 16 bytes; free disk \d+ -> \d+ bytes$/);
   f.busy.add(THREADS[0]!);
   expect(await coordinator.beforeTurn(THREADS[0]!, () => true)).toBe(true);
+  await coordinator.logsSettled(THREADS[0]!);
   expect(readFileSync(join(f.root, eventsOf(THREADS[0]!)), "utf8")).toBe("three hours old\n");
   expect(readFileSync(join(f.root, transcript(SESSION)), "utf8")).toBe("eight hours old\n");
 });
@@ -290,6 +291,7 @@ it("starts a turn at once on a home with two gigabytes free beside a one-gigabyt
   const coordinator = f.coordinator({ room: () => roomToRestore(home()), sweep: () => archiveSweep(home()) });
   f.busy.add(THREADS[0]!);
   expect(await coordinator.beforeTurn(THREADS[0]!, () => true)).toBe(true);
+  await coordinator.logsSettled(THREADS[0]!);
   expect(readFileSync(join(f.root, eventsOf(THREADS[0]!)), "utf8")).toBe("archived while the chat was idle\n");
   expect(f.reports.filter((line) => line.startsWith("no room"))).toEqual([]);
 });
@@ -367,7 +369,7 @@ it("stops a sweep after several failures in a row instead of trying every chat",
   expect(f.reports.at(-1)).toContain(`${SWEEP_FAILURES_IN_A_ROW} failed, first thread-f: fixture outage`);
 });
 
-it("holds a turn while there is no room to bring its saved files back, makes room, then proceeds", async () => {
+it("starts the turn while there is no room to bring its saved log back, makes room, then brings the log back", async () => {
   const f = await fixture();
   put(f.root, eventsOf(THREADS[0]!), "needed before the turn\n", 30 * HOUR);
   put(f.root, eventsOf(THREADS[1]!), "x".repeat(4096), 30 * HOUR);
@@ -381,24 +383,27 @@ it("holds a turn while there is no room to bring its saved files back, makes roo
   });
   f.busy.add(THREADS[0]!);
   expect(await coordinator.beforeTurn(THREADS[0]!, () => true)).toBe(true);
+  await coordinator.logsSettled(THREADS[0]!);
   expect(asked).toBeGreaterThan(1);
   expect(here(f.root, eventsOf(THREADS[1]!))).toBe(false);
   expect(readFileSync(join(f.root, eventsOf(THREADS[0]!)), "utf8")).toBe("needed before the turn\n");
   expect(f.reports.filter((line) => line.startsWith("no room"))).toEqual([]);
 });
 
-it("keeps the turn pending and says so once while room cannot be made", async () => {
+it("keeps the turn pending and says so once while room for its engine session cannot be made", async () => {
   const f = await fixture();
-  put(f.root, eventsOf(THREADS[0]!), "needed before the turn\n", 30 * HOUR);
+  f.cursors[THREADS[0]!] = { claude: SESSION };
+  put(f.root, transcript(SESSION), "needed before the turn\n", 100 * HOUR);
   await f.coordinator().scan();
+  expect(here(f.root, transcript(SESSION))).toBe(false);
   let room = false;
   let checks = 0;
   const coordinator = f.coordinator({ room: () => room });
   f.busy.add(THREADS[0]!);
   const turn = coordinator.beforeTurn(THREADS[0]!, () => { checks += 1; if (checks === 4) room = true; return true; });
   expect(await turn).toBe(true);
-  expect(f.reports.filter((line) => line.startsWith("no room"))).toEqual(["no room to bring saved logs back; making room and keeping the pending turn"]);
-  expect(readFileSync(join(f.root, eventsOf(THREADS[0]!)), "utf8")).toBe("needed before the turn\n");
+  expect(f.reports.filter((line) => line.startsWith("no room"))).toEqual(["no room to bring saved engine sessions back; making room and keeping the pending turn"]);
+  expect(readFileSync(join(f.root, transcript(SESSION)), "utf8")).toBe("needed before the turn\n");
 });
 
 it("starts a turn at once when the disk is full but nothing of that chat is archived", async () => {

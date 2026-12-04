@@ -57,7 +57,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-it("claims startup while upload is in flight, then restores before engine dispatch", async () => {
+it("starts the turn while an archive upload is in flight and brings the log back once the upload settles", async () => {
   const f = await fixture();
   put(f.root);
   const entered = deferred();
@@ -68,17 +68,10 @@ it("claims startup while upload is in flight, then restores before engine dispat
   const scan = coordinator.scan();
   await entered.promise;
   f.claim();
-  let dispatched = false;
-  const startup = coordinator.beforeTurn(ID, () => true).then(ready => {
-    expect(ready).toBe(true);
-    expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
-    dispatched = true;
-  });
-  await Promise.resolve();
-  expect(dispatched).toBe(false);
+  expect(await coordinator.beforeTurn(ID, () => true)).toBe(true);
   release.resolve();
-  await Promise.all([scan, startup]);
-  expect(dispatched).toBe(true);
+  await Promise.all([scan, coordinator.logsSettled(ID)]);
+  expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
   expect(coordinator.status()).toMatchObject({ enabled: true, archivedFiles: 1, archivedBytes: Buffer.byteLength(TEXT), lastScanAt: expect.any(Number), freeBefore: expect.any(Number), freeAfter: expect.any(Number) });
   expect(f.reports.join(" ")).toMatch(/archived 1 logs.*free disk/);
 });
@@ -98,41 +91,41 @@ it("a restarted server waits for the runtime's in-flight archive and restores ex
   release.resolve();
   await oldScan;
   expect(await startup).toBe(true);
+  await restarted.logsSettled(ID);
   expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
 });
 
-it("keeps the pending turn during restore outages and retries without a chat client", async () => {
+it("starts the turn during a log restore outage and keeps bringing the log back beside it", async () => {
   const f = await fixture();
   put(f.root);
   await f.archiver.archive([PATH]);
   f.claim();
   const fetch = f.store.getArchived;
   let attempts = 0;
-  let pending = true;
   f.store.getArchived = async hash => {
     attempts++;
-    if (attempts <= 3) {
-      expect(pending).toBe(true);
-      expect(existsSync(join(f.root, PATH))).toBe(false);
-      throw new Error("isolated storage outage");
-    }
+    if (attempts <= 3) throw new Error("isolated storage outage");
     return fetch(hash);
   };
-  expect(await f.coordinator().beforeTurn(ID, () => pending)).toBe(true);
-  pending = false;
+  const coordinator = f.coordinator();
+  expect(await coordinator.beforeTurn(ID, () => true)).toBe(true);
+  await coordinator.logsSettled(ID);
   expect(attempts).toBe(4);
   expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
-  expect(f.reports).toHaveLength(1);
+  expect(f.reports).toEqual([expect.stringMatching(/^thread-1 saved logs unavailable .*the turn runs and its new log lines wait$/)]);
 });
 
-it("a stopped pending turn never dispatches during a restore outage", async () => {
+it("a stopped pending turn never dispatches during an engine session restore outage", async () => {
   const f = await fixture();
-  put(f.root);
-  await f.archiver.archive([PATH]);
+  const session = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const provider = `.claude/projects/project/${session}.jsonl`;
+  put(f.root, provider);
+  await f.archiver.archive([provider]);
   let current = true;
   f.store.getArchived = async () => { current = false; throw new Error("unavailable"); };
-  expect(await f.coordinator().beforeTurn(ID, () => current)).toBe(false);
-  expect(existsSync(join(f.root, PATH))).toBe(false);
+  const coordinator = new LogArchiveCoordinator({ root: f.root, bridge: f.bridge, threads: () => [ID], idle: () => false, sessions: () => [session], retryMs: 5 });
+  expect(await coordinator.beforeTurn(ID, () => current)).toBe(false);
+  expect(existsSync(join(f.root, provider))).toBe(false);
 });
 
 it("restores history after runtime and coordinator restart and refuses a blank read on outage", async () => {
@@ -158,7 +151,9 @@ it("does not restore engine sessions the thread does not resume through the log 
   put(f.root);
   put(f.root, provider);
   await f.archiver.archive([PATH, provider]);
-  expect(await f.coordinator().beforeTurn(ID, () => true)).toBe(true);
+  const coordinator = f.coordinator();
+  expect(await coordinator.beforeTurn(ID, () => true)).toBe(true);
+  await coordinator.logsSettled(ID);
   expect(existsSync(join(f.root, provider))).toBe(false);
   expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
 });
@@ -241,6 +236,7 @@ it("archives idle room and orphan thread logs when orphanLogs is enabled, keepin
   expect(existsSync(join(f.root, threadLogPaths(orphanFresh)[0]))).toBe(true);
   expect(readFileSync(join(f.root, "elsewhere.ndjson"), "utf8")).toBe("outside\n");
   expect(await coordinator.beforeTurn(room, () => true)).toBe(true);
+  await coordinator.logsSettled(room);
   expect(readFileSync(join(f.root, threadLogPaths(room)[0]), "utf8")).toBe("room log\n");
   expect(await coordinator.read(orphanEvents, () => readFileSync(join(f.root, threadLogPaths(orphanEvents)[0]), "utf8"))).toBe("orphan events\n");
 });
@@ -274,10 +270,12 @@ it("says where the time went when a chat's saved logs are slow to come back", as
   const reports: string[] = [];
   const coordinator = new LogArchiveCoordinator({ root: f.root, bridge, threads: () => [ID], idle: () => true, retryMs: 5, now: () => clock, report: message => reports.push(message) });
   expect(await coordinator.beforeTurn(ID, () => true)).toBe(true);
+  await coordinator.logsSettled(ID);
   expect(readFileSync(join(f.root, PATH), "utf8")).toBe(TEXT);
-  expect(reports).toEqual(["thread-1 saved logs took 1200 ms: 0 ms waiting for this chat's turn, 1200 ms for its logs, 0 ms for 0 engine session(s)"]);
+  expect(reports).toEqual(["thread-1 logs came back beside the turn in 1200 ms"]);
   clock = 0;
   const quick = new LogArchiveCoordinator({ root: f.root, bridge: f.bridge, threads: () => [ID], idle: () => true, retryMs: 5, now: () => clock, report: message => reports.push(message) });
   expect(await quick.beforeTurn(ID, () => true)).toBe(true);
+  await quick.logsSettled(ID);
   expect(reports).toHaveLength(1);
 });

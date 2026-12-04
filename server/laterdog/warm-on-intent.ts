@@ -16,6 +16,7 @@ export interface WarmIntentLimits {
 
 export interface WarmIntentDeps {
   warm(botId: string, threadId: string): Promise<EngineWarmOutcome> | null;
+  prepare?(botId: string, threadId: string): void;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -52,6 +53,7 @@ export function createWarmOnIntent(deps: WarmIntentDeps, limits: WarmIntentLimit
       const chat = `${botId}\0${threadId}`;
       const last = askedAt.get(chat);
       if (last !== undefined && at - last < limits.repeatMs) return tally("repeat");
+      deps.prepare?.(botId, threadId);
       const own = people.get(person) ?? { starts: [], running: 0 };
       people.set(person, own);
       own.starts = own.starts.filter((started) => at - started < MINUTE_MS);
