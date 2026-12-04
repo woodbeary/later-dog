@@ -4,7 +4,6 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerFrame } from "../../shared/wire";
-import { admissionReceipt } from "../../deploy/laterdog/home/src/edge-admission.ts";
 import type { Action, AppState, BotAnnouncement } from "./store";
 
 class FixtureEventSource {
@@ -85,6 +84,7 @@ const deferred = () => {
   const promise = new Promise<Response>((done) => { resolve = done; });
   return { promise, resolve };
 };
+const edgeAdmission = () => new Response(JSON.stringify({ ok: true, queued: true, queueId: `e-${SEND_ID}`, threadId: "thread", admitted: "edge" }), { status: 202 });
 const queuedAnswer = (queueId: string) => new Response(JSON.stringify({ ok: true, queued: true, queueId, threadId: "thread", reason: "capacity" }), { status: 200 });
 const homeLine = (extra: Record<string, unknown> = {}) => ({ id: "acf4480d", role: "user", kind: "text", text: WORDS, at: 5, sendId: SEND_ID, ...extra });
 const linesFor = () => seen.bots[0]!.messages.filter((message) => message.sendId === SEND_ID).map((message) => message.id);
@@ -99,7 +99,7 @@ afterEach(() => {
 
 describe("a queued row leaves the list once its message is in the chat", () => {
   it("shows a send the edge admitted in the chat, never in the queued list, and the home's line takes its place", async () => {
-    await mount({ chats: emptyHome, answer: () => admissionReceipt({ id: `e-${SEND_ID}` }, "thread") });
+    await mount({ chats: emptyHome, answer: edgeAdmission });
     await send();
     expect(seen.pendingQueued.thread).toBeUndefined();
     expect(linesFor()).toEqual([`optimistic-${SEND_ID}`]);
@@ -110,7 +110,7 @@ describe("a queued row leaves the list once its message is in the chat", () => {
   });
 
   it("moves an edge-admitted send from the chat to the queued list when the home queues it, and clears it when it lands", async () => {
-    await mount({ chats: emptyHome, answer: () => admissionReceipt({ id: `e-${SEND_ID}` }, "thread") });
+    await mount({ chats: emptyHome, answer: edgeAdmission });
     await send();
     await frame({ kind: "bot.queued", queues: { thread: [{ queueId: "home-q1", text: WORDS, sendId: SEND_ID }] } } as ServerFrame);
     expect(seen.pendingQueued.thread).toEqual([{ queueId: "home-q1", text: WORDS, sendId: SEND_ID }]);
