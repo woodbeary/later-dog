@@ -116,7 +116,10 @@ it("lets a drawn face that is thinking say so on its own: the words stay for scr
   expect(phrase.textContent).not.toBe("");
   act(() => { vi.advanceTimersByTime(60_000); });
   draw({ face: "thinking" });
-  expect(host.querySelector("[data-work-line-age]")?.textContent).toBe("for 1 min");
+  const age = host.querySelector("[data-work-line-age]")!;
+  expect(age.lastChild?.textContent).toBe("for 1 min");
+  expect(age.querySelector(".sr-only")?.textContent).toBe(" · ");
+  expect(host.querySelector("[data-work-line]")?.textContent).toBe(`${phrase.textContent} · for 1 min`);
 });
 
 it("keeps the words beside a photo, which cannot act the thinking out", () => {

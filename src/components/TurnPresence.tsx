@@ -177,7 +177,7 @@ export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: m
       <button type="button" onClick={() => openWorkPanel({ kind: "work", threadId })} className="work-line-button">
         {face}
         <span data-work-line-phrase className={cn(quiet ? "sr-only" : line.kind === "step" && "thinking-shimmer thinking-phrase animate-shimmer motion-reduce:animate-none")}>{line.kind === "step" ? line.phrase : line.text}</span>
-        {line.kind === "step" && line.age && <span data-work-line-age>{quiet ? line.age : ` · ${line.age}`}</span>}
+        {line.kind === "step" && line.age && <span data-work-line-age>{quiet ? <><span className="sr-only">{" · "}</span>{line.age}</> : ` · ${line.age}`}</span>}
       </button>
       {line.kind === "step" && line.sideJobs && (
         <button type="button" data-work-line-side-jobs onClick={() => openWorkPanel({ kind: "side-jobs", threadId })} className="work-line-button">{` · ${line.sideJobs}`}</button>
