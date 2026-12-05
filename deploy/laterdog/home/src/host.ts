@@ -6,6 +6,7 @@ import { handleWorkFolder } from "./work-folder-store.ts";
 import { WORK_FOLDER_ROUTE } from "../../../../shared/work-folder-store.ts";
 import { Container, type OutboundHandlerContext } from "@cloudflare/containers";
 import { parseActivity, signedActivityRequest, sleepDecision, type HomeActivity } from "./activity.ts";
+import { clearToRestart, personActs, settingsFingerprint, settingsWaiting } from "./settings-restart.ts";
 import { grantedAsHome, includedKeyDue } from "./included.ts";
 import { hex, randomToken, sha256 } from "./encoding.ts";
 import { bootstrapSecret, type HomeIdentity } from "./identity.ts";
@@ -53,6 +54,7 @@ export const BOOT_PORT_TIMEOUT_MS = 20 * 60_000;
 export const PAIR_WAKE_WAIT_MS = 15_000;
 const BUSY_MEMORY_MS = 10_000;
 const STARTED_KEY = "started-included-key";
+const STARTED_SETTINGS_KEY = "started-settings";
 const STANDING_KEY = "standing";
 const REMOVED_KEY = "removed";
 const REMOVED = "This home was removed.";
@@ -129,6 +131,7 @@ export class CloudHomeHost extends Container<Env> {
   private serverUp = false;
   private removed = false;
   private wakers: Wakers = {};
+  private lastPersonAt = Date.now();
   private ownerKeys: Record<string, number> = {};
   private outbox: QueuedSend[] = [];
   private dropped: DroppedSend[] = [];
@@ -404,6 +407,7 @@ export class CloudHomeHost extends Container<Env> {
       this.boot(record, false);
       return;
     }
+    if (!this.booting && (await this.restartIntoNewSettings(record))) return;
     if (!this.booting) await this.checkAnswering(record);
   }
 
@@ -556,6 +560,16 @@ export class CloudHomeHost extends Container<Env> {
     await super.onActivityExpired();
   }
 
+  private async restartIntoNewSettings(record: HomeRecord): Promise<boolean> {
+    if (!this.ctx.container?.running) return false;
+    const startedWith = await this.ctx.storage.get<string>(STARTED_SETTINGS_KEY);
+    if (!settingsWaiting(startedWith, await settingsFingerprint(this.envVars), this.lastPersonAt, Date.now())) return false;
+    if (!clearToRestart(await this.activity(record).catch(() => null), Date.now())) return false;
+    console.log(`laterdog home ${record.machineId}: its person has sent nothing for 30 min and no dog is working; restarting it into its new settings`);
+    await this.quiet();
+    return true;
+  }
+
   async wakeForRoutine(): Promise<void> {
     if (this.cutover.closed()) return;
     if (!this.record || this.removed || !this.handover.holds()) return;
@@ -589,6 +603,7 @@ export class CloudHomeHost extends Container<Env> {
     const state = await this.machineState();
     const running = state === "serving";
     const wakes = !background && (await this.mayWake(key, !running));
+    if (wakes && credential?.kind === "session" && personActs(request)) this.lastPersonAt = Date.now();
     if (wakes) this.sleepAfter = personSleepAfter(this.env.HOME_SLEEP_AFTER);
     if (wakes && alwaysOn(this.env.ALWAYS_ON_ACCOUNTS, record.accountId)) await this.armKeepUp();
     if (running) {
@@ -1081,6 +1096,7 @@ export class CloudHomeHost extends Container<Env> {
   private boot(known: HomeRecord, claim: boolean): void {
     if (this.booting || this.removed) return;
     let record = known;
+    let startedWith: string | null = null;
     this.booting = this.handover.start(claim, {
       prepare: async () => {
         record = await this.grantIncluded(known);
@@ -1090,6 +1106,7 @@ export class CloudHomeHost extends Container<Env> {
         this.signalled = false;
         this.serverUp = false;
         await this.ctx.storage.put(ANSWER_KEY, NOT_ANSWERED_YET);
+        startedWith = this.ctx.container?.running ? null : await settingsFingerprint(this.envVars);
         await this.startAndWaitForPorts(HOME_PORT, { portReadyTimeoutMS: BOOT_PORT_TIMEOUT_MS });
       },
       stop: () => this.quiet(),
@@ -1098,6 +1115,7 @@ export class CloudHomeHost extends Container<Env> {
         if (!started) return;
         this.lastStart = null;
         await this.ctx.storage.put(STARTED_KEY, record.includedKey ?? "");
+        if (startedWith !== null) await this.ctx.storage.put(STARTED_SETTINGS_KEY, startedWith);
         if (await this.serves(record)) await this.markReady(record);
       })
       .catch((error: unknown) => {

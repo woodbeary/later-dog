@@ -449,3 +449,16 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ secrets, env: process.env
     await removeTempDir(dir);
   }
 });
+
+it("hands the server the connected-apps broker: its address in the environment, its token only through the secrets pipe", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const brokerToken = "c".repeat(64);
+  const { server, edge, secrets, dropped } = cloudHomeChildEnvironments(config, {
+    ...contract(), PATH: "/usr/bin", LATERDOG_COMPOSIO_BROKER_URL: "https://laterdog-composio.example.test", LATERDOG_COMPOSIO_BROKER_TOKEN: brokerToken,
+  }, "/data");
+  expect(server.LATERDOG_COMPOSIO_BROKER_URL).toBe("https://laterdog-composio.example.test");
+  expect(dropped).not.toContain("LATERDOG_COMPOSIO_BROKER_URL");
+  expect(secrets.LATERDOG_COMPOSIO_BROKER_TOKEN).toBe(brokerToken);
+  expect(JSON.stringify(server)).not.toContain(brokerToken);
+  expect(JSON.stringify(edge)).not.toContain(brokerToken);
+});
