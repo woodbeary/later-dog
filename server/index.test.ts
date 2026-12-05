@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -2657,7 +2657,8 @@ describe("harness HTTP API", () => {
   });
 
   it("lands a created operator in a requested working folder or refuses it with the profile copy", async () => {
-    const chief = (await api("POST", "/api/bots")).body.bot;
+    const root = mkdtempSync(join(tmpdir(), "laterdog-create-root-"));
+    const chief = (await api("POST", "/api/bots", { settings: { cwd: root } })).body.bot;
     let createdId: string | undefined;
     try {
       const token = await mintTestCapability(BASE, chief.id, chief.threadId);
@@ -2669,12 +2670,14 @@ describe("harness HTTP API", () => {
         });
         return { status: response.status, body: await response.json() as { id?: string; error?: string } };
       };
-      const folder = mkdtempSync(join(tmpdir(), "laterdog-create-cwd-"));
+      const folder = mkdtempSync(join(root, "operator-"));
       const landed = await create(`Folder operator ${chief.id}`, folder);
       expect(landed.status).toBe(201);
       createdId = landed.body.id;
       const state = (await api("GET", "/api/bots?messages=0")).body;
-      expect(state.bots.find((bot: { id?: string }) => bot.id === createdId)?.cwd).toBe(folder);
+      expect(state.bots.find((bot: { id?: string }) => bot.id === createdId)?.cwd).toBe(realpathSync(folder));
+      const outside = await create(`Outside operator ${chief.id}`, mkdtempSync(join(tmpdir(), "laterdog-create-outside-")));
+      expect(outside).toMatchObject({ status: 403, body: { error: "The new dog's working folder must stay inside the creating chat's working folder." } });
       const relative = await create(`Relative operator ${chief.id}`, "relative/path");
       expect(relative).toMatchObject({ status: 400, body: { error: "working folder must be an absolute path" } });
       const missing = await create(`Missing operator ${chief.id}`, join(folder, "missing"));
