@@ -12,7 +12,22 @@ function tracked(pattern: string[]): string[] {
 
 type ContainerConfig = { class_name: string; scheduling_policy?: string; constraints?: { regions?: string[] } };
 type DurableObjectBinding = { name: string; class_name: string; script_name?: string };
-type WorkerConfig = { name: string; containers?: ContainerConfig[]; durable_objects?: { bindings?: DurableObjectBinding[] } };
+type WorkerConfig = {
+  name: string;
+  containers?: ContainerConfig[];
+  durable_objects?: { bindings?: DurableObjectBinding[] };
+  r2_buckets?: Array<{ bucket_name: string }>;
+  d1_databases?: Array<{ database_name: string }>;
+};
+
+const BUCKETS_CREATED_IN_WEST = ["laterdog-box-state", "laterdog-homes", "laterdog-homes-test", "laterdog-state-west"];
+const DATABASES_CREATED_IN_WEST = ["laterdog-composio", "laterdog-control-plane"];
+
+function workerConfigs(): Array<{ file: string; worker: WorkerConfig }> {
+  return tracked(["*wrangler*.json", "*wrangler*.jsonc"])
+    .filter((file) => !file.includes("node_modules"))
+    .map((file) => ({ file, worker: JSON.parse(readFileSync(file, "utf8")) as WorkerConfig }));
+}
 
 function fakeNamespace() {
   const calls: Array<{ id: string; options?: { locationHint?: string } }> = [];
@@ -50,16 +65,25 @@ describe("every Durable Object later.dog creates is placed in US West", () => {
   });
 
   it("keeps every container that Cloudflare schedules inside the West region, and every other one runs beside its object", () => {
-    const configs = tracked(["*wrangler*.json", "*wrangler*.jsonc"]).filter((file) => !file.includes("node_modules"));
+    const configs = workerConfigs();
     expect(configs.length).toBeGreaterThan(5);
-    const unplaced = configs.flatMap((file) => {
-      const worker = JSON.parse(readFileSync(file, "utf8")) as WorkerConfig;
+    const unplaced = configs.flatMap(({ file, worker }) => {
       return (worker.containers ?? []).flatMap((container) => {
         if (container.scheduling_policy === "durable_object") return [];
         return JSON.stringify(container.constraints?.regions) === JSON.stringify(CONTAINER_REGIONS) ? [] : [`${file} ${container.class_name}`];
       });
     });
     expect(unplaced, `Give each container "constraints": { "regions": ${JSON.stringify(CONTAINER_REGIONS)} }`).toEqual([]);
+  });
+
+  it("binds only buckets and databases that were created in WNAM", () => {
+    const configs = workerConfigs();
+    const buckets = new Set(configs.flatMap(({ worker }) => (worker.r2_buckets ?? []).map((bucket) => bucket.bucket_name)));
+    const databases = new Set(configs.flatMap(({ worker }) => (worker.d1_databases ?? []).map((database) => database.database_name)));
+    expect(buckets.size).toBeGreaterThan(2);
+    expect(databases.size).toBeGreaterThan(1);
+    expect([...buckets].filter((name) => !BUCKETS_CREATED_IN_WEST.includes(name)), "Create the bucket with --location-hint wnam, then list it here").toEqual([]);
+    expect([...databases].filter((name) => !DATABASES_CREATED_IN_WEST.includes(name)), "Create the database with --location wnam, then list it here").toEqual([]);
   });
 });
 

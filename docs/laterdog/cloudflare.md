@@ -16,7 +16,7 @@ until its own submit → inspect → collect → PR → verify → correction ro
 | Container `standard-3` (2 vCPU, 8 GiB, 16 GB) running 24/7, memory | $0.0000025 per GiB-second beyond the included 25 GiB-hours | ≈ $52 |
 | Container disk, 16 GB, 24/7 | $0.00000007 per GB-second beyond the included 200 GB-hours | ≈ $3 |
 | Container CPU at ~10% average use | $0.000020 per vCPU-second beyond the included 375 vCPU-minutes | ≈ $10 |
-| R2 state bucket (`laterdog-state`, a few MB, backups every minute when changed) | $0.015 per GB-month; 10 GB and 1M class A operations free | ≈ $0 |
+| R2 state bucket (`laterdog-state-west`, a few MB, backups every minute when changed) | $0.015 per GB-month; 10 GB and 1M class A operations free | ≈ $0 |
 | Durable Object requests | within the included allowance | $0 |
 | **Total if it ran 24/7** | | **≈ $70/month (≈ $845/year)** |
 
@@ -36,7 +36,7 @@ A personal grant does not provide free compute to other users of later.dog; they
 | --- | --- | --- |
 | Worker (`deploy/laterdog/cloudflare/src/index.ts`) | Cloudflare edge | Bearer check (the admin token, or a dog's derived token for `/v1/*` only, which the supervisor then scopes), `/admin/restart`, `/healthz`, cron watchdog every 5 minutes, `state.r2` virtual host |
 | `SupervisorHost` Durable Object + container | one `standard-3` instance | Sleeps after 15 idle minutes; kept awake by the watchdog only while jobs are active; woken by any request or `POST /admin/wake` |
-| Supervisor state | R2 bucket `laterdog-state`, prefix `latest/` | `workspace.sqlite`, `config.json`, `artifacts.tar`, encrypted `codex-auth.json.enc` |
+| Supervisor state | R2 bucket `laterdog-state-west`, prefix `latest/` | `workspace.sqlite`, `config.json`, `artifacts.tar`, encrypted `codex-auth.json.enc` |
 | Codex login | inside the container, as user `node` | `pnpm laterdog:login` starts `codex login --device-auth`; the operator confirms in a browser |
 | GitHub access | GitHub's device sign-in run inside the container (`pnpm laterdog:github` or Workspace → Connect GitHub), backed up encrypted as `gh-hosts.yml.enc`; or a fine-grained PAT as Worker secret `GH_TOKEN` | `gh auth setup-git` makes `git push` use it |
 | Desktop / workspace server | the operator's machine (always-on workspace server later) | `~/.laterdog/supervisor.json` (`url` + `tokenFile`), or `LATERDOG_SUPERVISOR_URL` + `LATERDOG_TOKEN_FILE` |
@@ -56,7 +56,7 @@ built locally for `linux/amd64` and pushed to Cloudflare's registry), and `wrang
 cd deploy/laterdog/cloudflare
 pnpm install --frozen-lockfile --ignore-workspace
 pnpm exec wrangler whoami                      # scopes must include containers and r2
-pnpm exec wrangler r2 bucket create laterdog-state
+pnpm exec wrangler r2 bucket create laterdog-state-west --location wnam
 ```
 
 Set the three required secrets **before** the first deploy. Worker secrets become the container's environment at start; a secret
