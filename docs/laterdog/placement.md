@@ -50,10 +50,14 @@ full `wrangler deploy` of that Worker moves it. A bucket or database moves by cr
 switching the binding.
 
 The supervisor's state moved this way: `laterdog-state` was created in ENAM in October 2026, and its 16 objects
-(3.3 MB) go to `laterdog-state-west`. The supervisor reaches the bucket only through its Worker's outbound handler, so
+(3.3 MB) were copied to `laterdog-state-west` on December 5, 2026. The supervisor reaches the bucket only through its Worker's outbound handler, so
 a Worker deploy with `--containers-rollout=none` switches it without restarting the container. Objects written to the
 old bucket between the copy and the deploy are copied again afterwards. The old bucket is kept until the supervisor
 has restored from the new one once.
+
+Deploys that restart homes or computers go through `scripts/live-deploy.mjs`, which waits until nobody is using
+them and a prepared instance waits in the target region ([live-deploys.md](live-deploys.md)). The plan for moving
+existing computers is in [computers-west-move.md](computers-west-move.md).
 
 ## Per person later
 

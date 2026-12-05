@@ -49,7 +49,7 @@ import { type MessagesRequest, anthropicBudget, anthropicFirst, anthropicGateway
 import { type Audio, SpeechCache, type SpeechKey, edgeSpeechStore } from "./speech-cache";
 import { type ChatSource, PROVIDERS, type Provider, type Spend, callSpend, chatSpend, dictationSpend, voiceSpend } from "./usage-cost";
 import type { Tier } from "./gateway";
-import { placedObject } from "../../../../shared/placement.ts";
+import { placedObject } from "../../../../shared/placement";
 
 export { DogComputer } from "./computer";
 export { ComputerRegistry } from "./registry";

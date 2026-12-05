@@ -3,10 +3,10 @@ import type { CutoverRequest } from "./work-folder-cutover.ts";
 import type { FolderCensusRequest } from "./work-folder-census.ts";
 import { ContainerProxy } from "@cloudflare/containers";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { CloudHomeHost, CloudHomeHostLarge, type HomeSummary, type PairOutcome } from "./host.ts";
+import { CloudHomeHost, CloudHomeHostLarge, type HomeActivityReport, type HomeSummary, type PairOutcome } from "./host.ts";
 import { CAPABILITY_CLAIMS_HEADER, edgeDeps, routeAtEdge, type EdgeEnv } from "./edge-routes.ts";
 import { admitAtEdge } from "./edge-admission.ts";
-import { homeIdentity, machineFromHost } from "./identity.ts";
+import { MACHINE_LABEL, homeIdentity, machineFromHost } from "./identity.ts";
 import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
 import { replayable } from "./connect-retry.ts";
 import { wakeResponse } from "./waking.ts";
@@ -72,6 +72,13 @@ export class HomesApi extends WorkerEntrypoint<Env> {
   async summary(accountId: string): Promise<HomeSummary | null> {
     const { stub } = await adoptedHomeFor(this.env, accountId);
     return stub.summary();
+  }
+
+  async activity(machineIds: string[]): Promise<HomeActivityReport[]> {
+    return Promise.all(machineIds.map(async (machineId) => {
+      if (!MACHINE_LABEL.test(machineId)) return { machineId, running: false, busy: null, why: "not a home machine id" };
+      return { machineId, ...(await (await hostForMachine(this.env, machineId)).deployActivity()) };
+    }));
   }
 
   async pair(accountId: string, input: { label: string; ttlSeconds: number }): Promise<PairOutcome> {

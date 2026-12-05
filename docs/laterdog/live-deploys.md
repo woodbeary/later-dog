@@ -1,0 +1,60 @@
+# Deploying the home and computers Workers
+
+A deploy of `laterdog-home` or `laterdog-computers` can restart people's homes and their dogs' computers. Both go out
+only through one script, which first checks that nobody is using them:
+
+```bash
+node scripts/live-deploy.mjs home
+```
+
+```bash
+node scripts/live-deploy.mjs computers
+```
+
+`pnpm run deploy` (and `deploy:worker`, `dry-run`) in either package, and the computers `scripts/deploy.sh`, call the
+same script. Add `--check-only` to see the answer without deploying. Other options go to `wrangler deploy` as they are.
+`home` deploys `wrangler.production.json` unless `--config` names another file.
+
+## What it checks
+
+A deploy that rolls containers (the default, or `--containers-rollout=immediate`) goes ahead only when all of these hold.
+Otherwise it prints each reason and stops before Wrangler runs.
+
+| Check | Where the answer comes from |
+|---|---|
+| Nobody has sent a message or started typing one in the last 20 minutes | Workers observability for `laterdog-home`: `POST /api/bots/<dog>/messages` and `POST /api/bots/<dog>/warm` that came from outside Cloudflare, newest per home. |
+| No turn is running in any home that is up | Every active instance of `laterdog-home-cloudhomehost` and `-cloudhomehostlarge` (`cf containers applications instances list`), asked through the live Worker's `HomesApi.activity`, which reads each home's own `/api/cloud/activity`. A home that cannot answer counts as busy. |
+| A prepared instance already waits in the region the container will start in | `cf containers applications list`: `health.instances.healthy` of each `default`-policy container, and its live `constraints.regions` against the config's. A deploy that changes the region is refused, because its prepared instances are still in the old one. |
+
+Computers (`DogComputer`, `PoolHost`, `PersonalBox`) run beside their Durable Object, and Cloudflare keeps no prepared
+instances for them. The script says so, and each restarted computer starts cold.
+
+`--dry-run` and `--containers-rollout=none` skip the checks: Cloudflare leaves the images and running container
+instances as they are. A Worker-only deploy still restarts the Worker's Durable Objects.
+
+## A plain `wrangler deploy` of the live home refuses
+
+`wrangler.production.json` and `wrangler.bootstrap.json` have a build step,
+`node ../../../scripts/live-deploy.mjs --build-hook laterdog-home`. It fails unless the script above started Wrangler,
+so `wrangler deploy --config wrangler.production.json` stops before anything is uploaded.
+
+Limits:
+
+- The home and computers `wrangler.jsonc` files do not carry the build step. With a custom build, `wrangler types`
+  writes untyped Durable Object namespaces, and the Workers stop typechecking. A plain `wrangler deploy` in
+  `deploy/laterdog/computers`, or in `deploy/laterdog/home` with its default config, is therefore not stopped at build.
+  The package scripts are, and `scripts/live-deploy.test.mjs` fails if either package calls Wrangler's deploy directly.
+- Home server code published with `scripts/publish-home-code.mjs` restarts the home's server process, not its container.
+  The home applies it at a moment when no dog is mid-turn, but it does not wait for 20 quiet minutes.
+- `HomesApi.activity` exists only once a `laterdog-home` Worker built from this code is live. Until then every running
+  home answers "cannot tell", and a container rollout is refused. Deploy the Worker with
+  `--containers-rollout=none` first.
+
+## December 4, 2026
+
+The check exists because a `laterdog-home` deploy at 23:00:05 UTC restarted Jacob's home while he was in a chat. Only
+`busy` from `/api/bots` was checked, which counts running turns, not a conversation between turns. The container also
+moved to a region where no prepared instance was waiting, so the home was down until 23:09:56.
+
+`node scripts/live-deploy.mjs home --check-only --as-of 2026-12-04T22:59:54Z`, run against the same account
+afterwards, refuses: he had typed in that chat less than a minute before.

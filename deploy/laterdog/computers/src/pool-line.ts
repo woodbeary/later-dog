@@ -18,7 +18,7 @@ import {
   planScale,
   poolSettings,
 } from "./pool-policy";
-import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { placedObject, reportPlacement } from "../../../../shared/placement";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const WAIT_STEP_MS = 500;

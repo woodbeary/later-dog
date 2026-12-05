@@ -35,7 +35,7 @@ import { trials } from "./trial-registry";
 import { QUIT_BROWSER_SCRIPT, QUIT_BROWSER_WAIT_MS } from "./quit-browser";
 import { DESKTOP_GRACE_MS, DESKTOP_SCRIPT, PAINT_GRACE_MS, READY_POLL_MS, type Upstream, answersRfb, desktopFromExit, holdUpstream } from "./ready";
 import { messagePage, newNonce, pageHeaders, viewerPage } from "./viewer";
-import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { placedObject, reportPlacement } from "../../../../shared/placement";
 
 export type State = "starting" | "running" | "sleeping" | "stopping" | "error";
 

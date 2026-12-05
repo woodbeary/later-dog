@@ -16,7 +16,7 @@ import {
   environmentView,
   scriptHash,
 } from "./environments";
-import { reportPlacement } from "../../../../shared/placement.ts";
+import { reportPlacement } from "../../../../shared/placement";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 

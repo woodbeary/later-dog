@@ -21,9 +21,9 @@ export function durableSql(storage: DurableObjectStorage): SqlPort {
 }
 
 abstract class IndexObject extends DurableObject {
-  constructor(...args: ConstructorParameters<typeof DurableObject>) {
-    super(...args);
-    reportPlacement(args[0], "index");
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    reportPlacement(ctx, "index");
   }
 
   protected abstract readonly index: SearchIndex;

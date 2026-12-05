@@ -9,10 +9,10 @@
     "check": "wrangler types && tsc --noEmit",
     "test": "vitest run",
     "eval:haiku": "HAIKU_PARITY=1 vitest run test/haiku-parity.eval.test.ts",
-    "dry-run": "wrangler deploy --dry-run",
+    "dry-run": "node ../../../scripts/live-deploy.mjs computers --dry-run",
     "setup": "bash scripts/deploy.sh",
-    "deploy": "wrangler deploy",
-    "deploy:worker": "wrangler deploy --containers-rollout=none",
+    "deploy": "node ../../../scripts/live-deploy.mjs computers",
+    "deploy:worker": "node ../../../scripts/live-deploy.mjs computers --containers-rollout=none",
     "smoke": "node scripts/smoke.mjs",
     "tail": "wrangler tail laterdog-computers"
   },

@@ -83,6 +83,13 @@ export const MAINTAIN_EVERY_S = 6 * 60 * 60;
 export type HomeState = "setting_up" | "ready" | "failed";
 export type SetupStep = "reserving" | "storage" | "starting" | "checking";
 
+export interface HomeActivityReport {
+  machineId: string;
+  running: boolean;
+  busy: boolean | null;
+  why?: string;
+}
+
 export interface HomeSummary {
   state: HomeState;
   origin: string;
@@ -452,6 +459,15 @@ export class CloudHomeHost extends Container<Env> {
     this.record = next;
     this.envVars = await this.environment(next);
     return next;
+  }
+
+  async deployActivity(): Promise<Omit<HomeActivityReport, "machineId">> {
+    const running = Boolean(this.ctx.container?.running);
+    if (!running) return { running, busy: false };
+    if (!this.record) return { running, busy: null, why: "the home has no record" };
+    const activity = await this.activity(this.record).catch(() => null);
+    if (!activity) return { running, busy: null, why: "the home did not report its activity" };
+    return { running, busy: activity.busy || this.answering.size > 0 || Boolean(this.delivering) };
   }
 
   async summary(): Promise<HomeSummary | null> {

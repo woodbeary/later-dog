@@ -1,5 +1,5 @@
 import { Container, ContainerProxy } from "@cloudflare/containers";
-import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { placedObject, reportPlacement } from "../../../../shared/placement";
 import { DOG_BOT_ID, DOG_HEADER, dogToken } from "./dog-token";
 import { WAKEUP_BOTS_HEADER, mayHaveWakeups } from "./wakeup-hint";
 import { TRACE_PREFIX, handleTrace, sweepIfDue } from "./traces";

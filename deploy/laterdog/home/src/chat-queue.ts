@@ -109,9 +109,9 @@ export function chatQueue(sql: Sql, now: () => number = Date.now): ChatQueuePort
 }
 
 export class ChatQueue extends DurableObject implements ChatQueuePort, ChatHistoryPort, SessionTailPort {
-  constructor(...args: ConstructorParameters<typeof DurableObject>) {
-    super(...args);
-    reportPlacement(args[0], "chat");
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    reportPlacement(ctx, "chat");
   }
 
   private readonly queue = chatQueue(this.ctx.storage.sql);
