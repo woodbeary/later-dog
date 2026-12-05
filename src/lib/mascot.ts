@@ -6,7 +6,7 @@ export type DogState = CursorState;
 export const DOG_STATES = CURSOR_STATES;
 
 export const STATE_GROUPS = {
-  Lifecycle: ["sleeping", "waking", "idle", "listening", "thinking", "searching", "working"],
+  Lifecycle: ["sleeping", "waking", "idle", "waiting", "listening", "thinking", "searching", "working"],
   Reactions: [
     "excited",
     "surprised",
@@ -145,6 +145,7 @@ export type MascotBotProfile = {
   mascotExpression?: string | null;
   busy?: boolean;
   activity?: string;
+  work?: { kind: string };
   unread?: boolean;
   threadId?: string;
   tasks?: Array<{ threadId: string; unread?: boolean }> | null;
@@ -153,6 +154,7 @@ export type MascotBotProfile = {
 
 export function stateForBot(bot: MascotBotProfile): DogState {
   if (bot.activity === "waiting-on-you") return "curious";
+  if (bot.work?.kind === "waiting-on-dog") return "waiting";
   if (bot.busy) return turnState(bot.messages);
   const pinned = normalizeState(bot.mascotExpression);
   if (pinned) return pinned;

@@ -314,10 +314,14 @@ from the result files on the cloud computer. An earlier version of this table
 gave only the second "After" run for the slow-frame rows.
 
 - Every dog's face ran its own endless blink animation, 80 of them, on screen
-  or not, which cost a style pass on every frame. Faces now blink together
-  from one clock, only the ones on screen, with a 180 ms one-shot animation
-  (`src/lib/dog-blinks.ts`). The run sees a blink within half a second of
-  looking for one.
+  or not, which cost a style pass on every frame. The fix measured here made
+  faces blink together from one clock, only the ones on screen. Since
+  2026-12-05 no face runs a CSS animation: a face that acts is drawn by one
+  shared frame loop (`src/components/dog-stage.ts`), and only while it is on
+  screen, not paused and reduced motion is off. A face that is awake only for
+  unread replies does not act: it blinks with the others from one clock, and
+  the loop sleeps between blinks. The run reports `faceMovedMs`, how long it
+  takes to see a live face move, by an act or a blink.
 - What is inside a sidebar row scrolled out of view is no longer drawn
   (`[data-sidebar-row] > [data-sidebar-bot-row]` in `src/styles.css`). At
   456e978, where the table was measured, the whole row was skipped

@@ -156,7 +156,8 @@ export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: m
   const line = workLine({ working, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), now });
   if (!line) return null;
   const threadId = bot.threadId;
-  const face = <span aria-hidden="true" className="flex size-5 shrink-0"><BotAvatar bot={bot} state={mood} size={20} motion="none" motionKey={0} animated={false} label="" /></span>;
+  const state: DogState = line.kind === "helpers" ? (line.needsYou ? "curious" : "waiting") : mood;
+  const face = <span aria-hidden="true" className="flex size-5 shrink-0"><BotAvatar bot={bot} state={state} size={20} label="" /></span>;
   if (line.kind === "helpers" && line.needsYou && line.open) {
     const open = line.open;
     return (

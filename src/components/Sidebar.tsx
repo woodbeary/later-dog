@@ -863,6 +863,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
             motion={mascotMotion?.kind ?? "none"}
             motionKey={mascotMotion?.nonce ?? 0}
             animated={working || unread || (mascotMotion?.kind ?? "none") !== "none"}
+            acting={working || (mascotMotion?.kind ?? "none") !== "none"}
           />
         </span>
         <RowDot kind={facts.dot} ring={selected ? "border-card" : "border-panel"} className="absolute right-0 bottom-0" />
@@ -957,6 +958,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           motion={mascotMotion?.kind ?? "none"}
           motionKey={mascotMotion?.nonce ?? 0}
           animated={working || unread || (mascotMotion?.kind ?? "none") !== "none"}
+          acting={working || (mascotMotion?.kind ?? "none") !== "none"}
         />
         {!renaming && (iconOnly || facts.dot !== "unread") && <RowDot kind={facts.dot} ring={ring} className="absolute -right-0.5 -bottom-0.5" />}
         {onLiveCall && iconOnly && (

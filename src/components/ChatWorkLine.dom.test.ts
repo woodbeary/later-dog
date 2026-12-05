@@ -93,3 +93,15 @@ it("shows nothing when the dog is not working", () => {
   draw({ working: false });
   expect(host.querySelector("[data-work-line]")).toBeNull();
 });
+
+it("acts out the turn with the dog's face: waiting while another dog works for it, asking when that dog needs the person", () => {
+  const face = () => host.querySelector("[data-work-line] svg");
+  receiveNativeRun(run());
+  draw({ face: "working" });
+  expect(face()?.getAttribute("data-mood")).toBe("work");
+  expect(face()?.hasAttribute("data-paused")).toBe(false);
+  draw({ bot: { ...bot, work: { kind: "waiting-on-dog", dogs: [{ id: "scout", name: "Scout" }] } } as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("wait");
+  draw({ bot: { ...bot, work: { kind: "waiting-on-dog", dogs: [{ id: "scout", name: "Scout", ask: "Which repo?" }] } } as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("ask");
+});

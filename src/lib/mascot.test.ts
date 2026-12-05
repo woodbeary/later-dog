@@ -38,6 +38,13 @@ describe("the dog's face during a turn", () => {
   it("looks curious while it waits on the person", () => {
     expect(stateForBot({ name: "Atlas", busy: true, activity: "waiting-on-you", messages: [running] })).toBe("curious");
   });
+
+  it("waits while another dog works for it, and still looks to the person first when they are needed", () => {
+    const waitingOnScout = { kind: "waiting-on-dog" };
+    expect(stateForBot({ name: "Atlas", busy: true, work: waitingOnScout, messages: [running] })).toBe("waiting");
+    expect(stateForBot({ name: "Atlas", busy: true, activity: "waiting-on-you", work: waitingOnScout, messages: [running] })).toBe("curious");
+    expect(stateForBot({ name: "Atlas", busy: true, work: { kind: "running" }, messages: [running] })).toBe("working");
+  });
 });
 
 describe("restingStateForBot", () => {

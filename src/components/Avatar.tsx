@@ -9,7 +9,8 @@ import {
 } from "react";
 import { DEFAULT_DOG_COLOR, DOG_COLORS, type DogColor, type DogMotion, type DogState } from "@/lib/mascot";
 import { CursorAvatar, type CursorAvatarHandle } from "./CursorAvatar";
-import { BreedAvatar, isDogBreed, type BreedAvatarHandle } from "./DogAvatar";
+import { BreedAvatar, dogMood, isDogBreed, type BreedAvatarHandle } from "./DogAvatar";
+import { spinsOnEntry } from "./dog-acting";
 import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, type BotAvatarCrop } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, botMascotBody, type MascotBodyId } from "../../shared/mascot-bodies";
 
@@ -38,7 +39,7 @@ const MOTION_FACE: MotionFaces = {
   failure: { state: "sad" },
 };
 
-const MOTION_FACE_MS = 1400;
+export const MOTION_FACE_MS = 1400;
 
 function mix(hex: string, toward: string, t: number): string {
   const a = Number.parseInt(hex.slice(1), 16);
@@ -66,6 +67,7 @@ export type DogAvatarProps = {
   expression?: number;
   size?: number;
   label?: string;
+  name?: string;
   motion?: DogMotion;
   motionKey?: number;
   turn?: number;
@@ -78,6 +80,7 @@ export type DogAvatarProps = {
   lookAround?: number;
   trackPointer?: boolean;
   animated?: boolean;
+  acting?: boolean;
   bodyId?: MascotBodyId;
 };
 
@@ -88,6 +91,7 @@ function DogAvatarComponent(
     expression,
     size = 44,
     label,
+    name,
     motion = "none",
     motionKey = 0,
     turn,
@@ -100,6 +104,7 @@ function DogAvatarComponent(
     lookAround,
     trackPointer = true,
     animated = true,
+    acting = true,
     bodyId,
   }: DogAvatarProps,
   ref: React.Ref<DogAvatarHandle>,
@@ -121,7 +126,8 @@ function DogAvatarComponent(
     const beat = MOTION_FACE[motion];
     if (!beat) return;
     if (beat.blink) target()?.blink();
-    if (beat.spin) target()?.spin(beat.spin);
+    const spinsItself = isDogBreed(body) && beat.state !== undefined && spinsOnEntry(dogMood(beat.state));
+    if (beat.spin && !spinsItself) target()?.spin(beat.spin);
     if (!beat.state) return;
     setMotionState(beat.state);
     const timer = setTimeout(() => setMotionState(null), MOTION_FACE_MS);
@@ -154,8 +160,10 @@ function DogAvatarComponent(
           state={motionState ?? state}
           size={size}
           title={label ?? null}
+          name={name ?? label}
           gaze={{ x: (gaze?.x ?? 0) + pointer.x + (turn ?? 0) / 40, y: (gaze?.y ?? 0) + pointer.y }}
           paused={!animated}
+          acting={acting}
         />
       ) : (
       <CursorAvatar
@@ -229,6 +237,7 @@ export function BotAvatar({ bot, size = 44, label, ...mascotProps }: BotAvatarPr
         color={bot.color}
         size={size}
         label={label ?? bot.name}
+        name={bot.name}
       />
     );
   }
