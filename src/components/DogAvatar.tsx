@@ -5,7 +5,7 @@ import { mouthGeometry, nosePath, round, tonguePath } from "./dog-geometry";
 import { blink, dogMatrix, dogMood, dogSeed, spin, type DogMood } from "./dog-motion";
 import { BROWED, faceGain } from "./dog-acting";
 import { RIGS, rigFor, SPARKS } from "./dog-rig";
-import { dogStage, DogActor, POPPERS, snoozeGlyph, type FaceSetup, type Popper } from "./dog-stage";
+import { dogStage, DogActor, POPPERS, type FaceSetup, type Popper } from "./dog-stage";
 import "./dog-avatar.css";
 
 export { BREEDS, DOG_BREEDS, dogMood, nosePath, type BreedLook, type DogBreed, type DogMood };
@@ -53,11 +53,10 @@ export interface DogFaceProps {
   name?: string;
   gaze?: { x?: number; y?: number };
   paused?: boolean;
-  sleep?: boolean;
 }
 
 export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogFace(
-  { look, breed, color, mood = "rest", size = 44, title, name, gaze, paused = false, sleep = false },
+  { look, breed, color, mood = "rest", size = 44, title, name, gaze, paused = false },
   ref,
 ) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -70,10 +69,8 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
     rig,
     gain: faceGain(size),
     seed: dogSeed(name ?? title ?? ""),
-    size,
     look: { x: nudge(gaze?.x), y: nudge(gaze?.y) },
     live,
-    sleep: sleep && live,
   };
   useLayoutEffect(() => {
     if (!svg.current) return;
@@ -139,10 +136,6 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
     );
   };
   const mouth = mouthGeometry(look);
-  const snooze = (second: boolean) => {
-    const glyph = snoozeGlyph(size, second);
-    return <path data-part={second ? "z-2" : "z-1"} d={glyph.d} strokeWidth={glyph.width} opacity="0" />;
-  };
 
   return (
     <svg
@@ -225,12 +218,6 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
           <path className={index % 2 === 0 ? "ld-t-fur" : "ld-t-shade"} d={SPARK_PATH} />
         </g>
       ))}
-      {setup.sleep && (
-        <g className="ld-dog-snooze" fill="none" strokeLinecap="round" strokeLinejoin="round">
-          {snooze(false)}
-          {snooze(true)}
-        </g>
-      )}
     </svg>
   );
 });
@@ -252,6 +239,6 @@ export const BreedAvatar = forwardRef<BreedAvatarHandle, BreedAvatarProps>(funct
 ) {
   return (
     <DogFace ref={ref} look={BREEDS[breed] ?? BREEDS.dog} breed={breed} color={color} mood={dogMood(state)} size={size}
-      title={title} name={name ?? title ?? undefined} gaze={gaze} paused={paused} sleep={state === "sleeping"} />
+      title={title} name={name ?? title ?? undefined} gaze={gaze} paused={paused} />
   );
 });

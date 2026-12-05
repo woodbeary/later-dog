@@ -28,8 +28,8 @@ export function WakingDog({ color, bodyId, size = 76, waking }: DogLook & { waki
     <span
       aria-hidden="true"
       data-dog-state={state}
-      className="relative inline-flex shrink-0"
-      style={{ width: size, height: size }}
+      className={cn("relative inline-flex shrink-0", !waking && "dog-snooze")}
+      style={{ width: size, height: size, fontSize: Math.max(7, Math.round(size * 0.42)) }}
     >
       <DogAvatar color={color} bodyId={bodyId} state={state} size={size} trackPointer={false} />
     </span>

@@ -21,21 +21,9 @@ export function dogMood(state: DogState | undefined): DogMood {
   return (state && MOODS[state]) ?? "rest";
 }
 
-export const dogMotionTiming = { snooze: 3000, snoozeDelay: 1500, blend: 420, gaze: 120 } as const;
+export const dogMotionTiming = { blend: 420, gaze: 120 } as const;
 
 export const BLEND_OVERSHOOT = 1.1;
-
-function bezier(progress: number, x1: number, x2: number, y1: number, y2: number): number {
-  if (progress <= 0 || progress >= 1) return progress;
-  let low = 0, high = 1, t = progress;
-  for (let i = 0; i < 10; i += 1) {
-    const x = 3 * (1 - t) ** 2 * t * x1 + 3 * (1 - t) * t ** 2 * x2 + t ** 3;
-    if (x < progress) low = t;
-    else high = t;
-    t = (low + high) / 2;
-  }
-  return 3 * (1 - t) ** 2 * t * y1 + 3 * (1 - t) * t ** 2 * y2 + t ** 3;
-}
 
 export function clampUnit(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value;
@@ -75,13 +63,6 @@ export function dogSeed(name: string): number {
     h = Math.imul(h, 0x01000193) >>> 0;
   }
   return h % 9973;
-}
-
-export function snoozePose(phase: number, second: boolean, moving: boolean) {
-  if (!moving) return { opacity: second ? 0.6 : 0.8, x: second ? 0.45 : 0, y: second ? -0.5 : 0.15, scale: 1 };
-  const drift = bezier(phase, 0, 0.58, 0, 1);
-  const opacity = phase <= 0.2 ? 0.9 * bezier(phase / 0.2, 0, 0.58, 0, 1) : 0.9 * (1 - bezier((phase - 0.2) / 0.8, 0, 0.58, 0, 1));
-  return { opacity, x: 0.45 * drift, y: 0.35 - 1.1 * drift, scale: 0.6 + 0.45 * drift };
 }
 
 export const ACT_KEYS = ["x", "lift", "stretch", "grow", "roll", "spin", "yaw", "pitch", "gazeX", "gazeY", "open", "lid", "wink", "browLeft", "browRight", "earLeft", "earRight", "earLift", "sniff", "mouth", "tongue", "pop", "smear", "whirl", "sweat", "spark"] as const;

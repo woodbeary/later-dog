@@ -1,5 +1,5 @@
 import { amplify, liveAct, lookAt, mixAct, moodAct, mountedSince, type Beat } from "./dog-acting";
-import { blendAmount, dogMotionTiming, snoozePose, type DogAct, type DogMood, type Move } from "./dog-motion";
+import { blendAmount, dogMotionTiming, type DogAct, type DogMood, type Move } from "./dog-motion";
 import { dogMatrices, MARK, SPARKS, type DogMatrices, type DogRig } from "./dog-rig";
 
 export interface StageHost {
@@ -13,18 +13,13 @@ export interface FaceSetup {
   rig: DogRig;
   gain: number;
   seed: number;
-  size: number;
   look: { x: number; y: number };
   live: boolean;
-  sleep: boolean;
 }
-
-export type SnoozeLook = ReturnType<typeof snoozePose>;
 
 export interface FaceFrame {
   matrices: DogMatrices;
   popper: DogMood;
-  snooze: readonly [SnoozeLook, SnoozeLook] | null;
 }
 
 interface Clock {
@@ -47,34 +42,8 @@ function pops(mood: DogMood): boolean {
   return (POPPERS as readonly DogMood[]).includes(mood);
 }
 
-export const SNOOZE_LAYOUT = [
-  { font: 1, top: 0.2, right: 0.55 },
-  { font: 0.75, top: 0.15, right: 0.4125 },
-] as const;
-
-export function snoozeUnits(size: number): number {
-  return (Math.max(7, Math.round(size * 0.42)) * 100) / size;
-}
-
-export function snoozeSpot(size: number, second: boolean) {
-  const units = snoozeUnits(size);
-  const layout = SNOOZE_LAYOUT[second ? 1 : 0];
-  const font = units * layout.font;
-  const right = 100 + units * layout.right;
-  const top = -units * layout.top;
-  return { font, x: right, y: top + 0.8 * font, cx: right - 0.27 * font, cy: top + 0.5 * font, step: units * layout.font };
-}
-
 function fixed(value: number): number {
   return Math.round(value * 1000) / 1000;
-}
-
-export function snoozeGlyph(size: number, second: boolean): { d: string; width: number } {
-  const spot = snoozeSpot(size, second);
-  const halfWidth = 0.2 * spot.font, halfHeight = 0.22 * spot.font;
-  const left = fixed(spot.cx - halfWidth), right = fixed(spot.cx + halfWidth);
-  const top = fixed(spot.cy - halfHeight), bottom = fixed(spot.cy + halfHeight);
-  return { d: `M${left} ${top}H${right}L${left} ${bottom}H${right}`, width: fixed(0.12 * spot.font) };
 }
 
 const transforms = new WeakMap<Element, string>();
@@ -119,7 +88,7 @@ function slice(all: readonly number[], index: number): [number[], number] {
   return [all.slice(at, at + 6), all[at + 6]];
 }
 
-export function paintFace(parts: Parts, frame: FaceFrame, size: number) {
+export function paintFace(parts: Parts, frame: FaceFrame) {
   const { matrices } = frame;
   for (const [part, key] of Object.entries(MATRIX_PARTS)) {
     for (const element of parts.get(part) ?? []) put(element, matrices[key]);
@@ -136,11 +105,6 @@ export function paintFace(parts: Parts, frame: FaceFrame, size: number) {
     const [matrix, opacity] = slice(matrices.sparks, index);
     for (const element of parts.get(`spark-${index}`) ?? []) put(element, matrix, opacity);
   }
-  frame.snooze?.forEach((look, index) => {
-    const spot = snoozeSpot(size, index === 1);
-    const tx = look.x * spot.step, ty = look.y * spot.step, k = look.scale;
-    for (const element of parts.get(`z-${index + 1}`) ?? []) put(element, [k, 0, 0, k, tx + spot.cx * (1 - k), ty + spot.cy * (1 - k)], look.opacity);
-  });
 }
 
 function beatEnd(moves: readonly Move[]): number {
@@ -217,14 +181,13 @@ export class DogActor {
   }
 
   draw(time: number) {
-    paintFace(this.parts, this.frame(time), this.setup.size);
+    paintFace(this.parts, this.frame(time));
   }
 
   frame(time: number): FaceFrame {
-    const { rig, gain, look, sleep, live } = this.setup;
+    const { rig, gain, look, live } = this.setup;
     if (this.stage.reduced) {
-      const snooze = sleep ? ([snoozePose(0, false, false), snoozePose(0, true, false)] as const) : null;
-      return { matrices: dogMatrices(amplify(lookAt(moodAct(this.shown), look.x, look.y), gain), this.shown, rig), popper: this.shown, snooze };
+      return { matrices: dogMatrices(amplify(lookAt(moodAct(this.shown), look.x, look.y), gain), this.shown, rig), popper: this.shown };
     }
     this.beats = this.beats.filter((one) => time - one.at < beatEnd(one.moves));
     if (this.leaving && time - this.changedAt >= dogMotionTiming.blend) this.leaving = null;
@@ -233,8 +196,7 @@ export class DogActor {
     this.gaze = { x: this.gaze.x + (look.x - this.gaze.x) * step, y: this.gaze.y + (look.y - this.gaze.y) * step };
     this.gazeAt = time;
     const shown = amplify(lookAt(values, this.gaze.x, this.gaze.y), gain);
-    const snooze = sleep && this.clock ? this.snooze(time) : null;
-    return { matrices: dogMatrices(shown, this.shown, rig), popper, snooze };
+    return { matrices: dogMatrices(shown, this.shown, rig), popper };
   }
 
   private blended(time: number): { values: DogAct; popper: DogMood } {
@@ -243,12 +205,6 @@ export class DogActor {
     if (!leaving || time - this.changedAt >= dogMotionTiming.blend) return { values: target, popper: this.shown };
     const from = leaving.frozen ?? (leaving.clock ? liveAct(leaving.mood, time, leaving.clock.since, leaving.clock.startedAt, this.setup.seed, leaving.beats) : moodAct(leaving.mood));
     return { values: mixAct(from, target, blendAmount(time, this.changedAt)), popper: pops(this.shown) ? this.shown : leaving.mood };
-  }
-
-  private snooze(time: number): readonly [SnoozeLook, SnoozeLook] {
-    const cycle = dogMotionTiming.snooze;
-    const phase = (at: number) => (((at % cycle) + cycle) % cycle) / cycle;
-    return [snoozePose(phase(time), false, true), snoozePose(phase(time - dogMotionTiming.snoozeDelay), true, true)];
   }
 
   private leave(time: number) {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ACTING, actIndex, amplify, blinkLid, BROWED, faceGain, lidAt, liveAct, lookAt, mixAct, moodAct, mountedSince, PLANS, SMALL_FACE, spinsOnEntry, swapLid } from "./dog-acting";
 import { BREEDS, DOG_BREEDS } from "./dog-breeds";
-import { ACT_KEYS, blendAmount, blink, CH, dogMatrix, dogMood, dogSeed, EYE_LEAD, playMoves, pose, sameMatrix, snoozePose, spin, type Act, type ActKey, type DogAct, type DogMood } from "./dog-motion";
+import { ACT_KEYS, blendAmount, blink, CH, dogMatrix, dogMood, dogSeed, EYE_LEAD, playMoves, pose, sameMatrix, spin, type Act, type ActKey, type DogAct, type DogMood } from "./dog-motion";
 import { dogMatrices, earBase, MARK, RIGS, sparkAt, SPARKS, stillMatrices } from "./dog-rig";
 import { MOTION_FACE_MS } from "./Avatar";
 
@@ -498,14 +498,6 @@ describe("reduced motion keeps each state's face", () => {
     expect(earBase("floppy", "work", false).rotation).toBe(4);
     expect(earBase("floppy", "think", false).rotation).toBe(18);
     expect(earBase("upright", "sleep", true)).toMatchObject({ rotation: -24, y: 2 });
-  });
-
-  it("shows static, offset sleep marks without ongoing animation", () => {
-    expect(snoozePose(0.7, false, false)).toEqual({ opacity: 0.8, x: 0, y: 0.15, scale: 1 });
-    expect(snoozePose(0.7, true, false)).toEqual({ opacity: 0.6, x: 0.45, y: -0.5, scale: 1 });
-    expect(snoozePose(0, true, true).opacity).toBe(0);
-    expect(snoozePose(0.2, false, true).opacity).toBeCloseTo(0.9);
-    expect(snoozePose(1, false, true).opacity).toBe(0);
   });
 });
 

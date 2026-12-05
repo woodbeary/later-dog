@@ -201,24 +201,4 @@ describe("a dog's face on screen", () => {
     expect(dogStage().holders(dogSeed("Clover"), "think")).toBe(0);
     expect(loop.pending.size).toBe(0);
   });
-
-  it("drifts z's while it sleeps and acts, and draws none when it is still", () => {
-    const asleep = face({ mood: "sleep", sleep: true });
-    let drifted = 0;
-    for (let frame = 0; frame < 200; frame += 1) {
-      step();
-      drifted = Math.max(drifted, shown(asleep.part("z-1")), shown(asleep.part("z-2")));
-    }
-    expect(drifted).toBeGreaterThan(0.5);
-    expect(face({ mood: "sleep", sleep: true, paused: true, name: "Mabel" }).svg.querySelector("[data-part^='z-']")).toBeNull();
-  });
-
-  it("keeps its z's in view and still when reduced motion is on, drawn rather than written", async () => {
-    const asleep = face({ mood: "sleep", sleep: true });
-    document.documentElement.dataset.reducedMotion = "true";
-    await new Promise((done) => setTimeout(done, 0));
-    expect(shown(asleep.part("z-1"))).toBeCloseTo(0.8, 2);
-    expect(shown(asleep.part("z-2"))).toBeCloseTo(0.6, 2);
-    expect(asleep.svg.textContent).toBe("");
-  });
 });
