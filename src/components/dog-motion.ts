@@ -1,6 +1,8 @@
 import type { DogState } from "@/lib/mascot";
+import type { ActivityKind } from "../../shared/step-words";
 
-export type DogMood = "rest" | "wait" | "listen" | "ask" | "think" | "work" | "search" | "alert" | "happy" | "sleep" | "sad" | "angry";
+export type DogMood = "rest" | "wait" | "listen" | "ask" | "think" | "work" | "read" | "write" | "edit" | "run" | "search" | "look" | "use" | "team" | "retry" | "alert" | "happy" | "sleep" | "sad" | "angry";
+export type DogDoing = ActivityKind | "retrying";
 export type DogPose = { x: number; y: number; rotation: number; sx: number; sy: number };
 export type DogMatrix = [number, number, number, number, number, number];
 
@@ -8,7 +10,7 @@ const MOODS = {
   idle: "rest", humming: "rest", orbit: "rest", waiting: "wait",
   listening: "listen", dictating: "listen", receiving: "listen", curious: "ask",
   thinking: "think", confused: "think", suspicious: "think",
-  working: "work", writing: "work", sending: "work", uploading: "work", loading: "work", dragging: "work", progress: "work",
+  working: "work", writing: "write", sending: "work", uploading: "work", loading: "work", dragging: "work", progress: "work",
   searching: "search", radar: "search",
   alerting: "alert", notifying: "alert", scared: "alert", surprised: "alert", waking: "alert", spawning: "alert",
   happy: "happy", excited: "happy", laughing: "happy", playful: "happy", celebrate: "happy", bouncing: "happy", proud: "happy",
@@ -17,7 +19,15 @@ const MOODS = {
   angry: "angry",
 } satisfies Record<DogState, DogMood>;
 
-export function dogMood(state: DogState | undefined): DogMood {
+const DOING = {
+  thinking: "think", reading: "read", writing: "write", editing: "edit", running: "run", searching: "search",
+  web: "look", page: "read", screen: "use", computer: "use", team: "team", working: "work", retrying: "retry",
+} satisfies Record<DogDoing, DogMood>;
+
+const BUSY: readonly DogState[] = ["working", "thinking"];
+
+export function dogMood(state: DogState | undefined, doing?: DogDoing | null): DogMood {
+  if (doing && state && BUSY.includes(state)) return DOING[doing] ?? "work";
   return (state && MOODS[state]) ?? "rest";
 }
 

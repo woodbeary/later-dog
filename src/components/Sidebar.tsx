@@ -859,6 +859,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
           <BotAvatar
             bot={bot}
             state={stateForBot({ ...bot, messages: visible })}
+            doing={facts.doing}
             size={64}
             motion={mascotMotion?.kind ?? "none"}
             motionKey={mascotMotion?.nonce ?? 0}
@@ -954,6 +955,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
         <BotAvatar
           bot={bot}
           state={stateForBot({ ...bot, messages: visible })}
+          doing={facts.doing}
           size={avatarSize}
           motion={mascotMotion?.kind ?? "none"}
           motionKey={mascotMotion?.nonce ?? 0}
