@@ -11,8 +11,8 @@ file decides it: [`shared/placement.ts`](../../shared/placement.ts). A test,
 | Durable Objects (homes, coordinator dogs and chats, computer registries, task and pool lines, computers, boxes, the supervisor) | Cloudflare creates an object near the first request that reaches it, and the object never moves. A location hint on that first `get()` overrides this. | Every stub comes from `placedObject` or `placedObjectById`, which pass `locationHint: "wnam"`. A raw `idFromName`, `idFromString`, `newUniqueId`, `getByName`, `getContainer` or `getRandom` in Worker code fails the test. |
 | Containers on the `default` scheduling policy (homes `CloudHomeHost` and `CloudHomeHostLarge`, the supervisor) | Cloudflare starts each instance in "the nearest free prepared instance", which is not tied to its Durable Object, and may pick another place at every start. | Every such container in every Wrangler file carries `"constraints": { "regions": ["WNAM"] }`. The test fails on one without it. |
 | Containers on the `durable_object` scheduling policy (computers `DogComputer`, `PoolHost`, `PersonalBox`) | They run where their Durable Object runs. Cloudflare does not accept region constraints for them. | Placed through their Durable Object's hint. |
-| R2 buckets | Fixed when the bucket is created. | `laterdog-homes`, `laterdog-box-state` are in WNAM. A bucket in another place needs a new bucket and a copy. |
-| D1 databases | Fixed when the database is created. | `laterdog-control-plane`, `laterdog-composio` run in WNAM. |
+| R2 buckets | Fixed when the bucket is created. | `laterdog-homes`, `laterdog-homes-test`, `laterdog-box-state` and `laterdog-state-west` are in WNAM. The test fails on a bound bucket that is not on its list of buckets created in WNAM. |
+| D1 databases | Fixed when the database is created. | `laterdog-control-plane`, `laterdog-composio` run in WNAM. The test holds databases to the same kind of list. |
 | Worker front doors | Run at the edge nearest the caller. | Nothing to place for the home, computers, coordinator and supervisor Workers: their work happens in the Durable Objects and containers above, which are placed. The accounts and Composio Workers mostly talk to their D1 databases, which already run in WNAM, so Smart Placement would not move them for callers in the West. |
 
 ## Why the hint must be on every stub
@@ -48,6 +48,12 @@ A Durable Object cannot move. To move one, create a new object (a new name) with
 A container on the `default` policy moves at its next start once its Wrangler file has the region constraint, so a
 full `wrangler deploy` of that Worker moves it. A bucket or database moves by creating a new one in WNAM, copying, and
 switching the binding.
+
+The supervisor's state moved this way: `laterdog-state` was created in ENAM in October 2026, and its 16 objects
+(3.3 MB) were copied to `laterdog-state-west` on December 5, 2026. The supervisor reaches the bucket only through its Worker's outbound handler, so
+a Worker deploy with `--containers-rollout=none` switches it without restarting the container. Objects written to the
+old bucket between the copy and the deploy are copied again afterwards. The old bucket is kept until the supervisor
+has restored from the new one once.
 
 Deploys that restart homes or computers go through `scripts/live-deploy.mjs`, which waits until nobody is using
 them and a prepared instance waits in the target region ([live-deploys.md](live-deploys.md)). The plan for moving

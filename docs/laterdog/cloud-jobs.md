@@ -55,7 +55,7 @@ account, model, effort and computer size in the panel.
 
 Before a job's computer is deleted, the supervisor packs the computer's full event stream (`~/task/out.jsonl`, the
 stream-json Claude Code writes) with gzip, removes secrets from it, and uploads it to the same R2 bucket as the rest of
-the supervisor's state (`laterdog-state`, binding `STATE`). The upload goes through the supervisor Worker's existing
+the supervisor's state (`laterdog-state-west`, binding `STATE`). The upload goes through the supervisor Worker's existing
 outbound handler, so no new credential exists anywhere. The trace is kept when a job finishes, fails or is stopped while its computer is awake. A computer that fell asleep or
 is in an error state is kept for inspection instead of deleted, so its `out.jsonl` stays on it and no trace is uploaded.
 
@@ -157,7 +157,7 @@ Class A operation at $0.0000045, and one download is a Class B operation at $0.0
 ## Set up and check
 
 See the pull request for the exact steps. In short: redeploy the supervisor Worker (`deploy/laterdog/cloudflare`) so
-its outbound handler serves `traces/`, add the recommended R2 lifecycle rule as a backstop (`wrangler r2 bucket lifecycle add laterdog-state traces-backstop traces/ --expire-days 366`), and run one job.
+its outbound handler serves `traces/`, add the recommended R2 lifecycle rule as a backstop (`wrangler r2 bucket lifecycle add laterdog-state-west traces-backstop traces/ --expire-days 366`), and run one job.
 
 Not verified on a live deployment: that the Worker's outbound handler is reached for `traces/` writes of this size, that
 a job's `out.jsonl` packs on the real image the way the unit-tested command expects, and what a job's snapshot weighs.
