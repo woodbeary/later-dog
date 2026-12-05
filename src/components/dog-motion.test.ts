@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACTING, actIndex, amplify, blinkLid, BROWED, faceGain, lidAt, liveAct, lookAt, mixAct, moodAct, mountedSince, PLANS, SMALL_FACE, spinsOnEntry, swapLid } from "./dog-acting";
+import { ACTING, actIndex, amplify, blinkLid, BROWED, faceGain, lidAt, liveAct, lookAt, mixAct, moodAct, mountedSince, PLANS, SMALL_FACE, spinsOnEntry, swapLid, sweepAt, TURN, turned } from "./dog-acting";
 import { BREEDS, DOG_BREEDS } from "./dog-breeds";
 import { ACT_KEYS, blendAmount, blink, CH, dogMatrix, dogMood, dogSeed, EYE_LEAD, playMoves, pose, sameMatrix, spin, type Act, type ActKey, type DogAct, type DogMood } from "./dog-motion";
-import { dogMatrices, earBase, MARK, RIGS, sparkAt, SPARKS, stillMatrices } from "./dog-rig";
+import { dogMatrices, earBase, MARK, RIGS, sparkAt, SPARKS, SPHERE, stillMatrices } from "./dog-rig";
 import { MOTION_FACE_MS } from "./Avatar";
 
 const MINUTE = 60_000;
@@ -113,7 +113,7 @@ describe("dog state contract", () => {
 });
 
 describe("the dog turns its head like a ball", () => {
-  it("keeps both eyes and brows inside its head, and each brow above its eye, through every act of every state, for every breed, at life size and on a small face", () => {
+  it("keeps both eyes clear of the edge of its head, both brows inside it, and each brow above its eye, through every act of every state, for every breed, at life size and on a small face", () => {
     const frames = MOODS.flatMap((mood) => {
       const base = moodAct(mood);
       return allActs(mood).flatMap((each) =>
@@ -134,7 +134,7 @@ describe("the dog turns its head like a ball", () => {
         const shown = dogMatrices(act, mood, rig);
         for (const [side, eye, brow, x] of [["left", shown.eyeLeft, shown.browLeft, rig.eyeX], ["right", shown.eyeRight, shown.browRight, 100 - rig.eyeX]] as const) {
           const [eyeX, eyeY] = point(eye, x, rig.eyeY);
-          if (Math.abs(eyeX - 50) + look.eyes.rx * eye[0] > width(eyeY) + 0.05) outside.push(`${breed} ${mood} ${local} ms ${side} eye`);
+          if (Math.abs(eyeX - 50) + look.eyes.rx * eye[0] > width(eyeY) - SPHERE.eyeEdge + 0.05) outside.push(`${breed} ${mood} ${local} ms ${side} eye`);
           if (!browed) continue;
           const [browX, browY] = point(brow, x, rig.browY);
           if (Math.abs(browX - 50) + 1.1 * look.eyes.rx * brow[0] > width(browY) + rig.browSlack + 0.05) outside.push(`${breed} ${mood} ${local} ms ${side} brow`);
@@ -145,28 +145,45 @@ describe("the dog turns its head like a ball", () => {
     expect(outside).toEqual([]);
   });
 
-  it("carries both eyes across the face, narrows the far eye, keeps the nose and mouth inside the head at its fullest turn, and moves front ears with the face and back ears against it", () => {
+  it("turns its head without its face leaving it: the hardest turn carries the eyes about a tenth of the head across, the markings less, the whole head a little with them, front ears with the face and back ears against it", () => {
     for (const breed of DOG_BREEDS) {
       const rig = RIGS[breed];
       const look = BREEDS[breed];
       const outline = headOutline(look.head);
+      const across = 2 * halfWidth(outline, rig.eyeY);
+      const straight = stillMatrices("rest", rig);
       for (const side of [-1, 1]) {
-        const turned = dogMatrices({ ...moodAct("rest"), yaw: side * 90 }, "rest", rig);
-        expect((side > 0 ? turned.eyeRight : turned.eyeLeft)[0], `${breed} far eye narrows`).toBeLessThan(0.8);
-        const [nose] = point(turned.face, 50, rig.noseY);
-        expect(Math.abs(nose - 50) + (look.nose.w / 2) * turned.face[0], `${breed} nose`).toBeLessThanOrEqual(halfWidth(outline, look.nose.y));
-        const [mouth] = point(turned.face, 50, rig.mouthY);
-        expect(Math.abs(mouth - 50) + look.mouth.w * turned.face[0], `${breed} mouth`).toBeLessThanOrEqual(halfWidth(outline, look.mouth.y));
+        const full = dogMatrices({ ...moodAct("rest"), yaw: side * 90 }, "rest", rig);
+        const eye = side * (point(full.eyeLeft, rig.eyeX, rig.eyeY)[0] - point(straight.eyeLeft, rig.eyeX, rig.eyeY)[0]);
+        const markings = side * (point(full.surface, 50, 52)[0] - point(straight.surface, 50, 52)[0]);
+        const head = side * (full.body[4] - straight.body[4]);
+        expect(eye / across, `${breed} eye travel`).toBeGreaterThan(0.06);
+        expect(eye / across, `${breed} eye travel`).toBeLessThan(0.16);
+        expect(markings, `${breed} markings`).toBeGreaterThan(0);
+        expect(markings, `${breed} markings`).toBeLessThan(eye);
+        expect(head, `${breed} head`).toBeGreaterThan(0);
+        expect(head, `${breed} head`).toBeLessThan(markings);
+        expect((side > 0 ? full.eyeRight : full.eyeLeft)[0], `${breed} far eye narrows`).toBeLessThan(0.95);
+        const [nose] = point(full.face, 50, rig.noseY);
+        expect(Math.abs(nose - 50) + (look.nose.w / 2) * full.face[0], `${breed} nose`).toBeLessThanOrEqual(halfWidth(outline, look.nose.y));
+        const [mouth] = point(full.face, 50, rig.mouthY);
+        expect(Math.abs(mouth - 50) + look.mouth.w * full.face[0], `${breed} mouth`).toBeLessThanOrEqual(halfWidth(outline, look.mouth.y));
       }
     }
-    const turned = dogMatrices({ ...moodAct("rest"), yaw: 40 }, "rest", RIG);
+    const turnedRest = dogMatrices({ ...moodAct("rest"), yaw: 40 }, "rest", RIG);
     const straight = stillMatrices("rest", RIG);
-    const travel = point(turned.eyeLeft, RIG.eyeX, RIG.eyeY)[0] - point(straight.eyeLeft, RIG.eyeX, RIG.eyeY)[0];
-    expect(travel).toBeGreaterThan(15);
-    expect(point(turned.left, RIG.earX, RIG.earY)[0]).toBeGreaterThan(point(straight.left, RIG.earX, RIG.earY)[0]);
+    expect(point(turnedRest.left, RIG.earX, RIG.earY)[0]).toBeGreaterThan(point(straight.left, RIG.earX, RIG.earY)[0]);
     const shepherd = RIGS.shepherd;
     expect(point(dogMatrices({ ...moodAct("rest"), yaw: 40 }, "rest", shepherd).left, shepherd.earX, shepherd.earY)[0]).toBeLessThan(point(stillMatrices("rest", shepherd).left, shepherd.earX, shepherd.earY)[0]);
     expect(DOG_BREEDS.filter((breed) => RIGS[breed].front)).toEqual(["dog", "beagle", "pug", "poodle"]);
+  });
+
+  it("eases every turn into a soft limit, so a hard turn reads as a glance and a slight one is left as it is", () => {
+    expect(turned(4)).toBeCloseTo(4, 0);
+    expect(turned(90)).toBeLessThanOrEqual(TURN.most);
+    expect(turned(90)).toBeGreaterThan(turned(30));
+    expect(turned(30)).toBeGreaterThan(turned(20));
+    expect(turned(-30)).toBe(-turned(30));
   });
 
   it("looks with its eyes first and lets the head follow 90 ms later", () => {
@@ -322,8 +339,7 @@ describe("each state acts out several different things", () => {
       const before = ACT_KEYS.map(() => 0);
       playMoves(first.moves, at, now);
       playMoves(first.moves, at - sample, before);
-      const sweep = (now[CH.x] - before[CH.x] + smear.yaw * (now[CH.yaw] - before[CH.yaw]) + smear.roll * (now[CH.roll] - before[CH.roll])) / sample;
-      expect(Math.abs(sweep), `at ${at} ms`).toBeLessThan(smear.from);
+      expect(Math.abs(sweepAt(now, before)), `at ${at} ms`).toBeLessThan(smear.from);
     }
   });
 

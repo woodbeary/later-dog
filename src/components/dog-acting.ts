@@ -683,7 +683,7 @@ export function liveAct(mood: DogMood, time: number, sinceMood: number, startedA
   playBeats(beats, time, now);
   playBeats(beats, time - ACTING.sample, before);
   const { smear, whirl, take, sample } = ACTING;
-  const sweep = (now[CH.x] - before[CH.x] + smear.yaw * (now[CH.yaw] - before[CH.yaw]) + smear.roll * (now[CH.roll] - before[CH.roll])) / sample;
+  const sweep = sweepAt(now, before);
   now[CH.smear] = Math.sign(sweep) * smooth((Math.abs(sweep) - smear.from) / (smear.full - smear.from));
   now[CH.whirl] = smooth((Math.abs(wrapTurn(now[CH.spin] - before[CH.spin])) / sample - whirl.from) / (whirl.full - whirl.from));
   const since = time - sinceMood;
@@ -704,6 +704,18 @@ export function mixAct(from: DogAct, to: DogAct, amount: number): DogAct {
   mixed.spark = to.spark >= 0 ? to.spark : from.spark;
   mixed.lid = Math.max(0.04, Math.min(1.3, mixed.lid));
   return mixed;
+}
+
+export const TURN = { most: 14 } as const;
+
+export function turned(degrees: number, limit: number = TURN.most): number {
+  const most = Math.min(limit, TURN.most);
+  return most * Math.tanh(degrees / most);
+}
+
+export function sweepAt(now: readonly number[], before: readonly number[]): number {
+  const { smear, sample } = ACTING;
+  return (now[CH.x] - before[CH.x] + smear.yaw * (turned(now[CH.yaw]) - turned(before[CH.yaw])) + smear.roll * (now[CH.roll] - before[CH.roll])) / sample;
 }
 
 export const SMALL_FACE = { full: 56, most: 1.3 } as const;

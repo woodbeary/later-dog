@@ -1,5 +1,5 @@
 import { BREEDS, DOG_BREEDS, type BreedLook, type DogBreed, type EarKind } from "./dog-breeds";
-import { amplify, moodAct } from "./dog-acting";
+import { amplify, moodAct, TURN, turned } from "./dog-acting";
 import { mouthGeometry } from "./dog-geometry";
 import { backOut, dogMatrix, smooth, type DogAct, type DogMatrix, type DogMood, type DogPose } from "./dog-motion";
 
@@ -39,7 +39,7 @@ export interface DogMatrices {
   sparks: number[];
 }
 
-export const SPHERE = { center: [50, 52], tall: 26, surface: 0.75, ears: 9, frontEars: 3, frontFold: 0.3, rise: 18, earRise: 6, maxYaw: 48, maxPitch: 30, far: 0.16, edge: 1.2, gaze: [3.6, 3], narrow: 0.6, flatten: 0.5, sniff: [0.8, 0.05], browReach: 1.1, browStroke: 1.1, browGap: 1.5 } as const;
+export const SPHERE = { center: [50, 52], tall: 26, surface: 0.6, drift: 6, ears: 9, frontEars: 3, frontFold: 0.3, rise: 18, earRise: 6, maxPitch: 30, far: 0.16, edge: 1.2, eyeEdge: 3.5, browEdge: 2.6, gaze: [3.6, 3], narrow: 0.6, flatten: 0.5, sniff: [0.8, 0.05], browReach: 1.1, browStroke: 1.1, browGap: 1.5 } as const;
 
 export const OUTLINE = { from: -30, step: 2, count: 32, samples: 16 } as const;
 
@@ -134,9 +134,9 @@ export function reachAt(widths: readonly number[], eyeY: number, y: number): num
 
 export function turnLimit(eyes: Pick<BreedLook["eyes"], "x" | "rx">, reach: number): number {
   const offset = 50 - eyes.x;
-  for (let degrees = SPHERE.maxYaw; degrees > 8; degrees -= 1) {
+  for (let degrees = TURN.most; degrees > 8; degrees -= 1) {
     const [shift, scale] = around(offset, (degrees * Math.PI) / 180, reach);
-    if (offset + shift + eyes.rx * scale <= reach - SPHERE.edge) return degrees;
+    if (offset + shift + eyes.rx * scale <= reach - SPHERE.eyeEdge) return degrees;
   }
   return 8;
 }
@@ -194,7 +194,7 @@ function browAt(rig: DogRig, x: number, y: number, half: number, floor: number):
     lowered = Math.max(y, Math.min(floor, rig.eyeY + OUTLINE.from + (index === 0 ? 0 : index - 1 + part) * OUTLINE.step));
     break;
   }
-  return [keepIn(x, half, reachAt(rig.widths, rig.eyeY, lowered) - SPHERE.edge + rig.browSlack), lowered];
+  return [keepIn(x, half, reachAt(rig.widths, rig.eyeY, lowered) - SPHERE.browEdge + rig.browSlack), lowered];
 }
 
 export function sparkAt(index: number, spark: number): number[] {
@@ -215,13 +215,13 @@ function mark(list: number[], matrix: DogMatrix, opacity: number) {
 }
 
 export function dogMatrices(act: DogAct, mood: DogMood, rig: DogRig): DogMatrices {
-  const yaw = (clamp(act.yaw, -rig.turn, rig.turn) * Math.PI) / 180;
+  const yaw = (turned(act.yaw, rig.turn) * Math.PI) / 180;
   const pitch = (clamp(act.pitch, -SPHERE.maxPitch, SPHERE.maxPitch) * Math.PI) / 180;
   const [cx, cy] = SPHERE.center;
   const stretch = Math.max(0.5, act.stretch);
   const squash = dogMatrix({ x: 0, y: 0, rotation: 0, sx: act.grow / Math.sqrt(stretch), sy: act.grow * stretch }, PIVOT.squash[0], PIVOT.squash[1]);
   const spun = chain(dogMatrix({ x: 0, y: 0, rotation: act.spin, sx: 1, sy: 1 }, PIVOT.spin[0], PIVOT.spin[1]), squash);
-  const body = chain(dogMatrix({ x: act.x, y: -act.lift, rotation: act.roll, sx: 1, sy: 1 }, PIVOT.roll[0], PIVOT.roll[1]), spun);
+  const body = chain(dogMatrix({ x: act.x + SPHERE.drift * Math.sin(yaw), y: -act.lift, rotation: act.roll, sx: 1, sy: 1 }, PIVOT.roll[0], PIVOT.roll[1]), spun);
   const [leftShift, leftScale] = around(rig.eyeX - cx, yaw, rig.eyeReach);
   const [rightShift, rightScale] = around(cx - rig.eyeX, yaw, rig.eyeReach);
   const [turnedUp, flat] = around(rig.eyeY - cy, -pitch, SPHERE.tall);
@@ -233,7 +233,7 @@ export function dogMatrices(act: DogAct, mood: DogMood, rig: DogRig): DogMatrice
   const noseRise = -SPHERE.rise * Math.sin(pitch) - SPHERE.sniff[0] * act.sniff;
   const gazeX = SPHERE.gaze[0] * clamp(act.gazeX, -1.3, 1.3);
   const gazeY = -SPHERE.gaze[1] * clamp(act.gazeY, -1.3, 1.3);
-  const eyeRoom = reachAt(rig.widths, rig.eyeY, rig.eyeY + rise + gazeY) - SPHERE.edge;
+  const eyeRoom = reachAt(rig.widths, rig.eyeY, rig.eyeY + rise + gazeY) - SPHERE.eyeEdge;
   const leftEye = keepIn(rig.eyeX + leftShift + gazeX, rig.eyeRx * leftScale * act.open, eyeRoom) - rig.eyeX;
   const rightEye = keepIn(100 - rig.eyeX + rightShift + gazeX, rig.eyeRx * rightScale * act.open, eyeRoom) - (100 - rig.eyeX);
   const browUp = rig.browY + rise + 0.5 * gazeY;
