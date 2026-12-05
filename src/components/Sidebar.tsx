@@ -35,7 +35,7 @@ import { avatarCropRadius, botAvatarProfile } from "../../shared/bot-avatar";
 import { isPersistentQuestionCard } from "../../shared/ask-question";
 import { peerLine } from "@/lib/peer-message";
 
-import { BotAvatar } from "./Avatar";
+import { BotAvatar, drawsFace } from "./Avatar";
 import { stateForBot } from "@/lib/mascot";
 import { cn } from "@/lib/cn";
 import { PaneErrorLine } from "./PaneErrorLine";
@@ -126,6 +126,10 @@ function preview(bot: Bot, visible: Message[], instances: InstanceInfo[], showTo
   if (bot.activity === "waiting-on-you") return waitingLine(visible);
   if (bot.waitingForTeammates) return waitingOnPreview(bot.waitingOn);
   if (bot.busy) return t("sidebar.preview.working");
+  return latestLine(bot, visible, instances, showToolCalls);
+}
+
+function latestLine(bot: Bot, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): string {
   const last = lastShownRow(visible, showToolCalls);
   if (!last) return "";
   if (last.kind === "options" && last.card) {
@@ -161,7 +165,7 @@ function RowDot({ kind, ring, className }: { kind: RowDotKind | null; ring: stri
   );
 }
 
-type RowLine = { text: string; tone: "plain" | "ask" | "helper"; status: boolean };
+type RowLine = { text: string; tone: "plain" | "ask" | "helper"; status: boolean; spoken?: string };
 
 function rowLine(bot: Bot, facts: DogRowFacts, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): RowLine {
   if (facts.waiting) return { text: waitingLine(visible), tone: "ask", status: true };
@@ -169,7 +173,10 @@ function rowLine(bot: Bot, facts: DogRowFacts, visible: Message[], instances: In
   if (facts.working) {
     const kind = currentTaskBot(bot).work?.kind;
     const step = activeLocale().startsWith("en") ? facts.step : null;
-    return { text: (kind && kind !== "running" ? facts.work : null) ?? step ?? t("sidebar.preview.working"), tone: "plain", status: true };
+    const said = (kind && kind !== "running" ? facts.work : null) ?? step ?? t("sidebar.preview.working");
+    const latest = facts.doing === "thinking" && said === step && drawsFace(bot) ? latestLine(bot, visible, instances, showToolCalls) : "";
+    if (latest) return { text: latest, tone: "plain", status: false, spoken: said };
+    return { text: said, tone: "plain", status: true };
   }
   if (facts.work) return { text: facts.work, tone: "plain", status: true };
   if (facts.teammates) return { text: t("sidebar.preview.waitingOnTeammate"), tone: "plain", status: true };
@@ -828,7 +835,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
       data-sidebar-bot-row={bot.id}
       data-sidebar-unread={unread ? "" : undefined}
       aria-current={selected ? "page" : undefined}
-      aria-label={`${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${line.status ? ` · ${line.text}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`}
+      aria-label={`${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${line.status ? ` · ${line.text}` : line.spoken ? ` · ${line.spoken}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`}
       title={bot.name}
       draggable={Boolean(onPinDrop)}
       onDragStart={(event) => {
@@ -1033,7 +1040,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           !renaming
             ? deleting
               ? t("sidebar.bot.deletingAria", { name: bot.name })
-              : `${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${onLiveCall ? ` · ${t("call.live.badge")}` : ""}${line.status ? ` · ${line.text}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`
+              : `${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${onLiveCall ? ` · ${t("call.live.badge")}` : ""}${line.status ? ` · ${line.text}` : line.spoken ? ` · ${line.spoken}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`
             : undefined
         }
         aria-busy={deleting || undefined}
