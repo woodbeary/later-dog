@@ -396,6 +396,24 @@ export function blinkLid(time: number, seed: number, slow: boolean): number {
   return Math.min(lidAt(at), pick(slot, seed, 3) < twice ? lidAt(at - again) : 1);
 }
 
+export const CALM_BLINK = { every: 5400, length: ACTING.blink.close + ACTING.blink.shut + ACTING.blink.open } as const;
+
+function calmAt(time: number): number {
+  return ((time % CALM_BLINK.every) + CALM_BLINK.every) % CALM_BLINK.every;
+}
+
+export function calmBlinking(time: number): boolean {
+  return calmAt(time) < CALM_BLINK.length;
+}
+
+export function nextCalmBlink(time: number): number {
+  return Math.ceil(time / CALM_BLINK.every) * CALM_BLINK.every;
+}
+
+export function calmLid(mood: DogMood, time: number): number {
+  return STEADY_EYES.includes(mood) ? 1 : lidAt(calmAt(time));
+}
+
 export function swapLid(sinceMood: number): number {
   const { length, peak } = ACTING.swap;
   if (sinceMood <= 0 || sinceMood >= length) return 1;

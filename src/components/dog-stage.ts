@@ -1,4 +1,4 @@
-import { amplify, liveAct, lookAt, mixAct, moodAct, mountedSince, type Beat } from "./dog-acting";
+import { amplify, calmBlinking, calmLid, liveAct, lookAt, mixAct, moodAct, mountedSince, nextCalmBlink, type Beat } from "./dog-acting";
 import { blendAmount, dogMotionTiming, type DogAct, type DogMood, type Move } from "./dog-motion";
 import { dogMatrices, MARK, SPARKS, type DogMatrices, type DogRig } from "./dog-rig";
 
@@ -6,6 +6,8 @@ export interface StageHost {
   now(): number;
   request(run: () => void): number;
   cancel(handle: number): void;
+  later(run: () => void, ms: number): ReturnType<typeof setTimeout>;
+  clearLater(handle: ReturnType<typeof setTimeout>): void;
 }
 
 export interface FaceSetup {
@@ -15,6 +17,7 @@ export interface FaceSetup {
   seed: number;
   look: { x: number; y: number };
   live: boolean;
+  acting: boolean;
 }
 
 export interface FaceFrame {
@@ -137,17 +140,18 @@ export class DogActor {
     this.setup = setup;
     this.parts = faceParts(this.face);
     const moodChanged = setup.mood !== this.shown;
-    if (setup.live && (!this.clock || setup.seed !== before.seed)) {
+    const acting = setup.live && setup.acting;
+    if (acting && (!this.clock || setup.seed !== before.seed)) {
       if (moodChanged) this.leave(time);
       if (this.clock) this.stage.drop(before.seed, this.shown);
       this.shown = setup.mood;
       this.clock = this.stage.hold(setup.seed, setup.mood, time, moodChanged);
-    } else if (setup.live && moodChanged) {
+    } else if (acting && moodChanged) {
       this.leave(time);
       this.stage.drop(before.seed, this.shown);
       this.shown = setup.mood;
       this.clock = this.stage.hold(setup.seed, setup.mood, time, true);
-    } else if (!setup.live && (this.clock || moodChanged)) {
+    } else if (!acting && (this.clock || moodChanged)) {
       this.leave(time);
       if (this.clock) this.stage.drop(before.seed, this.shown);
       this.clock = null;
@@ -169,8 +173,13 @@ export class DogActor {
     this.stage.track(this);
   }
 
+  calm(): boolean {
+    return this.setup.live && !this.setup.acting;
+  }
+
   needsTicks(): boolean {
-    return this.seen && !this.stage.reduced && (this.clock !== null || this.leaving !== null);
+    if (!this.seen || this.stage.reduced) return false;
+    return this.clock !== null || this.leaving !== null || (this.calm() && calmBlinking(this.stage.host.now()));
   }
 
   dispose() {
@@ -191,7 +200,9 @@ export class DogActor {
     }
     this.beats = this.beats.filter((one) => time - one.at < beatEnd(one.moves));
     if (this.leaving && time - this.changedAt >= dogMotionTiming.blend) this.leaving = null;
-    const { values, popper } = this.blended(time);
+    const blended = this.blended(time);
+    const values = this.calm() ? { ...blended.values, lid: blended.values.lid * calmLid(this.shown, time) } : blended.values;
+    const popper = blended.popper;
     const step = live ? 1 - Math.exp(-Math.max(0, time - this.gazeAt) / dogMotionTiming.gaze) : 1;
     this.gaze = { x: this.gaze.x + (look.x - this.gaze.x) * step, y: this.gaze.y + (look.y - this.gaze.y) * step };
     this.gazeAt = time;
@@ -228,6 +239,7 @@ export class DogStage {
   private readonly watched = new Map<Element, DogActor>();
   private observer: IntersectionObserver | null = null;
   private handle: number | null = null;
+  private calmHandle: ReturnType<typeof setTimeout> | null = null;
 
   constructor(host: StageHost) {
     this.host = host;
@@ -278,6 +290,10 @@ export class DogStage {
       this.host.cancel(this.handle);
       this.handle = null;
     }
+    if (this.actors.size === 0 && this.calmHandle !== null) {
+      this.host.clearLater(this.calmHandle);
+      this.calmHandle = null;
+    }
   }
 
   track(actor: DogActor) {
@@ -303,7 +319,20 @@ export class DogStage {
 
   private schedule() {
     if (this.handle === null && this.active.size > 0) this.handle = this.host.request(this.run);
+    if (this.handle !== null || this.calmHandle !== null || this.reduced) return;
+    for (const actor of this.actors) {
+      if (!actor.seen || !actor.calm()) continue;
+      const now = this.host.now();
+      this.calmHandle = this.host.later(this.blink, Math.max(0, nextCalmBlink(now) - now));
+      return;
+    }
   }
+
+  private readonly blink = () => {
+    this.calmHandle = null;
+    for (const actor of this.actors) if (actor.calm()) this.track(actor);
+    this.schedule();
+  };
 
   private readonly run = () => {
     this.handle = null;
@@ -328,6 +357,8 @@ export function dogStage(): DogStage {
     now: () => performance.now(),
     request: (run) => requestAnimationFrame(run),
     cancel: (handle) => cancelAnimationFrame(handle),
+    later: (run, ms) => setTimeout(run, ms),
+    clearLater: (handle) => clearTimeout(handle),
   });
   const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   const refresh = () => stage.setReduced(prefersReduced(query));

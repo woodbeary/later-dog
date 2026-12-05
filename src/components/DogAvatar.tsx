@@ -53,10 +53,11 @@ export interface DogFaceProps {
   name?: string;
   gaze?: { x?: number; y?: number };
   paused?: boolean;
+  acting?: boolean;
 }
 
 export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogFace(
-  { look, breed, color, mood = "rest", size = 44, title, name, gaze, paused = false },
+  { look, breed, color, mood = "rest", size = 44, title, name, gaze, paused = false, acting = true },
   ref,
 ) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -71,6 +72,7 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
     seed: dogSeed(name ?? title ?? ""),
     look: { x: nudge(gaze?.x), y: nudge(gaze?.y) },
     live,
+    acting,
   };
   useLayoutEffect(() => {
     if (!svg.current) return;
@@ -231,14 +233,15 @@ export interface BreedAvatarProps {
   name?: string;
   gaze?: { x?: number; y?: number };
   paused?: boolean;
+  acting?: boolean;
 }
 
 export const BreedAvatar = forwardRef<BreedAvatarHandle, BreedAvatarProps>(function BreedAvatar(
-  { breed, color, state, size = 44, title, name, gaze, paused = false },
+  { breed, color, state, size = 44, title, name, gaze, paused = false, acting = true },
   ref,
 ) {
   return (
     <DogFace ref={ref} look={BREEDS[breed] ?? BREEDS.dog} breed={breed} color={color} mood={dogMood(state)} size={size}
-      title={title} name={name ?? title ?? undefined} gaze={gaze} paused={paused} />
+      title={title} name={name ?? title ?? undefined} gaze={gaze} paused={paused} acting={acting} />
   );
 });

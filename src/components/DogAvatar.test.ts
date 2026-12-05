@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BREEDS, DogFace, type BreedAvatarHandle, type DogFaceProps } from "./DogAvatar";
-import { faceGain, mountedSince, PLANS } from "./dog-acting";
+import { CALM_BLINK, faceGain, mountedSince, PLANS } from "./dog-acting";
 import { dogSeed } from "./dog-motion";
 import { RIGS, stillMatrices } from "./dog-rig";
 import { dogStage } from "./dog-stage";
@@ -191,6 +191,33 @@ describe("a dog's face on screen", () => {
     still.ref.current!.spin(700);
     still.ref.current!.blink();
     expect(loop.pending.size).toBe(0);
+  });
+
+  it("only blinks while it is awake but not acting, together with every other such face, and asks for no frames in between", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const one = face({ mood: "rest", acting: false });
+      const two = face({ mood: "rest", acting: false, name: "Mabel" });
+      const open = one.part("eye-l").getAttribute("transform");
+      expect(loop.pending.size).toBe(0);
+      expect(dogStage().holders(dogSeed("Clover"), "rest")).toBe(0);
+      const wait = CALM_BLINK.every - (loop.now % CALM_BLINK.every);
+      loop.now += wait;
+      vi.advanceTimersByTime(wait);
+      expect(loop.pending.size).toBe(1);
+      step(CALM_BLINK.length / 2);
+      const shut = one.part("eye-l").getAttribute("transform");
+      expect(shut).not.toBe(open);
+      expect(two.part("eye-l").getAttribute("transform")).toBe(shut);
+      for (let frame = 0; frame < 30 && loop.pending.size > 0; frame += 1) step();
+      expect(loop.pending.size).toBe(0);
+      expect(one.part("eye-l").getAttribute("transform")).toBe(open);
+      loop.now += 1000;
+      vi.advanceTimersByTime(1000);
+      expect(loop.pending.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lets go of its clock and the frame loop when it goes", () => {
