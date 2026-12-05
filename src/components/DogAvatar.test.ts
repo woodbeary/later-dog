@@ -212,4 +212,13 @@ describe("a dog's face on screen", () => {
     expect(drifted).toBeGreaterThan(0.5);
     expect(face({ mood: "sleep", sleep: true, paused: true, name: "Mabel" }).svg.querySelector("[data-part^='z-']")).toBeNull();
   });
+
+  it("keeps its z's in view and still when reduced motion is on, drawn rather than written", async () => {
+    const asleep = face({ mood: "sleep", sleep: true });
+    document.documentElement.dataset.reducedMotion = "true";
+    await new Promise((done) => setTimeout(done, 0));
+    expect(shown(asleep.part("z-1"))).toBeCloseTo(0.8, 2);
+    expect(shown(asleep.part("z-2"))).toBeCloseTo(0.6, 2);
+    expect(asleep.svg.textContent).toBe("");
+  });
 });

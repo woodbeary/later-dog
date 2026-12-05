@@ -69,6 +69,14 @@ function fixed(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
+export function snoozeGlyph(size: number, second: boolean): { d: string; width: number } {
+  const spot = snoozeSpot(size, second);
+  const halfWidth = 0.2 * spot.font, halfHeight = 0.22 * spot.font;
+  const left = fixed(spot.cx - halfWidth), right = fixed(spot.cx + halfWidth);
+  const top = fixed(spot.cy - halfHeight), bottom = fixed(spot.cy + halfHeight);
+  return { d: `M${left} ${top}H${right}L${left} ${bottom}H${right}`, width: fixed(0.12 * spot.font) };
+}
+
 const transforms = new WeakMap<Element, string>();
 const opacities = new WeakMap<Element, string>();
 
@@ -215,7 +223,8 @@ export class DogActor {
   frame(time: number): FaceFrame {
     const { rig, gain, look, sleep, live } = this.setup;
     if (this.stage.reduced) {
-      return { matrices: dogMatrices(amplify(lookAt(moodAct(this.shown), look.x, look.y), gain), this.shown, rig), popper: this.shown, snooze: null };
+      const snooze = sleep ? ([snoozePose(0, false, false), snoozePose(0, true, false)] as const) : null;
+      return { matrices: dogMatrices(amplify(lookAt(moodAct(this.shown), look.x, look.y), gain), this.shown, rig), popper: this.shown, snooze };
     }
     this.beats = this.beats.filter((one) => time - one.at < beatEnd(one.moves));
     if (this.leaving && time - this.changedAt >= dogMotionTiming.blend) this.leaving = null;

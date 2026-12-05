@@ -33,4 +33,4 @@
 .ld-dog-idea { fill: #f2b631; }
 .ld-dog-bang { fill: var(--color-ink); }
 .ld-dog-trail { stroke: var(--color-ink-tertiary); }
-.ld-dog-snooze { fill: var(--color-ink-secondary); font-weight: 700; }
+.ld-dog-snooze { stroke: var(--color-ink-secondary); }

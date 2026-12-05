@@ -42,8 +42,8 @@ export function SleepingDog({ size = 16, color = DEFAULT_DOG_COLOR, bodyId, clas
     <span
       data-sleeping-dog=""
       aria-hidden="true"
-      className={cn("dog-snooze relative inline-flex shrink-0", className)}
-      style={{ width: size, height: size, fontSize: Math.max(7, Math.round(size * 0.42)) }}
+      className={cn("relative inline-flex shrink-0", className)}
+      style={{ width: size, height: size }}
     >
       <DogAvatar color={color} bodyId={bodyId} state="sleeping" size={size} trackPointer={false} />
     </span>

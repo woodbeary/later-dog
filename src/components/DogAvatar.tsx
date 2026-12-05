@@ -5,7 +5,7 @@ import { mouthGeometry, nosePath, round, tonguePath } from "./dog-geometry";
 import { blink, dogMatrix, dogMood, dogSeed, spin, type DogMood } from "./dog-motion";
 import { BROWED, faceGain } from "./dog-acting";
 import { RIGS, rigFor, SPARKS } from "./dog-rig";
-import { dogStage, DogActor, POPPERS, snoozeSpot, type FaceSetup, type Popper } from "./dog-stage";
+import { dogStage, DogActor, POPPERS, snoozeGlyph, type FaceSetup, type Popper } from "./dog-stage";
 import "./dog-avatar.css";
 
 export { BREEDS, DOG_BREEDS, dogMood, nosePath, type BreedLook, type DogBreed, type DogMood };
@@ -140,8 +140,8 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
   };
   const mouth = mouthGeometry(look);
   const snooze = (second: boolean) => {
-    const spot = snoozeSpot(size, second);
-    return <text data-part={second ? "z-2" : "z-1"} x={n(spot.x)} y={n(spot.y)} fontSize={n(spot.font)} textAnchor="end" opacity="0">z</text>;
+    const glyph = snoozeGlyph(size, second);
+    return <path data-part={second ? "z-2" : "z-1"} d={glyph.d} strokeWidth={glyph.width} opacity="0" />;
   };
 
   return (
@@ -226,7 +226,7 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
         </g>
       ))}
       {setup.sleep && (
-        <g className="ld-dog-snooze">
+        <g className="ld-dog-snooze" fill="none" strokeLinecap="round" strokeLinejoin="round">
           {snooze(false)}
           {snooze(true)}
         </g>

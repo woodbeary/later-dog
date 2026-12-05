@@ -993,10 +993,12 @@ async function pass(browser: { newContext(options: unknown): Promise<{ addInitSc
   const idling = await measured(page, cdp, false, async () => {
     await page.waitForTimeout(3_000);
   });
-  const blinkSeenMs = await page.evaluate(async () => {
+  const faceMovedMs = await page.evaluate(async () => {
     const started = performance.now();
+    const drawn = () => [...document.querySelectorAll("svg.ld-dog:not([data-paused]) [data-part]")].map((part) => part.getAttribute("transform") ?? "").join("|");
+    const first = drawn();
     while (performance.now() - started < 7_000) {
-      if (document.getAnimations().some((animation) => ((animation.effect as KeyframeEffect | null)?.target as Element | null)?.classList.contains("ld-dog-blink"))) return Math.round(performance.now() - started);
+      if (drawn() !== first) return Math.round(performance.now() - started);
       await new Promise((done) => setTimeout(done, 40));
     }
     return null;
@@ -1119,7 +1121,7 @@ async function pass(browser: { newContext(options: unknown): Promise<{ addInitSc
   const memoryAfter = memory(fixture.info.pid);
   await context.close();
   return {
-    idle: { ...trim(idling), animations, blinkSeenMs },
+    idle: { ...trim(idling), animations, faceMovedMs },
     longChatOpened,
     ...(fill ? { fill } : {}),
     heapIdleMb: idle.heapMb,

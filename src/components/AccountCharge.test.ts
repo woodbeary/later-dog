@@ -88,7 +88,7 @@ describe("the sleeping dog", () => {
   it("is decoration only: hidden from screen readers, with its z's drawn rather than written", () => {
     const dog = mount(createElement(SleepingDog, { size: 20 })).firstElementChild as HTMLElement;
     expect(dog.getAttribute("aria-hidden")).toBe("true");
-    expect(dog.className).toContain("dog-snooze");
+    expect(dog.querySelectorAll("path[data-part^='z-']")).toHaveLength(2);
     expect(dog.style.width).toBe("20px");
     expect(dog.textContent).toBe("");
   });
