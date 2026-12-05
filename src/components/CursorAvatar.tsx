@@ -78,6 +78,7 @@ export const MOTION = {
   curious: { sway: [3.4, 1900], tilt: -4 },
   confused: { sway: [3, 2200] },
   bored: { pulse: [0.016, 5200], tilt: 2 },
+  waiting: { pulse: [0.016, 4800], tilt: -2 },
   proud: { bob: [1.6, 2400], pulse: [0.02, 2400] },
   shy: { pulse: [0.016, 3000], tilt: 4 },
   sad: { pulse: [0.02, 4600], tilt: 3 },
@@ -350,6 +351,7 @@ export type CursorState =
   | "curious"
   | "confused"
   | "bored"
+  | "waiting"
   | "proud"
   | "shy"
   | "sad"
@@ -457,6 +459,11 @@ export const POOLS = {
     5
   ],
   bored: [
+    0,
+    4,
+    22
+  ],
+  waiting: [
     0,
     4,
     22
@@ -638,6 +645,10 @@ const EXPR_CADENCE = {
     3500,
     6000
   ],
+  waiting: [
+    3500,
+    6000
+  ],
   proud: [
     3500,
     6000
@@ -785,6 +796,10 @@ const BLINK = {
     5500
   ],
   bored: [
+    4000,
+    8000
+  ],
+  waiting: [
     4000,
     8000
   ],

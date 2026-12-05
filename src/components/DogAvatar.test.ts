@@ -1,73 +1,215 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { BREEDS, DogFace, type DogMood } from "./DogAvatar";
+import { createRoot, type Root } from "react-dom/client";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { BREEDS, DogFace, type BreedAvatarHandle, type DogFaceProps } from "./DogAvatar";
+import { faceGain, mountedSince, PLANS } from "./dog-acting";
+import { dogSeed } from "./dog-motion";
+import { RIGS, stillMatrices } from "./dog-rig";
+import { dogStage } from "./dog-stage";
 
-const blinks = vi.hoisted(() => ({ watched: [] as Element[], forgotten: [] as Element[] }));
-vi.mock("@/lib/dog-blinks", () => ({
-  watchBlinks: (face: Element) => {
-    blinks.watched.push(face);
-    return () => { blinks.forgotten.push(face); };
-  },
-}));
+const loop = vi.hoisted(() => ({ now: 1000, next: 1, pending: new Map<number, () => void>(), sight: null as IntersectionObserverCallback | null }));
 
-const original = Object.getOwnPropertyDescriptor(Element.prototype, "getAnimations");
-afterEach(() => {
-  if (original) Object.defineProperty(Element.prototype, "getAnimations", original);
-  else Reflect.deleteProperty(Element.prototype, "getAnimations");
-  document.body.replaceChildren();
+class Sight {
+  constructor(callback: IntersectionObserverCallback) {
+    loop.sight = callback;
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeAll(() => {
+  vi.stubGlobal("IntersectionObserver", Sight);
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    const id = loop.next++;
+    loop.pending.set(id, run);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => loop.pending.delete(id));
+  vi.spyOn(performance, "now").mockImplementation(() => loop.now);
 });
 
-describe("dogs on screen at once", () => {
-  it("loop on one shared clock, so the sidebar dog and the chat dog move in step, while one-shots play from their start", () => {
-    const loop = { effect: { getTiming: () => ({ iterations: Infinity }) }, startTime: 1234 as number | null };
-    const once = { effect: { getTiming: () => ({ iterations: 1 }) }, startTime: 1234 as number | null };
-    const getAnimations = vi.fn(() => [loop, once]);
-    Object.defineProperty(Element.prototype, "getAnimations", { configurable: true, writable: true, value: getAnimations });
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    const face = (mood: DogMood) => flushSync(() => root.render(createElement(DogFace, { look: BREEDS.dog, color: "#009957", mood })));
+afterAll(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
-    face("work");
-    expect(getAnimations).toHaveBeenCalledWith({ subtree: true });
-    expect(loop.startTime).toBe(0);
-    expect(once.startTime).toBe(1234);
+const roots: Root[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) flushSync(() => root.unmount());
+  document.body.replaceChildren();
+  delete document.documentElement.dataset.reducedMotion;
+  dogStage().setReduced(false);
+  loop.pending.clear();
+});
 
-    loop.startTime = 99;
-    face("think");
-    expect(loop.startTime).toBe(0);
-    root.unmount();
+function step(ms = 16) {
+  loop.now += ms;
+  const runs = [...loop.pending.values()];
+  loop.pending.clear();
+  for (const run of runs) run();
+}
+
+function face(props: Partial<DogFaceProps> = {}, ref = createRef<BreedAvatarHandle>()) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const draw = (more: Partial<DogFaceProps> = {}) =>
+    flushSync(() => root.render(createElement(DogFace, { look: BREEDS.dog, breed: "dog", color: "#009957", name: "Clover", ...props, ...more, ref })));
+  draw();
+  const svg = host.querySelector("svg")!;
+  const part = (name: string) => svg.querySelector(`[data-part="${name}"]`)!;
+  return { svg, part, draw, ref, root };
+}
+
+const numbers = (element: Element) => (element.getAttribute("transform")?.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number);
+const shown = (element: Element) => Number(element.getAttribute("opacity") ?? "1");
+
+describe("a dog's face on screen", () => {
+  it("is drawn in its state's pose before the first frame, with every moving part placed", () => {
+    const { part, svg } = face({ mood: "think", paused: true });
+    const still = stillMatrices("think", RIGS.dog, faceGain(44));
+    expect(svg.hasAttribute("data-paused")).toBe(true);
+    numbers(part("body")).forEach((value, index) => expect(value).toBeCloseTo(still.body[index], 2));
+    numbers(part("eye-l")).forEach((value, index) => expect(value).toBeCloseTo(still.eyeLeft[index], 2));
+    numbers(part("brow-r")).forEach((value, index) => expect(value).toBeCloseTo(still.browRight[index], 2));
+    expect(shown(part("pop-think"))).toBe(0);
+    expect(loop.pending.size).toBe(0);
   });
 
-  it("joins the shared blink clock when a face is drawn, once however often it redraws, and leaves it when the face goes", () => {
-    blinks.watched.length = 0;
-    blinks.forgotten.length = 0;
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    const face = (mood: DogMood) => flushSync(() => root.render(createElement(DogFace, { look: BREEDS.dog, color: "#009957", mood })));
-
-    face("rest");
-    const drawn = container.querySelector("svg")!;
-    expect(blinks.watched).toEqual([drawn]);
-    face("work");
-    expect(blinks.watched).toEqual([drawn]);
-    expect(blinks.forgotten).toEqual([]);
-
-    flushSync(() => root.unmount());
-    expect(blinks.forgotten).toEqual([drawn]);
+  it("acts on one shared frame loop however many faces are showing", () => {
+    const one = face({ mood: "work" });
+    face({ mood: "think", name: "Mabel" });
+    expect(loop.pending.size).toBe(1);
+    const before = one.part("body").getAttribute("transform");
+    let moved = false;
+    for (let frame = 0; frame < 300; frame += 1) {
+      step();
+      expect(loop.pending.size).toBe(1);
+      moved ||= one.part("body").getAttribute("transform") !== before;
+    }
+    expect(moved).toBe(true);
   });
 
-  it("draws without the animation API", () => {
-    Reflect.deleteProperty(Element.prototype, "getAnimations");
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    flushSync(() => root.render(createElement(DogFace, { look: BREEDS.dog, color: "#009957", mood: "work" })));
-    expect(container.querySelector("svg")?.getAttribute("data-mood")).toBe("work");
-    root.unmount();
+  it("moves in step wherever the same dog is drawn, and out of step with other dogs", () => {
+    const sidebar = face({ mood: "think" });
+    for (let frame = 0; frame < 44; frame += 1) step();
+    const header = face({ mood: "think" });
+    const other = face({ mood: "think", name: "Mabel" });
+    let differs = false;
+    for (let frame = 0; frame < 400; frame += 1) {
+      step();
+      expect(header.part("body").getAttribute("transform")).toBe(sidebar.part("body").getAttribute("transform"));
+      expect(header.part("eye-l").getAttribute("transform")).toBe(sidebar.part("eye-l").getAttribute("transform"));
+      differs ||= other.part("body").getAttribute("transform") !== sidebar.part("body").getAttribute("transform");
+    }
+    expect(differs).toBe(true);
+  });
+
+  it("eases into a new state and plays its way in: the celebration leaps, spins and throws sparkles", () => {
+    const dog = face({ mood: "rest" });
+    for (let frame = 0; frame < 20; frame += 1) step();
+    dog.draw({ mood: "happy" });
+    let sparkled = 0;
+    let whirled = 0;
+    for (let frame = 0; frame < 90; frame += 1) {
+      step();
+      sparkled = Math.max(sparkled, ...Array.from({ length: 6 }, (_, index) => shown(dog.part(`spark-${index}`))));
+      whirled = Math.max(whirled, shown(dog.part("whirl")));
+    }
+    expect(sparkled).toBeGreaterThan(0.5);
+    expect(whirled).toBeGreaterThan(0.5);
+  });
+
+  it("raises the right mark over its head when startled", () => {
+    const dog = face({ mood: "rest" });
+    step();
+    dog.draw({ mood: "alert" });
+    let bang = 0;
+    let idea = 0;
+    for (let frame = 0; frame < 60; frame += 1) {
+      step();
+      bang = Math.max(bang, shown(dog.part("pop-alert")));
+      idea = Math.max(idea, shown(dog.part("pop-think")));
+    }
+    expect(bang).toBeGreaterThan(0.9);
+    expect(idea).toBe(0);
+  });
+
+  it("appears calmly when it is already in a state: no leap and no mark as it is drawn, just its pose until its first act", () => {
+    const quiet = mountedSince("alert", loop.now, dogSeed("Otis")) - loop.now + PLANS.alert.entry!.length + PLANS.alert.cycle;
+    expect(quiet).toBeGreaterThan(700);
+    const dog = face({ mood: "alert", name: "Otis" });
+    const still = stillMatrices("alert", RIGS.dog, faceGain(44));
+    for (let frame = 0; frame < 40; frame += 1) {
+      step();
+      expect(shown(dog.part("pop-alert"))).toBe(0);
+      numbers(dog.part("body")).forEach((value, index) => expect(value).toBeCloseTo(still.body[index], 2));
+    }
+  });
+
+  it("holds its pose when reduced motion is on, and stops asking for frames until it is off again", async () => {
+    const dog = face({ mood: "work" });
+    const still = stillMatrices("work", RIGS.dog, faceGain(44));
+    const posed = () => numbers(dog.part("body")).every((value, index) => Math.abs(value - still.body[index]) < 0.01);
+    for (let frame = 0; frame < 600 && posed(); frame += 1) step();
+    expect(posed()).toBe(false);
+    document.documentElement.dataset.reducedMotion = "true";
+    await new Promise((done) => setTimeout(done, 0));
+    expect(posed()).toBe(true);
+    step();
+    expect(loop.pending.size).toBe(0);
+    delete document.documentElement.dataset.reducedMotion;
+    await new Promise((done) => setTimeout(done, 0));
+    expect(loop.pending.size).toBe(1);
+  });
+
+  it("rests while scrolled out of view and picks up again when it comes back", () => {
+    const dog = face({ mood: "work" });
+    loop.sight?.([{ target: dog.svg, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    step();
+    expect(loop.pending.size).toBe(0);
+    loop.sight?.([{ target: dog.svg, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    expect(loop.pending.size).toBe(1);
+  });
+
+  it("spins and blinks on cue while it is acting, and ignores the cue when it is still", () => {
+    const dog = face({ mood: "rest" });
+    step();
+    dog.ref.current!.spin(700);
+    let whirled = 0;
+    for (let frame = 0; frame < 45; frame += 1) {
+      step();
+      whirled = Math.max(whirled, shown(dog.part("whirl")));
+    }
+    expect(whirled).toBeGreaterThan(0.5);
+    const still = face({ mood: "rest", paused: true, name: "Mabel" });
+    loop.pending.clear();
+    still.ref.current!.spin(700);
+    still.ref.current!.blink();
+    expect(loop.pending.size).toBe(0);
+  });
+
+  it("lets go of its clock and the frame loop when it goes", () => {
+    const dog = face({ mood: "think" });
+    expect(dogStage().holders(dogSeed("Clover"), "think")).toBe(1);
+    flushSync(() => dog.root.unmount());
+    roots.splice(roots.indexOf(dog.root), 1);
+    expect(dogStage().holders(dogSeed("Clover"), "think")).toBe(0);
+    expect(loop.pending.size).toBe(0);
+  });
+
+  it("drifts z's while it sleeps and acts, and draws none when it is still", () => {
+    const asleep = face({ mood: "sleep", sleep: true });
+    let drifted = 0;
+    for (let frame = 0; frame < 200; frame += 1) {
+      step();
+      drifted = Math.max(drifted, shown(asleep.part("z-1")), shown(asleep.part("z-2")));
+    }
+    expect(drifted).toBeGreaterThan(0.5);
+    expect(face({ mood: "sleep", sleep: true, paused: true, name: "Mabel" }).svg.querySelector("[data-part^='z-']")).toBeNull();
   });
 });

@@ -64,7 +64,7 @@ describe("DogAvatar decorations", () => {
       expect(markup, breed).toContain('class="ld-dog-glint"');
       expect(markup, breed).toMatch(/class="ld-dog-nose">[\s\S]*class="ld-t-ink"/);
       expect(markup, breed).toContain('class="ld-dog-mouth ld-s-ink"');
-      if (BREEDS[breed].markings?.length) expect(markup, breed).toMatch(/<g clip-path="url\(#[^)]+-head\)"><path class="ld-t-/);
+      if (BREEDS[breed].markings?.length) expect(markup, breed).toMatch(/<g clip-path="url\(#[^)]+-head\)"><g data-part="surface"><path class="ld-t-/);
     }
   });
 
