@@ -23,6 +23,7 @@ async function retrying(operation, reconnect, attempts = 6) {
       return await bounded(operation, 60_000);
     } catch (error) {
       if (attempt >= attempts) throw error;
+      console.error("History call attempt " + attempt + " failed: " + (error?.message ?? error));
       await new Promise((done) => setTimeout(done, Math.min(8000, 500 * 2 ** attempt)));
       if (attempt >= 2) await reconnect();
     }
