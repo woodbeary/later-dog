@@ -55,6 +55,19 @@ describe("a dog's row in the sidebar", () => {
     expect(row.getAttribute("aria-label")).toBe(`Juniper · ${stepPhrase(step.kind, step.id)}`);
   });
 
+  it("lets a drawn face that is thinking say so on its own: the row shows its latest words, and the label still says it is thinking", () => {
+    const thinking = { id: "run-9:thinking:2", kind: "thinking", startedAt: 1, lastActivityAt: 2 } as const;
+    const asked = [{ id: "u1", role: "user", kind: "text", text: "Plan the spring menu", at: 1 }] as Bot["messages"];
+    const resting = preview(draw(dog({ messages: asked }))).textContent;
+    const row = draw(dog({ busy: true, activity: "working", step: thinking, messages: asked }));
+    expect(preview(row).textContent).toBe(resting);
+    expect(row.getAttribute("aria-label")).toBe(`Juniper · ${stepPhrase(thinking.kind, thinking.id)}`);
+    const photo = draw(dog({ busy: true, activity: "working", step: thinking, messages: asked, avatarUrl: "/api/attachments/juniper.png", avatarCrop: "circle" } as Partial<Bot>));
+    expect(preview(photo).textContent).toBe(stepPhrase(thinking.kind, thinking.id));
+    const fresh = draw(dog({ busy: true, activity: "working", step: thinking }));
+    expect(preview(fresh).textContent).toBe(stepPhrase(thinking.kind, thinking.id));
+  });
+
   it("shows one green dot on the face for a working dog, and no animated dots", () => {
     const row = draw(dog({ busy: true, activity: "working", step, unread: true }));
     expect(dots(row).map((dot) => dot.dataset.rowDot)).toEqual(["working"]);
