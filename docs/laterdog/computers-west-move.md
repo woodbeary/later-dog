@@ -1,115 +1,105 @@
-# Moving Jacob's computers to US West without downtime (plan, not run)
+# Moving Jacob's computers to US West without downtime
 
-Written December 4, 2026, after his home moved to `sjc11`. Nothing here has been run. Where the steps come from:
+Written December 5, 2026. Nothing here has run on his account.
 
-- `cf containers applications instances list`, read at 22:34 UTC;
-- his home's own log, read with GET only;
-- the code on `claude/deploy-guard`.
+Sources:
 
-## Where his computers are
+- `cf containers applications instances list`, read at 23:50 UTC on December 4;
+- the box inventory `GET /api/laterdog/box/moves` and `GET /api/laterdog/box-screens`;
+- his home's own log, read with GET only.
+
+## Where his pieces are
 
 | Piece | Where | Needs a move? |
 |---|---|---|
-| heloc's own computer `cmp_hem5ih4kjweo` | `sin15`, Singapore | Yes. It is the only far computer. |
-| Eight dog computers (`cmp_6nb445jauf7r` …) | `pdx02`, `sjc11`, `lax08` | No |
-| Personal box `box:registry` (86 dogs' screens and work) | `dfw05`, Dallas (WNAM) | No. Dallas is about 30 ms farther from Los Angeles than the coast, and an object cannot move. |
+| Home container | `dfw01`, Dallas (WNAM), since December 4 23:07 | No: WNAM is the finest container limit. |
+| Home Durable Object | LAX | No |
+| Coordinator objects (each dog's queue, each chat's messages) | US | No |
+| 35 running dog computers | `sea10`, `pdx02`, `lax08`, `lax13`, `sjc11` | No |
+| Personal box `box:registry` (86 dogs' screens and work) | `dfw05`, Dallas | No; see "A coast box" below. |
 | Pool host (warm engines) | `lax10` | No |
-| Task computer `cmp_ozu5zkoju72w` | `dfw13`, stuck since November 28 | Separate fault: it should be retired, not moved. |
+| heloc's own computer `cmp_hem5ih4kjweo` | `sin15`, Singapore | Yes |
+| dog "new" own computer `cmp_qxht3vximrxa` | asleep; Cloudflare has no instance on record | Yes, with heloc |
+| Drawer's old computer `cmp_k3gt2yxk25k5` | asleep | No: Drawer already runs on the box. |
+| Task computer `cmp_ozu5zkoju72w` | `dfw13`, stuck since November 28 | Retire it; no move needed. |
 
-A computer runs where its Durable Object runs, and a Durable Object never moves. Moving heloc's computer means moving
-heloc onto a computer that is already in the West. The personal box is that computer, and later.dog already has the
-path: the box move copies a dog's own computer into the box and leaves the old one as it was.
+The coordinator calls are the evidence that his coordinator objects are in the US. Median wall time of the home Worker's
+calls to `/api/internal/coordinator/*`:
 
-## Why heloc's computer matters more now
+| Home container in | inbox | admission | history |
+|---|---|---|---|
+| Chennai (December 4, 22:25–22:30) | 278 ms | 274 ms | 704 ms |
+| Dallas (December 4, 23:40–23:58) | 12 ms | 9 ms | 50 ms |
 
-Folder opens for heloc, from his home's log (`folder service: Work folder … opened on …`):
+Out of the 100 computer instances Cloudflare lists, stopped ones included, only heloc's is outside WNAM.
 
-| When | Home | Computer | Median open | Steps |
-|---|---|---|---|---|
-| Dec 3–4, 11 opens before 23:00 | Chennai | Singapore | 3.0 s (2.8–3.3) | access 1.4–1.8 s, files 1.1–1.6 s |
-| Dec 4 23:11, first open after the move | San Jose | Singapore | 37.6 s | files 33.1 s, right after a restart |
-| Dec 4, box dogs, for comparison | Chennai | Dallas box | 6–7 s | files 3.3–10.1 s |
+## Folder opens before and after the home moved
 
-Chennai to Singapore was a short trip; San Jose to Singapore is not. Before anything moves, measure ten warm heloc opens
-from the new home, so the before and after numbers compare the same home. Read them from `/api/home-log` with GET only.
-
-## When it may run
-
-All of these must hold:
-
-1. `node scripts/live-deploy.mjs computers --check-only` passes. That means:
-   - nobody has written in 20 minutes;
-   - no turn is running in any home;
-   - its output is kept with the evidence.
-2. Jacob says he is away, or it is between 1 and 6 AM in Los Angeles and he has not written since midnight.
-3. heloc has no running cloud task. Check `GET /api/laterdog/jobs?bot=13e1e9d2-9beb-40c5-af8d-85a92061614b` and the
-   pool.
-4. His home's latest `manifest.json` in R2 is less than 5 minutes old. Check with
-   `cf r2 objects list --bucket-name laterdog-homes --prefix homes/85017f22…/manifest.json`.
-
-If any check fails partway, stop. Nothing has switched until step 4, so stopping is safe at any point before it.
-
-## Steps
-
-### 1. Make the West side ready before anything switches
-
-- Wake the box with a no-op: `POST /v1/box/desktops/<a box dog>/run` with `true`. This goes through the computers API
-  and starts the box if it sleeps.
-- Wait for its placement line `laterdog placement: box … colo=DFW` in `laterdog-computers` observability. This line
-  exists only once the computers Worker with the placement code is live; see "Before the move".
-- Read `GET /api/laterdog/box/moves`. It should list `cmp_hem5ih4kjweo` with its `snapshotAt` and no stored package.
-
-### 2. Copy while the old computer keeps serving
-
-Send `POST /api/laterdog/box/moves/13e1e9d2-9beb-40c5-af8d-85a92061614b/from/cmp_hem5ih4kjweo` through the home's
-owner route; it allows 20 minutes.
-
-- It packs heloc's `/home/dog` on the Singapore computer and stores the package in `laterdog-box-state`, which is in
-  WNAM.
-- It records the package's size and sha256.
-- heloc keeps running on `cmp_hem5ih4kjweo` the whole time; nothing points at the box yet.
-
-### 3. Check the new place answers before switching
-
-- `GET /api/laterdog/box/moves`: the package for `cmp_hem5ih4kjweo` must be listed with the same bytes and sha256 as
-  the move answer.
-- On the box, run a no-op for heloc and read one known file.
-
-If either fails, stop here. Nothing has switched.
-
-### 4. Switch, with the old computer kept as the way back
-
-Send `PUT /api/laterdog/box-screens/13e1e9d2-9beb-40c5-af8d-85a92061614b` with `{ "box": true, "work": true }`.
-
-- From the next turn on, heloc's browser, commands and engine run on the box.
-- The way back is the same call with `{ "box": false }`. heloc then goes back to `cmp_hem5ih4kjweo`, which wakes from
-  its own snapshot.
-- The old computer is not touched. The daily retire job deletes a moved computer only after 14 days asleep and
-  untouched. Add heloc to `RETIRE_KEEP_DOGS` if the trial should last longer.
-
-### 5. Measure
-
-- Ten warm heloc folder opens, compared with the ten measured before.
-- heloc's "first words" in `reply timing` lines.
-- `/api/health` time to first byte from Los Angeles.
-
-## Before the move: the other West pieces
-
-These ship the placement code to the other Workers. Each restarts something, so each waits for the same window and
-goes through `scripts/live-deploy.mjs` or its own check.
-
-| Deploy | What restarts | How |
+| Computer | Home in Chennai | Home in Dallas, after the restart storm |
 |---|---|---|
-| `laterdog-home` Worker with `HomesApi.activity` | Durable Objects only | `node scripts/live-deploy.mjs home --containers-rollout=none`, then check `--check-only` reads every home. |
-| `laterdog-computers` with location hints | Durable Objects; computers' containers keep running | `node scripts/live-deploy.mjs computers --containers-rollout=none`. New computers and boxes are then created in the West. |
-| `laterdog-coordinator` with location hints | Its Durable Objects; it has no containers | `wrangler deploy --config wrangler.coordinator.jsonc` in the same quiet window. |
-| `laterdog-supervisor` with the WNAM region | The supervisor container. It is not a person's home, but cloud jobs pause. | When no cloud job runs. It is already in `sjc07`. |
-| Supervisor state bucket `laterdog-state` (ENAM) | The supervisor | Create `laterdog-state-west` in WNAM, copy its 16 objects (3.3 MB), switch the binding, deploy with the supervisor. Keep the old bucket for a week. |
+| Box `cmp_box4726…` | 7.0 s median (n=6); files 4.5 s | 2.0 s; files 1.4 s |
+| Box `cmp_boxbd4d…` | 6.0 s median (n=5); files 3.6 s | 1.2 s; files 0.7 s |
+| heloc, Singapore | 3.0 s median (n=10); files 1.15 s | 3.5 s; files 2.1 s |
 
-## What this plan cannot promise
+- The `access` step fell from about 1.5 s to 0.4–0.5 s everywhere.
+- heloc's first open after the restart took 37.6 s (files 33.1 s). It came in the storm at 23:10–23:11, when 75 folder
+  calls failed. None has failed since.
+- These are single samples after the move. Read more from `/api/home-log` before and after the computers move; do not
+  create load to measure.
 
-- A Durable Object-bound computer has no prepared instances. The box is the prepared West computer for heloc, but a
-  box restart is still a cold start.
-- Cloudflare's `wnam` includes Dallas and Denver. The box stays in Dallas.
-- The way back depends on `cmp_hem5ih4kjweo`'s snapshot. It was taken at generation 2 (December 4, 22:16). Snapshots
-  live 30 days (`SNAPSHOT_LIFE_DAYS`).
+## How a computer moves: a new West object, with state carried over
+
+A computer runs beside its Durable Object, and an object never moves. later.dog already has the move for a dog's own
+computer, the box move, which 15 of his 18 dog computers have been through:
+
+1. `POST /api/laterdog/box/moves/<dog>/from/<computer>` wakes the old computer and packs the dog's `/home/dog`.
+   - It stores the package in R2 `laterdog-box-state`, which is in WNAM.
+   - It checks the stored copy's sha256 and its file, byte and link counts against the computer's, and removes the copy
+     if they differ.
+   - The old computer is not changed.
+2. The personal box restores the package when that dog starts on it.
+3. `PUT /api/laterdog/box-screens/<dog>` with `{ "box": true, "work": true }` switches the dog's browser, commands and
+   engine to the box from its next turn. `{ "box": false }` switches it back. The old computer stays asleep with its
+   own snapshot, and the daily retire job deletes it only after 14 days untouched.
+
+The box is the prepared West instance: it is already running in WNAM before anything switches. The script refuses to go
+on unless it is.
+
+### Proved on the West test home
+
+December 4, 2026, fixture pool `laterdog-claude-west-pool`, test dog `cb38c3f8`:
+
+- New computer `cmp_dndozh5l5qmd` in `lax05`. A marker file and a 2,000-line file were written to it.
+- `POST /v1/box/moves/<dog>/from/cmp_dndozh5l5qmd`: ok in 16 s, 20 files, sha256 `ad1e08c9…`, counts checked.
+- 15 s later, the box answered `run` with the marker and the 2,000 lines.
+- The box is a new object made with the West hint; it started in `lax05`. The old computer was still running and
+  unchanged.
+- Not proved there: the `box-screens` switch. The test home's server build predates that route. Jacob's home serves
+  it; `GET` answered with 86 dogs.
+
+## Jacob's commands
+
+Each one stops unless his home is idle (`/Volumes/fable-work/D4/WEST/idle-check.mjs`):
+
+- no message or typing from him for 20 minutes, from Workers observability;
+- no turn running, from his home through later.dog Dev at `127.0.0.1:8999`;
+- his home's last save less than 5 minutes old.
+
+`--check` runs only the reads.
+
+```bash
+zsh /Volumes/fable-work/D4/WEST/move-computers.sh --check
+```
+
+```bash
+zsh /Volumes/fable-work/D4/WEST/move-computers.sh
+```
+
+It moves heloc, then "new", one at a time. Before each switch it checks the idle state again and checks that the dog's
+files answer on the box. It prints the way back for each dog and logs to `/Volumes/fable-work/D4/WEST/evidence/`.
+
+## A coast box
+
+The box is in Dallas because it was made without a hint. Dallas is about 30 ms farther from Los Angeles than the coast,
+and the home container is in Dallas too. A box on the coast means new box objects (shards are separate objects) and
+moving 86 dogs' saved state onto them. That is its own change, not part of this move.
