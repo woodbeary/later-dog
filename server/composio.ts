@@ -1,4 +1,5 @@
 import { saveConfig, type AppConfig } from "./config.ts";
+import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
@@ -147,6 +148,7 @@ interface IntegrationContext {
 }
 
 let managedBrokerAccess: { url: string; token: string } | null | undefined;
+const bootBrokerToken = BOOT_CLOUD_SECRETS.LATERDOG_COMPOSIO_BROKER_TOKEN ?? process.env.LATERDOG_COMPOSIO_BROKER_TOKEN;
 
 const managedBrokerMessageSchema = z.record(z.string(), z.unknown());
 const managedBrokerToken = /^[0-9a-f]{64}$/;
@@ -195,7 +197,7 @@ export function configuredBrokerUrl(env: NodeJS.ProcessEnv = process.env): strin
 function brokerAccess(): { url: string; token: string } | null {
   if (managedBrokerAccess !== undefined) return managedBrokerAccess;
   const url = configuredBrokerUrl();
-  const token = process.env.LATERDOG_COMPOSIO_BROKER_TOKEN?.trim();
+  const token = (process.env.LATERDOG_COMPOSIO_BROKER_TOKEN ?? bootBrokerToken)?.trim();
   if (!url || !token) return null;
   if (!managedBrokerToken.test(token)) throw new Error("The connected-apps service token is invalid");
   return { url: normalizeManagedBrokerUrl(url), token };
