@@ -9,6 +9,8 @@ import { restingFor } from "@/lib/account-rests";
 import { RechargeLine, SleepingDog, rechargeProgress } from "./AccountCharge";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { plainClientError } from "@/lib/plain-client-error";
+import { wentAheadView } from "../../shared/went-ahead";
+import { WentAheadLine } from "./WentAheadLine";
 
 function CarriedAccount({ from, to, text, model }: { from: string; to: string; text: string; model?: string }) {
   const battery = useStoreSelector((state) => state.config?.accountBattery);
@@ -51,6 +53,8 @@ function ContinueWork({ handoffId, text }: { handoffId: string; text: string }) 
 export function StatusActivityRow({ message, model }: { message: Message; model?: string }) {
   const status = statusActivity(message);
   if (!status) return null;
+  const wentAhead = wentAheadView(message.tool, message.at);
+  if (wentAhead) return <WentAheadLine view={wentAhead} />;
   if (message.tool?.carry) return <CarriedAccount {...message.tool.carry} text={status.text} model={model} />;
   if (message.tool?.resume) return <ContinueWork handoffId={message.tool.resume.handoffId} text={status.text} />;
   const Icon = status.kind === "recovery" ? RefreshCw : status.kind === "progress" ? Activity : Info;

@@ -77,6 +77,11 @@
       "entrypoint": "AccountsApi"
     },
     {
+      "binding": "COMPOSIO",
+      "service": "laterdog-composio",
+      "entrypoint": "HomesApi"
+    },
+    {
       "binding": "COORDINATOR",
       "service": "laterdog-coordinator",
       "entrypoint": "CoordinatorApi"
@@ -86,6 +91,7 @@
     "HOME_HOST_SUFFIX": "-home.later.dog",
     "ADMIN_ORIGIN": "https://accounts.later.dog",
     "INCLUDED_API": "https://cloud.later.dog/v1",
+    "COMPOSIO_BROKER_URL": "https://laterdog-composio.lopez731.workers.dev",
     "CODEX_ARCHIVE_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "LARGE_HOME_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "ALWAYS_ON_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",

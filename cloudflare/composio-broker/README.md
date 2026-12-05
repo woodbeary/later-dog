@@ -8,12 +8,18 @@ MCP traffic, and returns short-lived Connect Links to the local app.
 The desktop never receives the project key. Authorization links are returned
 only on demand and are never persisted in chat messages.
 
+Cloud homes do not register over the internet. The home Worker binds this
+Worker's `HomesApi` entrypoint as `COMPOSIO` and installs each home under its
+account (`src/homes.ts`): one installation and one Composio user per account,
+with a token the home Worker derives from its own secret.
+
 Deployment for this repository:
 
 1. `pnpm broker:types`
 2. `pnpm exec wrangler d1 migrations apply laterdog-composio --remote --config cloudflare/composio-broker/wrangler.jsonc`
 3. For an existing Worker, run `pnpm exec wrangler secret put COMPOSIO_API_KEY --config cloudflare/composio-broker/wrangler.jsonc`, then `pnpm broker:deploy`.
-4. For the very first deploy, put `COMPOSIO_API_KEY=...` in the ignored `.dev.vars.production` file and run `pnpm exec wrangler deploy --config cloudflare/composio-broker/wrangler.jsonc --secrets-file .dev.vars.production`. Delete the file immediately afterward.
+4. For the very first deploy, run `pnpm broker:deploy`, then `pnpm exec wrangler secret put COMPOSIO_API_KEY --config cloudflare/composio-broker/wrangler.jsonc` with the key on stdin.
+5. Deploy the broker before any home Worker that binds `HomesApi`.
 
 Forks should create their own D1 database and rate-limit namespaces, replace
 the IDs in `wrangler.jsonc`, deploy under their own Worker name, and set
