@@ -5,6 +5,7 @@ import type { MachineAnswer } from "./box-machine";
 import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
 import { inventoryRow, moveProfile, moveRecords, retirementCheck, storedPackages, type MovableComputer } from "./box-migrate";
+import { placedObject } from "../../../../shared/placement.ts";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -99,7 +100,7 @@ export function keptOpenJson(answer: Promise<unknown>, everyMs = KEEP_OPEN_MS): 
 }
 
 export function personalBox(namespace: DurableObjectNamespace<PersonalBox>, person: string): DurableObjectStub<PersonalBox> {
-  return namespace.get(namespace.idFromName(`box:${person}`));
+  return placedObject(namespace, `box:${person}`);
 }
 
 export interface BoxOwner {
@@ -118,14 +119,14 @@ export interface BoxPlace {
 export async function boxFor(place: BoxPlace, person: string, dog: string): Promise<DurableObjectStub<PersonalBox>> {
   const directory = personalBox(place.boxes, person);
   const shard = await directory.place(dog, place.perBox ?? BOX_DOGS_PER_BOX);
-  return shard === 0 ? directory : place.boxes.get(place.boxes.idFromName(shardName(person, shard)));
+  return shard === 0 ? directory : placedObject(place.boxes, shardName(person, shard));
 }
 
 async function shards(place: BoxPlace, person: string): Promise<Array<{ shard: number; box: DurableObjectStub<PersonalBox>; dogs: number }>> {
   const placement = await personalBox(place.boxes, person).placements();
   const counts = new Map<number, number>([[0, 0]]);
   for (const shard of Object.values(placement.dogs)) counts.set(shard, (counts.get(shard) ?? 0) + 1);
-  return [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: shard === 0 ? personalBox(place.boxes, person) : place.boxes.get(place.boxes.idFromName(shardName(person, shard))) }));
+  return [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: shard === 0 ? personalBox(place.boxes, person) : placedObject(place.boxes, shardName(person, shard)) }));
 }
 
 const machineAnswer = (answer: MachineAnswer): Response => answer.bytes

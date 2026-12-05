@@ -112,6 +112,6 @@ describe("coordinator", () => {
       headers: { [CAPABILITY_CLAIMS_HEADER]: JSON.stringify(base) },
     }));
     expect(response.status).toBe(200);
-    expect(namespace.get).toHaveBeenCalledWith(`${HOME}/bot-7`);
+    expect(namespace.get).toHaveBeenCalledWith(`${HOME}/bot-7`, { locationHint: "wnam" });
   });
 });

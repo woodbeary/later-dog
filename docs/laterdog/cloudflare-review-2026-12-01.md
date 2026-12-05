@@ -20,6 +20,8 @@ deploys from. They are included here.
 | `laterdog-home-test` and `-test-driver` | `deploy/laterdog/home/wrangler.test.json`, `deploy/laterdog/home-test-driver/wrangler.json` | Staging homes at `*-hometest.later.dog` and a token-guarded driver for `test-*` accounts (finish-line.md:359). | Home: as above with R2 `laterdog-homes-test`, SSH on. Driver: service `HOMES`. Secret `DRIVER_TOKEN` | Not written in a doc | Home config test covers the image pin |
 | Edge (not a Worker) | `deploy/laterdog/edge/*.json` | Zone rate limits, managed rules, bots, AI Gateway, DNS, workers.dev checks. | n/a | `scripts/edge-apply.mjs`, with a snapshot rollback (edge.md:226-245) | `scripts/edge-apply.test.ts` |
 
+Placement (where each piece runs, and the shared US West hint every Worker uses since 2026-12-04): [placement.md](placement.md).
+
 ## Findings, most impact first
 
 1. **The home Worker's default file is not what production runs.** `deploy/laterdog/home/wrangler.jsonc:38-41` has no

@@ -1,0 +1,56 @@
+# Where later.dog runs on Cloudflare
+
+Everything later.dog runs on Cloudflare is placed in **US West** (`wnam`), close to the people who use it today. One
+file decides it: [`shared/placement.ts`](../../shared/placement.ts). A test,
+[`shared/placement.test.ts`](../../shared/placement.test.ts), fails when anything is created without it.
+
+## How each kind of piece is placed
+
+| Piece | Where its place is decided | What later.dog does |
+|---|---|---|
+| Durable Objects (homes, coordinator dogs and chats, computer registries, task and pool lines, computers, boxes, the supervisor) | Cloudflare creates an object near the first request that reaches it, and the object never moves. A location hint on that first `get()` overrides this. | Every stub comes from `placedObject` or `placedObjectById`, which pass `locationHint: "wnam"`. A raw `idFromName`, `idFromString`, `newUniqueId`, `getByName`, `getContainer` or `getRandom` in Worker code fails the test. |
+| Containers on the `default` scheduling policy (homes `CloudHomeHost` and `CloudHomeHostLarge`, the supervisor) | Cloudflare starts each instance in "the nearest free prepared instance", which is not tied to its Durable Object, and may pick another place at every start. | Every such container in every Wrangler file carries `"constraints": { "regions": ["WNAM"] }`. The test fails on one without it. |
+| Containers on the `durable_object` scheduling policy (computers `DogComputer`, `PoolHost`, `PersonalBox`) | They run where their Durable Object runs. Cloudflare does not accept region constraints for them. | Placed through their Durable Object's hint. |
+| R2 buckets | Fixed when the bucket is created. | `laterdog-homes`, `laterdog-box-state` are in WNAM. A bucket in another place needs a new bucket and a copy. |
+| D1 databases | Fixed when the database is created. | `laterdog-control-plane`, `laterdog-composio` run in WNAM. |
+| Worker front doors | Run at the edge nearest the caller. | Nothing to place for the home, computers, coordinator and supervisor Workers: their work happens in the Durable Objects and containers above, which are placed. The accounts and Composio Workers mostly talk to their D1 databases, which already run in WNAM, so Smart Placement would not move them for callers in the West. |
+
+## Why the hint must be on every stub
+
+A hint is read only on the very first `get()` that creates an object. Requests reach objects from many places: the
+person's phone at the nearest edge, a home's container calling `cloud.later.dog` from wherever that container started,
+cron triggers that run wherever Cloudflare picks, and service bindings that run in the caller's location. Before
+December 4, 2026 none of them gave a hint, so an object's place depended on which of these happened to come first.
+
+## Seeing where something runs
+
+- Each Durable Object writes one line when it wakes: `laterdog placement: <kind> <object id> colo=<XXX> hint=wnam`,
+  read from `https://www.cloudflare.com/cdn-cgi/trace`. Find them in Workers observability for `laterdog-home`,
+  `laterdog-coordinator`, `laterdog-computers` and `laterdog-supervisor`.
+- Containers: `cf containers applications instances list --application-id <id> --state active` shows each running
+  instance's `location.name` (for example `lax10`) and `location.region`.
+- Buckets: `cf r2 buckets get <name>` shows `location`. Databases: `cf d1 get <name>` shows `running_in_region`.
+
+Cloudflare's `wnam` covers Dallas (`dfw`) and Denver (`den`) as well as the coast. Measured on December 4, 2026 with a
+throwaway Worker that created objects and read their colo:
+
+- Created by code running in Asia: with no hint 13 of 13 objects stayed in Asia (KIX, NRT, HKG, SIN, ICN); with the
+  hint 13 of 13 went to the US (DFW 5, LAX 4, SJC 3, DEN 1).
+- Created by code running in Los Angeles: with no hint 42 of 42 stayed on the coast (SJC 25, LAX 17); with the hint
+  SJC 21, LAX 14, DFW 7.
+
+So the hint trades a one-in-six chance of Dallas (about 30 ms farther from Los Angeles) for never landing next to a far
+caller. Durable Objects have no narrower hint than `wnam`.
+
+## Moving something that already exists
+
+A Durable Object cannot move. To move one, create a new object (a new name) with the hint and carry its state over.
+A container on the `default` policy moves at its next start once its Wrangler file has the region constraint, so a
+full `wrangler deploy` of that Worker moves it. A bucket or database moves by creating a new one in WNAM, copying, and
+switching the binding.
+
+## Per person later
+
+`DURABLE_OBJECT_REGION` and `CONTAINER_REGIONS` are single values today. When people outside the US West use
+later.dog, the place for a person's home and computers can be chosen from that person's account at the moment the
+objects are first created, in this same file.

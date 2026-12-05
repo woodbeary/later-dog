@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { chatHistory, type ChatHistoryPort } from "./chat-history.ts";
 import { sessionTail, type SessionAppend, type SessionTailPort } from "./session-tail.ts";
 import type { HistoryChange, HistoryLeaf, HistoryRow } from "../../../../shared/history-object.ts";
+import { reportPlacement } from "../../../../shared/placement.ts";
 
 export { chatHistory, validHistoryRow, MAX_HISTORY_MESSAGE_BYTES, type ChatHistoryPort, type HistoryRow } from "./chat-history.ts";
 
@@ -108,6 +109,11 @@ export function chatQueue(sql: Sql, now: () => number = Date.now): ChatQueuePort
 }
 
 export class ChatQueue extends DurableObject implements ChatQueuePort, ChatHistoryPort, SessionTailPort {
+  constructor(...args: ConstructorParameters<typeof DurableObject>) {
+    super(...args);
+    reportPlacement(args[0], "chat");
+  }
+
   private readonly queue = chatQueue(this.ctx.storage.sql);
   private readonly history = chatHistory(this.ctx.storage.sql);
   private readonly session = sessionTail(this.ctx.storage.sql);

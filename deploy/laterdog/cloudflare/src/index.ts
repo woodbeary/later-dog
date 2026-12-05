@@ -1,4 +1,5 @@
-import { Container, ContainerProxy, getContainer } from "@cloudflare/containers";
+import { Container, ContainerProxy } from "@cloudflare/containers";
+import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
 import { DOG_BOT_ID, DOG_HEADER, dogToken } from "./dog-token";
 import { WAKEUP_BOTS_HEADER, mayHaveWakeups } from "./wakeup-hint";
 import { TRACE_PREFIX, handleTrace, sweepIfDue } from "./traces";
@@ -29,6 +30,7 @@ export class SupervisorHost extends Container<Env> {
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "supervisor");
     const envVars: Record<string, string> = {
       LATERDOG_TOKEN: env.LATERDOG_TOKEN,
       LATERDOG_BACKUP_KEY: env.LATERDOG_BACKUP_KEY,
@@ -165,12 +167,18 @@ async function lastReport(container: DurableObjectStub<SupervisorHost>): Promise
   return container.wakeupReport().catch(() => undefined);
 }
 
+const SUPERVISOR_NAME = "cf-singleton-container";
+
+function supervisorHost(env: Env): DurableObjectStub<SupervisorHost> {
+  return placedObject(env.SUPERVISOR, SUPERVISOR_NAME);
+}
+
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }
 
 async function watchdog(env: Env): Promise<void> {
-  const container = getContainer<SupervisorHost>(env.SUPERVISOR);
+  const container = supervisorHost(env);
   if (!(await container.isActive())) return;
   const headers = { authorization: `Bearer ${env.LATERDOG_TOKEN.trim()}` };
   const workspace = await remember(container, await container.fetch(new Request("https://laterdog-supervisor/v1/workspace", { headers })));
@@ -196,7 +204,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/healthz") return new Response("ok");
-    const container = getContainer<SupervisorHost>(env.SUPERVISOR);
+    const container = supervisorHost(env);
     if (url.pathname.startsWith("/v1/bridge/")) return container.fetch(request);
     const who = await caller(request, env);
     if (!who) return json({ error: "Valid supervisor token required" }, 401);

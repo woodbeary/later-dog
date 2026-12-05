@@ -8,6 +8,7 @@ import { ownerKeys } from "./owner";
 import { paidThrough, squareConfigured, subscription } from "./square";
 import { type TrialRecord, trialListing } from "./trial";
 import { PROVIDERS, type Provider, type Service, type Spend, isSpend } from "./usage-cost";
+import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
 
 const RETRY_MS = 60 * MINUTE;
 const DAY_MS = 24 * 60 * MINUTE;
@@ -82,12 +83,13 @@ function trialOf(row: Row): TrialRecord {
 const describeError = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function trials(env: Env): DurableObjectStub<TrialRegistry> {
-  return env.TRIALS.get(env.TRIALS.idFromName("trials"));
+  return placedObject(env.TRIALS, "trials");
 }
 
 export class TrialRegistry extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    reportPlacement(ctx, "trials");
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS trials (
       id TEXT PRIMARY KEY,
       key_sha256 TEXT NOT NULL UNIQUE,
@@ -521,9 +523,9 @@ export class TrialRegistry extends DurableObject<Env> {
 
   async end(id: string, options: { expiredOnly?: boolean } = {}): Promise<void> {
     if (options.expiredOnly && this.renewed(id)) return;
-    const listing = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(trialListing(id)));
+    const listing = placedObject(this.env.REGISTRY, trialListing(id));
     for (const computer of await listing.list()) {
-      const removed = await this.env.COMPUTER.get(this.env.COMPUTER.idFromName(computer.id)).remove();
+      const removed = await placedObject(this.env.COMPUTER, computer.id).remove();
       if (!removed.ok && removed.refusal.status !== 404) throw new Error(`${computer.id}: ${removed.refusal.message}`);
       await listing.remove(computer.id);
     }
