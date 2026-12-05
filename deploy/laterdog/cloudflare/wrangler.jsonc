@@ -22,7 +22,7 @@
   "exports": {
     "SupervisorHost": { "type": "durable-object", "storage": "sqlite" }
   },
-  "r2_buckets": [{ "binding": "STATE", "bucket_name": "laterdog-state" }],
+  "r2_buckets": [{ "binding": "STATE", "bucket_name": "laterdog-state-west" }],
   "services": [{ "binding": "COMPUTERS", "service": "laterdog-computers", "entrypoint": "ComputersApi" }],
   "vars": { "LATERDOG_WORKSPACE_URL": "", "TRACE_RETENTION_DAYS": "30" }
 }
