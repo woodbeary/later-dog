@@ -6,6 +6,7 @@ import type { InstanceInfo, Message } from "@/state/store";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { StatusActivityRow } from "./StatusActivityRow";
+import { groupTranscript } from "@/lib/activity-runs";
 
 const fixture = vi.hoisted(() => {
   const rest = { since: "2026-10-13T11:00:00Z", until: "2026-10-13T13:00:00Z", estimated: true };
@@ -128,6 +129,29 @@ describe("what a dog did without asking", () => {
     expect(host.querySelector("[data-went-ahead-list]")?.textContent).toBe(
       "Mac · texted DanaSaturday at 10Usually asks before anything that could send a message from your MacShell · ran git push origin claude/xWhy: Publish the fixUsually asks before it pushes code without running its checks",
     );
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it("folds nine rows written before this into one line, 9 without asking, that opens to each command once with how many times it ran", async () => {
+    const commands = [...Array<string>(6).fill("node scripts/shot-tmp.mjs"), "node scripts/probe-tmp.mjs", "node scripts/probe-tmp.mjs", "python3 -c 'print(1)'"];
+    const rows = groupTranscript([
+      { id: "ask", at: 1, role: "user", kind: "text", text: "take the screenshots again" },
+      ...commands.map((command, index) => ({ ...message({ name: `notice: Full access, so it went ahead without asking: send a message from your Mac (${command}).`, ok: true }), id: `went-${index}`, at: 2 + index })),
+    ]).flatMap((item) => (item.kind === "message" && item.message.role === "bot" ? [item.message] : []));
+    expect(rows).toHaveLength(1);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(StatusActivityRow, { message: rows[0]! })));
+    const button = host.querySelector<HTMLButtonElement>("[data-went-ahead] button")!;
+    expect(button.textContent).toBe("9 without asking");
+    await act(async () => button.click());
+    expect([...host.querySelectorAll("[data-went-ahead-list] li")].map((entry) => entry.textContent)).toEqual([
+      "send a message from your Mac×6node scripts/shot-tmp.mjs",
+      "send a message from your Mac×2node scripts/probe-tmp.mjs",
+      "send a message from your Macpython3 -c 'print(1)'",
+    ]);
     await act(async () => root.unmount());
     host.remove();
   });

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { describeRun, groupActivityRuns, groupTranscript, isFoldedStatusLine, isRecoveryActivity, planTranscript, statusActivity } from "./activity-runs";
+import { describeRun, groupActivityRuns, groupTranscript, isFoldedStatusLine, isRecoveryActivity, planTranscript, statusActivity, type TranscriptItem } from "./activity-runs";
 import type { Message } from "@/state/store";
+import { wentAheadLabel, wentAheadView, type WentAheadEntry } from "../../shared/went-ahead";
 
 let seq = 0;
 const tool = (name: string, ok = true): Message =>
@@ -442,5 +443,65 @@ describe("groupTranscript", () => {
 
     const plan = planTranscript([user, asked, resumedLook, resumed, typing, more, submitting, final]);
     expect(plan.byAnchorId.get(final.id)).toMatchObject({ label: "Worked for 10s", messages: [more] });
+  });
+});
+
+describe("what a dog did without asking", () => {
+  const person = (words: string): Message => ({ id: `p${++seq}`, at: seq, role: "user", kind: "text", text: words });
+  const before = (command: string): Message => tool(`notice: Full access, so it went ahead without asking: send a message from your Mac (${command}).`);
+  const row = (entries: WentAheadEntry[]): Message => ({ ...tool(""), tool: { name: `notice: ${wentAheadLabel(entries)}`, ok: true, wentAhead: entries } });
+  const shown = (item: TranscriptItem | undefined) => (item?.kind === "message" ? item.message : undefined);
+
+  it("folds nine rows written before this, back to back, into the first one: 9 without asking", () => {
+    const ask = person("take the screenshots again");
+    const commands = [...Array<string>(6).fill("node scripts/shot-tmp.mjs"), "node scripts/probe-tmp.mjs", "node scripts/probe-tmp.mjs", "python3 -c 'print(1)'"];
+    const nine = commands.map(before);
+    const answer = text("The screenshots are in the folder.");
+
+    const items = groupTranscript([ask, ...nine, answer]);
+    expect(items).toHaveLength(3);
+    expect(shown(items[0])).toBe(ask);
+    expect(shown(items[2])).toBe(answer);
+    const folded = shown(items[1])!;
+    expect(folded.id).toBe(nine[0]!.id);
+    const view = wentAheadView(folded.tool, folded.at)!;
+    expect(view.label).toBe("9 without asking");
+    expect(view.entries.map((entry) => entry.detail)).toEqual(commands);
+    expect(view.entries.map((entry) => entry.at)).toEqual(nine.map((message) => message.at));
+  });
+
+  it("folds eight rows that each come before a step into the first one's place, and keeps the eight steps", () => {
+    const ask = person("now chart the results");
+    const pairs = Array.from({ length: 8 }, (_, index) => [before(`node scripts/chart-${index}.mjs`), tool("Bash")] as const);
+
+    const items = groupTranscript([ask, ...pairs.flat()]);
+    expect(items.map((item) => item.kind)).toEqual(["message", "message", "run"]);
+    const folded = shown(items[1])!;
+    expect(folded.id).toBe(pairs[0]![0].id);
+    expect(wentAheadView(folded.tool, folded.at)?.label).toBe("8 without asking");
+    expect(items[2]).toEqual({ kind: "run", id: `run:${pairs[0]![1].id}`, messages: pairs.map(([, step]) => step) });
+  });
+
+  it("keeps two rows when the person writes between them", () => {
+    const ask = person("take a screenshot");
+    const first = before("node scripts/shot-tmp.mjs");
+    const again = person("once more");
+    const second = before("node scripts/shot-tmp.mjs");
+
+    expect(groupTranscript([ask, first, again, second])).toEqual([ask, first, again, second].map((message) => ({ kind: "message", message })));
+  });
+
+  it("folds rows in the new format the same way, keeping the last 40 entries", () => {
+    const ask = person("tidy the scripts folder");
+    const entries = Array.from({ length: 45 }, (_, index): WentAheadEntry => ({ tool: "Mac", action: `deleted ~/scratch/tmp-${index}.mjs`, skipped: "asks first on this Mac", at: index }));
+    const first = row(entries.slice(0, 30));
+    const step = tool("Bash");
+    const later = row(entries.slice(30));
+
+    const items = groupTranscript([ask, first, step, later]);
+    expect(items.map(shown)).toEqual([ask, expect.objectContaining({ id: first.id }), step]);
+    const folded = shown(items[1])!;
+    expect(folded.tool).toEqual({ name: "notice: 40 without asking", ok: true, wentAhead: entries.slice(5) });
+    expect(wentAheadView(folded.tool)?.label).toBe("40 without asking");
   });
 });

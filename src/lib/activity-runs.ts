@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { failedTurnCause } from "../../shared/failed-turn";
 import { localDay } from "@/lib/transcript-derivations";
 import { screenTouchingTool, toolSurfaceKind } from "../../shared/tool-surface";
+import { foldWentAhead } from "../../shared/went-ahead";
 import { plainToolLabel } from "./tool-words";
 
 export type ActivityTranscriptItem =
@@ -198,7 +199,7 @@ export function groupActivityRuns(messages: Message[]): ActivityTranscriptItem[]
 }
 
 export function groupTranscript(messages: Message[], plan: TranscriptPlan = planTranscript(messages)): TranscriptItem[] {
-  return group(messages, plan);
+  return group(foldWentAhead(messages), plan);
 }
 
 const MAX_NAMES = 3;

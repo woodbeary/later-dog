@@ -124,3 +124,17 @@ it("renders five failed handoffs as one counted row in the actual chat", () => {
   expect(markup).toContain("· 5");
   expect(markup).toContain("hover:text-danger");
 });
+
+it("shows a reply's nine rows of what the dog did without asking as one line in the actual chat", () => {
+  const commands = [...Array<string>(6).fill("node scripts/shot-tmp.mjs"), "node scripts/probe-tmp.mjs", "node scripts/probe-tmp.mjs", "python3 -c 'print(1)'"];
+  const markup = render(bot(chain([
+    { id: "ask", role: "user", kind: "text", text: "take the screenshots again", at: 1_000 },
+    ...commands.map((command, index): Omit<Message, "parentId"> => ({ id: `went-${index}`, role: "bot", kind: "activity", at: 2_000 + index,
+      tool: { name: `notice: Full access, so it went ahead without asking: send a message from your Mac (${command}).`, ok: true } })),
+    { id: "answer", role: "bot", kind: "text", text: "The screenshots are in the folder.", at: 9_000 },
+  ]), false));
+  expect(markup.match(/data-went-ahead=/g)).toHaveLength(1);
+  expect(markup).toContain("9 without asking");
+  expect(markup).not.toContain("Without asking ·");
+  expect(markup.indexOf("9 without asking")).toBeLessThan(markup.indexOf("The screenshots are in the folder."));
+});

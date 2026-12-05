@@ -1,4 +1,4 @@
-import { clipWords, wentAheadLabel, type WentAheadEntry } from "../../shared/went-ahead.ts";
+import { clipWords, MOST_WENT_AHEAD_ENTRIES, wentAheadLabel, type WentAheadEntry } from "../../shared/went-ahead.ts";
 
 export interface NeverAskFeatures {
   neverAskOnFullAccess?: boolean;
@@ -12,7 +12,6 @@ export function neverAsks(features: NeverAskFeatures | undefined, fullAccess: bo
   return fullAccess && neverAskOn(features);
 }
 
-const MOST_ENTRIES = 40;
 const SHORT = 60;
 const LONG = 600;
 
@@ -21,7 +20,7 @@ type Recent = { id: string; role: string; kind: string; tool?: { wentAhead?: Wen
 export function wentAheadRow(recent: readonly Recent[], entry: WentAheadEntry): { messageId?: string; tool: { name: string; ok: true; wentAhead: WentAheadEntry[] } } {
   const lastPerson = recent.findLastIndex((message) => message.role === "user");
   const open = recent.slice(lastPerson + 1).findLast((message) => message.kind === "activity" && Boolean(message.tool?.wentAhead));
-  const entries = [...(open?.tool?.wentAhead ?? []), entry].slice(-MOST_ENTRIES);
+  const entries = [...(open?.tool?.wentAhead ?? []), entry].slice(-MOST_WENT_AHEAD_ENTRIES);
   return { ...(open ? { messageId: open.id } : {}), tool: { name: `notice: ${wentAheadLabel(entries)}`, ok: true, wentAhead: entries } };
 }
 
