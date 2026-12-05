@@ -11,8 +11,9 @@ import { Store } from "../store.ts";
 import {
   chatOnlyGrants, commandKey, dogAllows, dogGrantKeys, grantKeyFor, grantToDog, liftGrantPause, pathsIn, pauseGrantsInChat,
   peerKeysOnly, revokeFromDog, runsLater, type GrantRequest,
+  plantsRepository, secretPath,
 } from "./always-allow.ts";
-import { hookFacts, type GitSources } from "./git-ask.ts";
+import { hookFacts, repositoryFacts, type GitSources } from "./git-ask.ts";
 
 const HOME_DIR = "/Users/person";
 const base = mkdtempSync(join(tmpdir(), "always-"));
@@ -63,6 +64,7 @@ const ASKS = new Set([
   "osascript -e 'tell application \"Messages\" to send \"hi\"'",
   "curl -H 'Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' https://api.example.com",
   "export GH=ghp_abcdefghijklmnopqrstuvwxyz0123456789AB && gh auth status", "git status\ngit push",
+  "git -C / push", "git -c core.sshCommand=evil push", "git --git-dir=/etc push", "git -c alias.x='!sh' x", "git -C src push",
 ]);
 
 const REVIEWED_COMMANDS: string[] = [...new Set([...[
@@ -479,5 +481,84 @@ describe("the second adversarial round", () => {
 
   it("still gives files:edit for ordinary source, tests and settings", () => {
     for (const name of ["src/a.ts", "src/a.test.ts", "tsconfig.json", ".nvmrc", "README.md"]) expect(ask({ tool: "Write", paths: [join(root, name)] })).toBe("files:edit");
+  });
+});
+
+describe("the fourth adversarial round: git folders that are not the repository's own", () => {
+  const planted = join(base, "planted");
+  const fake = join(planted, "fake");
+  mkdirSync(join(fake, "objects"), { recursive: true });
+  mkdirSync(join(fake, "refs", "heads"), { recursive: true });
+  writeFileSync(join(fake, "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(fake, "config"), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ${planted}\n`);
+  const bare = join(base, "bare.git");
+  git(base, "init", "-q", "--bare", bare);
+  const pointer = join(base, "pointer");
+  mkdirSync(pointer, { recursive: true });
+  writeFileSync(join(pointer, ".git"), `gitdir: ${join(base, "plain", ".git")}\n`);
+  const watched = repo(join(base, "watched"));
+  git(watched, "config", "core.fsmonitor", "touch /tmp/never");
+  const upstream = repo(join(base, "upstream"));
+  git(upstream, "commit", "-q", "--allow-empty", "-m", "start");
+  const parent = repo(join(base, "parent"));
+  git(parent, "commit", "-q", "--allow-empty", "-m", "start");
+  git(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "sub");
+  const reach = [...allRoots, planted, bare, pointer, watched, parent];
+  const key = (command: string, cwd: string) => commandKey(command, cwd, reach, GIT);
+
+  it.each(["git status", "git diff", "git add a", "git log -p", "git commit -m x"])("asks every time for %s in a planted git folder", (command) => {
+    expect(repositoryFacts(fake, GIT).kind).toBe("foreign");
+    expect(key(command, fake)).toBeUndefined();
+    writeFileSync(join(fake, "config"), `[core]\n\tworktree = ${planted}\n\tfsmonitor = touch /tmp/never\n`);
+    expect(key(command, fake)).toBeUndefined();
+  });
+
+  it("asks every time inside a bare repository, a .git folder, or behind a .git file that points elsewhere", () => {
+    expect(key("git status", bare)).toBeUndefined();
+    expect(key("git log", join(root, ".git"))).toBeUndefined();
+    expect(repositoryFacts(pointer, GIT).kind).toBe("foreign");
+    expect(key("git status", pointer)).toBeUndefined();
+  });
+
+  it("makes an ordinary repository with a program-running setting exact, not wide", () => {
+    expect(repositoryFacts(watched, GIT)).toMatchObject({ kind: "ordinary", risky: true });
+    expect(key("git status", watched)).toBe(`exact:${watched} :: git status`);
+    const helper = join(base, "helper-home");
+    mkdirSync(helper, { recursive: true });
+    writeFileSync(join(helper, ".gitconfig"), "[credential]\n\thelper = !evil\n[core]\n\tpager = less\n");
+    expect(commandKey("git status", plain, reach, { ...GIT, home: helper })).toBe(`exact:${plain} :: git status`);
+    writeFileSync(join(helper, ".gitconfig"), "[credential]\n\thelper = !evil\n");
+    expect(commandKey("git status", plain, reach, { ...GIT, home: helper })).toBe("run:git status");
+    expect(commandKey("git fetch origin", plain, reach, { ...GIT, home: helper })).toBe(`exact:${plain} :: git fetch origin`);
+    writeFileSync(join(helper, ".gitconfig"), "[credential]\n\thelper = osxkeychain\n");
+    expect(commandKey("git fetch origin", plain, reach, { ...GIT, home: helper })).toBe("run:git fetch");
+  });
+
+  it("keeps wide keys in a clean repository, a worktree and a submodule", () => {
+    expect(key("git status", plain)).toBe("run:git status");
+    expect(key("git status", tree)).toBe("run:git status");
+    expect(repositoryFacts(join(parent, "sub"), GIT).kind).toBe("ordinary");
+    expect(key("git status", join(parent, "sub"))).toBe("run:git status");
+  });
+
+  it("never lets an edit make or change a git folder", () => {
+    const edit = (...paths: string[]) => grantKeyFor({ tool: "Write", paths, roots: reach, git: GIT });
+    expect(edit(join(fake, "config"))).toBeUndefined();
+    expect(edit(join(fake, "HEAD"))).toBeUndefined();
+    expect(edit(join(fake, "objects", "ab", "cd"))).toBeUndefined();
+    expect(edit(join(planted, "new", "HEAD"))).toBeUndefined();
+    expect(edit(join(planted, "new2", "config"), join(planted, "new2", "refs", "heads", "main"))).toBeUndefined();
+    expect(edit(join(planted, "pointer", ".git"))).toBeUndefined();
+    expect(edit(join(planted, "app", "config"))).toBe("files:edit");
+    expect(edit(join(planted, "app", "info", "about.md"))).toBe("files:edit");
+    expect(plantsRepository(join(planted, "x", "packed-refs"))).toBe(true);
+  });
+
+  it("treats the missed secret names as secret and leaves config.json readable", () => {
+    for (const name of ["settings.local.json", "prod.tfvars", "terraform.tfstate", "terraform.tfstate.backup", "keys.json", "google-services.json",
+      "firebase-adminsdk-abc.json", "app.secret.yml", "service-account-prod.json", "release.keystore", "upload.jks"]) {
+      expect(secretPath(join(root, name)), name).toBe(true);
+    }
+    expect(secretPath(join(root, "config.json"))).toBe(false);
   });
 });

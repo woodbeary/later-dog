@@ -45,6 +45,27 @@ count. A hooks path set anywhere, a non-sample file in the hooks folder, a
 husky, `.githooks`, lefthook, pre-commit or simple-git-hooks file, or a hook
 manager named in `package.json` means hooks; any failure, timeout, unexpected
 answer or a folder that is not a repository is doubt, and doubt is exact.
+Every git request, wide or exact, is checked first with `git rev-parse
+--absolute-git-dir --show-toplevel` and one `git config --get-regexp` call (same
+fixed environment and timeout). The git folder must be the repository's own
+`.git`, or sit under `.git/worktrees/` or `.git/modules/` of a real repository;
+a planted folder, a bare repository, the inside of a `.git` folder or a `.git`
+file pointing anywhere else gets no key at all, and so does a git command that
+moves its repository (`cd`, `pushd`, `-C`, `-c`, `--git-dir`, `--work-tree`,
+`GIT_DIR` and friends). When git cannot be run, a folder under an ordinary `.git`
+gets exact and any other gets nothing. A wide git key also needs git to report
+none of `core.fsmonitor`, `core.pager`, `pager.*`, `core.editor`,
+`sequence.editor`, `diff.external`, `diff.*.textconv`, `diff.*.command`,
+`merge.*.driver`, `filter.*.clean|smudge|process`, `alias.*`,
+`uploadpack.packObjectsHook`, `gpg.*program`, `interactive.diffFilter`; for
+`fetch` and `pull` also none of `core.sshCommand`, `core.gitProxy`,
+`core.askPass`, `protocol.*allow`, `url.*.insteadOf`, `url.*.pushInsteadOf` and no
+credential helper other than a stock one (`osxkeychain`, `cache`, `store`,
+`manager`, `libsecret`, `wincred`). Any of them makes the command exact.
+`files:edit` never writes a `.git` file, `HEAD`, `packed-refs`, `commondir`,
+`gitdir`, a `config`/`index`/`description` beside `objects` or `refs`, or anything
+in `objects`, `refs`, `hooks`, `info`, `modules`, `worktrees` or `logs` beside a
+`HEAD`.
 `git push` is never wide: it is exact in its folder, and its card says it
 publishes this folder's commits to the remote and branch named in the command. `grep` and
 `ls` refuse options that follow links (`-R`, `--dereference-recursive`, `-L`,

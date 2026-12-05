@@ -69,18 +69,18 @@ it("asks once with Always, then answers for the dog in every chat and after a re
     const folder = (await api("GET", `/api/bots/${bot.id}/command-allowlist`)).context.cwd as string;
     const socket = await start(bot);
 
-    const first = await bash(socket, "git status");
+    const first = await bash(socket, "pwd");
     const offered = await shownCard(bot.threadId, first.id);
-    expect(offered).toMatchObject({ allowKey: "run:git status" });
+    expect(offered).toMatchObject({ allowKey: "run:pwd" });
     expect(offered.allowSession).toBeUndefined();
     await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: first.id, behavior: "allow", scope: "always" });
     expect(await first.reply).toMatchObject({ id: first.id, behavior: "allow" });
-    expect((await dog(bot.id)).alwaysAllow).toContain("run:git status");
+    expect((await dog(bot.id)).alwaysAllow).toContain("run:pwd");
     expect((await card(bot.threadId, first.id)).answerScope).toBe("always");
 
-    await answeredByHome(bot.threadId, await bash(socket, "git status"));
-    const wider = await bash(socket, "git status --exec=x");
-    expect((await shownCard(bot.threadId, wider.id)).allowKey).toBe(`exact:${folder} :: git status --exec=x`);
+    await answeredByHome(bot.threadId, await bash(socket, "pwd"));
+    const wider = await bash(socket, "pwd -P");
+    expect((await shownCard(bot.threadId, wider.id)).allowKey).toBe(`exact:${folder} :: pwd -P`);
     await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: wider.id, behavior: "deny" });
     expect(await wider.reply).toMatchObject({ behavior: "deny" });
 
@@ -121,7 +121,7 @@ it("asks once with Always, then answers for the dog in every chat and after a re
     const sibling = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Another chat" }, 201)).task;
     await api("PATCH", `/api/bots/${bot.id}/tasks/${sibling.threadId}`, { approvalMode: "ask" });
     const siblingSocket = await start(bot, sibling.threadId);
-    await answeredByHome(sibling.threadId, await bash(siblingSocket, "git status"));
+    await answeredByHome(sibling.threadId, await bash(siblingSocket, "pwd"));
     const elsewhere = await bash(siblingSocket, "make build");
     expect((await shownCard(sibling.threadId, elsewhere.id)).allowKey).not.toBe(`exact:${folder} :: make build`);
     await api("POST", `/api/threads/${sibling.threadId}/respond`, { requestId: elsewhere.id, behavior: "deny" });
@@ -140,12 +140,12 @@ it("asks once with Always, then answers for the dog in every chat and after a re
       try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1000) })).ok; } catch { return false; }
     }, { timeout: 20_000 }).toBe(true);
     const restartedSocket = await start(bot);
-    await answeredByHome(bot.threadId, await bash(restartedSocket, "git status"));
+    await answeredByHome(bot.threadId, await bash(restartedSocket, "pwd"));
 
-    await api("DELETE", `/api/bots/${bot.id}/always-allow?key=${encodeURIComponent("run:git status")}`);
-    expect((await dog(bot.id)).alwaysAllow ?? []).not.toContain("run:git status");
-    const removed = await bash(restartedSocket, "git status");
-    expect(await shownCard(bot.threadId, removed.id)).toMatchObject({ allowKey: "run:git status" });
+    await api("DELETE", `/api/bots/${bot.id}/always-allow?key=${encodeURIComponent("run:pwd")}`);
+    expect((await dog(bot.id)).alwaysAllow ?? []).not.toContain("run:pwd");
+    const removed = await bash(restartedSocket, "pwd");
+    expect(await shownCard(bot.threadId, removed.id)).toMatchObject({ allowKey: "run:pwd" });
     await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: removed.id, behavior: "deny" });
     expect(await removed.reply).toMatchObject({ behavior: "deny" });
     await stop(bot);

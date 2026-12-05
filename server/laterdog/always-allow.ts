@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
   COMPUTER_KEY, EXACT_KEY, EXACT_SPLIT, FILES_EDIT_KEY, FILES_READ_KEY, listedCommand, listedName, MAX_GRANT_KEY_BYTES, RUN_KEY,
@@ -7,7 +7,7 @@ import {
 } from "../../shared/always-allow.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { BotRecord } from "../store.ts";
-import { DEFAULT_GIT, gitRemotes, hookFacts, type GitSources } from "./git-ask.ts";
+import { DEFAULT_GIT, gitRemotes, hookFacts, repositoryFacts, type GitSources, type Repository } from "./git-ask.ts";
 import { isShellTool } from "./owner-guard.ts";
 
 export interface GrantRequest {
@@ -25,6 +25,8 @@ const SHELL_META = /[|&;<>()$`\\*?[\]{}~!#\n\r\t\0]/;
 const NEVER_KEYED = /(?:^|[^A-Za-z0-9_.-])(?:mail|mailx|sendmail|msmtp|mutt|stripe|osascript)(?:$|[^A-Za-z0-9_.-])/i;
 const DELETES = new Set(["rm", "rmdir", "unlink", "shred", "srm", "trash"]);
 const DENIED_EVERYWHERE = /^--?(?:c|exec[\w-]*|receive-pack|upload-pack|config[\w-]*|git-dir|work-tree|namespace|super-prefix|global|system|prefix|registry|userconfig|globalconfig|script-shell|node-options|output|o|e|x)(?:=|$)/i;
+const RUNS_GIT = /(?:^|[\s;&|(`"'])git(?=[\s;&|)`"']|$)/i;
+const MOVES_GIT = /(?:^|[\s;&|(])(?:cd|pushd|chdir)(?:\s|$)|(?:^|\s)-C(?:\s|$)|--git-dir|--work-tree|--git-common-dir|GIT_(?:DIR|WORK_TREE|COMMON_DIR|CONFIG|INDEX_FILE|OBJECT_DIRECTORY|CEILING_DIRECTORIES|DISCOVERY)/i;
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,60}$/;
 const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/;
 const PLAIN_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
@@ -57,7 +59,9 @@ const SECRET_FILES = new Set([
   "tokens.json", "auth.json", "secrets.json", "secrets.yml", "secrets.yaml", ".htpasswd", "service-account.json", "known_hosts",
 ]);
 const SECRET_PATTERNS = [/^\.env/, /\.(?:pem|key|p12|pfx|jks|keystore|ppk|asc|gpg|kdbx)$/, /^id_[a-z0-9]+/,
-  /^(?:secrets?|credentials?|tokens?|auth|apikeys?|api[_-]keys?|passwords?|passwd)(?:\.[a-z0-9]+)*$/, /[_-](?:secrets?|credentials?|tokens?|password)(?:\.[a-z0-9]+)*$/];
+  /^(?:secrets?|credentials?|tokens?|auth|keys|apikeys?|api[_-]keys?|passwords?|passwd)(?:\.[a-z0-9]+)*$/,
+  /\.tfvars(?:\.json)?$/, /^terraform\.tfstate/, /\.tfstate(?:\.backup)?$/, /^settings\.local\.json$/, /^google-services\.json$/,
+  /^googleservice-info\.plist$/, /^firebase-adminsdk.*\.json$/, /\.secrets?\./, /^service-account.*\.json$/, /\.(?:keystore|jks)$/, /[_-](?:secrets?|credentials?|tokens?|password)(?:\.[a-z0-9]+)*$/];
 
 function shellWords(command: string): string[] | null {
   if (SHELL_META.test(command)) return null;
@@ -202,7 +206,14 @@ function argumentsFit(entry: ListedCommand, args: readonly string[], cwd: string
   return REMOTE_NAME.test(remote) && gitRemotes(cwd, git).has(remote) && refs.every(plainRef);
 }
 
-export function listedKey(words: readonly string[], cwd: string, roots: readonly string[], git: GitSources = DEFAULT_GIT): string | undefined {
+const NETWORK_SUBCOMMANDS = new Set(["fetch", "pull"]);
+
+function gitMayWiden(repository: Repository | undefined, sub: string | undefined): boolean {
+  if (!repository || repository.kind !== "ordinary" || repository.risky) return false;
+  return !(repository.networkRisky && NETWORK_SUBCOMMANDS.has(sub ?? ""));
+}
+
+export function listedKey(words: readonly string[], cwd: string, roots: readonly string[], git: GitSources = DEFAULT_GIT, repository?: Repository): string | undefined {
   const [first, ...rest] = words as [string, ...string[]];
   const program = first.toLowerCase();
   for (const take of [3, 2, 1, 0]) {
@@ -211,6 +222,7 @@ export function listedKey(words: readonly string[], cwd: string, roots: readonly
     const listed = listedCommand(name);
     if (!listed) continue;
     if (listed.script !== undefined && !SCRIPT_NAME.test(listed.script)) return undefined;
+    if (listed.entry.program === "git" && !gitMayWiden(repository ?? repositoryFacts(cwd, git), listed.entry.sub)) return undefined;
     if (listed.entry.hooks && hookFacts(cwd, git).state !== "none") return undefined;
     return argumentsFit(listed.entry, rest.slice(take), cwd, roots, git) ? RUN_KEY + listedName(listed.entry, listed.script) : undefined;
   }
@@ -232,7 +244,13 @@ export function commandKey(command: string, cwd: string, roots: readonly string[
   if (!text || !isAbsolute(cwd) || hasSecret(text) || NEVER_KEYED.test(text)) return undefined;
   const words = shellWords(text);
   if (words && DELETES.has(words[0]!.toLowerCase()) && !everyPathInside(words.slice(1), cwd, roots)) return undefined;
-  const listed = words && insideRoots(cwd, roots) ? listedKey(words, cwd, roots, git) : undefined;
+  let repository: Repository | undefined;
+  if (RUNS_GIT.test(text)) {
+    if (MOVES_GIT.test(text)) return undefined;
+    repository = repositoryFacts(cwd, git);
+    if (repository.kind === "foreign") return undefined;
+  }
+  const listed = words && insideRoots(cwd, roots) ? listedKey(words, cwd, roots, git, repository) : undefined;
   return listed ?? exactKey(text, cwd);
 }
 
@@ -257,7 +275,33 @@ function filesKey(paths: readonly string[] | undefined, roots: readonly string[]
   if (!paths?.length || !paths.every((path) => insideRoots(path, roots))) return undefined;
   if (paths.some((path) => privatePath(path) || privatePath(realOrNearest(path)))) return undefined;
   if (edits && paths.some((path) => runsLater(path, git) || runsLater(realOrNearest(path), git))) return undefined;
+  if (edits && paths.some((path) => plantsRepository(path, paths) || plantsRepository(realOrNearest(path), paths))) return undefined;
   return key;
+}
+
+const REPOSITORY_FILES = new Set(["head", "packed-refs", "commondir", "gitdir", "orig_head", "fetch_head"]);
+const REPOSITORY_FILES_BESIDE = new Set(["config", "index", "description", "shallow"]);
+const REPOSITORY_FOLDERS = new Set(["objects", "refs", "hooks", "info", "modules", "worktrees", "logs"]);
+
+function sibling(dir: string, name: string, batch: readonly string[]): boolean {
+  const target = join(dir, name).toLowerCase();
+  if (batch.some((path) => resolve(path).toLowerCase() === target || resolve(path).toLowerCase().startsWith(target + sep))) return true;
+  try {
+    return readdirSync(dir).some((entry) => entry.toLowerCase() === name);
+  } catch {
+    return false;
+  }
+}
+
+export function plantsRepository(path: string, batch: readonly string[] = []): boolean {
+  const full = resolve(path);
+  const name = basename(full).toLowerCase();
+  if (name === ".git" || REPOSITORY_FILES.has(name)) return true;
+  const dir = dirname(full);
+  if (REPOSITORY_FILES_BESIDE.has(name) && (sibling(dir, "objects", batch) || sibling(dir, "refs", batch))) return true;
+  const parts = full.split(sep);
+  return parts.some((part, index) => index > 0 && index < parts.length - 1 && REPOSITORY_FOLDERS.has(part.toLowerCase())
+    && sibling(parts.slice(0, index).join(sep) || sep, "head", batch));
 }
 
 function innerKey(request: GrantRequest): string | undefined {

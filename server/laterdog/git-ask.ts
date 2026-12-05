@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 
 export interface GitSources {
   binary: string;
@@ -76,4 +76,63 @@ export function hookFacts(cwd: string, sources: GitSources = DEFAULT_GIT): HookF
 export function gitRemotes(cwd: string, sources: GitSources = DEFAULT_GIT): Set<string> {
   const answer = ask(cwd, ["remote"], sources);
   return answer.ok && answer.status === 0 ? new Set(answer.out.split("\n").map((line) => line.trim()).filter(Boolean)) : new Set();
+}
+
+export type Repository =
+  | { kind: "none" }
+  | { kind: "ordinary"; risky: boolean; networkRisky: boolean }
+  | { kind: "looks-ordinary" }
+  | { kind: "foreign" };
+
+const RISKY_SETTINGS = "^(core\\.(fsmonitor|pager|editor|sshcommand|gitproxy|askpass)|pager\\..*|diff\\.external|diff\\..*\\.(textconv|command)|merge\\..*\\.driver|filter\\..*\\.(clean|smudge|process)|sequence\\.editor|alias\\..*|credential\\.(.*\\.)?helper|protocol\\.(.*\\.)?allow|url\\..*\\.(insteadof|pushinsteadof)|uploadpack\\.packobjectshook|gpg\\.(.*\\.)?program|interactive\\.difffilter)$";
+const NETWORK_SETTING = /^(core\.(sshcommand|gitproxy|askpass)|credential\.|protocol\.|url\.)/;
+const STOCK_HELPER = /^(osxkeychain|cache( --timeout[= ]\d+)?|store|manager(-core)?|libsecret|wincred)$/;
+
+function looksOrdinary(cwd: string): boolean {
+  let probe = cwd;
+  for (let steps = 0; steps < 64; steps++) {
+    try {
+      if (statSync(join(probe, ".git")).isDirectory()) return true;
+    } catch {}
+    const parent = dirname(probe);
+    if (parent === probe) return false;
+    probe = parent;
+  }
+  return false;
+}
+
+function ownGitFolder(gitDir: string, top: string): boolean {
+  const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+  const dir = real(gitDir);
+  if (dir === real(join(top, ".git"))) return true;
+  const parts = dir.split(sep);
+  const at = parts.lastIndexOf(".git");
+  if (at < 1 || !["worktrees", "modules"].includes(parts[at + 1] ?? "")) return false;
+  try {
+    return statSync(parts.slice(0, at + 1).join(sep)).isDirectory() && basename(top) !== ".git";
+  } catch {
+    return false;
+  }
+}
+
+export function repositoryFacts(cwd: string, sources: GitSources = DEFAULT_GIT): Repository {
+  const where = ask(cwd, ["rev-parse", "--absolute-git-dir", "--show-toplevel"], sources);
+  if (!where.ok) return looksOrdinary(cwd) ? { kind: "looks-ordinary" } : { kind: "foreign" };
+  if (where.status !== 0) {
+    const outside = ask(cwd, ["rev-parse", "--is-inside-git-dir"], sources);
+    return outside.ok && outside.status === 128 && !looksOrdinary(cwd) ? { kind: "none" } : { kind: "foreign" };
+  }
+  const [gitDir = "", top = ""] = where.out.split("\n").map((line) => line.trim());
+  if (!isAbsolute(gitDir) || !isAbsolute(top) || !ownGitFolder(gitDir, top)) return { kind: "foreign" };
+  const settings = ask(cwd, ["config", "--get-regexp", RISKY_SETTINGS], sources);
+  if (!settings.ok || (settings.status !== 0 && settings.status !== 1)) return { kind: "looks-ordinary" };
+  const found = settings.status === 0 ? settings.out.split("\n").filter(Boolean).map((line) => {
+    const cut = line.indexOf(" ");
+    return { name: (cut < 0 ? line : line.slice(0, cut)).toLowerCase(), value: cut < 0 ? "" : line.slice(cut + 1).trim() };
+  }).filter((setting) => !(/^credential\.(.*\.)?helper$/.test(setting.name) && (setting.value === "" || STOCK_HELPER.test(setting.value)))) : [];
+  return {
+    kind: "ordinary",
+    risky: found.some((setting) => !NETWORK_SETTING.test(setting.name)),
+    networkRisky: found.some((setting) => NETWORK_SETTING.test(setting.name)),
+  };
 }
