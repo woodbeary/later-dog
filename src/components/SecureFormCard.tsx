@@ -11,6 +11,7 @@ import { asksForPassword, firstEmpty, firstPhase, keptValues, monogram, saveAtFi
 import { api, ApiError, type Message } from "@/state/store";
 import { REQUEST_PRIMARY, RequestCard } from "./RequestCard";
 import { SettledRequest, type SettledLine } from "./SettledRequest";
+import { SiteIcon } from "./SiteIcon";
 
 export function secureFormSettledLine(card: Pick<SecureFormCardData, "host" | "saved" | "outcome" | "vault">, status: SecureFormStatus): SettledLine | null {
   const host = card.host;
@@ -65,7 +66,8 @@ export function SecureFormCard({
   const details = useVaultDetails(fillable && asksForDetails(card.fields));
   const rejected = fillable && card.tried?.rejected === true;
   const settled = secureFormSettledLine(card, status);
-  if (settled) return <SettledRequest line={settled} data={{ "data-secure-form": status }} />;
+  const site = { host: card.host };
+  if (settled) return <SettledRequest line={settled} site={site} glyph={Globe} data={{ "data-secure-form": status }} />;
   const named = card.title.toLowerCase().includes(card.host.toLowerCase());
   const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : named ? undefined : card.host;
   const subtitle = rejected
@@ -76,7 +78,7 @@ export function SecureFormCard({
     <RequestCard
       label={t("secureForm.aria", { name: botName })}
       data={{ "data-secure-form": status }}
-      media={<Globe size={17} aria-hidden="true" />}
+      media={<SiteIcon site={site} size={40} glyph={Globe} />}
       title={card.title}
       subtitle={subtitle}
       active
@@ -88,7 +90,7 @@ export function SecureFormCard({
           onClick={() => setOpen(true)}
           aria-label={t("secureForm.openAria", { title: card.title })}
           aria-haspopup="dialog"
-          className={REQUEST_PRIMARY}
+          className={cn(REQUEST_PRIMARY, "group-hover/request:bg-ink/85")}
         >
           {t(rejected ? "secureForm.tryAgain" : "secureForm.open")}
         </button>

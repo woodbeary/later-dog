@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { BRAND_INK, BRAND_MARKS, markColor } from "@/lib/brand-icons";
 import { MCP_CONNECTORS } from "@/lib/mcp-connectors";
 import { BrandIcon } from "./BrandIcon";
-import { ConnectorCard } from "./ConnectorCard";
 
 const draw = (props: Parameters<typeof BrandIcon>[0]) => renderToStaticMarkup(createElement(BrandIcon, props));
 
@@ -63,31 +62,5 @@ describe("BrandIcon", () => {
     const unbundled = draw({ brand: "nowhere", name: "Nowhere", domain: "nowhere.example" });
     expect(unbundled).not.toContain("<img");
     expect(unbundled).toMatch(/>N<\/span><\/span>$/);
-  });
-});
-
-describe("the in-chat connector card", () => {
-  const card = (slug: string, label: string) => renderToStaticMarkup(createElement(ConnectorCard, {
-    botId: "atlas",
-    threadId: "thread",
-    message: {
-      id: "m1",
-      role: "bot",
-      kind: "connector",
-      at: 1,
-      connector: { slug, label, description: "Read things", status: "required", resumeKey: "resume1" },
-    },
-  }));
-
-  it("shows the brand's mark for a service the catalog has one for", () => {
-    const html = card("notion", "Notion");
-    expect(html).toContain('data-brand-icon="notion" aria-hidden="true"');
-    expect(html).toContain(`<path d="${BRAND_MARKS.notion.path}"></path>`);
-  });
-
-  it("keeps the lettered tile for any other service", () => {
-    const html = card("gmail", "Gmail");
-    expect(html).not.toContain("data-brand-icon");
-    expect(html).toContain(">G</span>");
   });
 });

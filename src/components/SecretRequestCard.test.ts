@@ -78,8 +78,8 @@ beforeEach(() => {
 describe("SecretRequestCard superseded requests", () => {
   it("still offers entry while the newest request is pending", () => {
     const html = view({});
-    expect(html).toContain("Save securely");
-    expect(html).toContain("Never shown in chat.");
+    expect(html).toContain(">Save</button>");
+    expect(html).toContain("Never shown in chat");
   });
 
   it("settles to one quiet line naming its replacement once superseded", () => {
@@ -88,7 +88,7 @@ describe("SecretRequestCard superseded requests", () => {
     expect(html).toContain("data-secret-card=\"superseded\"");
     expect(html.match(/Replaced by a newer request/g)).toHaveLength(2);
     expect(html).not.toContain("data-request-card");
-    expect(html).not.toContain("Save securely");
+    expect(html).not.toContain(">Save</button>");
     expect(html).not.toContain("type=\"password\"");
     expect(html).not.toContain("Not now");
   });
@@ -154,7 +154,7 @@ describe("SecretRequestCard save recovery", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/bot-1/secret-cards/secret-card/provided", { method: "POST", body: JSON.stringify({ threadId: "thread-1" }) });
     result = render({});
     expect(result.nodes.find((node) => node.type === "input")!.props.value).toBe("");
-    expect(result.html).toContain("Continue task");
+    expect(result.html).toContain(">Continue</button>");
   });
 
   it("does not re-save a key when only notifying the dog needs another try", async () => {
@@ -181,7 +181,7 @@ describe("SecretRequestCard for a vault item", () => {
 
   it("asks for the value without a key link or Mac key picker", () => {
     const html = view(item);
-    expect(html).toContain("Save securely");
+    expect(html).toContain(">Save</button>");
     expect(html).not.toContain("Where to get this key");
     expect(html).not.toContain("platform.openai.com/api-keys");
   });

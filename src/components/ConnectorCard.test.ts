@@ -20,14 +20,21 @@ const render = (card: ConnectorCardData) => renderToStaticMarkup(createElement(C
 const words = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 describe("the connector card", () => {
-  it("asks to connect in the same card shell as other requests, with the initial in the tile and a dismiss button", () => {
+  it("asks to connect in the same card shell as other requests, with the app's icon and Not now", () => {
     const html = render(connector());
     expect(html).toContain("data-request-card=\"active\"");
     expect(html).toContain("data-tour=\"connector\"");
-    expect(words(html)).toContain("A Connect Acme CRM");
-    expect(words(html)).toContain("Scout needs Acme CRM to look up the customer.");
-    expect(words(html)).toContain("Connect securely");
-    expect(html).toContain("aria-label=\"Not now\"");
+    expect(html).toContain("data-site-icon=\"glyph\"");
+    expect(words(html)).toContain("Connect Acme CRM Scout needs Acme CRM to look up the customer.");
+    expect(words(html)).toContain("Connect securely Not now");
+  });
+
+  it("draws no built-in brand mark or letter, leaving the icon to the app's own logo from the home", () => {
+    for (const slug of ["notion", "gmail"]) {
+      const html = render(connector({ slug, label: slug }));
+      expect(html, slug).not.toContain("data-brand-icon");
+      expect(html, slug).toContain("data-site-icon=\"glyph\"");
+    }
   });
 
   it("asks to continue once connected, with no badge or footnote", () => {
