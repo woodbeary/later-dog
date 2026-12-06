@@ -3,6 +3,8 @@ import type { WorkState } from "../../shared/work-state";
 import { ageWords, helpersLine, liveStep, sideJobsWords, stepPhrase, type LiveStep } from "../../shared/step-words";
 import { t } from "./i18n";
 import type { LocaleKey } from "@/locales";
+import type { DogState } from "./mascot";
+import type { DogDoing } from "@/components/dog-motion";
 
 export type WorkLine =
   | { kind: "step"; stepId: string; phrase: string; age: string | null; sideJobs: string | null }
@@ -55,4 +57,22 @@ export function workLine({ working, run, step, work, sideJobs, now }: WorkLineIn
     age: ageWords(now - current.startedAt),
     sideJobs: sideJobs > 0 ? sideJobsWords(sideJobs) : null,
   };
+}
+
+export interface WorkLineFace {
+  state: DogState;
+  doing: DogDoing | null;
+}
+
+export function workLineFace(line: WorkLine, work: WorkState | undefined, busy: DogState, step: LiveStep | null): WorkLineFace {
+  if (line.kind === "helpers") return { state: line.needsYou ? "curious" : "waiting", doing: null };
+  if (line.kind === "waiting") {
+    if (work?.kind === "retrying") return { state: busy, doing: "retrying" };
+    return { state: work?.kind === "waiting-for-usage" ? "drowsy" : "waiting", doing: null };
+  }
+  return { state: busy, doing: step?.kind ?? null };
+}
+
+export function faceSaysIt(line: WorkLine, face: WorkLineFace, drawn: boolean): boolean {
+  return line.kind === "step" && face.doing === "thinking" && drawn;
 }

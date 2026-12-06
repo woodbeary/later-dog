@@ -9,7 +9,7 @@ import {
 } from "react";
 import { DEFAULT_DOG_COLOR, DOG_COLORS, type DogColor, type DogMotion, type DogState } from "@/lib/mascot";
 import { CursorAvatar, type CursorAvatarHandle } from "./CursorAvatar";
-import { BreedAvatar, dogMood, isDogBreed, type BreedAvatarHandle } from "./DogAvatar";
+import { BreedAvatar, dogMood, isDogBreed, type BreedAvatarHandle, type DogDoing } from "./DogAvatar";
 import { spinsOnEntry } from "./dog-acting";
 import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, type BotAvatarCrop } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, botMascotBody, type MascotBodyId } from "../../shared/mascot-bodies";
@@ -64,6 +64,7 @@ export type DogAvatarHandle = CursorAvatarHandle;
 export type DogAvatarProps = {
   color: DogColor;
   state?: DogState;
+  doing?: DogDoing | null;
   expression?: number;
   size?: number;
   label?: string;
@@ -88,6 +89,7 @@ function DogAvatarComponent(
   {
     color,
     state = "idle",
+    doing = null,
     expression,
     size = 44,
     label,
@@ -158,6 +160,7 @@ function DogAvatarComponent(
           breed={body}
           color={DOG_COLORS[color] ?? DOG_COLORS[DEFAULT_DOG_COLOR]}
           state={motionState ?? state}
+          doing={motionState ? null : doing}
           size={size}
           title={label ?? null}
           name={name ?? label}
@@ -215,6 +218,11 @@ export function resolveBotAvatarOutcome(params: {
   if (avatarCrop === "mascot") return "gradientMascot";
   if (imageFailed) return "gradientMascot";
   return "flatImage";
+}
+
+export function drawsFace(bot: BotAvatarProps["bot"]): boolean {
+  const profile = botAvatarProfile(bot);
+  return resolveBotAvatarOutcome({ avatarCrop: profile.avatarCrop, hasUrl: Boolean(profile.avatarUrl), imageFailed: false }) !== "flatImage";
 }
 
 export function BotAvatar({ bot, size = 44, label, ...mascotProps }: BotAvatarProps) {

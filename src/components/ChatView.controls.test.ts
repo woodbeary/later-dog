@@ -124,10 +124,10 @@ describe("a working dog in the header and the chat", () => {
     expect(markup.match(/Stop this turn/g)).toHaveLength(1);
   });
 
-  it("works in the chat while a tool runs and thinks between tools, the sidebar's rule", () => {
+  it("acts out the command it runs in the chat and thinks between tools, the sidebar's rule", () => {
     const asked: Message = { id: "q", role: "user", kind: "text", text: "go", at: 1 };
     const tool = (ok?: boolean): Message => ({ id: "t", role: "bot", kind: "activity", at: 2, tool: { name: "Bash", ...(ok === undefined ? {} : { ok }) } });
-    expect(moods(renderToStaticMarkup(createElement(ChatView, { bot: working([asked, tool()]) })))).toEqual(["rest", "work"]);
+    expect(moods(renderToStaticMarkup(createElement(ChatView, { bot: working([asked, tool()]) })))).toEqual(["rest", "run"]);
     expect(moods(renderToStaticMarkup(createElement(ChatView, { bot: working([asked, tool(true)]) })))).toEqual(["rest", "think"]);
     expect(moods(renderToStaticMarkup(createElement(ChatView, { bot: working([asked]) })))).toEqual(["rest", "think"]);
   });

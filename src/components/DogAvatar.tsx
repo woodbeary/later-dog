@@ -2,13 +2,13 @@ import { forwardRef, useId, useImperativeHandle, useLayoutEffect, useMemo, useRe
 import type { DogState } from "@/lib/mascot";
 import { BREEDS, DOG_BREEDS, type BreedLook, type DogBreed, type Shape } from "./dog-breeds";
 import { mouthGeometry, nosePath, round, tonguePath } from "./dog-geometry";
-import { blink, dogMatrix, dogMood, dogSeed, spin, type DogMood } from "./dog-motion";
+import { blink, dogMatrix, dogMood, dogSeed, spin, type DogDoing, type DogMood } from "./dog-motion";
 import { BROWED, faceGain } from "./dog-acting";
 import { RIGS, rigFor, SPARKS } from "./dog-rig";
 import { dogStage, DogActor, POPPERS, type FaceSetup, type Popper } from "./dog-stage";
 import "./dog-avatar.css";
 
-export { BREEDS, DOG_BREEDS, dogMood, nosePath, type BreedLook, type DogBreed, type DogMood };
+export { BREEDS, DOG_BREEDS, dogMood, nosePath, type BreedLook, type DogBreed, type DogDoing, type DogMood };
 export function isDogBreed(id: string | null | undefined): id is DogBreed {
   return (DOG_BREEDS as readonly string[]).includes(id ?? "");
 }
@@ -21,7 +21,7 @@ const DROP_PATH = "M0 -4.6C1.9 -1.8 3.1 0 3.1 1.6A3.1 3.1 0 0 1 -3.1 1.6C-3.1 0 
 const STREAKS = ["M-1 -7H-12", "M2 0H-15", "M-1 7H-10"];
 const WHIRLS = ["M46 0A46 46 0 0 1 32.5 32.5", "M-46 0A46 46 0 0 1 -32.5 -32.5"];
 const BROWS: Partial<Record<DogMood, readonly [rotation: number, offset: number]>> = {
-  sad: [-16, 0.6], angry: [18, 1.6], ask: [6, -0.6], alert: [6, -0.6], work: [5, 0.6], search: [0, -0.4], listen: [4, -0.8], wait: [0, 1.2],
+  sad: [-16, 0.6], angry: [18, 1.6], ask: [6, -0.6], alert: [6, -0.6], work: [5, 0.6], read: [3, 0.4], write: [4, 0.6], edit: [7, 0.9], run: [0, -0.5], retry: [0, -0.5], search: [0, -0.4], look: [5, 0.5], use: [2, 0.2], team: [0, -0.4], listen: [4, -0.8], wait: [0, 1.2],
 };
 const POP_ART: Record<Popper, { d: string; className: string; scale: number }> = {
   alert: { d: BANG_PATH, className: "ld-dog-bang", scale: 1 },
@@ -228,6 +228,7 @@ export interface BreedAvatarProps {
   breed: DogBreed;
   color: string;
   state?: DogState;
+  doing?: DogDoing | null;
   size?: number;
   title?: string | null;
   name?: string;
@@ -237,11 +238,11 @@ export interface BreedAvatarProps {
 }
 
 export const BreedAvatar = forwardRef<BreedAvatarHandle, BreedAvatarProps>(function BreedAvatar(
-  { breed, color, state, size = 44, title, name, gaze, paused = false, acting = true },
+  { breed, color, state, doing, size = 44, title, name, gaze, paused = false, acting = true },
   ref,
 ) {
   return (
-    <DogFace ref={ref} look={BREEDS[breed] ?? BREEDS.dog} breed={breed} color={color} mood={dogMood(state)} size={size}
+    <DogFace ref={ref} look={BREEDS[breed] ?? BREEDS.dog} breed={breed} color={color} mood={dogMood(state, doing)} size={size}
       title={title} name={name ?? title ?? undefined} gaze={gaze} paused={paused} acting={acting} />
   );
 });
