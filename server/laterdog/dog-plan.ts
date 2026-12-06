@@ -2,6 +2,8 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 
 import { PLAN_MAX_ITEMS, PLAN_MAX_TEXT, PLAN_STATUSES, planLeftCount, type PlanItem, type PlanStatus, type WirePlan } from "../../shared/dog-plan.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import type { Message } from "../store.ts";
+import { isPersonText } from "./rewind.ts";
 
 export const PLAN_CHATS_KEPT = 500;
 
@@ -172,6 +174,14 @@ export class PlanStore {
     return true;
   }
 
+  retire(threadId: string): boolean {
+    const plans = this.plans.get(threadId);
+    if (!plans || plans.current === null) return false;
+    plans.current = null;
+    this.save();
+    return true;
+  }
+
   forget(threadId: string): boolean {
     const had = this.plans.delete(threadId);
     if (had) this.save();
@@ -222,12 +232,19 @@ export class PlanCallers {
 }
 
 export interface ThreadChanges {
-  onChange(listener: (change: { type: string; threadId?: string }) => void): () => void;
+  onChange(listener: (change: { type: string; threadId?: string; message?: Pick<Message, "id" | "role" | "kind"> }) => void): () => void;
 }
 
 export function forgetDeletedChats(changes: ThreadChanges, plans: Pick<PlanStore, "forget">): () => void {
   return changes.onChange((change) => {
     if (change.type === "thread.deleted" && change.threadId) plans.forget(change.threadId);
+  });
+}
+
+export function retirePlansOnNewAsk(changes: ThreadChanges, plans: Pick<PlanStore, "retire">, chats: { working: (threadId: string) => boolean; changed: (threadId: string) => void }): () => void {
+  return changes.onChange(({ type, threadId, message }) => {
+    if (type !== "message" || !threadId || !message || !isPersonText(message) || chats.working(threadId)) return;
+    if (plans.retire(threadId)) chats.changed(threadId);
   });
 }
 

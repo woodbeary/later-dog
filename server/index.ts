@@ -789,7 +789,7 @@ import { createStreamWatchRoutes } from "./routes/stream-watch.ts";
 import { createReactRoute } from "./routes/react.ts";
 import { createSendMessageRoute } from "./routes/send-message.ts";
 import { createPlanRoute, PLAN_CALLER_WAIT_MS } from "./routes/dog-plan.ts";
-import { enginePlans, forgetDeletedChats, PlanStore } from "./laterdog/dog-plan.ts";
+import { enginePlans, forgetDeletedChats, PlanStore, retirePlansOnNewAsk } from "./laterdog/dog-plan.ts";
 import { FinishedPlans, planDoneDetail, planJustFinished } from "./laterdog/plan-finish.ts";
 import type { PlanItem } from "../shared/dog-plan.ts";
 import {
@@ -7231,6 +7231,7 @@ function observedTurnResults(threadId: string) {
 }
 const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string }>();
 const liveTurnByThread = new Map<string, string>();
+retirePlansOnNewAsk(store, dogPlans, { working: (threadId) => liveTurnByThread.has(threadId), changed: planChanged });
 const compactionCarry = new CompactionCarry();
 const handoffCompactions = new HandoffCompactions();
 
