@@ -42,7 +42,7 @@ const render = (props: Bot) => {
   fixture.ref = 0;
   fixture.effects = [];
   renderToStaticMarkup(createElement(ChatView, { bot: props }));
-  return fixture.effects.find(({ effect }) => /scrollTo\(\{\s*top:\s*el\.scrollHeight\s*\}\)/.test(String(effect)))!;
+  return fixture.effects.find(({ effect }) => /followBottomRef\.current\(\)/.test(String(effect)))!;
 };
 const changed = (before?: DependencyList, after?: DependencyList) =>
   !before || !after || before.length !== after.length || before.some((value, index) => !Object.is(value, after[index]));
@@ -55,7 +55,8 @@ it("scrolls a following transcript to the bottom when the finished reply arrives
 
   const calls: ScrollToOptions[] = [];
   const scroller = { scrollHeight: 2_400, scrollTop: 0, clientHeight: 600,
-    scrollTo(options: ScrollToOptions) { calls.push(options); this.scrollTop = options.top ?? 0; } };
+    scrollTo(options: ScrollToOptions) { calls.push(options); this.scrollTop = options.top ?? 0; },
+    querySelectorAll: () => [] };
   for (const ref of fixture.refs) if (ref.current === null) ref.current = scroller;
   settled.effect();
   expect(calls).toEqual([{ top: 2_400 }]);

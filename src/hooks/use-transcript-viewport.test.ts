@@ -91,7 +91,11 @@ type Row = { id: string; role?: "user" | "bot" };
 const rows = (count: number, from = 0): Row[] => Array.from({ length: count }, (_, index) => ({ id: `m${from + index}` }));
 
 const ROW = 50;
-const page = { body: { name: "body" }, documentElement: { name: "html" } };
+const page = {
+  body: { name: "body" },
+  documentElement: { name: "html" },
+  defaultView: { getComputedStyle: (scroller: Scroller) => ({ scrollPaddingTop: `${scroller.inset}px` }) },
+};
 class Scroller {
   ownerDocument = page;
   inside = new Set<unknown>();
@@ -99,14 +103,35 @@ class Scroller {
     return node === this || this.inside.has(node);
   }
   rows = 0;
+  ids: string[] = [];
+  tall = new Map<string, number>();
+  inset = 0;
   extra = 0;
   scrollTop = 0;
   clientHeight = 400;
   clientWidth = 400;
   calls: ScrollToOptions[] = [];
   get scrollHeight() {
-    return this.rows * ROW + this.extra;
+    return this.rows * ROW + this.extra + [...this.tall].reduce((sum, [id, height]) => sum + (this.ids.includes(id) ? height - ROW : 0), 0);
   }
+  getBoundingClientRect() {
+    return { top: 0 } as DOMRect;
+  }
+  topOf(id: string) {
+    let top = 0;
+    for (const shown of this.ids) {
+      if (shown === id) return top;
+      top += this.tall.get(shown) ?? ROW;
+    }
+    return top;
+  }
+  transcript = {
+    querySelectorAll: () =>
+      this.ids.map((id) => ({
+        dataset: { mid: id },
+        children: [{ getBoundingClientRect: () => ({ top: this.topOf(id) - this.scrollTop, height: this.tall.get(id) ?? ROW }) }],
+      })),
+  };
   get bottom() {
     return Math.max(0, this.scrollHeight - this.clientHeight);
   }
@@ -121,6 +146,7 @@ let scroller: Scroller;
 let frames: FrameRequestCallback[];
 let keyListeners: Set<(event: Partial<KeyboardEvent>) => void>;
 let observers: number;
+let growth: (() => void)[];
 let dispatched: unknown[];
 
 function mount(initial: Partial<Props> = {}, { opening = false }: { opening?: boolean } = {}) {
@@ -131,8 +157,9 @@ function mount(initial: Partial<Props> = {}, { opening = false }: { opening?: bo
   };
   const commit = () => {
     result.scrollRef.current = scroller as unknown as HTMLDivElement;
-    result.transcriptRef.current = {} as HTMLDivElement;
+    result.transcriptRef.current = scroller.transcript as unknown as HTMLDivElement;
     scroller.rows = result.windowedMessages.length;
+    scroller.ids = result.windowedMessages.map((row) => row.id);
     scroller.scrollTop = Math.min(scroller.scrollTop, scroller.bottom);
   };
   const flushFrames = () => {
@@ -182,6 +209,7 @@ beforeEach(() => {
   frames = [];
   keyListeners = new Set();
   observers = 0;
+  growth = [];
   dispatched = [];
   store.state.focusMessage = null;
   store.state.loadingOlder = {};
@@ -200,8 +228,9 @@ beforeEach(() => {
     frames = frames.filter((frame) => frame !== asked.get(handle));
   });
   vi.stubGlobal("ResizeObserver", class {
-    constructor() {
+    constructor(onGrow: () => void) {
       observers++;
+      growth.push(onGrow);
     }
     observe() {}
     disconnect() {}
@@ -763,6 +792,115 @@ describe("transcript viewport", () => {
     expect(view.current.following).toBe(false);
     view.rerender({ ownerId: "other-bot", threadId: "other", messages: rows(30, 100) });
     expect(view.current.following).toBe(true);
+  });
+
+  it("brings the chat to the person's own message when they send while scrolled up", () => {
+    const view = mount({ messages: rows(30) });
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+    scroller.scrollTop = 200;
+    expect(view.current.following).toBe(false);
+    view.rerender({ messages: [...rows(30), { id: "optimistic-send-1", role: "user" }] });
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
+  it("leaves a search result's window for the latest rows when the person sends", () => {
+    const view = mount({ messages: rows(300) });
+    store.state.focusMessage = { threadId: "thread", messageId: "m10", nonce: 1, consumed: false };
+    view.rerender({});
+    expect(view.current.following).toBe(false);
+    expect(view.current.laterCount).toBeGreaterThan(0);
+    view.rerender({ messages: [...rows(300), { id: "optimistic-send-2", role: "user" }] });
+    expect(view.current.following).toBe(true);
+    expect(view.current.laterCount).toBe(0);
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("optimistic-send-2");
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
+  it("does not move a reader who scrolled up when the dog's reply or the confirmed send arrives", () => {
+    const view = mount({ messages: rows(30) });
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+    scroller.scrollTop = 200;
+    view.rerender({ messages: [...rows(30), { id: "reply", role: "bot" }] });
+    view.rerender({ messages: [...rows(30), { id: "reply", role: "bot" }, { id: "sent", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(200);
+  });
+
+  const sent = [...rows(10), { id: "optimistic-ask", role: "user" as const }];
+  const grow = (view: ReturnType<typeof mount>, id: string, height: number) => {
+    scroller.tall.set(id, height);
+    view.act(() => growth.forEach((onGrow) => onGrow()));
+  };
+
+  it("stops following once a long reply's first line reaches the top edge, and keeps that line still while the rest streams", () => {
+    scroller.inset = 52;
+    const view = mount({ messages: sent });
+    view.rerender({ messages: [...sent, { id: "reply", role: "bot" }] });
+    grow(view, "reply", 120);
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+
+    grow(view, "reply", 900);
+    expect(view.current.following).toBe(false);
+    const firstLine = scroller.topOf("reply") - scroller.scrollTop;
+    expect(firstLine).toBe(52);
+    for (const height of [1_200, 1_600, 2_400]) {
+      grow(view, "reply", height);
+      expect(scroller.topOf("reply") - scroller.scrollTop).toBe(firstLine);
+    }
+    expect(scroller.bottom - scroller.scrollTop).toBeGreaterThan(0);
+  });
+
+  it("follows past the long reply's start once the person asks for the latest again", () => {
+    scroller.inset = 52;
+    const view = mount({ messages: sent });
+    view.rerender({ messages: [...sent, { id: "reply", role: "bot" }] });
+    grow(view, "reply", 900);
+    expect(view.current.following).toBe(false);
+    view.act(() => view.current.jumpToLatest());
+    expect(view.current.following).toBe(true);
+    grow(view, "reply", 1_400);
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
+  it("holds a long reply that lands whole at its first line", () => {
+    const view = mount({ messages: sent });
+    scroller.tall.set("reply", 1_000);
+    view.rerender({ messages: [...sent, { id: "reply", role: "bot" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(scroller.topOf("reply"));
+  });
+
+  it("keeps following a short reply to the bottom without moving the rows above it", () => {
+    const view = mount({ messages: sent });
+    const above = sent.map((row) => scroller.topOf(row.id));
+    view.rerender({ messages: [...sent, { id: "reply", role: "bot" }] });
+    for (const height of [60, 120, 200, 300]) {
+      grow(view, "reply", height);
+      expect(view.current.following).toBe(true);
+      expect(scroller.scrollTop).toBe(scroller.bottom);
+      expect(sent.map((row) => scroller.topOf(row.id))).toEqual(above);
+    }
+  });
+
+  it("opens on the bottom of a long last reply and keeps following it", () => {
+    scroller.tall.set("long", 1_500);
+    const view = mount({ messages: [...rows(10), { id: "long", role: "bot" }] });
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+    grow(view, "long", 1_700);
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
+  it("never holds the person's own long message", () => {
+    const view = mount({ messages: rows(10) });
+    scroller.tall.set("optimistic-paste", 1_200);
+    view.rerender({ messages: [...rows(10), { id: "optimistic-paste", role: "user" }] });
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
   });
 
   it("watches the transcript for growth only while it is on screen", () => {

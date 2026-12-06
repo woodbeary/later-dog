@@ -13,6 +13,7 @@ import {
 import { flushSync } from "react-dom";
 import { BOTTOM_FOLLOW_THRESHOLD, shouldResumeBottomFollow, useBottomFollowResize } from "@/lib/bottom-follow";
 import { useFocusMessage } from "@/lib/focus-message";
+import { newestRowOf, nextFollowStep, sendBringsToLatest, topInsetOf, type NewestRowSeen } from "@/lib/follow-latest";
 import {
   TRANSCRIPT_WINDOW_SIZE,
   countedBefore,
@@ -140,7 +141,31 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     followRef.current = next;
     setFollow(next);
   }, []);
-  useBottomFollowResize(scrollRef, transcriptRef, followRef, transcriptShown ? transcriptKey : null);
+  const newestSeen = useRef<NewestRowSeen | null>(null);
+  const followBottom = () => {
+    const el = scrollRef.current;
+    if (!el || !followRef.current) return;
+    const step = nextFollowStep({
+      key: transcriptKey,
+      bottom: el.scrollHeight - el.clientHeight,
+      scrollTop: el.scrollTop,
+      inset: topInsetOf(el),
+      row: newestRowOf(el, transcriptRef.current, latest.current.messages),
+      seen: newestSeen.current,
+    });
+    newestSeen.current = step.seen;
+    if (step.following) {
+      el.scrollTo({ top: el.scrollHeight });
+    } else {
+      setBottomFollow(false);
+      el.scrollTo({ top: step.top });
+    }
+    previousScrollTop.current = el.scrollTop;
+  };
+  const followBottomRef = useRef(followBottom);
+  followBottomRef.current = followBottom;
+  const followGrowth = useCallback(() => followBottomRef.current(), []);
+  useBottomFollowResize(transcriptRef, followGrowth, transcriptShown ? transcriptKey : null);
 
   useEffect(() => setBottomFollow(true), [ownerId, setBottomFollow]);
 
@@ -158,12 +183,24 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   useFocusMessage(threadId, messages.length > 0);
 
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !followRef.current) return;
-    el.scrollTo({ top: el.scrollHeight });
-    previousScrollTop.current = el.scrollTop;
+    followBottomRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pinOn is the caller's dependency list
   }, [ownerId, messages.length, ...pinOn]);
+
+  const newestId = messages.at(-1)?.id ?? null;
+  const newestShown = useRef(newestId);
+  useLayoutEffect(() => {
+    const previous = newestShown.current;
+    newestShown.current = newestId;
+    if (!sendBringsToLatest(previous, newestId)) return;
+    setBottomFollow(true);
+    setTranscriptWindow((current) =>
+      current.key === transcriptKey && current.end === null
+        ? current
+        : { key: transcriptKey, start: tailStart, end: null, staged: null, empty: false, ownerId },
+    );
+    followBottomRef.current();
+  }, [newestId, setBottomFollow, transcriptKey, tailStart, ownerId]);
 
   const preExpandHeight = useRef<{ key: string; height: number } | null>(null);
   const holdRowForPrepend = () => {
