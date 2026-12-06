@@ -88,6 +88,6 @@ describe("the in-chat connector card", () => {
   it("keeps the lettered tile for any other service", () => {
     const html = card("gmail", "Gmail");
     expect(html).not.toContain("data-brand-icon");
-    expect(html).toContain(">G</div>");
+    expect(html).toContain(">G</span>");
   });
 });

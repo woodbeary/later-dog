@@ -811,7 +811,7 @@ const MessagesList = memo(function MessagesList({
             case "secret":
               return m.secureForm ? (
                 <SecureFormCard botId={botId} botName={botName} threadId={threadId} message={m} />
-              ) : m.secret ? <SecretRequestCard botId={botId} threadId={threadId} message={m} /> : null;
+              ) : m.secret ? <SecretRequestCard botId={botId} botName={botName} threadId={threadId} message={m} /> : null;
             case "connector":
               return m.connector ? <ConnectorCard botId={botId} threadId={threadId} message={m} /> : null;
             case "options": {

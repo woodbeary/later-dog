@@ -43,6 +43,7 @@ type Node = ReactElement<{
   children?: ReactNode;
   value?: string;
   disabled?: boolean;
+  onClick?: () => void;
   onChange?: (event: { target: { value: string } }) => void;
   onSubmit?: (event: { preventDefault(): void }) => void;
 }>;
@@ -57,7 +58,7 @@ function render(secret: Record<string, unknown>) {
   fixture.index = 0;
   let tree: ReactNode = null;
   function Capture() {
-    tree = SecretRequestCard({ botId: "bot-1", threadId: "thread-1", message: secretCard(secret) });
+    tree = SecretRequestCard({ botId: "bot-1", botName: "Scout", threadId: "thread-1", message: secretCard(secret) });
     return tree;
   }
   const html = renderToStaticMarkup(createElement(Capture));
@@ -81,15 +82,47 @@ describe("SecretRequestCard superseded requests", () => {
     expect(html).toContain("Never shown in chat.");
   });
 
-  it("stops offering entry and names its replacement once superseded", () => {
+  it("settles to one quiet line naming its replacement once superseded", () => {
     const html = view({ superseded: true });
-    expect(html).toContain("Replaced");
-    expect(html).toContain("replaced by a newer one for the same key");
-    expect(html).toContain("Replaced by a newer request");
+    expect(html).toContain("data-request-settled=\"did-not\"");
+    expect(html).toContain("data-secret-card=\"superseded\"");
+    expect(html.match(/Replaced by a newer request/g)).toHaveLength(2);
+    expect(html).not.toContain("data-request-card");
     expect(html).not.toContain("Save securely");
     expect(html).not.toContain("type=\"password\"");
     expect(html).not.toContain("Not now");
-    expect(html).not.toContain("Waiting to resume safely");
+  });
+});
+
+describe("SecretRequestCard once the key is given", () => {
+  it("settles to one line naming the saved key, whether the dog resumed yet or not", () => {
+    for (const state of [{ provided: true }, { provided: true, resumed: true }]) {
+      const html = view(state);
+      expect(html).toContain("data-request-settled=\"went-through\"");
+      expect(html).toContain("data-secret-card=\"provided\"");
+      expect(html).toContain("Saved OpenAI API key");
+      expect(html).not.toMatch(/Waiting to resume safely|Dog resumed without seeing the key|data-request-card/);
+    }
+  });
+
+  it("keeps the card with one error line and Try again when resuming failed after saving", async () => {
+    const html = view({ provided: true, error: "resume failed upstream" });
+    expect(html).toContain("data-request-card");
+    expect(html).toContain("Scout couldn&#x27;t pick the task back up.");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("resume failed upstream");
+    expect(html).not.toContain("The key is safe; resuming failed");
+    fixture.api.mockResolvedValueOnce({});
+    render({ provided: true, error: "resume failed upstream" }).nodes.find((node) => node.type === "button")!.props.onClick?.();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/bot-1/secret-cards/secret-card/resume", { method: "POST", body: JSON.stringify({ threadId: "thread-1" }) });
+  });
+
+  it("says the dog couldn't continue when the person declined and resuming failed, and renders nothing otherwise", () => {
+    const html = view({ dismissed: true, error: "no" });
+    expect(html).toContain("Scout couldn&#x27;t continue without it.");
+    expect(html).toContain("Try again");
+    expect(view({ dismissed: true })).toBe("");
   });
 });
 

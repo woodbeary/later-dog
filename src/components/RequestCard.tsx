@@ -2,13 +2,11 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 
-export type RequestTone = "muted" | "success" | "danger" | "live";
+export type RequestTone = "muted" | "live";
 
 const TONE: Record<RequestTone, string> = {
   muted: "bg-control text-ink-secondary",
-  success: "bg-success/15 text-success",
-  danger: "bg-danger/15 text-danger",
-  live: "bg-success/15 text-success",
+  live: "bg-control text-ink",
 };
 
 export const REQUEST_PRIMARY =
@@ -23,7 +21,7 @@ export const REQUEST_QUIET =
 export function RequestStatus({ tone, leading, children }: { tone: RequestTone; leading?: ReactNode; children: ReactNode }) {
   return (
     <span data-request-status={tone} className={cn("flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", TONE[tone])}>
-      {tone === "live" && <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />}
+      {tone === "live" && <span className="size-1.5 rounded-full bg-ink" aria-hidden="true" />}
       {leading}
       {children}
     </span>

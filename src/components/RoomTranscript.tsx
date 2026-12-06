@@ -258,7 +258,7 @@ export const TranscriptRows = memo(function TranscriptRows({
           m.kind === "secret" && m.secureForm && m.from?.botId ? (
             <SecureFormCard botId={m.from.botId} botName={memberOf(m.from.botId)?.name ?? m.from.name} threadId={group.threadId} message={m} />
           ) : m.kind === "secret" && m.secret && m.from?.botId ? (
-            <SecretRequestCard botId={m.from.botId} threadId={group.threadId} message={m} />
+            <SecretRequestCard botId={m.from.botId} botName={memberOf(m.from.botId)?.name ?? m.from.name} threadId={group.threadId} message={m} />
           ) : m.kind === "connector" && m.connector && m.from?.botId ? (
             <ConnectorCard botId={m.from.botId} threadId={group.threadId} message={m} />
           ) : m.kind === "options" && m.card?.takeoverRequest && m.from?.botId ? (

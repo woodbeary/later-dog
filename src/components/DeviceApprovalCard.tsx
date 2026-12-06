@@ -12,6 +12,7 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { api, type Message } from "@/state/store";
 import { REQUEST_PRIMARY, REQUEST_QUIET, REQUEST_SECONDARY, RequestCard, RequestStatus } from "./RequestCard";
+import { SettledRequest, type SettledLine } from "./SettledRequest";
 
 export function deviceApprovalRenewable(card: Pick<DeviceApprovalCardData, "status" | "renew">): boolean {
   return card.status === "expired" && card.renew === "offered";
@@ -24,13 +25,19 @@ export function deviceApprovalCountdown(expiresAt: number, now: number): string 
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function deviceApprovalSettledWords(card: Pick<DeviceApprovalCardData, "status" | "expiresAt" | "endedBy" | "renew">, now: number): string | null {
+export function deviceApprovalSettledLine(card: Pick<DeviceApprovalCardData, "service" | "status" | "expiresAt" | "endedBy" | "renew">, now: number): SettledLine | null {
+  const service = card.service;
   const status = shownDeviceApprovalStatus(card, now);
-  if (status === "waiting") return null;
-  if (status === "ended" && card.endedBy === "replaced") return t("deviceApproval.state.replaced");
-  if (status === "ended" && card.endedBy === "dismissed") return t("deviceApproval.state.dismissed");
-  if (status === "expired" && card.renew === "asked") return t("deviceApproval.state.renewing");
-  return t(`deviceApproval.state.${status}`);
+  if (status === "waiting" || deviceApprovalRenewable({ status, renew: card.renew })) return null;
+  if (status === "approved") return { outcome: "went-through", text: t("deviceApproval.settled.approved", { service }) };
+  if (status === "expired") {
+    return card.renew === "asked"
+      ? { outcome: "busy", text: t("deviceApproval.settled.renewing", { service }) }
+      : { outcome: "did-not", text: t("deviceApproval.settled.expired", { service }) };
+  }
+  if (card.endedBy === "replaced") return { outcome: "did-not", text: t("deviceApproval.state.replaced") };
+  if (card.endedBy === "dismissed") return { outcome: "did-not", text: t("deviceApproval.settled.dismissed", { service }) };
+  return { outcome: "did-not", text: t("deviceApproval.settled.ended", { service }) };
 }
 
 function useSecondClock(live: boolean): number {
@@ -52,10 +59,9 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
   const { state: copied, copy } = useCopyFeedback(card.code ?? "");
   const status = shownDeviceApprovalStatus(card, now);
   const waiting = status === "waiting";
-  const renewable = deviceApprovalRenewable(card);
+  const renewable = deviceApprovalRenewable({ status, renew: card.renew });
   const renewing = card.status === "expired" && card.renew === "asked";
-  const settled = deviceApprovalSettledWords(card, now);
-
+  const settled = deviceApprovalSettledLine(card, now);
   const act = async (action: DeviceApprovalAction) => {
     if (sending) return;
     setSending(action);
@@ -71,20 +77,20 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
 
   const spinner = (action: DeviceApprovalAction) => sending === action && <Loader2 size={13} className="animate-spin" aria-hidden="true" />;
 
+  if (settled) return <SettledRequest line={settled} data={{ "data-device-approval": renewing ? "renewing" : status }} />;
+
   const trailing = waiting
     ? <RequestStatus tone="live">{t("deviceApproval.left", { time: deviceApprovalCountdown(card.expiresAt, now) })}</RequestStatus>
-    : status === "approved"
-      ? <RequestStatus tone="success" leading={<Check size={12} aria-hidden="true" />}>{settled}</RequestStatus>
-      : <RequestStatus tone="muted">{settled}</RequestStatus>;
+    : <RequestStatus tone="muted">{t("deviceApproval.state.expired")}</RequestStatus>;
 
   return (
     <RequestCard
       label={t("deviceApproval.aria", { service: card.service })}
-      data={{ "data-device-approval": renewing ? "renewing" : status }}
+      data={{ "data-device-approval": status }}
       media={<KeyRound size={17} aria-hidden="true" />}
       title={t("deviceApproval.title", { service: card.service })}
       subtitle={card.service}
-      active={waiting || renewable}
+      active
       trailing={trailing}
     >
       {(waiting || renewable || failed) && (

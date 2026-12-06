@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Loader2, PlugZap, RefreshCw, X } from "lucide-react";
+import { Loader2, PlugZap, RefreshCw, X } from "lucide-react";
 
 import { api, type Message } from "@/state/store";
 import { brandMark } from "@/lib/brand-icons";
@@ -8,6 +8,9 @@ import type { LocaleKey } from "@/locales";
 import { reserveConnectionPage, reusableConnectionUrl, type PendingAuthorization } from "@/lib/connector-oauth";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { BrandIcon } from "./BrandIcon";
+import { cn } from "@/lib/cn";
+import { REQUEST_PRIMARY, REQUEST_QUIET, RequestCard } from "./RequestCard";
+import { SettledRequest } from "./SettledRequest";
 import { plainClientError } from "@/lib/plain-client-error";
 
 export function ConnectorCard({ botId, threadId, message }: { botId: string; threadId: string; message: Message }) {
@@ -122,80 +125,59 @@ export function ConnectorCard({ botId, threadId, message }: { botId: string; thr
   const authorizing = connector.status === "authorizing";
   const error = localError ?? connector.error;
 
+  if (connected && connector.resumed) {
+    return <SettledRequest line={{ outcome: "went-through", text: t("connectors.card.settled", { label: connector.label }) }} data={{ "data-connector-card": "connected" }} />;
+  }
+
   return (
-    <div className="flex w-full justify-start">
-      <div data-tour="connector" className="w-full max-w-[420px] overflow-hidden rounded-card bg-card ring-[0.5px] ring-ink/10">
-        <div className="flex items-start gap-2.5 px-3.5 pb-2 pt-3">
-          {brandMark(connector.slug) ? <BrandIcon brand={connector.slug} name={connector.label} size={32} decorative /> : (
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-control text-[13px] font-semibold text-ink">
-              {connector.label.slice(0, 1).toUpperCase() || <PlugZap size={19} />}
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-[14px] font-medium text-ink">{connector.label}</span>
-              {connected && (
-                <span className="flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
-                  <Check size={11} /> {t("connectors.card.connected")}
-                </span>
-              )}
-            </div>
-            <p className="text-[13px] leading-[18px] text-ink-secondary">
-              {connected
-                ? connector.resumed
-                  ? t("connectors.card.resumed")
-                  : t("connectors.card.paused")
-                : connector.description}
-            </p>
-            {error && <p className="mt-2 text-[12px] text-danger">{typeof error === "string" ? error : t(error.key)}</p>}
-            {!connected && authorizationUrl && (
-              <a href={authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => {
-                if (!reusableConnectionUrl(pendingAuthorization)) {
-                  event.preventDefault();
-                  void connect();
-                }
-              }} className="mt-2 inline-block text-[12px] text-accent-text underline underline-offset-2 transition-opacity hover:opacity-80">
-                {t("connectors.openAuthorizationPage")}
-              </a>
-            )}
-          </div>
-          {!connected && (
-            <button onClick={dismiss} aria-label={t("connectors.card.notNow")} title={t("connectors.card.notNow")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink">
-              <X size={15} />
+    <RequestCard
+      label={connected ? t("connectors.card.connectedTitle", { label: connector.label }) : t("connectors.card.title", { label: connector.label })}
+      data={{ "data-tour": "connector", "data-connector-card": connector.status }}
+      media={brandMark(connector.slug)
+        ? <BrandIcon brand={connector.slug} name={connector.label} size={36} decorative />
+        : <span className="text-[14px] font-semibold">{connector.label.slice(0, 1).toUpperCase() || <PlugZap size={17} aria-hidden="true" />}</span>}
+      title={connected ? t("connectors.card.connectedTitle", { label: connector.label }) : t("connectors.card.title", { label: connector.label })}
+      subtitle={authorizing ? t("connectors.card.waiting") : undefined}
+      active
+      trailing={connected ? undefined : (
+        <button type="button" onClick={dismiss} aria-label={t("connectors.card.notNow")} title={t("connectors.card.notNow")} className={cn(REQUEST_QUIET, "w-8 justify-center px-0")}>
+          <X size={15} aria-hidden="true" />
+        </button>
+      )}
+    >
+      <div className="px-3.5 pb-3">
+        <p className="text-[13px] leading-[18px] text-ink-secondary">
+          {connected ? t("connectors.card.pausedLine") : connector.description}
+        </p>
+        {error && <p role="alert" className="mt-2 text-[12px] text-danger">{typeof error === "string" ? error : t(error.key)}</p>}
+        {!connected && authorizationUrl && (
+          <a href={authorizationUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => {
+            if (!reusableConnectionUrl(pendingAuthorization)) {
+              event.preventDefault();
+              void connect();
+            }
+          }} className="mt-2 inline-block text-[12px] text-ink-secondary underline underline-offset-2 transition-opacity hover:opacity-80">
+            {t("connectors.openAuthorizationPage")}
+          </a>
+        )}
+        <div className="mt-2.5 flex items-center gap-2">
+          {connected ? (
+            <button type="button" onClick={() => void resume()} disabled={busy} className={REQUEST_PRIMARY}>
+              {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
+              {t("connectors.card.continueTask")}
             </button>
-          )}
-        </div>
-        <div className="flex items-center justify-between gap-2 px-3.5 pb-3">
-          <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-secondary">
-            {authorizing && <Loader2 size={12} className="animate-spin" />}
-            {authorizing ? t("connectors.card.waiting") : connected ? t("connectors.card.readyToUse") : null}
-          </div>
-          {!connected ? (
-            <button
-              onClick={() => void connect()}
-              disabled={busy}
-              className="flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-            >
-              {(busy || authorizing) && <Loader2 size={13} className="animate-spin" />}
+          ) : (
+            <button type="button" onClick={() => void connect()} disabled={busy} className={REQUEST_PRIMARY}>
+              {(busy || authorizing) && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
               {authorizing
                 ? t("connectors.card.openAgain")
                 : connector.status === "failed"
                   ? t("connectors.card.tryAgain")
                   : t("connectors.card.connectSecurely")}
             </button>
-          ) : !connector.resumed ? (
-            <button
-              onClick={() => void resume()}
-              disabled={busy}
-              className="flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} {t("connectors.card.continueTask")}
-            </button>
-          ) : (
-            <span className="flex items-center gap-1 text-[12px] font-medium text-success"><Check size={13} /> {t("connectors.card.continuing")}</span>
           )}
         </div>
       </div>
-    </div>
+    </RequestCard>
   );
 }

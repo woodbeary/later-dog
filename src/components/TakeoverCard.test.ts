@@ -46,13 +46,30 @@ describe("the Take over card", () => {
     expect(text).not.toContain("Open computer");
   });
 
+  it("puts every waiting action in one row under the step, with nothing in the header", () => {
+    const html = renderToStaticMarkup(createElement(BotEditorStore, {
+      value: { state: initialState, dispatch: vi.fn() } as never,
+      children: createElement(TakeoverCard, { botId: "pepper", botName: "Pepper", threadId: "pepper-thread", message: message(request("waiting")) }),
+    }));
+    const row = html.slice(html.lastIndexOf("<div", html.indexOf("data-takeover-actions")));
+    expect(words(row)).toBe("Take over I'm done Skip");
+    expect(html).not.toContain("data-request-status");
+  });
+
   it("tells the person their password stays out of chat and where the sign-in lives", () => {
-    expect(render(request("waiting"))).toContain("your password never goes in the chat. It stays signed in on Pepper's cloud computer.");
-    expect(render(request("waiting", { place: "local" }))).toContain("It stays signed in on this computer.");
+    expect(render(request("waiting"))).toContain("You sign in yourself. Your password never goes in the chat.");
+    expect(render(request("waiting"))).toContain("Pepper's cloud computer");
+    expect(render(request("waiting", { place: "local" }))).toContain("This computer");
     expect(render(request("waiting", { reason: "captcha", step: "Solve the puzzle" }))).not.toContain("password");
   });
 
-  it("shows who is in control and lets them hand back", () => {
+  it("shows who is in control in ink, not green, and lets them hand back", () => {
+    const html = renderToStaticMarkup(createElement(BotEditorStore, {
+      value: { state: initialState, dispatch: vi.fn() } as never,
+      children: createElement(TakeoverCard, { botId: "pepper", botName: "Pepper", threadId: "pepper-thread", message: message(request("in-control")) }),
+    }));
+    expect(html).toContain("data-request-status=\"live\"");
+    expect(html).not.toMatch(/success/);
     const text = render(request("in-control"));
     expect(text).toContain("You're in control");
     expect(text).toContain("Open computer");
@@ -60,13 +77,17 @@ describe("the Take over card", () => {
     expect(text).not.toContain("Take over");
   });
 
-  it("settles to a quiet record once it ends", () => {
-    const done = render(request("done"));
-    expect(done).toContain("Done");
-    expect(done).toContain("Open computer");
-    expect(done).not.toMatch(/Take over|I'm done|Skip|password/);
-    expect(render(request("skipped"))).toContain("Skipped");
-    expect(render(request("replied"))).not.toMatch(/Done|Skipped|Take over/);
+  it("settles to one quiet line once it ends", () => {
+    expect(render(request("done"))).toBe("Done · Sign in to iCloud");
+    expect(render(request("skipped"))).toBe("Skipped · Sign in to iCloud");
+    expect(render(request("replied"))).toBe("Answered in chat · Sign in to iCloud");
+    const html = renderToStaticMarkup(createElement(BotEditorStore, {
+      value: { state: initialState, dispatch: vi.fn() } as never,
+      children: createElement(TakeoverCard, { botId: "pepper", botName: "Pepper", threadId: "pepper-thread", message: message(request("done")) }),
+    }));
+    expect(html).toContain("data-request-settled=\"went-through\"");
+    expect(html).toContain("data-takeover-card=\"done\"");
+    expect(html).not.toContain("<button");
   });
 });
 

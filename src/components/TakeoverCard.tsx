@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { Check, Loader2, LockKeyhole, Monitor } from "lucide-react";
+import { Loader2, LockKeyhole, Monitor } from "lucide-react";
 
-import { isOpenTakeover, type TakeoverPlace } from "../../shared/takeover";
+import type { TakeoverPlace, TakeoverStatus } from "../../shared/takeover";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api, type Message } from "@/state/store";
 import { useStoreDispatch, useStoreReader } from "@/state/store-selectors";
 import { REQUEST_PRIMARY, REQUEST_QUIET, REQUEST_SECONDARY, RequestCard, RequestStatus } from "./RequestCard";
+import { SettledRequest, type SettledLine } from "./SettledRequest";
 
 type TakeoverAction = "take" | "done" | "skip";
 
@@ -22,6 +23,23 @@ export function takeoverPlaceName(place: TakeoverPlace | undefined, name: string
       return t("takeover.place.browser", { name });
     default:
       return t("takeover.place.other", { name });
+  }
+}
+
+function sentenceStart(words: string): string {
+  return words.charAt(0).toLocaleUpperCase() + words.slice(1);
+}
+
+export function takeoverSettledLine(status: TakeoverStatus, step: string): SettledLine | null {
+  switch (status) {
+    case "done":
+      return { outcome: "went-through", text: t("takeover.settled.done", { step }) };
+    case "skipped":
+      return { outcome: "did-not", text: t("takeover.settled.skipped", { step }) };
+    case "replied":
+      return { outcome: "did-not", text: t("takeover.settled.replied", { step }) };
+    default:
+      return null;
   }
 }
 
@@ -41,7 +59,6 @@ export function TakeoverCard({
   const request = message.card!.takeoverRequest!;
   const [busy, setBusy] = useState<TakeoverAction | null>(null);
   const [failed, setFailed] = useState(false);
-  const open = isOpenTakeover(request.status);
   const waiting = request.status === "waiting";
   const inControl = request.status === "in-control";
 
@@ -70,13 +87,9 @@ export function TakeoverCard({
 
   const spinner = (action: TakeoverAction) => busy === action && <Loader2 size={13} className="animate-spin" aria-hidden="true" />;
 
-  const status = inControl
-    ? <RequestStatus tone="live">{t("takeover.inControl")}</RequestStatus>
-    : request.status === "done"
-      ? <RequestStatus tone="success" leading={<Check size={12} aria-hidden="true" />}>{t("takeover.done")}</RequestStatus>
-      : request.status === "skipped"
-        ? <RequestStatus tone="muted">{t("takeover.skipped")}</RequestStatus>
-        : null;
+  const settled = takeoverSettledLine(request.status, request.step);
+  if (settled) return <SettledRequest line={settled} data={{ "data-takeover-card": request.status }} />;
+  const signIn = request.reason === "sign-in";
 
   return (
     <RequestCard
@@ -84,27 +97,26 @@ export function TakeoverCard({
       data={{ "data-takeover-card": request.status }}
       media={<Monitor size={17} aria-hidden="true" />}
       title={request.step}
-      subtitle={takeoverPlaceName(request.place, botName)}
-      active={open}
-      trailing={waiting ? (
-        <button type="button" onClick={() => void act("take")} disabled={busy !== null} className={REQUEST_PRIMARY}>
-          {spinner("take")}
-          {t("computer.takeOver")}
-        </button>
-      ) : status}
+      subtitle={sentenceStart(takeoverPlaceName(request.place, botName))}
+      active
+      trailing={inControl ? <RequestStatus tone="live">{t("takeover.inControl")}</RequestStatus> : undefined}
     >
       <div className="px-3.5 pb-3">
-        {open && request.reason === "sign-in" && (
+        {signIn && (
           <p className="flex items-start gap-1.5 text-[12px] leading-[17px] text-ink-tertiary">
             <LockKeyhole size={12} className="mt-[2px] shrink-0" aria-hidden="true" />
-            {t("takeover.signInNote", { place: takeoverPlaceName(request.place, botName) })}
+            {t("takeover.signInLine")}
           </p>
         )}
         {failed && <p role="alert" className="mt-2 text-[12px] text-danger">{t("takeover.failed")}</p>}
-        <div className={cn("flex flex-wrap items-center gap-2", (open && request.reason === "sign-in") || failed ? "mt-2.5" : "")}>
+        <div data-takeover-actions="" className={cn("flex flex-wrap items-center gap-2", signIn || failed ? "mt-2.5" : "")}>
           {waiting && (
             <>
-              <button type="button" onClick={() => void act("done")} disabled={busy !== null} className={REQUEST_SECONDARY}>
+              <button type="button" onClick={() => void act("take")} disabled={busy !== null} className={REQUEST_PRIMARY}>
+                {spinner("take")}
+                {t("computer.takeOver")}
+              </button>
+              <button type="button" onClick={() => void act("done")} disabled={busy !== null} className={REQUEST_QUIET}>
                 {spinner("done")}
                 {t("computer.handBack")}
               </button>
@@ -125,11 +137,6 @@ export function TakeoverCard({
                 {t("computer.handBack")}
               </button>
             </>
-          )}
-          {!open && (
-            <button type="button" onClick={() => showComputer(false)} className={cn(REQUEST_QUIET, "-ml-1.5")}>
-              {t("takeover.openComputer")}
-            </button>
           )}
         </div>
       </div>
