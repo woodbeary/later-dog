@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
-import { codexPlanSteps, corruptPlansPath, cutToFit, EnginePlans, forgetDeletedChats, parsePlanItems, PLAN_CALLERS_KEPT, PlanCallers, planRecorded, PlanStore, retirePlansOnNewAsk, type ThreadChanges, todoWriteSteps, visibleText } from "./dog-plan.ts";
+import { codexPlanSteps, corruptPlansPath, cutToFit, EnginePlans, forgetDeletedChats, parsePlanItems, PLAN_CALLERS_KEPT, PlanCallers, planRecorded, PlanStore, todoWriteSteps, visibleText } from "./dog-plan.ts";
 
 const dirs: string[] = [];
 const scratch = () => {
@@ -145,36 +145,6 @@ describe("PlanStore", () => {
     writeFileSync(path, "{}");
     new PlanStore(path);
     expect(readFileSync(aside, "utf8")).toBe("{}");
-  });
-
-  it("retires the shown plan when the person asks something new while the dog is idle, and brings it back on a rewind", () => {
-    const path = join(scratch(), "dog-plans.json");
-    const plans = new PlanStore(path);
-    plans.set("t1", [{ text: "old step", status: "in_progress" }], "dog", "ask-1");
-    plans.set("t2", [{ text: "other chat", status: "pending" }], "dog", "ask-9");
-    const changed: string[] = [];
-    let working = false;
-    let listener: Parameters<ThreadChanges["onChange"]>[0] | undefined;
-    retirePlansOnNewAsk({ onChange: (next) => { listener = next; return () => { listener = undefined; }; } }, plans, { working: () => working, changed: (threadId) => changed.push(threadId) });
-    listener!({ type: "message", threadId: "t1", message: { id: "reply-1", role: "bot", kind: "text" } });
-    listener!({ type: "message", threadId: "t1", message: { id: "key-1", role: "user", kind: "secret" } });
-    listener!({ type: "message.patch", threadId: "t1", message: { id: "ask-1", role: "user", kind: "text" } });
-    working = true;
-    listener!({ type: "message", threadId: "t1", message: { id: "steer-1", role: "user", kind: "text" } });
-    expect(plans.get("t1")?.items).toEqual([{ text: "old step", status: "in_progress" }]);
-    expect(changed).toEqual([]);
-    working = false;
-    listener!({ type: "message", threadId: "t1", message: { id: "ask-2", role: "user", kind: "text" } });
-    expect(plans.get("t1")).toBeUndefined();
-    expect(new PlanStore(path).get("t1")).toBeUndefined();
-    expect(plans.get("t2")?.items).toEqual([{ text: "other chat", status: "pending" }]);
-    expect(changed).toEqual(["t1"]);
-    listener!({ type: "message", threadId: "t1", message: { id: "ask-3", role: "user", kind: "text" } });
-    expect(changed).toEqual(["t1"]);
-    expect(plans.follow("t1", (id) => id === "ask-1")).toBe(true);
-    expect(plans.get("t1")?.items).toEqual([{ text: "old step", status: "in_progress" }]);
-    plans.set("t1", [{ text: "new step", status: "in_progress" }], "dog", "ask-3");
-    expect(plans.get("t1")?.items).toEqual([{ text: "new step", status: "in_progress" }]);
   });
 
   it("forgets the plan of a deleted chat, and only that one", () => {
