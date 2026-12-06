@@ -57,6 +57,10 @@ describe("the desktop device sign-in card", () => {
     expect(text()).toContain("Copy the code, open the page, and paste it there.");
     expect(host.querySelector("[data-device-code]")?.textContent).toBe("h3djWkhR");
     expect(text()).toContain("5:00 left");
+    const live = host.querySelector<HTMLElement>("[data-request-status]")!;
+    expect(live.dataset.requestStatus).toBe("live");
+    expect(live.className).toContain("text-ink");
+    expect(live.className).not.toContain("success");
     act(() => { vi.advanceTimersByTime(61_000); });
     expect(text()).toContain("3:59 left");
     expect(button("Get a new code")).toBeUndefined();
@@ -79,10 +83,11 @@ describe("the desktop device sign-in card", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/bot-1/device-approvals/card-1/renew", { method: "POST", body: JSON.stringify({ threadId: "thread-1" }) });
   });
 
-  it("shows Getting a new code after the person asked, with no second button", () => {
+  it("shows a busy line, Getting a new code, after the person asked, with no second button", () => {
     mount(approval({ status: "expired", endedBy: "expiry", renew: "asked" }));
     expect(state()).toBe("renewing");
-    expect(text()).toContain("Getting a new code");
+    expect(text()).toBe("Getting a new Cloudflare code");
+    expect(host.querySelector("[data-request-settled]")?.getAttribute("data-request-settled")).toBe("busy");
     expect(button("Get a new code")).toBeUndefined();
     expect(text()).not.toContain("ran out before it was used");
   });
@@ -98,12 +103,17 @@ describe("the desktop device sign-in card", () => {
   it("does not offer a new code for a card that expired some other way or was replaced, dismissed or approved", () => {
     mount(approval({ status: "expired", endedBy: "expiry" }));
     expect(button("Get a new code")).toBeUndefined();
+    expect(text()).toBe("Cloudflare code expired");
     mount(approval({ status: "ended", endedBy: "replaced" }));
-    expect(text()).toContain("Replaced by a newer code");
+    expect(text()).toBe("Replaced by a newer code");
     mount(approval({ status: "ended", endedBy: "dismissed" }));
-    expect(text()).toContain("Dismissed");
+    expect(text()).toBe("Dismissed Cloudflare sign-in");
+    mount(approval({ status: "ended", endedBy: "process" }));
+    expect(text()).toBe("Cloudflare sign-in ended");
     mount(approval({ status: "approved", endedBy: "person" }));
-    expect(text()).toContain("Signed in");
+    expect(text()).toBe("Signed in to Cloudflare");
+    expect(host.querySelector("[data-request-settled]")?.getAttribute("data-request-settled")).toBe("went-through");
+    expect(host.querySelector("[data-request-card]")).toBeNull();
     expect(host.querySelectorAll("button")).toHaveLength(0);
   });
 
@@ -111,7 +121,7 @@ describe("the desktop device sign-in card", () => {
     mount(approval({ expiresAt: NOW + 2_000 }));
     act(() => { vi.advanceTimersByTime(3_000); });
     expect(state()).toBe("expired");
-    expect(text()).toContain("Code expired");
+    expect(text()).toBe("Cloudflare code expired");
     expect(button("Open")).toBeUndefined();
   });
 });

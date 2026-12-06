@@ -11,7 +11,9 @@ import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { api, type Message } from "@/state/store";
-import { REQUEST_PRIMARY, REQUEST_QUIET, REQUEST_SECONDARY, RequestCard, RequestStatus } from "./RequestCard";
+import { REQUEST_PRIMARY, REQUEST_QUIET, REQUEST_SECONDARY, RequestCard } from "./RequestCard";
+import { SettledRequest, type SettledLine } from "./SettledRequest";
+import { SiteIcon } from "./SiteIcon";
 
 export function deviceApprovalRenewable(card: Pick<DeviceApprovalCardData, "status" | "renew">): boolean {
   return card.status === "expired" && card.renew === "offered";
@@ -24,13 +26,19 @@ export function deviceApprovalCountdown(expiresAt: number, now: number): string 
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function deviceApprovalSettledWords(card: Pick<DeviceApprovalCardData, "status" | "expiresAt" | "endedBy" | "renew">, now: number): string | null {
+export function deviceApprovalSettledLine(card: Pick<DeviceApprovalCardData, "service" | "status" | "expiresAt" | "endedBy" | "renew">, now: number): SettledLine | null {
+  const service = card.service;
   const status = shownDeviceApprovalStatus(card, now);
-  if (status === "waiting") return null;
-  if (status === "ended" && card.endedBy === "replaced") return t("deviceApproval.state.replaced");
-  if (status === "ended" && card.endedBy === "dismissed") return t("deviceApproval.state.dismissed");
-  if (status === "expired" && card.renew === "asked") return t("deviceApproval.state.renewing");
-  return t(`deviceApproval.state.${status}`);
+  if (status === "waiting" || deviceApprovalRenewable({ status, renew: card.renew })) return null;
+  if (status === "approved") return { outcome: "went-through", text: t("deviceApproval.settled.approved", { service }) };
+  if (status === "expired") {
+    return card.renew === "asked"
+      ? { outcome: "busy", text: t("deviceApproval.settled.renewing", { service }) }
+      : { outcome: "did-not", text: t("deviceApproval.settled.expired", { service }) };
+  }
+  if (card.endedBy === "replaced") return { outcome: "did-not", text: t("deviceApproval.state.replaced") };
+  if (card.endedBy === "dismissed") return { outcome: "did-not", text: t("deviceApproval.settled.dismissed", { service }) };
+  return { outcome: "did-not", text: t("deviceApproval.settled.ended", { service }) };
 }
 
 function useSecondClock(live: boolean): number {
@@ -52,10 +60,9 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
   const { state: copied, copy } = useCopyFeedback(card.code ?? "");
   const status = shownDeviceApprovalStatus(card, now);
   const waiting = status === "waiting";
-  const renewable = deviceApprovalRenewable(card);
+  const renewable = deviceApprovalRenewable({ status, renew: card.renew });
   const renewing = card.status === "expired" && card.renew === "asked";
-  const settled = deviceApprovalSettledWords(card, now);
-
+  const settled = deviceApprovalSettledLine(card, now);
   const act = async (action: DeviceApprovalAction) => {
     if (sending) return;
     setSending(action);
@@ -71,43 +78,43 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
 
   const spinner = (action: DeviceApprovalAction) => sending === action && <Loader2 size={13} className="animate-spin" aria-hidden="true" />;
 
-  const trailing = waiting
-    ? <RequestStatus tone="live">{t("deviceApproval.left", { time: deviceApprovalCountdown(card.expiresAt, now) })}</RequestStatus>
-    : status === "approved"
-      ? <RequestStatus tone="success" leading={<Check size={12} aria-hidden="true" />}>{settled}</RequestStatus>
-      : <RequestStatus tone="muted">{settled}</RequestStatus>;
+  const site = { host: card.url };
+  if (settled) return <SettledRequest line={settled} site={site} glyph={KeyRound} data={{ "data-device-approval": renewing ? "renewing" : status }} />;
 
   return (
     <RequestCard
       label={t("deviceApproval.aria", { service: card.service })}
-      data={{ "data-device-approval": renewing ? "renewing" : status }}
-      media={<KeyRound size={17} aria-hidden="true" />}
+      data={{ "data-device-approval": status }}
+      media={<SiteIcon site={site} size={40} glyph={KeyRound} />}
       title={t("deviceApproval.title", { service: card.service })}
-      subtitle={card.service}
-      active={waiting || renewable}
-      trailing={trailing}
+      aside={waiting && (
+        <span data-request-status="live" className="shrink-0 text-[12px] font-medium tabular-nums text-ink-tertiary">
+          {t("deviceApproval.left", { time: deviceApprovalCountdown(card.expiresAt, now) })}
+        </span>
+      )}
+      subtitle={waiting ? t(card.code ? "deviceApproval.steps.code" : "deviceApproval.steps.noCode") : t("deviceApproval.state.expired")}
+      active
     >
       {(waiting || renewable || failed) && (
-        <div className="px-3.5 pb-3">
-          {waiting && <p className="text-[12px] leading-[17px] text-ink-secondary">{t(card.code ? "deviceApproval.steps.code" : "deviceApproval.steps.noCode")}</p>}
-          {renewable && <p className="text-[12px] leading-[17px] text-ink-secondary">{t("deviceApproval.renewHint")}</p>}
+        <>
           {waiting && card.code && (
-            <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-control py-1.5 pl-3 pr-1.5">
-              <span data-device-code className="min-w-0 flex-1 select-all truncate font-mono text-[22px] font-semibold tabular-nums tracking-[0.12em] text-ink">{card.code}</span>
+            <div className="mb-3 flex items-center gap-2 rounded-[14px] bg-app py-1.5 pl-3.5 pr-1.5 ring-[0.5px] ring-ink/10">
+              <span data-device-code className="min-w-0 flex-1 select-all truncate font-mono text-[20px] font-semibold tabular-nums tracking-[0.12em] text-ink">{card.code}</span>
               <button type="button" onClick={copy} className={REQUEST_QUIET}>
                 {copied === "copied" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                 {t(copied === "copied" ? "deviceApproval.copied" : copied === "failed" ? "common.copyFailed" : "deviceApproval.copy")}
               </button>
             </div>
           )}
-          {failed && <p role="alert" className="mt-2 text-[12px] text-danger">{t("deviceApproval.failed")}</p>}
+          {renewable && <p className="mb-3 text-[13px] leading-[18px] text-ink-secondary">{t("deviceApproval.renewHint")}</p>}
+          {failed && <p role="alert" className="mb-2.5 text-[13px] leading-[18px] text-danger">{t("deviceApproval.failed")}</p>}
           {(waiting || renewable) && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {waiting && (
                 <>
                   <button type="button" onClick={() => void openExternalLink(card.url)} className={REQUEST_PRIMARY}>
-                    <ExternalLink size={13} aria-hidden="true" />
                     {t("deviceApproval.open")}
+                    <ExternalLink size={12} aria-hidden="true" />
                   </button>
                   <button type="button" onClick={() => void act("done")} disabled={sending !== null} className={REQUEST_SECONDARY}>
                     {spinner("done")}
@@ -127,7 +134,7 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
               )}
             </div>
           )}
-        </div>
+        </>
       )}
     </RequestCard>
   );

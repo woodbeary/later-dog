@@ -9,6 +9,7 @@ export interface TakeoverRequestCardData {
   helpRequestId: string;
   status: TakeoverStatus;
   place?: TakeoverPlace;
+  site?: string;
 }
 
 export function isOpenTakeover(status: TakeoverStatus): boolean {

@@ -4,6 +4,7 @@ import { cardNeed, forwardNeedsYou } from "./laterdog/delegated-needs-you.ts";
 import { digestLine, digestTurnText, FYI_DETAIL, FYI_IN_GROUP, FYI_SENT, fyiBusy, heldFyi, unreadFyis, withFyis, inboxBusy, needsYouReal, proxyStatus, sentFyi, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
 import { createExecutionReceiptsRoute } from "./routes/execution-receipts.ts";
 import { ExecutionEvidenceTracker } from "./laterdog/execution-evidence.ts";
+import { createSiteIconResolver, defaultSiteIconDeps } from "./laterdog/site-icon.ts";
 import { createExecutionAdviceRoute } from "./routes/execution-advice.ts";
 import { fileURLToPath } from "node:url";
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
@@ -978,6 +979,7 @@ import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
 import { engineAnswer } from "./laterdog/person-denied.ts";
 import { createTakeoverRequestRoute, createTakeoverRoutes } from "./routes/takeover.ts";
 import { createDeviceApprovalCardRoutes, createDeviceApprovalRequestRoute } from "./routes/device-approval.ts";
+import { createSiteIconRoutes } from "./routes/site-icon.ts";
 import { answerGoogleCallback, createGoogleRoute, type GoogleRouteDeps } from "./routes/google.ts";
 import {
   GOOGLE_CALLBACK_PATH,
@@ -15251,6 +15253,7 @@ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
 ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses }));
 ROUTES.push(createSidebarSectionOrderRoutes({ order: (sections) => store.orderSections(sections) }));
 ROUTES.push(createPinOrderRoutes({ order: (ids) => store.orderPins(ids) }));
+ROUTES.push(createSiteIconRoutes({ icons: createSiteIconResolver(defaultSiteIconDeps(join(DATA_DIR, "cache", "site-icons"))), app: (slug) => composio.toolkitCard(cfg, slug) }));
 ROUTES.push(createAlwaysAllowedRoutes({ dog: (id) => store.bot(id), mayManage: canManageCommandAllowlist, list: alwaysAllowedList, resume: (id) => lastingAllows.resume(id), remove: removeAlwaysAllowed }));
 startPhases.mark("boot", "provider reload and backups");
 const savedCommands = new SavedCommands(DATA_DIR);

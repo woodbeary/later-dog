@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/state/store";
 import type { SecureFormCardData } from "../../shared/secure-form";
 import type { VaultDetailsView, VaultOffers } from "../../shared/vault";
-import { SecureFormCard, secureFormReady, secureFormStatusLabel } from "./SecureFormCard";
+import { SecureFormCard, secureFormReady, secureFormSettledLine } from "./SecureFormCard";
 
 const form = (patch: Partial<SecureFormCardData> = {}): SecureFormCardData => ({
   title: "Sign in to Example",
@@ -100,7 +100,8 @@ describe("the Secure Form card", () => {
     expect(card().getAttribute("aria-label")).toBe("Pepper asks for sign-in details");
     expect(card().dataset.secureForm).toBe("open");
     expect(card().textContent).toContain("Sign in to Example");
-    expect(card().textContent).toContain("Secure Form");
+    expect(card().querySelector("[data-request-card]")?.textContent).toContain("example.com");
+    expect(card().textContent).not.toContain("Secure Form");
     expect(openButton()?.textContent).toBe("Open");
     expect(openButton()?.getAttribute("aria-label")).toBe("Open Secure Form: Sign in to Example");
     expect(dialog()).toBeNull();
@@ -301,21 +302,20 @@ describe("the Secure Form card", () => {
     expect(document.querySelector("[data-vault-save]")!.closest("label")!.textContent).toBe("Update your vault once it works");
   });
 
-  it("says signed in once the dog confirms it, and whether the login was kept", () => {
+  it("says signed in on the site once the dog confirms it, and whether the login was kept, in one quiet line", () => {
     mount(form({ status: "filled", outcome: "signed-in", vault: "saved" }));
-    const badge = card().querySelector<HTMLElement>("[data-request-status]")!;
-    expect(badge.textContent).toBe("Signed in");
-    expect(badge.dataset.requestStatus).toBe("success");
-    expect(card().textContent).toContain("Secure Form · Saved to your vault");
+    expect(card().tagName).toBe("P");
+    expect(card().dataset.requestSettled).toBe("went-through");
+    expect(card().textContent).toBe("Signed in on example.com · Saved to your vault");
+    expect(card().querySelector("span[title]")?.getAttribute("title")).toBe("Signed in on example.com · Saved to your vault");
     flushSync(() => root?.unmount());
     document.body.innerHTML = "";
-    mount(form({ status: "filled", vault: "pending" }));
-    expect(card().textContent).toContain("Saves to your vault once it works");
-    expect(card().querySelector("[data-request-status]")?.textContent).toBe("Typed in");
+    mount(form({ status: "filled", vault: "unsure" }));
+    expect(card().textContent).toBe("Typed in on example.com · Not saved to your vault");
     flushSync(() => root?.unmount());
     document.body.innerHTML = "";
-    mount(form({ status: "expired", vault: "unsure" }));
-    expect(card().textContent).toContain("Not saved to your vault");
+    mount(form({ status: "filled", outcome: "next-step" }));
+    expect(card().textContent).toBe("Accepted on example.com, one more step");
   });
 
   it("fills a checkout form from the person's details in one press, for them to check before Continue", async () => {
@@ -365,23 +365,28 @@ describe("the Secure Form card", () => {
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).not.toContain("/api/vault/details");
   });
 
-  it("names the saved login that filled the card", () => {
+  it("names the saved login on an open card, and says it is typing the saved login once sent", () => {
+    mount(form({ saved: { username: "kit@example.com" } }));
+    expect(card().querySelector("[data-request-card]")?.textContent).toContain("example.com · kit@example.com");
+    flushSync(() => root?.unmount());
+    document.body.innerHTML = "";
     mount(form({ status: "sending", until: Date.now() + 60_000, saved: { username: "kit@example.com" } }));
-    expect(card().textContent).toContain("Saved login · kit@example.com");
+    expect(card().textContent).toBe("Typing your saved login on example.com");
+    expect(card().dataset.requestSettled).toBe("busy");
   });
 
   it.each([
-    ["sending", { status: "sending", until: Date.now() + 60_000 }, "Typing it in", "muted"],
-    ["filled", { status: "filled" }, "Typed in", "muted"],
-    ["expired", { status: "expired" }, "Not filled", "danger"],
-    ["superseded", { status: "superseded" }, "Replaced", "muted"],
-    ["expired", { status: "sending", until: Date.now() - 1 }, "Not filled", "danger"],
-  ] as const)("trades its Open button for a %s badge once sent", (shown, patch, label, tone) => {
+    ["sending", { status: "sending", until: Date.now() + 60_000 }, "Typing it in on example.com", "busy"],
+    ["filled", { status: "filled" }, "Typed in on example.com", "went-through"],
+    ["expired", { status: "expired" }, "Not filled · the form expired", "did-not"],
+    ["superseded", { status: "superseded" }, "Replaced by a newer form", "did-not"],
+    ["expired", { status: "sending", until: Date.now() - 1 }, "Not filled · the form expired", "did-not"],
+  ] as const)("trades its card for one quiet %s line once sent", (shown, patch, label, outcome) => {
     mount(form(patch));
     expect(card().dataset.secureForm).toBe(shown);
-    const badge = card().querySelector<HTMLElement>("[data-request-status]")!;
-    expect(badge.textContent).toBe(label);
-    expect(badge.dataset.requestStatus).toBe(tone);
+    expect(card().dataset.requestSettled).toBe(outcome);
+    expect(card().textContent).toBe(label);
+    expect(card().querySelector("[data-request-card]")).toBeNull();
     expect(openButton()).toBeNull();
   });
 
@@ -392,26 +397,28 @@ describe("the Secure Form card", () => {
     flushSync(() => root?.unmount());
     document.body.innerHTML = "";
     mount(form({ status: "filled" }));
-    press(card().querySelector<HTMLElement>("[data-request-card]")!);
+    press(card());
     expect(dialog()).toBeNull();
   });
 
   it("stops saying it is filling in once the details are cleared", async () => {
     mount(form({ status: "sending", until: Date.now() + 30 }));
-    expect(card().textContent).toContain("Typing it in");
+    expect(card().textContent).toBe("Typing it in on example.com");
     await vi.waitFor(() => expect(card().dataset.secureForm).toBe("expired"));
-    expect(card().textContent).toContain("Not filled");
+    expect(card().textContent).toBe("Not filled · the form expired");
   });
 
 });
 
 describe("Secure Form wording", () => {
-  it("names each settled state in a word or two", () => {
-    expect(["open", "sending", "filled", "expired", "superseded"].map((status) => secureFormStatusLabel(status as SecureFormCardData["status"])))
-      .toEqual([null, "Typing it in", "Typed in", "Not filled", "Replaced"]);
-    expect(secureFormStatusLabel("filled", "signed-in")).toBe("Signed in");
-    expect(secureFormStatusLabel("expired", "next-step")).toBe("Accepted, one more step");
-    expect(secureFormStatusLabel("superseded", "signed-in")).toBe("Replaced");
+  it("names each settled state in one plain line with the site", () => {
+    const card = form();
+    expect(["open", "sending", "filled", "expired", "superseded"].map((status) => secureFormSettledLine(card, status as SecureFormCardData["status"])?.text ?? null))
+      .toEqual([null, "Typing it in on example.com", "Typed in on example.com", "Not filled · the form expired", "Replaced by a newer form"]);
+    expect(secureFormSettledLine({ ...card, outcome: "signed-in" }, "filled")).toEqual({ outcome: "went-through", text: "Signed in on example.com" });
+    expect(secureFormSettledLine({ ...card, outcome: "next-step" }, "expired")?.text).toBe("Accepted on example.com, one more step");
+    expect(secureFormSettledLine({ ...card, outcome: "signed-in" }, "superseded")?.text).toBe("Replaced by a newer form");
+    expect(secureFormSettledLine({ ...card, outcome: "signed-in" }, "open")).toBeNull();
   });
 
   it("counts a password of spaces as filled in, but not other fields", () => {

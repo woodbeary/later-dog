@@ -1,45 +1,32 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Eye, EyeOff, Globe, Loader2, LockKeyhole, TriangleAlert, UserRound, X } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, Globe, Loader2, LockKeyhole, TriangleAlert, UserRound, X } from "lucide-react";
 
-import { asksForDetails, SECURE_VALUE_CHARS, secureFormReady, shownSecureFormStatus, type SecureFormCardData, type SecureFormField, type SecureFormOutcome, type SecureFormStatus } from "../../shared/secure-form";
+import { asksForDetails, SECURE_VALUE_CHARS, secureFormReady, shownSecureFormStatus, type SecureFormCardData, type SecureFormField, type SecureFormStatus } from "../../shared/secure-form";
 import { detailsFill, oneRowPerAccount, savesAsLogin, vaultFieldPlan, type VaultDetailsView, type VaultLogin, type VaultOffers } from "../../shared/vault";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { asksForPassword, firstEmpty, firstPhase, keptValues, monogram, saveAtFirst, savesOverAccount, type SignInPhase } from "@/lib/sign-in-choices";
 import { api, ApiError, type Message } from "@/state/store";
-import { REQUEST_PRIMARY, RequestCard, RequestStatus } from "./RequestCard";
+import { REQUEST_PRIMARY, RequestCard } from "./RequestCard";
+import { SettledRequest, type SettledLine } from "./SettledRequest";
+import { SiteIcon } from "./SiteIcon";
 
-export function secureFormStatusLabel(status: SecureFormStatus, outcome?: SecureFormOutcome): string | null {
-  if (outcome && status !== "open" && status !== "superseded") return t(outcome === "signed-in" ? "secureForm.signedIn" : "secureForm.nextStep");
-  switch (status) {
-    case "open":
-      return null;
-    case "sending":
-      return t("secureForm.filling");
-    case "filled":
-      return t("secureForm.filled");
-    case "superseded":
-      return t("secureForm.replaced");
-    default:
-      return t("secureForm.notFilled");
+export function secureFormSettledLine(card: Pick<SecureFormCardData, "host" | "saved" | "outcome" | "vault">, status: SecureFormStatus): SettledLine | null {
+  const host = card.host;
+  if (status === "open") return null;
+  if (status === "superseded") return { outcome: "did-not", text: t("secureForm.settled.replaced") };
+  if (card.outcome === "signed-in") {
+    const signedIn = t("secureForm.settled.signedIn", { host });
+    return { outcome: "went-through", text: card.vault === "saved" ? `${signedIn} · ${t("secureForm.vaultSaved")}` : signedIn };
   }
-}
-
-function SecureFormStatusBadge({ status, outcome }: { status: SecureFormStatus; outcome?: SecureFormOutcome }) {
-  const label = secureFormStatusLabel(status, outcome);
-  if (!label) return null;
-  if (outcome && status !== "open" && status !== "superseded") return <RequestStatus tone="success" leading={<Check size={12} aria-hidden="true" />}>{label}</RequestStatus>;
-  if (status === "sending") return <RequestStatus tone="muted" leading={<Loader2 size={12} className="animate-spin" aria-hidden="true" />}>{label}</RequestStatus>;
-  return <RequestStatus tone={status === "expired" ? "danger" : "muted"}>{label}</RequestStatus>;
-}
-
-export function secureFormVaultLine(card: Pick<SecureFormCardData, "vault" | "outcome" | "until">, status: SecureFormStatus): string | null {
-  if (card.vault === "saved") return t("secureForm.vaultSaved");
-  if (card.vault === "unsure" || (card.vault === "pending" && (card.outcome !== undefined || status === "expired"))) return t("secureForm.vaultNot");
-  if (card.vault === "pending") return t("secureForm.vaultPending");
-  return null;
+  if (card.outcome === "next-step") return { outcome: "went-through", text: t("secureForm.settled.nextStep", { host }) };
+  if (status === "sending") return { outcome: "busy", text: t(card.saved ? "secureForm.settled.typingSaved" : "secureForm.settled.typing", { host }) };
+  if (status === "expired") return { outcome: "did-not", text: t("secureForm.settled.expired") };
+  const typed = t("secureForm.settled.typed", { host });
+  const vault = card.vault === "saved" ? t("secureForm.vaultSaved") : card.vault === "unsure" ? t("secureForm.vaultNot") : null;
+  return { outcome: "went-through", text: vault ? `${typed} · ${vault}` : typed };
 }
 
 export { secureFormReady };
@@ -75,39 +62,41 @@ export function SecureFormCard({
   const [open, setOpen] = useState(false);
   const openButton = useRef<HTMLButtonElement>(null);
   const fillable = status === "open";
-  const canOpen = fillable;
   const offers = useVaultOffers(fillable ? card.host : null);
   const details = useVaultDetails(fillable && asksForDetails(card.fields));
   const rejected = fillable && card.tried?.rejected === true;
-  const kept = secureFormVaultLine(card, status);
-  const about = card.saved ? t("secureForm.savedLogin", { username: card.saved.username || t("secureForm.noUsername") }) : rejected ? null : t("secureForm.caption");
+  const settled = secureFormSettledLine(card, status);
+  const site = { host: card.host };
+  if (settled) return <SettledRequest line={settled} site={site} glyph={Globe} data={{ "data-secure-form": status }} />;
+  const named = card.title.toLowerCase().includes(card.host.toLowerCase());
+  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : named ? undefined : card.host;
   const subtitle = rejected
     ? <span data-secure-form-rejected="" className="text-danger">{t("secureForm.rejected")}</span>
-    : [about, kept].filter(Boolean).join(" · ");
+    : where;
 
   return (
     <RequestCard
       label={t("secureForm.aria", { name: botName })}
       data={{ "data-secure-form": status }}
-      media={<Globe size={17} aria-hidden="true" />}
+      media={<SiteIcon site={site} size={40} glyph={Globe} />}
       title={card.title}
       subtitle={subtitle}
-      active={fillable}
-      onActivate={canOpen ? () => setOpen(true) : undefined}
-      trailing={canOpen ? (
+      active
+      onActivate={() => setOpen(true)}
+      trailing={(
         <button
           ref={openButton}
           type="button"
           onClick={() => setOpen(true)}
           aria-label={t("secureForm.openAria", { title: card.title })}
           aria-haspopup="dialog"
-          className={REQUEST_PRIMARY}
+          className={cn(REQUEST_PRIMARY, "group-hover/request:bg-ink/85")}
         >
           {t(rejected ? "secureForm.tryAgain" : "secureForm.open")}
         </button>
-      ) : <SecureFormStatusBadge status={status} outcome={card.outcome} />}
+      )}
     >
-      {open && canOpen && (
+      {open && (
         <SecureFormDialog
           botId={botId}
           threadId={threadId}
