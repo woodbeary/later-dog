@@ -94,6 +94,35 @@ describe("history reads from chat objects", () => {
     expect(reader.state().fallbacks).toBe(1);
   });
 
+  it("waits only briefly for a slow chat object once the home's own copy is ready, and serves that copy", async () => {
+    const { reader, installed } = reads({ objectChat: () => new Promise(() => {}), localReady: () => true, budgetMs: 5_000, localReadyBudgetMs: 20 });
+    reader.setMode("object");
+    const began = Date.now();
+    expect(await reader.read("t1")).toBe("fallback");
+    expect(Date.now() - began).toBeLessThan(1_000);
+    expect(installed.size).toBe(0);
+    expect(reader.state().lastError).toBe("chat object took over 20 ms");
+  });
+
+  it("waits the full budget for the chat object while the home's own copy is still coming back", async () => {
+    const slowObject = async () => { await new Promise((resolve) => setTimeout(resolve, 60)); return chat("a", "b"); };
+    const { reader, installed } = reads({ objectChat: slowObject, localReady: () => false, budgetMs: 5_000, localReadyBudgetMs: 20 });
+    reader.setMode("object");
+    expect(await reader.read("t1")).toBe("object");
+    expect(installed.get("t1")?.rows).toHaveLength(2);
+  });
+
+  it("still counts a chat object that answers after the brief wait in the read times", async () => {
+    const slowObject = async () => { await new Promise((resolve) => setTimeout(resolve, 60)); return chat("a", "b"); };
+    const { reader, installed } = reads({ objectChat: slowObject, localReady: () => true, localReadyBudgetMs: 10 });
+    reader.setMode("object");
+    expect(await reader.read("t1")).toBe("fallback");
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(installed.size).toBe(0);
+    expect(reader.state().objectMs.samples).toBe(1);
+    expect(reader.state().objectMs.max).toBeGreaterThanOrEqual(50);
+  });
+
   it("does not compare a chat whose newest writes are still on their way to the object", async () => {
     const { reader, reconciled } = reads({ pending: () => true, remote: chat("a") });
     reader.setMode("compare");

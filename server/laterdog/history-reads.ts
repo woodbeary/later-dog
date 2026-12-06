@@ -18,6 +18,7 @@ export interface HistoryReadsOptions {
   reconcile(threadId: string): void;
   localReady?(): boolean;
   budgetMs?: number;
+  localReadyBudgetMs?: number;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -37,6 +38,8 @@ export interface HistoryReadsState {
 }
 
 const LATENCY_SAMPLES = 500;
+export const OBJECT_ONLY_BUDGET_MS = 3_000;
+export const LOCAL_READY_BUDGET_MS = 300;
 
 export function firstDifference(local: HistoryChatRows, remote: HistoryChatRows): string | null {
   const length = Math.max(local.rows.length, remote.rows.length);
@@ -101,7 +104,9 @@ export class HistoryReads {
 
   private async readChat(threadId: string): Promise<HistoryReadOutcome> {
     this.counts.reads += 1;
-    const budget = this.options.budgetMs ?? 3_000;
+    const budget = this.options.localReady?.() === true
+      ? this.options.localReadyBudgetMs ?? LOCAL_READY_BUDGET_MS
+      : this.options.budgetMs ?? OBJECT_ONLY_BUDGET_MS;
     if (this.options.pending(threadId)) {
       await Promise.race([this.options.settle(threadId).catch(() => {}), new Promise((resolve) => setTimeout(resolve, Math.min(budget, 1_000)).unref?.())]);
       if (this.options.pending(threadId)) {
@@ -110,10 +115,12 @@ export class HistoryReads {
       }
     }
     const started = this.now();
+    const fetching = this.options.objectChat(threadId);
+    fetching.then(() => this.note(this.now() - started), () => {});
     let remote: HistoryChatRows;
     try {
       remote = await Promise.race([
-        this.options.objectChat(threadId),
+        fetching,
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`chat object took over ${budget} ms`)), budget).unref?.()),
       ]);
     } catch (error) {
@@ -122,7 +129,6 @@ export class HistoryReads {
       this.log(`[history-reads] ${threadId} served from the local copy: ${this.lastError}`);
       return "fallback";
     }
-    this.note(this.now() - started);
     if (this.current === "compare" && (this.options.localReady?.() ?? true)) {
       const local = this.options.localChat(threadId);
       if (local.unsendable) {
