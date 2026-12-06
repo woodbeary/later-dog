@@ -115,7 +115,7 @@ export class HistoryReads {
       }
     }
     const started = this.now();
-    const fetching = this.options.objectChat(threadId);
+    const fetching = Promise.resolve().then(() => this.options.objectChat(threadId));
     fetching.then(() => this.note(this.now() - started), () => {});
     let remote: HistoryChatRows;
     try {

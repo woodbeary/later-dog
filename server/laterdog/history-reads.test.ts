@@ -123,6 +123,14 @@ describe("history reads from chat objects", () => {
     expect(reader.state().objectMs.max).toBeGreaterThanOrEqual(50);
   });
 
+  it("falls back to the local copy when reading the chat object throws straight away", async () => {
+    const { reader, installed } = reads({ objectChat: () => { throw new Error("no object store"); }, localReady: () => true });
+    reader.setMode("object");
+    expect(await reader.read("t1")).toBe("fallback");
+    expect(installed.size).toBe(0);
+    expect(reader.state().lastError).toBe("no object store");
+  });
+
   it("does not compare a chat whose newest writes are still on their way to the object", async () => {
     const { reader, reconciled } = reads({ pending: () => true, remote: chat("a") });
     reader.setMode("compare");
