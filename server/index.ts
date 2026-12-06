@@ -886,6 +886,8 @@ import { latestTurnAnswer, lookedAtImage, postTurnImage } from "./laterdog/turn-
 import { mountsAutoCloud } from "./laterdog/auto-cloud.ts";
 import { steerWords } from "./laterdog/steer-images.ts";
 import { askedToo, sendQueuedAsNextTurn, steerWhileRunning, withAskedQueueId } from "./laterdog/queued-steer.ts";
+import { steerParkedResume } from "./laterdog/resume-steer.ts";
+import { openPersonRequest } from "./laterdog/person-request.ts";
 import { asksToCloseQuestion, closeQuestion } from "./laterdog/close-question.ts";
 import { openQuestion, typedReplyAnswer } from "./laterdog/typed-answer.ts";
 import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards, type TakeoverWait } from "./laterdog/takeover.ts";
@@ -4602,6 +4604,10 @@ const signInAsks = chatTailMemo((threadId) => {
   return deviceApprovalNeedsYou(store.messagesTail(threadId, SIGN_IN_TAIL).messages);
 });
 store.onChange((change) => signInAsks.changed(change));
+const PERSON_REQUEST_TAIL = 60;
+const personRequests = chatTailMemo((threadId) =>
+  openPersonRequest((store.keptTail(threadId, PERSON_REQUEST_TAIL) ?? store.messagesTail(threadId, PERSON_REQUEST_TAIL)).messages));
+store.onChange((change) => personRequests.changed(change));
 const RETIRED_DOGS_PATH = join(DATA_DIR, "laterdog", RETIRED_DOGS_FILE);
 useRetiredDogs(RETIRED_DOGS_PATH);
 const dogRetirement = createDogRetirement({
@@ -4619,9 +4625,10 @@ const dogRetirement = createDogRetirement({
 dogRetirement.start();
 function chatWork(threadId: string, busy: boolean, activity: BotActivity | undefined, waitingOn: WireWaitingOn[] | undefined, selection: ModelSelection): WorkState {
   const signIn = busy ? undefined : signInAsks.get(threadId);
+  const request = personRequests.get(threadId);
   let ask: string | undefined | null = null;
   const openAskHere = () => ask === null ? (ask = openAsk(store.messagesTail(threadId, 200).messages)) : ask;
-  const asking = needsYouReal({ activity, delegated: delegatedNeedsYou(threadId), personWait: waitingOnPerson(threadId), signIn: signIn !== undefined, ask: openAskHere });
+  const asking = request !== undefined || needsYouReal({ activity, delegated: delegatedNeedsYou(threadId), personWait: waitingOnPerson(threadId), signIn: signIn !== undefined, ask: openAskHere });
   const until = limitHold.heldUntil(threadId);
   const usageWait = until !== undefined || (!busy && usageStranded(threadId));
   const stall = stallFacts(threadId);
@@ -4629,7 +4636,7 @@ function chatWork(threadId: string, busy: boolean, activity: BotActivity | undef
   const account = kept ? accountNeedsYou({ carriesOn: carriesOnByItself(threadId), choice: accountBattery.decide(chatSelection(threadId) ?? selection, batteryAccounts(), threadId), name: (id) => registry.get(id)?.displayName }) : undefined;
   return workState({
     busy, helpers: busy ? 0 : helpersWorkingIn(threadId), ...(busy ? {} : computerJobs.facts(threadId)), waitingOn, ...workSignals.facts(threadId), ...(stall.stopped ? { stopped: stall.stopped } : {}),
-    ...(asking ? { needsYou: { what: signIn ?? openAskHere() } } : stall.needsYou ? { needsYou: stall.needsYou } : account ? { needsYou: account } : {}),
+    ...(asking ? { needsYou: { what: request ?? signIn ?? openAskHere() } } : stall.needsYou ? { needsYou: stall.needsYou } : account ? { needsYou: account } : {}),
     ...(usageWait ? { usageHold: { account: registry.get(selection.instanceId)?.displayName, ...(until !== undefined ? { until } : {}) } } : {}),
   });
 }
@@ -4672,7 +4679,7 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection): WireTask => {
   const { snoozedUntil, ...base } = toWireTask(task, botModel, store.bots);
   const statusLine = liveStatusLine(task.threadId);
   const busy = Boolean(task.busy);
-  const activity = delegatedNeedsYou(task.threadId) ? "waiting-on-you" as const : base.activity;
+  const activity = delegatedNeedsYou(task.threadId) || personRequests.get(task.threadId) !== undefined ? "waiting-on-you" as const : base.activity;
   const handoff = handoffWait(busy, activeCoordinationForThread(task.threadId), sentWorkOpen(task.threadId), () => teammatesAwaited(task.threadId));
   const work = chatWork(task.threadId, busy, activity, handoff.waitingOn, base.modelSelection ?? botModel);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
@@ -4687,7 +4694,7 @@ const wireBot = (bot: BotRecord): WireBot => {
     ? { ...rest, approvalMode: "ask" as const, autoApprove: false }
     : rest;
   const busy = threadBusy(bot.id, bot.threadId) || Boolean(activeGroupTurnForBot(bot.id));
-  const activity = delegatedNeedsYou(bot.threadId) ? "waiting-on-you" as const : visible.activity;
+  const activity = delegatedNeedsYou(bot.threadId) || personRequests.get(bot.threadId) !== undefined ? "waiting-on-you" as const : visible.activity;
   const handoff = handoffWait(busy, activeCoordinationForThread(bot.threadId), sentWorkOpen(bot.threadId), () => teammatesAwaited(bot.threadId));
   const work = chatWork(bot.threadId, busy, activity, handoff.waitingOn, bot.modelSelection);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
@@ -13956,13 +13963,27 @@ function markConnectorResumeFailed(threadId: string, resumeKey: string, error: s
   }
 }
 
+function steerResumeIntoTurn<Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>, key: string, entry: Entry, prompt: string): void {
+  const bot = store.bot(entry.botId);
+  if (!bot || store.groupByThread(entry.threadId) || !threadBusy(entry.botId, entry.threadId)) return;
+  const adapter = runningTurnInstance(bot, entry.threadId)?.adapter;
+  if (!adapter?.capabilities.queueing || !adapter.steer) return;
+  const words = steerWords(prompt);
+  void steerParkedResume(parked, key, entry, {
+    steer: (onRead) => adapter.steer!(entry.threadId, words.text, words.images, onRead),
+    running: () => threadBusy(entry.botId, entry.threadId),
+  });
+}
+
 function dispatchConnectorResume(entry: { botId: string; threadId: string; resumeKey: string; labels: string[] }) {
   const owner = connectorThread(entry.botId, entry.threadId);
   if (!owner) return;
   const names = entry.labels.join(", ");
   const prompt = `later.dog connection update: the person securely connected ${names}. Continue the task that paused for this connection. Do not ask them to connect it again.`;
   if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
-    pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
+    const key = `${entry.threadId}:${entry.resumeKey}`;
+    pendingConnectorResumes.set(key, entry);
+    steerResumeIntoTurn(pendingConnectorResumes, key, entry, prompt);
     return;
   }
   if (owner.group) {
@@ -14264,7 +14285,9 @@ function dispatchSecretResume(entry: SecretResumeEntry) {
       ? `later.dog credential update: the person securely provided ${entry.label}.${entry.vaultName ? ` It is in the vault as ${entry.vaultName}: hand it to a command by that name with the vault field of your command tools.` : ""} Continue the task that paused for it. You do not receive the secret and must not ask them to paste it into chat.`
       : `later.dog credential update: the person declined to provide ${entry.label}. Continue without it if possible, or briefly explain the limitation. Do not ask them to paste it into chat.`;
   if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
-    pendingSecretResumes.set(`${entry.threadId}:${entry.messageId}`, entry);
+    const key = `${entry.threadId}:${entry.messageId}`;
+    pendingSecretResumes.set(key, entry);
+    steerResumeIntoTurn(pendingSecretResumes, key, entry, prompt);
     return;
   }
   if (owner.group) {
@@ -14551,6 +14574,7 @@ function dispatchTakeoverResume(entry: TakeoverResumeEntry): void {
   const key = `${entry.threadId}:${entry.messageId}`;
   if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
     pendingTakeoverResumes.set(key, entry);
+    steerResumeIntoTurn(pendingTakeoverResumes, key, entry, entry.prompt);
     return;
   }
   if (owner.group) {
