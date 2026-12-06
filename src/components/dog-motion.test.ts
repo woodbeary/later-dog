@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACTING, actIndex, amplify, blinkLid, BROWED, faceGain, lidAt, liveAct, lookAt, mixAct, moodAct, mountedSince, PLANS, SMALL_FACE, spinsOnEntry, swapLid } from "./dog-acting";
+import { ACTING, actIndex, amplify, blinkLid, BROWED, faceGain, lidAt, liveAct, lookAt, mixAct, moodAct, mountedSince, PLANS, SMALL_FACE, spinsOnEntry, swapLid, sweepAt, TURN, turned } from "./dog-acting";
 import { BREEDS, DOG_BREEDS } from "./dog-breeds";
 import { ACT_KEYS, blendAmount, blink, CH, dogMatrix, dogMood, dogSeed, EYE_LEAD, playMoves, pose, sameMatrix, spin, type Act, type ActKey, type DogAct, type DogMood } from "./dog-motion";
-import { dogMatrices, earBase, MARK, RIGS, sparkAt, SPARKS, stillMatrices } from "./dog-rig";
+import { dogMatrices, earBase, MARK, RIGS, sparkAt, SPARKS, SPHERE, stillMatrices } from "./dog-rig";
 import { MOTION_FACE_MS } from "./Avatar";
 
 const MINUTE = 60_000;
@@ -88,16 +88,32 @@ describe("dog state contract", () => {
     expect(dogMood("idle")).toBe("rest");
     expect(dogMood("thinking")).toBe("think");
     expect(dogMood("working")).toBe("work");
+    expect(dogMood("writing")).toBe("write");
+    expect(dogMood("searching")).toBe("search");
     expect(dogMood("curious")).toBe("ask");
     expect(dogMood("waiting")).toBe("wait");
     expect(dogMood("happy")).toBe("happy");
     expect(dogMood("sleeping")).toBe("sleep");
     expect(dogMood("drowsy")).toBe("sleep");
   });
+
+  it("acts out the step a busy dog is on, and keeps its own face whenever it is not busy", () => {
+    const steps = { thinking: "think", reading: "read", page: "read", writing: "write", editing: "edit", running: "run", searching: "search", web: "look", screen: "use", computer: "use", team: "team", working: "work", retrying: "retry" } as const;
+    for (const [doing, mood] of Object.entries(steps)) {
+      expect(dogMood("working", doing as keyof typeof steps), doing).toBe(mood);
+      expect(dogMood("thinking", doing as keyof typeof steps), doing).toBe(mood);
+    }
+    expect(dogMood("working", null)).toBe("work");
+    expect(dogMood("thinking")).toBe("think");
+    expect(dogMood("idle", "reading")).toBe("rest");
+    expect(dogMood("curious", "running")).toBe("ask");
+    expect(dogMood("waiting", "writing")).toBe("wait");
+    expect(dogMood("happy", "editing")).toBe("happy");
+  });
 });
 
 describe("the dog turns its head like a ball", () => {
-  it("keeps both eyes and brows inside its head, and each brow above its eye, through every act of every state, for every breed, at life size and on a small face", () => {
+  it("keeps both eyes clear of the edge of its head, both brows inside it, and each brow above its eye, through every act of every state, for every breed, at life size and on a small face", () => {
     const frames = MOODS.flatMap((mood) => {
       const base = moodAct(mood);
       return allActs(mood).flatMap((each) =>
@@ -118,7 +134,7 @@ describe("the dog turns its head like a ball", () => {
         const shown = dogMatrices(act, mood, rig);
         for (const [side, eye, brow, x] of [["left", shown.eyeLeft, shown.browLeft, rig.eyeX], ["right", shown.eyeRight, shown.browRight, 100 - rig.eyeX]] as const) {
           const [eyeX, eyeY] = point(eye, x, rig.eyeY);
-          if (Math.abs(eyeX - 50) + look.eyes.rx * eye[0] > width(eyeY) + 0.05) outside.push(`${breed} ${mood} ${local} ms ${side} eye`);
+          if (Math.abs(eyeX - 50) + look.eyes.rx * eye[0] > width(eyeY) - SPHERE.eyeEdge + 0.05) outside.push(`${breed} ${mood} ${local} ms ${side} eye`);
           if (!browed) continue;
           const [browX, browY] = point(brow, x, rig.browY);
           if (Math.abs(browX - 50) + 1.1 * look.eyes.rx * brow[0] > width(browY) + rig.browSlack + 0.05) outside.push(`${breed} ${mood} ${local} ms ${side} brow`);
@@ -129,28 +145,45 @@ describe("the dog turns its head like a ball", () => {
     expect(outside).toEqual([]);
   });
 
-  it("carries both eyes across the face, narrows the far eye, keeps the nose and mouth inside the head at its fullest turn, and moves front ears with the face and back ears against it", () => {
+  it("turns its head without its face leaving it: the hardest turn carries the eyes about a tenth of the head across, the markings less, the whole head a little with them, front ears with the face and back ears against it", () => {
     for (const breed of DOG_BREEDS) {
       const rig = RIGS[breed];
       const look = BREEDS[breed];
       const outline = headOutline(look.head);
+      const across = 2 * halfWidth(outline, rig.eyeY);
+      const straight = stillMatrices("rest", rig);
       for (const side of [-1, 1]) {
-        const turned = dogMatrices({ ...moodAct("rest"), yaw: side * 90 }, "rest", rig);
-        expect((side > 0 ? turned.eyeRight : turned.eyeLeft)[0], `${breed} far eye narrows`).toBeLessThan(0.8);
-        const [nose] = point(turned.face, 50, rig.noseY);
-        expect(Math.abs(nose - 50) + (look.nose.w / 2) * turned.face[0], `${breed} nose`).toBeLessThanOrEqual(halfWidth(outline, look.nose.y));
-        const [mouth] = point(turned.face, 50, rig.mouthY);
-        expect(Math.abs(mouth - 50) + look.mouth.w * turned.face[0], `${breed} mouth`).toBeLessThanOrEqual(halfWidth(outline, look.mouth.y));
+        const full = dogMatrices({ ...moodAct("rest"), yaw: side * 90 }, "rest", rig);
+        const eye = side * (point(full.eyeLeft, rig.eyeX, rig.eyeY)[0] - point(straight.eyeLeft, rig.eyeX, rig.eyeY)[0]);
+        const markings = side * (point(full.surface, 50, 52)[0] - point(straight.surface, 50, 52)[0]);
+        const head = side * (full.body[4] - straight.body[4]);
+        expect(eye / across, `${breed} eye travel`).toBeGreaterThan(0.06);
+        expect(eye / across, `${breed} eye travel`).toBeLessThan(0.16);
+        expect(markings, `${breed} markings`).toBeGreaterThan(0);
+        expect(markings, `${breed} markings`).toBeLessThan(eye);
+        expect(head, `${breed} head`).toBeGreaterThan(0);
+        expect(head, `${breed} head`).toBeLessThan(markings);
+        expect((side > 0 ? full.eyeRight : full.eyeLeft)[0], `${breed} far eye narrows`).toBeLessThan(0.95);
+        const [nose] = point(full.face, 50, rig.noseY);
+        expect(Math.abs(nose - 50) + (look.nose.w / 2) * full.face[0], `${breed} nose`).toBeLessThanOrEqual(halfWidth(outline, look.nose.y));
+        const [mouth] = point(full.face, 50, rig.mouthY);
+        expect(Math.abs(mouth - 50) + look.mouth.w * full.face[0], `${breed} mouth`).toBeLessThanOrEqual(halfWidth(outline, look.mouth.y));
       }
     }
-    const turned = dogMatrices({ ...moodAct("rest"), yaw: 40 }, "rest", RIG);
+    const turnedRest = dogMatrices({ ...moodAct("rest"), yaw: 40 }, "rest", RIG);
     const straight = stillMatrices("rest", RIG);
-    const travel = point(turned.eyeLeft, RIG.eyeX, RIG.eyeY)[0] - point(straight.eyeLeft, RIG.eyeX, RIG.eyeY)[0];
-    expect(travel).toBeGreaterThan(15);
-    expect(point(turned.left, RIG.earX, RIG.earY)[0]).toBeGreaterThan(point(straight.left, RIG.earX, RIG.earY)[0]);
+    expect(point(turnedRest.left, RIG.earX, RIG.earY)[0]).toBeGreaterThan(point(straight.left, RIG.earX, RIG.earY)[0]);
     const shepherd = RIGS.shepherd;
     expect(point(dogMatrices({ ...moodAct("rest"), yaw: 40 }, "rest", shepherd).left, shepherd.earX, shepherd.earY)[0]).toBeLessThan(point(stillMatrices("rest", shepherd).left, shepherd.earX, shepherd.earY)[0]);
     expect(DOG_BREEDS.filter((breed) => RIGS[breed].front)).toEqual(["dog", "beagle", "pug", "poodle"]);
+  });
+
+  it("eases every turn into a soft limit, so a hard turn reads as a glance and a slight one is left as it is", () => {
+    expect(turned(4)).toBeCloseTo(4, 0);
+    expect(turned(90)).toBeLessThanOrEqual(TURN.most);
+    expect(turned(90)).toBeGreaterThan(turned(30));
+    expect(turned(30)).toBeGreaterThan(turned(20));
+    expect(turned(-30)).toBe(-turned(30));
   });
 
   it("looks with its eyes first and lets the head follow 90 ms later", () => {
@@ -217,16 +250,20 @@ describe("the dog blinks like something alive", () => {
 });
 
 describe("each state acts out several different things", () => {
-  it("has four to six acts per state and never plays the same act twice in a row", () => {
+  it("acts out each state as one story, its acts in the same order every time and for every dog, and keeps that order when it thins out", () => {
     for (const mood of MOODS) {
       const count = PLANS[mood].acts.length;
       expect(count, mood).toBeGreaterThanOrEqual(4);
       expect(count, mood).toBeLessThanOrEqual(6);
-      for (const seed of [0, 7, SEED, 9972]) {
-        const order = Array.from({ length: 200 }, (_, cycle) => actIndex(count, cycle, seed));
-        expect(order[0]).toBe(0);
-        for (let cycle = 1; cycle < order.length; cycle += 1) expect(order[cycle], `${mood} ${seed} ${cycle}`).not.toBe(order[cycle - 1]);
-        expect(new Set(order.slice(0, 2 * count)).size, `${mood} ${seed}`).toBe(count);
+      const order = Array.from({ length: count }, (_, index) => index);
+      expect(Array.from({ length: 2 * count }, (_, cycle) => actIndex(count, cycle)), mood).toEqual([...order, ...order]);
+      expect(Array.from({ length: count }, (_, turn) => actIndex(count, turn * 2, 2)), mood).toEqual(order);
+      expect(Array.from({ length: count }, (_, turn) => actIndex(count, turn * 4, 4)), mood).toEqual(order);
+    }
+    for (const mood of ["read", "edit", "think"] as const) {
+      for (let time = 0; time < 30_000; time += 170) {
+        const one = at(mood, time, 0, 7), other = at(mood, time, 0, 9000);
+        expect([one.yaw, one.pitch, one.roll, one.lift], `${mood} ${time}`).toEqual([other.yaw, other.pitch, other.roll, other.lift]);
       }
     }
   });
@@ -275,6 +312,99 @@ describe("each state acts out several different things", () => {
     expect(peaks(track(PLANS.work.acts[1], "pitch"), 5)).toBeGreaterThanOrEqual(4);
   });
 
+  it("ponders without an idea mark: it never pops a symbol over its head while it thinks", () => {
+    for (const each of PLANS.think.acts) expect(Math.max(...track(each, "pop"))).toBe(0);
+  });
+
+  it("reads line by line: head down, sweeping slowly across each line and back for the next with the eyes leading, turning a page now and then", () => {
+    expect(moodAct("read").pitch).toBeLessThan(-10);
+    const first = PLANS.read.acts[0];
+    const yaw = track(first, "yaw");
+    expect(Math.min(...yaw)).toBeLessThan(-20);
+    expect(Math.max(...yaw)).toBeGreaterThan(20);
+    expect(peaks(yaw, 15)).toBe(2);
+    const steps = yaw.slice(1).map((value, index) => value - yaw[index]);
+    expect(-Math.min(...steps)).toBeGreaterThan(1.4 * Math.max(...steps));
+    const back = steps.indexOf(Math.min(...steps));
+    const gaze = track(first, "gazeX");
+    expect(Math.min(...gaze.slice(back - 20, back + 1))).toBeLessThan(-0.4);
+    expect(PLANS.read.acts.some((each) => Math.min(...track(each, "pitch")) < -12)).toBe(true);
+  });
+
+  it("returns to the next line without the speed lines a quick turn draws, so a reading face stays calm", () => {
+    const { smear, sample } = ACTING;
+    const first = PLANS.read.acts[0];
+    for (let at = 0; at <= first.length; at += 4) {
+      const now = ACT_KEYS.map(() => 0);
+      const before = ACT_KEYS.map(() => 0);
+      playMoves(first.moves, at, now);
+      playMoves(first.moves, at - sample, before);
+      expect(Math.abs(sweepAt(now, before)), `at ${at} ms`).toBeLessThan(smear.from);
+    }
+  });
+
+  it("writes with its tongue out, typing in quick little bobs as its head moves along the line", () => {
+    expect(moodAct("write").tongue).toBeGreaterThan(0.3);
+    const first = PLANS.write.acts[0];
+    expect(peaks(track(first, "pitch"), 2)).toBeGreaterThanOrEqual(6);
+    const yaw = track(first, "yaw");
+    expect(Math.max(...yaw) - Math.min(...yaw)).toBeGreaterThan(40);
+  });
+
+  it("makes a change by stopping at the spot and nodding it in, then moving across to the next", () => {
+    const first = PLANS.edit.acts[0];
+    const yaw = track(first, "yaw"), pitch = track(first, "pitch");
+    const nods = pitch.flatMap((value, index) => (index > 0 && index < pitch.length - 1 && value < -10 && value <= pitch[index - 1] && value < pitch[index + 1] ? [index] : []));
+    expect(nods).toHaveLength(2);
+    for (const index of nods) expect(Math.abs(yaw[index] - yaw[index - 10])).toBeLessThan(2);
+    expect(Math.sign(yaw[nods[0]])).not.toBe(Math.sign(yaw[nods[1]]));
+  });
+
+  it("tries things out wide-eyed with its ears up, its eyes running down the output again and again", () => {
+    expect(moodAct("run").open).toBeGreaterThan(1.1);
+    expect(moodAct("run").earLeft).toBeGreaterThan(0);
+    expect(moodAct("run").earLift).toBeGreaterThan(0);
+    expect(peaks(track(PLANS.run.acts[0], "pitch").map((value) => -value), 10)).toBe(3);
+  });
+
+  it("shakes itself off before it tries again, then tries it out the same way", () => {
+    expect(peaks(track(PLANS.retry.entry!, "roll"), 5)).toBeGreaterThanOrEqual(3);
+    expect(PLANS.retry.acts).toBe(PLANS.run.acts);
+    expect(moodAct("retry")).toEqual(moodAct("run"));
+  });
+
+  it("searches with its nose down, sniffing as it sweeps one way and then the other, and perks up when it catches something", () => {
+    expect(moodAct("search").pitch).toBeLessThan(-10);
+    const [left, right, caught] = PLANS.search.acts;
+    expect(Math.min(...track(left, "yaw"))).toBeLessThan(-25);
+    expect(Math.max(...track(right, "yaw"))).toBeGreaterThan(25);
+    for (const each of [left, right]) expect(peaks(track(each, "sniff"), 0.5)).toBeGreaterThanOrEqual(5);
+    expect(Math.max(...track(caught, "pitch"))).toBeGreaterThan(12);
+  });
+
+  it("looks things up head high, squinting into the distance and panning all the way across", () => {
+    expect(moodAct("look").pitch).toBeGreaterThan(0);
+    expect(moodAct("look").lid).toBeLessThan(0.9);
+    const yaw = track(PLANS.look.acts[0], "yaw");
+    expect(Math.min(...yaw)).toBeLessThan(-25);
+    expect(Math.max(...yaw)).toBeGreaterThan(25);
+  });
+
+  it("uses its computer by looking from spot to spot and nodding a click at each", () => {
+    const first = PLANS.use.acts[0];
+    expect(peaks(track(first, "pitch").map((value) => -value), 6)).toBe(3);
+    const yaw = track(first, "yaw");
+    expect(Math.min(...yaw)).toBeLessThan(-20);
+    expect(Math.max(...yaw)).toBeGreaterThan(20);
+  });
+
+  it("checks in with the others by turning to one side to talk, then to the other to listen", () => {
+    const [talk, listen] = PLANS.team.acts;
+    expect(Math.min(...track(talk, "yaw"))).toBeLessThan(-20);
+    expect(peaks(track(talk, "mouth"), 0.2)).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...track(listen, "yaw"))).toBeGreaterThan(20);
+  });
+
   it("asks for the person by tilting its head all the way to each side", () => {
     const tilt = sweep("ask", 0, 1900);
     expect(range(tilt, "roll")[0]).toBeLessThan(-12);
@@ -313,7 +443,7 @@ describe("each state acts out several different things", () => {
     const { cycle, acts } = PLANS.work;
     const since = MINUTE - 500 - 16 * cycle;
     const start = since + 16 * cycle;
-    const chosen = acts[actIndex(acts.length, 16, SEED)];
+    const chosen = acts[actIndex(acts.length, 16)];
     for (let local = 500; local < chosen.length; local += 20) {
       const out = ACT_KEYS.map(() => 0);
       playMoves(chosen.moves, local, out);
