@@ -16,32 +16,17 @@ export function shouldResumeBottomFollow({
   return !following && scrollTop > previousScrollTop && distanceFromBottom < BOTTOM_FOLLOW_THRESHOLD;
 }
 
-interface BottomFollowScroller {
-  scrollHeight: number;
-  scrollTo(options?: ScrollToOptions): void;
-}
-
-export function followBottomGrowth(scroller: BottomFollowScroller, following: boolean): boolean {
-  if (!following) return false;
-  scroller.scrollTo({ top: scroller.scrollHeight });
-  return true;
-}
-
 export function useBottomFollowResize(
-  scrollRef: RefObject<HTMLElement | null>,
   transcriptRef: RefObject<HTMLElement | null>,
-  followingRef: RefObject<boolean>,
+  onGrow: () => void,
   observeKey: string | null,
 ): void {
   useLayoutEffect(() => {
-    const scroller = scrollRef.current;
     const transcript = transcriptRef.current;
-    if (!scroller || !transcript || observeKey === null) return;
+    if (!transcript || observeKey === null) return;
 
-    const observer = new ResizeObserver(() => {
-      followBottomGrowth(scroller, followingRef.current);
-    });
+    const observer = new ResizeObserver(onGrow);
     observer.observe(transcript);
     return () => observer.disconnect();
-  }, [followingRef, observeKey, scrollRef, transcriptRef]);
+  }, [onGrow, observeKey, transcriptRef]);
 }
