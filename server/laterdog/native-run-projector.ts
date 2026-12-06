@@ -131,8 +131,22 @@ export class NativeRunProjector {
       const current = this.current(event.threadId);
       if (!current || run.startedAt >= current.startedAt) this.latest.set(event.threadId, id);
       this.publish(run);
+      if (event.type === "turn.completed") this.endTurnElsewhere(run, at);
     }
     return run;
+  }
+
+  private endTurnElsewhere(ended: NativeRun, at: number): void {
+    for (const other of this.store.live(ended.threadId)) {
+      if (other.turnId !== ended.turnId || other.id === ended.id) continue;
+      const run = this.store.apply(other.id, `turn-ended:${ended.id}`, at, { endedWith: ended.id }, previous => {
+        const next: NativeRun = { ...previous!, revision: previous!.revision + 1, state: ended.state, endedAt: previous!.endedAt ?? at, currentActivity: undefined };
+        next.actors = next.actors.map(actor => actor.id === "parent" ? { ...actor, state: ended.state, endedAt: actor.endedAt ?? at, canStop: false } : { ...actor, canStop: false });
+        next.observation = next.actors.some(actor => actor.id !== "parent" && !actor.ambient && !terminal(actor.state)) ? "partial" : "complete";
+        return { run: next };
+      }, { final: true });
+      if (run) this.publish(run);
+    }
   }
 
   private actor(run: NativeRun, incoming: NativeActor): void {

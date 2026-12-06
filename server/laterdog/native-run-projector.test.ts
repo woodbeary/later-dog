@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NativeActor, NativeObservation } from "../../shared/native-runs.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
-import { NativeRunProjector } from "./native-run-projector.ts";
+import { NativeRunProjector, nativeRunId } from "./native-run-projector.ts";
 import { deleteNativeRuns, ensureNativeRuns, nativeRunLimits, NativeRunStore } from "./native-run-store.ts";
 
 const databases: DatabaseSync[] = [];
@@ -103,6 +103,34 @@ describe("durable native execution", () => {
     projector.observe({ ...event({ type: "turn.started" }), turnId: "newer", createdAt: "2026-10-16T11:00:00Z" });
     projector.observe(observed({ kind: "actor", actor: actor("late", "done") }));
     expect(projector.current("chat")!.turnId).toBe("newer");
+  });
+
+  it("ends a turn's run seen under another account when the turn completes, and leaves other turns running", () => {
+    const { projector, store, published } = fixture();
+    projector.observe(event({ type: "turn.started" }));
+    projector.observe({ ...observed({ kind: "activity", activity: { id: "edit-1", actorId: "parent", kind: "tool", label: "edit", state: "running", startedAt: 1000 } }), providerInstanceId: "account-b" });
+    projector.observe({ ...event({ type: "turn.started" }), turnId: "room-turn", providerInstanceId: "account-c" });
+    expect(store.live("chat").map(run => run.turnId).sort()).toEqual(["room-turn", "turn-1", "turn-1"]);
+    published.length = 0;
+    projector.observe(event({ type: "turn.completed", ok: true } as RuntimeEvent));
+    expect(store.live("chat").map(run => run.turnId)).toEqual(["room-turn"]);
+    const moved = store.get(nativeRunId("chat", "account-b", "turn-1"))!;
+    expect(moved).toMatchObject({ state: "done", observation: "complete" });
+    expect(moved.currentActivity).toBeUndefined();
+    expect(moved.endedAt).toEqual(expect.any(Number));
+    expect(moved.actors.find(row => row.id === "parent")).toMatchObject({ state: "done", canStop: false });
+    expect(published.map(run => (run as { id: string }).id)).toContain(moved.id);
+  });
+
+  it("stops counting an earlier account's helpers once the turn completes on another account", () => {
+    const { projector, store } = fixture();
+    projector.observe(event({ type: "turn.started" }));
+    projector.observe({ ...observed({ kind: "actor", actor: { ...actor("indexer"), background: true } }), providerInstanceId: "account-b" });
+    expect(projector.runningCount("chat")).toBe(1);
+    projector.observe(event({ type: "turn.completed", ok: true } as RuntimeEvent));
+    expect(store.live("chat")).toEqual([]);
+    expect(store.get(nativeRunId("chat", "account-b", "turn-1"))).toMatchObject({ observation: "partial", state: "done" });
+    expect(projector.runningCount("chat")).toBe(0);
   });
 
   it("preserves failed child outcomes under a successful parent and unknown completion as partial", () => {
