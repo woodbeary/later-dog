@@ -983,6 +983,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     jumpToLatest,
     scrollToUnread,
     scrollHandlers,
+    sendRoomRef,
   } = useTranscriptViewport({
     ownerId: bot.id,
     threadId: bot.threadId,
@@ -1086,7 +1087,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     if (!bot.busy) return null;
     const kind = liveActivity(lastMessage).kind;
     const anchor = lastMessage && lastMessage.role !== "user" ? lastMessage : undefined;
-    const startedAt = anchor?.at ?? bot.turnStartedAt ?? lastMessage?.at ?? 0;
+    const startedAt = Math.max(anchor?.at ?? 0, bot.turnStartedAt ?? 0) || (lastMessage?.at ?? 0);
     return { id: `${bot.threadId}:${anchor?.id ?? startedAt}:${kind}`, kind, startedAt, lastActivityAt: startedAt };
   }, [bot.busy, bot.threadId, bot.turnStartedAt, lastMessage]);
   const announcement = useMemo((): TranscriptSnapshot => {
@@ -1236,6 +1237,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
           )}
           <ChatWorkLine bot={bot} working={waiting && popping === null} onOpenDog={openDog} fallback={fallbackStep} face={turnState(messages)} />
         </div>
+        <div ref={sendRoomRef} aria-hidden="true" data-send-room="" />
       </div>
 
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />

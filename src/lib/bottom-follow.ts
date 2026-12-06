@@ -20,6 +20,7 @@ export function useBottomFollowResize(
   transcriptRef: RefObject<HTMLElement | null>,
   onGrow: () => void,
   observeKey: string | null,
+  viewportRef?: RefObject<HTMLElement | null>,
 ): void {
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
@@ -27,6 +28,8 @@ export function useBottomFollowResize(
 
     const observer = new ResizeObserver(onGrow);
     observer.observe(transcript);
+    const viewport = viewportRef?.current;
+    if (viewport) observer.observe(viewport);
     return () => observer.disconnect();
-  }, [onGrow, observeKey, transcriptRef]);
+  }, [onGrow, observeKey, transcriptRef, viewportRef]);
 }

@@ -4,6 +4,7 @@ import type { CloudTaskSummary } from "../../shared/cloud-task";
 import { ageWords, goingWords, lastMovedWords, liveStep, outcomeKindOfTool, stepLabel, stepPhrase, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
+import { ofThisTurn } from "./work-line";
 import type { LocaleKey } from "@/locales";
 
 export const PANEL_WORDS = {
@@ -83,8 +84,9 @@ export function stepRows(run: NativeRun | undefined, activities: readonly Native
   return { rows, trimmed: Boolean(run.truncated) };
 }
 
-export function todoRows(plan: WirePlan | null | undefined, working: boolean): TodoRow[] {
+export function todoRows(plan: WirePlan | null | undefined, working: boolean, turnStartedAt: number | null = null): TodoRow[] {
   if (!plan?.items.length) return [];
+  if (working && !ofThisTurn(plan.updatedAt, turnStartedAt)) return [];
   return plan.items.map(item => ({ text: item.text, mark: item.status === "done" ? "done" : item.status === "in_progress" ? (working ? "working" : "current") : "next" }));
 }
 

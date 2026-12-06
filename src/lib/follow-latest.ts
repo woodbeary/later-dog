@@ -50,6 +50,53 @@ export function nextFollowStep({
   return { following: true, seen: { key, id: row.id, holdable: edge >= bottom - EDGE_SLACK_PX } };
 }
 
+export const SEND_TOP_GAP_PX = 12;
+
+export interface SendPlace {
+  sentTop: number;
+  contentBottom: number;
+  viewport: number;
+  inset: number;
+}
+
+export function sendScrollTop({ sentTop, inset }: Pick<SendPlace, "sentTop" | "inset">): number {
+  const top = sentTop - inset - SEND_TOP_GAP_PX;
+  return Number.isFinite(top) ? Math.max(0, Math.round(top)) : 0;
+}
+
+export function roomBelowSend(place: SendPlace): number {
+  const room = sendScrollTop(place) + place.viewport - place.contentBottom;
+  return Number.isFinite(room) ? Math.max(0, Math.round(room)) : 0;
+}
+
+export function sendOutgrown(place: SendPlace): boolean {
+  return place.contentBottom - place.viewport > sendScrollTop(place) + EDGE_SLACK_PX;
+}
+
+export function passedSendTop(scrollTop: number, top: number | null): boolean {
+  return top !== null && scrollTop > top + EDGE_SLACK_PX;
+}
+
+export function layoutTopOf(row: HTMLElement): number | null {
+  for (const child of row.children) {
+    const rect = child.getBoundingClientRect();
+    if (rect.height <= 0) continue;
+    const height = child instanceof HTMLElement ? child.offsetHeight : 0;
+    return height > 0 ? rect.bottom - height : rect.top;
+  }
+  const rect = row.getBoundingClientRect();
+  return rect.height > 0 ? rect.top : null;
+}
+
+export function rowWithId(transcript: HTMLElement | null, id: string): HTMLElement | null {
+  const rows = transcript?.querySelectorAll<HTMLElement>("[data-mid]");
+  if (!rows) return null;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    if (rows[index]!.dataset.mid === id) return rows[index]!;
+  }
+  return null;
+}
+
 export function topInsetOf(scroller: HTMLElement): number {
   const padding = scroller.ownerDocument?.defaultView?.getComputedStyle?.(scroller).scrollPaddingTop;
   const inset = Number.parseFloat(padding ?? "");

@@ -25,6 +25,7 @@ export interface WorkPanelData {
   run?: NativeRun;
   activities: readonly NativeActivity[];
   plan?: WirePlan | null;
+  turnStartedAt?: number | null;
   helpers: readonly HelpingDog[];
   jobs: readonly CloudTaskSummary[];
 }
@@ -90,7 +91,7 @@ function useDogJobs(botId: string, threadId: string, open: boolean): [CloudTaskS
   return [jobs, () => setTick(value => value + 1)];
 }
 
-type StoreDog = { id: string; name: string; threadId?: string; busy?: boolean; plan?: WirePlan | null; waitingOn?: Array<{ botId: string; name: string; threadId?: string; state?: "queued" | "running" | "needsYou" }>; tasks?: Array<{ threadId: string; busy?: boolean; plan?: WirePlan | null; waitingOn?: StoreDog["waitingOn"] }> } & { step?: LiveStep | null };
+type StoreDog = { id: string; name: string; threadId?: string; busy?: boolean; turnStartedAt?: number | null; plan?: WirePlan | null; waitingOn?: Array<{ botId: string; name: string; threadId?: string; state?: "queued" | "running" | "needsYou" }>; tasks?: Array<{ threadId: string; busy?: boolean; turnStartedAt?: number | null; plan?: WirePlan | null; waitingOn?: StoreDog["waitingOn"] }> } & { step?: LiveStep | null };
 
 function usePanelData(page: WorkPanelPage | null, botId: string): { data: WorkPanelData; refreshJobs: () => void } {
   const threadId = page?.threadId ?? null;
@@ -104,7 +105,7 @@ function usePanelData(page: WorkPanelPage | null, botId: string): { data: WorkPa
     const dog = dogs.find(candidate => candidate.id === botId);
     const source = dog?.tasks?.find(task => task.threadId === threadId) ?? dog;
     const helpers = (source?.waitingOn ?? []).map(wait => ({ ...wait, step: dogs.find(candidate => candidate.id === wait.botId)?.step ?? null }));
-    return { now, working: Boolean(source?.busy), run, activities, plan: source?.plan ?? null, helpers, jobs };
+    return { now, working: Boolean(source?.busy), run, activities, plan: source?.plan ?? null, turnStartedAt: source?.turnStartedAt ?? null, helpers, jobs };
   }, [dogs, botId, threadId, now, run, activities, jobs]);
   return { data, refreshJobs };
 }
@@ -112,7 +113,7 @@ function usePanelData(page: WorkPanelPage | null, botId: string): { data: WorkPa
 export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { page: WorkPanelPage; botName: string; data: WorkPanelData; actions: WorkPanelActions; hoveredStep?: string }) {
   const steps = stepRows(data.run, data.activities, data.now);
   const sideJobs = sideJobCards(data.run, data.jobs, data.now);
-  const todo = todoRows(data.plan, data.working);
+  const todo = todoRows(data.plan, data.working, data.turnStartedAt ?? null);
   const helpers = helperRows(data.helpers, data.now);
   const activity = page.kind === "step" ? data.activities.find(item => item.id === page.activityId) : undefined;
   const job = page.kind === "side-job" ? [...sideJobs.running, ...sideJobs.finished].find(card => card.id === page.jobId) : undefined;
