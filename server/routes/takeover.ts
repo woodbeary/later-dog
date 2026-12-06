@@ -1,4 +1,5 @@
 import { isOpenTakeover, type TakeoverPlace, type TakeoverRequestCardData } from "../../shared/takeover.ts";
+import { siteNamedIn } from "../laterdog/site-icon.ts";
 import { parseTakeoverInput, takeoverNeedsComputerText, type TakeoverCards, type TakeoverWait } from "../laterdog/takeover.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { surfaceLabel } from "../surface.ts";
@@ -69,12 +70,14 @@ export function createTakeoverRequestRoute(deps: TakeoverRequestRouteDeps): Inte
     if (!place || place === "off") return json(res, 409, { error: takeoverNeedsComputerText(place === "off") });
     const controlKey = deps.controlKey(sender);
     const { held, requestId } = deps.restateHelp(controlKey, input.step);
+    const site = siteNamedIn(input.step);
     const request: TakeoverRequestCardData = {
       step: input.step,
       reason: input.reason,
       helpRequestId: requestId,
       status: held ? "in-control" : "waiting",
       place,
+      ...(site ? { site } : {}),
     };
     const open = deps.messages.activePath(threadId).findLast((message) =>
       message.kind === "options" && message.card?.takeoverRequest && isOpenTakeover(message.card.takeoverRequest.status) &&
