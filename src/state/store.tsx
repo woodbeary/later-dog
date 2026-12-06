@@ -1471,16 +1471,13 @@ function baseReducer(state: AppState, action: Action): AppState {
         };
       }
       return updateBot(
-        withMascotMotion(
-          {
-            ...state,
-            routinesOpen: false,
-            selectedId: action.id,
-            botSettingsSection: action.id !== state.selectedId ? "overview" : state.botSettingsSection,
-          },
-          action.id,
-          "switch",
-        ),
+        {
+          ...state,
+          routinesOpen: false,
+          selectedId: action.id,
+          botSettingsSection: action.id !== state.selectedId ? "overview" : state.botSettingsSection,
+          mascotMotion: null,
+        },
         action.id,
         (b) => ({ ...b, unread: Boolean(b.tasks?.some((task) => task.threadId !== b.threadId && task.unread)), tasks: b.tasks?.map((task) => task.threadId === b.threadId ? { ...task, unread: false } : task) }),
       );

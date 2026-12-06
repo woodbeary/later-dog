@@ -133,7 +133,10 @@ function DogAvatarComponent(
     if (!beat.state) return;
     setMotionState(beat.state);
     const timer = setTimeout(() => setMotionState(null), MOTION_FACE_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setMotionState(null);
+    };
   }, [motion, motionKey, animated]);
 
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
