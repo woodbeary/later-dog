@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 import type { NativeRun } from "../../shared/native-runs";
-import { liveStep, stepPhrase } from "../../shared/step-words";
+import { liveStep, stepPhrase, type LiveStep } from "../../shared/step-words";
 import { ChatWorkLine } from "./TurnPresence";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { forgetNativeRuns, receiveNativeRun } from "@/lib/native-runs-state";
@@ -136,4 +136,22 @@ it("tries again with its own face, and dozes while it waits for usage", () => {
   expect(face()?.getAttribute("data-mood")).toBe("sleep");
   draw({ face: "working", bot: { ...bot, work: { kind: "waiting-for-computer" } } as Bot });
   expect(face()?.getAttribute("data-mood")).toBe("wait");
+});
+
+it("starts a fresh ask at its own time, not at a run or step an earlier turn left open", () => {
+  const later = 12 * 60 * 60_000;
+  vi.setSystemTime(later);
+  receiveNativeRun(run());
+  const fresh: LiveStep = { id: "jt:fresh:thinking", kind: "thinking", startedAt: later, lastActivityAt: later };
+  const sent = { ...bot, turnStartedAt: later, step: { id: "act-3", kind: "tool", startedAt: 0, lastActivityAt: 0 } } as unknown as Bot;
+  draw({ bot: sent, fallback: fresh });
+  const line = () => host.querySelector("[data-work-line]")?.textContent;
+  expect(line()).toBe(stepPhrase("thinking", fresh.id));
+  act(() => { vi.advanceTimersByTime(60_000); });
+  expect(line()).toBe(`${stepPhrase("thinking", fresh.id)} · for 1 min`);
+  const current = run({ id: "run-2", turnId: "turn-2", startedAt: later + 1_000, currentActivity: { id: "act-9", actorId: "parent", kind: "tool", label: "Bash", state: "running", startedAt: later + 61_000 } });
+  receiveNativeRun(current);
+  draw({ bot: sent, fallback: fresh });
+  const step = liveStep(current)!;
+  expect(line()).toBe(stepPhrase(step.kind, step.id));
 });

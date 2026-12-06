@@ -27,6 +27,12 @@ const WAITING: Partial<Record<WorkState["kind"], LocaleKey>> = {
   retrying: "workLine.retrying",
 };
 
+const TURN_SLACK_MS = 5_000;
+
+export function ofThisTurn(startedAt: number, turnStartedAt: number | null | undefined): boolean {
+  return turnStartedAt == null || startedAt >= turnStartedAt - TURN_SLACK_MS;
+}
+
 export function sideJobCount(run: NativeRun | undefined, work: WorkState | undefined): number {
   const actors = run?.actors.filter(actor => actor.kind !== "parent" && actor.background && actor.state === "running").length ?? 0;
   return actors + (work?.kind === "running" ? work.computerBackground ?? 0 : 0);

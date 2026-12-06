@@ -3,6 +3,7 @@ import { helpersLine, stepPhrase, type LiveStep } from "../../shared/step-words"
 import type { DogDoing } from "@/components/dog-motion";
 import { botShowsUnread } from "./bot-unread";
 import { sidebarWorkLine, somethingRunsFor } from "./work-state";
+import { ofThisTurn } from "./work-line";
 
 export type RowDot = "working" | "waiting" | "unread";
 
@@ -19,11 +20,12 @@ export interface DogRowFacts {
   dot: RowDot | null;
 }
 
-type Stepped = { step?: LiveStep | null };
+type Stepped = { step?: LiveStep | null; turnStartedAt?: number };
 
 function liveStepOf(bot: Bot): LiveStep | null {
   const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
-  return ((task ?? bot) as Stepped).step ?? null;
+  const { step, turnStartedAt } = (task ?? bot) as Stepped;
+  return step && ofThisTurn(step.startedAt, turnStartedAt) ? step : null;
 }
 
 export function dogRowFacts(bot: Bot, pendingQueued: AppState["pendingQueued"]): DogRowFacts {
