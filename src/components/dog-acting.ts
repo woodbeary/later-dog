@@ -55,6 +55,30 @@ const winkAtYou = act(
   blink(550, 380, 1),
 );
 
+const RUN_BASE: Partial<DogAct> = { pitch: -6, open: 0.12, earLeft: 6, earRight: 6, earLift: 0.6, browLeft: 0.8, browRight: 0.8 };
+
+const RUN_ACTS: readonly Act[] = [
+  act(
+    keys(0, 2400, "pitch", 0, 6, 0, -6, -13, 6, 0, -6, -13, 6, 0, -6, -13, 0),
+    keys(0, 2400, "gazeY", 0, 0.5, 0.2, -0.2, -0.6, 0.5, 0.2, -0.2, -0.6, 0.5, 0.2, -0.2, -0.6, 0),
+  ),
+  act(
+    wave(0, 1500, "lift", 5.5, 3, "steady"),
+    wave(0, 1500, "stretch", 0.04, 3, "steady"),
+    pose(0, 1500, { open: 0.1, earLift: 1 }, 150, 300),
+  ),
+  act(
+    pose(0, 1400, { grow: 0.14, lid: -0.3, pitch: -4 }, 300, 260),
+    pose(1300, 1000, { open: 0.24, earLeft: 4, earRight: 4, earLift: 1.5, browLeft: 1.8, browRight: 1.8 }, 100, 380),
+    keys(1300, 700, "lift", 0, 4, 0),
+  ),
+  act(
+    pose(0, 1800, { roll: 14, lid: -0.1 }, 260, 360),
+    keys(200, 1200, "yaw", 0, -12, 12, 0),
+    wave(1300, 500, "pitch", 8, 1),
+  ),
+];
+
 export const PLANS: Record<DogMood, MoodPlan> = {
   rest: { cycle: 4600, base: {}, acts: [lookAround, curiousTilt, yawn, sniffAir, shakeOff, winkAtYou] },
   think: {
@@ -67,6 +91,11 @@ export const PLANS: Record<DogMood, MoodPlan> = {
         keys(0, 2600, "gazeX", 0, 1.1, 1.1, 1.1, 0),
         pose(0, 2600, { browRight: 3, browLeft: -2 }, 400, 400),
         blink(1700),
+      ),
+      act(
+        pose(0, 2200, { lid: -0.4, browLeft: -2, browRight: -1, pitch: -6 }, 300, 400),
+        wave(250, 1800, "pitch", 13, 2.5, "steady"),
+        wave(250, 1800, "lift", 2, 2.5, "steady"),
       ),
       act(
         keys(0, 2400, "yaw", 0, -16, -16, -16, 0),
@@ -82,16 +111,6 @@ export const PLANS: Record<DogMood, MoodPlan> = {
         wave(0, 1800, "roll", 18, 1),
         wave(0, 1800, "yaw", 18, 1),
         wave(0, 1800, "x", 4, 1),
-      ),
-      act(
-        pose(0, 2200, { lid: -0.4, browLeft: -2, browRight: -1, pitch: -6 }, 300, 400),
-        wave(250, 1800, "pitch", 13, 2.5, "steady"),
-        wave(250, 1800, "lift", 2, 2.5, "steady"),
-      ),
-      act(
-        pose(0, 1600, { open: 0.25, browLeft: 1.5, browRight: 3, earLeft: 18, earRight: 18, yaw: 14, pitch: -10, mouth: 0.3 }, 140, 420),
-        hop(60, 560, 10, 0.14),
-        pop(220, 1200),
       ),
       act(
         keys(0, 2600, "roll", 0, 18, 18, -16, -16, 0),
@@ -139,37 +158,226 @@ export const PLANS: Record<DogMood, MoodPlan> = {
       ),
     ],
   },
-  search: {
-    cycle: 3400,
-    base: { pitch: -8, yaw: 8, earLeft: 8, earRight: 8 },
+  read: {
+    cycle: 4000,
+    base: { pitch: -14, gazeY: -0.7, lid: -0.12, earLeft: 4, earRight: 4 },
     acts: [
       act(
-        keys(0, 2600, "yaw", 0, -38, -38, 30, 30, 0),
-        pose(0, 2600, { pitch: -10, lift: -2 }, 300, 400),
-        wave(500, 500, "sniff", 1, 2.5, "steady"),
-        wave(1500, 500, "sniff", 1, 2.5, "steady"),
-        wave(0, 2600, "earLeft", 8, 2),
+        keys(0, 420, "yaw", 0, -16, -28),
+        keys(420, 1000, "yaw", -28, -19, -9, 0, 9, 19, 28),
+        keys(1420, 600, "yaw", 28, 16, 0, -16, -28),
+        keys(2020, 1000, "yaw", -28, -19, -9, 0, 9, 19, 28),
+        keys(3020, 480, "yaw", 28, 12, 0),
+        keys(0, 420, "x", 0, -1.7, -3),
+        keys(420, 1000, "x", -3, -2, -1, 0, 1, 2, 3),
+        keys(1420, 600, "x", 3, 1.7, 0, -1.7, -3),
+        keys(2020, 1000, "x", -3, -2, -1, 0, 1, 2, 3),
+        keys(3020, 480, "x", 3, 1.3, 0),
+        keys(0, 420, "pitch", 0, 1, 2),
+        keys(420, 1000, "pitch", 2, 2),
+        keys(1420, 600, "pitch", 2, 0, -3, -5),
+        keys(2020, 1000, "pitch", -5, -5),
+        keys(3020, 480, "pitch", -5, -2, 0),
+        keys(1420, 480, "gazeX", 0, -1, -0.7, -0.3, 0),
+        blink(1560, 200),
       ),
       act(
-        keys(0, 2600, "yaw", 0, 30, 30, 30, -42, -42, -42, 0),
-        pose(0, 2600, { lid: -0.45, pitch: 14, earLeft: 18, earRight: 18, browLeft: -1, browRight: -1 }, 300, 400),
+        keys(0, 2800, "yaw", 0, -26, -14, -2, 10, 2, -8, 4, 16, 28, 0),
+        keys(0, 2800, "x", 0, -3, -2, 0, 1, 0, -1, 0, 2, 3, 0),
+        pose(1000, 1100, { lid: -0.28, browLeft: -1.2, browRight: -1.2, grow: 0.06 }, 200, 300),
+        keys(1900, 900, "roll", 0, 10, 10, 0),
       ),
       act(
-        hop(0, 640, 11, 0.14),
-        pose(0, 1400, { grow: 0.12, open: 0.15 }, 300, 400),
-        wave(200, 700, "earLeft", 14, 2, "shake"),
-        wave(200, 700, "earRight", -14, 2, "shake"),
+        keys(0, 1500, "pitch", 0, -16, 6, 6, 0),
+        keys(0, 1500, "yaw", 0, 22, -18, -18, 0),
+        blink(380, 220),
+        wave(300, 600, "earLeft", 10, 1.5, "shake"),
+        wave(300, 600, "earRight", -10, 1.5, "shake"),
       ),
       act(
-        keys(0, 2000, "x", 0, -11, -11, -11, 0),
-        keys(0, 2000, "yaw", 0, 28, 28, 28, 0),
-        keys(0, 2000, "roll", 0, -16, -16, -16, 0),
-        blink(1000),
+        pose(0, 2400, { grow: 0.14, lift: -2, lid: -0.32, browLeft: -1.4, browRight: -1.4, pitch: -4 }, 360, 420),
+        keys(300, 1800, "yaw", 0, -10, 0, 10, 0),
+        blink(2000, 220),
       ),
       act(
-        keys(0, 1300, "yaw", 0, -30, -30, 30, 30, -8, 0),
-        pose(0, 1300, { open: 0.12 }, 120, 200),
-        blink(620),
+        keys(0, 2200, "yaw", 0, -20, -10, 0, 10, 20, 0),
+        wave(1500, 700, "pitch", 12, 1.5),
+        pose(1500, 700, { lid: -0.2, mouth: 0.15 }, 150, 250),
+      ),
+    ],
+  },
+  write: {
+    cycle: 3800,
+    base: { pitch: -12, gazeY: -0.5, lid: -0.15, tongue: 0.35, mouth: 0.1, earLeft: 4, earRight: 4 },
+    acts: [
+      act(
+        keys(0, 2400, "yaw", 0, -26, -18, -10, -2, 6, 14, 24, 0),
+        keys(0, 2400, "x", 0, -3, -2, -1, 0, 1, 2, 3, 0),
+        wave(0, 2100, "pitch", 6, 9, "steady"),
+        wave(0, 2100, "lift", 1.4, 9, "steady"),
+        blink(2150, 200),
+      ),
+      act(
+        pose(0, 1300, { pitch: 16, yaw: -12, gazeY: 1.4, gazeX: -0.5, tongue: -0.35, browLeft: 1.6, browRight: 0.6 }, 300, 300),
+        wave(1400, 1000, "pitch", 5, 5, "steady"),
+        wave(1400, 1000, "lift", 1.2, 5, "steady"),
+      ),
+      act(
+        wave(0, 1600, "pitch", 6, 8, "steady"),
+        wave(0, 1600, "lift", 5.5, 4, "steady"),
+        wave(0, 1600, "earLeft", 10, 8, "steady"),
+        wave(0, 1600, "earRight", 10, 8, "steady"),
+      ),
+      act(
+        pose(0, 2200, { roll: 13, tongue: -0.35, lid: -0.1 }, 300, 400),
+        keys(0, 2200, "yaw", 0, -16, -8, 0, 8, 16, 0),
+        blink(1500, 220),
+      ),
+    ],
+  },
+  edit: {
+    cycle: 3800,
+    base: { pitch: -12, gazeY: -0.5, lid: -0.24, earLeft: 6, earRight: 6 },
+    acts: [
+      act(
+        keys(0, 2800, "yaw", 0, -24, -24, -24, -24, 26, 26, 26, 26, 0),
+        keys(0, 2800, "x", 0, -4, -4, -4, -4, 4, 4, 4, 4, 0),
+        keys(560, 380, "pitch", 0, -13, 0),
+        keys(1800, 380, "pitch", 0, -13, 0),
+        pose(450, 650, { lid: -0.18, tongue: 0.45 }, 100, 220),
+        pose(1700, 650, { lid: -0.18, tongue: 0.45 }, 100, 220),
+      ),
+      act(
+        pose(0, 2200, { grow: 0.14, lift: -2, lid: -0.3, roll: -8, browLeft: -1.2, browRight: -1.2 }, 320, 400),
+        keys(250, 1700, "gazeX", 0, -0.5, 0.4, -0.3, 0),
+      ),
+      act(
+        wave(0, 800, "yaw", 30, 2.5, "shake"),
+        pose(0, 850, { browLeft: -1.6, browRight: -1.6, lid: -0.2 }, 100, 200),
+        wave(950, 700, "pitch", 13, 1.5),
+        pose(950, 800, { open: 0.14, browLeft: 1.2, browRight: 1.2, mouth: 0.2 }, 120, 260),
+      ),
+      act(
+        keys(0, 2000, "x", 0, -6, -6, 6, 6, 0),
+        keys(0, 2000, "yaw", 0, -14, -14, 14, 14, 0),
+        keys(0, 2000, "pitch", 0, 4, -6, 4, -6, 0),
+        blink(1000, 200),
+      ),
+    ],
+  },
+  run: { cycle: 3400, base: RUN_BASE, acts: RUN_ACTS },
+  retry: { cycle: 3400, base: RUN_BASE, entry: shakeOff, acts: RUN_ACTS },
+  search: {
+    cycle: 3400,
+    base: { pitch: -14, gazeY: -0.6, earLeft: 8, earRight: 8 },
+    acts: [
+      act(
+        keys(0, 2200, "yaw", 0, -12, -22, -32, -32, 0),
+        keys(0, 2200, "x", 0, -2, -4, -6, -6, 0),
+        keys(0, 2200, "roll", 0, -2, -4, -6, -6, 0),
+        wave(0, 2200, "sniff", 1, 8, "steady"),
+        wave(0, 2200, "pitch", 6, 8, "steady"),
+        wave(0, 2200, "lift", 1.5, 8, "steady"),
+      ),
+      act(
+        keys(0, 2200, "yaw", 0, 12, 22, 32, 32, 0),
+        keys(0, 2200, "x", 0, 2, 4, 6, 6, 0),
+        keys(0, 2200, "roll", 0, 2, 4, 6, 6, 0),
+        wave(0, 2200, "sniff", 1, 8, "steady"),
+        wave(0, 2200, "pitch", 6, 8, "steady"),
+        wave(0, 2200, "lift", 1.5, 8, "steady"),
+      ),
+      act(
+        pose(0, 1600, { pitch: 18, open: 0.2, earLift: 1.5, browLeft: 1.6, browRight: 1.6 }, 140, 400),
+        keys(0, 900, "lift", 0, 6, 0),
+        wave(150, 500, "sniff", 1, 3, "steady"),
+      ),
+      act(
+        wave(0, 1600, "pitch", 12, 4, "steady"),
+        keys(0, 1600, "x", 0, -6, 6, -6, 0),
+        wave(0, 1600, "sniff", 1, 6, "steady"),
+      ),
+    ],
+  },
+  look: {
+    cycle: 3800,
+    base: { pitch: 6, gazeY: 0.3, lid: -0.2, earLeft: 6, earRight: 6, earLift: 0.6, browLeft: -0.6, browRight: -0.6 },
+    acts: [
+      act(
+        keys(0, 2800, "yaw", 0, -32, -32, 0, 32, 32, 0),
+        keys(0, 2800, "x", 0, -4, -4, 0, 4, 4, 0),
+        pose(0, 2800, { lid: -0.15, grow: 0.04 }, 400, 400),
+        blink(1400, 220),
+      ),
+      act(
+        pose(0, 1700, { yaw: 20, grow: 0.14, open: 0.3, lid: 0.2, earLift: 1.5, browLeft: 2, browRight: 2, pitch: -4 }, 140, 420),
+        wave(200, 500, "earLeft", 12, 2, "shake"),
+      ),
+      act(
+        keys(0, 2000, "pitch", 0, 4, 4, -6, -6, -14, -14, 0),
+        keys(0, 2000, "gazeY", 0, 0.4, 0.4, -0.2, -0.2, -0.7, -0.7, 0),
+        blink(1000, 200),
+      ),
+      act(
+        keys(0, 2200, "yaw", 0, 28, 28, -20, -20, 0),
+        keys(0, 2200, "roll", 0, 8, 8, -12, -12, 0),
+      ),
+    ],
+  },
+  use: {
+    cycle: 3600,
+    base: { pitch: -4, open: 0.06, lid: -0.08, earLeft: 6, earRight: 6 },
+    acts: [
+      act(
+        keys(0, 2700, "yaw", 0, -26, -26, -26, 8, 8, 8, 26, 26, 26, 0),
+        keys(0, 2700, "x", 0, -4, -4, -4, 1, 1, 1, 4, 4, 4, 0),
+        keys(0, 2700, "gazeY", 0, 0.5, 0.5, 0.5, -0.3, -0.3, -0.3, 0.2, 0.2, 0.2, 0),
+        keys(500, 280, "pitch", 0, -12, 0),
+        keys(500, 280, "stretch", 0, -0.05, 0),
+        keys(1300, 280, "pitch", 0, -12, 0),
+        keys(1300, 280, "stretch", 0, -0.05, 0),
+        keys(2100, 280, "pitch", 0, -12, 0),
+        keys(2100, 280, "stretch", 0, -0.05, 0),
+        blink(560, 200),
+        blink(2160, 200),
+      ),
+      act(
+        keys(0, 2200, "x", 0, -7, -7, 7, 7, 0),
+        keys(0, 2200, "yaw", 0, -16, -16, 18, 18, 0),
+        pose(500, 1000, { lid: -0.2, tongue: 0.3 }, 150, 250),
+      ),
+      act(
+        pose(0, 1600, { grow: 0.14, lid: -0.3, browLeft: -1, browRight: -1 }, 280, 300),
+        pose(1500, 700, { open: 0.2, browLeft: 1.4, browRight: 1.4 }, 100, 260),
+        keys(1600, 300, "pitch", 0, -9, 0),
+      ),
+      act(
+        keys(0, 2000, "pitch", 0, 8, 2, -5, -13, 8, 2, -5, -13, 0),
+        keys(0, 2000, "gazeY", 0, 0.5, 0.2, -0.2, -0.6, 0.5, 0.2, -0.2, -0.6, 0),
+      ),
+    ],
+  },
+  team: {
+    cycle: 3800,
+    base: { yaw: -10, open: 0.08, earLeft: 8, earRight: 8, mouth: 0.05 },
+    acts: [
+      act(
+        pose(0, 2400, { yaw: -22, roll: -6 }, 300, 400),
+        wave(300, 1700, "mouth", 0.35, 6, "steady"),
+        wave(300, 1700, "pitch", 5, 6, "steady"),
+      ),
+      act(
+        pose(0, 2400, { yaw: 30, earLift: 1.5, earLeft: 6, earRight: 6 }, 300, 400),
+        wave(600, 1500, "pitch", 12, 2.5, "steady"),
+      ),
+      act(
+        pose(0, 1800, { yaw: 10, lid: -0.15, mouth: 0.2 }, 260, 360),
+        wave(200, 1400, "pitch", 14, 3, "steady"),
+        wave(200, 1400, "lift", 2, 3, "steady"),
+      ),
+      act(
+        pose(0, 1800, { roll: 16, browLeft: 1.6, browRight: 1.2, open: 0.1 }, 240, 380),
+        wave(200, 900, "mouth", 0.3, 3, "steady"),
       ),
     ],
   },
@@ -255,15 +463,15 @@ export const PLANS: Record<DogMood, MoodPlan> = {
       jitter(720, 520, 1.3),
     ),
     acts: [
-      act(pop(0, 1100), hop(0, 520, 7, 0.12)),
       act(
         jitter(0, 800, 2),
         pose(0, 800, { stretch: -0.1, earLift: -2 }, 100, 200),
         wave(0, 800, "earLeft", 12, 6, "steady"),
         wave(0, 800, "earRight", -12, 6, "steady"),
       ),
-      act(pose(0, 1500, { grow: 0.12 }, 200, 300), wave(0, 1500, "roll", 9, 2)),
       act(keys(0, 1600, "yaw", 0, -30, 30, 0), pose(0, 1600, { open: 0.1 }, 150, 300)),
+      act(pose(0, 1500, { grow: 0.12 }, 200, 300), wave(0, 1500, "roll", 9, 2)),
+      act(pop(0, 1100), hop(0, 520, 7, 0.12)),
     ],
   },
   happy: {
@@ -352,7 +560,7 @@ export const ACTING = {
   sample: 16,
 } as const;
 
-export const BROWED: readonly DogMood[] = ["think", "sad", "angry", "ask", "alert", "work", "search", "listen", "wait"];
+export const BROWED: readonly DogMood[] = ["think", "sad", "angry", "ask", "alert", "work", "read", "write", "edit", "run", "retry", "search", "look", "use", "team", "listen", "wait"];
 const STEADY_EYES: readonly DogMood[] = ["sleep", "happy"];
 const SLOW_BLINKS: readonly DogMood[] = ["think", "wait"];
 const MULTIPLIED: readonly ActKey[] = ["stretch", "grow", "open", "lid"];
@@ -421,37 +629,9 @@ export function swapLid(sinceMood: number): number {
   return 1 - 0.85 * smooth(closing);
 }
 
-function coprime(step: number, count: number): boolean {
-  let a = step, b = count;
-  while (b !== 0) {
-    const rest = a % b;
-    a = b;
-    b = rest;
-  }
-  return a === 1;
-}
-
-function blockStart(count: number, block: number, seed: number): number {
-  const start = Math.floor(pick(block, seed, 12) * count) % count;
-  return block === 0 && start === 0 ? 1 : start;
-}
-
-export function actIndex(count: number, cycle: number, seed: number): number {
+export function actIndex(count: number, cycle: number, every = 1): number {
   if (cycle <= 0 || count < 2) return 0;
-  const n = cycle - 1;
-  const block = Math.floor(n / count);
-  const first = blockStart(count, block, seed);
-  const next = blockStart(count, block + 1, seed);
-  const offset = Math.floor(pick(block, seed, 13) * (count - 1));
-  let step = 1;
-  for (let tries = 0; tries < count - 1; tries += 1) {
-    const candidate = 1 + ((offset + tries) % (count - 1));
-    if (coprime(candidate, count) && (((first - candidate - next) % count) + count) % count !== 0) {
-      step = candidate;
-      break;
-    }
-  }
-  return (first + (n - block * count) * step) % count;
+  return Math.floor(cycle / every) % count;
 }
 
 const LONGEST = Object.fromEntries(
@@ -464,7 +644,7 @@ export function mountedSince(mood: DogMood, time: number, seed: number): number 
   return time - (plan.entry?.length ?? 0) - plan.cycle + quiet * pick(0, seed, 21);
 }
 
-function perform(mood: DogMood, time: number, sinceMood: number, startedAt: number, seed: number, out: number[]) {
+function perform(mood: DogMood, time: number, sinceMood: number, startedAt: number, out: number[]) {
   const plan = PLANS[mood];
   const since = time - sinceMood;
   if (!(since >= 0)) return;
@@ -476,8 +656,9 @@ function perform(mood: DogMood, time: number, sinceMood: number, startedAt: numb
   const clock = entry === undefined ? since : since - entry.length;
   const cycle = Math.floor(clock / plan.cycle);
   const local = clock - cycle * plan.cycle;
-  if (cycle > 0 && cycle % calmEvery(time - local - startedAt) !== 0) return;
-  const chosen = plan.acts[actIndex(plan.acts.length, entry === undefined ? cycle : cycle + 1, seed)];
+  const every = calmEvery(time - local - startedAt);
+  if (cycle > 0 && cycle % every !== 0) return;
+  const chosen = plan.acts[actIndex(plan.acts.length, cycle, every)];
   if (local < chosen.length) playMoves(chosen.moves, local, out);
 }
 
@@ -497,12 +678,12 @@ function playBeats(beats: readonly Beat[], time: number, out: number[]) {
 export function liveAct(mood: DogMood, time: number, sinceMood: number, startedAt: number, seed: number, beats: readonly Beat[] = []): DogAct {
   const now = BASES[mood].slice();
   const before = BASES[mood].slice();
-  perform(mood, time, sinceMood, startedAt, seed, now);
-  perform(mood, time - ACTING.sample, sinceMood, startedAt, seed, before);
+  perform(mood, time, sinceMood, startedAt, now);
+  perform(mood, time - ACTING.sample, sinceMood, startedAt, before);
   playBeats(beats, time, now);
   playBeats(beats, time - ACTING.sample, before);
   const { smear, whirl, take, sample } = ACTING;
-  const sweep = (now[CH.x] - before[CH.x] + smear.yaw * (now[CH.yaw] - before[CH.yaw]) + smear.roll * (now[CH.roll] - before[CH.roll])) / sample;
+  const sweep = sweepAt(now, before);
   now[CH.smear] = Math.sign(sweep) * smooth((Math.abs(sweep) - smear.from) / (smear.full - smear.from));
   now[CH.whirl] = smooth((Math.abs(wrapTurn(now[CH.spin] - before[CH.spin])) / sample - whirl.from) / (whirl.full - whirl.from));
   const since = time - sinceMood;
@@ -523,6 +704,18 @@ export function mixAct(from: DogAct, to: DogAct, amount: number): DogAct {
   mixed.spark = to.spark >= 0 ? to.spark : from.spark;
   mixed.lid = Math.max(0.04, Math.min(1.3, mixed.lid));
   return mixed;
+}
+
+export const TURN = { most: 14 } as const;
+
+export function turned(degrees: number, limit: number = TURN.most): number {
+  const most = Math.min(limit, TURN.most);
+  return most * Math.tanh(degrees / most);
+}
+
+export function sweepAt(now: readonly number[], before: readonly number[]): number {
+  const { smear, sample } = ACTING;
+  return (now[CH.x] - before[CH.x] + smear.yaw * (turned(now[CH.yaw]) - turned(before[CH.yaw])) + smear.roll * (now[CH.roll] - before[CH.roll])) / sample;
 }
 
 export const SMALL_FACE = { full: 56, most: 1.3 } as const;

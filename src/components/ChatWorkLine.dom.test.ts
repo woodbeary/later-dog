@@ -94,14 +94,46 @@ it("shows nothing when the dog is not working", () => {
   expect(host.querySelector("[data-work-line]")).toBeNull();
 });
 
-it("acts out the turn with the dog's face: waiting while another dog works for it, asking when that dog needs the person", () => {
+it("acts out the turn with the dog's face: the step it is on, waiting while another dog works for it, asking when that dog needs the person", () => {
   const face = () => host.querySelector("[data-work-line] svg");
   receiveNativeRun(run());
   draw({ face: "working" });
-  expect(face()?.getAttribute("data-mood")).toBe("work");
+  expect(face()?.getAttribute("data-mood")).toBe("run");
   expect(face()?.hasAttribute("data-paused")).toBe(false);
   draw({ bot: { ...bot, work: { kind: "waiting-on-dog", dogs: [{ id: "scout", name: "Scout" }] } } as Bot });
   expect(face()?.getAttribute("data-mood")).toBe("wait");
   draw({ bot: { ...bot, work: { kind: "waiting-on-dog", dogs: [{ id: "scout", name: "Scout", ask: "Which repo?" }] } } as Bot });
   expect(face()?.getAttribute("data-mood")).toBe("ask");
+});
+
+it("lets a drawn face that is thinking say so on its own: the words stay for screen readers, and the age follows the face", () => {
+  const face = () => host.querySelector("[data-work-line] svg");
+  receiveNativeRun(run({ currentActivity: undefined }));
+  draw({ face: "thinking" });
+  const phrase = host.querySelector("[data-work-line-phrase]")!;
+  expect(face()?.getAttribute("data-mood")).toBe("think");
+  expect(phrase.className).toBe("sr-only");
+  expect(phrase.textContent).not.toBe("");
+  act(() => { vi.advanceTimersByTime(60_000); });
+  draw({ face: "thinking" });
+  const age = host.querySelector("[data-work-line-age]")!;
+  expect(age.lastChild?.textContent).toBe("for 1 min");
+  expect(age.querySelector(".sr-only")?.textContent).toBe(" · ");
+  expect(host.querySelector("[data-work-line]")?.textContent).toBe(`${phrase.textContent} · for 1 min`);
+});
+
+it("keeps the words beside a photo, which cannot act the thinking out", () => {
+  receiveNativeRun(run({ currentActivity: undefined }));
+  draw({ face: "thinking", bot: { ...bot, avatarUrl: "/api/attachments/juniper.png", avatarCrop: "circle" } as unknown as Bot });
+  expect(host.querySelector("[data-work-line-phrase]")?.className).toContain("thinking-shimmer");
+});
+
+it("tries again with its own face, and dozes while it waits for usage", () => {
+  const face = () => host.querySelector("[data-work-line] svg");
+  draw({ face: "working", bot: { ...bot, work: { kind: "retrying" } } as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("retry");
+  draw({ face: "working", bot: { ...bot, work: { kind: "waiting-for-usage" } } as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("sleep");
+  draw({ face: "working", bot: { ...bot, work: { kind: "waiting-for-computer" } } as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("wait");
 });

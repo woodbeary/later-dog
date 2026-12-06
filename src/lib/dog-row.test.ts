@@ -97,3 +97,14 @@ describe("the row's one dot and its step words", () => {
     expect(dogRowFacts(quiet, {}).dot).toBeNull();
   });
 });
+
+describe("the row's face", () => {
+  const busy = (fields: Partial<Bot> & { step?: { id: string; kind: "reading" | "thinking"; startedAt: number; lastActivityAt: number } }): Bot => ({ ...bot(proxy("answered")), busy: true, activity: "working", ...fields } as Bot);
+
+  it("acts out the step a busy dog is on, tries again with its own face, and keeps its own face when it is not busy", () => {
+    expect(dogRowFacts(busy({ step: { id: "s1", kind: "reading", startedAt: 0, lastActivityAt: 0 } }), {}).doing).toBe("reading");
+    expect(dogRowFacts(busy({ work: { kind: "retrying" } }), {}).doing).toBe("retrying");
+    expect(dogRowFacts(busy({}), {}).doing).toBeNull();
+    expect(dogRowFacts({ ...bot(proxy("answered")), step: { id: "s1", kind: "reading", startedAt: 0, lastActivityAt: 0 } } as Bot, {}).doing).toBeNull();
+  });
+});
