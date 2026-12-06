@@ -81,7 +81,7 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
 
   const trailing = waiting
     ? <RequestStatus tone="live">{t("deviceApproval.left", { time: deviceApprovalCountdown(card.expiresAt, now) })}</RequestStatus>
-    : <RequestStatus tone="muted">{t("deviceApproval.state.expired")}</RequestStatus>;
+    : undefined;
 
   return (
     <RequestCard
@@ -89,7 +89,7 @@ export function DeviceApprovalCard({ botId, threadId, message }: { botId: string
       data={{ "data-device-approval": status }}
       media={<KeyRound size={17} aria-hidden="true" />}
       title={t("deviceApproval.title", { service: card.service })}
-      subtitle={card.service}
+      subtitle={waiting ? undefined : t("deviceApproval.state.expired")}
       active
       trailing={trailing}
     >

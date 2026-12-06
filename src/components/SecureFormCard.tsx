@@ -66,7 +66,8 @@ export function SecureFormCard({
   const rejected = fillable && card.tried?.rejected === true;
   const settled = secureFormSettledLine(card, status);
   if (settled) return <SettledRequest line={settled} data={{ "data-secure-form": status }} />;
-  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : card.host;
+  const named = card.title.toLowerCase().includes(card.host.toLowerCase());
+  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : named ? undefined : card.host;
   const subtitle = rejected
     ? <span data-secure-form-rejected="" className="text-danger">{t("secureForm.rejected")}</span>
     : where;
