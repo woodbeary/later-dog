@@ -6,7 +6,7 @@ import { markScale, useSiteIcon, type SiteIconFor } from "@/lib/site-icon";
 export type SiteIconBadge = "went-through" | "did-not" | "busy";
 
 const BADGE: Record<SiteIconBadge, string> = {
-  "went-through": "bg-success text-success-ink",
+  "went-through": "bg-success text-white",
   "did-not": "bg-ink-tertiary text-app",
   busy: "bg-app text-ink-secondary",
 };
