@@ -68,6 +68,14 @@ describe("the to-do list", () => {
     expect(todoRows(plan, false).map(row => row.mark)).toEqual(["done", "current", "next"]);
     expect(todoRows(null, true)).toEqual([]);
   });
+
+  it("leaves out a plan from an earlier turn while the dog works on a new ask, and shows it again once the dog updates it or rests", () => {
+    const earlier = { ...plan, updatedAt: at(8, 0) };
+    expect(todoRows(earlier, true, at(9, 30))).toEqual([]);
+    expect(todoRows(earlier, false, at(9, 30)).map(row => row.mark)).toEqual(["done", "current", "next"]);
+    expect(todoRows({ ...plan, updatedAt: at(9, 31) }, true, at(9, 30)).map(row => row.mark)).toEqual(["done", "working", "next"]);
+    expect(todoRows(earlier, true, null).map(row => row.mark)).toEqual(["done", "working", "next"]);
+  });
 });
 
 describe("dogs helping", () => {
