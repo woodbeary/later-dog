@@ -34,4 +34,19 @@ describe("reply timing", () => {
     timing.event(event({ type: "turn.completed", ok: false }));
     expect(lines).toEqual(["reply timing (codex): started never, first words never, done 30.0 s, failed"]);
   });
+
+  it("keeps each reply's timing in the diagnostics journal, in seconds from the person's message", () => {
+    let at = 0;
+    const notes: Array<[string, unknown]> = [];
+    const timing = createTurnTiming({ log: () => {}, now: () => at, note: (kind, details) => notes.push([kind, details]) });
+    timing.asked("t1", "codex", "heloc");
+    at += 1_240;
+    timing.event(event({ type: "turn.started" }));
+    timing.event(event({ type: "session.started", sessionId: null, model: "gpt-5.5" }));
+    at += 2_000;
+    timing.event(event({ type: "content.delta", streamKind: "assistant_text", delta: "Hi" }));
+    at += 5_000;
+    timing.event(event({ type: "turn.completed", ok: false, stopReason: "interrupted" }));
+    expect(notes).toEqual([["timing.reply", { threadId: "t1", botId: "heloc", fields: { engine: "codex", model: "gpt-5.5", started: 1.2, firstWords: 3.2, done: 8.2, ok: false, stopReason: "interrupted" } }]]);
+  });
 });

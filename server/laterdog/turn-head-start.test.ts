@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createTurnPhases, earlySnapshot } from "./turn-head-start.ts";
+import { createTurnPhases, earlySnapshot, phaseField, phasesKind } from "./turn-head-start.ts";
 
 it("starts the file snapshot at once, hands it to the turn, and releases it when the turn never claims it", async () => {
   const released: string[] = [];
@@ -28,4 +28,22 @@ it("logs one line per turn with the time each phase took", () => {
   phases.end("ff3416d8-2539", "engine start");
   phases.mark("ff3416d8-2539", "late");
   expect(lines).toEqual(["turn phases ff3416d8: setup 0.4 s, engine start 3.0 s"]);
+});
+
+it("keeps each turn's phases in the diagnostics journal as seconds, under a kind named for the tracker", () => {
+  const notes: Array<[string, unknown]> = [];
+  let now = 0;
+  const phases = createTurnPhases({ log: () => {}, now: () => now, note: (kind, details) => notes.push([kind, details]) });
+  phases.begin("t1");
+  now = 400;
+  phases.mark("t1", "saved logs");
+  now = 650;
+  phases.mark("t1", "file snapshot wait");
+  now = 900;
+  phases.mark("t1", "file snapshot wait");
+  now = 3_900;
+  phases.end("t1", "engine start");
+  expect(notes).toEqual([["timing.turn-start", { threadId: "t1", fields: { saved_logs: 0.4, file_snapshot_wait: 0.5, engine_start: 3, total: 3.9 } }]]);
+  expect(phasesKind("claude turn start")).toBe("timing.claude-turn-start");
+  expect(phaseField("2nd try: engine")).toBe("p_2nd_try_engine");
 });

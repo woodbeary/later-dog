@@ -1,9 +1,13 @@
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
+import { noteDiagnostic, type DiagnosticDetails } from "./diagnostics-journal.ts";
 
 const KEPT_TURNS = 200;
 
+export const REPLY_TIMING_KIND = "timing.reply";
+
 interface Timing {
   engine: string;
+  botId?: string;
   asked: number;
   started?: number;
   firstWords?: number;
@@ -11,14 +15,16 @@ interface Timing {
 }
 
 const after = (from: number, at: number | undefined) => (at === undefined ? "never" : `${((at - from) / 1000).toFixed(1)} s`);
+const seconds = (from: number, at: number | undefined) => (at === undefined ? null : Math.round((at - from) / 100) / 10);
 
-export function createTurnTiming(options: { log: (line: string) => void; now?: () => number }) {
+export function createTurnTiming(options: { log: (line: string) => void; now?: () => number; note?: (kind: string, details: DiagnosticDetails) => void }) {
   const now = options.now ?? Date.now;
+  const note = options.note ?? noteDiagnostic;
   const turns = new Map<string, Timing>();
   return {
-    asked(threadId: string, engine: string): void {
+    asked(threadId: string, engine: string, botId?: string): void {
       turns.delete(threadId);
-      turns.set(threadId, { engine, asked: now() });
+      turns.set(threadId, { engine, asked: now(), ...(botId ? { botId } : {}) });
       if (turns.size > KEPT_TURNS) turns.delete(turns.keys().next().value!);
     },
     event(event: RuntimeEvent): void {
@@ -30,7 +36,21 @@ export function createTurnTiming(options: { log: (line: string) => void; now?: (
         timing.firstWords ??= now();
       } else if (event.type === "turn.completed") {
         turns.delete(event.threadId);
-        options.log(`reply timing (${timing.engine}${timing.model ? `, ${timing.model}` : ""}): started ${after(timing.asked, timing.started)}, first words ${after(timing.asked, timing.firstWords)}, done ${after(timing.asked, now())}${event.ok ? "" : ", failed"}`);
+        const done = now();
+        options.log(`reply timing (${timing.engine}${timing.model ? `, ${timing.model}` : ""}): started ${after(timing.asked, timing.started)}, first words ${after(timing.asked, timing.firstWords)}, done ${after(timing.asked, done)}${event.ok ? "" : ", failed"}`);
+        note(REPLY_TIMING_KIND, {
+          threadId: event.threadId,
+          ...(timing.botId ? { botId: timing.botId } : {}),
+          fields: {
+            engine: timing.engine,
+            model: timing.model ?? null,
+            started: seconds(timing.asked, timing.started),
+            firstWords: seconds(timing.asked, timing.firstWords),
+            done: seconds(timing.asked, done) ?? 0,
+            ok: event.ok,
+            ...(event.stopReason ? { stopReason: event.stopReason.slice(0, 80) } : {}),
+          },
+        });
       }
     },
   };

@@ -10154,7 +10154,7 @@ async function startTurn(
   if (providerInstancesChanging.has(instanceId)) {
     throw Object.assign(new Error("this provider account is being updated — try again shortly"), { status: 409 });
   }
-  turnTiming.asked(threadId, instance.driverKind);
+  turnTiming.asked(threadId, instance.driverKind, botId);
   turnPhases.begin(threadId);
   const model = bot.modelSelection.model;
   const chosenEffort = bot.modelSelection.effort;
