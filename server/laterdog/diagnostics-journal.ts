@@ -61,7 +61,9 @@ export type ClientDiagnostic = z.infer<typeof clientDiagnostic>;
 
 export interface DiagnosticsQuery {
   since: number;
+  until?: number;
   kind?: string;
+  skip?: string;
   source?: DiagnosticSource;
   threadId?: string;
   limit: number;
@@ -132,6 +134,9 @@ export function parseDiagnosticsQuery(params: URLSearchParams, now = Date.now())
     if (!Number.isFinite(parsed)) return "since is a span like 30m, 2h or 3d, or a date";
     from = parsed;
   }
+  const untilText = params.get("until");
+  const until = untilText === null ? undefined : Date.parse(untilText);
+  if (until !== undefined && !Number.isFinite(until)) return "until is a date, like the time of the oldest entry already read";
   const limitText = params.get("limit");
   const limit = limitText === null ? DIAGNOSTICS_DEFAULT_LIMIT : Number(limitText);
   if (!Number.isInteger(limit) || limit < 1 || limit > DIAGNOSTICS_READ_LIMIT) return `limit is a whole number from 1 to ${DIAGNOSTICS_READ_LIMIT}`;
@@ -139,12 +144,15 @@ export function parseDiagnosticsQuery(params: URLSearchParams, now = Date.now())
   if (source !== null && source !== "home" && source !== "phone" && source !== "desktop") return "source is home, phone or desktop";
   const kind = params.get("kind") ?? undefined;
   if (kind !== undefined && !/^[a-z0-9.-]{1,64}$/.test(kind)) return "kind is a name or the start of one, like account. or folder.busy";
+  const skip = params.get("skip") ?? undefined;
+  if (skip !== undefined && !/^[a-z0-9.-]{1,64}$/.test(skip)) return "skip is a name or the start of one, like timing.";
   const threadId = params.get("thread") ?? undefined;
-  return { since: from, limit, ...(kind ? { kind } : {}), ...(source ? { source } : {}), ...(threadId ? { threadId } : {}) };
+  return { since: from, limit, ...(until !== undefined ? { until } : {}), ...(kind ? { kind } : {}), ...(skip ? { skip } : {}), ...(source ? { source } : {}), ...(threadId ? { threadId } : {}) };
 }
 
 function matches(entry: DiagnosticEntry, query: DiagnosticsQuery): boolean {
   if (query.kind && !entry.kind.startsWith(query.kind)) return false;
+  if (query.skip && entry.kind.startsWith(query.skip)) return false;
   if (query.source && entry.source !== query.source) return false;
   if (query.threadId && entry.threadId !== query.threadId) return false;
   return true;
@@ -167,7 +175,9 @@ export async function readDiagnostics(dataDir: string, query: DiagnosticsQuery):
       } catch {
         continue;
       }
-      if (Date.parse(entry.at) < query.since) return found;
+      const at = Date.parse(entry.at);
+      if (at < query.since) return found;
+      if (query.until !== undefined && at > query.until) continue;
       if (!matches(entry, query)) continue;
       found.push(entry);
       if (found.length >= query.limit) return found;

@@ -1,0 +1,248 @@
+import { fileURLToPath } from "node:url";
+import { MY_HOME_SESSION } from "./dev-connect.mjs";
+import { readSession } from "./dev-home-proxy.mjs";
+
+export const PAGE_LIMIT = 500;
+export const MAX_PAGES = 40;
+const SPAN = /^(\d+)([mhd])$/;
+const SPAN_MS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
+const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
+export const TIMING_KINDS = "timing.";
+const VALUE_FLAGS = new Set(["since", "kind", "source", "thread", "limit", "contains", "lines", "session", "via", "count"]);
+const SWITCHES = new Set(["events", "json", "all"]);
+
+export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|log|health] [options]
+
+  diagnostics   what went wrong: the home's diagnostics journal, timings left out (default)
+  timings       where the time goes: replies and each step of starting one, the last week by default
+  log           the home's own server log
+  health        the home's health log
+
+  --since 2h|3d|<date>   how far back (default: the last day)
+  --kind account.        a kind or the start of one
+  --source home|phone|desktop
+  --thread <id>          one chat
+  --limit 100            entries to show (at most ${PAGE_LIMIT} a read)
+  --all                  read every entry in the window, page by page
+  --count kind|<field>   tally the entries by kind or by one of their fields
+  --events               show each entry's trace
+  --json                 print what the home answered
+  --contains <text>      log lines that contain this text
+  --lines 200            log lines to show
+  --session <file>       a home session (default ${MY_HOME_SESSION})
+  --via <url>            a running home proxy instead of a session`;
+
+export function sinceTime(text, now = Date.now()) {
+  const span = SPAN.exec(text);
+  const at = span ? now - Number(span[1]) * SPAN_MS[span[2]] : Date.parse(text);
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
+export function parseArgs(argv, now = Date.now()) {
+  const options = { what: "diagnostics", events: false, json: false, all: false, count: null, session: MY_HOME_SESSION, via: null };
+  const query = new URLSearchParams();
+  const rest = [...argv];
+  if (rest[0] && !rest[0].startsWith("--")) {
+    const what = rest.shift();
+    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, log or health`;
+    options.what = what;
+  }
+  while (rest.length) {
+    const flag = rest.shift();
+    const name = flag.startsWith("--") ? flag.slice(2) : "";
+    if (SWITCHES.has(name)) {
+      options[name] = true;
+      continue;
+    }
+    if (!VALUE_FLAGS.has(name)) return `${flag} is not an option`;
+    const value = rest.shift();
+    if (value === undefined || value.startsWith("--")) return `${flag} needs a value`;
+    if (name === "session" || name === "via" || name === "count") options[name] = value;
+    else if (name === "since" && options.what === "log") {
+      const at = sinceTime(value, now);
+      if (!at) return "--since is a span like 30m, 2h or 3d, or a date";
+      query.set("since", at);
+    } else query.set(name, value);
+  }
+  if (options.what === "diagnostics" && !query.has("kind")) query.set("skip", TIMING_KINDS);
+  if (options.what === "timings") {
+    if (!query.has("kind")) query.set("kind", TIMING_KINDS);
+    if (!query.has("since")) query.set("since", "7d");
+    options.all = true;
+  }
+  if (options.count || options.all) {
+    if (options.what === "log" || options.what === "health") return "--all and --count read the diagnostics journal";
+    query.set("limit", String(PAGE_LIMIT));
+    options.all = true;
+  }
+  return { ...options, query };
+}
+
+function plainValue(value) {
+  return typeof value === "string" && /\s/.test(value) ? JSON.stringify(value) : String(value);
+}
+
+export function entryLine(entry) {
+  const parts = [entry.at.replace(/\.\d{3}Z$/, "Z"), entry.source.padEnd(7), entry.kind];
+  if (entry.botId) parts.push(`dog ${entry.botId}`);
+  if (entry.threadId) parts.push(`chat ${entry.threadId.slice(0, 8)}`);
+  if (entry.app) parts.push(`app ${entry.app}`);
+  const fields = Object.entries(entry.fields ?? {}).map(([name, value]) => `${name}=${plainValue(value)}`);
+  if (fields.length) parts.push(fields.join(" "));
+  if (entry.note) parts.push(`· ${entry.note}`);
+  if (entry.events?.length) parts.push(`(${entry.events.length} trace events)`);
+  return parts.join("  ");
+}
+
+export function eventLines(events = []) {
+  return events.map((event) => {
+    const fields = Object.entries(event.f ?? {}).map(([name, value]) => `${name}=${plainValue(value)}`).join(" ");
+    return `    +${String(event.t).padStart(6)} ms  ${event.e}${fields ? `  ${fields}` : ""}`;
+  });
+}
+
+export function percentile(sorted, share) {
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(share * sorted.length) - 1))];
+}
+
+export function spread(values) {
+  const sorted = values.filter((value) => typeof value === "number" && Number.isFinite(value)).sort((a, b) => a - b);
+  return sorted.length ? { n: sorted.length, p50: percentile(sorted, 0.5), p90: percentile(sorted, 0.9), max: sorted.at(-1) } : null;
+}
+
+function spreadText(stats) {
+  if (!stats) return "never".padStart(21);
+  return [stats.p50, stats.p90, stats.max].map((value) => value.toFixed(1).padStart(5)).join(" /");
+}
+
+function grouped(entries, keyOf) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const key = keyOf(entry);
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  return [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+}
+
+export function timingReport(entries) {
+  const lines = [];
+  for (const [kind, list] of grouped(entries, (entry) => entry.kind)) {
+    if (lines.length) lines.push("");
+    if (kind === "timing.reply") {
+      lines.push(`replies (${list.length}): seconds from the message, p50 / p90 / max`);
+      for (const [engine, replies] of grouped(list, (entry) => [entry.fields?.engine ?? "?", entry.fields?.model].filter(Boolean).join(" · "))) {
+        const failed = replies.filter((entry) => entry.fields?.ok === false).length;
+        const first = spread(replies.map((entry) => entry.fields?.firstWords));
+        const done = spread(replies.map((entry) => entry.fields?.done));
+        lines.push(`  ${engine.padEnd(32)} ${String(replies.length).padStart(5)}  first words ${spreadText(first)}  done ${spreadText(done)}${failed ? `  failed ${failed}` : ""}`);
+      }
+      continue;
+    }
+    lines.push(`${kind.replace(/^timing\./, "")} (${list.length}): seconds per step, p50 / p90 / max`);
+    const steps = new Map();
+    for (const entry of list) {
+      for (const [field, value] of Object.entries(entry.fields ?? {})) if (typeof value === "number") steps.set(field, [...(steps.get(field) ?? []), value]);
+    }
+    const rows = [...steps].map(([field, values]) => [field, spread(values)]).sort((a, b) => Number(a[0] === "total") - Number(b[0] === "total") || b[1].p90 - a[1].p90 || a[0].localeCompare(b[0]));
+    for (const [field, stats] of rows) lines.push(`  ${field.padEnd(32)} ${String(stats.n).padStart(5)}  ${spreadText(stats)}`);
+  }
+  return lines.length ? lines : ["No timings in that window."];
+}
+
+export function tally(entries, by) {
+  const counts = new Map();
+  for (const entry of entries) {
+    const value = by === "kind" ? entry.kind : by === "source" ? entry.source : entry.fields?.[by];
+    const key = value === undefined ? "(none)" : String(value);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, count]) => `${String(count).padStart(6)}  ${key}`);
+}
+
+function target(options) {
+  if (options.via) return { origin: new URL(options.via).origin, headers: {} };
+  const home = readSession(options.session);
+  return { origin: home.url.origin, headers: { authorization: `Bearer ${home.token}` } };
+}
+
+function errorText(text) {
+  try {
+    return JSON.parse(text).error ?? text.slice(0, 300);
+  } catch {
+    return text.slice(0, 300);
+  }
+}
+
+async function read(home, path, query, fetchImpl) {
+  const response = await fetchImpl(`${home.origin}${path}${query.size ? `?${query}` : ""}`, { headers: { ...home.headers, accept: "application/json, text/plain" } });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(response.status === 404 && path === READS.diagnostics ? "this home keeps no diagnostics yet (it is older than the journal)" : `the home answered ${response.status}: ${errorText(text)}`);
+  }
+  return text;
+}
+
+export async function readAll(home, query, fetchImpl) {
+  const kept = [];
+  const seen = new Set();
+  let page = new URLSearchParams(query);
+  for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+    const { entries } = JSON.parse(await read(home, READS.diagnostics, page, fetchImpl));
+    let added = 0;
+    for (const entry of entries) {
+      const key = JSON.stringify(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      kept.push(entry);
+      added += 1;
+    }
+    if (entries.length < Number(page.get("limit") ?? PAGE_LIMIT) || added === 0) return { entries: kept, complete: true };
+    page = new URLSearchParams(page);
+    page.set("until", entries.at(-1).at);
+  }
+  return { entries: kept, complete: false };
+}
+
+export async function run(argv, { out = (line) => process.stdout.write(`${line}\n`), fetchImpl = fetch, now = Date.now() } = {}) {
+  const options = parseArgs(argv, now);
+  if (typeof options === "string") throw new Error(`${options}\n\n${USAGE}`);
+  const home = target(options);
+  if (options.what !== "diagnostics") {
+    const text = await read(home, READS[options.what], options.query, fetchImpl);
+    out(text.replace(/\n$/, ""));
+    return;
+  }
+  const { entries, complete } = options.all
+    ? await readAll(home, options.query, fetchImpl)
+    : { ...JSON.parse(await read(home, READS.diagnostics, options.query, fetchImpl)), complete: true };
+  if (options.json) {
+    out(JSON.stringify({ entries }, null, 2));
+    return;
+  }
+  if (options.count) {
+    for (const line of tally(entries, options.count)) out(line);
+    out(`${entries.length} entries${complete ? "" : `, the newest ${MAX_PAGES * PAGE_LIMIT} only`}`);
+    return;
+  }
+  if (options.what === "timings") {
+    for (const line of timingReport(entries)) out(line);
+    if (!complete) out(`the newest ${MAX_PAGES * PAGE_LIMIT} entries only`);
+    return;
+  }
+  if (!entries.length) out("Nothing in that window.");
+  for (const entry of entries) {
+    out(entryLine(entry));
+    if (options.events) for (const line of eventLines(entry.events)) out(line);
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  if (process.argv.includes("--help")) {
+    process.stdout.write(`${USAGE}\n`);
+  } else {
+    run(process.argv.slice(2)).catch((error) => {
+      process.stderr.write(`diagnostics: ${error.message}\n`);
+      process.exitCode = 1;
+    });
+  }
+}

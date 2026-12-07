@@ -1,0 +1,99 @@
+# Diagnostics
+
+later.dog keeps a record of the decisions it makes and of the moments that go wrong, so a problem can be read from
+the record instead of reproduced. The home writes it, the phone and the desktop add their own traces to it, and only
+the owner can read it.
+
+## Read it
+
+`pnpm dev:connect` once pairs these dev tools with your home. Then:
+
+```bash
+pnpm diagnostics
+```
+
+What went wrong in the last day: every entry except timings, newest first.
+
+```bash
+pnpm diagnostics --kind account. --since 3d
+```
+
+Every account check, bench, switch and recovery of the last three days.
+
+```bash
+pnpm diagnostics --kind chat.send-landing --events
+```
+
+Sent messages that did not land where they should, with the trace of every scroll and measurement around them.
+
+```bash
+pnpm diagnostics timings --since 7d
+```
+
+Where reply time goes: first words and finish per engine and model, and each step of starting a reply.
+
+```bash
+pnpm diagnostics --since 30d --count cause
+```
+
+How often each cause came up in a month. `--count kind` tallies kinds and `--count <field>` tallies any field;
+`--all` reads every entry in the window instead of the newest hundred.
+
+```bash
+pnpm diagnostics log --contains heloc --since 2h
+```
+
+The home's own server log, and `pnpm diagnostics health` for its health log. `--json` prints what the home answered,
+`--thread <id>` narrows to one chat, `--via http://127.0.0.1:8999` reads through a running home proxy instead of the
+saved session, and `pnpm diagnostics --help` lists the rest.
+
+## Where to look first
+
+| What happened | Look at |
+| --- | --- |
+| A dog switched accounts, or says an account needs signing in | `--kind account.` |
+| A command failed because the working folder was busy | `--kind folder.`, then `--kind job.` for what held it |
+| A sent message ended in the wrong place | `--kind chat.send-landing --events` |
+| Replies feel slow | `timings`, then `--kind timing. --thread <id>` for one chat |
+| One turn hung or failed | `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
+| The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
+| The phone app crashed | `/api/phone/crashes` |
+| The phone felt slow | `/api/phone/perf` |
+| A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |
+
+## What the kinds mean
+
+- `account.benched`, `account.recovered`, `account.switched`, `account.signed-in-again`, `account.needs-setup`,
+  `account.sign-in-checked`, `account.retried-same`: what the home decided about an AI account and why. `cause` is one of
+  `usage-limit`, `refresh-lock-busy`, `token-revoked`, `sign-in-rejected` or `sign-in-missing`; `errorClass` is the
+  short class of the error that led there.
+- `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it.
+  `folder.held-long`: the lock has been held for more than ten minutes while others wait.
+- `job.started`, `job.finished`: a background job on a dog's computer, with how it ended.
+- `chat.send-landing`: the phone or the desktop held a sent message under the header and it ended somewhere else, or
+  its row never appeared. `fields` say how far off it was; `events` are the trace of the hold, timed from the send.
+- `timing.reply`: one reply, in seconds from the person's message: `started`, `firstWords`, `done`, with `engine`,
+  `model`, `ok` and the dog.
+- `timing.turn-start`, `timing.claude-turn-start`, `timing.server-start`: how long each step of starting a reply, a
+  Claude turn or the home itself took, with the `total`.
+
+## How it is kept
+
+- One JSON line per entry in `diagnostics/<year>-<month>.ndjson` under the home's data folder, kept for 90 days.
+- A month stops taking entries at 48 MiB and counts what it dropped, so a runaway writer cannot fill the disk.
+- Secrets are masked before anything is written.
+- The phone and the desktop post to `/api/diagnostics/client`: plain values only, 64 KB at most, 60 reports an hour
+  for the whole home, and each device sends at most ten landing reports a day.
+- `GET /api/diagnostics` answers only the owner's own sessions, never a dog's own tools. It takes `since` (`30m`,
+  `2h`, `3d` or a date), `until`, `kind` and `skip` (a name or its start), `source`, `thread` and `limit` (up to 500).
+
+## Adding a diagnostic
+
+- In the home, call `noteDiagnostic("area.what", { botId, threadId, note, fields })` from
+  `server/laterdog/diagnostics-journal.ts` where the decision is made. Name it `area.what` in lowercase.
+- Record the cause and the inputs, not only the outcome: what was checked, what answered, what was decided.
+- Keep `fields` plain (text up to 160 characters, numbers, true or false) and at most 24 of them; use seconds for
+  durations.
+- On the phone or the desktop, build a report that `clientDiagnostic` accepts, post it once, and cap it per device and
+  per day.
+- Test that the entry is written by the code that makes the decision, with the fields a reader needs.

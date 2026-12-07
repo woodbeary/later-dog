@@ -1,0 +1,152 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { entryLine, eventLines, parseArgs, run, spread, tally, timingReport } from "./home-diagnostics.mjs";
+
+const now = Date.parse("2026-12-07T12:00:00.000Z");
+const cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+async function fakeHome(answer) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    seen.push({ url: req.url, authorization: req.headers.authorization ?? null });
+    const [status, body, type = "application/json"] = answer(url);
+    res.writeHead(status, { "content-type": type });
+    res.end(typeof body === "string" ? body : JSON.stringify(body));
+  });
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  const dir = mkdtempSync(join(tmpdir(), "home-diagnostics-"));
+  const session = join(dir, "home.session.json");
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  writeFileSync(session, JSON.stringify({ url: origin, token: "laterdog_sess_fake-owner" }));
+  cleanups.push(() => new Promise((done) => server.close(done)), () => rmSync(dir, { recursive: true, force: true }));
+  return { seen, session, origin };
+}
+
+async function printed(argv) {
+  const lines = [];
+  await run(argv, { out: (line) => lines.push(line), now });
+  return lines;
+}
+
+describe("reading the arguments", () => {
+  it("reads the last day of the diagnostics journal from the dev tools' home by default, timings left out", () => {
+    const options = parseArgs([], now);
+    expect(options).toMatchObject({ what: "diagnostics", all: false, events: false, json: false, count: null, via: null });
+    expect(options.session).toMatch(/my-home\.session\.json$/);
+    expect(String(options.query)).toBe("skip=timing.");
+  });
+
+  it("reads every timing of the last week for the timings view", () => {
+    const options = parseArgs(["timings"], now);
+    expect(options).toMatchObject({ what: "timings", all: true });
+    expect(String(options.query)).toBe("kind=timing.&since=7d&limit=500");
+    expect(String(parseArgs(["timings", "--kind", "timing.reply", "--since", "1d"], now).query)).toBe("kind=timing.reply&since=1d&limit=500");
+  });
+
+  it("passes a journal window on as written and turns a log window into a time", () => {
+    expect(String(parseArgs(["--since", "3d", "--kind", "account.", "--thread", "t1"], now).query)).toBe("since=3d&kind=account.&thread=t1");
+    expect(parseArgs(["log", "--since", "2h", "--contains", "heloc"], now).query.get("since")).toBe("2026-12-07T10:00:00.000Z");
+  });
+
+  it("reads every page when counting", () => {
+    const options = parseArgs(["--since", "30d", "--count", "cause"], now);
+    expect(options).toMatchObject({ all: true, count: "cause" });
+    expect(options.query.get("limit")).toBe("500");
+  });
+
+  it("says what is wrong with arguments it cannot use", () => {
+    expect(parseArgs(["traces"], now)).toMatch(/no traces to read/);
+    expect(parseArgs(["--colour"], now)).toMatch(/not an option/);
+    expect(parseArgs(["--kind"], now)).toMatch(/needs a value/);
+    expect(parseArgs(["log", "--count", "kind"], now)).toMatch(/read the diagnostics journal/);
+    expect(parseArgs(["log", "--since", "soon"], now)).toMatch(/span like 30m/);
+  });
+});
+
+describe("printing what the home kept", () => {
+  it("puts each entry on one line with its dog, chat, fields and note", () => {
+    expect(entryLine({ at: "2026-12-07T21:13:02.481Z", source: "home", kind: "account.benched", botId: "heloc", threadId: "0123456789abcdef", fields: { account: "adam", cause: "refresh failed" }, note: "benched for 30 min" }))
+      .toBe('2026-12-07T21:13:02Z  home     account.benched  dog heloc  chat 01234567  account=adam cause="refresh failed"  · benched for 30 min');
+  });
+
+  it("lists a trace's events under its entry, timed from the start", () => {
+    expect(eventLines([{ t: 0, e: "send.start" }, { t: 912, e: "send.check", f: { off: -23, held: true } }]))
+      .toEqual(["    +     0 ms  send.start", "    +   912 ms  send.check  off=-23 held=true"]);
+  });
+
+  it("sums up replies by engine and the steps of starting one, slowest step first and the total last", () => {
+    const reply = (engine, model, firstWords, done, ok = true) => ({ kind: "timing.reply", fields: { engine, model, firstWords, done, ok } });
+    const start = (fields) => ({ kind: "timing.turn-start", fields });
+    expect(timingReport([
+      reply("codex", "gpt-5.5", 3.2, 9.0),
+      reply("codex", "gpt-5.5", 4.0, 12.5, false),
+      reply("claudeAgent", null, null, 30.0, false),
+      start({ context: 0.2, folders: 1.5, total: 2.0 }),
+      start({ context: 0.4, folders: 6.0, total: 7.1 }),
+    ])).toEqual([
+      "replies (3): seconds from the message, p50 / p90 / max",
+      "  codex · gpt-5.5                      2  first words   3.2 /  4.0 /  4.0  done   9.0 / 12.5 / 12.5  failed 1",
+      "  claudeAgent                          1  first words                 never  done  30.0 / 30.0 / 30.0  failed 1",
+      "",
+      "turn-start (2): seconds per step, p50 / p90 / max",
+      "  folders                              2    1.5 /  6.0 /  6.0",
+      "  context                              2    0.2 /  0.4 /  0.4",
+      "  total                                2    2.0 /  7.1 /  7.1",
+    ]);
+    expect(timingReport([])).toEqual(["No timings in that window."]);
+    expect(spread([5, 1, 3, null, 2, 4, 6, 7, 8, 9, 10])).toEqual({ n: 10, p50: 5, p90: 9, max: 10 });
+  });
+
+  it("tallies entries by kind or by a field, most first", () => {
+    const entries = [
+      { kind: "account.benched", fields: { cause: "revoked" } },
+      { kind: "account.benched", fields: { cause: "refresh-busy" } },
+      { kind: "account.benched", fields: { cause: "refresh-busy" } },
+      { kind: "folder.busy" },
+    ];
+    expect(tally(entries, "kind")).toEqual(["     3  account.benched", "     1  folder.busy"]);
+    expect(tally(entries, "cause")).toEqual(["     2  refresh-busy", "     1  (none)", "     1  revoked"]);
+  });
+});
+
+describe("asking the home", () => {
+  it("sends the session only as a header and prints the entries", async () => {
+    const home = await fakeHome(() => [200, { entries: [{ at: "2026-12-07T11:00:00.000Z", source: "phone", kind: "chat.send-drift", note: "off by 23 px" }] }]);
+    expect(await printed(["--session", home.session, "--kind", "chat."])).toEqual(["2026-12-07T11:00:00Z  phone    chat.send-drift  · off by 23 px"]);
+    expect(home.seen).toEqual([{ url: "/api/diagnostics?kind=chat.", authorization: "Bearer laterdog_sess_fake-owner" }]);
+  });
+
+  it("pages back through a long window without losing or repeating an entry", async () => {
+    const kept = Array.from({ length: 1200 }, (_, index) => ({
+      at: new Date(now - (index === 500 ? 499 : index) * 1000).toISOString(),
+      source: "home",
+      kind: index % 2 ? "folder.busy" : "account.benched",
+      fields: { n: index },
+    }));
+    const home = await fakeHome((url) => {
+      const until = url.searchParams.get("until");
+      const within = until ? kept.filter((entry) => Date.parse(entry.at) <= Date.parse(until)) : kept;
+      return [200, { entries: within.slice(0, Number(url.searchParams.get("limit"))) }];
+    });
+    expect(await printed(["--session", home.session, "--since", "30d", "--count", "kind"])).toEqual(["   600  account.benched", "   600  folder.busy", "1200 entries"]);
+    expect(home.seen.map((request) => new URL(request.url, home.origin).searchParams.get("until"))).toEqual([null, kept[499].at, kept[998].at]);
+  });
+
+  it("reads the server log as text through a running proxy", async () => {
+    const home = await fakeHome(() => [200, "line one\nline two\n", "text/plain"]);
+    expect(await printed(["log", "--via", home.origin, "--lines", "2"])).toEqual(["line one\nline two"]);
+    expect(home.seen).toEqual([{ url: "/api/home-log?lines=2", authorization: null }]);
+  });
+
+  it("says plainly when the home is older than the journal", async () => {
+    const home = await fakeHome(() => [404, { error: "not found" }]);
+    await expect(printed(["--via", home.origin])).rejects.toThrow("this home keeps no diagnostics yet");
+  });
+});

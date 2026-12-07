@@ -47,10 +47,17 @@ describe("the diagnostics journal", () => {
       await recordDiagnostic(dir, { at: `2026-12-07T10:0${minute}:00.000Z`, source, kind, threadId });
     }
     expect((await readDiagnostics(dir, { ...everything, kind: "account." })).map((entry) => entry.kind)).toEqual(["account.switched", "account.benched"]);
+    expect((await readDiagnostics(dir, { ...everything, skip: "account." })).map((entry) => entry.kind)).toEqual(["folder.busy", "chat.send-drift"]);
     expect((await readDiagnostics(dir, { ...everything, source: "phone" })).map((entry) => entry.kind)).toEqual(["chat.send-drift"]);
     expect((await readDiagnostics(dir, { ...everything, threadId: "b" })).map((entry) => entry.kind)).toEqual(["folder.busy", "chat.send-drift"]);
     expect((await readDiagnostics(dir, { since: Date.parse("2026-12-07T10:02:30.000Z"), limit: 100 })).map((entry) => entry.kind)).toEqual(["folder.busy", "chat.send-drift"]);
     expect((await readDiagnostics(dir, { since: 0, limit: 1 })).map((entry) => entry.kind)).toEqual(["folder.busy"]);
+  });
+
+  it("reads back from a time so a reader can page through more than one read's limit", async () => {
+    const dir = dataDir();
+    for (const minute of [1, 2, 3, 4]) await recordDiagnostic(dir, { at: `2026-12-07T10:0${minute}:00.000Z`, source: "home", kind: `step.m${minute}` });
+    expect((await readDiagnostics(dir, { since: 0, until: Date.parse("2026-12-07T10:03:00.000Z"), limit: 2 })).map((entry) => entry.kind)).toEqual(["step.m3", "step.m2"]);
   });
 
   it("reads across months and skips months that ended before the window", async () => {
@@ -134,9 +141,11 @@ describe("the diagnostics query", () => {
 
   it("passes on a kind, a source, a thread and a limit", () => {
     expect(parse("kind=account.&source=home&thread=t1&limit=5")).toEqual({ since: now - 24 * 60 * 60_000, kind: "account.", source: "home", threadId: "t1", limit: 5 });
+    expect(parse("until=2026-12-07T10:00:00.000Z")).toMatchObject({ until: Date.parse("2026-12-07T10:00:00.000Z") });
+    expect(parse("skip=timing.")).toMatchObject({ skip: "timing." });
   });
 
   it("says what is wrong with a query it cannot read", () => {
-    for (const query of ["since=yesterday", "limit=0", "limit=501", "source=watch", "kind=Account Benched"]) expect(typeof parse(query)).toBe("string");
+    for (const query of ["since=yesterday", "until=soon", "limit=0", "limit=501", "source=watch", "kind=Account Benched"]) expect(typeof parse(query)).toBe("string");
   });
 });
