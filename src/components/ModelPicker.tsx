@@ -438,6 +438,7 @@ export function ModelPicker({
   above = false,
   part,
   label,
+  onOpenChange,
 }: {
   bot: Bot;
   threadId?: string;
@@ -446,6 +447,7 @@ export function ModelPicker({
   above?: boolean;
   part?: "chat";
   label?: ReactNode;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { dispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions();
   const instances = useStoreSelector((state) => state.instances);
@@ -565,6 +567,9 @@ export function ModelPicker({
   useEffect(() => {
     if (open) refreshLocalInstances();
   }, [open, refreshLocalInstances]);
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
