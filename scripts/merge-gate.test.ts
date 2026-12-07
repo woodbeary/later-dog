@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { NEEDS_BROWSER, NOT_THIS_RUN, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
+import { NEEDS_BROWSER, NOT_THIS_RUN, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
 
 const script = fileURLToPath(new URL("./merge-gate.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -65,10 +65,19 @@ describe("merge gate verdict", () => {
 
   it("runs typecheck and lint as package.json does, but so that each prints how much it checked", () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
-    expect(pkg.scripts.typecheck).toBe("tsc -b && tsc -p tsconfig.server.json");
+    expect(pkg.scripts.typecheck).toBe(`tsc -b && NODE_OPTIONS=${SERVER_CHECK_HEAP} tsc -p tsconfig.server.json`);
     expect(pkg.scripts.lint).toBe("oxlint --deny-warnings .");
-    expect(gateSteps()[0].command).toEqual(["sh", "-c", "pnpm exec tsc -b --verbose --force && pnpm exec tsc -p tsconfig.server.json --diagnostics"]);
+    expect(gateSteps()[0].command).toEqual(["sh", "-c", `pnpm exec tsc -b --verbose --force && NODE_OPTIONS=${SERVER_CHECK_HEAP} pnpm exec tsc -p tsconfig.server.json --diagnostics`]);
     expect(gateSteps()[1].command).toEqual(["pnpm", "lint", "--format=json"]);
+  });
+
+  it("gives the server check the 4 GB of heap Node gives only machines with 16 GB or more, since it nearly fills the 2.2 GB default", () => {
+    const heapMb = (nodeOptions: string) => Number(spawnSync(process.execPath, ["-p", "require('node:v8').getHeapStatistics().heap_size_limit"], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_OPTIONS: nodeOptions },
+    }).stdout) / 2 ** 20;
+    expect(heapMb(SERVER_CHECK_HEAP)).toBeGreaterThanOrEqual(4096);
+    expect(heapMb(SERVER_CHECK_HEAP)).toBeGreaterThanOrEqual(heapMb(""));
   });
 
   it("fails typecheck, lint and the node tests on what they print, and when they print nothing", () => {

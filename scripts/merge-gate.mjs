@@ -8,7 +8,8 @@ export const SHARDS = 16;
 export const EDGE_DIR = "deploy/laterdog/home";
 export const CONTROL_PLANE_DIR = "cloudflare/control-plane";
 export const COMPUTERS_DIR = "deploy/laterdog/computers";
-export const TYPECHECK = "pnpm exec tsc -b --verbose --force && pnpm exec tsc -p tsconfig.server.json --diagnostics";
+export const SERVER_CHECK_HEAP = "--max-old-space-size=4096";
+export const TYPECHECK = `pnpm exec tsc -b --verbose --force && NODE_OPTIONS=${SERVER_CHECK_HEAP} pnpm exec tsc -p tsconfig.server.json --diagnostics`;
 export const OUTSIDE_WORKSPACE_INSTALL = "pnpm install --ignore-workspace --frozen-lockfile";
 
 export function gateSteps(shards = SHARDS) {

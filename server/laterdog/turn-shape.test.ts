@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { DECIDE_YOURSELF, HAND_OFF_NOW, HELPER_IN_BACKGROUND, REPLY_FIRST_HELD, TurnShape } from "./turn-shape.ts";
+import {
+  DECIDE_YOURSELF,
+  HAND_OFF_NOW,
+  HAND_OFF_NOW_AFTER_REPLY,
+  HELPER_IN_BACKGROUND,
+  HELPER_IN_BACKGROUND_AFTER_REPLY,
+  REPLY_FIRST_HELD,
+  TurnShape,
+} from "./turn-shape.ts";
 
 const pre = (tool_name: string, tool_input: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ event: "PreToolUse", payload: { tool_name, tool_input, ...extra } });
 const post = (extra: Record<string, unknown> = {}) => ({ event: "PostToolUse", payload: { tool_name: "Read", tool_response: "ok", ...extra } });
@@ -43,12 +51,55 @@ describe("the shape of a turn the person started", () => {
     shape.afterTool("t", post());
     expect(shape.beforeTool("t", pre("mcp__agents__set_plan"))).toBeNull();
     expect(shape.beforeTool("t", pre("Bash", { command: "pnpm test", run_in_background: true }))).toBeNull();
-    expect(reason(shape.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW);
-    expect(reason(shape.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW);
-    expect(reason(shape.beforeTool("t", pre("Agent", { prompt: "fix it" })))).toBe(HELPER_IN_BACKGROUND);
+    expect(reason(shape.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW_AFTER_REPLY);
+    expect(reason(shape.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW_AFTER_REPLY);
+    expect(reason(shape.beforeTool("t", pre("Agent", { prompt: "fix it" })))).toBe(HELPER_IN_BACKGROUND_AFTER_REPLY);
     expect(shape.beforeTool("t", pre("Agent", { prompt: "fix it", run_in_background: true }))).toBeNull();
     expect(shape.beforeTool("t", pre("Edit"))).toBeNull();
     expect(shape.facts("t")).toMatchObject({ handedOff: true, rounds: 3 });
+  });
+
+  it("asks for a line about the hand-off only while the person has not heard from the dog in this turn", () => {
+    const quiet = new TurnShape();
+    quiet.begin("t", { replyFirst: false, handOff: true });
+    for (const tool of ["Read", "Grep"]) {
+      expect(quiet.beforeTool("t", pre(tool))).toBeNull();
+      quiet.afterTool("t", post());
+    }
+    expect(reason(quiet.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW);
+    expect(reason(quiet.beforeTool("t", pre("Agent", { prompt: "fix it" })))).toBe(HELPER_IN_BACKGROUND);
+    quiet.replied("t");
+    expect(reason(quiet.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW_AFTER_REPLY);
+    expect(reason(quiet.beforeTool("t", pre("Agent", { prompt: "fix it" })))).toBe(HELPER_IN_BACKGROUND_AFTER_REPLY);
+    for (const spoken of [HAND_OFF_NOW_AFTER_REPLY, HELPER_IN_BACKGROUND_AFTER_REPLY]) {
+      expect(spoken).toMatch(/end your turn without another message/);
+      expect(spoken).not.toMatch(/one line/);
+    }
+  });
+
+  it("takes a file the dog attaches as its reply and never counts attaching as a round", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    const attach = pre("mcp__agents__attach_file", { path: "samples/voicemail-1.mp3" });
+    expect(shape.awaitsReply("t", attach)).toBe(false);
+    expect(shape.beforeTool("t", attach)).toBeNull();
+    expect(shape.facts("t")?.replied).toBe(false);
+    shape.afterTool("t", post({ tool_name: "mcp__agents__attach_file" }));
+    expect(shape.facts("t")).toMatchObject({ replied: true, rounds: 0, held: 0 });
+    for (const tool of ["Read", "Grep"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      shape.afterTool("t", post());
+    }
+    for (let file = 0; file < 6; file += 1) expect(shape.beforeTool("t", attach)).toBeNull();
+    expect(shape.facts("t")).toMatchObject({ rounds: 2, held: 0 });
+  });
+
+  it("leaves the turn unreplied when a helper attaches a file", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    shape.afterTool("t", post({ tool_name: "mcp__agents__attach_file", agent_id: "helper-1" }));
+    expect(shape.facts("t")?.replied).toBe(false);
+    expect(reason(shape.beforeTool("t", pre("Read")))).toBe(REPLY_FIRST_HELD);
   });
 
   it("does not count a helper's results as the dog's rounds", () => {
