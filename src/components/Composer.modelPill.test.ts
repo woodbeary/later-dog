@@ -52,8 +52,15 @@ const mount = async (threadId = `model-pill-${++count}`) => {
 const pill = () => host.querySelector("[data-model-pill][data-shown] [data-chat-ai]");
 const slot = () => host.querySelector<HTMLElement>("[data-model-pill]")!;
 const field = () => host.querySelector("textarea")!;
-const press = async (target: EventTarget, type: "pointerdown" | "keydown" | "input") => {
+const press = async (target: EventTarget, type: "pointerdown" | "keydown") => {
   await act(async () => { target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })); });
+};
+const insert = async (letters: string) => {
+  await act(async () => {
+    const input = field();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, input.value + letters);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 };
 
 beforeEach(() => {
@@ -93,7 +100,9 @@ describe("the model pill in the composer", () => {
 
   it("shows once text goes in without a key, as with paste or dictation", async () => {
     await mount();
-    await act(async () => { field().dispatchEvent(new Event("input", { bubbles: true })); });
+    await insert("H");
+    await insert("a");
+    expect(field().value).toBe("Ha");
     expect(pill()).not.toBeNull();
   });
 

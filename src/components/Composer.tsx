@@ -1127,7 +1127,6 @@ export function Composer({
           className="@container/composer relative z-[1]"
           onPointerDownCapture={engage}
           onKeyDownCapture={engage}
-          onInputCapture={engage}
           onBlurCapture={(event) => {
             if (!leavesComposer(event.currentTarget, event.relatedTarget)) return;
             setEngagedIn(null);
@@ -1205,6 +1204,7 @@ export function Composer({
           onFocus={() => { if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId); }}
           onChange={(e) => {
             if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId);
+            engage();
             editText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
             setDismissedAt(null);
