@@ -32,11 +32,13 @@ function runtimeErrorClass(event: Extract<RuntimeEvent, { type: "runtime.error" 
 
 export class TurnRecords {
   private readonly open = new Map<string, OpenTurn>();
+  private readonly note: (kind: string, details: DiagnosticDetails) => void;
+  private readonly now: () => number;
 
-  constructor(
-    private readonly note: (kind: string, details: DiagnosticDetails) => void = noteDiagnostic,
-    private readonly now: () => number = Date.now,
-  ) {}
+  constructor(note: (kind: string, details: DiagnosticDetails) => void = noteDiagnostic, now: () => number = Date.now) {
+    this.note = note;
+    this.now = now;
+  }
 
   observe(event: RuntimeEvent, context: () => TurnContext): void {
     if (!event.turnId) return;
