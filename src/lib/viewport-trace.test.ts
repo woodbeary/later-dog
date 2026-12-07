@@ -72,7 +72,7 @@ describe("when a landing is reported", () => {
   });
 
   it("posts the report once and stays quiet when the home is older or away", async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
     vi.stubGlobal("fetch", fetch);
     const kept = new Map<string, string>();
     const storage = { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => void kept.set(name, value) };
