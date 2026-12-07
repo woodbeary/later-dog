@@ -12,6 +12,7 @@ import { choiceReadyAt, decideAccount, paysPastPlan, shownRoute, type AccountCho
 import { modelFamily } from "../../shared/model-family.ts";
 import { SETUP_STOP, limitHit, modelLimitName, modelRestKey, restModel, restOwner, sameModel } from "./account-limits.ts";
 import { sameModelId } from "./model-change.ts";
+import { noteAccount, type AccountAbout, type BenchWhy } from "./account-journal.ts";
 
 export { NEARLY_EMPTY_PERCENT, SETUP_STOP };
 
@@ -886,7 +887,7 @@ export class AccountBattery {
     return away.to;
   }
 
-  markExhausted(instanceId: string, quota: Quota = {}, model?: string): Rest {
+  markExhausted(instanceId: string, quota: Quota = {}, model?: string, about: AccountAbout = {}): Rest {
     const now = this.now();
     const reported = resetInstant(quota.resetsAt, now);
     const reset = reported && Date.parse(reported) > now ? reported : undefined;
@@ -904,6 +905,7 @@ export class AccountBattery {
     const key = limited ? modelRestKey(instanceId, limited) : instanceId;
     this.state.resting[key] = rest;
     this.save();
+    noteAccount("benched", instanceId, { cause: "usage-limit", restMinutes: restMinutes(rest, now), model: limited ?? null, limitKind: kind ?? null, estimated: !reset }, about);
     if (!reset && this.enabled && this.options.planReset) void this.refine(key, rest);
     return rest;
   }
@@ -934,6 +936,7 @@ export class AccountBattery {
     if (!ended.length) return false;
     for (const key of ended) delete this.state.resting[key];
     this.save();
+    noteAccount("recovered", instanceId, { rests: ended.length, model: model ?? null });
     return true;
   }
 
@@ -1080,14 +1083,16 @@ export class AccountBattery {
     ranOn: string | undefined;
     selection: ModelSelection | undefined;
     accounts: readonly BatteryAccount[];
+    why?: BenchWhy;
   }): BatteryRerun | null {
     const setup = input.stopReason === SETUP_STOP;
     if ((input.stopReason !== "usage_limit" && !setup) || !input.selection) return null;
     const turn = this.turns.get(input.threadId);
     const from = input.accounts.find((account) => account.instanceId === (input.ranOn ?? turn?.instanceId));
     const preferred = this.preferredFor(input.threadId);
-    if (from && setup) this.needsSetup(from.instanceId);
-    else if (from) this.ranOut(from, input.accounts, selectionOnAccount(input.selection, from, input.accounts, preferred).model);
+    const about = { threadId: input.threadId, ...input.why };
+    if (from && setup) this.needsSetup(from.instanceId, about);
+    else if (from) this.ranOut(from, input.accounts, selectionOnAccount(input.selection, from, input.accounts, preferred).model, about);
     if (!turn?.rerun || turn.generation !== input.generation) return null;
     const choice = this.decide(input.selection, input.accounts, input.threadId);
     const to = choice.kind === "waiting" ? undefined : input.accounts.find((account) => account.instanceId === choice.run.instanceId);
@@ -1095,26 +1100,31 @@ export class AccountBattery {
     return { turn, from, to, rest: this.restOf(from, input.accounts, input.selection.model), reason: setup ? SETUP_STOP : "usage_limit" };
   }
 
-  signedInAgain(instanceId: string): boolean {
+  signedInAgain(instanceId: string, via = "unknown"): boolean {
     if (this.state.resting[instanceId]?.kind !== SETUP_STOP) return false;
     delete this.state.resting[instanceId];
     this.save();
+    noteAccount("signed-in-again", instanceId, { via });
     return true;
   }
 
-  needsSetup(instanceId: string): Rest {
+  needsSetup(instanceId: string, why: BenchWhy = {}): Rest {
+    const { cause, errorClass, ...about } = why;
     const existing = this.state.resting[instanceId];
-    if (existing?.kind === SETUP_STOP && Date.parse(existing.until) > this.now()) return existing;
+    const already = existing?.kind === SETUP_STOP && Date.parse(existing.until) > this.now();
+    noteAccount("needs-setup", instanceId, { cause: cause ?? null, errorClass: errorClass ?? null, alreadyBenched: already }, about);
+    if (already && existing) return existing;
     const now = this.now();
     const rest: Rest = { until: new Date(now + SETUP_REST_MS).toISOString(), kind: SETUP_STOP, since: new Date(now).toISOString() };
     this.state.resting[instanceId] = rest;
     this.save();
+    noteAccount("benched", instanceId, { cause: cause ?? null, restMinutes: restMinutes(rest, now), errorClass: errorClass ?? null }, about);
     return rest;
   }
 
-  ranOut(account: BatteryAccount, accounts: readonly BatteryAccount[], model: string): void {
+  ranOut(account: BatteryAccount, accounts: readonly BatteryAccount[], model: string, about: AccountAbout = {}): void {
     if (this.restOf(account, accounts, model)) return;
-    this.markExhausted(account.instanceId);
+    this.markExhausted(account.instanceId, {}, undefined, { threadId: about.threadId, botId: about.botId });
     void this.freshenUsage(accounts);
   }
 
@@ -1143,6 +1153,7 @@ export class AccountBattery {
   }
 
   noteSwitch(threadId: string, from: string, to: string, why: Blocked = "limit"): void {
+    noteAccount("switched", from, { fromAccount: from, toAccount: to, why }, { threadId });
     const away = this.state.away[threadId];
     if (away?.from === to) delete this.state.away[threadId];
     else this.state.away[threadId] = away ? { ...away, on: to } : { from, at: new Date(this.now()).toISOString(), on: to, why };
@@ -1286,4 +1297,8 @@ export class AccountBattery {
       console.warn(`token battery: could not save ${this.options.file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+}
+
+function restMinutes(rest: Rest, now: number): number {
+  return Math.max(0, Math.round((Date.parse(rest.until) - now) / 60_000));
 }

@@ -138,7 +138,7 @@ export type RuntimeEvent = RuntimeEventBase &
         contextTokens?: number; contextWindow?: number;
       }
     | {
-        type: "runtime.error"; message: string; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean;
+        type: "runtime.error"; message: string; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; cause?: string;
         quota?: { resetsAt?: string; kind?: string; scope?: "model" };
       }
     | { type: "runtime.notice"; message: string }

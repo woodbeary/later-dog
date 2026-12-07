@@ -633,6 +633,24 @@ const playTurn = async (prompt: JsonValue, late = false) => {
     }
   }
 
+  const revokedFails = Number(process.env.FAKE_CLAUDE_REVOKED_FAILS) || 0;
+  const revokedState = process.env.FAKE_CLAUDE_REVOKED_STATE;
+  if (revokedFails > 0 && revokedState) {
+    let failed = 0;
+    try {
+      failed = Number(readFileSync(revokedState, "utf8")) || 0;
+    } catch {}
+    if (failed < revokedFails) {
+      writeFileSync(revokedState, String(failed + 1));
+      const text = "OAuth token revoked \u00b7 Please run /login";
+      out({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text }] }, error: "authentication_failed", is_api_error_message: true });
+      out({ type: "result", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", result: text });
+      turnRunning = false;
+      finishIfDone();
+      return;
+    }
+  }
+
   const resumedError = process.env.FAKE_CLAUDE_RESUMED_API_ERROR === "1" && argv.includes("--resume") && !resumedErrorPlayed;
   if (resumedError) resumedErrorPlayed = true;
   const untilFresh = process.env.FAKE_CLAUDE_OVERFLOW_UNTIL_FRESH === "1" && !JSON.stringify(prompt).includes("chose to start fresh");

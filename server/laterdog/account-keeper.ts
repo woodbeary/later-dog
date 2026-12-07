@@ -11,6 +11,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { claudeCredentialsFile } from "./claude-keychain.ts";
 import { readSavedClaudeSignIn } from "./claude-sign-in-refresh.ts";
 import { currentGrokLogin } from "./guest-grok-login.ts";
+import { noteAccount } from "./account-journal.ts";
 
 export type KeptKind = "claude" | "codex" | "grok";
 export type SignInState = "fresh" | "renewed" | "failing" | "signed-out" | "missing";
@@ -148,7 +149,11 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
   const listeners = new Set<(instanceId: string) => void>();
   let checking: Promise<void> | null = null;
 
-  const publish = (next: SignInStatus) => {
+  const publish = (next: SignInStatus, ran = false) => {
+    noteAccount("sign-in-checked", next.instanceId, {
+      by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures,
+      expiresInMinutes: next.expiresAt === null ? null : Math.round((next.expiresAt - next.checkedAt) / 60_000),
+    });
     const before = statuses.get(next.instanceId);
     statuses.set(next.instanceId, next);
     if (before?.state !== next.state) for (const listener of listeners) listener(next.instanceId);
@@ -182,7 +187,7 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
     const after = account.read();
     const improved = Boolean(after && !expiredAt(after) && (after.expiresAt !== saved.expiresAt || (after.renewedAt ?? null) !== (saved.renewedAt ?? null)));
     const counted = improved ? 0 : account.renewsEarly || expiredAt(after) ? failed + 1 : failed;
-    return publish(judge(account, after, improved ? now() : renewedAt, counted));
+    return publish(judge(account, after, improved ? now() : renewedAt, counted), true);
   };
 
   const check = () => checking ??= (async () => {
