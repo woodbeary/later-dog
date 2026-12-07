@@ -133,6 +133,8 @@ import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { bindDiagnostics } from "./laterdog/diagnostics-journal.ts";
+import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
+import { TurnRecords } from "./laterdog/turn-record.ts";
 import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
 import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
@@ -1658,7 +1660,7 @@ const supportsApprovalMode = createApprovalModeSupport(registry);
 claudeSignInRefresh.keepIn(join(DATA_DIR, "providers", "claude-signed-out.json"));
 claudeSignInRefresh.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
-  if (!claudeSignInRefresh.signedOut(instanceId)) accountBattery.signedInAgain(instanceId);
+  if (!claudeSignInRefresh.signedOut(instanceId)) accountBattery.signedInAgain(instanceId, "sign-in-refresh");
 });
 const BOX_SCREENS_FILE = join(DATA_DIR, "laterdog", "box-screens.json");
 useBoxScreens(CLOUD_HOME ? BOX_SCREENS_FILE : undefined);
@@ -1670,7 +1672,7 @@ const accountKeeper = createAccountKeeper({
 accountKeeper.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
   const state = accountKeeper.status().find((status) => status.instanceId === instanceId)?.state;
-  if (state === "fresh" || state === "renewed") accountBattery.signedInAgain(instanceId);
+  if (state === "fresh" || state === "renewed") accountBattery.signedInAgain(instanceId, "account-keeper");
 });
 if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
@@ -3356,6 +3358,7 @@ function boatNotConfigured(bot: { name: string }, source: PlaceSource): PlaceUna
 const directTurnDispatchClaims = new Map<string, DirectTurnDispatchClaim>();
 const directTurnGenerationByThread = new Map<string, string>();
 const setupFailedTurns = new Map<string, string | undefined>();
+const setupFailureWhy = new Map<string, BenchWhy>();
 const routineTurnOwners = new Map<string, { runId: string; messageId?: string; generation: string }>();
 
 const directRequestOwners = new Map<string, {
@@ -7091,10 +7094,15 @@ statusLines.start();
 
 bus.subscribe(makeCapContinuationSubscriber({ store, startTurn }));
 
+const turnRecords = new TurnRecords();
+bus.subscribe((event: RuntimeEvent) => {
+  turnRecords.observe(event, () => ({ botId: store.botByThread(event.threadId)?.id, model: executionEvidence.ran(event.threadId)?.model }));
+});
+
 bus.subscribe((event: RuntimeEvent) => {
   if (!event.providerInstanceId) return;
   const model = executionEvidence.ran(event.threadId)?.model;
-  if (event.type === "runtime.error" && event.quota) accountBattery.markExhausted(event.providerInstanceId, event.quota, model);
+  if (event.type === "runtime.error" && event.quota) accountBattery.markExhausted(event.providerInstanceId, event.quota, model, { threadId: event.threadId, botId: store.botByThread(event.threadId)?.id });
   else if (event.type === "turn.completed" && event.ok) accountBattery.recovered(event.providerInstanceId, turnStartedAt.get(event.threadId), model);
 });
 
@@ -7984,16 +7992,16 @@ function signInFailover(error: unknown, threadId: string, generation: string, re
   const needed = signInNeeded(error);
   const turn = accountBattery.keptTurn(threadId, generation);
   if (!needed || !turn?.rerun || !accountBattery.enabled || reruns >= 3 || directRequestOwners.get(threadId)?.stopped) return undefined;
-  if (!setupFallbackFor(threadId, needed.instanceId)) return undefined;
+  if (!setupFallbackFor(threadId, needed.instanceId, { cause: "sign-in-missing", errorClass: "auth", threadId, botId: store.botByThread(threadId)?.id })) return undefined;
   console.info(`token battery: ${threadId} ${needed.instanceId} needs signing in again; starting on the next account`);
   return accountBattery.takeTurn(threadId, generation);
 }
 
-function setupFallbackFor(threadId: string, ranOn: string | undefined): boolean {
+function setupFallbackFor(threadId: string, ranOn: string | undefined, why: BenchWhy = setupFailureWhy.get(threadId) ?? { threadId }): boolean {
   const selection = store.botByThread(threadId) ? chatSelection(threadId) : undefined;
   const accounts = batteryAccounts();
   if (!selection || !ranOn || !accounts.some((account) => account.instanceId === ranOn && account.eligible)) return false;
-  accountBattery.needsSetup(ranOn);
+  accountBattery.needsSetup(ranOn, why);
   return accountBattery.route({ ...selection, instanceId: ranOn }, accounts, threadId).instanceId !== ranOn;
 }
 
@@ -8903,6 +8911,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (event.setup && bot) {
         store.setTaskActivity(bot.id, event.threadId, "dead");
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
+        setupFailureWhy.set(event.threadId, { cause: accountCause(event.cause) ?? signInCause(event.message), errorClass: errorClass(event.message), threadId: event.threadId, botId: bot.id });
       }
       if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
       if (bot) contextCarry.note(event.threadId, event.message);
@@ -8991,11 +9000,14 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         turnResourceOwners.get(event.threadId)?.computerParkedOn !== undefined;
       const setupFailed = setupFailedTurns.has(event.threadId);
       const setupRanOn = setupFailedTurns.get(event.threadId);
+      const setupWhy = setupFailureWhy.get(event.threadId);
       setupFailedTurns.delete(event.threadId);
+      setupFailureWhy.delete(event.threadId);
       const batteryStop = event.stopReason === "usage_limit" ? "usage_limit" : setupFailed && !event.ok && event.stopReason !== "interrupted" ? SETUP_STOP : undefined;
       const nextAccount = bot && batteryStop ? accountBattery.nextAccount({
         threadId: event.threadId, generation: directTurnGenerationByThread.get(event.threadId), stopReason: batteryStop,
         ranOn: event.providerInstanceId ?? setupRanOn, selection: chatSelection(event.threadId), accounts: batteryAccounts(),
+        why: batteryStop === SETUP_STOP ? setupWhy : { cause: "usage-limit", threadId: event.threadId, botId: bot.id },
       }) : null;
       if (carryingOn && !backoff) {
         const room = groupBatteryTurns.get(event.threadId);

@@ -159,12 +159,12 @@ describe("a dog's turn that hits Claude Code's refresh lock", () => {
     expect(shown()).not.toContain("another Claude Code process");
   });
 
-  it("gives up after two retries with one plain sign-in line, never the CLI's words", async () => {
-    await create(3, 0.001);
+  it("gives up after two retries and one fresh engine with one plain sign-in line, never the CLI's words", async () => {
+    await create(4, 0.001);
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-stuck", text: "Hi again" });
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     expect(done).toMatchObject({ ok: false, stopReason: "auth_required" });
-    expect(prompts()).toEqual(["Hi again", "Hi again", "Hi again"]);
+    expect(prompts()).toEqual(["Hi again", "Hi again", "Hi again", "Hi again"]);
     const errors = recorder.events.filter((event) => event.type === "runtime.error");
     expect(errors).toEqual([expect.objectContaining({ message: "Nimbus's account needs signing in again.", setup: true })]);
     expect(recorder.events.some((event) => event.type === "item.completed" && (event as { itemType?: string }).itemType === "assistant_text")).toBe(false);
