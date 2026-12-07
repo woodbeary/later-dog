@@ -975,6 +975,7 @@ import { withScheduleLabel } from "./laterdog/routine-schedule-label.ts";
 import { heldAccountReason } from "./laterdog/held-accounts.ts";
 import { TurnReads, unreadUserTail } from "./laterdog/turn-reads.ts";
 import { boxScreenExec, createBoxScreenRoutes, readBoxScreens, screenOnBox, screensOnBox, setBoxScreen, useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
+import { missingFile, missingFileText, withComputerFile, type ComputerFiles, type FilePlace } from "./laterdog/attach-from-computer.ts";
 import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
@@ -13623,6 +13624,14 @@ async function attachmentVmForTurn(capability: InternalCapability): Promise<Loca
   return vm;
 }
 
+async function attachmentComputerFor(capability: InternalCapability, botId: string): Promise<ComputerFiles | null> {
+  const computer = await boat.jobComputer(botId);
+  if (computer.state !== "running") return null;
+  const gate = await computerCallGate(capability);
+  if (gate.held) throw Object.assign(new Error(gate.blockedReason ?? "The person has control of this computer. Wait for them to release it."), { status: 409 });
+  return computer.box;
+}
+
 function ownerGuardAllowKey(refusal: OwnerGuardRefusal): string | undefined {
   return refusal.rule === "delete-outside-workspace" ? DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY : undefined;
 }
@@ -16961,16 +16970,25 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const body = await readInternalBody();
         const requestedPath = typeof body.path === "string" ? body.path : "";
         const requestedName = typeof body.name === "string" ? body.name : undefined;
+        let place: FilePlace = "folders";
         try {
           const vm = await attachmentVmForTurn(internalCapability);
+          if (vm) place = "local-vm";
           const outcome = await attachForTurn(internalCapability, MAX_ATTACHED_FILES_PER_TURN, {
-            save: () => {
-              return saveBotAttachment({
-                path: requestedPath,
-                name: requestedName,
-                roots: messageFileRootsForThread(from.id, threadId).filter((root) => root !== ATTACHMENTS_DIR),
-                ...(vm ? { guest: { root: VM_WORKSPACE_GUEST, host: vm.workspaceDir } } : {}),
-              });
+            save: async () => {
+              try {
+                return await saveBotAttachment({
+                  path: requestedPath,
+                  name: requestedName,
+                  roots: messageFileRootsForThread(from.id, threadId).filter((root) => root !== ATTACHMENTS_DIR),
+                  ...(vm ? { guest: { root: VM_WORKSPACE_GUEST, host: vm.workspaceDir } } : {}),
+                });
+              } catch (error) {
+                const computer = !vm && missingFile(error) ? await attachmentComputerFor(internalCapability, from.id) : null;
+                if (!computer) throw error;
+                place = "cloud-computer";
+                return withComputerFile(requestedPath, computer, (local) => saveBotAttachment({ path: local.path, name: requestedName, roots: [local.root] }));
+              }
             },
             stillLive: () => internalCapabilityIsActive({ ...internalCapability, ...(vm ? { localVmTarget: vm } : {}) }) &&
               connectorThread(from.id, threadId) !== null,
@@ -16999,7 +17017,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         } catch (error) {
           const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 500;
           const message = status === 404
-            ? `No file was found at ${requestedPath}. Save it under /home/cua/workspace (or your working folder) and pass its exact path.`
+            ? missingFileText(requestedPath, place)
             : error instanceof Error ? error.message : "could not attach that file";
           return json(res, status, { error: message });
         }

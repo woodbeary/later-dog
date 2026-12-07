@@ -59,6 +59,26 @@ describe("harness MCP capability proxy", () => {
     expect(refused.result.content[0].text).not.toContain("select_computer");
   });
 
+  it("says a call that ran past its time limit may still be running, instead of calling it a dropped connection", async () => {
+    const silent = createServer(() => {});
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    const address = `http://127.0.0.1:${(silent.address() as { port: number }).port}`;
+    try {
+      const computer = await harnessMcpRequest(frame("tools/call", { name: "exec", arguments: { command: "sleep 300" } }), { url: address, token: "scoped-capability", kind: "computer" }, 50) as any;
+      expect(computer.result.isError).toBe(true);
+      expect(computer.result.content[0].text).toContain("ran past the time one call gets");
+      expect(computer.result.content[0].text).toContain("may still be running");
+      expect(computer.result.content[0].text).toContain("start longer work in the background");
+      expect(computer.result.content[0].text).not.toContain("connection was interrupted");
+      const browser = await harnessMcpRequest(frame("tools/call", { name: "agent_browser_snapshot" }), { url: address, token: "scoped-capability", kind: "browser" }, 50) as any;
+      expect(browser.result.content[0].text).toContain("Browser call ran past the time one call gets");
+      expect(browser.result.content[0].text).not.toContain("background");
+    } finally {
+      silent.closeAllConnections();
+      await new Promise<void>((resolve) => silent.close(() => resolve()));
+    }
+  });
+
   it("fails closed with an MCP tool refusal, but tools/list uses an RPC error", async () => {
     status = 403;
     payload = { error: "Browser tools are paused while a person controls this browser." };

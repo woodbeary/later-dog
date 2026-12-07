@@ -10897,7 +10897,9 @@ describe("bot memory API", () => {
 
       const missing = await attach({ path: "/home/cua/workspace/none.pdf" });
       expect(missing.status).toBe(404);
-      expect(((await missing.json()) as { error: string }).error).toContain("/home/cua/workspace");
+      const missingWords = ((await missing.json()) as { error: string }).error;
+      expect(missingWords).toContain("Save it in your working folder");
+      expect(missingWords).not.toContain("on your cloud computer");
       const unsupported = await attach({ path: "page.html" });
       expect(unsupported.status).toBe(415);
       expect(((await unsupported.json()) as { error: string }).error).toContain("Supported:");
