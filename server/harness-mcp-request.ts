@@ -10,6 +10,11 @@ const RECOVERY: Record<HarnessMcpKind, string> = {
   computer: " Keep working on the assigned cloud computer only; do not bypass a person's control of it, and take a fresh screenshot before repeating an action whose result is uncertain.",
 };
 
+const PAST_LIMIT: Record<HarnessMcpKind, string> = {
+  browser: "Browser call ran past the time one call gets, so its result is unknown. Check the page before repeating it.",
+  computer: "Cloud computer call ran past the time one call gets, so its result is unknown and its command may still be running. Check with a short call before repeating it, and start longer work in the background.",
+};
+
 export function parseHarnessMcpKind(value: unknown): HarnessMcpKind | null {
   return value === "browser" || value === "computer" ? value : null;
 }
@@ -37,9 +42,12 @@ async function boundedJson(response: Response, name: string): Promise<unknown> {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
+export const CALL_LIMIT_MS = 130_000;
+
 export async function harnessMcpRequest(
   frame: unknown,
   connection: { url: string; token: string; kind: HarnessMcpKind },
+  limitMs = CALL_LIMIT_MS,
 ): Promise<unknown | undefined> {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) return failure(null, null, "Invalid request.", -32600);
   const message = frame as { id?: RpcId; jsonrpc?: unknown; method?: unknown; params?: unknown };
@@ -63,7 +71,7 @@ export async function harnessMcpRequest(
     const response = await fetch(new URL(`/api/internal/${connection.kind}/mcp`, url), {
       method: "POST", redirect: "error",
       headers: { "content-type": "application/json", authorization: `Bearer ${connection.token}` },
-      body, signal: AbortSignal.timeout(130_000),
+      body, signal: AbortSignal.timeout(limitMs),
     });
     const payload = await boundedJson(response, name) as { result?: unknown; error?: unknown };
     if (!response.ok || !payload || typeof payload !== "object" || !Object.hasOwn(payload, "result")) {
@@ -71,8 +79,10 @@ export async function harnessMcpRequest(
     }
     return { jsonrpc: "2.0", id, result: payload.result };
   } catch (error) {
-    const detail = error instanceof Error && !/fetch failed|abort|timeout/i.test(error.message)
-      ? error.message : `${name} connection was interrupted. Do not repeat the action until its state is checked.`;
+    const detail = error instanceof Error && error.name === "TimeoutError"
+      ? PAST_LIMIT[connection.kind]
+      : error instanceof Error && !/fetch failed|abort|timeout/i.test(error.message)
+        ? error.message : `${name} connection was interrupted. Do not repeat the action until its state is checked.`;
     return failure(id, message.method, detail + RECOVERY[connection.kind]);
   }
 }
