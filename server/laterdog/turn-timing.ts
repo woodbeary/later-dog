@@ -12,6 +12,7 @@ interface Timing {
   started?: number;
   firstWords?: number;
   model?: string;
+  tools: number;
 }
 
 const after = (from: number, at: number | undefined) => (at === undefined ? "never" : `${((at - from) / 1000).toFixed(1)} s`);
@@ -24,7 +25,7 @@ export function createTurnTiming(options: { log: (line: string) => void; now?: (
   return {
     asked(threadId: string, engine: string, botId?: string): void {
       turns.delete(threadId);
-      turns.set(threadId, { engine, asked: now(), ...(botId ? { botId } : {}) });
+      turns.set(threadId, { engine, asked: now(), tools: 0, ...(botId ? { botId } : {}) });
       if (turns.size > KEPT_TURNS) turns.delete(turns.keys().next().value!);
     },
     event(event: RuntimeEvent): void {
@@ -32,6 +33,7 @@ export function createTurnTiming(options: { log: (line: string) => void; now?: (
       if (!timing) return;
       if (event.type === "turn.started") timing.started ??= now();
       else if (event.type === "session.started" && event.model) timing.model = event.model;
+      else if (event.type === "item.started" && event.itemType === "tool") timing.tools += 1;
       else if ((event.type === "content.delta" && event.streamKind === "assistant_text") || (event.type === "item.completed" && event.itemType === "assistant_text")) {
         timing.firstWords ??= now();
       } else if (event.type === "turn.completed") {
@@ -44,6 +46,8 @@ export function createTurnTiming(options: { log: (line: string) => void; now?: (
           fields: {
             engine: timing.engine,
             model: timing.model ?? null,
+            account: event.providerInstanceId ?? null,
+            tools: timing.tools,
             started: seconds(timing.asked, timing.started),
             firstWords: seconds(timing.asked, timing.firstWords),
             done: seconds(timing.asked, done) ?? 0,
