@@ -15,6 +15,7 @@ import { coldViews, readsFromStorage } from "./laterdog/cold-views.ts";
 import { DurableFolderRead } from "./laterdog/work-folder-durable-read.ts";
 import { syncComputerWorkFolder } from "./laterdog/engine-opener.ts";
 import { withOperationDeadline } from "./laterdog/work-folder-op-deadline.ts";
+import { folderBusyFields } from "./laterdog/folder-busy-diagnostics.ts";
 import { FOLDER_SERVICE_LOG_PREFIX, HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
 import { join } from "node:path";
 import { useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
@@ -82,7 +83,7 @@ async function main() {
       if (owned.state !== "running" || owned.box.computerId !== guest.box.computerId) throw folderError("EBUSY");
       const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
       const lock = guestFolderDir(scope.path) + "/checkout.lock";
-      const result = await owned.box.exec("flock -w 125 " + quote(lock) + " sh -c " + quote(folderToolShell(["retire-empty", scope.path], nativeFolderToolOn())), 150_000);
+      const result = await owned.box.exec("flock --close -w 125 " + quote(lock) + " sh -c " + quote(folderToolShell(["retire-empty", scope.path], nativeFolderToolOn())), 150_000);
       const row = result.stdout.trim().split("\n").at(-1);
       if (result.exitCode !== 0 || !row) throw folderError("EIO");
       const receipt = JSON.parse(row);
@@ -118,7 +119,9 @@ async function main() {
       response.end(JSON.stringify(await withOperationDeadline(operation.op, router.dispatch(operation))));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (!code || code === "EIO" || code === "ETIMEDOUT" || code === "MODULE_NOT_FOUND") {
+      const busy = error instanceof Error ? folderBusyFields(error.message) : null;
+      if (busy) say(`Working folder busy ${operation?.op ?? "request"} ${String(busy.path)}: ${busy.holderKnown ? `held by ${busy.holderProgram} pid ${busy.holderPid} (${busy.holderAction}) for ${busy.heldMinutes} min` : "no live holder recorded"}`);
+      else if (!code || code === "EIO" || code === "ETIMEDOUT" || code === "MODULE_NOT_FOUND") {
         const detail = error instanceof Error ? error.message : "unknown";
         say(`Working folder I/O failed ${String(code ?? "unknown")} ${operation?.op ?? "request"} ${operation?.path ?? ""}: ${detail.replace(/Bearer [^ ]+|https?:\/\/[^ ]+/gi, "[remote]").slice(0, 240)}`);
       }
