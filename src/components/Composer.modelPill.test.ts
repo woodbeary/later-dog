@@ -49,7 +49,8 @@ const juniper = (threadId: string): Bot => ({
 const mount = async (threadId = `model-pill-${++count}`) => {
   await act(async () => root.render(createElement(Composer, { bot: juniper(threadId) })));
 };
-const pill = () => host.querySelector("[data-chat-ai]");
+const pill = () => host.querySelector("[data-model-pill][data-shown] [data-chat-ai]");
+const slot = () => host.querySelector<HTMLElement>("[data-model-pill]")!;
 const field = () => host.querySelector("textarea")!;
 const press = async (target: EventTarget, type: "pointerdown" | "keydown" | "input") => {
   await act(async () => { target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })); });
@@ -133,6 +134,25 @@ describe("the model pill in the composer", () => {
     expect(pill()).not.toBeNull();
     await mount("model-pill-second");
     expect(pill()).toBeNull();
+  });
+});
+
+describe("the hidden model pill", () => {
+  it("keeps its place, out of reach of the pointer, the keyboard and screen readers", async () => {
+    await mount();
+    expect(slot().hasAttribute("inert")).toBe(true);
+    expect(slot().getAttribute("aria-hidden")).toBe("true");
+    expect(slot().className.split(" ")).toEqual(expect.arrayContaining(["opacity-0", "pointer-events-none"]));
+  });
+
+  it("fades in without being built again, so nothing in the box moves under the first key", async () => {
+    await mount();
+    const before = host.querySelector("[data-chat-ai]");
+    await press(field(), "keydown");
+    expect(host.querySelector("[data-chat-ai]")).toBe(before);
+    expect(slot().hasAttribute("inert")).toBe(false);
+    expect(slot().hasAttribute("aria-hidden")).toBe(false);
+    expect(slot().className.split(" ")).toContain("opacity-100");
   });
 });
 

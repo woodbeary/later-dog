@@ -252,6 +252,7 @@ export function Composer({
   const [engagedIn, setEngagedIn] = useState<string | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const engage = useCallback(() => setEngagedIn(draftIdRef.current), []);
+  const pillShown = showsModelPill({ engaged: engagedIn === draftId, menuOpen: modelOpen });
   const surfaceRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (engagedIn === null) return;
@@ -1309,7 +1310,17 @@ export function Composer({
           />
           <TypingGhostAnnouncement text={suggestion.ghost} />
           <div data-composer-actions className="ml-auto flex items-center gap-1">
-          {!locked && bot && !group && showsModelPill({ engaged: engagedIn === draftId, menuOpen: modelOpen }) && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} above part="chat" onOpenChange={setModelOpen} />}
+          {!locked && bot && !group && (
+            <span
+              data-model-pill
+              data-shown={pillShown || undefined}
+              aria-hidden={!pillShown || undefined}
+              inert={!pillShown}
+              className={cn("flex transition-opacity duration-150 ease-out motion-reduce:transition-none", pillShown ? "opacity-100" : "pointer-events-none opacity-0")}
+            >
+              <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} above part="chat" onOpenChange={setModelOpen} />
+            </span>
+          )}
         {!locked && micRecordingSupported() && (recording || !retryingNote) && (!hasContent || recording || sharpening > 0) && (
           <button
             type="button"
