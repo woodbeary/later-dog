@@ -107,6 +107,13 @@ export async function flushDiagnostics(dataDir: string): Promise<void> {
   await queues.get(dataDir);
 }
 
+export const TIMING_KIND_PREFIX = "timing.";
+export const TIMING_SHARE_OF_MONTH = 2 / 3;
+
+export function monthRoomFor(kind: string, monthBytes: number): number {
+  return kind.startsWith(TIMING_KIND_PREFIX) ? Math.floor(monthBytes * TIMING_SHARE_OF_MONTH) : monthBytes;
+}
+
 async function writeEntry(dataDir: string, entry: DiagnosticEntry, monthBytes: number): Promise<void> {
   const at = new Date(entry.at);
   const dir = join(dataDir, DIAGNOSTICS_DIR);
@@ -114,7 +121,7 @@ async function writeEntry(dataDir: string, entry: DiagnosticEntry, monthBytes: n
   const file = join(dir, `${monthKey(at)}.ndjson`);
   const line = `${JSON.stringify(entry)}\n`;
   const size = await stat(file).then((info) => info.size, () => 0);
-  if (size + Buffer.byteLength(line) > monthBytes) {
+  if (size + Buffer.byteLength(line) > monthRoomFor(entry.kind, monthBytes)) {
     droppedEntries += 1;
     return;
   }

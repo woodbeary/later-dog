@@ -85,6 +85,14 @@ describe("the diagnostics journal", () => {
     expect(diagnosticsDropped()).toBe(before + 1);
   });
 
+  it("stops taking timings at two thirds of a month's size, keeping the rest for what went wrong", async () => {
+    const dir = dataDir();
+    await recordDiagnostic(dir, { at: "2026-12-07T10:00:00.000Z", source: "home", kind: "timing.reply" }, { monthBytes: 180 });
+    await recordDiagnostic(dir, { at: "2026-12-07T10:01:00.000Z", source: "home", kind: "timing.reply" }, { monthBytes: 180 });
+    await recordDiagnostic(dir, { at: "2026-12-07T10:02:00.000Z", source: "home", kind: "folder.busy" }, { monthBytes: 180 });
+    expect((await readDiagnostics(dir, everything)).map((entry) => entry.kind)).toEqual(["folder.busy", "timing.reply"]);
+  });
+
   it("removes months past the 90 days it keeps", async () => {
     const dir = dataDir();
     mkdirSync(join(dir, DIAGNOSTICS_DIR), { recursive: true });

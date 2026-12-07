@@ -87,6 +87,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 
 - One JSON line per entry in `diagnostics/<year>-<month>.ndjson` under the home's data folder, kept for 90 days.
 - A month stops taking entries at 48 MiB and counts what it dropped, so a runaway writer cannot fill the disk.
+  Timings stop at two thirds of that, so there is always room for what went wrong.
 - Secrets are masked before anything is written.
 - The phone and the desktop post to `/api/diagnostics/client`: plain values only, 64 KB at most, 60 reports an hour
   for the whole home, and each device sends at most ten landing reports a day.
