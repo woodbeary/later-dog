@@ -131,6 +131,8 @@ import { requestGone } from "./laterdog/request-gone.ts";
 import { PHONE_NOT_YOURS, PhoneDesk, phoneWants, type PhoneJob, type PhoneOwner } from "./laterdog/phone-desk.ts";
 import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from "./routes/phone-desk.ts";
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
+import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
+import { bindDiagnostics } from "./laterdog/diagnostics-journal.ts";
 import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
 import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
@@ -1629,6 +1631,7 @@ if (hostedModels) {
 bindThreadLogCapProvider(() => threadLogCap());
 limitNativeLog(CLOUD_HOME ? CLOUD_NATIVE_LIMITS : null);
 bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays));
+bindDiagnostics(DATA_DIR);
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const typingSuggestions = createTypingWiring({ config: () => cfg, decider });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
@@ -15650,6 +15653,7 @@ ROUTES.push(createDeviceRoutes({ sessions }));
 ROUTES.push(createPhonePushRoutes({ push: phonePush }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
 ROUTES.push(createPhoneCrashRoutes({ crashes: new PhoneCrashes(join(DATA_DIR, "phone-crashes.json")), log: (line) => console.log(line) }));
+ROUTES.push(createDiagnosticsRoutes({ dir: () => DATA_DIR, log: (line) => console.log(line) }));
 ROUTES.push(createPhonePerformanceRoutes(new PhonePerformance(join(DATA_DIR, "phone-perf.json"))));
 INTERNAL_ROUTES.push(createPhoneToolRoute({
   enabled: phoneToolsEnabled,
