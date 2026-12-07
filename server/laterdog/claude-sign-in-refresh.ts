@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { writeFileAtomic } from "../atomic.ts";
 import { claudeCredentialsFile } from "./claude-keychain.ts";
+import { noteAccount } from "./account-journal.ts";
 
 export interface ClaudeAccountRenewal { command: string; env: Record<string, string> }
 
@@ -118,18 +119,31 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
     return null;
   };
 
-  const renew = (file: string, renewal: ClaudeAccountRenewal): Promise<ClaudeSignInOutcome> => {
+  const noteChecked = (instanceId: string, outcome: ClaudeSignInOutcome, ran: boolean, saved: SavedClaudeSignIn) => {
+    noteAccount("sign-in-checked", instanceId, {
+      by: "sign-in-refresh", ok: outcome === "fresh" || outcome === "renewed", found: outcome, ran,
+      expiresInMinutes: saved.kind === "token" ? Math.round((saved.expiresAt - now()) / 60_000) : null,
+    });
+  };
+
+  const renew = (instanceId: string, file: string, renewal: ClaudeAccountRenewal): Promise<ClaudeSignInOutcome> => {
     const current = running.get(file);
     if (current) return current;
     const started = (async (): Promise<ClaudeSignInOutcome> => {
-      const before = judge(read(file));
-      if (before) return before;
+      const first = read(file);
+      const before = judge(first);
+      if (before) {
+        if (before !== "fresh") noteChecked(instanceId, before, false, first);
+        return before;
+      }
       try { await run(renewal); } catch {}
       const after = read(file);
       const settled = judge(after);
-      if (settled === "fresh") return "renewed";
-      if (settled === "signed-out" || after.kind === "none" || (after.kind === "token" && !after.refreshable)) return "signed-out";
-      return "unrenewed";
+      const outcome: ClaudeSignInOutcome = settled === "fresh" ? "renewed"
+        : settled === "signed-out" || after.kind === "none" || (after.kind === "token" && !after.refreshable) ? "signed-out"
+          : "unrenewed";
+      noteChecked(instanceId, outcome, true, after);
+      return outcome;
     })().finally(() => { if (running.get(file) === started) running.delete(file); });
     running.set(file, started);
     return started;
@@ -138,7 +152,7 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
   const ensure = async (instanceId: string, renewal: ClaudeAccountRenewal): Promise<ClaudeSignInOutcome> => {
     const file = enabled() ? claudeAccountFile(renewal) : null;
     if (!file) return "fresh";
-    return record(instanceId, file, await renew(file, renewal));
+    return record(instanceId, file, await renew(instanceId, file, renewal));
   };
 
   const check = async () => {
@@ -149,6 +163,7 @@ export function createClaudeSignInRefresh(options: ClaudeSignInRefreshOptions = 
       const file = renewal && claudeAccountFile(renewal);
       if (!renewal || !file) return;
       if (read(file).kind === "none") {
+        if (outOf.get(instanceId) !== file) noteChecked(instanceId, "signed-out", false, { kind: "none" });
         record(instanceId, file, "signed-out");
         return;
       }

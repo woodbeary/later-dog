@@ -16,7 +16,7 @@ async function call(box: RunBox, request: GuestCheckpoint) {
   const encoded = Buffer.from(JSON.stringify(request)).toString("base64url");
   const path = guestFolderDir(request.root) + "/turn-files.lock";
   const launch = folderToolShell(["turn-files", encoded], nativeFolderToolOn());
-  const result = await box.exec("LATERDOG_HOME=/home/dog/.laterdog-engine/turn-file-history flock -w 125 '" + path +
+  const result = await box.exec("LATERDOG_HOME=/home/dog/.laterdog-engine/turn-file-history flock --close -w 125 '" + path +
     "' sh -c '" + launch.replace(/'/g, "'\\''") + "'", 150_000);
   if (result.exitCode !== 0) throw new Error("The assigned computer could not check its working folder changes");
   const line = stripVTControlCharacters(result.stdout).trim().split("\n").at(-1);

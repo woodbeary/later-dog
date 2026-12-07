@@ -1,5 +1,6 @@
 mod checkpoints;
 mod files;
+mod holder;
 mod json;
 mod release;
 mod shared;
@@ -7,6 +8,7 @@ mod store;
 mod sync;
 mod util;
 
+use holder::*;
 use json::Json;
 use shared::{field, text};
 use std::io::{Read, Write};
@@ -72,9 +74,9 @@ fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), 
     let give_up = Instant::now() + LOCK_WAIT;
     let exe = std::env::current_exe().map_err(|e| Err(failure(e.to_string())))?;
     loop {
+        let remaining = give_up.saturating_duration_since(Instant::now()).as_millis() as f64;
         let mut child = Command::new("flock")
-            .args(["--exclusive", "--timeout", "15", "--conflict-exit-code", "74"])
-            .arg(join2(&dir, "checkout.lock"))
+            .args(checkout_lock_args(&join2(&dir, CHECKOUT_LOCK), lock_try_seconds(remaining)))
             .arg(&exe)
             .args([action, path, state])
             .stdin(Stdio::piped())
@@ -93,11 +95,11 @@ fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), 
         if code == Some(FOLDER_GONE_EXIT) {
             return Err(Ok(Skip::Gone(path.to_string())));
         }
-        if code != Some(74) {
+        if code != Some(LOCK_CONFLICT_EXIT) {
             return Err(Err(failure("Working folder checkout did not complete")));
         }
         if Instant::now() >= give_up {
-            return Err(Ok(Skip::Busy(path.to_string())));
+            return Err(Ok(Skip::Busy(busy_message(path, live_holder(&dir, pid_alive).as_ref(), now_ms()))));
         }
     }
 }
@@ -105,7 +107,7 @@ fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), 
 fn locked(path: &str, state: &str, input: &str, action: &str) -> R<()> {
     match run_locked(path, state, input, action) {
         Ok(()) => Ok(()),
-        Err(Ok(Skip::Busy(p))) => fail(format!("Another checkout still holds this working folder: {p}")),
+        Err(Ok(Skip::Busy(message))) => fail(message),
         Err(Ok(Skip::Gone(p))) => coded(&format!("The assigned working folder is deleted or was never published in durable storage: {p}"), FOLDER_GONE),
         Err(Err(e)) => Err(e),
     }
@@ -234,51 +236,59 @@ fn main_inner(args: &[String]) -> R<()> {
     }
     let input = read_stdin()?;
     if action == "locked" || action == "save-locked" {
-        let file = join2(&guest_folder_dir(&path, &state)?, "grant.json");
-        if input.is_empty() {
-            if !exists(&file) {
-                return Ok(());
-            }
-            if lstat_or_none(&path)?.is_none() && retire_empty(&path, &state, true, Arc::new(Progress::new(false)))? {
-                return Ok(());
-            }
-        }
-        let payload = if input.is_empty() { None } else { Some(json::parse(&input).map_err(failure)?) };
-        let release = payload.as_ref().and_then(|p| p.as_obj()).and_then(|o| field(o, "release")).filter(|r| r.truthy());
-        if let Some(r) = release {
-            let ro = r.as_obj().cloned();
-            let uri = ro.as_ref().and_then(|o| text(o, "uri")).unwrap_or_default();
-            let guest = ro.as_ref().and_then(|o| text(o, "guest")).unwrap_or_default();
-            release::release_guest_project(&path, &state, &uri, &guest, &data_root())?;
-            out("{\"released\":true}");
-            return Ok(());
-        }
-        let binding = match &payload {
-            Some(p) => {
-                let o = p.as_obj().cloned();
-                let get = |k: &str| o.as_ref().and_then(|o| field(o, k));
-                let grant = match get("grant") {
-                    Some(g) if !matches!(g, Json::Null) => g,
-                    _ => p.clone(),
-                };
-                let mut pairs: Vec<(&str, Json)> = vec![("path", Json::str(&path)), ("grant", grant)];
-                if let Some(a) = get("aliases") {
-                    pairs.push(("aliases", a));
-                }
-                if let Some(l) = get("linkProjects") {
-                    pairs.push(("linkProjects", l));
-                }
-                json::obj(pairs)
-            }
-            None => read_obj(&file)?,
-        };
-        let progress = Arc::new(Progress::new(true));
-        let receipt = sync_folder(&binding, &state, progress, &data_root(), action == "save-locked")?;
-        out(&receipt.text());
-        Ok(())
+        let dir = guest_folder_dir(&path, &state)?;
+        write_holder(&dir, &holder_now(action));
+        let result = locked_sync(action, &path, &state, &input);
+        remove_holder(&dir, std::process::id());
+        result
     } else {
         locked(&path, &state, &input, "locked")
     }
+}
+
+fn locked_sync(action: &str, path: &str, state: &str, input: &str) -> R<()> {
+    let file = join2(&guest_folder_dir(&path, &state)?, "grant.json");
+    if input.is_empty() {
+        if !exists(&file) {
+            return Ok(());
+        }
+        if lstat_or_none(&path)?.is_none() && retire_empty(&path, &state, true, Arc::new(Progress::new(false)))? {
+            return Ok(());
+        }
+    }
+    let payload = if input.is_empty() { None } else { Some(json::parse(&input).map_err(failure)?) };
+    let release = payload.as_ref().and_then(|p| p.as_obj()).and_then(|o| field(o, "release")).filter(|r| r.truthy());
+    if let Some(r) = release {
+        let ro = r.as_obj().cloned();
+        let uri = ro.as_ref().and_then(|o| text(o, "uri")).unwrap_or_default();
+        let guest = ro.as_ref().and_then(|o| text(o, "guest")).unwrap_or_default();
+        release::release_guest_project(&path, &state, &uri, &guest, &data_root())?;
+        out("{\"released\":true}");
+        return Ok(());
+    }
+    let binding = match &payload {
+        Some(p) => {
+            let o = p.as_obj().cloned();
+            let get = |k: &str| o.as_ref().and_then(|o| field(o, k));
+            let grant = match get("grant") {
+                Some(g) if !matches!(g, Json::Null) => g,
+                _ => p.clone(),
+            };
+            let mut pairs: Vec<(&str, Json)> = vec![("path", Json::str(&path)), ("grant", grant)];
+            if let Some(a) = get("aliases") {
+                pairs.push(("aliases", a));
+            }
+            if let Some(l) = get("linkProjects") {
+                pairs.push(("linkProjects", l));
+            }
+            json::obj(pairs)
+        }
+        None => read_obj(&file)?,
+    };
+    let progress = Arc::new(Progress::new(true));
+    let receipt = sync_folder(&binding, &state, progress, &data_root(), action == "save-locked")?;
+    out(&receipt.text());
+    Ok(())
 }
 
 fn main() {

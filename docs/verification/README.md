@@ -331,6 +331,10 @@ reports any file that changed in the real later.dog folders.
 
 ## Evidence
 
+Before reproducing a problem a person met on their own home, read what the home
+already recorded: [diagnostics](../laterdog/diagnostics.md) says where each kind
+of problem is written down and how `pnpm diagnostics` reads it.
+
 The [persistence responsiveness benchmark](persistence-performance.md) measures
 synthetic message/log bursts and history scans, with isolated chat, visibility
 and packaged-worker checks. It is not a production capacity qualification.
