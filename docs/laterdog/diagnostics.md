@@ -57,7 +57,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | Replies feel slow | `timings`, then `--kind timing. --thread <id>` for one chat |
 | The home stopped answering for a moment | `timings --kind timing.loop-held --count during` |
 | Something on the desktop broke or went blank | `--kind desktop.error` |
-| One turn hung or failed | `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
+| One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
@@ -69,9 +69,13 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   `account.sign-in-checked`, `account.retried-same`: what the home decided about an AI account and why. `cause` is one of
   `usage-limit`, `refresh-lock-busy`, `token-revoked`, `sign-in-rejected` or `sign-in-missing`; `errorClass` is the
   short class of the error that led there.
-- `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it.
-  `folder.held-long`: the lock has been held for more than ten minutes while others wait.
-- `job.started`, `job.finished`: a background job on a dog's computer, with how it ended.
+- `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it (`holderProgram`,
+  `holderPid`, `holderAction`, `holderSince`, `heldMinutes`). `folder.held-long`: the same, noted once per holder when
+  the lock has been held for more than ten minutes while others wait.
+- `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
+  and how long it ran.
+- `turn.failed`: a reply that ended in an error, with the account, model, `stopReason`, `errorClass`, how long it ran,
+  when its first output came and how many tools it called. Finished and stopped replies are in `timing.reply`.
 - `chat.send-landing`: the phone or the desktop held a sent message under the header and it ended somewhere else, or
   its row never appeared. `fields` say how far off it was; `events` are the trace of the hold, timed from the send.
 - `timing.reply`: one reply, in seconds from the person's message: `started`, `firstWords`, `done`, with `engine`,

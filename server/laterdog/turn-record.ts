@@ -4,6 +4,8 @@ import { noteDiagnostic, type DiagnosticDetails } from "./diagnostics-journal.ts
 
 export type TurnOutcome = "done" | "error" | "stopped";
 
+export const TURN_FAILED_KIND = "turn.failed";
+
 export interface TurnContext {
   botId?: string;
   model?: string | null;
@@ -70,20 +72,19 @@ export class TurnRecords {
   }
 
   private finish(event: Extract<RuntimeEvent, { type: "turn.completed" }>, turn: OpenTurn | undefined, context: TurnContext): void {
-    const outcome = turnOutcome(event.ok, event.stopReason);
+    if (turnOutcome(event.ok, event.stopReason) !== "error") return;
     const at = this.now();
-    this.note("turn.done", {
+    this.note(TURN_FAILED_KIND, {
       threadId: event.threadId,
       ...(context.botId ? { botId: context.botId } : {}),
       fields: {
         account: event.providerInstanceId ?? null,
         model: context.model ? context.model.slice(0, 80) : null,
-        outcome,
         stopReason: event.stopReason ? event.stopReason.slice(0, 60) : null,
         totalMs: turn ? at - turn.startedAt : null,
         firstOutputMs: turn?.firstOutputAt !== undefined ? turn.firstOutputAt - turn.startedAt : null,
         toolCalls: turn?.toolCalls ?? 0,
-        errorClass: outcome === "done" ? null : turn?.errorClass ?? (outcome === "stopped" ? "stopped" : "none"),
+        errorClass: turn?.errorClass ?? "none",
       },
     });
   }

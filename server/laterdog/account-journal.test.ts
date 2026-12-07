@@ -9,7 +9,7 @@ import { createAccountKeeper } from "./account-keeper.ts";
 import { claudeSignedInAtHome, freshSignInRetryText, retriesOnSameAccount } from "./claude-fresh-sign-in.ts";
 import { createClaudeSignInRefresh } from "./claude-sign-in-refresh.ts";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics, type DiagnosticEntry } from "./diagnostics-journal.ts";
-import { TurnRecords } from "./turn-record.ts";
+import { TURN_FAILED_KIND, TurnRecords } from "./turn-record.ts";
 
 const NOW = Date.parse("2026-12-06T21:13:00Z");
 const made: string[] = [];
@@ -159,7 +159,7 @@ describe("the account journal", () => {
 describe("the turn record", () => {
   const event = (fields: Record<string, unknown>) => ({ eventId: "e", provider: "claudeAgent", providerInstanceId: "adam", threadId: "heloc-chat", turnId: "turn-1", createdAt: "", ...fields }) as unknown as RuntimeEvent;
 
-  it("writes one entry for a finished turn with its account, model, time, first output and tool calls, and no message text", () => {
+  it("writes one entry for a failed turn with its account, model, time, first output, tool calls and error class, and no message text", () => {
     let now = NOW;
     const noted: Array<{ kind: string; details: unknown }> = [];
     const records = new TurnRecords((kind, details) => noted.push({ kind, details }), () => now);
@@ -169,27 +169,27 @@ describe("the turn record", () => {
     records.observe(event({ type: "content.delta", streamKind: "assistant_text", delta: "Rates today are" }), context);
     records.observe(event({ type: "item.started", itemType: "tool", itemId: "a", title: "Bash" }), context);
     records.observe(event({ type: "item.started", itemType: "tool", itemId: "b", title: "Read" }), context);
+    records.observe(event({ type: "runtime.error", message: "adam needs signing in again.", setup: true, cause: "refresh-lock-busy" }), context);
     now += 3_800;
-    records.observe(event({ type: "turn.completed", ok: true, stopReason: "end_turn" }), context);
-    expect(noted).toEqual([{ kind: "turn.done", details: { threadId: "heloc-chat", botId: "heloc", fields: {
-      account: "adam", model: "claude-opus-5", outcome: "done", stopReason: "end_turn", totalMs: 5_000, firstOutputMs: 1_200, toolCalls: 2, errorClass: null,
+    records.observe(event({ type: "turn.completed", ok: false, stopReason: "auth_required" }), context);
+    expect(noted).toEqual([{ kind: TURN_FAILED_KIND, details: { threadId: "heloc-chat", botId: "heloc", fields: {
+      account: "adam", model: "claude-opus-5", stopReason: "auth_required", totalMs: 5_000, firstOutputMs: 1_200, toolCalls: 2, errorClass: "refresh-lock-busy",
     } } }]);
     expect(JSON.stringify(noted)).not.toContain("Rates today");
     expect(records.openTurns()).toBe(0);
   });
 
-  it("names a failed turn's error class and a stopped turn as stopped", () => {
-    const noted: Array<Record<string, unknown>> = [];
-    const records = new TurnRecords((_kind, details) => noted.push(details.fields as Record<string, unknown>), () => NOW);
+  it("leaves finished and stopped turns to the reply timings, so the journal's default view shows only what went wrong", () => {
+    const noted: string[] = [];
+    const records = new TurnRecords((kind) => noted.push(kind), () => NOW);
     const context = () => ({});
     records.observe(event({ type: "turn.started" }), context);
-    records.observe(event({ type: "runtime.error", message: "adam needs signing in again.", setup: true, cause: "refresh-lock-busy" }), context);
-    records.observe(event({ type: "turn.completed", ok: false, stopReason: "auth_required" }), context);
+    records.observe(event({ type: "turn.completed", ok: true, stopReason: "end_turn" }), context);
     records.observe(event({ type: "turn.started", turnId: "turn-2" }), context);
     records.observe(event({ type: "turn.completed", turnId: "turn-2", ok: false, stopReason: "interrupted" }), context);
-    expect(noted).toMatchObject([
-      { outcome: "error", stopReason: "auth_required", errorClass: "refresh-lock-busy", firstOutputMs: null, toolCalls: 0, model: null },
-      { outcome: "stopped", errorClass: "stopped" },
-    ]);
+    records.observe(event({ type: "turn.started", turnId: "turn-3" }), context);
+    records.observe(event({ type: "turn.completed", turnId: "turn-3", ok: false, stopReason: "error" }), context);
+    expect(noted).toEqual([TURN_FAILED_KIND]);
+    expect(records.openTurns()).toBe(0);
   });
 });
