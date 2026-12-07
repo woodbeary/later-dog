@@ -39,6 +39,19 @@ describe("bot-attached files", () => {
     expect(render("Done: [the deck](/store/cccc.pptx)")).toBe(html);
   });
 
+  it("shows a long file name whole, on up to three lines, so names that differ in the middle can be told apart", () => {
+    const long = [
+      { kind: "file" as const, path: "/store/dddd.mp3", mime: "audio/mpeg", name: "2 ElevenLabs - Michael + Mike Aqrawi (phone).mp3" },
+      { kind: "file" as const, path: "/store/eeee.pdf", mime: "application/pdf", name: "Departed loan officer voicemail scripts, translated (final).pdf" },
+    ];
+    const html = renderToStaticMarkup(createElement(MessageAttachmentGallery, { text: "", attachments: long, message }));
+    for (const name of long.map((each) => each.name)) {
+      const span = html.match(new RegExp(`<span class="([^"]*)"[^>]*>${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</span>`));
+      expect(span?.[1]).toContain("line-clamp-3 break-words");
+      expect(span?.[1]).not.toContain("truncate");
+    }
+  });
+
   it("does not turn an unattached audio path into a player", () => {
     const html = renderToStaticMarkup(createElement(AttachmentGallery, { files: [{ path: "/store/x.mp3", name: "x.mp3" }], message }));
     expect(html).not.toContain("Play x.mp3");
