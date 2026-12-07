@@ -2,6 +2,7 @@ import { readFileSync, renameSync } from "node:fs";
 import { z } from "zod";
 import { writeFileAtomic } from "../atomic.ts";
 import { MAX_RUN_MS, type RunBox, type RunLiveness, type RunStop } from "./computer-runs.ts";
+import { noteJobFinished, noteJobStarted } from "./job-diagnostics.ts";
 
 const endSchema = z.object({ how: z.enum(["finished", "failed", "asleep", "gone", "stopped", "lost", "overdue"]), exitCode: z.number().int().optional(), stop: z.enum(["gone", "partial", "alive"]).optional(), at: z.number() });
 const jobSchema = z.object({
@@ -80,6 +81,7 @@ export class ComputerJobs implements ComputerJobLedger {
     this.#jobs.set(job.id, job);
     this.#unverifiedLegacy.delete(job.id);
     this.#save();
+    noteJobStarted(job);
     this.#changed(job.threadId);
   }
 
@@ -109,6 +111,7 @@ export class ComputerJobs implements ComputerJobLedger {
     if (job.quiet) this.#jobs.delete(id);
     else this.#jobs.set(id, { ...job, end });
     this.#save();
+    noteJobFinished(job, end);
     this.#changed(job.threadId);
   }
 

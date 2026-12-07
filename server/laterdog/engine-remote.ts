@@ -10,6 +10,7 @@ import { inProcessProxy, type ProxyHandle } from "./in-process-proxies.ts";
 import { answerHook, hookBudget, laterdogHookTarget } from "../hooks/hook-answer.ts";
 import { EngineStartTimeline } from "./engine-start-timeline.ts";
 import { ATTACHMENT_ROOT, attachmentNames, attachmentRoot, placeAttachments } from "./engine-attachments.ts";
+import { noteFolderBusy } from "./folder-busy-diagnostics.ts";
 
 export interface EngineLink extends EventEmitter {
   opening?: boolean;
@@ -273,7 +274,7 @@ export class RemoteSession extends EventEmitter {
       this.#inventory = { resident: [], previous: [] };
       configured = await this.#request({ type: "configure", nativeFolders: nativeFolderToolOn(), deflate: this.#deflate, stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
     } catch (error) { throw new NotDispatched((error as Error).message); }
-    if (configured.refused && configured.refused !== "busy") throw new NotDispatched(configured.refused);
+    if (configured.refused && configured.refused !== "busy") { noteFolderBusy(configured.refused); throw new NotDispatched(configured.refused); }
     if (configured.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
     mark = this.#step("configured", mark);
     const received = this.#inventory;
@@ -366,7 +367,7 @@ export class RemoteSession extends EventEmitter {
         try { message = JSON.parse(bytes.toString()); } catch {}
         if (message?.type === "user" || message?.method === "turn/start" || message?.request?.op === "send" || message?.request?.op === "generate") {
           const receipt = await this.#request({type:"refresh_folders",nativeFolders:nativeFolderToolOn()},SYNC_REPLY_MS,true);
-          if (!receipt?.ready) throw new Error(receipt?.error ?? "The working folder could not be refreshed before the turn");
+          if (!receipt?.ready) { noteFolderBusy(receipt?.error); throw new Error(receipt?.error ?? "The working folder could not be refreshed before the turn"); }
         }
       }
       const input = carry.length ? await this.#carryAttachments(bytes, carry) : bytes;
