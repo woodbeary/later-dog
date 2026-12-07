@@ -114,6 +114,10 @@ describe("the guidance every dog gets", () => {
     expect(background.indexOf("<turn>")).toBeLessThan(background.indexOf("<working>"));
     expect(ANSWER_FIRST).toMatch(/^Reply first: in a turn the person started, the first thing they see from you is a short direct reply, before any tool call, plan or question card\./);
     expect(HAND_OFF).toMatch(/more than about two rounds of tool calls/);
+    expect(HAND_OFF).toMatch(/start a background helper with a complete brief and end your turn; its result wakes you and you deliver it\. Tell the person that you started only when nothing you sent in this turn says what you are working on; never restate your opening line\./);
+    expect(ANSWER_FIRST).toMatch(/A file you can send straight away is the reply itself: attach it, then say in one line what it is\./);
+    expect(ANSWER_FIRST).toMatch(/A wake from a routine, a helper, another dog or later\.dog itself needs no opening line, and when it brings nothing new for the person, end the turn without writing to them\./);
+    for (const line of [HAND_OFF, STAY_FREE]) expect(line).not.toMatch(/tell the person in one line that you started|say in one line that it started/);
     expect(KEEP_WORKINGS_PRIVATE).toMatch(/never mention helpers, subagents, your plan tool, tool names, ids/);
     expect(SENDING).toMatch(/^Send an email, text or post to anyone but the person only when they asked for that send/);
     expect(text).not.toContain(CHECKLIST_IN_REPLY);
@@ -143,7 +147,7 @@ describe("the guidance every dog gets", () => {
 
   it("keeps the dog free to answer, briefs helpers well and stops everything on stop", () => {
     expect(STAY_FREE).toMatch(/if waiting on something would keep you from answering the person/);
-    expect(STAY_FREE).toMatch(/say in one line that it started, and stay available; you are woken when it finishes/);
+    expect(STAY_FREE).toMatch(/hand it to a helper in the background and stay available; you are woken when it finishes\. Say that it started only when nothing you sent in this turn says so already\./);
     expect(STAY_FREE).toMatch(/Send follow-ups on the same work to the same helper, and do quick things yourself/);
     expect(STAY_FREE).toMatch(/Do not watch or wait for helpers or teammates inside your own turn: end it; their results wake you by themselves\.$/);
     expect(STAY_FREE).not.toMatch(/\bruns\b/);
@@ -172,6 +176,7 @@ describe("the guidance every dog gets", () => {
   it("lets a dog with send_message answer in two or three whole messages", () => {
     expect(SEVERAL_MESSAGES).toMatch(/send the first ones with send_message and give the last as your reply/);
     expect(SEVERAL_MESSAGES).toMatch(/never split one answer into fragments/);
+    expect(SEVERAL_MESSAGES).toMatch(/never send a line that says again what an earlier one in this turn said\./);
     expect(dogGuidance({ engine: "claude", agents: true, model: "claude-opus-5-5" })).toContain(SEVERAL_MESSAGES);
     expect(dogGuidance({ engine: "other", model: "kimi-k2.6" })).not.toContain("send_message");
   });

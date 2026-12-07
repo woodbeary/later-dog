@@ -275,5 +275,6 @@ describe("waking a dog when a job on its computer ends", () => {
     const one = { ...job("aaaa0001"), end: { how: "finished" as const, exitCode: 0, at: 5 } };
     expect(jobWakeLine("Scout", [one])).toBe("Scout's command finished, so it is carrying on.");
     expect(jobWakePrompt([one])).toContain("`pnpm test` finished with exit code 0");
+    expect(jobWakePrompt([one])).toMatch(/when it changes nothing for them, end your turn without writing to them\.\]$/);
   });
 });

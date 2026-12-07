@@ -142,6 +142,6 @@ describe("what dogs are told about tapbacks", () => {
     expect(STEER_NOTE).toMatch(/Reply to it now in a short line.*If it only acknowledges, such as "ok" or "thanks", react to it with the react tool and carry on\.\]$/);
     expect(STEER_NOTE).toContain(STEER_TAPBACK_NOTE);
     expect(STEER_NOTE).not.toContain("one emoji");
-    expect(ON_IT_NOTE).toMatch(/A one-emoji reply needs no on-it line\./);
+    expect(ON_IT_NOTE).toMatch(/A one-emoji reply needs no on-it line, and neither does a file you can attach straight away\./);
   });
 });

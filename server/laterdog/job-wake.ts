@@ -75,7 +75,7 @@ function endedHow(job: EndedComputerJob): string {
 
 export function jobWakePrompt(jobs: readonly EndedComputerJob[]): string {
   const lines = jobs.map((job) => `- \`${job.command.slice(0, 200)}\` ${endedHow(job)}. Read its result with run_on_computer and run_id "${job.id}".`);
-  return `[A command you started on your cloud computer ended after your turn did. This note is from later.dog, not typed by the person.\n${lines.join("\n")}\nRead the result, then carry on with the person's request and finish with one clear answer.]`;
+  return `[A command you started on your cloud computer ended after your turn did. This note is from later.dog, not typed by the person.\n${lines.join("\n")}\nRead the result, then carry on with the person's request. Finish with one clear answer when it gives them something new; when it changes nothing for them, end your turn without writing to them.]`;
 }
 
 export function fromPerson(message: WireMessage): boolean {

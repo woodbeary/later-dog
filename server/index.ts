@@ -892,6 +892,7 @@ import { mountsAutoCloud } from "./laterdog/auto-cloud.ts";
 import { steerWords } from "./laterdog/steer-images.ts";
 import { askedToo, sendQueuedAsNextTurn, steerWhileRunning, withAskedQueueId } from "./laterdog/queued-steer.ts";
 import { steerParkedResume } from "./laterdog/resume-steer.ts";
+import { updatesByChat } from "./laterdog/parked-updates.ts";
 import { openPersonRequest } from "./laterdog/person-request.ts";
 import { asksToCloseQuestion, closeQuestion } from "./laterdog/close-question.ts";
 import { openQuestion, typedReplyAnswer } from "./laterdog/typed-answer.ts";
@@ -6922,7 +6923,7 @@ store.onChange((change) => {
   else if (change.type === "bot.deleted") inflightTurns.forget(change.botId);
 });
 const startContinuation = (botId: string, threadId: string, prompt: string, requestMessageId: string) =>
-  startTurn(botId, prompt, { threadId, cardContinuation: true, requestMessageId });
+  startTurn(botId, prompt, { threadId, cardContinuation: true, carryingOn: true, requestMessageId });
 const promiseNudges = createPromiseNudges({
   path: (threadId) => store.activePath(threadId),
   request: (threadId) => {
@@ -10051,6 +10052,7 @@ async function startTurn(
     unattended?: boolean;
     peerAsk?: Message["peerAsk"];
     cardContinuation?: boolean;
+    carryingOn?: boolean;
     requestMessageId?: string;
     computerSelectionContinuation?: boolean;
     replyTo?: Message;
@@ -10955,6 +10957,7 @@ async function startTurn(
       compactionCarry.remember(bot.id, threadId, prompt.volatileSections);
       if (deskPrompts && threadId === bot.threadId && INCLUDED_AI_INSTANCES.includes(instanceId)) deskPrompts.remember(threadId, { instanceId, model, system: prompt.stable || prompt.text });
       const fromPerson = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended;
+      const opensWithLine = fromPerson && !fromLocalTool && !opts?.carryingOn;
       executionEvidence.dispatch(threadId, (store.projectBotForTask(bot.id, threadId) ?? bot).modelSelection, { instanceId, model, effort });
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
@@ -10970,7 +10973,7 @@ async function startTurn(
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while recalling notes");
       turnShape.begin(threadId, {
         questions: threadId === bot.threadId && Date.now() - (bot.createdAt ?? 0) < DOG_SETUP_QUESTIONS_MS,
-        replyFirst: fromPerson && !fromLocalTool,
+        replyFirst: opensWithLine,
         handOff: fromPerson && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
       });
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
@@ -10989,7 +10992,7 @@ async function startTurn(
         sourceMessageId: userMessage.id,
         startupRecovery: cfg.automaticRecovery?.enabled === true &&
           (opts?.automaticRecoveryIndex ?? 0) < ((liveBot ?? bot).fallback?.length || (cfg.automaticRecovery.backup ? 1 : 0)),
-        text: withRecalled(recalled, fromPerson && !fromLocalTool ? withOnItNote(dispatchContext.turnText, guidanceEngine(instance.driverKind)) : dispatchContext.turnText),
+        text: withRecalled(recalled, opensWithLine ? withOnItNote(dispatchContext.turnText, guidanceEngine(instance.driverKind)) : dispatchContext.turnText),
         images: turnImages,
         approvalMode: approvalModeForTurn(bot, commsDepth > 0, threadId),
         ...(ownerGrant ? { reviewerGrant: claudeReviewerGrant(cfg.profile?.name, cfg.profile?.askFirst) } : {}),
@@ -14640,12 +14643,11 @@ function dispatchTakeoverResume(entry: TakeoverResumeEntry): void {
 
 function drainTakeoverResumes(): void {
   for (const [key, entry] of pendingTakeoverResumes) {
-    if (!connectorThread(entry.botId, entry.threadId)) {
-      pendingTakeoverResumes.delete(key);
-      continue;
-    }
+    if (!connectorThread(entry.botId, entry.threadId)) pendingTakeoverResumes.delete(key);
+  }
+  for (const { keys, entry } of updatesByChat(pendingTakeoverResumes)) {
     if (!canAdmitDirectTurn(entry.botId, entry.threadId)) continue;
-    pendingTakeoverResumes.delete(key);
+    for (const key of keys) pendingTakeoverResumes.delete(key);
     dispatchTakeoverResume(entry);
   }
 }

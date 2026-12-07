@@ -14,7 +14,7 @@ export const BACKGROUND_WORK_PROMPT =
 
 export const KEEP_GOING_WITH_BACKGROUND_PROMPT =
   " Apart from background work, nothing happens after your turn ends, so do not end it on a line about what you will do next; do the work now, or say in one line what is stopping you.";
-export const ON_IT_NOTE = `[later.dog note, not typed by the person: if this needs a tool, send your one short on-it line first, before the first tool call. A one-emoji reply needs no on-it line.${TAPBACK_NOTE}]`;
+export const ON_IT_NOTE = `[later.dog note, not typed by the person: if this needs a tool, send your one short on-it line first, before the first tool call. A one-emoji reply needs no on-it line, and neither does a file you can attach straight away.${TAPBACK_NOTE}]`;
 
 export const SHORT_ON_IT_NOTE = `[later.dog note, not typed by the person: If you will use a tool, say in one line what you are doing first; otherwise just answer.${TAPBACK_NOTE}]`;
 
