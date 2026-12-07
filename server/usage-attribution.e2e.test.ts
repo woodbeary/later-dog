@@ -220,6 +220,9 @@ posixOnly("usage attribution e2e", () => {
 
   it("a room's queued message leaves the running room turn with its starter", async () => {
     const bot = await newBot("acp", "fake-model");
+    const prompt = join(home, "acp-dump.prompt.json");
+    const reachedEngine = (words: string) => existsSync(prompt) && readFileSync(prompt, "utf8").includes(words);
+    rmSync(prompt, { force: true });
     const room = (await api("POST", "/api/groups", {
       name: "Attribution room",
       memberIds: [bot.id],
@@ -228,6 +231,7 @@ posixOnly("usage attribution e2e", () => {
     const working = async () => (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);
     expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "owner's room turn" })).status).toBe(202);
     await waitFor(async () => (await working())?.busyBotId === bot.id, "the room turn to start");
+    await waitFor(() => reachedEngine("owner's room turn"), "the owner's room turn to reach the engine");
     const asPaired = await asPerson();
     expect((await asPaired("POST", `/api/groups/${room.id}/messages`, { text: "person's room follow-up" })).body.queued).toBe(true);
 
@@ -236,6 +240,7 @@ posixOnly("usage attribution e2e", () => {
     expect(ledger(bot.id)[0].trigger).toEqual(owner);
     await waitFor(async () => (await working())?.messages.some((m: any) => m.text === "person's room follow-up"), "the queued room turn to start");
     await waitFor(async () => (await working())?.busyBotId === bot.id, "the queued room turn to run");
+    await waitFor(() => reachedEngine("person's room follow-up"), "the queued room turn to reach the engine");
     await api("POST", `/api/groups/${room.id}/interrupt`, {});
     await waitFor(() => ledger(bot.id).length >= 2, "the queued room turn to be booked");
     expect(ledger(bot.id)[1].trigger).toEqual(person);
