@@ -30,6 +30,8 @@ try {
           const model = page.locator("[data-chat-ai]");
           const send = page.locator("[data-composer-send]");
           await send.waitFor();
+          await field.click();
+          await model.waitFor();
           await page.evaluate(scale => {
             document.documentElement.style.zoom = String(scale);
             document.querySelector("main").style.height = `${800 / scale}px`;

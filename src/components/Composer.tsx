@@ -65,6 +65,7 @@ import {
 } from "@/lib/composer-attachments";
 import { admitPictures, joinNotices, PICTURES_PER_MESSAGE } from "@/lib/picture-limit";
 import { useTextWrapped } from "@/lib/composer-expand";
+import { leavesComposer, showsModelPill } from "@/lib/composer-engaged";
 import { normalizeState } from "@/lib/mascot";
 import { groupComposerHint, jevRoomRoutingOn, roomRespondersForComposer } from "@/lib/group-routing";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
@@ -248,6 +249,19 @@ export function Composer({
   const textWrapped = useTextWrapped(inputRef, text);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
+  const [engagedIn, setEngagedIn] = useState<string | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
+  const engage = useCallback(() => setEngagedIn(draftIdRef.current), []);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (engagedIn === null) return;
+    const letGo = (event: PointerEvent) => {
+      const surface = surfaceRef.current;
+      if (surface && leavesComposer(surface, event.target)) setEngagedIn(null);
+    };
+    document.addEventListener("pointerdown", letGo, true);
+    return () => document.removeEventListener("pointerdown", letGo, true);
+  }, [engagedIn]);
   const caretRef = useRef(0);
   caretRef.current = caret;
   const refocusInput = useCallback(() => {
@@ -1106,9 +1120,17 @@ export function Composer({
           />
         <div
           data-tour="composer"
+          ref={surfaceRef}
           data-composer-surface
           data-expanded={expanded || undefined}
           className="@container/composer relative z-[1]"
+          onPointerDownCapture={engage}
+          onKeyDownCapture={engage}
+          onInputCapture={engage}
+          onBlurCapture={(event) => {
+            if (!leavesComposer(event.currentTarget, event.relatedTarget)) return;
+            setEngagedIn(null);
+          }}
         >
         {!locked && bot && !group && (
           <ComposerUsageNotice
@@ -1287,7 +1309,7 @@ export function Composer({
           />
           <TypingGhostAnnouncement text={suggestion.ghost} />
           <div data-composer-actions className="ml-auto flex items-center gap-1">
-          {!locked && bot && !group && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} above part="chat" />}
+          {!locked && bot && !group && showsModelPill({ engaged: engagedIn === draftId, menuOpen: modelOpen }) && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} above part="chat" onOpenChange={setModelOpen} />}
         {!locked && micRecordingSupported() && (recording || !retryingNote) && (!hasContent || recording || sharpening > 0) && (
           <button
             type="button"
