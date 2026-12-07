@@ -55,6 +55,8 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | A command failed because the working folder was busy | `--kind folder.`, then `--kind job.` for what held it |
 | A sent message ended in the wrong place | `--kind chat.send-landing --events` |
 | Replies feel slow | `timings`, then `--kind timing. --thread <id>` for one chat |
+| The home stopped answering for a moment | `timings --kind timing.loop-held --count during` |
+| Something on the desktop broke or went blank | `--kind desktop.error` |
 | One turn hung or failed | `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The phone app crashed | `/api/phone/crashes` |
@@ -76,6 +78,10 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   `model`, `ok` and the dog.
 - `timing.turn-start`, `timing.claude-turn-start`, `timing.server-start`: how long each step of starting a reply, a
   Claude turn or the home itself took, with the `total`.
+- `timing.loop-held`: the home's server could not answer anything for `held` seconds, with what it was doing
+  (`during`). The home log has the matching profile of what ran.
+- `desktop.error`: an error the desktop app threw or a part of its screen caught: the error, `where` in the app's own
+  code, `way` (`error`, `rejection` or `render`) and the page. Each distinct error is sent once, at most twenty a day.
 
 ## How it is kept
 

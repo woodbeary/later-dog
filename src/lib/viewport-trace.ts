@@ -5,7 +5,7 @@ export const VIEWPORT_TRACE_SIZE = 300;
 export const LANDING_SLACK_PX = 2;
 export const LANDING_CHECK_MS = 900;
 export const LANDING_REPORTS_PER_DAY = 10;
-export const LANDING_REPORT_PATH = "/api/diagnostics/client";
+export const DIAGNOSTICS_REPORT_PATH = "/api/diagnostics/client";
 const REPORTS_KEY = "laterdog.viewport-trace.reports";
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+){0,4}$/;
 
@@ -95,9 +95,9 @@ function dayOf(at: number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
 
-export function mayReport(stored: string | null, now: number): boolean {
+export function mayReport(stored: string | null, now: number, perDay = LANDING_REPORTS_PER_DAY): boolean {
   const [day, count] = (stored ?? "").split(":");
-  return day !== dayOf(now) || Number(count) < LANDING_REPORTS_PER_DAY;
+  return day !== dayOf(now) || Number(count) < perDay;
 }
 
 export function countedReport(stored: string | null, now: number): string {
@@ -110,7 +110,7 @@ export async function sendLandingReport(report: LandingReport, now = Date.now(),
   if (!mayReport(stored, now)) return false;
   storage?.setItem(REPORTS_KEY, countedReport(stored, now));
   try {
-    await api(LANDING_REPORT_PATH, { method: "POST", body: JSON.stringify(report), timeoutMs: 10_000, rideWake: false });
+    await api(DIAGNOSTICS_REPORT_PATH, { method: "POST", body: JSON.stringify(report), timeoutMs: 10_000, rideWake: false });
     return true;
   } catch {
     return false;

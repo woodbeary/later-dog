@@ -8,6 +8,7 @@ import { bootstrapBrand } from "./lib/brand";
 import { applyTheme, readTheme } from "./lib/theme";
 import { applyFont, readFont } from "./lib/fonts";
 import { installPressFeedback } from "./lib/press";
+import { installDesktopErrorReports } from "./lib/desktop-errors";
 import { forgetFirstPaint, pageOrigin, readFirstPaint } from "./lib/first-paint";
 import { paintedBeforeSession, signInReason } from "./lib/first-paint-gate";
 import { BrowserSignInPage } from "./pair/BrowserSignInPage";
@@ -18,8 +19,14 @@ import "./styles.css";
 applyTheme(readTheme());
 applyFont(readFont());
 installPressFeedback();
+const reportError = installDesktopErrorReports();
 
-const root = createRoot(document.getElementById("root")!);
+const root = createRoot(document.getElementById("root")!, {
+  onCaughtError: (error) => {
+    console.error(error);
+    reportError(error, "render");
+  },
+});
 const paint = (node: React.ReactNode) => root.render(<StrictMode>{node}</StrictMode>);
 const signInPage = (reason: string) => <PairPage initialCode={null} reason={reason} />;
 
