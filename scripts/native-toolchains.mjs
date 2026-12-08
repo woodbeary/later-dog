@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const RUST_CRATES = ["deploy/laterdog/home-restore", "deploy/laterdog/home-save", "deploy/laterdog/work-folder-tool"];
+export const RUST_CRATES = ["deploy/laterdog/home-restore", "deploy/laterdog/home-save", "deploy/laterdog/work-folder-tool", "deploy/laterdog/computers/pool-agent"];
 export const GO_MODULE = "deploy/laterdog/work-folder-mount";
 export const IMAGE_DOCKERFILE = "deploy/laterdog/home/Dockerfile";
 export const CHECKSUMS_FILE = "scripts/native-toolchains.json";

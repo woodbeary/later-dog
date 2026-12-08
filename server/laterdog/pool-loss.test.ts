@@ -136,13 +136,13 @@ it("gives a pool engine every fixed setting the pool means its engines to have, 
 });
 
 it("remembers why a chat's pool engine was lost until the turn it cut short takes the loss", () => {
-  notePoolLoss("bot-why", "thread-why", "pool closed the engine: scratch_full", 1_000);
-  expect(poolLossCause("bot-why", "thread-why", 2_000)).toBe("pool closed the engine: scratch_full");
+  notePoolLoss("bot-why", "thread-why", "pool closed the engine: disk_full", 1_000);
+  expect(poolLossCause("bot-why", "thread-why", 2_000)).toBe("pool closed the engine: disk_full");
   expect(poolLossCause("bot-why", "thread-why", 1_000 + 3 * 60_000)).toBeNull();
   expect(takePoolLoss("bot-why", "thread-why", 2_000)).toBe(true);
   expect(poolLossCause("bot-why", "thread-why", 2_000)).toBeNull();
   expect(poolLossCause("bot-other", "thread-why", 2_000)).toBeNull();
-  expect(whenPoolLost("pool closed the engine: scratch_full")).toBe("when the shared engine machine closed this chat's engine because its scratch space filled up");
+  expect(whenPoolLost("pool closed the engine: disk_full")).toBe("when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest");
   expect(whenPoolLost("pool closed the engine: memory")).toBe("when the shared engine machine closed this chat's engine to free memory");
   expect(whenPoolLost("pool stream went silent")).toBe("when this chat's engine on the shared engine machine stopped");
 });

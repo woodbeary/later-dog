@@ -18,6 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const FIRST_UID: u32 = 20000;
+const MIB: u64 = 1024 * 1024;
+const SCRATCH_ROUNDS: u64 = 5;
 const MAX_ARGS: usize = 64;
 const MAX_ENV: usize = 64;
 const RESERVED_ENV: [&str; 7] = ["HOME", "PATH", "SHELL", "TMPDIR", "USER", "LOGNAME", "PWD"];
@@ -30,6 +32,7 @@ pub struct Config {
     pub shell_dir: PathBuf,
     pub limits: Limits,
     pub scratch_bytes: u64,
+    pub disk_floor_bytes: u64,
     pub command_seconds: u64,
     pub command_bytes: u64,
     pub max_engines: u32,
@@ -92,6 +95,7 @@ struct Engine {
     handed: u64,
     memory: u64,
     scratch: u64,
+    stopping: Vec<i32>,
     reuses: u64,
     output_closed: u8,
     exited_ms: Option<u64>,
@@ -270,6 +274,8 @@ impl Pool {
             ("LANG".into(), "C.UTF-8".into()),
             ("LATERDOG_POOL_COMMAND_SECONDS".into(), self.config.command_seconds.to_string()),
             ("LATERDOG_POOL_COMMAND_BYTES".into(), self.config.command_bytes.to_string()),
+            ("LATERDOG_POOL_SCRATCH".into(), dir.display().to_string()),
+            ("LATERDOG_POOL_SCRATCH_BYTES".into(), self.config.scratch_bytes.to_string()),
             ("BASH_DEFAULT_TIMEOUT_MS".into(), (self.config.command_seconds * 1000).to_string()),
             ("BASH_MAX_TIMEOUT_MS".into(), (self.config.command_seconds * 1000).to_string()),
             ("PIP_NO_INDEX".into(), "1".into()),
@@ -376,6 +382,7 @@ impl Pool {
                 handed: 0,
                 memory: 0,
                 scratch: 0,
+                stopping: Vec::new(),
                 reuses: 0,
                 output_closed: 0,
                 exited_ms: None,
@@ -416,7 +423,7 @@ impl Pool {
         while self.evictions.len() > EVICTIONS_KEPT {
             self.evictions.pop_front();
         }
-        eprintln!("laterdog pool: closed {chat} ({reason}, {} MB)", engine.memory / 1024 / 1024);
+        eprintln!("laterdog pool: closed {chat} ({reason}, {} MB, scratch {} MB)", engine.memory / MIB, engine.scratch / MIB);
     }
 
     pub fn status(&self) -> Value {
@@ -682,24 +689,80 @@ pub fn sweep(shared: &Shared, round: u64) {
             pool.stop(&chat, "memory");
         }
     }
-    if round % 15 == 0 {
-        let over: Vec<String> = {
-            let limit = pool.config.scratch_bytes;
-            let dirs: Vec<(String, PathBuf)> = pool.engines.iter().map(|(chat, engine)| (chat.clone(), pool.slot_dir(engine.slot))).collect();
-            let mut over = Vec::new();
-            for (chat, dir) in dirs {
-                let bytes = memory::dir_bytes(&dir);
-                if let Some(engine) = pool.engines.get_mut(&chat) {
-                    engine.scratch = bytes;
-                }
-                if bytes > limit {
-                    over.push(chat);
-                }
+    if round % SCRATCH_ROUNDS == 0 {
+        drop(pool);
+        hold_scratch(shared);
+    }
+}
+
+fn engine_processes(all: &[memory::Process], uid: Option<u32>, engine: i32) -> Vec<memory::Process> {
+    if let Some(uid) = uid {
+        return all.iter().filter(|process| process.uid == uid).copied().collect();
+    }
+    let mut tree = HashSet::from([engine]);
+    loop {
+        let before = tree.len();
+        for process in all {
+            if tree.contains(&process.parent) {
+                tree.insert(process.pid);
             }
-            over
-        };
-        for chat in over {
-            pool.stop(&chat, "scratch_full");
+        }
+        if tree.len() == before {
+            break;
+        }
+    }
+    all.iter().filter(|process| tree.contains(&process.pid)).copied().collect()
+}
+
+fn commands_of(processes: &[memory::Process], engine: i32) -> Vec<i32> {
+    let engine_groups: HashSet<i32> = std::iter::once(engine).chain(processes.iter().filter(|process| process.parent == engine).map(|process| process.group)).collect();
+    processes.iter().filter(|process| !process.shell && !engine_groups.contains(&process.group)).map(|process| process.pid).collect()
+}
+
+pub fn hold_scratch(shared: &Shared) {
+    let (slots, root) = {
+        let pool = shared.lock().unwrap();
+        let slots: Vec<(String, u32, u32, PathBuf)> = pool.engines.iter().map(|(chat, engine)| (chat.clone(), engine.slot, engine.pid, pool.slot_dir(engine.slot))).collect();
+        (slots, pool.config.root.clone())
+    };
+    let measured: Vec<(String, u32, u32, u64)> = slots.into_iter().map(|(chat, slot, pid, dir)| (chat, slot, pid, memory::dir_bytes(&dir))).collect();
+    let available = memory::available_bytes(&root);
+    let shell = std::env::current_exe().ok();
+    let as_root = unsafe { libc::geteuid() } == 0;
+    let mut all: Option<Vec<memory::Process>> = None;
+    let mut pool = shared.lock().unwrap();
+    let (limit, floor) = (pool.config.scratch_bytes, pool.config.disk_floor_bytes);
+    let mut largest: Option<(String, u64)> = None;
+    for (chat, slot, pid, bytes) in measured {
+        let Some(engine) = pool.engines.get_mut(&chat).filter(|engine| engine.slot == slot && engine.pid == pid) else { continue };
+        let grew = bytes > engine.scratch.saturating_add(MIB);
+        engine.scratch = bytes;
+        if largest.as_ref().is_none_or(|(_, most)| bytes > *most) {
+            largest = Some((chat.clone(), bytes));
+        }
+        if bytes <= limit || (!grew && engine.stopping.is_empty()) {
+            engine.stopping.clear();
+            continue;
+        }
+        let all = all.get_or_insert_with(|| memory::processes(shell.as_deref()));
+        let commands = commands_of(&engine_processes(all, as_root.then(|| uid_of(slot)), pid as i32), pid as i32);
+        let (again, rest): (Vec<i32>, Vec<i32>) = commands.into_iter().partition(|process| engine.stopping.contains(process));
+        for process in &again {
+            unsafe { libc::kill(*process, libc::SIGKILL) };
+        }
+        let first = if grew { rest } else { Vec::new() };
+        for process in &first {
+            unsafe { libc::kill(*process, libc::SIGTERM) };
+        }
+        if !first.is_empty() {
+            eprintln!("laterdog pool: {chat}'s scratch folder holds {} MB, over its {} MB, so {} of its command processes were stopped", bytes / MIB, limit / MIB, first.len());
+        }
+        engine.stopping = first;
+    }
+    if let (Some(available), Some((chat, bytes))) = (available, largest) {
+        if available < floor {
+            eprintln!("laterdog pool: this host has {} MB of disk left, under its {} MB floor, so {chat}, whose scratch folder is the largest at {} MB, was closed", available / MIB, floor / MIB, bytes / MIB);
+            pool.stop(&chat, "disk_full");
         }
     }
 }
@@ -759,6 +822,7 @@ mod tests {
             shell_dir: root.join("shell"),
             limits: Limits { budget_percent: 95, idle_ms: 600_000, estimate_floor: 0 },
             scratch_bytes: 64 * 1024 * 1024,
+            disk_floor_bytes: 0,
             command_seconds: 60,
             command_bytes: 1024 * 1024,
             max_engines,
@@ -835,6 +899,101 @@ mod tests {
         let status = tight.lock().unwrap().status();
         assert_eq!(status["kept"]["chats"], 0, "nothing is kept past the host's total");
         assert!(!slot_file(&tight, one["slot"].as_u64().unwrap()).exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn process(pid: i32, parent: i32, group: i32, shell: bool) -> memory::Process {
+        memory::Process { pid, parent, group, uid: 20001, shell }
+    }
+
+    #[test]
+    fn picks_a_chats_commands_and_never_its_engine_its_engines_own_tools_or_the_shell_that_runs_them() {
+        let relay = process(100, 1, 100, false);
+        let engine = process(101, 100, 101, false);
+        let search = process(102, 101, 101, false);
+        let shell = process(103, 101, 103, true);
+        let command = process(104, 103, 104, false);
+        let download = process(105, 104, 104, false);
+        let left_running = process(106, 1, 106, false);
+        let table = [relay, engine, search, shell, command, download, left_running];
+        assert_eq!(commands_of(&table, relay.pid), vec![command.pid, download.pid, left_running.pid]);
+
+        let stranger = memory::Process { pid: 200, parent: 1, group: 200, uid: 20002, shell: false };
+        let everyone = [table.as_slice(), &[stranger]].concat();
+        assert_eq!(engine_processes(&everyone, Some(20001), relay.pid), table.to_vec());
+        let descendants: Vec<i32> = engine_processes(&everyone, None, relay.pid).iter().map(|found| found.pid).collect();
+        assert_eq!(descendants, vec![100, 101, 102, 103, 104, 105], "without its own user, a chat is only what its engine started");
+    }
+
+    #[test]
+    fn closes_the_engine_with_the_largest_scratch_folder_only_when_the_host_disk_runs_low() {
+        let (shared, root) = keeping_pool("disk", 3, 0);
+        let big = start(&shared, "chat-big");
+        let small = start(&shared, "chat-small");
+        fs::write(slot_file(&shared, big["slot"].as_u64().unwrap()), vec![7u8; 2 * 1024 * 1024]).unwrap();
+        fs::write(slot_file(&shared, small["slot"].as_u64().unwrap()), "x").unwrap();
+        hold_scratch(&shared);
+        assert_eq!(shared.lock().unwrap().engines.len(), 2, "a host with disk to spare closes nothing");
+
+        shared.lock().unwrap().config.disk_floor_bytes = u64::MAX;
+        hold_scratch(&shared);
+        let pool = shared.lock().unwrap();
+        assert!(!pool.engines.contains_key("chat-big"));
+        assert!(pool.engines.contains_key("chat-small"));
+        assert_eq!(pool.evictions.back().unwrap()["reason"], "disk_full");
+        drop(pool);
+        close(&shared, "chat-small");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn running(pid: i32) -> bool {
+        fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|stat| stat[stat.rfind(')')? + 2..].chars().next()).is_some_and(|state| state != 'Z')
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_pid(path: &Path) -> Option<i32> {
+        fs::read_to_string(path).ok()?.trim().parse().ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stops_the_commands_filling_a_scratch_folder_and_keeps_the_engine_and_its_own_processes() {
+        let (shared, root) = keeping_pool("fill", 1, 0);
+        let scripts = root.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::write(scripts.join("engine.sh"), "echo $$ > \"$HOME/../tmp/engine.pid\"\nsetsid /bin/sh \"$1/command.sh\" &\nexec sleep 30\n").unwrap();
+        fs::write(scripts.join("command.sh"), "echo $$ > \"$HOME/../tmp/command.pid\"\ni=0\nwhile [ $i -lt 96 ]; do i=$((i+1)); head -c 1048576 /dev/zero > \"$HOME/fill.$i\"; done\nexec sleep 30\n").unwrap();
+        let relay = format!("setsid /bin/sh {0}/engine.sh {0} & exec sleep 30", scripts.display());
+        let opened = open(&shared, "chat-fill", &["/bin/sh".into(), "-c".into(), relay], &[]).ok().expect("the engine starts").1;
+        let slot = shared.lock().unwrap().slot_dir(opened["slot"].as_u64().unwrap() as u32);
+        let limit = shared.lock().unwrap().config.scratch_bytes;
+        let began = Instant::now();
+        while memory::dir_bytes(&slot) <= limit && began.elapsed() < Duration::from_secs(30) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        let relay_pid = shared.lock().unwrap().engines["chat-fill"].pid as i32;
+        let engine_pid = read_pid(&slot.join("tmp/engine.pid")).expect("the engine wrote its pid");
+        let command_pid = read_pid(&slot.join("tmp/command.pid")).expect("the command wrote its pid");
+        assert!(memory::dir_bytes(&slot) > limit, "the command filled the scratch folder past its limit");
+
+        hold_scratch(&shared);
+        let stopping = Instant::now();
+        while running(command_pid) && stopping.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(100));
+            if stopping.elapsed() > Duration::from_secs(3) {
+                hold_scratch(&shared);
+            }
+        }
+        assert!(!running(command_pid), "the command filling the folder was stopped");
+        assert!(running(relay_pid), "the engine the home talks to still runs");
+        assert!(running(engine_pid), "the engine's own process group still runs");
+        let status = shared.lock().unwrap().status();
+        let engine = status["engines"].as_array().unwrap().iter().find(|engine| engine["chat"] == "chat-fill").cloned().expect("the chat keeps its engine");
+        assert!(engine["scratchBytes"].as_u64().unwrap() > limit);
+
+        unsafe { libc::kill(engine_pid, libc::SIGKILL) };
+        close(&shared, "chat-fill");
         let _ = fs::remove_dir_all(root);
     }
 

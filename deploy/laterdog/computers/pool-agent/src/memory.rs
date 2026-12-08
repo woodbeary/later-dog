@@ -1,5 +1,6 @@
 use crate::policy::HostLoad;
 use std::collections::HashMap;
+use std::ffi::CString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -20,6 +21,38 @@ pub fn real_uid(status: &str) -> Option<u32> {
 pub fn stat_group(stat: &str) -> Option<i32> {
     let after = &stat[stat.rfind(')')? + 1..];
     after.split_whitespace().nth(2)?.parse().ok()
+}
+
+pub fn stat_parent(stat: &str) -> Option<i32> {
+    let after = &stat[stat.rfind(')')? + 1..];
+    after.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Process {
+    pub pid: i32,
+    pub parent: i32,
+    pub group: i32,
+    pub uid: u32,
+    pub shell: bool,
+}
+
+pub fn processes(shell: Option<&Path>) -> Vec<Process> {
+    pids()
+        .into_iter()
+        .filter_map(|pid| {
+            let uid = fs::read_to_string(format!("/proc/{pid}/status")).ok().as_deref().and_then(real_uid)?;
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let exe = fs::read_link(format!("/proc/{pid}/exe")).ok();
+            Some(Process { pid, parent: stat_parent(&stat)?, group: stat_group(&stat)?, uid, shell: shell.is_some_and(|path| exe.as_deref() == Some(path)) })
+        })
+        .collect()
+}
+
+pub fn available_bytes(path: &Path) -> Option<u64> {
+    let path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(path.as_ptr(), &mut stats) } == 0).then(|| stats.f_bavail as u64 * stats.f_frsize as u64)
 }
 
 pub fn cgroup_load(max: &str, current: &str, stat: &str, total: u64) -> Option<HostLoad> {
@@ -145,8 +178,15 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_process_group_past_a_name_with_spaces() {
-        assert_eq!(stat_group("42 (my (odd) name) S 1 42 42 0 -1"), Some(42));
+    fn reads_the_process_group_and_parent_past_a_name_with_spaces() {
+        assert_eq!(stat_group("42 (my (odd) name) S 7 40 42 0 -1"), Some(40));
+        assert_eq!(stat_parent("42 (my (odd) name) S 7 40 42 0 -1"), Some(7));
+    }
+
+    #[test]
+    fn reads_the_space_left_on_a_disk() {
+        assert!(available_bytes(Path::new("/")).is_some_and(|bytes| bytes > 0));
+        assert_eq!(available_bytes(Path::new("/no/such/place/at/all")), None);
     }
 
     #[test]
