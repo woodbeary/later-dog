@@ -130,6 +130,23 @@ describe("a heavy command on the dog's own computer", () => {
     expect(broken.output).toMatch(/syntax error/);
   });
 
+  it("stops another run's program by its command line, and both runs end with their own exit codes", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, fast);
+    const server = await runs.start(box, { botId: "dog", folder, command: "mkdir -p served && cd served && sleep 32.6" });
+    for (let tries = 0; tries < 50 && spawnSync("pgrep", ["-f", "^sleep 32[.]6$"]).status !== 0; tries += 1) spawnSync("sleep", ["0.1"]);
+    try {
+      const stop = await runs.run(box, { botId: "dog", folder, command: 'pkill -f "sleep 32.6"; echo stopped' });
+      expect(stop).toMatchObject({ state: "finished", exitCode: 0, output: "stopped\n" });
+      const served = await runs.finish(box, runs.record("dog", server.id)!, undefined, runs.window(60_000));
+      expect(served).toMatchObject({ state: "finished", exitCode: 143 });
+    } finally {
+      spawnSync("pkill", ["-f", "^sleep 32[.]6$"]);
+    }
+  });
+
   it("runs in a subfolder that is still empty on the home and brings back what it made there", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);
