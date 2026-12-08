@@ -754,6 +754,26 @@ describe("a Secure Form from request to typing", () => {
     expect(desk.field("form-1", "password")).toMatchObject({ ok: true });
   });
 
+  it("closes the forms the person had already answered by typing, and only those, with no wake", () => {
+    const { forms, card, resumed } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    desk.open(INPUT);
+    expect(forms.answeredEarlier("dog-1", "thread-1", ["form-2", "missing"])).toBe(1);
+    expect(card("form-2")).toEqual({ title: "Sign in to Example", host: "example.com", fields: SIGN_IN, status: "replied" });
+    expect(card("form-1")?.status).toBe("superseded");
+    expect(forms.answeredEarlier("dog-1", "thread-1", ["form-2"])).toBe(0);
+    expect(forms.answeredEarlier("dog-1", "elsewhere", ["form-2"])).toBe(0);
+    expect(resumed).toEqual([]);
+  });
+
+  it("leaves group chats alone when settling earlier answers, since the reply may have been for another dog", () => {
+    const { forms, card } = chat(true);
+    forms.desk("dog-1", "thread-1").open(INPUT);
+    expect(forms.answeredEarlier("dog-1", "thread-1", ["form-1"])).toBe(0);
+    expect(card("form-1")?.status).toBe("open");
+  });
+
   it("in a group chat, closes only the forms of the dog the person is answering", () => {
     const { forms, card } = chat(true);
     forms.desk("dog-1", "thread-1").open(INPUT);

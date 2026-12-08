@@ -905,6 +905,7 @@ import { openQuestion, typedReplyAnswer } from "./laterdog/typed-answer.ts";
 import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards, type TakeoverWait } from "./laterdog/takeover.ts";
 import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
+import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -14786,6 +14787,16 @@ const secureForms = new SecureForms({
     addDetails: (details) => { vaultStore.addDetails(details); },
   },
 });
+setTimeout(() => settleFormsAnsweredInChat({
+  chats: function* () {
+    for (const bot of store.bots) {
+      yield { botId: bot.id, threadId: bot.threadId };
+      for (const task of bot.tasks ?? []) yield { botId: bot.id, threadId: task.threadId };
+    }
+  },
+  tail: (threadId) => store.messagesTail(threadId, SETTLE_TAIL).messages,
+  close: (chat, messageIds) => secureForms.answeredEarlier(chat.botId, chat.threadId, messageIds),
+}), SETTLE_AFTER_START_MS).unref();
 
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
