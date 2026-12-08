@@ -849,7 +849,8 @@ const playTurn = async (prompt: JsonValue, late = false) => {
         }
       }
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !call.ok, content: call.output }] } });
-      runHooks("PostToolUse", { tool_name: call.name, tool_input: call.input, tool_response: call.output, tool_use_id: id });
+      const answered = runHooks("PostToolUse", { tool_name: call.name, tool_input: call.input, tool_response: call.output, tool_use_id: id });
+      if (process.env.FAKE_CLAUDE_POST_TOOL_OUTPUT) appendFileSync(process.env.FAKE_CLAUDE_POST_TOOL_OUTPUT, `${JSON.stringify({ tool: call.name, hook: answered.trim() })}\n`);
     }
     if (!scriptedToolCalls.some((call) => call.pending)) for (const text of replyParts) {
       if (stream) await streamInPieces(text, stream);
