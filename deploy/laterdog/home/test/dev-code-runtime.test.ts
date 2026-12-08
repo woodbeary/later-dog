@@ -176,57 +176,68 @@ describe("server code pushed to a test home", () => {
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     expect(state.held).toEqual([]);
-    expect(state.logs).toEqual([`pushed server code ${short(1)} waits until its person has been away a while`]);
-    expect(watcher.waiting()).toMatchObject({ hash: pushes[1]!.hash, around: true, draining: false });
+    expect(state.logs).toEqual([`pushed server code ${short(1)} waits until its person has been away a while and no dog is working`]);
+    expect(watcher.waiting()).toMatchObject({ hash: pushes[1]!.hash, when: "away", draining: false });
     state.away = true;
     expect(await watcher.tick()).toBe(true);
     expect(state.switched).toEqual(["code 2"]);
     expect(state.held).toEqual([]);
   });
 
-  it("starts the hand-over wait only once its person has gone, so turns running while they were around are never cut early", async () => {
+  it("waits out a dog's running work once its person is away, never holding new turns or cutting it, however long it runs", async () => {
     const { pushes, state, watcher } = pushedHome(2);
     await watcher.first();
     state.pointer = pushes[1]!.hash;
     state.when = "away";
-    state.away = false;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 3;
+    state.clock += DEV_CODE_HAND_OVER_MS * 24;
     expect(await watcher.tick()).toBe(false);
-    state.away = true;
-    expect(await watcher.tick()).toBe(false);
-    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
-    state.clock += DEV_CODE_HAND_OVER_MS - 1;
-    expect(await watcher.tick()).toBe(false);
-    state.clock += 1;
+    expect(state.switched).toEqual([]);
+    expect(state.held).toEqual([]);
+    state.quiet = true;
     expect(await watcher.tick()).toBe(true);
     expect(state.switched).toEqual(["code 2"]);
   });
 
-  it("lets held turns start when its person comes back while it waits for running turns, and holds again once they leave", async () => {
-    const { pushes, state, watcher, short } = pushedHome(2);
+  it("lets turns held for an earlier push start when a push that waits for its person replaces it", async () => {
+    const { pushes, state, watcher, short } = pushedHome(3);
     await watcher.first();
     state.pointer = pushes[1]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
+    state.pointer = pushes[2]!.hash;
     state.when = "away";
-    expect(await watcher.tick()).toBe(false);
     state.away = false;
-    state.clock += DEV_CODE_HAND_OVER_MS - 1;
-    expect(await watcher.tick()).toBe(false);
     expect(await watcher.tick()).toBe(false);
     expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`, "release"]);
-    state.away = true;
-    state.clock += 1;
+    expect(state.logs.slice(-2)).toEqual([
+      `pushed server code ${short(2)} replaces ${short(1)}, which had not switched yet`,
+      `pushed server code ${short(2)} waits until its person has been away a while and no dog is working, so held turns start`,
+    ]);
+    state.clock += DEV_CODE_HAND_OVER_MS * 2;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
-    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`, "release", `hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
-    expect(state.logs).toEqual([
-      `pushed server code ${short(1)} waits for the turns already running to finish; new turns wait for the new server`,
-      `pushed server code ${short(1)} waits until its person has been away a while, so held turns start`,
-      `pushed server code ${short(1)} waits for the turns already running to finish; new turns wait for the new server`,
-    ]);
+    state.away = true;
     state.quiet = true;
     expect(await watcher.tick()).toBe(true);
-    expect(state.switched).toEqual(["code 2"]);
+    expect(state.switched).toEqual(["code 3"]);
+  });
+
+  it("never switches code that waits for its person on an answer it cannot read", async () => {
+    const { pushes, state } = pushedHome(2);
+    const switched: string[] = [];
+    const failing = devCodeWatcher({
+      store: { devCode: async () => ({ hash: state.pointer!, when: "away" }), devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
+      base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: () => {}, onCode: async () => { switched.push("switched"); },
+      activity: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:8799"); },
+      now: () => state.clock,
+    });
+    await failing.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await failing.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS * 12;
+    expect(await failing.tick()).toBe(false);
+    expect(switched).toEqual([]);
   });
 
   it("switches code not marked to wait for its person even while they are around, as each save pushed from Dev does", async () => {
@@ -329,15 +340,15 @@ describe("server code pushed to a test home", () => {
       expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: true });
       answer = { status: 200, body: { busy: false, nextAt: null, present: true } };
       expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: false });
-      expect(await homeActivity({ secret: "someone-else", port: home.port })).toEqual({ idle: false, away: true });
+      expect(await homeActivity({ secret: "someone-else", port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 200, body: { busy: false, nextAt: null } };
-      expect(await homeActivity({ secret, port: home.port }), "a server from before people were counted").toEqual({ idle: true, away: true });
+      expect(await homeActivity({ secret, port: home.port }), "a server from before it said whether its person is around").toEqual({ idle: true, away: false });
       answer = { status: 503, body: { error: "busy" } };
-      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: true });
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 200, body: "not activity" };
-      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: true });
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 404, body: { error: "not found" } };
-      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: true });
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: false });
       expect(await homeActivity({ secret: undefined, port: home.port })).toEqual({ idle: true, away: true });
     } finally {
       await home.close();
