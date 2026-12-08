@@ -11,7 +11,28 @@ export function alreadyUnmounted(error) {
   return error?.code === 32 && /not mounted/.test(String(error?.stderr ?? ""));
 }
 
-const unmount = (path) => exec("umount", [path]).catch((error) => { if (!alreadyUnmounted(error)) throw error; });
+export const MOUNT_STOP_MS = 20_000;
+
+const unmount = (path) => exec("umount", [path], { timeout: MOUNT_STOP_MS }).catch((error) => { if (!alreadyUnmounted(error)) throw error; });
+
+function exitWithin(child, ms) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); resolve(true); };
+    const timer = setTimeout(() => { child.off("exit", done); resolve(false); }, ms);
+    child.once("exit", done);
+  });
+}
+
+export async function endProcess(child, ms = MOUNT_STOP_MS) {
+  if (child.exitCode !== null || child.signalCode !== null) return "exited";
+  const exited = exitWithin(child, ms);
+  child.kill("SIGTERM");
+  if (await exited) return "exited";
+  const killed = exitWithin(child, ms);
+  child.kill("SIGKILL");
+  return (await killed) ? "killed" : "stuck";
+}
 const runtime = "/run/laterdog-work-folders";
 const tree = join(runtime, "tree");
 const socket = join(runtime, "mount.sock");
@@ -121,12 +142,10 @@ export async function startWorkFolderMounts({ home, placement, mounts, owner, se
       }
       if (children.length > 1) await unmount(tree).catch(error => failures.push(error));
       for (const child of [...children].reverse()) {
-        if (child.exitCode !== null || child.signalCode !== null) continue;
-        await new Promise(resolve => {
-          child.once("exit", resolve);
-          child.kill("SIGTERM");
-        });
-        if (child.exitCode) failures.push(new Error("Work folder process stopped with exit " + child.exitCode));
+        const ended = await endProcess(child);
+        if (ended === "killed") failures.push(new Error("Work folder process ignored SIGTERM for " + MOUNT_STOP_MS / 1000 + " s and was killed"));
+        else if (ended === "stuck") failures.push(new Error("Work folder process did not stop even after SIGKILL"));
+        else if (child.exitCode) failures.push(new Error("Work folder process stopped with exit " + child.exitCode));
       }
       if (failures.length) throw new AggregateError(failures, "Working folder shutdown was incomplete");
     })();
