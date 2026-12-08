@@ -230,12 +230,12 @@ def group_of(pid):
 def owner(pid):
   try: return os.stat('/proc/%d'%pid).st_uid
   except Exception: return -1
-left=[]
+earlier=[]
 for pid in [int(p) for p in os.listdir('/proc') if p.isdigit()]:
   stream=stream_of(pid)
-  if not stream or stream[0]==current: continue
-  uid=owner(pid)
-  if (uid==1000 or uid>=${FIRST_DOG_UID}) and (pid==stream[1] or group_of(pid)==stream[1]): left.append(pid)
+  if stream and stream[0]!=current: earlier.append((pid,stream))
+still_open=set(stream for pid,stream in earlier if pid==stream[1])
+left=[pid for pid,stream in earlier if stream in still_open and (owner(pid)==1000 or owner(pid)>=${FIRST_DOG_UID}) and (pid==stream[1] or group_of(pid)==stream[1])]
 for sig in (signal.SIGTERM,signal.SIGKILL):
   for pid in left:
     try: os.kill(pid,sig)

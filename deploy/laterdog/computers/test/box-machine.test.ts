@@ -113,11 +113,12 @@ describe("a dog's machine on the personal box", () => {
     expect(readUsage("")).toEqual({});
   });
 
-  it("ends only the process groups of connections an earlier box object left open, and names its object safely", () => {
+  it("ends only the process groups of connections an earlier box object left open and still running, and names its object safely", () => {
     const script = reapScript("4b0c7a52-1f0e-4a8e-9c1d-2f3e4a5b6c7d");
     expect(script.startsWith("python3 - 4b0c7a52-1f0e-4a8e-9c1d-2f3e4a5b6c7d <<'LATERDOG_REAP'")).toBe(true);
     expect(script).toContain("key=b'LATERDOG_BOX_STREAM='");
-    expect(script).toContain(`(uid==1000 or uid>=${FIRST_DOG_UID}) and (pid==stream[1] or group_of(pid)==stream[1])`);
+    expect(script).toContain("still_open=set(stream for pid,stream in earlier if pid==stream[1])");
+    expect(script).toContain(`stream in still_open and (owner(pid)==1000 or owner(pid)>=${FIRST_DOG_UID}) and (pid==stream[1] or group_of(pid)==stream[1])`);
     expect(script).not.toContain("start<before");
     expect(script.trimEnd().endsWith("LATERDOG_REAP")).toBe(true);
     expect(() => reapScript("x; kill -9 -1")).toThrow();

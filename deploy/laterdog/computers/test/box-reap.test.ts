@@ -46,11 +46,23 @@ async function connection(instance: string, dir: string): Promise<{ root: number
   return pids;
 }
 
+async function finishedConnection(instance: string, dir: string): Promise<number> {
+  const [command, ...args] = streamRoot(instance, ["timeout", "120s", "bash", "-c", `nohup sleep 304 > /dev/null 2>&1 & echo $! > ${dir}/kept`]);
+  const root = spawn(command!, args, { stdio: "ignore" });
+  await new Promise((resolve) => root.on("exit", resolve));
+  await until(() => existsSync(join(dir, "kept")) && readFileSync(join(dir, "kept"), "utf8").trim() !== "");
+  const kept = Number(readFileSync(join(dir, "kept"), "utf8").trim());
+  started.push(kept);
+  return kept;
+}
+
 describe("the box's cleanup after its object restarts", () => {
-  it.skipIf(!onLinux)("on Linux, ends the whole group of a connection an earlier object left open, and leaves detached work, the current object's connections and jobs running", async () => {
+  it.skipIf(!onLinux)("on Linux, ends the whole group of a connection an earlier object left open, and leaves detached work, what a finished connection left running, the current object's connections and jobs running", async () => {
     const earlier = mkdtempSync(join(tmpdir(), "box-reap-earlier-"));
+    const finished = mkdtempSync(join(tmpdir(), "box-reap-finished-"));
     const current = mkdtempSync(join(tmpdir(), "box-reap-current-"));
-    scratch.push(earlier, current);
+    scratch.push(earlier, finished, current);
+    const kept = await finishedConnection("object-earlier", finished);
     const left = await connection("object-earlier", earlier);
     const open = await connection("object-current", current);
     const job = spawn("setsid", ["sleep", "303"], { stdio: "ignore" });
@@ -63,6 +75,7 @@ describe("the box's cleanup after its object restarts", () => {
     expect(reaped.stdout.trim()).toBe("reaped 4");
     expect([left.root, left.child, left.nohup].map(alive)).toEqual([false, false, false]);
     expect(alive(left.detached)).toBe(true);
+    expect(alive(kept)).toBe(true);
     expect([open.root, open.child, open.nohup, open.detached].map(alive)).toEqual([true, true, true, true]);
     expect(alive(job.pid!)).toBe(true);
   }, 40_000);
