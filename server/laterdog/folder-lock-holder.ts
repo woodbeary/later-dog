@@ -34,7 +34,12 @@ export function holderNow(action: string, now = Date.now()): LockHolder {
 export function writeHolder(dir: string, holder: LockHolder): void {
   const file = join(dir, CHECKOUT_HOLDER);
   const temporary = `${file}.${holder.pid}`;
-  writeFileSync(temporary, JSON.stringify(holder) + "\n", { mode: 0o600 });
+  try {
+    writeFileSync(temporary, JSON.stringify(holder) + "\n", { mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
   renameSync(temporary, file);
 }
 

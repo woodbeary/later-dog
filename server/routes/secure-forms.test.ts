@@ -19,6 +19,7 @@ async function serve(answer: SecureFormSubmit) {
   const routes = [createSecureFormRoutes({ forms: {
     submit: (...args) => { calls.push(["submit", ...args]); return answer; },
     useSaved: (...args) => { calls.push(["useSaved", ...args]); return answer; },
+    dismiss: (...args) => { calls.push(["dismiss", ...args]); return answer; },
   } })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -83,6 +84,18 @@ describe("Secure Form submit route", () => {
     const response = await submit(base, { threadId: "thread-1", values: { note: "x".repeat(SECURE_FORM_BODY_BYTES) } });
     expect(response.status).toBe(413);
     expect(calls).toEqual([]);
+  });
+
+  it("closes the form it names on Not now, without reading anything else in the body", async () => {
+    const closed: SecureFormCardData = { ...CARD, status: "dismissed", until: undefined };
+    const { base, calls } = await serve({ ok: true, card: closed });
+    expect(requiredScope("POST", "/api/bots/dog-1/secure-forms/form-1/dismiss")).toBe("admin");
+    const response = await fetch(`${base}/api/bots/dog-1/secure-forms/form-1/dismiss`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId: "thread-1", values: { email: "ignored" } }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ card: closed });
+    expect(calls).toEqual([["dismiss", "dog-1", "thread-1", "form-1"]]);
   });
 
   it("leaves other methods to the inline routes", async () => {

@@ -18,7 +18,8 @@ export interface SecureFormField {
   filled?: boolean;
 }
 
-export type SecureFormStatus = "open" | "sending" | "filled" | "expired" | "superseded";
+export type SecureFormStatus = "open" | "sending" | "filled" | "expired" | "superseded" | "dismissed" | "replied";
+export type SecureFormSetAside = Extract<SecureFormStatus, "dismissed" | "replied">;
 export const SECURE_FORM_RESULTS = ["signed_in", "next_step", "rejected"] as const;
 export type SecureFormResult = (typeof SECURE_FORM_RESULTS)[number];
 export type SecureFormOutcome = "signed-in" | "next-step";

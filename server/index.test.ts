@@ -4047,9 +4047,9 @@ describe("harness HTTP API", () => {
 
         for (const id of [incoming.id, teammate.id]) {
           const frame = await stream.until(
-            (candidate) => candidate.kind === "bot" && candidate.bot?.id === id,
+            (candidate) => candidate.kind === "bot" && candidate.bot?.id === id && candidate.bot?.section === "Launch",
           );
-          expect(frame.bot.section).toBe("Launch");
+          expect(frame.bot).toMatchObject({ id, section: "Launch" });
         }
 
         const bots = (await api("GET", "/api/bots")).body.bots;

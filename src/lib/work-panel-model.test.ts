@@ -106,6 +106,12 @@ describe("side jobs", () => {
     expect(stepRows(run({ actors: [main, orphan] }), [act("o1", "Edit", 9, 40, { actorId: "task-1", subject: "menu" })], NOW).rows.some(row => row.id === "o1")).toBe(false);
   });
 
+  it("shows a running helper's latest progress note and its age instead of the bare timing", () => {
+    const noted = { ...puppy, note: { text: "40 searches in 52 s", at: NOW - 3 * 60_000 } };
+    expect(sideJobCards(run({ actors: [main, noted] }), [], NOW).running[0]!.meta).toBe("40 searches in 52 s · 3 min ago");
+    expect(sideJobCards(run({ actors: [main, { ...noted, state: "done", endedAt: NOW }] }), [], NOW).finished[0]!.meta).not.toContain("40 searches");
+  });
+
   it("says just started under a minute", () => {
     const fresh = { ...puppy, startedAt: NOW - 20_000 };
     expect(sideJobCards(run({ actors: [main, fresh] }), [], NOW).running[0]!.meta).toBe("Just started");

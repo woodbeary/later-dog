@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { readSession } from "./dev-home-proxy.mjs";
 
@@ -24,7 +23,7 @@ export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|log|health] [
   --thread <id>          one chat
   --limit 100            entries to show (at most ${PAGE_LIMIT} a read)
   --all                  read every entry in the window, page by page
-  --count kind|<field>   tally the entries by kind or by one of their fields
+  --count kind|botId|<field>  tally the entries by kind, dog, thread or one of their fields
   --events               show each entry's trace
   --json                 print what the home answered
   --contains <text>      log lines that contain this text
@@ -149,10 +148,12 @@ export function timingReport(entries) {
   return lines.length ? lines : ["No timings in that window."];
 }
 
+const ENTRY_KEYS = new Set(["kind", "source", "botId", "threadId", "app"]);
+
 export function tally(entries, by) {
   const counts = new Map();
   for (const entry of entries) {
-    const value = by === "kind" ? entry.kind : by === "source" ? entry.source : entry.fields?.[by];
+    const value = ENTRY_KEYS.has(by) ? entry[by] : entry.fields?.[by];
     const key = value === undefined ? "(none)" : String(value);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
@@ -236,7 +237,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   if (process.argv.includes("--help")) {
     process.stdout.write(`${USAGE}\n`);
   } else {

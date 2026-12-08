@@ -149,7 +149,7 @@ function bucketPicture(objects: Objects): string[] {
 
 const clean = (run: ToolRun) => ({
   code: run.code,
-  stdout: run.stdout.replace(/[a-f0-9]{40}(?![a-f0-9])/g, "COMMIT"),
+  stdout: run.stdout.replace(/,"phasesMs":\{[^}]*\}/g, "").replace(/[a-f0-9]{40}(?![a-f0-9])/g, "COMMIT"),
   stderr: run.stderr.replaceAll("folder-progress\n", "").replace(/\.computer-[0-9TZ-]+\.preserved/g, ".computer-TIME.preserved").replace(/\.laterdog-work-update-[A-Za-z0-9]{6}/g, ".laterdog-work-update-XXXXXX"),
 });
 

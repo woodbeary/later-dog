@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -381,7 +381,7 @@ export function main(argv = process.argv.slice(2)) {
   console.error(`wrote ${outFile}; review every changed string and register new locale "${code}" in src/locales/index.ts`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SCRIPT_PATH) {
+if (import.meta.main) {
   try {
     main();
   } catch (error) {

@@ -133,6 +133,7 @@ import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { bindDiagnostics } from "./laterdog/diagnostics-journal.ts";
+import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
 import { TurnRecords } from "./laterdog/turn-record.ts";
 import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
@@ -161,6 +162,9 @@ import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-w
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createStopAllRoute, stopChildren, type ChildStopHost, type StopReport } from "./laterdog/stop-children.ts";
 import { createJobWake } from "./laterdog/job-wake.ts";
+import { createHelperPulse, lastHeardAt, PULSE_LOOKBACK_MS } from "./laterdog/helper-pulse.ts";
+import { readHelpers, runningHelpers } from "./laterdog/helper-report.ts";
+import { createHelperStatusRoute } from "./routes/helper-status.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
 import { createStartFreshRoutes } from "./routes/start-fresh.ts";
@@ -177,6 +181,7 @@ import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
 import { chatAttachmentPath } from "./laterdog/chat-attachments.ts";
+import { computerAttachmentNote, createAttachmentCarrier, type AttachmentComputer } from "./laterdog/attachments-on-computer.ts";
 import { createStorageRoutes } from "./routes/storage.ts";
 import { createHomeLogRoutes } from "./routes/home-log.ts";
 import * as boat from "./computers.ts";
@@ -900,6 +905,7 @@ import { openQuestion, typedReplyAnswer } from "./laterdog/typed-answer.ts";
 import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards, type TakeoverWait } from "./laterdog/takeover.ts";
 import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
+import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -1006,6 +1012,7 @@ import { DeviceApprovalWatcher, deviceApprovalOutcome, deviceApprovalResumePromp
 import { deviceApprovalAnswer, deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
 import { isOpenDeviceApproval, type DeviceApprovalCardData, type DeviceApprovalEndedBy } from "../shared/device-approval.ts";
 import { createSecureFormRoutes } from "./routes/secure-forms.ts";
+import { createNeedsYouDismissRoute } from "./routes/needs-you.ts";
 import { createVaultRoutes } from "./routes/vault.ts";
 import { RoutinePauses } from "./laterdog/routine-pause.ts";
 import { askFirstRules } from "../shared/ask-first.ts";
@@ -6995,9 +7002,17 @@ const jobWake = createJobWake(computerJobs, {
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: startContinuation,
   blocked: isTurnAdmissionBlocked,
+  turn: (threadId) => {
+    const bot = store.botByThread(threadId);
+    return bot && threadBusy(bot.id, threadId) ? liveTurnByThread.get(threadId) ?? null : null;
+  },
+  steer: (botId, threadId, prompt, onRead) => steerNoteIntoTurn(botId, threadId, prompt, onRead),
   log: (line) => console.log(`[computer jobs] ${line}`),
 });
 bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.started" && computerJobs.unannounced().some((job) => job.threadId === event.threadId)) {
+    setTimeout(() => { void restartPickupDone.then(() => jobWake.deliver()); }, 500).unref();
+  }
   if (event.type === "turn.completed" && computerJobs.unannounced().some((job) => job.threadId === event.threadId)) {
     setTimeout(() => { void restartPickupDone.then(() => jobWake.deliver()); }, 500).unref();
   }
@@ -7053,6 +7068,53 @@ const stallWatch = createStallWatch({
   mode: stallWatchMode(process.env.LATERDOG_STALL_WATCH), ready: restartPickupDone });
 stallFacts = (threadId) => stallWatch.facts(threadId);
 stallWatch.start();
+function heldOnlyForHelpers(botId: string, threadId: string): boolean {
+  return runningTurnInstance(botForThread(botId, threadId), threadId)?.adapter.waitsOnHelpers?.(threadId) === true;
+}
+function readyForCheckIn(botId: string, threadId: string): boolean {
+  const busy = threadBusy(botId, threadId);
+  if (busy ? !heldOnlyForHelpers(botId, threadId) : store.hasPendingRequest(threadId)) return false;
+  return mayCarryOnByItself(threadId) && !roomHandoffs.activeDirect(threadId) && !hasQueuedSteeredMessages(botId, threadId) &&
+    !activeGroupTurnForBot(botId) && !chatWaitsForAccount(threadId) && !limitHold.waitsOnPerson(threadId) && !(threadId in limitHold.waiting()) &&
+    !usageStranded(threadId) && teammateCanRun(botId, threadId) && !delegatedNeedsYou(threadId) &&
+    !waitingOnPerson(threadId) && store.taskByThread(botId, threadId)?.activity !== "waiting-on-you" && !pickupStops.stopped(threadId);
+}
+async function deliverCheckIn(botId: string, threadId: string, prompt: string): Promise<void> {
+  if (threadBusy(botId, threadId)) {
+    const adapter = runningTurnInstance(botForThread(botId, threadId), threadId)?.adapter;
+    if (!adapter?.steer || !adapter.waitsOnHelpers?.(threadId)) throw new Error("the dog is working");
+    const words = steerWords(prompt);
+    const outcome = await adapter.steer(threadId, words.text, words.images);
+    if (outcome !== "steered") throw new Error(`the held turn did not take it (${outcome})`);
+    return;
+  }
+  if (botAtThreadCapacity(botId)) throw new Error("the dog has no free thread");
+  await startContinuation(botId, threadId, prompt, store.activePath(threadId).findLast((message) => message.role === "user")?.id ?? "");
+}
+const helperPulse = createHelperPulse({
+  chats: () => store.bots.flatMap((bot) => store.tasks(bot.id)
+    .filter((task) => !task.archivedAt && !store.groupByThread(task.threadId) && (task.updatedAt ?? task.createdAt) > Date.now() - PULSE_LOOKBACK_MS)
+    .map((task) => ({ botId: bot.id, threadId: task.threadId }))),
+  helpers: (threadId) => nativeRunDatabase.read((database) => runningHelpers(database, threadId, Date.now())),
+  heardAt: (threadId) => lastHeardAt(store.messagesTail(threadId, 400).messages),
+  ready: readyForCheckIn,
+  deliver: deliverCheckIn,
+  log: (line) => console.log(`[helper pulse] ${line}`),
+}, {
+  everyMs: Math.max(250, Number(process.env.LATERDOG_HELPER_PULSE_EVERY_MS) || 60_000),
+  times: {
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_STALL_MS) > 0 ? { stallMs: Number(process.env.LATERDOG_HELPER_PULSE_STALL_MS) } : {}),
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_SILENT_MS) > 0 ? { silentMs: Number(process.env.LATERDOG_HELPER_PULSE_SILENT_MS) } : {}),
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_LONG_MS) > 0 ? { longMs: Number(process.env.LATERDOG_HELPER_PULSE_LONG_MS) } : {}),
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_GAP_MS) > 0 ? { gapMs: Number(process.env.LATERDOG_HELPER_PULSE_GAP_MS) } : {}),
+  },
+  ready: restartPickupDone,
+});
+if (process.env.LATERDOG_HELPER_PULSE !== "off") helperPulse.start();
+INTERNAL_ROUTES.push(createHelperStatusRoute({
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
+  helpers: (threadId, now) => readHelpers(nativeRunDatabase, threadId, now),
+}));
 function stuckTurn(botId: string, threadId: string): string | undefined {
   if (!threadBusy(botId, threadId) || helpersWorkingIn(threadId) || computerJobs.count(threadId) || waitingOnPerson(threadId)) return undefined;
   const watched = watchdog.snapshot(threadId);
@@ -9737,8 +9799,10 @@ async function acceptDirectSend(
       if (!store.taskByThread(currentAtStart.id, threadId)) {
         throw Object.assign(new Error("the target task no longer exists"), { status: 409 });
       }
+      if (personPresent) noteNudge({ botId: currentAtStart.id, threadId, text, messages: store.messagesFor(threadId), turnRunning: threadBusy(currentAtStart.id, threadId), helpersRunning: helpersWorkingIn(threadId) });
       if (personPresent) answerTakeoverByTyping(currentAtStart.id, threadId);
       if (personPresent) answerDeviceApprovalsByTyping(threadId);
+      if (personPresent) secureForms.answeredInChat(currentAtStart.id, threadId);
 
       if (guardedStart) return guardedStart(currentAtStart);
 
@@ -9775,7 +9839,7 @@ async function acceptDirectSend(
         });
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           recordAcceptedSend(botId, threadId, { text, prompt: directPrompt(text, replyTo), replyToId: replyTo?.id, sendId, sender, trigger, via });
-          const words = steerWords(withSteerNote(directPrompt(text, replyTo)));
+          const words = steerWords(withSteerNote(directPrompt(currentAtStart.computer === "cloud" ? computerAttachmentNote(text, ATTACHMENTS_DIR) : text, replyTo)));
           const adapter = instance.adapter;
           steered = await steerWhileRunning(
             () => adapter.steer!(threadId, words.text, words.images, receipt.onRead),
@@ -10395,7 +10459,7 @@ async function startTurn(
       const heldFyis = unreadFyis(activeMessages);
       for (const note of heldFyis) store.patchMessage(threadId, note.id, { fyi: { ...note.fyi!, read: Date.now() } });
       const userTurnText = withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
-        providerText,
+        bot.computer === "cloud" ? computerAttachmentNote(providerText, ATTACHMENTS_DIR) : providerText,
         opts?.replyTo,
         cfg.profile?.name?.trim() || "User",
       ));
@@ -13997,6 +14061,15 @@ function markConnectorResumeFailed(threadId: string, resumeKey: string, error: s
   }
 }
 
+function steerNoteIntoTurn(botId: string, threadId: string, prompt: string, onRead: () => void): Promise<SteerOutcome> | null {
+  const bot = store.bot(botId);
+  if (!bot || store.groupByThread(threadId) || !threadBusy(botId, threadId)) return null;
+  const adapter = runningTurnInstance(bot, threadId)?.adapter;
+  if (!adapter?.capabilities.queueing || !adapter.steer) return null;
+  const words = steerWords(prompt);
+  return steerWhileRunning(() => adapter.steer!(threadId, words.text, words.images, onRead), () => threadBusy(botId, threadId));
+}
+
 function steerResumeIntoTurn<Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>, key: string, entry: Entry, prompt: string): void {
   const bot = store.bot(entry.botId);
   if (!bot || store.groupByThread(entry.threadId) || !threadBusy(entry.botId, entry.threadId)) return;
@@ -14376,6 +14449,13 @@ function dispatchSecretResume(entry: SecretResumeEntry) {
   });
 }
 
+function dismissSecretCard(botId: string, threadId: string, messageId: string): boolean {
+  const message = secretMessage(botId, threadId, messageId);
+  if (!message?.secret || message.secret.superseded) return false;
+  if (phoneSecretSubmissions.has(phoneSecretSubmissionKey(threadId, message.id, message.secret.requestKey))) return false;
+  return resumeSecretCard(botId, threadId, message.id, "dismissed");
+}
+
 function resumeSecretCard(botId: string, threadId: string, messageId: string, outcome: SecretResumeEntry["outcome"]) {
   const message = secretMessage(botId, threadId, messageId);
   if (!message?.secret) return false;
@@ -14707,6 +14787,16 @@ const secureForms = new SecureForms({
     addDetails: (details) => { vaultStore.addDetails(details); },
   },
 });
+setTimeout(() => settleFormsAnsweredInChat({
+  chats: function* () {
+    for (const bot of store.bots) {
+      yield { botId: bot.id, threadId: bot.threadId };
+      for (const task of bot.tasks ?? []) yield { botId: bot.id, threadId: task.threadId };
+    }
+  },
+  tail: (threadId) => store.messagesTail(threadId, SETTLE_TAIL).messages,
+  close: (chat, messageIds) => secureForms.answeredEarlier(chat.botId, chat.threadId, messageIds),
+}), SETTLE_AFTER_START_MS).unref();
 
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
@@ -15636,6 +15726,18 @@ ROUTES.push(createTakeoverRoutes({
   end: endTakeover,
 }));
 ROUTES.push(createSecureFormRoutes({ forms: secureForms }));
+ROUTES.push(createNeedsYouDismissRoute({
+  message: (botId, threadId, messageId) => connectorThread(botId, threadId) ? store.activePath(threadId).find((candidate) => candidate.id === messageId) : undefined,
+  dismiss: {
+    "secure-form": (botId, threadId, message) => secureForms.dismiss(botId, threadId, message.id).ok,
+    secret: (botId, threadId, message) => dismissSecretCard(botId, threadId, message.id),
+    "device-approval": (botId, threadId, message) => Boolean(endDeviceApproval(botId, threadId, message.id, "dismissed")),
+    takeover: (botId, threadId, message) => {
+      const asker = store.bot(botId);
+      return Boolean(asker && endTakeover({ botId: asker.id, threadId, messageId: message.id }, "skipped", takeoverLease.controlKey(asker)));
+    },
+  },
+}));
 ROUTES.push(createVaultRoutes({ vault: vaultStore }));
 ROUTES.push(createVaultCardRoute({ save: saveVaultCard }));
 ROUTES.push(createDogActivityRoutes({
@@ -15947,6 +16049,10 @@ INTERNAL_ROUTES.push(createSwitchAccountRoute({
   timeZone: () => process.env.TZ,
 }));
 startPhases.mark("boot", "routes and dog services");
+const carryAttachments = createAttachmentCarrier();
+function chatAttachments(threadId: string, computer: () => Promise<AttachmentComputer | null>) {
+  return { owned: (name: string) => chatAttachmentPath(join(ATTACHMENTS_DIR, name), ATTACHMENTS_DIR, store.messagesFor(threadId)), computer };
+}
 const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), { syncFolder: assignedJobFolders?.sync });
 const checkComputerJobs = () => void computerJobs.check({
   computer: (botId) => boat.jobComputer(botId),
@@ -15961,6 +16067,7 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   folders: (botId, threadId) => messageFileRootsForThread(botId, threadId).filter((root) => root !== ATTACHMENTS_DIR),
   runs: computerRuns,
   jobs: computerJobs,
+  attachments: (box, _botId, threadId, command) => carryAttachments(command, chatAttachments(threadId, async () => box)),
   ...(Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) > 0 ? { windowMs: Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) } : {}),
   computer: boat.heavyRunBox,
   managedScope: assignedJobFolders?.resolve,
@@ -16904,6 +17011,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             await assignedJobFolders.sync(guest.box, internalSender.id, scope, "hydrate");
             return { cwd, save: () => assignedJobFolders.sync(guest.box, internalSender.id, scope, "checkpoint") };
           } : undefined,
+          attachments: (boxId, command) => carryAttachments(command, chatAttachments(internalCapability.threadId, async () => {
+            const computer = await boat.jobComputer(internalSender.id);
+            return computer.state === "running" && computer.box.computerId === boxId ? computer.box : null;
+          })),
           secureForms: secureForms.desk(internalSender.id, internalCapability.threadId),
           tabs: (boxId, tool) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, boxId, tool),
           vault: vaultItemsFor(internalCapability),
@@ -19496,6 +19607,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               status: 409,
             });
           }
+          if (auth.kind === "session") noteNudge({ groupId: current.id, threadId, text, messages: store.messagesFor(threadId), turnRunning: groupIsWorking(current), helpersRunning: helpersWorkingIn(threadId) });
           const decision = admit("room", {}, { roomWorking: groupIsWorking(current) });
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, text, {
@@ -22073,7 +22185,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 
     if (method === "GET" && path === "/api/health") {
       return json(res, 200, { app: "laterdog", pid: process.pid, static: Boolean(STATIC_DIR), ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}), capabilities: {
-        guardedMessages: 1, rewindForgets: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1,
+        guardedMessages: 1, rewindForgets: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1, notNow: 1,
         ...(sharedWorkspaceFullAccessEnabled() ? { sharedWorkspaceFullAccess: 1 } : {}),
       } });
     }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
+import { helperNoteLine } from "../../shared/helper-note";
 import { api } from "@/lib/api";
 import { backgroundWorkGoing, backgroundWorkRows, type BackgroundRow, type BackgroundStatus } from "@/lib/background-work";
 import { dogCloudTasks, refreshCloudTask, stopCloudTask } from "@/lib/cloud-tasks";
@@ -14,6 +15,7 @@ import { useStoreDispatch } from "@/state/store-selectors";
 
 export interface ChatBackground {
   rows: readonly BackgroundRow[];
+  now: number;
   going: number;
   open(row: BackgroundRow): void;
   stop(row: BackgroundRow): Promise<void>;
@@ -71,6 +73,7 @@ export function useChatBackgroundWork(bot: Pick<Bot, "id" | "threadId" | "tasks"
   }), [bot.id, bot.threadId, bot.waitingOn, bot.work, bot.tasks, threadId, runs, jobs, now]);
   return {
     rows,
+    now,
     going: backgroundWorkGoing(rows),
     open: (row) => {
       const to = row.open;
@@ -100,15 +103,21 @@ function rowTitle(row: BackgroundRow): string {
   return row.title || t(KIND_WORDS[row.kind]);
 }
 
-function BackgroundWorkRow({ row, onOpen, onStop }: { row: BackgroundRow; onOpen: (row: BackgroundRow) => void; onStop: (row: BackgroundRow) => Promise<void> }) {
+export function rowDetail(row: BackgroundRow, now: number): string {
+  const going = row.status === "running" || row.status === "waiting";
+  return (going && helperNoteLine(row.note, now)) || `${t(KIND_WORDS[row.kind])} · ${t(STATUS_WORDS[row.status])}`;
+}
+
+export function BackgroundWorkRow({ row, now, onOpen, onStop }: { row: BackgroundRow; now: number; onOpen: (row: BackgroundRow) => void; onStop: (row: BackgroundRow) => Promise<void> }) {
   const [stop, setStop] = useState<"idle" | "stopping" | "failed">("idle");
   const going = row.status === "running" || row.status === "waiting";
+  const detail = rowDetail(row, now);
   const body = (
     <>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[13px] text-ink">{rowTitle(row)}</span>
-        <span className={cn("truncate text-[11px]", row.status === "needsYou" ? "text-warning" : "text-ink-secondary")}>
-          {`${t(KIND_WORDS[row.kind])} · ${t(STATUS_WORDS[row.status])}`}
+        <span data-background-note={going && row.note ? "" : undefined} title={detail} className={cn("truncate text-[11px]", row.status === "needsYou" ? "text-warning" : "text-ink-secondary")}>
+          {detail}
         </span>
       </span>
       {row.status === "running" && <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin text-ink-tertiary" />}
@@ -148,7 +157,7 @@ export function ChatBackgroundWork({ background, divided }: { background: ChatBa
     <section data-chat-background aria-label={t("backgroundWork.title")} className={cn("flex flex-col gap-1.5 px-2 pb-2 pt-3", divided && "border-t border-hairline/40")}>
       <p className="px-1.5 text-[12px] font-medium text-ink-secondary">{t("backgroundWork.title")}</p>
       <ul className="flex max-h-[220px] flex-col overflow-y-auto">
-        {background.rows.map((row) => <BackgroundWorkRow key={row.id} row={row} onOpen={background.open} onStop={background.stop} />)}
+        {background.rows.map((row) => <BackgroundWorkRow key={row.id} row={row} now={background.now} onOpen={background.open} onStop={background.stop} />)}
       </ul>
     </section>
   );

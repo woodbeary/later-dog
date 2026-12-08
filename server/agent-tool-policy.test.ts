@@ -6,6 +6,7 @@ describe("built-in agent tool read policy", () => {
     expect([...READ_ONLY_AGENT_TOOL_NAMES]).toEqual([
       "execution_advice",
       "list_bots",
+      "check_helpers",
       "account_usage",
       "list_shared_computers",
       "read_phone",

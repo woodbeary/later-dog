@@ -1,5 +1,5 @@
 import type { CloudTaskSummary } from "../../shared/cloud-task";
-import type { NativeActor, NativeRun } from "../../shared/native-runs";
+import type { NativeActor, NativeHelperNote, NativeRun } from "../../shared/native-runs";
 import type { WireTask, WireWaitingOn } from "../../shared/wire";
 import type { WorkState } from "../../shared/work-state";
 import { cloudTaskActive } from "./cloud-tasks";
@@ -24,6 +24,7 @@ export interface BackgroundRow {
   status: BackgroundStatus;
   at: number;
   count?: number;
+  note?: NativeHelperNote;
   open?: BackgroundOpen;
   stop?: BackgroundStop;
 }
@@ -73,6 +74,7 @@ function helperRows(source: BackgroundSource): BackgroundRow[] {
         title: actor.label,
         status,
         at,
+        ...(status !== "finished" && actor.note ? { note: actor.note } : {}),
         open: { to: "work", threadId: run.threadId, runId: run.id },
         ...(stoppable ? { stop: { kind: "actor" as const, threadId: run.threadId, runId: run.id, actorId: actor.id } } : {}),
       });

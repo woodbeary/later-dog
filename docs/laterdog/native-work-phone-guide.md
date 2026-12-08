@@ -6,7 +6,8 @@ The server owns one durable run projection per native turn. Clients read it and 
 
 - Types: `shared/native-runs.ts` (`NativeRun`, `NativeActor`, `NativeActivity`, `NativeRunList`, `NativeRunDetail`).
 - Pure selectors: `shared/native-run-selectors.ts` (`applyNativeRun`, `nativePuppies`, `nativeActorRole`, `actorAncestry`, `nativeReceiptAnchors`, `nativeExecutionComparison`, `NATIVE_PUPPY_LIMIT`). No React, no DOM, no store imports.
-- Manifest: `shared/native-runs.manifest.json` lists the two source files with SHA-256 and the four wire shapes. Regenerate with `node --experimental-strip-types scripts/testing/native-contract-manifest.ts`; `shared/native-run-selectors.test.ts` fails when the manifest is stale.
+- Helper notes: `shared/helper-note.ts` (`helperNoteLine`, `helperNoteAge`), on its own so a screen that only shows a helper's latest note does not carry the selectors.
+- Manifest: `shared/native-runs.manifest.json` lists the three source files with SHA-256 and the four wire shapes. Regenerate with `node --experimental-strip-types scripts/testing/native-contract-manifest.ts`; `shared/native-run-selectors.test.ts` fails when the manifest is stale.
 - Phone recipe: copy exactly the manifest's `sources` into the phone repository's shared folder in one commit, record the manifest beside them, and have the phone's check recompute the hashes. Do not retype the types or edit the copies.
 
 ## Wire

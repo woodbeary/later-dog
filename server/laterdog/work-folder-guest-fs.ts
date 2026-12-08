@@ -7,12 +7,14 @@ import type { RunBox } from "./computer-runs.ts";
 import { folderError } from "./work-folder-namespace.ts";
 import type { FolderScope } from "./work-folder-locations.ts";
 import type { WorkFolderGrant } from "../../shared/work-folder-store.ts";
+import { addedPhases, describePhases, type FolderPhases, type FolderSyncOptions } from "./folder-phases.ts";
+import { watchOpening } from "./folder-opening-watch.ts";
 
 export type FsRequest = { op: string; root: string; path: string; handle?: string; newPath?: string; source?: string; [key: string]: unknown };
 export type FsReply = { ok: boolean; errno?: string; handle?: string; [key: string]: unknown };
 export type FolderMachine = Awaited<ReturnType<typeof engineComputer>>;
 type MountedGuestFolder = { path: string; grant: WorkFolderGrant; aliases?: { name: string; target: string }[]; linkProjects?: string[] };
-export type SyncFolder = (machine: FolderMachine, folder: MountedGuestFolder, action: "hydrate" | "checkpoint") => Promise<void>;
+export type SyncFolder = (machine: FolderMachine, folder: MountedGuestFolder, action: "hydrate" | "checkpoint", options?: FolderSyncOptions) => Promise<FolderPhases | undefined | void>;
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const helperBytes = () => readFile("/app/cloud/bin/laterdog-work-folder-mount");
@@ -113,32 +115,65 @@ export interface GuestFolderAccess {
   checkpoint(): Promise<void>;
 }
 
+export type GuestFolderOpenOptions = {
+  signal?: AbortSignal;
+  stillOpeningEveryMs?: number;
+  computer?: (owner: string, signal?: AbortSignal) => Promise<FolderMachine>;
+  helper?: (machine: FolderMachine, scope: FolderScope) => Promise<{ install: Promise<unknown>; start: () => Promise<GuestFsChannel> }>;
+};
+
+const guestHelper: NonNullable<GuestFolderOpenOptions["helper"]> = async (machine, scope) => {
+  const install = guestBinary(machine.box);
+  return { install, start: async () => new GuestFsChannel(processStreamLink(await machine.stream(), "exec " + quote(await install) + " --stdio --root " + quote(scope.id) + " --directory " + quote(scope.path))) };
+};
+
 export async function openGuestFolder(
   scope: FolderScope, prepare: (computer: string) => Promise<{ folder: MountedGuestFolder; projects: MountedGuestFolder[] }>, sync: SyncFolder,
-  report?: (message: string) => void,
+  report?: (message: string) => void, options: GuestFolderOpenOptions = {},
 ): Promise<GuestFolderAccess> {
+  const { signal } = options;
   const began = performance.now();
   const seconds = (from: number, to: number) => ((to - from) / 1000).toFixed(1);
-  const machine = await engineComputer(scope.owner);
-  const ready = performance.now();
-  if (!machine.box.computerId) throw folderError("ENODEV");
-  const { folder, projects } = await prepare(machine.box.computerId);
-  const prepared = performance.now();
-  let hydrated = prepared, installed = prepared;
-  const hydrate = async () => {
-    for (const project of projects) await sync(machine, project, "hydrate");
-    await sync(machine, folder, "hydrate");
-    hydrated = performance.now();
-  };
-  const [binary] = await Promise.all([guestBinary(machine.box).finally(() => { installed = performance.now(); }), hydrate()]);
-  const channel = new GuestFsChannel(processStreamLink(await machine.stream(), "exec " + quote(binary) + " --stdio --root " + quote(scope.id) + " --directory " + quote(scope.path)));
-  const timeout = setTimeout(() => channel.close("the folder helper did not start in 30 s"), 30_000);
-  try { await channel.ready; }
-  catch (error) {
-    report?.(`Work folder helper for ${scope.path} on ${machine.box.computerId} did not start (${channel.reason ?? "unknown"})`);
-    throw error;
-  } finally { clearTimeout(timeout); }
-  const open = performance.now();
-  report?.(`Work folder ${scope.path} opened on ${machine.box.computerId} in ${seconds(began, open)} s: computer ${seconds(began, ready)} s, access ${seconds(ready, prepared)} s, helper copy ${seconds(prepared, installed)} s, files ${seconds(prepared, hydrated)} s, helper start ${seconds(Math.max(installed, hydrated), open)} s`);
-  return { channel, checkpoint: () => sync(machine, folder, "checkpoint") };
+  const watch = watchOpening(scope.path, report, options.stillOpeningEveryMs);
+  try {
+    const stopped = () => { if (signal?.aborted) throw folderError("ECANCELED"); };
+    const machine = await (options.computer ?? engineComputer)(scope.owner, signal);
+    const ready = performance.now();
+    if (!machine.box.computerId) throw folderError("ENODEV");
+    watch.on(machine.box.computerId, "access");
+    stopped();
+    const { folder, projects } = await prepare(machine.box.computerId);
+    const prepared = performance.now();
+    stopped();
+    let hydrated = prepared, installed = prepared;
+    const phases: (FolderPhases | undefined | void)[] = [];
+    const progress = { signal, onProgress: watch.progress };
+    const hydrate = async () => {
+      for (const project of projects) {
+        watch.phase(`files of ${project.path}`);
+        phases.push(await sync(machine, project, "hydrate", progress));
+      }
+      watch.phase("files");
+      phases.push(await sync(machine, folder, "hydrate", progress));
+      hydrated = performance.now();
+      watch.phase("helper start");
+    };
+    const helper = await (options.helper ?? guestHelper)(machine, scope);
+    await Promise.all([helper.install.finally(() => { installed = performance.now(); }), hydrate()]);
+    stopped();
+    const channel = await helper.start();
+    const timeout = setTimeout(() => channel.close("the folder helper did not start in 30 s"), 30_000);
+    const cancel = () => channel.close("the folder was closed while it was opening");
+    signal?.addEventListener("abort", cancel, { once: true });
+    try { await channel.ready; }
+    catch (error) {
+      report?.(`Work folder helper for ${scope.path} on ${machine.box.computerId} did not start (${channel.reason ?? "unknown"})`);
+      throw error;
+    } finally { clearTimeout(timeout); signal?.removeEventListener("abort", cancel); }
+    const open = performance.now();
+    report?.(`Work folder ${scope.path} opened on ${machine.box.computerId} in ${seconds(began, open)} s: computer ${seconds(began, ready)} s, access ${seconds(ready, prepared)} s, helper copy ${seconds(prepared, installed)} s, files ${seconds(prepared, hydrated)} s${describePhases(addedPhases(phases))}, helper start ${seconds(Math.max(installed, hydrated), open)} s`);
+    return { channel, checkpoint: () => sync(machine, folder, "checkpoint").then(() => undefined) };
+  } finally {
+    watch.stop();
+  }
 }

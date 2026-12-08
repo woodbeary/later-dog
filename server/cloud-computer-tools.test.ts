@@ -103,6 +103,19 @@ describe("cloud computer tools", () => {
     expect(operations).toEqual(["bx_23456789", "saved"]);
   });
 
+  it("answers a command that begins with a long sleep without loading the folder or running it", async () => {
+    const operations: string[] = [];
+    const result = await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "sleep 58; tail -5 /tmp/build.log" } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal,
+      gate: async () => ({ held: false }), assertActive: () => {},
+      workingFolder: async () => { operations.push("loaded"); return { cwd: "/data/project", save: async () => { operations.push("saved"); } }; },
+    }) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("run_on_computer");
+    expect(calls).toEqual([]);
+    expect(operations).toEqual([]);
+  });
+
   it("leaves a dog's own commands and screenshots unwrapped", async () => {
     const { watch, seen } = watching();
     await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "echo hi" } } }, {

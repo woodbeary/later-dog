@@ -3,7 +3,7 @@
 // snapshot (source.licenseText) and is kept at third_party/models-dev/LICENSE.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { MODEL_CATALOG_SCHEMA, catalogStats, containsBrace, packCatalog, trimModelsDevCatalog, unpackCatalog } from "../server/model-catalog/trim.ts";
@@ -128,7 +128,7 @@ async function main() {
   console.log(`  ${serialized.length} bytes, ${gzipSync(serialized).length} gzipped → ${out}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(`model catalog: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

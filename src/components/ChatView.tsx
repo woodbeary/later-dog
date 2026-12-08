@@ -28,7 +28,9 @@ import { myReactions } from "@/lib/reactions";
 import { canReactTo, reactToMessage } from "@/lib/react-to-message";
 import { useSpeech } from "@/lib/tts/useSpeech";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
+import { needsYouWordsKey } from "@/lib/needs-you-words";
 import {
+  api,
   currentTaskBot,
   formatTime,
   openNotificationTarget,
@@ -344,6 +346,18 @@ const Bubble = memo(function Bubble({
     }
     dispatch({ type: "focusMessage", threadId: message.needsYou.threadId, messageId: message.needsYou.messageId });
   };
+  const notNowNeedsYou = async () => {
+    const need = message.needsYou;
+    if (!need) return;
+    try {
+      await api(`/api/bots/${encodeURIComponent(need.botId)}/needs-you/${encodeURIComponent(need.messageId)}/dismiss`, {
+        method: "POST",
+        body: JSON.stringify({ threadId: need.threadId }),
+      });
+    } catch {
+      openNeedsYou();
+    }
+  };
   const attachmentsOnly = !webhookView && !replyTarget && !visibleText.trim() &&
     (user ? hasAttachments : generatedPaths.length + linkedFiles.length > 0);
   const collapsible =
@@ -513,9 +527,14 @@ const Bubble = memo(function Bubble({
           ) : message.needsYou ? (
             <div className="flex min-w-[280px] items-center gap-3" data-needs-you-proxy={message.needsYou.status}>
               <span className="min-w-0 flex-1 truncate">
-                {t(message.needsYou.status === "waiting" ? "chat.needsYou.proxy" : "chat.needsYou.resolved", { name: message.needsYou.botName, label: message.needsYou.label })}
+                {t(needsYouWordsKey(message.needsYou.status), { name: message.needsYou.botName, label: message.needsYou.label })}
               </span>
-              <button type="button" onClick={openNeedsYou} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-accent hover:bg-raised">
+              {message.needsYou.status === "waiting" && (
+                <button type="button" data-needs-you-not-now="" onClick={() => void notNowNeedsYou()} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink">
+                  {t("chat.needsYou.notNow")}
+                </button>
+              )}
+              <button type="button" data-needs-you-open="" onClick={openNeedsYou} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-accent hover:bg-raised">
                 {t("chat.needsYou.open")}
               </button>
             </div>

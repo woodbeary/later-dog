@@ -77,6 +77,8 @@ interface FolderState {
   waking: Promise<boolean> | null;
   computer: Promise<void> | null;
   openedFirst: boolean;
+  recheck: ReturnType<typeof setTimeout> | null;
+  recheckedAt: number;
 }
 
 export interface RunOptions {
@@ -92,6 +94,8 @@ export interface MountGuard {
   checkBack(path: string): Promise<boolean> | null;
   run<T>(path: string, op: () => Promise<T>, options?: RunOptions): Promise<T>;
   wake(path: string, warm?: () => Promise<unknown>): Promise<boolean>;
+  onAnswer(path: string, listener: () => void): () => void;
+  close(): void;
   state(): Array<{ folder: string; running: number; counted: number; waiting: number; downForMs: number; trouble: FolderTrouble | null; streak: number; waking: boolean }>;
 }
 
@@ -198,7 +202,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const stateOf = (folder: string): FolderState => {
     let found = folders.get(folder);
     if (!found) {
-      found = { running: 0, slow: 0, waiting: 0, ops: new Set(), downUntil: 0, trouble: null, streak: 0, downSince: 0, probing: null, waking: null, computer: null, openedFirst: true };
+      found = { running: 0, slow: 0, waiting: 0, ops: new Set(), downUntil: 0, trouble: null, streak: 0, downSince: 0, probing: null, waking: null, computer: null, openedFirst: true, recheck: null, recheckedAt: Number.NEGATIVE_INFINITY };
       folders.set(folder, found);
     }
     return found;
@@ -206,6 +210,47 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const forgetIfQuiet = (folder: string, state: FolderState) => {
     if (state.running || state.slow || state.waiting || state.ops.size || state.trouble || state.probing || state.waking || state.computer || !state.openedFirst) return;
     if (folders.get(folder) === state) folders.delete(folder);
+  };
+  const listeners = new Map<string, Set<() => void>>();
+  let closed = false;
+  const tell = (folder: string) => {
+    const waiting = listeners.get(folder);
+    listeners.delete(folder);
+    for (const listener of waiting ?? []) {
+      try { listener(); } catch (error) { log(`mount guard: a listener for ${folder} failed (${error instanceof Error ? error.message : String(error)})`); }
+    }
+  };
+  const stopRecheck = (state: FolderState) => {
+    if (state.recheck) clearTimeout(state.recheck);
+    state.recheck = null;
+  };
+  const askComputer = async (folder: string): Promise<ComputerState> => {
+    if (!options.computerState) return "unknown";
+    const asked = options.computerState(folder).catch((): ComputerState => "unknown");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<ComputerState>((resolve) => { timer = setTimeout(() => resolve("unknown"), MOUNT_STATE_ASK_MS); timer.unref?.(); });
+    try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
+  };
+  const scheduleRecheck = (folder: string, state: FolderState) => {
+    if (closed || state.trouble === null || state.recheck || folders.get(folder) !== state) return;
+    const at = Math.max(state.downUntil, state.recheckedAt + coolMaxMs);
+    state.recheck = setTimeout(() => {
+      state.recheck = null;
+      void recheck(folder, state).catch((error: unknown) => log(`mount guard: rechecking ${folder} failed (${error instanceof Error ? error.message : String(error)})`));
+    }, Math.max(0, at - now()));
+    state.recheck.unref?.();
+  };
+  const recheck = async (folder: string, state: FolderState) => {
+    if (closed || state.trouble === null || folders.get(folder) !== state) return;
+    if (state.downUntil > now() || state.recheckedAt + coolMaxMs > now()) { scheduleRecheck(folder, state); return; }
+    const computer = await askComputer(folder);
+    if (computer === "asleep" || computer === "gone") {
+      log(`mount guard: ${folder} stops rechecking on its own; its computer is ${computer}`);
+      return;
+    }
+    state.recheckedAt = now();
+    await recovered(folder, state);
+    scheduleRecheck(folder, state);
   };
   const waiters = new Set<{ folder: string; take: () => boolean }>();
   const offer = () => { for (const waiter of waiters) waiter.take(); };
@@ -243,6 +288,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     if (state.streak === 1 || (state.streak & (state.streak - 1)) === 0) {
       log(`mount guard: ${folder} ${said} (${detail}); calls fail fast for ${seconds} s, try ${state.streak}`);
     }
+    scheduleRecheck(folder, state);
   };
   const answered = (folder: string, state: FolderState) => {
     if (state.trouble === null) {
@@ -253,7 +299,10 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     state.trouble = null;
     state.streak = 0;
     state.downUntil = 0;
+    state.recheckedAt = Number.NEGATIVE_INFINITY;
+    stopRecheck(state);
     forgetIfQuiet(folder, state);
+    tell(folder);
   };
   const timed = <T>(work: Promise<T>, limitMs = timeoutMs): Promise<T> => new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(Object.assign(new Error("The folder did not answer in time."), { code: "ETIMEDOUT" })), limitMs);
@@ -309,9 +358,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const classify = async (folder: string, state: FolderState): Promise<FolderTrouble> => {
     if (state.waking || state.computer || !state.openedFirst) return "waking";
     if (!options.computerState) return "down";
-    const asked = options.computerState(folder).catch((): ComputerState => "unknown");
-    const late = new Promise<ComputerState>((resolve) => { const timer = setTimeout(() => resolve("unknown"), MOUNT_STATE_ASK_MS); timer.unref?.(); });
-    return troubleOf(await Promise.race([asked, late]));
+    return troubleOf(await askComputer(folder));
   };
   const guarded = async <T>(folder: string, state: FolderState, op: () => Promise<T>, label = "call", writes = false): Promise<T> => {
     const slot = await acquire(folder, state, writes ? writeSlowMs : slowMs);
@@ -454,6 +501,26 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       });
       state.waking = waking;
       return waking;
+    },
+    onAnswer(path, listener) {
+      const folder = folderOf(path);
+      const state = folder === null ? undefined : folders.get(folder);
+      if (closed || !folder || !state || state.trouble === null) {
+        queueMicrotask(listener);
+        return () => {};
+      }
+      const waiting = listeners.get(folder) ?? new Set<() => void>();
+      waiting.add(listener);
+      listeners.set(folder, waiting);
+      return () => {
+        waiting.delete(listener);
+        if (!waiting.size && listeners.get(folder) === waiting) listeners.delete(folder);
+      };
+    },
+    close() {
+      closed = true;
+      for (const state of folders.values()) stopRecheck(state);
+      listeners.clear();
     },
     state() {
       return [...folders].map(([folder, state]) => ({ folder, running: state.running, counted: [...state.ops].filter((slot) => slot.counted).length, waiting: state.waiting, downForMs: Math.max(0, state.downUntil - now()), trouble: state.trouble, streak: state.streak, waking: state.waking !== null }));

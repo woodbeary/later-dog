@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 const SETUP_STEP =
   /^(Set up job|Run actions\/(checkout|setup-node|cache|download-artifact)|Run pnpm\/action-setup|Run pnpm install|Prepare .*runtime|Let Chrome use its sandbox)/i;
@@ -350,6 +349,6 @@ export function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   process.exitCode = main(process.argv);
 }

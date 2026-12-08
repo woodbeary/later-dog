@@ -237,7 +237,7 @@ export async function main(argv) {
   return report;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+if (import.meta.main) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`task image: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);

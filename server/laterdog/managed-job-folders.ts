@@ -4,6 +4,7 @@ import type { RunBox, SyncRunFolder } from "./computer-runs.ts";
 import { syncComputerWorkFolder } from "./engine-opener.ts";
 import { publishNewChatFolder } from "./chat-folder-on-computer.ts";
 import { noteFolderBusy } from "./folder-busy-diagnostics.ts";
+import { coalesceFolderSyncs } from "./folder-sync-coalesce.ts";
 
 export function managedJobFolders(layout: WorkFolderLayout | null, home: { publicOrigin: string; bootstrapSecret: string } | null, dataDir: string, changing = (_id: string) => false,
   newChat: (botId: string, threadId: string) => boolean = () => false) {
@@ -32,5 +33,5 @@ export function managedJobFolders(layout: WorkFolderLayout | null, home: { publi
     }
   };
   const path = (botId:string, folder:string) => assignedCwd(layout,dataDir,botId,folder)!;
-  return { path, resolve: (botId: string, folder: string) => scopeForPath(layout, dataDir, path(botId,folder), botId), sync };
+  return { path, resolve: (botId: string, folder: string) => scopeForPath(layout, dataDir, path(botId,folder), botId), sync: coalesceFolderSyncs(sync) };
 }
