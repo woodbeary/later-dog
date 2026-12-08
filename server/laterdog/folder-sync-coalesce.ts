@@ -25,11 +25,12 @@ export function coalesceFolderSyncs(sync: SyncRunFolder, waitMs = LANE_WAIT_MS):
     let finished = () => {};
     const turn = new Promise<void>((resolve) => { finished = resolve; });
     lane.tail = turn;
+    const started = { op: Promise.resolve() };
     const op = (async () => {
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([before, new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); timer.unref?.(); })]);
       clearTimeout(timer);
-      if (lane.waiting.get(action) === op) lane.waiting.delete(action);
+      if (lane.waiting.get(action) === started.op) lane.waiting.delete(action);
       try {
         await sync(box, botId, scope, action);
       } finally {
@@ -37,6 +38,7 @@ export function coalesceFolderSyncs(sync: SyncRunFolder, waitMs = LANE_WAIT_MS):
         if (lane.tail === turn && lane.waiting.size === 0 && lanes.get(key) === lane) lanes.delete(key);
       }
     })();
+    started.op = op;
     lane.waiting.set(action, op);
     return op;
   };
