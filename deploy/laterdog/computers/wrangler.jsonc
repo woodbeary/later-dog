@@ -9,7 +9,7 @@
   "triggers": { "crons": ["17 12 * * *"] },
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "cloud.later.dog", "custom_domain": true }],
+  "routes": [{ "pattern": "cloud.later.dog", "custom_domain": true }, { "pattern": "*.laterdog.page/*", "zone_name": "laterdog.page" }],
   "containers": [
     {
       "class_name": "DogComputer",
@@ -68,6 +68,7 @@
   },
   "vars": {
     "IDLE_SLEEP_MINUTES": "10",
+    "PREVIEW_DOMAIN": "laterdog.page",
     "MAX_AWAKE_HOURS": "8",
     "TASK_MACHINES_MAX": "100",
     "POOL_HOSTS_MAX": "40",
