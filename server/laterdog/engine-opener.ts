@@ -13,6 +13,7 @@ import {
 import type { EngineOpener } from "./engine-placement.ts";
 import type { EngineFileRoot } from "./engine-files.ts";
 import { guestFolderDir, type EngineWorkFolder } from "./engine-folder-sync.ts";
+import { folderPhases, type FolderPhases, type FolderSyncOptions } from "./folder-phases.ts";
 
 export type EngineWorkFolders = (input: {
   botId: string;
@@ -111,8 +112,8 @@ export async function syncComputerWorkFolder(
   machine: Awaited<ReturnType<typeof engineComputer>>,
   scope: EngineWorkFolder,
   action: "hydrate" | "checkpoint",
-  signal?: AbortSignal,
-): Promise<void> {
+  { signal, onProgress }: FolderSyncOptions = {},
+): Promise<FolderPhases | undefined> {
   const { box, stream } = machine;
   if (!box.computerId) throw new Error("Missing working folder computer identity");
   const folders = [scope];
@@ -128,7 +129,7 @@ export async function syncComputerWorkFolder(
   }
   const link = processStreamLink(await stream(), relayCommand(relay));
   try {
-    await new Promise<void>((ok, fail) => {
+    return await new Promise<FolderPhases | undefined>((ok, fail) => {
       const abort = () => {
         link.close();
         fail(new Error("Working folder operation was cancelled"));
@@ -144,10 +145,11 @@ export async function syncComputerWorkFolder(
       });
       link.on("line", (line: string) => {
         const frame = JSON.parse(line);
+        if (frame.type === "file_progress") onProgress?.();
         if (frame.type === "ready")
           link.send(JSON.stringify({ type: "guest_folder_once", id: 1, action, workFolders: folders, nativeFolders: nativeFolderToolOn() }));
         if (frame.type === "reply" && frame.id === 1) {
-          if (frame.body?.saved === true) ok();
+          if (frame.body?.saved === true) ok(folderPhases(frame.body.phasesMs));
           else fail(new Error(frame.body?.error || "Working folder synchronization failed"));
         }
       });

@@ -1,5 +1,6 @@
 import { GUEST_FOLDER_TOOL, runFolderCommand } from "./engine-folder-process.ts";
 import { ENGINE_FOLDER_STATE, guestFolderDir, type EngineWorkFolder } from "./engine-folder-sync.ts";
+import { addedPhases, folderPhases } from "./folder-phases.ts";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileAtomic } from "../atomic.ts";
@@ -31,7 +32,9 @@ function folderTool(): string | undefined {
   return TEST_ROOT ? process.env.LATERDOG_ENGINE_FOLDER_TEST_TOOL || undefined : GUEST_FOLDER_TOOL;
 }
 async function syncWorkFolders(action: "hydrate" | "checkpoint") {
-  for (const target of workFolders) await runFolderCommand(action, target, {signal:fileAbort.signal, native:folderTool(), onProgress:()=>{void send({type:"file_progress"}).catch(fail);}, ...(TEST_ROOT ? {entry:process.env.LATERDOG_ENGINE_FOLDER_TEST_CLI,state:folderState} : {})});
+  const receipts = [];
+  for (const target of workFolders) receipts.push(await runFolderCommand(action, target, {signal:fileAbort.signal, native:folderTool(), onProgress:()=>{void send({type:"file_progress"}).catch(fail);}, ...(TEST_ROOT ? {entry:process.env.LATERDOG_ENGINE_FOLDER_TEST_CLI,state:folderState} : {})}));
+  return addedPhases(receipts.map(receipt => folderPhases(receipt.phasesMs)));
 }
 function checkedOutJustNow(): boolean {
   return workFolders.every(target => {
@@ -418,14 +421,14 @@ async function handle(frame: any): Promise<void> {
     case "refresh_folders":
       noteFolderTool(frame);
       if(!child)throw new Error("Cannot refresh a working folder without an active engine");
-      try {await afterCheckpoint(() => checkedOutJustNow() ? Promise.resolve() : syncWorkFolders("hydrate"));await reply(frame.id,{ready:true});}
+      try {await afterCheckpoint(async () => { if (!checkedOutJustNow()) await syncWorkFolders("hydrate"); });await reply(frame.id,{ready:true});}
       catch(error){await reply(frame.id,{error:(error as Error).message});}
       return;
     case "guest_folder_once": {
       if (receiver || child || workFolders.length || !Array.isArray(frame.workFolders) || !["hydrate","checkpoint"].includes(frame.action)) throw new Error("Invalid standalone folder request");
       workFolders = frame.workFolders;
       noteFolderTool(frame);
-      try {await syncWorkFolders(frame.action);await reply(frame.id,{saved:true});}
+      try {const phasesMs=await syncWorkFolders(frame.action);await reply(frame.id,{saved:true,...(phasesMs?{phasesMs}:{})});}
       catch (error) {await reply(frame.id,{error:(error as Error).message});}
       return;
     }
