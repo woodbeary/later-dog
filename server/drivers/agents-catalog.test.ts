@@ -16,7 +16,16 @@ describe("waiting for a cloud computer run", () => {
   it("says one call waits until the run ends, that later.dog keeps a recorded run's computer awake, and never that it sleeps under one", async () => {
     const { availableTools } = await import("./agents-catalog.ts");
     const run = availableTools({ cloudHome: true } as never).find((tool) => tool.name === "run_on_computer")?.description ?? "";
-    expect(run).toContain("Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, up to its 8-hour limit (less on a trial), and may wake you when it ends. Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it.");
+    expect(run).toContain("Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, past its usual 8 hours awake (a trial still sleeps at 8 hours or when its minutes run out; another provider stops a run at 2 hours), and may wake you when it ends.");
+    expect(run).toContain("Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it.");
     expect(run).not.toMatch(/go to sleep|goes to sleep|within 4 minutes|4 more minutes|about 4 minutes/);
+  });
+
+  it("names servers, tunnels and preview links as runs, started in the foreground with a short wait", async () => {
+    const { availableTools } = await import("./agents-catalog.ts");
+    const run = availableTools({ cloudHome: true } as never).find((tool) => tool.name === "run_on_computer")?.description ?? "";
+    expect(run).toContain("anything that must keep running, such as a server, tunnel or preview link");
+    expect(run).toContain('Use outputs "remote" for checks, servers or scratch work');
+    expect(run).toContain("Run a server in the foreground, not through a command that starts it and returns, with wait_minutes 1.");
   });
 });

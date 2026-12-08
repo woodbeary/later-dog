@@ -136,7 +136,7 @@ describe("waiting for a computer job with one call", () => {
     const root = mkdtempSync(join(tmpdir(), "run-wait-window-"));
     mkdirSync(join(root, "site"), { recursive: true });
     const windows: number[] = [];
-    const runs = { record: () => null, run: async (_box: unknown, input: { left: () => number }) => { windows.push(input.left()); return { id: "abcd1234", state: "finished", exitCode: 0, output: "ok", broughtBack: [], skipped: [], sentFiles: 0, sentBytes: 0 }; } } as unknown as ComputerRuns;
+    const runs = { record: () => null, run: async (_box: unknown, input: { left: () => number }) => { windows.push(input.left()); return { id: "abcd1234", state: "finished", exitCode: 0, output: "ok", broughtBack: [], skipped: [], sentFiles: 0, sentBytes: 0 }; }, leftBehind: async () => [] } as unknown as ComputerRuns;
     const computer = async () => ({ box: {} as RunBox });
     const budgets: number[] = [];
     const answer = await handleComputerRun({ botId: "dog", body: { command: "pnpm gate", folder: join(root, "site"), wait_minutes: 30 }, workingFolder: null, allowedRoots: [], home: root, maxWaitMs: waitCapMs("claudeAgent", 10) },

@@ -286,6 +286,9 @@ export function modelNotes(family: ModelFamily): readonly string[] {
   return MODEL_NOTES[family] ?? [];
 }
 
+export const KEEP_SERVING =
+  " Start anything that must stay up after a command (a server, tunnel, watcher or preview link) with run_on_computer, in the foreground, never with exec in the background: only a run keeps the computer awake. When you share a link to it, say how long it stays up. If the person says a link stopped working, check its run, the computer and the address first, tell them why it stopped from what you found, and offer to start it again.";
+
 export function kitPrompt(kit: DogKit | undefined): string {
   if (!kit) return "";
   const have = [

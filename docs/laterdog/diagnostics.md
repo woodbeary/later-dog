@@ -57,6 +57,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | Replies feel slow | `timings`, then `--kind timing. --thread <id>` for one chat |
 | The home stopped answering for a moment | `timings --kind timing.loop-held --count during` |
 | Something on the desktop broke or went blank | `--kind desktop.error` |
+| A link or server a dog shared stopped working | `--kind computer.left-running --thread <id>`, then `--kind job.` for its runs |
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The person keeps asking "well?" or "continue" | `--kind nudge --since 7d --count botId`, then `--kind nudge --thread <id>` for how long each dog was quiet |
@@ -75,6 +76,11 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   the lock has been held for more than ten minutes while others wait.
 - `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
   and how long it ran.
+- `computer.left-running`: a command on a dog's cloud computer returned and left processes running. `via` is `exec`
+  when a plain command left them outside any run, so nothing keeps the computer awake for them and they stop when it
+  sleeps after its idle minutes (10, or 5 on a trial); `via` is `run` when a run finished and left them behind. With
+  `computer`, `count`, the process `names`, the start of the `command` and, for a run, its `runId`. When a link a dog
+  shared from such a command stops answering, check first whether that computer has slept since.
 - `nudge`: the person sent a short ask for news ("well?", "any update?") or to carry on ("continue", "keep going").
   `ask` is `status` or `continue`, `words` what they typed, `quietMs` how long the dog had said nothing,
   `sinceAskMs` how long since their previous message, `dogAsked` whether the dog had just asked them a question,
