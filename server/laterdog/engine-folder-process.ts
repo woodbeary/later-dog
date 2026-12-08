@@ -6,7 +6,7 @@ export const GUEST_FOLDER_TOOL = "/home/dog/.laterdog-engine/work-folders/helper
 export const GUEST_FOLDER_TOOL_OFF = "/home/dog/.laterdog-engine/work-folders/helper-native.off";
 export const FOLDER_TOOL_DOMAIN_FAILURE = 1;
 
-type FolderReceipt = { revision: string; manifest: string; changed: boolean };
+type FolderReceipt = { revision: string; manifest: string; changed: boolean; phasesMs?: unknown };
 type FolderOptions = { entry?: string; state?: string; signal?: AbortSignal; onProgress?: () => void; native?: string };
 type Attempt = { kind: "done"; receipt: FolderReceipt } | { kind: "failed"; error: Error } | { kind: "unusable"; reason: string };
 

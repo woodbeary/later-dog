@@ -6,7 +6,7 @@ import { join } from "node:path";
 const CRATE = join(import.meta.dirname, "..", "..", "home-restore");
 const SAVE_CRATE = join(import.meta.dirname, "..", "..", "home-save");
 
-function cargo(): string {
+export function cargo(): string {
   const candidates = [process.env.CARGO, join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "bin", "cargo"), "cargo"].filter((value): value is string => Boolean(value));
   for (const candidate of candidates) if (spawnSync(candidate, ["--version"]).status === 0) return candidate;
   throw new Error("The restore engine tests need Rust's cargo: install Rust, or set CARGO (and CARGO_HOME, RUSTUP_HOME) to an existing toolchain");
