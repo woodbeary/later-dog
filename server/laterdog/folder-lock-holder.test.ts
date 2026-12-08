@@ -152,6 +152,13 @@ describe("the checkout holder record", () => {
     expect(existsSync(join(dir, CHECKOUT_HOLDER))).toBe(false);
   });
 
+  it("is only a note, so a folder whose record directory is not made yet still checks out, as in the Rust tool", () => {
+    const dir = join(scratch(), "not-made-yet");
+    expect(() => writeHolder(dir, { pid: process.pid, program: "node", action: "locked", startedAt: 0 })).not.toThrow();
+    expect(existsSync(dir)).toBe(false);
+    expect(readHolder(dir)).toBeNull();
+  });
+
   it("is not reported as a live holder when its process is gone", () => {
     const dir = scratch();
     writeHolder(dir, { pid: 4_000_000, program: "node", action: "locked", startedAt: 0 });
