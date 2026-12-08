@@ -9293,7 +9293,7 @@ function sessionResumesExactly(bot: BotRecord, threadId: string, task: NonNullab
   const owner = task.lastInstanceId;
   const record = owner ? task.handedMessages?.[owner] : undefined;
   return Boolean(owner && record?.session !== undefined && record.session === task.resumeCursors[owner] &&
-    (botForThread(bot.id, threadId) ?? bot).modelSelection.instanceId === owner &&
+    onBatteryAccount(botForThread(bot.id, threadId) ?? bot, threadId).modelSelection.instanceId === owner &&
     registry.get(owner)?.adapter.capabilities.strictResume);
 }
 
