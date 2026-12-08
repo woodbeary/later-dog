@@ -8,6 +8,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const NATIVE_CONTRACT_SOURCES = [
   "shared/native-runs.ts",
   "shared/native-run-selectors.ts",
+  "shared/helper-note.ts",
 ] as const;
 
 export const NATIVE_CONTRACT_MANIFEST = "shared/native-runs.manifest.json";
