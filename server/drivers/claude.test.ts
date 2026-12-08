@@ -2598,11 +2598,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_STARTS: starts });
     await instance.adapter.sendTurn({ threadId: "t-pool-helpers", botId: "bot-pool-helpers", text: "Check these notes" });
     await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.text.includes("working now"));
-    notePoolLoss("bot-pool-helpers", "t-pool-helpers", "pool closed the engine: scratch_full");
+    notePoolLoss("bot-pool-helpers", "t-pool-helpers", "pool closed the engine: disk_full");
     const [engine] = readFileSync(starts, "utf8").trim().split("\n").map(Number);
     process.kill(engine!, "SIGKILL");
     expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "exit_before_result" });
-    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when the shared engine machine closed this chat's engine because its scratch space filled up." }));
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest." }));
     expect(poolAvoided("bot-pool-helpers", "t-pool-helpers")).toBe(true);
   });
 

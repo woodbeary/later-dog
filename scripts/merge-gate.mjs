@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { RUST_CRATES } from "./native-toolchains.mjs";
 
 export const SHARDS = 16;
 export const EDGE_DIR = "deploy/laterdog/home";
@@ -32,7 +33,7 @@ export function gateSteps(shards = SHARDS) {
     { name: "edge types", kind: "check", with: "edge", cwd: EDGE_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(EDGE_DIR, "node_modules"), command: PACKAGE_TYPES, ...TYPES_CHECKED },
     {
       name: NATIVE_STEP, kind: "check", with: "edge", platform: "linux", toolchains: ["rust", "go"], command: ["node", "scripts/native-tests.mjs"],
-      expect: [/^native: toolchains rust \S+ and go \S+ match the image$/m, /^native: cargo [1-9]\d* passed, 0 failed, 0 ignored in 3 crates$/m, /^native: go [1-9]\d* passed, 0 failed/m, /^native: folder tool [1-9]\d* passed, 0 failed, 0 skipped in 2 files$/m],
+      expect: [/^native: toolchains rust \S+ and go \S+ match the image$/m, new RegExp(`^native: cargo [1-9]\\d* passed, 0 failed, 0 ignored in ${RUST_CRATES.length} crates$`, "m"), /^native: go [1-9]\d* passed, 0 failed/m, /^native: folder tool [1-9]\d* passed, 0 failed, 0 skipped in 2 files$/m],
       refuse: [/^native: problem: .*$/m],
       summary: /^native: (?:cargo|go|folder tool) \d.*$/gm,
     },

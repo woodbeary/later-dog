@@ -206,7 +206,7 @@ entrypoint. Pool hosts are placed by their own load, outside the task line's cap
 The engine command must start a program installed under `/home/dog/.laterdog-engine/cli/`; the engine's input and
 output are the stream. The stream speaks WebSocket frames: binary frames from the client are the engine's input; binary
 frames to the client start with `1` (output) or `2` (errors); text frames are `{ channel: "attached" }`, `{ channel:
-"exit", code }`, `{ channel: "closed", reason }` (`idle`, `memory`, `scratch_full`, `replaced`, `closed`), and a client
+"exit", code }`, `{ channel: "closed", reason }` (`idle`, `memory`, `disk_full`, `replaced`, `closed`), and a client
 may send `{ channel: "detach" }`.
 
 A stream opened with `?from=N` is numbered, and survives a dropped link with nothing lost, repeated or reordered. The
@@ -250,10 +250,18 @@ port 7171 and keeps one engine per chat warm:
   memory, and before a new engine starts when it would not fit; an engine attached to a stream is never closed. When
   every engine is in a turn, `open` answers 503 `host_full` and the line places the chat elsewhere.
 - **Idle.** An engine nobody is attached to closes after 10 minutes (`POOL_IDLE_SECONDS`).
-- **Limits on an engine's own tools.** Files up to 512 MB each and a scratch folder up to 512 MB (over it, the engine
-  closes with `scratch_full`); every shell command runs through the agent as `bash`, which stops it after 60 seconds or
-  512 MB of memory; package installs are off (`PIP_NO_INDEX`, offline package managers, no sudo). A program an engine
-  starts without a shell is not held to the 60 seconds.
+- **Limits on an engine's own tools.** Files up to 512 MB each and a scratch folder up to 512 MB
+  (`LATERDOG_POOL_SCRATCH_MB`). Every 5 s the agent measures each scratch folder outside its lock. When a folder is over
+  the limit and grew by more than 1 MB since the last check, the agent stops that chat's commands, never its engine.
+  Every process of the chat's user gets `SIGTERM`, and `SIGKILL` at the next check if it is still there, except the
+  engine's own process groups (the relay's, and those of the relay's children) and the agent's shell. The shell that
+  ran the command tells the dog the folder's size and limit, and to delete files or use `run_on_computer`. A command
+  that only reads or deletes files runs to its end. Each stop is a `laterdog pool:` line in the containers logs. When
+  the host's disk has less than `LATERDOG_POOL_DISK_FLOOR_MB` (1024) free, the agent closes the engine with the
+  largest scratch folder (`disk_full`). Every
+  shell command runs through the agent as `bash`, which stops it after 60 seconds or 512 MB of memory; package installs
+  are off (`PIP_NO_INDEX`, offline package managers, no sudo). A program an engine starts without a shell is not held
+  to the 60 seconds.
 
 Measured on Nov 26, 2026 on a throwaway Worker (pool image = task image plus the agent, engine started with no
 sign-in): a pool host answered 12.2 s after the start (7.7 s for the next one); the agent used 0.8 MB of memory; an
