@@ -7,23 +7,29 @@ export const SHARDS = 16;
 export const EDGE_DIR = "deploy/laterdog/home";
 export const CONTROL_PLANE_DIR = "cloudflare/control-plane";
 export const COMPUTERS_DIR = "deploy/laterdog/computers";
+export const SUPERVISOR_DIR = "deploy/laterdog/cloudflare";
 export const SERVER_CHECK_HEAP = "--max-old-space-size=4096";
 export const TYPECHECK = `pnpm exec tsc -b --verbose --force && NODE_OPTIONS=${SERVER_CHECK_HEAP} pnpm exec tsc -p tsconfig.server.json --diagnostics`;
 export const OUTSIDE_WORKSPACE_INSTALL = "pnpm install --ignore-workspace --frozen-lockfile";
+export const PACKAGE_TYPES = ["pnpm", "run", "check", "--diagnostics"];
+export const TYPES_CHECKED = { expect: [/^Files:\s+[1-9]\d*/m], refuse: [/error TS\d+/] };
 export const NATIVE_STEP = "edge native";
 export const PLATFORM_NAMES = { linux: "Linux", darwin: "macOS", win32: "Windows" };
 
 export function gateSteps(shards = SHARDS) {
   return [
     { name: "typecheck", kind: "check", command: ["sh", "-c", TYPECHECK], expect: [/Building project '/, /^Files:\s+[1-9]\d*/m], refuse: [/error TS\d+/] },
+    { name: "evals types", kind: "check", with: "typecheck", command: ["pnpm", "evals:check", "--diagnostics"], ...TYPES_CHECKED },
     { name: "lint", kind: "check", command: ["pnpm", "lint", "--format=json"], expect: [/"number_of_files":\s*[1-9]\d*/], refuse: [/"diagnostics":\s*\[\s*\{/] },
     { name: "electron", kind: "check", command: ["pnpm", "test:electron"], expect: [/^ℹ tests [1-9]/m], refuse: [/^ℹ fail [1-9]/m] },
     { name: "broker", kind: "vitest", command: ["pnpm", "exec", "vitest", "run", "--config", "cloudflare/composio-broker/vitest.config.ts"] },
+    { name: "broker types", kind: "check", with: "broker", command: ["pnpm", "broker:check", "--diagnostics"], ...TYPES_CHECKED },
     { name: "packaged-server", kind: "check", command: ["pnpm", "test:packaged-server"], expect: [/packaged backup worker exported an encrypted archive/] },
     ...Array.from({ length: shards }, (_, index) => ({
       name: `suite ${index + 1}/${shards}`, kind: "vitest", command: ["pnpm", "exec", "vitest", "run", `--shard=${index + 1}/${shards}`],
     })),
     { name: "edge", kind: "vitest", cwd: EDGE_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(EDGE_DIR, "node_modules"), toolchains: ["rust"], command: ["pnpm", "exec", "vitest", "run"] },
+    { name: "edge types", kind: "check", with: "edge", cwd: EDGE_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(EDGE_DIR, "node_modules"), command: PACKAGE_TYPES, ...TYPES_CHECKED },
     {
       name: NATIVE_STEP, kind: "check", with: "edge", platform: "linux", toolchains: ["rust", "go"], command: ["node", "scripts/native-tests.mjs"],
       expect: [/^native: toolchains rust \S+ and go \S+ match the image$/m, /^native: cargo [1-9]\d* passed, 0 failed, 0 ignored in 3 crates$/m, /^native: go [1-9]\d* passed, 0 failed/m, /^native: folder tool [1-9]\d* passed, 0 failed, 0 skipped in 2 files$/m],
@@ -31,7 +37,10 @@ export function gateSteps(shards = SHARDS) {
       summary: /^native: (?:cargo|go|folder tool) \d.*$/gm,
     },
     { name: "control-plane", kind: "vitest", cwd: CONTROL_PLANE_DIR, needs: join(CONTROL_PLANE_DIR, "node_modules"), command: ["pnpm", "exec", "vitest", "run"] },
+    { name: "control-plane types", kind: "check", with: "control-plane", cwd: CONTROL_PLANE_DIR, needs: join(CONTROL_PLANE_DIR, "node_modules"), command: PACKAGE_TYPES, ...TYPES_CHECKED },
     { name: "computers", kind: "vitest", cwd: COMPUTERS_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(COMPUTERS_DIR, "node_modules"), command: ["pnpm", "exec", "vitest", "run"] },
+    { name: "computers types", kind: "check", with: "computers", cwd: COMPUTERS_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(COMPUTERS_DIR, "node_modules"), command: PACKAGE_TYPES, ...TYPES_CHECKED },
+    { name: "supervisor types", kind: "check", cwd: SUPERVISOR_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(SUPERVISOR_DIR, "node_modules"), command: PACKAGE_TYPES, ...TYPES_CHECKED },
   ];
 }
 

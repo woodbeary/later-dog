@@ -25,7 +25,7 @@ export const MACHINE_PREP = [
 ];
 export const WITHOUT_PRIVILEGES = "setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all --";
 
-const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "edge native": 240, "control-plane": 90, computers: 150 };
+const ESTIMATED_SECONDS = { typecheck: 90, "evals types": 20, lint: 15, electron: 20, broker: 10, "broker types": 15, "packaged-server": 45, edge: 150, "edge types": 15, "edge native": 240, "control-plane": 90, "control-plane types": 15, computers: 150, "computers types": 15, "supervisor types": 30 };
 const SUITE_SECONDS = Math.round(7200 / SHARDS);
 
 export function estimatedSeconds(name) {
@@ -96,7 +96,7 @@ export function partScript({ repository, head, main, mergedAt, names, run, part,
     ...(packages.length ? [`sudo -n apt-get update -qq > ../logs/00-packages.log 2>&1 && sudo -n apt-get install -y -qq --no-install-recommends ${packages.join(" ")} >> ../logs/00-packages.log 2>&1 || { tail -20 ../logs/00-packages.log; exit 27; }`] : []),
     ...(toolchains.length ? [`node scripts/native-toolchains.mjs install ${toolchains.join(" ")} > ../logs/00-toolchains.log 2>&1 || { tail -20 ../logs/00-toolchains.log; exit 29; }`, `say "$(grep -E '^(rust|go) .*installed' ../logs/00-toolchains.log | tr '\\n' ';')"`] : []),
   ];
-  const installs = steps.filter((step) => step.install).map((step) => `(cd ${shellQuote(step.cwd)} && ${step.install}) >> ../logs/00-install-more.log 2>&1 || { tail -20 ../logs/00-install-more.log; exit 22; }`);
+  const installs = [...new Set(steps.filter((step) => step.install).map((step) => `(cd ${shellQuote(step.cwd)} && ${step.install}) >> ../logs/00-install-more.log 2>&1 || { tail -20 ../logs/00-install-more.log; exit 22; }`))];
   const env = [
     `LATERDOG_GATE_LOGS="$PWD/../logs"`,
     ...(noBrowser ? ["LATERDOG_GATE_NO_BROWSER=1"] : [`${UI_TESTS_ON}=1`]),
