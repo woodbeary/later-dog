@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_UPLOAD_MAX_BYTES, authorizedState, forgetHomeState, handleState, stateKey, stateOwner, type StateBucket } from "../src/state.ts";
+import { ARCHIVE_UPLOAD_MAX_BYTES, HELD_BY_LOCK_TEXT, authorizedState, forgetHomeState, handleState, stateKey, stateOwner, type StateBucket } from "../src/state.ts";
 
 const CONTAINER = "a".repeat(64);
 
@@ -28,6 +28,19 @@ function memoryBucket(): StateBucket & { objects: Map<string, ArrayBuffer> } {
 }
 
 describe("home state store", () => {
+  it("answers 423 for a restore point a storage lock holds, so the home keeps it without an exception", async () => {
+    const bucket = memoryBucket();
+    const url = "http://state.r2/restore-points/1760000000000.json";
+    await handleState(new Request(url, { method: "PUT", body: "{}" }), bucket, CONTAINER);
+    const locked = { ...bucket, async delete() { throw new Error("delete: The object is locked by the bucket policy. (10069)"); } };
+    const answer = await handleState(new Request(url, { method: "DELETE" }), locked, CONTAINER);
+    expect(answer.status).toBe(423);
+    expect(await answer.text()).toBe(HELD_BY_LOCK_TEXT);
+    expect(bucket.objects.has(`homes/${CONTAINER}/restore-points/1760000000000.json`)).toBe(true);
+    const failing = { ...bucket, async delete() { throw new Error("delete: We encountered an internal error. (10001)"); } };
+    await expect(handleState(new Request(url, { method: "DELETE" }), failing, CONTAINER)).rejects.toThrow("internal error");
+  });
+
   it("keeps each home under its own prefix", () => {
     expect(stateKey(CONTAINER, "http://state.r2/manifest.json")).toBe(`homes/${CONTAINER}/manifest.json`);
     expect(stateKey(CONTAINER, `http://state.r2/blobs/${"b".repeat(64)}`)).toBe(`homes/${CONTAINER}/blobs/${"b".repeat(64)}`);

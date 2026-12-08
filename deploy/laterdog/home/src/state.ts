@@ -13,6 +13,12 @@ const ARCHIVE_BLOB_LIST_PATH = "/archive/blobs/";
 export const ARCHIVE_UPLOAD_MAX_BYTES = 12 * 1024 * 1024;
 const RESTORE_POINT_LIST_PATH = "/restore-points/";
 const CONTAINER_ID = /^[a-f0-9]{16,128}$/;
+const R2_OBJECT_LOCKED = "(10069)";
+export const HELD_BY_LOCK_TEXT = "A storage lock holds this object, so it stays.";
+
+function heldByLock(error: unknown): boolean {
+  return (error instanceof Error ? error.message : String(error)).includes(R2_OBJECT_LOCKED);
+}
 
 export interface StateBucket {
   head(key: string): Promise<unknown | null>;
@@ -102,7 +108,12 @@ export async function handleState(request: Request, bucket: StateBucket, contain
       const watermark = await bucket.head(homePrefix(containerId) + LEGACY_RETENTION);
       if (watermark && !collectible(await bucket.head(key), watermark)) return new Response(null, { status: 204 });
     }
-    await bucket.delete(key);
+    try {
+      await bucket.delete(key);
+    } catch (error) {
+      if (heldByLock(error)) return new Response(HELD_BY_LOCK_TEXT, { status: 423 });
+      throw error;
+    }
     return new Response(null, { status: 204 });
   }
   return new Response("Method not allowed", { status: 405 });
