@@ -96,6 +96,7 @@ it("closes a Secure Form on Not now or when the person answers in chat, and wake
       }, { timeout: 15_000 }).toBe(true);
       return parsed;
     };
+    expect((await api("GET", "/api/health")).body.capabilities).toMatchObject({ notNow: 1 });
     const { bot } = await control(["new-bot", "--name", "Signer"]);
     const thread = bot.activeTaskId as string;
     const task = async () => (await api("GET", "/api/bots?messages=0")).body.bots

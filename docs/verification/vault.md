@@ -25,6 +25,11 @@ LATERDOG_DEV_API_URL=<url> pnpm exec vite --host 127.0.0.1 --port 5294 --strictP
   kit@example.com, which signs in when clicked, and a **Use a different login** link
   that shows the fields with **Save to your vault once it works** ticked under them.
   Nothing on it offers to let Signer use the login without asking.
+- An open form has **Not now** beside **Open**. It settles the card as **Closed for
+  now**, and the forwarded Needs you on any dog it was passed to settles as **Closed**.
+  Typing an answer in the chat instead settles it as **Answered in chat**. The home
+  lists `notNow: 1` in the `GET /api/health` capabilities; the phone shows the button
+  only when its home does.
 - Click the kit@example.com row. The card then reads **Saved login ·
   kit@example.com** and **Typing it in**.
 - Switch Signer to the second task (`POST /api/bots/<dog>/tasks/<task>`). Its form
