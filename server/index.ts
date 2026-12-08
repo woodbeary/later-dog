@@ -133,6 +133,7 @@ import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { bindDiagnostics } from "./laterdog/diagnostics-journal.ts";
+import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
 import { TurnRecords } from "./laterdog/turn-record.ts";
 import { PhoneCrashes } from "./laterdog/phone-crashes.ts";
@@ -9737,6 +9738,7 @@ async function acceptDirectSend(
       if (!store.taskByThread(currentAtStart.id, threadId)) {
         throw Object.assign(new Error("the target task no longer exists"), { status: 409 });
       }
+      if (personPresent) noteNudge({ botId: currentAtStart.id, threadId, text, messages: store.messagesFor(threadId), turnRunning: threadBusy(currentAtStart.id, threadId), helpersRunning: helpersWorkingIn(threadId) });
       if (personPresent) answerTakeoverByTyping(currentAtStart.id, threadId);
       if (personPresent) answerDeviceApprovalsByTyping(threadId);
 
@@ -19496,6 +19498,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               status: 409,
             });
           }
+          if (auth.kind === "session") noteNudge({ groupId: current.id, threadId, text, messages: store.messagesFor(threadId), turnRunning: groupIsWorking(current), helpersRunning: helpersWorkingIn(threadId) });
           const decision = admit("room", {}, { roomWorking: groupIsWorking(current) });
           if (decision.action === "queue") {
             const queued = queueChannelMessage(current.id, threadId, text, {

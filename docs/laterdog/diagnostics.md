@@ -36,7 +36,7 @@ Where reply time goes: first words and finish per engine and model, and each ste
 pnpm diagnostics --since 30d --count cause
 ```
 
-How often each cause came up in a month. `--count kind` tallies kinds and `--count <field>` tallies any field;
+How often each cause came up in a month. `--count kind` tallies kinds, `--count botId` tallies dogs and `--count <field>` tallies any field;
 `--all` reads every entry in the window instead of the newest hundred.
 
 ```bash
@@ -59,6 +59,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | Something on the desktop broke or went blank | `--kind desktop.error` |
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
+| The person keeps asking "well?" or "continue" | `--kind nudge --since 7d --count botId`, then `--kind nudge --thread <id>` for how long each dog was quiet |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
 | A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |
@@ -74,6 +75,11 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   the lock has been held for more than ten minutes while others wait.
 - `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
   and how long it ran.
+- `nudge`: the person sent a short ask for news ("well?", "any update?") or to carry on ("continue", "keep going").
+  `ask` is `status` or `continue`, `words` what they typed, `quietMs` how long the dog had said nothing,
+  `sinceAskMs` how long since their previous message, `dogAsked` whether the dog had just asked them a question,
+  `turnRunning` and `helpersRunning` what was still at work, and `groupId` for a group chat. Many nudges with a long
+  `quietMs` and no `dogAsked` mean a dog that goes quiet while it works.
 - `turn.failed`: a reply that ended in an error, with the account, model, `stopReason`, `errorClass`, how long it ran,
   when its first output came and how many tools it called. Finished and stopped replies are in `timing.reply`.
 - `chat.send-landing`: the phone or the desktop held a sent message under the header and it ended somewhere else, or
