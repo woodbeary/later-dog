@@ -2,12 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { statfs } from "node:fs/promises";
 import { posix } from "node:path";
 import type { DurableFolderRead } from "./work-folder-durable-read.ts";
+import type { ColdLook } from "./cold-views.ts";
 import { safeWorkFolderPath } from "../../shared/work-folder-store.ts";
 import type { FsReply, FsRequest, GuestFolderAccess } from "./work-folder-guest-fs.ts";
 import type { FolderScope } from "./work-folder-locations.ts";
 import { directoryAttr, folderError, WorkFolderNamespace } from "./work-folder-namespace.ts";
 
-type Channel = { scope: FolderScope; access: Promise<GuestFolderAccess>; opened?: GuestFolderAccess; handles: number; writers: number; active: number; timer?: NodeJS.Timeout; dirty: number; saved: number; saving?: Promise<void> };
+type Channel = { scope: FolderScope; access: Promise<GuestFolderAccess>; stop: AbortController; opened?: GuestFolderAccess; handles: number; writers: number; active: number; timer?: NodeJS.Timeout; dirty: number; saved: number; saving?: Promise<void> };
 type ColdCursor = { view: DurableFolderRead; leaf: Awaited<ReturnType<DurableFolderRead["lookup"]>> };
 type Cursor = ColdCursor | { names: string[]; path: string } | { remote: string; channel: Channel; path: string; writable: boolean };
 export const IDLE_CHANNEL_KEPT_MS = 10 * 60_000;
@@ -25,12 +26,12 @@ export class WorkFolderMountRouter {
   private reloading = false;
   private operations = 0;
   private readonly names: WorkFolderNamespace;
-  private readonly open: (scope: FolderScope) => Promise<GuestFolderAccess>;
+  private readonly open: (scope: FolderScope, signal?: AbortSignal) => Promise<GuestFolderAccess>;
   private readonly remove: (scope: FolderScope) => Promise<void>;
   private readonly uid: number;
   private readonly gid: number;
   private readonly report: (message: string) => void;
-  private readonly coldView?: (scope: FolderScope) => Promise<DurableFolderRead | null>;
+  private readonly coldView?: (scope: FolderScope, look?: ColdLook) => Promise<DurableFolderRead | null>;
   private readonly projectedLink?: (scope: FolderScope, inside: string, target: string) => string | null;
   constructor(
     names: WorkFolderMountRouter["names"],
@@ -99,7 +100,8 @@ export class WorkFolderMountRouter {
     if (!channel) {
       const carried = this.unsaved.get(scope.path)?.changes ?? 0;
       this.unsaved.delete(scope.path);
-      const next: Channel = { scope, handles: 0, writers: 0, active: 0, dirty: carried, saved: 0, access: this.open(scope) };
+      const stop = new AbortController();
+      const next: Channel = { scope, handles: 0, writers: 0, active: 0, dirty: carried, saved: 0, stop, access: this.open(scope, stop.signal) };
       this.channels.set(scope.path, next);
       void next.access.then(access => { next.opened = access; }, (error: unknown) => {
         if (this.channels.get(scope.path) === next) this.channels.delete(scope.path);
@@ -253,7 +255,7 @@ export class WorkFolderMountRouter {
     }
     if (!handle && this.storageIsCurrent(scope.path) &&
         (["getattr", "readlink", "opendir"].includes(request.op) || request.op === "open" && (Number(request.flags ?? 0) & (3 | 64 | 512)) === 0)) {
-      const view = await this.coldView?.(scope);
+      const view = await this.coldView?.(scope, { opening: this.channels.has(scope.path) });
       if (view) {
         const leaf = await view.lookup(inside);
         if (!inside && request.op === "getattr") return { ok: true, attr: { ...view.attr(leaf.item), ino: this.attr(request.path).ino } };
@@ -324,8 +326,9 @@ export class WorkFolderMountRouter {
   }
   async close(): Promise<void> {
     const all = [...this.channels.values()];
-    await Promise.all(all.map(channel => this.save(channel)));
-    for (const channel of all) { clearTimeout(channel.timer); (await channel.access).channel.close(); }
+    for (const channel of all) if (!channel.opened && channel.dirty === channel.saved) channel.stop.abort();
+    await Promise.all(all.filter(channel => !channel.stop.signal.aborted).map(channel => this.save(channel)));
+    for (const channel of all) { clearTimeout(channel.timer); await channel.access.then(access => access.channel.close(), () => {}); }
     this.channels.clear();
     this.handles.clear();
   }
