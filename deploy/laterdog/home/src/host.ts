@@ -55,6 +55,7 @@ export const HOME_PORT = 8080;
 const RECORD_KEY = "home";
 const SLOW_SETUP_MS = 3 * 60_000;
 export const BOOT_PORT_TIMEOUT_MS = 20 * 60_000;
+export const STOP_GRACE_MS = 5 * 60_000;
 export const PAIR_WAKE_WAIT_MS = 15_000;
 const BUSY_MEMORY_MS = 10_000;
 const STARTED_KEY = "started-included-key";
@@ -158,7 +159,7 @@ abstract class HomeHost extends base {
   protected booting: Promise<void> | null = null;
   private lastStart: { wake: HomeWake; at: number } | null = null;
   private storedStanding: HomeStanding | null = null;
-  private signalled = false;
+  private signalledAt: number | null = null;
   private serverUp = false;
   protected removed = false;
   private wakers: Wakers = {};
@@ -190,9 +191,9 @@ abstract class HomeHost extends base {
     disk: () => this.ctx.container,
     cold: () => !this.ctx.container?.running && !this.booting && !this.admittedRequests && !this.delivering && !this.outbox.length && !this.answering.size,
     stop: () => {
-      if (this.signalled) return;
-      this.signalled = true;
-      this.ctx.waitUntil(this.stop().catch(error => { this.signalled = false; throw error; }));
+      if (this.signalledAt !== null) return;
+      this.signalledAt = Date.now();
+      this.ctx.waitUntil(this.stop().catch(error => { this.signalledAt = null; throw error; }));
     },
     storage: this.ctx.storage,
     idle: async () => Boolean(this.record && !this.booting && !this.delivering && !this.outbox.length &&
@@ -366,9 +367,16 @@ abstract class HomeHost extends base {
     if (this.cutover.closed()) return;
     this.deleteSchedules("maintain");
     this.deleteSchedules("wakeForRoutine");
-    if (!this.ctx.container?.running || this.signalled) return;
-    this.signalled = true;
-    await this.stop();
+    if (!this.ctx.container?.running) return;
+    if (this.signalledAt === null) {
+      this.signalledAt = Date.now();
+      await this.stop();
+      return;
+    }
+    const waited = Date.now() - this.signalledAt;
+    if (waited < STOP_GRACE_MS) return;
+    console.error(`laterdog home ${this.record?.machineId ?? "unknown"}: still running ${Math.round(waited / 1000)} s after it was asked to stop; ending it`);
+    await this.destroy();
   }
 
   override startAndWaitForPorts(port?: number, options?: MachineWait): Promise<void> {
@@ -1167,7 +1175,7 @@ abstract class HomeHost extends base {
         await this.armMaintenance();
       },
       start: async () => {
-        this.signalled = false;
+        this.signalledAt = null;
         this.serverUp = false;
         await this.ctx.storage.put(ANSWER_KEY, NOT_ANSWERED_YET);
         startedWith = this.ctx.container?.running ? null : await settingsFingerprint(this.envVars);

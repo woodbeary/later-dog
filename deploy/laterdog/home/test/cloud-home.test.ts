@@ -5,7 +5,7 @@ vi.mock("cloudflare:workers", async () => await import("./fake-containers.ts"));
 vi.mock("@cloudflare/containers", async () => await import("./fake-containers.ts"));
 
 const { FAKE_IMAGE, FakeNamespace, resetWorld, world } = await import("./fake-containers.ts");
-const { CloudHomeHost, CloudHomeHostLarge } = await import("../src/host.ts");
+const { CloudHomeHost, CloudHomeHostLarge, STOP_GRACE_MS } = await import("../src/host.ts");
 const { CloudHome } = await import("../src/cloud-home.ts");
 const { default: worker, HomesApi } = await import("../src/index.ts");
 const { homeIdentity } = await import("../src/identity.ts");
@@ -265,6 +265,39 @@ describe("handing a home over from its old computer", () => {
     expect(await setup.home().standing()).toBe("holding");
     expect(await (await visit(owner)).text()).toBe("home CLOUD_HOMES /api/bots");
     expect(world.overlaps).toEqual([]);
+  });
+
+  it("ends an old computer still running long after it was asked to stop, so the new one can take over", async () => {
+    const setup = await onOldClass();
+    const { owner, old, visit, settle, HOMES } = setup;
+    person({ present: true });
+    await visit(owner);
+    await settle();
+    person({ present: false });
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      await setup.home().keepUp();
+      await settle();
+      expect(old.signals).toBe(1);
+
+      clock.mockReturnValue(start + STOP_GRACE_MS - 1_000);
+      await setup.home().keepUp();
+      await settle();
+      expect(old.running).toBe(true);
+      expect(old.signals).toBe(1);
+      expect(setup.next().running).toBe(false);
+
+      clock.mockReturnValue(start + STOP_GRACE_MS);
+      await setup.home().keepUp();
+      await settle();
+      expect(old.running).toBe(false);
+      expect(setup.next().running).toBe(true);
+      expect(await setup.homeOf(HOMES, owner).standing()).toBe("released");
+      expect(world.overlaps).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("takes over a sleeping home at its next visit, since nobody is using it", async () => {
