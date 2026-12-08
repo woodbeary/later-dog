@@ -10,6 +10,7 @@ import type { BotRecord } from "../store.ts";
 import { dispatchInternalRoutes } from "../routes/internal.ts";
 import { createHelperStatusRoute, HELPER_STATUS_PATH } from "../routes/helper-status.ts";
 import { helperReportText, readHelpers, runningHelpers } from "./helper-report.ts";
+import { ENGINE_GONE_ACTIVITY } from "./native-run-closing.ts";
 import { NativeRunProjector } from "./native-run-projector.ts";
 import { ensureNativeRuns, NativeRunStore, type NativeRunDatabase } from "./native-run-store.ts";
 
@@ -100,7 +101,7 @@ describe("the helper report a dog reads with check_helpers", () => {
     expect(helperReportText([], at(40))).toBe("No helpers are running in this chat, and none ended in the last 2 hours.");
   });
 
-  it("drops helpers that ended over 2 hours ago and marks one whose session ended as no longer running", () => {
+  it("drops helpers that ended over 2 hours ago and reports one whose engine ended as stopped", () => {
     const access = helocChat();
     expect(readHelpers(access, "chat", at(200)).map((helper) => helper.label)).toEqual(["Pull every LF IQ result"]);
     const { access: lost, projector } = fixture();
@@ -108,8 +109,9 @@ describe("the helper report a dog reads with check_helpers", () => {
     projector.observe(actor(1, "turn-1", { id: "watch", label: "Watch the quota reset", state: "running" }));
     projector.observe(event(2, "turn-1", { type: "session.exited" }));
     const [watch] = readHelpers(lost, "chat", at(30));
-    expect(watch).toMatchObject({ label: "Watch the quota reset", alive: false, state: "running" });
-    expect(helperReportText([watch!], at(30))).toContain("no longer running: its session ended before it reported back");
+    expect(watch).toMatchObject({ label: "Watch the quota reset", alive: false, state: "stopped", latestNote: ENGINE_GONE_ACTIVITY });
+    expect(helperReportText([watch!], at(30))).toContain('- "Watch the quota reset": stopped; ended');
+    expect(helperReportText([{ ...watch!, state: "running" }], at(30))).toContain("no longer running: its session ended before it reported back");
     expect(lost.read((database) => runningHelpers(database, "chat", at(30)))).toEqual([]);
   });
 
