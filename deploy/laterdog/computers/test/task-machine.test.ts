@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TASK_RETRY_MS, TASK_SAVE_TRIES } from "../src/computer";
 import { MINUTE } from "../src/idle";
 import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
 
@@ -110,6 +111,51 @@ describe("task machines", () => {
     const lines = w.errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("could not be saved"));
     expect(lines.at(-1)).toContain("could not be committed to durable storage: Working folder access renewal returned 401");
     expect(lines.at(-1)).not.toContain("folder-progress");
+  });
+
+  it("retires a machine whose folders could not be saved for a day of tries, keeping a snapshot of its disk", async () => {
+    const w = await world();
+    const ticket = await take(w, "t1");
+    const id = ticket.machine.id;
+    const container = w.containers.get(id)!;
+    container.reply = (cmd) => (cmd.join(" ").includes("flush-all") ? { exitCode: 1, stderr: "The assigned working folder has not been published yet\nWorking folder checkout did not complete\n" } : undefined);
+    await release(w, ticket.id);
+    await settle();
+    for (let step = 0; step < 2 * TASK_SAVE_TRIES && flushes(w, id) < TASK_SAVE_TRIES - 1; step++) {
+      await w.advance(TASK_RETRY_MS);
+      await settle();
+    }
+    expect(flushes(w, id)).toBe(TASK_SAVE_TRIES - 1);
+    expect(container.running).toBe(true);
+    await w.advance(TASK_RETRY_MS);
+    await settle();
+    expect(flushes(w, id)).toBe(TASK_SAVE_TRIES);
+    expect(container.running).toBe(false);
+    expect(container.snapshots).toBe(1);
+    expect((await describeMachine(w, id)).status).toBe(404);
+    const said = w.errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("retired without saving"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(`after ${TASK_SAVE_TRIES} failed saves`);
+    expect(said[0]).toContain("snapshot snapshot-1 of 4096 bytes keeps its disk");
+    expect(said[0]).toContain("The last save said: The assigned working folder could not be committed to durable storage: The assigned working folder has not been published yet");
+  });
+
+  it("retires a machine after a day of failed saves even when its disk cannot be kept", async () => {
+    const w = await world();
+    const ticket = await take(w, "t1");
+    const id = ticket.machine.id;
+    const container = w.containers.get(id)!;
+    container.reply = (cmd) => (cmd.join(" ").includes("flush-all") ? { exitCode: 1 } : undefined);
+    container.failSnapshot = true;
+    await release(w, ticket.id);
+    await w.advance(25 * 60 * MINUTE);
+    await settle();
+    expect(container.running).toBe(false);
+    expect(container.snapshots).toBe(0);
+    expect((await describeMachine(w, id)).status).toBe(404);
+    const said = w.errors.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("retired without saving"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("its disk could not be kept: The snapshot service is busy.");
   });
 
   it("reuses a thread's idle machine for its next turn without starting it again", async () => {

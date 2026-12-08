@@ -1,7 +1,7 @@
 import { readFileSync, renameSync } from "node:fs";
 import { z } from "zod";
 import { writeFileAtomic } from "../atomic.ts";
-import { MAX_RUN_MS, type RunBox, type RunLiveness, type RunStop } from "./computer-runs.ts";
+import { MAX_RUN_MS, type RunBox, type RunLiveness, type RunOutcome, type RunStop } from "./computer-runs.ts";
 import { noteJobFinished, noteJobStarted } from "./job-diagnostics.ts";
 
 const endSchema = z.object({ how: z.enum(["finished", "failed", "asleep", "gone", "stopped", "lost", "overdue"]), exitCode: z.number().int().optional(), stop: z.enum(["gone", "partial", "alive"]).optional(), at: z.number() });
@@ -33,12 +33,17 @@ type Sighting = "asleep" | "gone" | "dead";
 export interface ComputerJobLedger {
   started(job: ComputerJob): void;
   hold(id: string): () => void;
-  ended(id: string): void;
+  ended(id: string, end?: ComputerJobEnd): void;
 }
 
 export function jobEnd(exitCode: number | null, at: number): ComputerJobEnd {
   if (exitCode === null || !Number.isInteger(exitCode)) return { how: "stopped", at };
   return { how: exitCode === 0 ? "finished" : "failed", exitCode, at };
+}
+
+export function runEnd(outcome: Pick<RunOutcome, "state" | "exitCode">, at: number): ComputerJobEnd {
+  if (outcome.exitCode === null && outcome.state === "failed") return { how: "failed", at };
+  return jobEnd(outcome.exitCode, at);
 }
 
 export interface ComputerJobsOptions {
@@ -97,11 +102,12 @@ export class ComputerJobs implements ComputerJobLedger {
     };
   }
 
-  ended(id: string): void {
+  ended(id: string, end?: ComputerJobEnd): void {
     const job = this.#jobs.get(id);
     if (!job) return;
     this.#jobs.delete(id);
     this.#save();
+    if (end && !job.end) noteJobFinished(job, end);
     this.#changed(job.threadId);
   }
 

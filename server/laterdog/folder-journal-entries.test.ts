@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ComputerJobs, type ComputerJob } from "./computer-jobs.ts";
+import { ComputerJobs, runEnd, type ComputerJob } from "./computer-jobs.ts";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import { folderBusyFields, forgetHeldLongNotes, noteFolderBusy } from "./folder-busy-diagnostics.ts";
 import { busyMessage } from "./folder-lock-holder.ts";
@@ -87,6 +87,32 @@ describe("computer job entries in the diagnostics journal", () => {
     expect(started).toEqual({ at: expect.any(String), source: "home", kind: "job.started", botId: "interpreter", threadId: "t1", fields: { id: "abcd1234", program: "node", computerId: "cmp_1" } });
     const [finished] = await entries("job.finished");
     expect(finished).toEqual({ at: expect.any(String), source: "home", kind: "job.finished", botId: "interpreter", threadId: "t1", fields: { id: "abcd1234", program: "node", how: "failed", exitCode: 3, ms: 5_000 } });
+  });
+
+  it("notes job.finished when a call sees its own job end and when Stop ends one, so every started job has an end", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started(job);
+    jobs.ended("abcd1234", runEnd({ state: "finished", exitCode: 0 }, startedAt + 2_500));
+    jobs.started({ ...job, id: "abcd1235", command: "pnpm test" });
+    jobs.ended("abcd1235", runEnd({ state: "failed", exitCode: null }, startedAt + 4_000));
+    jobs.started({ ...job, id: "abcd1236", command: "python3 crawl.py" });
+    jobs.ended("abcd1236", { how: "stopped", stop: "partial", at: startedAt + 9_000 });
+    jobs.started({ ...job, id: "abcd1237", command: "ls" });
+    jobs.ended("abcd1237");
+    expect((await entries("job.started")).map((entry) => entry.fields?.id)).toEqual(["abcd1234", "abcd1235", "abcd1236", "abcd1237"]);
+    expect((await entries("job.finished")).map((entry) => entry.fields)).toEqual([
+      { id: "abcd1234", program: "node", how: "finished", exitCode: 0, ms: 2_500 },
+      { id: "abcd1235", program: "pnpm", how: "failed", exitCode: null, ms: 4_000 },
+      { id: "abcd1236", program: "python3", how: "stopped", exitCode: null, ms: 9_000, stop: "partial" },
+    ]);
+  });
+
+  it("notes a job's end once, even when the ledger saw it finish before the call ended it", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started(job);
+    jobs.finished("abcd1234", { how: "finished", exitCode: 0, at: startedAt + 1_000 });
+    jobs.ended("abcd1234", runEnd({ state: "finished", exitCode: 0 }, startedAt + 2_000));
+    expect(await entries("job.finished")).toHaveLength(1);
   });
 
   it("names a job by its program and never by its arguments", () => {
