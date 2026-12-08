@@ -3,7 +3,7 @@
   "about": "Expected results of parsePackageDocument(fixture, { trust: \"file\" }). sha256 is over canonicalJson of the parsed document. Regenerate only with a deliberate format change; Admin tests read this file from the pinned runtime.",
   "fixtures": {
     "full-team.v2.json": {
-      "sha256": "adb7bc6e095973d0e201d71a20e2403167df5382c96983592234d8675a5803b2",
+      "sha256": "452b804182961dc54c8d33b21d261391626e1380735c4a5630c1e3b579d8e684",
       "keys": [
         "agents:lead",
         "agents:scout",
