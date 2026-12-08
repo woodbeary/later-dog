@@ -1,7 +1,7 @@
 import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native-runs";
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
-import { helperNoteLine } from "../../shared/native-run-selectors";
+import { helperNoteLine } from "../../shared/helper-note";
 import { ageWords, goingWords, lastMovedWords, liveStep, outcomeKindOfTool, stepLabel, stepPhrase, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";

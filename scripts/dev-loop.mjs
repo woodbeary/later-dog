@@ -115,7 +115,7 @@ function run(services) {
   process.on("SIGTERM", stop);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   try {
     const home = chooseHome(process.argv.slice(2));
     const lan = lanAddress();

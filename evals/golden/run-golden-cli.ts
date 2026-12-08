@@ -1,4 +1,3 @@
-import { pathToFileURL } from "node:url";
 import { runGolden } from "./run-golden.ts";
 
 export async function runGoldenCli(args: string[]): Promise<number> {
@@ -27,6 +26,6 @@ export async function runGoldenCli(args: string[]): Promise<number> {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   process.exitCode = await runGoldenCli(process.argv.slice(2));
 }

@@ -3,9 +3,8 @@ import { mkdtemp, readFile, rm, statfs } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { Readable } from "node:stream";
-import { pathToFileURL } from "node:url";
 import { createCloudAutoMove } from "../electron/cloud-auto-move.mjs";
 import { createCloudMove } from "../electron/cloud-move.mjs";
 import { FIXTURE_STARTER_BOT_NAME } from "./control-laterdog.ts";
@@ -329,7 +328,7 @@ async function main() {
   console.log(`trip: ok (${summary.dogs.length} dogs, ${summary.chats} chats)`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   main().then(() => process.exit(0), (error) => {
     console.error(`trip: failed: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

@@ -326,7 +326,7 @@ async function main() {
   else rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(error.message);
     process.exit(1);

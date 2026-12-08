@@ -594,7 +594,7 @@ async function main() {
   if (!controlResultSucceeded(command, result)) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   main().catch((error) => {
     const failure = error instanceof ControlLaterDogError
       ? { ok: false, error: error.message, ...(error.hint ? { hint: error.hint } : {}) }
