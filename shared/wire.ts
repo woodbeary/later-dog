@@ -58,8 +58,6 @@ export type DogColor =
   | "green" | "blue" | "red" | "orange" | "purple" | "cyan" | "pink"
   | "yellow" | "teal" | "coral";
 
-export type DogExpression = string;
-
 export type BotActivity = "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
 
 export interface TaskOpenedBy {
@@ -190,7 +188,6 @@ export interface WireBot {
   soulDrift?: boolean;
   notifications: boolean;
   color: DogColor;
-  mascotExpression?: DogExpression | null;
   mascotBody?: MascotBodyId | null;
   avatarUrl: string | null;
   avatarCrop?: BotAvatarCrop;

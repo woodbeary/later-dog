@@ -30,7 +30,6 @@ describe("team manifests", () => {
           title: "Lead",
           description: "Coordinates the work",
           color: "purple",
-          mascotExpression: "focused",
         },
         {
           id: "bot-b",
@@ -66,7 +65,7 @@ describe("team manifests", () => {
             name: " Ada ",
             title: " Analyst ",
             description: " Checks the evidence ",
-            appearance: { color: "green" },
+            appearance: { color: "green", mascotExpression: "focused" },
             modelSelection: { instanceId: "private-machine" },
             alwaysAllow: ["everything"],
           },
@@ -216,7 +215,7 @@ describe("team manifests", () => {
       name: "Mira",
       title: "Lead",
       description: "Coordinates",
-      appearance: { color: "purple" as const, mascotExpression: "focused" },
+      appearance: { color: "purple" as const },
     };
     const taken = new Set(["mira"]);
     expect(importedMemberProfile(member, taken)).toEqual({
@@ -224,7 +223,6 @@ describe("team manifests", () => {
       title: "Lead",
       description: "Coordinates",
       color: "purple",
-      mascotExpression: "focused",
     });
     expect(importedMemberProfile({ ...member, name: "MIRA" }, taken).name).toBe("MIRA 3");
     expect(importedMemberProfile({ ...member, name: "Scout" }, taken).name).toBe("Scout");

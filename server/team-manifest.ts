@@ -51,7 +51,6 @@ const memberSchema = z.object({
   }).optional(),
   appearance: z.object({
     color: z.enum(COLORS, { error: "is not supported" }),
-    mascotExpression: optionalText(80),
     mascotBody: optionalText(40),
   }),
 });
@@ -95,7 +94,6 @@ export interface TeamManifestMember {
   soul?: string;
   appearance: {
     color: DogColor;
-    mascotExpression?: string;
     mascotBody?: string;
   };
 }
@@ -142,7 +140,6 @@ interface ExportableBot {
   description: string;
   soul?: string;
   color: DogColor;
-  mascotExpression?: string | null;
   mascotBody?: string | null;
 }
 
@@ -168,7 +165,6 @@ export function parseTeamManifest(value: TeamManifestInput): ParsedTeamManifest 
     if (seenKeys.has(member.key)) throw new Error(`Duplicate member key: ${member.key}`);
     seenKeys.add(member.key);
     const appearance: TeamManifestMember["appearance"] = { color: member.appearance.color };
-    if (member.appearance.mascotExpression) appearance.mascotExpression = member.appearance.mascotExpression;
     if (member.appearance.mascotBody) appearance.mascotBody = member.appearance.mascotBody;
     return {
       key: member.key,
@@ -212,7 +208,6 @@ export interface ImportedMemberProfile {
   description: string;
   soul?: string;
   color: DogColor;
-  mascotExpression?: string;
   mascotBody?: MascotBodyId;
 }
 
@@ -228,7 +223,6 @@ export function importedMemberProfile(
     ...(member.soul !== undefined ? { soul: member.soul } : {}),
     color: member.appearance.color,
   };
-  if (member.appearance.mascotExpression) profile.mascotExpression = member.appearance.mascotExpression;
   if (member.appearance.mascotBody) profile.mascotBody = botMascotBody(member.appearance.mascotBody);
   return profile;
 }
@@ -257,7 +251,6 @@ export function createTeamManifest(team: ExportableTeam, bots: ExportableBot[]):
     if (!bot) throw new Error(`Dog ${id} no longer exists`);
     const key = memberKey(bot.name, index, usedKeys);
     const appearance: TeamManifestMember["appearance"] = { color: bot.color };
-    if (bot.mascotExpression) appearance.mascotExpression = bot.mascotExpression;
     if (bot.mascotBody) appearance.mascotBody = bot.mascotBody;
     return {
       key,

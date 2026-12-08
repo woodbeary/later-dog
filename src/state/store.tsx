@@ -342,7 +342,6 @@ export interface Bot {
   soulDrift?: boolean;
   notifications: boolean;
   color: DogColor;
-  mascotExpression?: string | null;
   mascotBody?: MascotBodyId | null;
   avatarUrl?: string | null;
   avatarCrop?: BotAvatarCrop;
@@ -1931,9 +1930,7 @@ function baseReducer(state: AppState, action: Action): AppState {
       };
     }
     case "updateBot": {
-      const mascotChanged =
-        Object.prototype.hasOwnProperty.call(action.patch, "color") ||
-        Object.prototype.hasOwnProperty.call(action.patch, "mascotExpression");
+      const mascotChanged = Object.prototype.hasOwnProperty.call(action.patch, "color");
       const animated = mascotChanged
         ? withMascotMotion(state, action.botId, "customize")
         : state;

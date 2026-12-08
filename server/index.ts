@@ -20028,7 +20028,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const { toolScope: _toolScope, ...ordinary } = settings;
         store.patchBot(bot.id, {
           ...ordinary, name: bot.name, section, modelSelection: bot.modelSelection,
-          mascotExpression: ordinary.mascotExpression ?? undefined,
           avatarUrl: ordinary.avatarUrl || undefined,
           computer: ordinary.computer === undefined ? bot.computer : ordinary.computer ?? undefined, cwd: checkedCwd.cwd ?? undefined,
           peers: ordinary.peers ?? undefined, mcpServers: ordinary.mcpServers ?? undefined,
@@ -20314,7 +20313,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           else section = trimmed;
         }
       }
-      for (const key of ["unread", "cloudBackend", "color", "mascotExpression", "mascotBody", "pinned", "hidden"] as const) {
+      for (const key of ["unread", "cloudBackend", "color", "mascotBody", "pinned", "hidden"] as const) {
         if (body[key] !== undefined) patch[key] = body[key];
       }
       if (body.hidden === false && dogRests.get(m[1])) restoreDog(m[1], true);

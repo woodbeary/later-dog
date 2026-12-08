@@ -61,7 +61,7 @@ export function dogIn(state: Pick<AppState, "bots">, botId: string): Bot | undef
 }
 
 const drawnDog = (bot: Bot) =>
-  [bot.id, bot.name, bot.hidden, bot.color, bot.mascotBody, bot.mascotExpression, bot.avatarUrl, bot.avatarCrop, bot.avatarZoom, bot.avatarFocusX, bot.avatarFocusY].join("\u0001");
+  [bot.id, bot.name, bot.hidden, bot.color, bot.mascotBody, bot.avatarUrl, bot.avatarCrop, bot.avatarZoom, bot.avatarFocusX, bot.avatarFocusY].join("\u0001");
 
 export function sameDrawnDogs(left: readonly Bot[], right: readonly Bot[]): boolean {
   return left === right || (left.length === right.length && left.every((bot, index) => bot === right[index] || drawnDog(bot) === drawnDog(right[index]!)));

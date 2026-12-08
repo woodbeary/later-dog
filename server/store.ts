@@ -18,6 +18,7 @@ import { dogFiles, workspaceDir } from "./workspace.ts";
 import { dogFoldersMounted } from "./laterdog/dog-mounts.ts";
 import type { Destination } from "./surface.ts";
 import { retirePlaces } from "./laterdog/places.ts";
+import { dropRetiredDogFields } from "./laterdog/retired-dog-fields.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
 import { chatContext } from "./laterdog/chat-context-window.ts";
 import { pickBotName } from "./names.ts";
@@ -48,7 +49,7 @@ export type {
   SecretRequestCardData, Surface, TaskClosedBy, TaskOpenedBy, TaskUsage,
 } from "../shared/wire.ts";
 export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
-export type { InstalledPlaybook, InstalledPackageMetadata, DogColor, DogExpression } from "../shared/wire.ts";
+export type { InstalledPlaybook, InstalledPackageMetadata, DogColor } from "../shared/wire.ts";
 
 
 export type Message = WireMessage;
@@ -594,6 +595,7 @@ export class Store {
         botsMigrated = true;
       }
       if (retirePlaces(b)) botsMigrated = true;
+      dropRetiredDogFields(b);
       if (b.autoStartVps !== undefined && b.autoStartVps !== true && b.autoStartVps !== false) {
         delete b.autoStartVps;
         botsMigrated = true;
@@ -1703,7 +1705,7 @@ export class Store {
     profile: Partial<
       Pick<
         BotRecord,
-        "name" | "title" | "description" | "soul" | "color" | "mascotExpression" | "mascotBody" | "modelSelection" | "section" | "cwd" | "visibility" | "toolScope"
+        "name" | "title" | "description" | "soul" | "color" | "mascotBody" | "modelSelection" | "section" | "cwd" | "visibility" | "toolScope"
       >
     > = {},
     opts: {
@@ -1726,7 +1728,6 @@ export class Store {
       soulHash: soulHash(profile.soul ?? ""),
       notifications: true,
       color: profile.color ?? COLORS[this.bots.length % COLORS.length],
-      ...(profile.mascotExpression ? { mascotExpression: profile.mascotExpression } : {}),
       ...(profile.mascotBody ? { mascotBody: profile.mascotBody } : {}),
       ...(profile.visibility && profile.visibility !== "everyone" ? { visibility: structuredClone(profile.visibility) } : {}),
       ...(toolScope.scope ? { toolScope: toolScope.scope } : {}),

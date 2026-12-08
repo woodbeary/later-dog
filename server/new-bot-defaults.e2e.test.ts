@@ -18,12 +18,12 @@ it("applies independent creation templates through the real isolated HTTP routes
       warnings: [], text: "---\nname: fixture-skill\ndescription: Synthetic\n---\nFixture instructions." };
     const defaults = {
       profile: { name: "", title: "Template", description: "Description", soul: "Standing instructions",
-        notifications: false, computer: "off", approvalMode: "ask", mascotExpression: null },
+        notifications: false, computer: "off", approvalMode: "ask" },
       memory: { "MEMORY.md": "Synthetic default memory" }, skills: [skill],
       routines: [{ name: "Review", prompt: "Review status", enabled: false,
         schedule: { type: "daily", time: "09:00", weekdays: [1] } }],
     };
-    await api("PATCH", "/api/config", { newBotDefaults: defaults });
+    await api("PATCH", "/api/config", { newBotDefaults: { ...defaults, profile: { ...defaults.profile, mascotExpression: null } } });
     expect((await api("GET", "/api/bots")).bots).toEqual(original);
     expect((await api("GET", "/api/bot-defaults")).defaults).toEqual(defaults);
     const first = (await api("POST", "/api/bots", {}, 201)).bot;

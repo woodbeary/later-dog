@@ -246,7 +246,7 @@ describe("creating a bot from a preset", () => {
 describe("sharing my New bot defaults as a preset", () => {
   const defaults = (overrides: Partial<NewBotDefaults> = {}): NewBotDefaults => ({
     profile: {
-      name: "Sky", title: "Support", description: "Answers customers.", soul: "Be kind.\n", color: "blue", mascotExpression: "happy",
+      name: "Sky", title: "Support", description: "Answers customers.", soul: "Be kind.\n", color: "blue",
       modelSelection: { instanceId: "claude", model: "opus" }, computer: "local", cwd: "/Users/me/secret", approvalMode: "full",
       alwaysAllow: ["Bash(*)"], peers: ["x"], composio: true, browser: true,
       browserProfile: "work", mcpServers: ["crm"], section: "Support", approvePeerComms: true, parkDirectMessages: true, avatarCrop: "rounded",
@@ -265,7 +265,7 @@ describe("sharing my New bot defaults as a preset", () => {
     expect(built.value!.preset).toEqual({
       key: "new-bot-defaults", name: "Support agent", description: "Kind and precise.",
       bot: { name: "Sky", title: "Support", description: "Answers customers.", soul: "Be kind.\n",
-        appearance: { color: "blue", mascotExpression: "happy", avatar: { mime: "image/png", data: PNG, crop: "rounded" } } },
+        appearance: { color: "blue", avatar: { mime: "image/png", data: PNG, crop: "rounded" } } },
       skills: ["follow-up"],
       seed: { memory: { "MEMORY.md": "- Customers first.\n", "memory/tone.md": "Warm.\n" } },
     });

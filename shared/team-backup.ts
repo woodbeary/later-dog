@@ -85,7 +85,6 @@ const backupSchema = z.object({
       error: "standing instructions must be at most 24000 bytes",
     }).optional(),
     color,
-    mascotExpression: z.string().max(80).optional(),
     mascotBody: z.string().max(40).optional(),
     chiefOfStaff: z.boolean(),
     hidden: z.boolean(),
