@@ -9,7 +9,6 @@ import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserBundlePaths, browserBundleSpec } from "../server/browser-bundle-release.ts";
 import { executableTarget } from "./executable-target.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const BROWSER_LICENSE_FILES = [
   "agent-browser-LICENSE.txt", "LICENSE-axe-core.txt", "LICENSE-axe-core-THIRD-PARTY.txt", "README.md",
@@ -187,6 +186,6 @@ export async function stageBrowserTarget(root, target, { cacheDirectory = proces
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   for (const target of targetsForPreparation(parsePrepareBrowserArgs(process.argv.slice(2)))) await stageBrowserTarget(sourceRoot, target);
 }

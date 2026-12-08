@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { MODEL_CATALOG_SCHEMA, catalogStats, containsBrace, packCatalog, trimModelsDevCatalog, unpackCatalog } from "../server/model-catalog/trim.ts";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const SNAPSHOT_PATH = join(root, "server", "model-catalog", "models-dev.snapshot.json");
@@ -129,7 +128,7 @@ async function main() {
   console.log(`  ${serialized.length} bytes, ${gzipSync(serialized).length} gzipped → ${out}`);
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(`model catalog: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

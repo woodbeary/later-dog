@@ -2,7 +2,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restartPolicy } from "./restart.ts";
-import { startedDirectly } from "./started-directly.ts";
 
 export function superviseServer(start: () => ChildProcess, options: { signals?: Pick<NodeJS.Process, "on" | "off">; now?: () => number } = {}): Promise<number> {
   const signals = options.signals ?? process, now = options.now ?? Date.now;
@@ -30,7 +29,7 @@ export function superviseServer(start: () => ChildProcess, options: { signals?: 
   });
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const server = join(dirname(fileURLToPath(import.meta.url)), "index.js");
   void superviseServer(() => spawn(process.execPath, [server], { stdio: "inherit" })).then((code) => { process.exitCode = code; });
 }

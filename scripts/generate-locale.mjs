@@ -12,7 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const LOCALES_DIR = join(dirname(SCRIPT_PATH), "..", "src", "locales");
@@ -382,7 +381,7 @@ export function main(argv = process.argv.slice(2)) {
   console.error(`wrote ${outFile}; review every changed string and register new locale "${code}" in src/locales/index.ts`);
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   try {
     main();
   } catch (error) {

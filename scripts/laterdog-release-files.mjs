@@ -3,7 +3,6 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { UPDATE_FEED_FIELD } from "../electron/update-feed.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const FIRST_SELF_UPDATING_VERSION = "0.3.3";
 export const FIRST_DEVELOPER_ID_VERSION = "0.3.11";
@@ -157,4 +156,4 @@ function main() {
   }
 }
 
-if (startedDirectly(import.meta.url)) main();
+if (import.meta.main) main();

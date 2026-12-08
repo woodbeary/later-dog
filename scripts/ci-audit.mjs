@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { startedDirectly } from '../server/started-directly.ts';
 
 const SETUP_STEP =
   /^(Set up job|Run actions\/(checkout|setup-node|cache|download-artifact)|Run pnpm\/action-setup|Run pnpm install|Prepare .*runtime|Let Chrome use its sandbox)/i;
@@ -350,6 +349,6 @@ export function main(argv) {
   return 0;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = main(process.argv);
 }

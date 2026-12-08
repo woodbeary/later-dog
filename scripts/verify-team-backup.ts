@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { launchVerificationServer, runControlLaterDog } from "./control-laterdog.ts";
 import { request } from "./mcp-server.ts";
 import { parseTeamBackup } from "../shared/team-backup.ts";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export async function verifyTeamBackup(report: (event: unknown) => void = () => {}) {
   const fixture = await launchVerificationServer();
@@ -92,7 +91,7 @@ export async function verifyTeamBackup(report: (event: unknown) => void = () => 
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   verifyTeamBackup((event) => console.log(JSON.stringify(event))).catch((error) => {
     console.error(error);
     process.exitCode = 1;

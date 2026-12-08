@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENGINE_FOLDER_STATE, FOLDER_GONE_EXIT, FolderGone, guestFolderDir, retireEmptyGuestFolder, syncFolder, type EngineWorkFolder } from "./engine-folder-sync.ts";
 import { busyMessage, CHECKOUT_LOCK, checkoutLockArgs, holderNow, LOCK_CONFLICT_EXIT, liveHolder, lockTrySeconds, removeHolder, writeHolder } from "./folder-lock-holder.ts";
-import { startedDirectly } from "../started-directly.ts";
 
 const entry = fileURLToPath(import.meta.url);
 
@@ -130,7 +129,7 @@ async function lockedSync(action: string, path: string, state: string, input: st
   process.stdout.write(JSON.stringify(result) + "\n");
 }
 
-if (startedDirectly(import.meta.url))
+if (import.meta.main)
   void main().catch((e: Error) => {
     console.error(e.message);
     process.exitCode = e instanceof FolderGone ? FOLDER_GONE_EXIT : 1;

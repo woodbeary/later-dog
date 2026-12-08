@@ -2,7 +2,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const count = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0);
 
@@ -173,6 +172,6 @@ export function main(argv) {
   return 0;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

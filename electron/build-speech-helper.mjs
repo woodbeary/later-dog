@@ -3,7 +3,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const electronDir = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.dirname(electronDir);
@@ -92,7 +91,7 @@ export async function buildSpeechHelper() {
   );
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   try {
     await buildSpeechHelper();
   } catch (error) {

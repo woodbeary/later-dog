@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { connect } from "node:tls";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const API_BASE = "https://api.cloudflare.com/client/v4";
 const PROXY_TYPES = new Set(["A", "AAAA", "CNAME"]);
@@ -605,6 +604,6 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, write =
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2));
 }

@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONTAINER = path.join(ROOT, "deploy/laterdog/computers/container");
@@ -105,7 +104,7 @@ export async function main(argv) {
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`box image: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);

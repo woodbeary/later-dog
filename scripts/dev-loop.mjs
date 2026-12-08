@@ -4,7 +4,6 @@ import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEV_DIR, MY_HOME_SESSION } from "./dev-connect.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 export const LOG_DIR = join(DEV_DIR, "logs");
@@ -116,7 +115,7 @@ function run(services) {
   process.on("SIGTERM", stop);
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   try {
     const home = chooseHome(process.argv.slice(2));
     const lan = lanAddress();

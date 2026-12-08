@@ -12,7 +12,6 @@ import {
 } from "./laterdog/home-health-log.ts";
 import { listenForArchiveOwnership } from "./laterdog/archive-descriptors.ts";
 import { keepRunningPolicy } from "./restart.ts";
-import { startedDirectly } from "./started-directly.ts";
 
 const SERVICE_USER = "dog";
 const SECRETS_FD = 3;
@@ -193,7 +192,7 @@ export function startCloudHome(env: NodeJS.ProcessEnv = process.env) {
   process.on("SIGINT", () => asked("SIGINT"));
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   try { startCloudHome(); } catch (error) {
     console.error(`Cloud home startup failed: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

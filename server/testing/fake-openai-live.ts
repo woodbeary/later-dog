@@ -2,7 +2,6 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
-import { startedDirectly } from "../started-directly.ts";
 
 export interface FakeLiveSession {
   id: string;
@@ -233,7 +232,7 @@ export async function startFakeOpenAiLive(options: { port?: number; closeOnReque
   };
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const fake = await startFakeOpenAiLive({ port: Number(process.argv[2]) || 0 });
   process.stdout.write(`${fake.url}\n`);
 }

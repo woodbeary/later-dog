@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const SERVER_PART = "/Contents/Resources/server/";
 export const HASHED_UI_PART = "/Contents/Resources/ui/assets/";
@@ -35,7 +34,7 @@ export function acceptedFrom(value) {
   return (value ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const [previousFile, currentFile] = process.argv.slice(2);
   if (!previousFile || !currentFile) {
     console.error("Usage: node scripts/release-file-list.mjs <previous release file list> <new app file list>");

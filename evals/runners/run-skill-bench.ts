@@ -1,7 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../../server/started-directly.ts";
 import { z } from "zod";
 import {
   assertionSchema,
@@ -295,6 +294,6 @@ async function main(): Promise<number> {
   return errors === 0 ? 0 : 1;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

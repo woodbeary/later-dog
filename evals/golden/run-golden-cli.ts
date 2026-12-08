@@ -1,4 +1,3 @@
-import { startedDirectly } from "../../server/started-directly.ts";
 import { runGolden } from "./run-golden.ts";
 
 export async function runGoldenCli(args: string[]): Promise<number> {
@@ -27,6 +26,6 @@ export async function runGoldenCli(args: string[]): Promise<number> {
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await runGoldenCli(process.argv.slice(2));
 }

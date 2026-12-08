@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -236,7 +235,7 @@ async function main() {
   process.exitCode = 2;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   main().catch((error) => {
     process.stderr.write(`dev home: ${error.message}\n`);
     process.exitCode = 1;

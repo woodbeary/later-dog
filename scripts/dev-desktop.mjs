@@ -9,7 +9,6 @@ import { describeVariant, LIVE_DATA_ENV, LIVE_DATA_FLAG, ownedPorts } from "../e
 import { missingDependencies } from "./dev-app.mjs";
 import { READY_PATH } from "./dev-home-proxy.mjs";
 import { safeTarget, scriptEnvironment } from "./dev-safe.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -209,7 +208,7 @@ export async function runDesktop(plan, { spawnProcess = spawn, assertPorts: chec
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   try {
     if (process.argv.includes(LIVE_DATA_FLAG) || process.argv.length > 2) throw new Error("Run pnpm dev:desktop without live-data flags or extra arguments.");
     const absent = missingDependencies(projectRoot);

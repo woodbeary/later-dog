@@ -8,7 +8,6 @@ import { claudeCustomEndpoint, deferRareToolsFor } from "../server/laterdog/defe
 import { dogGuidance } from "../server/laterdog/dog-guidance.ts";
 import { agentsServerLaunch } from "../server/laterdog/tool-loading.ts";
 import { PROOF_CALLS_FILE, proofTools } from "../server/testing/proof-agents-server.ts";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const PROOF_SERVER = fileURLToPath(new URL("../server/testing/proof-agents-server.ts", import.meta.url));
 const RUN_TIMEOUT_MS = 300_000;
@@ -219,7 +218,7 @@ function option(args: string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const args = process.argv.slice(2);
   const models = (option(args, "--models") ?? "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",").map((model) => model.trim()).filter(Boolean);
   const out = resolve(option(args, "--out") ?? mkdtempSync(join(tmpdir(), "laterdog-rare-proof-out-")));

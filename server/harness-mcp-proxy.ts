@@ -1,7 +1,6 @@
 
 import { MCP_TOKEN_ENV, MCP_TOKEN_FILE_ENV, tokenFromEnv } from "./laterdog/comms-token-file.ts";
 import { MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, MAX_PENDING, failure, harnessMcpRequest, parseHarnessMcpKind, type HarnessMcpKind, type RpcId } from "./harness-mcp-request.ts";
-import { startedDirectly } from "./started-directly.ts";
 
 export { harnessMcpRequest, type HarnessMcpKind } from "./harness-mcp-request.ts";
 
@@ -44,7 +43,7 @@ function run(kind: HarnessMcpKind): void {
   });
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const kind = parseHarnessMcpKind(process.argv[2]);
   if (!kind) {
     process.stderr.write("usage: harness-mcp-proxy browser|computer\n");

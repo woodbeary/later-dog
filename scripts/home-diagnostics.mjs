@@ -1,6 +1,5 @@
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { readSession } from "./dev-home-proxy.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const PAGE_LIMIT = 500;
 export const MAX_PAGES = 40;
@@ -238,7 +237,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   if (process.argv.includes("--help")) {
     process.stdout.write(`${USAGE}\n`);
   } else {

@@ -1,4 +1,3 @@
-import { startedDirectly } from "../server/started-directly.ts";
 
 const RELEASE_EVENTS = new Set(["push", "merge_group", "workflow_dispatch"]);
 export const POLL_MS = 60_000;
@@ -98,7 +97,7 @@ export function githubApi({ token, repository, apiUrl = "https://api.github.com"
   };
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const { GH_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL, SHA, VERSION } = process.env;
   if (!GH_TOKEN || !GITHUB_REPOSITORY || !/^[0-9a-f]{40}$/.test(SHA ?? "") || !/^\d+\.\d+\.\d+$/.test(VERSION ?? "")) {
     console.error("::error::release-ci needs GH_TOKEN, GITHUB_REPOSITORY, a full SHA and an X.Y.Z VERSION");

@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, applicationName, deployVerdict, personMessages, rolloutOf } from "./live-deploy-verdict.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -150,7 +149,7 @@ export async function main(argv) {
   return new Promise((resolve) => child.on("exit", (code) => resolve(code ?? 1)));
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   main(process.argv.slice(2)).then((code) => process.exit(code), (error) => {
     process.stderr.write(`live deploy: ${error.message}\n`);
     process.exit(1);

@@ -3,7 +3,6 @@ import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { DEV, VARIANT_FIELD, describeVariant } from "../electron/app-variant.mjs";
 import { fileDigest, macUpdateYaml } from "./laterdog-release-files.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const DEV_RELEASE_TAG = "dev-latest";
 export const DEV_BUILDER_CONFIG = "electron-builder.dev.yml";
@@ -91,4 +90,4 @@ function main() {
   }
 }
 
-if (startedDirectly(import.meta.url)) main();
+if (import.meta.main) main();

@@ -1,7 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { startedDirectly } from "../../../server/started-directly.ts";
 import { goldenExportSchema, redactThread } from "./redact-thread.ts";
 
 const USAGE = "usage: node --experimental-strip-types evals/golden/redact/redact-cli.ts --input export.json --out evals/golden/scenarios/<id>.json";
@@ -32,6 +31,6 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../../server/started-directly.ts";
 import { scenarioSchema, type Scenario } from "../types.ts";
 import { writeReport } from "../reports/write-report.ts";
 import { runScenario } from "./run-scenario.ts";
@@ -68,6 +67,6 @@ async function main(): Promise<number> {
   return results.every((result) => result.pass) ? 0 : 1;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

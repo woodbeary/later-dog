@@ -6,7 +6,6 @@ import { selectCiScope } from "./ci-scope.mjs";
 import { BASE, gateSteps, judgeStep, readReport, runStep } from "./merge-gate.mjs";
 import { loadShardWeights, planShards } from "./testing/duration-sequencer.ts";
 import { parseVitestJson } from "./testing/update-shard-weights.mjs";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const GUARD_TESTS = ["scripts/no-comments.test.ts", "scripts/brand-links.test.ts"];
 export const TEST_BUDGET_SECONDS = 90;
@@ -359,7 +358,7 @@ async function main() {
   process.exit(outcome.code);
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(`pr-check: ${error instanceof Error ? error.stack : String(error)}`);
     process.exit(1);

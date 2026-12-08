@@ -9,7 +9,6 @@ import { createCloudAutoMove } from "../electron/cloud-auto-move.mjs";
 import { createCloudMove } from "../electron/cloud-move.mjs";
 import { FIXTURE_STARTER_BOT_NAME } from "./control-laterdog.ts";
 import { launchBackupFixture } from "./verify-workspace-backup.ts";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const TRIP_SECONDS = 180;
 export const TRIP_DOGS = [FIXTURE_STARTER_BOT_NAME, "Trip Planner", "Trip Writer"];
@@ -329,7 +328,7 @@ async function main() {
   console.log(`trip: ok (${summary.dogs.length} dogs, ${summary.chats} chats)`);
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   main().then(() => process.exit(0), (error) => {
     console.error(`trip: failed: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

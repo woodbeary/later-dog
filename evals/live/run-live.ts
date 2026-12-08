@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startedDirectly } from "../../server/started-directly.ts";
 import type { Step } from "../types.ts";
 import type { WorldContext } from "../runners/base-world.ts";
 import type { WorldSnapshot } from "../scorers/snapshot.ts";
@@ -228,6 +227,6 @@ export async function runLiveMain(args: string[]): Promise<number> {
   return scenariosPass && thresholds.pass ? 0 : 1;
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   process.exitCode = await runLiveMain(process.argv.slice(2));
 }

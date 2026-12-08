@@ -3,7 +3,6 @@ import https from "node:https";
 import { readFileSync } from "node:fs";
 import tls from "node:tls";
 import net from "node:net";
-import { startedDirectly } from "../server/started-directly.ts";
 
 export const HOME_PATHS = ["/api/", "/.well-known/laterdog/", "/v1/"];
 export const SESSION_TOKEN = /^laterdog_sess_[A-Za-z0-9_-]+$/;
@@ -82,7 +81,7 @@ export function startHomeProxy({ session, port, host = "127.0.0.1", fallback = n
   });
 }
 
-if (startedDirectly(import.meta.url)) {
+if (import.meta.main) {
   const [session, port = "8096", host = "127.0.0.1"] = process.argv.slice(2);
   if (!session) {
     process.stderr.write("usage: node scripts/dev-home-proxy.mjs <session.json> [port] [host]\n");
