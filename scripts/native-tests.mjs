@@ -178,7 +178,7 @@ export function runNative(root, { say = console.log } = {}) {
   return summary({ toolchains, crates, go, kernel, folder });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
   const lines = runNative(root);
   console.log(`\n${lines.join("\n")}`);

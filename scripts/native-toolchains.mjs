@@ -160,7 +160,7 @@ async function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main(process.argv.slice(2)).then((code) => process.exit(code), (error) => {
     console.error(`native toolchains: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
