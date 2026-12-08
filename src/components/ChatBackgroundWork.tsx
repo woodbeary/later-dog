@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
-import { helperNoteLine } from "../../shared/native-run-selectors";
+import { helperNoteLine } from "../../shared/helper-note";
 import { api } from "@/lib/api";
 import { backgroundWorkGoing, backgroundWorkRows, type BackgroundRow, type BackgroundStatus } from "@/lib/background-work";
 import { dogCloudTasks, refreshCloudTask, stopCloudTask } from "@/lib/cloud-tasks";

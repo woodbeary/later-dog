@@ -7,7 +7,11 @@
     },
     {
       "path": "shared/native-run-selectors.ts",
-      "sha256": "c7a33e66763d932ba96ceed4025eb0a5550b4df9a8f350f74f348fef84a4204d"
+      "sha256": "5a65b00b095ff4089e9abc82b1a1ded2b1dc22bd29de687526f99acc5638d780"
+    },
+    {
+      "path": "shared/helper-note.ts",
+      "sha256": "612402531358300b1c6c7466d7a74f700eb8b38cce845848b070e607da4c7972"
     }
   ],
   "wire": {
