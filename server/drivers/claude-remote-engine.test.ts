@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -378,4 +378,54 @@ it("drains the old account before a second account launches the same remote thre
   await instances[0].adapter.interruptTurn(activeTurn.threadId);
   await recorders[0].until((event) => event.type === "turn.completed" && event.turnId === running.turnId);
   expect(recorders.flatMap((recorder) => recorder.events).some((event) => event.type === "runtime.error")).toBe(false);
+}, 60_000);
+
+it("keeps a computer's diverged copy of the conversation beside it and says so only in the home's log, never in the chat", async () => {
+  ensureDirs();
+  const base = realpathSync(mkdtempSync("/tmp/ldclaude-kept-"));
+  scratch.push(base);
+  const cwd = join(base, "work"); const config = join(base, "config"); const remoteRoot = join(base, "remote"); const remoteBase = join(base, "rb");
+  for (const dir of [cwd, config, remoteRoot]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(config, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3600_000 } }));
+  const session = "66666666-2222-4333-8444-777777777777";
+  const project = join(config, "projects", claudeProjectSlug(cwd));
+  mkdirSync(project, { recursive: true });
+  const home = join(project, `${session}.jsonl`);
+  writeFileSync(home, `${JSON.stringify({ type: "user", line: "agreed" })}\n`);
+  const cli = fakePackage(join(base, "lib"));
+  const remoteBin = join(remoteBase, "cli", "claude-code-2.1.316", "node_modules", ".bin");
+  mkdirSync(remoteBin, { recursive: true });
+  writeFileSync(join(remoteBin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CLI}" "$@"\n`);
+  chmodSync(join(remoteBin, "claude"), 0o755);
+  symlinkSync(process.execPath, join(remoteBin, "node"));
+  setEngineOpener({ proxyPath: PROXY, remoteBase, open: async (_botId, plan) => fakeRelay(plan, remoteRoot) });
+  vi.spyOn(placement, "remoteEngineChoice").mockImplementation((_dir, botId) => ({ botId, computer: true, fromEnvironment: false, required: true }));
+  const logs: string[] = [];
+  vi.spyOn(console, "log").mockImplementation((...parts: unknown[]) => { logs.push(parts.join(" ")); });
+  const turn = async (text: string) => {
+    const instance = await ClaudeDriver.create({ instanceId: "claude-kept", displayName: "Claude", enabled: true,
+      environment: { CLAUDE_CONFIG_DIR: config, FAKE_CLAUDE_VERSION: "2.1.316" }, config: { cli, permissionMode: "acceptEdits" } });
+    const recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "kept-thread", botId: "dog-kept", text, resumeCursor: session, cwd });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.threadId === "kept-thread")).toMatchObject({ ok: true });
+    await instance.dispose();
+    return recorder.events;
+  };
+
+  await turn("first");
+  const computer = `${remoteRoot}${home}`;
+  const agreed = readFileSync(home, "utf8");
+  expect(readFileSync(computer, "utf8")).toBe(agreed);
+  writeFileSync(home, `${agreed}${JSON.stringify({ type: "user", line: "home kept going" })}\n`);
+  writeFileSync(computer, `${agreed}${JSON.stringify({ type: "user", line: "computer kept going" })}\n`);
+
+  const events = await turn("second");
+  const kept = readdirSync(dirname(computer)).filter((name) => name.endsWith(".preserved"));
+  expect(kept).toHaveLength(1);
+  expect(readFileSync(join(dirname(computer), kept[0]!), "utf8")).toContain("computer kept going");
+  expect(readFileSync(computer, "utf8")).toContain("home kept going");
+  expect(events.filter((event) => event.type === "runtime.notice")).toEqual([]);
+  expect(logs.filter((line) => line.includes(kept[0]!)).map((line) => line.replace(/^\S+ /, ""))).toEqual([
+    `[engine] dog-kept kept-thr kept the computer's diverged copy of the conversation as ${kept[0]}; the home's copy continues`,
+  ]);
 }, 60_000);
