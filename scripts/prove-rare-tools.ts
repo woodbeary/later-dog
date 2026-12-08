@@ -2,12 +2,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { claudeCustomEndpoint, deferRareToolsFor } from "../server/laterdog/defer-by-model.ts";
 import { dogGuidance } from "../server/laterdog/dog-guidance.ts";
 import { agentsServerLaunch } from "../server/laterdog/tool-loading.ts";
 import { PROOF_CALLS_FILE, proofTools } from "../server/testing/proof-agents-server.ts";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const PROOF_SERVER = fileURLToPath(new URL("../server/testing/proof-agents-server.ts", import.meta.url));
 const RUN_TIMEOUT_MS = 300_000;
@@ -218,7 +219,7 @@ function option(args: string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   const args = process.argv.slice(2);
   const models = (option(args, "--models") ?? "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",").map((model) => model.trim()).filter(Boolean);
   const out = resolve(option(args, "--out") ?? mkdtempSync(join(tmpdir(), "laterdog-rare-proof-out-")));

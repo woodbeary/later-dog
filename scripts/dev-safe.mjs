@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LIVE_DATA_FLAG, SCRIPT_DEFAULTS, scriptTarget } from "../electron/app-variant.mjs";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const LEGACY_SERVER_PORT = 8799;
@@ -106,4 +107,4 @@ function main() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (startedDirectly(import.meta.url)) main();

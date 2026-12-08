@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { exec } from "node:child_process";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const USAGE = `usage: node scripts/swarm-load.mjs --session <test home session.json> --model <stand-in model URL> [options]
   --stages 25,50,100,200      dogs per stage, run in order; a stage that breaks stops the run
@@ -475,6 +476,6 @@ async function main() {
   await writeFile(join(out, "run.log"), `${lines.join("\n")}\n`);
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (startedDirectly(import.meta.url)) {
   main().catch((error) => { console.error(error.message); process.exit(1); });
 }

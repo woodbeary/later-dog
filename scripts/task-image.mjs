@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const ENGINE_BASE = "home/dog/.laterdog-engine";
@@ -237,7 +238,7 @@ export async function main(argv) {
   return report;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+if (startedDirectly(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`task image: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);

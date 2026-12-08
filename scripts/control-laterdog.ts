@@ -11,6 +11,7 @@ import { handleToolCall, request, validateBaseUrl } from "./mcp-server.ts";
 import { launchUi, runControlLaterDogUi } from "./testing/control-laterdog-ui.ts";
 import { removeTempDir, waitForExit } from "../server/testing/cleanup.ts";
 import { leasePortBlock, releasePortLeases } from "../server/testing/ports.ts";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURE_STARTER_BOT_NAME = "Fixture Starter";
@@ -594,7 +595,7 @@ async function main() {
   if (!controlResultSucceeded(command, result)) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   main().catch((error) => {
     const failure = error instanceof ControlLaterDogError
       ? { ok: false, error: error.message, ...(error.hint ? { hint: error.hint } : {}) }

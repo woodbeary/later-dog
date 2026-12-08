@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { chownSync, readFileSync, statSync, type Stats } from "node:fs";
-import { dirname, join, posix, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   CLOUD_SECRETS_FD_ENV, cloudHomeConfiguration, cloudHomeHost, cloudHomeSecrets, prepareCloudHomeVolume,
   withoutCloudSecrets, withoutIgnoredCloudKeys, type CloudHomeConfig,
@@ -12,6 +12,7 @@ import {
 } from "./laterdog/home-health-log.ts";
 import { listenForArchiveOwnership } from "./laterdog/archive-descriptors.ts";
 import { keepRunningPolicy } from "./restart.ts";
+import { startedDirectly } from "./started-directly.ts";
 
 const SERVICE_USER = "dog";
 const SECRETS_FD = 3;
@@ -192,7 +193,7 @@ export function startCloudHome(env: NodeJS.ProcessEnv = process.env) {
   process.on("SIGINT", () => asked("SIGINT"));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (startedDirectly(import.meta.url)) {
   try { startCloudHome(); } catch (error) {
     console.error(`Cloud home startup failed: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

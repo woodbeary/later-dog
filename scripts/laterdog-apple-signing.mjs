@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../server/started-directly.ts";
 
 export const DEFAULT_REPO = "woodbeary/later-dog";
 export const SECRET_NAMES = ["MAC_DEVELOPER_ID_P12", "MAC_DEVELOPER_ID_PASSWORD", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"];
@@ -153,7 +153,7 @@ function main() {
   console.log(`Next release: gh workflow run macos.yml --repo ${options.repo} --ref main -f release_tag=vX.Y.Z`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   try {
     main();
   } catch (error) {

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../server/started-directly.ts";
 
 export const DEV_DIR = process.env.LATERDOG_DEV_DIR ?? join(homedir(), ".laterdog-dev-tools");
 export const MY_HOME_SESSION = join(DEV_DIR, "my-home.session.json");
@@ -121,7 +121,7 @@ export async function connect() {
   rmSync(PENDING_ACCOUNT, { force: true });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (startedDirectly(import.meta.url)) {
   connect().catch((error) => {
     process.stderr.write(`dev connect: ${error.message}\n`);
     process.exitCode = 1;

@@ -22,6 +22,7 @@ import {
 import { LAUNCH_TIMELINE_ENV } from "../electron/launch-timeline.mjs";
 import { pollServerIdentity } from "../electron/server-boot-probe.mjs";
 import { ISOLATED_DELETIONS } from "./dev-safe.mjs";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -326,7 +327,7 @@ async function main() {
   else rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   main().catch((error) => {
     console.error(error.message);
     process.exit(1);

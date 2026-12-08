@@ -2,7 +2,7 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "../started-directly.ts";
 
 export interface FakeLiveSession {
   id: string;
@@ -233,7 +233,7 @@ export async function startFakeOpenAiLive(options: { port?: number; closeOnReque
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   const fake = await startFakeOpenAiLive({ port: Number(process.argv[2]) || 0 });
   process.stdout.write(`${fake.url}\n`);
 }

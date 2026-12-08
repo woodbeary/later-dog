@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../server/started-directly.ts";
 
 export const SHARDS = 16;
 export const EDGE_DIR = "deploy/laterdog/home";
@@ -284,7 +284,7 @@ async function main() {
   process.exit(exitCode(verdict(results, options).label));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   main().catch((error) => {
     console.error(`merge gate: ${error instanceof Error ? error.stack : String(error)}`);
     process.exit(1);

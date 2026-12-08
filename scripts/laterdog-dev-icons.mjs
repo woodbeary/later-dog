@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const TILE_TOP = '<stop offset="0" stop-color="#21634C"/>';
@@ -99,4 +100,4 @@ function main() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (startedDirectly(import.meta.url)) main();

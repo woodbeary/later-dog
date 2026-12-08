@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createComputerSharing } from "../electron/computer-sharing.mjs";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const run = promisify(execFile);
 export const APP_SHARING_FILE = join(homedir(), "Library", "Application Support", "later.dog", "computer-sharing.json");
@@ -150,7 +150,7 @@ export function startDevMac({
   };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (startedDirectly(import.meta.url)) {
   const [sessionFile, dataDir] = process.argv.slice(2);
   if (!sessionFile || !dataDir) {
     process.stderr.write("usage: node scripts/dev-mac.mjs <home session file> <data folder>\n");

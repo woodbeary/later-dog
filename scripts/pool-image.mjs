@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NETWORK_PACKAGES, unpackPackage } from "./box-image.mjs";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const CRATE = path.join(ROOT, "deploy/laterdog/computers/pool-agent");
@@ -79,7 +80,7 @@ function print(report) {
   return report;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+if (startedDirectly(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`pool image: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);

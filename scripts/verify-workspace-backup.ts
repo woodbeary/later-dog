@@ -3,10 +3,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { launchVerificationServer, runControlLaterDog, type VerificationServer } from "./control-laterdog.ts";
 import { waitForExit } from "../server/testing/cleanup.ts";
 import { escapeAttribute } from "../src/lib/composer-attachments.ts";
+import { startedDirectly } from "../server/started-directly.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PASSWORD = "fixture-backup-password-only";
@@ -229,7 +230,7 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   verifyWorkspaceBackup((event) => console.log(JSON.stringify(event))).catch((error) => {
     console.error(error);
     process.exitCode = 1;

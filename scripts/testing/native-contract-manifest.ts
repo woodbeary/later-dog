@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../../server/started-directly.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -31,6 +32,6 @@ export function buildNativeContractManifest(read: (path: string) => string = pat
   };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (startedDirectly(import.meta.url)) {
   writeFileSync(join(ROOT, NATIVE_CONTRACT_MANIFEST), `${JSON.stringify(buildNativeContractManifest(), null, 2)}\n`);
 }

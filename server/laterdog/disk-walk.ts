@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { setPriority } from "node:os";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "../started-directly.ts";
 
 export interface WalkRoot {
   key: string;
@@ -213,4 +213,4 @@ function main(): void {
   runJob(job, (result) => process.stdout.write(`${JSON.stringify(result)}\n`), state);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (startedDirectly(import.meta.url)) main();

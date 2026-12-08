@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "../server/started-directly.ts";
 
 export const APP_NAME = "later.dog Dev";
 export const BUNDLE_ID = "dog.later.app.dev.source";
@@ -625,7 +626,7 @@ async function install(argv) {
   if (flags.open) await command("open", [target]);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (startedDirectly(import.meta.url)) {
   const [action = "install", ...rest] = process.argv.slice(2);
   const work = action === "install" ? install(rest) : action === "open" ? openApp(installedSettings()) : action === "keep" ? keep(installedSettings()) : Promise.reject(new Error(`unknown command ${action}`));
   work.catch((error) => {
