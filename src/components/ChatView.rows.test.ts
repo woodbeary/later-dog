@@ -170,6 +170,7 @@ describe("chat transcript rows", () => {
     await rowRendersAfter((current) => reducer(current, { type: "messagePatched", threadId: "pepper-thread", message: settled }));
     const row = document.querySelector<HTMLElement>('[data-mid="m9"] [data-needs-you-proxy]')!;
     expect(row.dataset.needsYouProxy).toBe("dismissed");
+    expect(row.textContent).toContain("Kennel: Sign in to Cloudflare · Closed");
     expect(row.querySelector("[data-needs-you-not-now]")).toBeNull();
     expect(row.querySelector("[data-needs-you-open]")).not.toBeNull();
   });

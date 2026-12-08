@@ -28,6 +28,7 @@ import { myReactions } from "@/lib/reactions";
 import { canReactTo, reactToMessage } from "@/lib/react-to-message";
 import { useSpeech } from "@/lib/tts/useSpeech";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
+import { needsYouWordsKey } from "@/lib/needs-you-words";
 import {
   api,
   currentTaskBot,
@@ -526,7 +527,7 @@ const Bubble = memo(function Bubble({
           ) : message.needsYou ? (
             <div className="flex min-w-[280px] items-center gap-3" data-needs-you-proxy={message.needsYou.status}>
               <span className="min-w-0 flex-1 truncate">
-                {t(message.needsYou.status === "waiting" ? "chat.needsYou.proxy" : "chat.needsYou.resolved", { name: message.needsYou.botName, label: message.needsYou.label })}
+                {t(needsYouWordsKey(message.needsYou.status), { name: message.needsYou.botName, label: message.needsYou.label })}
               </span>
               {message.needsYou.status === "waiting" && (
                 <button type="button" data-needs-you-not-now="" onClick={() => void notNowNeedsYou()} className="shrink-0 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink">
