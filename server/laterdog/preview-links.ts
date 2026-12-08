@@ -118,7 +118,7 @@ function openedText(link: PreviewLinkView, created: boolean): PreviewLinkAnswer 
   const kept = created
     ? "This link stays the same. When your computer sleeps or restarts, opening it wakes the computer, starts the command again and shows a short Starting page until the page answers."
     : "This is the same link as before; the person doesn't need a new one.";
-  const share = "Share only this link, never a quick tunnel address. Call preview_link with the same port to change the command, list to check on it, or close to end it.";
+  const share = "Share only this link, never a trycloudflare.com or other tunnel address. Call preview_link with the same port to change the command, list to check on it, or close to end it.";
   if (serving?.state === "answering") return { status: 200, text: [`Ready: ${link.url}`, `The page answers on port ${link.port}. ${kept}`, share].join("\n") };
   if (serving?.state === "starting" || serving?.state === "waking") {
     return { status: 200, text: [`Link: ${link.url}`, `The page is still starting on port ${link.port}; the link shows a Starting page until it answers. ${kept}`, "Call preview_link with action list in a minute to check it answers.", share].join("\n") };

@@ -63,7 +63,7 @@ describe("the preview_link tool", () => {
     expect(answer.failed).toBeUndefined();
     expect(answer.text).toContain(`Ready: ${URL_}`);
     expect(answer.text).toMatch(/This link stays the same\. When your computer sleeps or restarts, opening it wakes the computer/);
-    expect(answer.text).toMatch(/never a quick tunnel address/);
+    expect(answer.text).toMatch(/never a trycloudflare\.com or other tunnel address/);
   });
 
   it("says the same link carries on when the command changes", async () => {

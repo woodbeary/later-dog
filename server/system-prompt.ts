@@ -91,7 +91,7 @@ const KEEP_RUNNING_WITH_BACKGROUND_OPTION = " Anything that must keep running af
 const KEEP_RUNNING_MAY_STOP = " Anything you leave running may be stopped when your turn ends.";
 
 export const PREVIEW_LINK_PROMPT =
-  " To show them a page or app you made, run it there and share its preview_link link, which keeps working while that computer sleeps; never share a quick tunnel address.";
+  " To show them a page, site or app you made, share it with preview_link: one link that stays the same and, whenever they open it, wakes your cloud computer and starts the server again. Never share a trycloudflare.com or other tunnel address, which stops working when the computer sleeps.";
 
 export function cloudHomePrompt(sharedComputerTools: boolean, engine: GuidanceEngine): string {
   return ` You run on ${CLOUD_HOME_PLACE}.` + (sharedComputerTools

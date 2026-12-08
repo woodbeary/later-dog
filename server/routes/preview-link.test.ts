@@ -23,7 +23,7 @@ describe("the preview-link route", () => {
     asked: [],
     async open(input) {
       computer.asked.push(input);
-      return { preview: { id: "pv_abcdefghijkl", url: "https://abcdefghijklmnopqrstuvwxyz234567abcdefghijkl.laterdog.page/", port: input.port, command: input.command, cwd: input.cwd, createdAt: "2026-12-07T20:00:00.000Z", serving: { state: "answering" } }, created: true };
+      return { preview: { id: "pv_abcdefghijkl", url: "https://abcdefghijklmnopqrstuvwxyz234567abcdefghijkl.laterdog.page/", port: input.port, command: input.command, cwd: input.cwd ?? "/home/dog", createdAt: "2026-12-07T20:00:00.000Z", serving: { state: "answering" } }, created: true };
     },
     async list() { return []; },
     async close() {},
