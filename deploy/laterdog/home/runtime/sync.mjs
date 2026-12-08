@@ -151,7 +151,9 @@ export function createHttpStore(baseUrl, token, fetcher = globalThis.fetch, { bl
       if (response.status === 404) return null;
       if (!response.ok) throw new Error(`dev code read failed: ${response.status}`);
       const pointer = await response.json().catch(() => null);
-      return typeof pointer?.hash === "string" && HASH.test(pointer.hash) ? { hash: pointer.hash, ...(typeof pointer.label === "string" ? { label: pointer.label } : {}) } : null;
+      return typeof pointer?.hash === "string" && HASH.test(pointer.hash)
+        ? { hash: pointer.hash, ...(typeof pointer.label === "string" ? { label: pointer.label } : {}), ...(pointer.when === "away" ? { when: "away" } : {}) }
+        : null;
     },
     async devBundle(hash) {
       const response = await call(`dev-code/${hash}.tgz`, {}, blobTimeoutMs);

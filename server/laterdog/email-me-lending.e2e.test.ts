@@ -17,6 +17,7 @@ const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HOST = "h0123456789abcdef01234567-home.later.dog";
 const EMAIL_TOKEN = randomBytes(32).toString("base64url");
 const secret = randomBytes(32).toString("base64url");
+const PERSON_AWAY_MS = 1_500;
 let home = "";
 let base = "";
 let child: ChildProcess;
@@ -115,7 +116,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       HOME: home, USERPROFILE: home, LATERDOG_HOME: dataDir, LATERDOG_SERVER_PORT: String(port), LATERDOG_WEBHOOK_PORT: String(port + 1),
       LATERDOG_CLOUD_ROLE: "home", LATERDOG_CLOUD_MACHINE_ID: "7d1e0c55-2b8a-4f3e-9c61-0a4b2d7e9f13", LATERDOG_CLOUD_ADMIN_URL: "https://accounts.example.test",
       LATERDOG_CLOUD_BOOTSTRAP_SECRET: secret, LATERDOG_PUBLIC_URL: `https://${HOST}`,
-      LATERDOG_CLOUD_EMAIL_URL: mailboxUrl, LATERDOG_CLOUD_EMAIL_TOKEN: EMAIL_TOKEN,
+      LATERDOG_CLOUD_EMAIL_URL: mailboxUrl, LATERDOG_CLOUD_EMAIL_TOKEN: EMAIL_TOKEN, LATERDOG_PERSON_AWAY_MS: String(PERSON_AWAY_MS),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -240,4 +241,24 @@ it("tells its host when it may sleep and when to wake it for a routine", async (
   expect(answer.body.nextAt).toBeGreaterThan(Date.now());
   const forged = await fetch(`${base}/api/cloud/activity`, { headers: { host: HOST, "x-laterdog-cloud-timestamp": String(Math.floor(Date.now() / 1000)), "x-laterdog-cloud-nonce": "a".repeat(24), "x-laterdog-cloud-signature": `v1=${"A".repeat(43)}` } });
   expect(forged.status).toBe(401);
+}, 60_000);
+
+it("tells its host whether its person is around: typing and sending count, reading does not", async () => {
+  const present = async () => {
+    const signed = await signedActivityRequest(base, secret);
+    const response = await fetch(signed.url, { headers: { ...Object.fromEntries(signed.headers), host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" } });
+    return (await response.json() as { present: boolean }).present;
+  };
+  await expect.poll(present, { timeout: 10_000 }).toBe(false);
+  const bots = (await api("GET", "/api/bots?messages=0", { token: owner })).body.bots as Array<{ id: string; threadId: string }>;
+  const dog = bots[0]!;
+  expect((await api("GET", `/api/threads/${dog.threadId}/messages?limit=20`, { token: owner })).status).toBe(200);
+  expect(await present(), "reading a chat").toBe(false);
+  expect((await api("POST", `/api/bots/${dog.id}/warm`, { token: owner, body: { threadId: dog.threadId } })).status).toBe(202);
+  expect(await present(), "typing in a chat").toBe(true);
+  await expect.poll(present, { timeout: 10_000 }).toBe(false);
+  const sent = await api("POST", `/api/bots/${dog.id}/messages`, { token: owner, body: { text: "Are you there?", threadId: dog.threadId } });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+  expect(await present(), "sending a message").toBe(true);
+  await api("POST", `/api/bots/${dog.id}/interrupt`, { token: owner, body: { threadId: dog.threadId } });
 }, 60_000);

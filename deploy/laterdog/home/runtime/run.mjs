@@ -8,7 +8,7 @@ import { fileIsUnopened } from "./archive-ownership.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SWITCH_DRAIN_FILE, devCodeWatcher, holdNewTurns, homeIdle, letNewTurnsStart } from "./dev-code.mjs";
+import { SWITCH_DRAIN_FILE, devCodeWatcher, holdNewTurns, homeActivity, letNewTurnsStart } from "./dev-code.mjs";
 import { CLOUD_HOME_MARKER, noteHomeHealth, outputTail, pushedCodeFellBack, shouldFallBackFromPushed } from "./home-health.mjs";
 import { seedIncluded } from "./included.mjs";
 import { SAVE_STATUS_PATH, saveRecorder, slowCopies, writeSaveStatus } from "./save-status.mjs";
@@ -64,7 +64,7 @@ async function main() {
   const recovery = serverRecovery({ image: LAUNCHER, failed: await failedPushedCode(HEALTH_DIR) });
   const devCode = store && process.env.LATERDOG_DEV_CODE === "1"
     ? devCodeWatcher({ store, base: SERVER_DIR, root: DEV_CODE_DIR, log, onCode: (next) => reload(next), refuse: (hash) => recovery.refuses(hash),
-      idle: () => homeIdle({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
+      activity: () => homeActivity({ secret: process.env.LATERDOG_CLOUD_BOOTSTRAP_SECRET, port: SERVER_PORT }),
       drain: (holdMs) => holdNewTurns(SWITCH_DRAIN_FILE, Date.now() + holdMs),
       undrain: () => letNewTurnsStart(SWITCH_DRAIN_FILE),
     })
