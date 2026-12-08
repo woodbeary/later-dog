@@ -119,10 +119,10 @@ describe("chat transcript rows", () => {
     });
     await rowRendersAfter((current) => reducer(current, { type: "messageAdded", threadId: "pepper-thread", message: proxy }));
     const row = document.querySelector<HTMLElement>('[data-mid="m9"] [data-needs-you-proxy]')!;
-    expect(row.textContent).toBe("Kennel needs you: Sign in to CloudflareOpen");
+    expect(row.textContent).toBe("Kennel needs you: Sign in to CloudflareNot nowOpen");
     expect(row.textContent).not.toContain("password");
     dispatch.mockClear();
-    flushSync(() => row.querySelector<HTMLButtonElement>("button")!.click());
+    flushSync(() => row.querySelector<HTMLButtonElement>("[data-needs-you-open]")!.click());
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "select", id: "scout" },
       { type: "openTask", botId: "scout", threadId: "scout-task" },
@@ -133,11 +133,45 @@ describe("chat transcript rows", () => {
   it("opens a Needs you proxy without reopening the task once the other dog is already on it", async () => {
     await rowRendersAfter((current) => ({ ...current, bots: current.bots.map((bot) => (bot.id === "scout" ? { ...bot, threadId: "scout-task" } : bot)) }));
     dispatch.mockClear();
-    flushSync(() => document.querySelector<HTMLButtonElement>('[data-mid="m9"] [data-needs-you-proxy] button')!.click());
+    flushSync(() => document.querySelector<HTMLButtonElement>('[data-mid="m9"] [data-needs-you-open]')!.click());
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "select", id: "scout" },
       { type: "focusMessage", threadId: "scout-task", messageId: "cloudflare-sign-in" },
     ]);
+  });
+
+  it("closes a Needs you proxy for now from its own row, and opens the card when it can't be closed", async () => {
+    const sent: Array<{ url: string; body: unknown }> = [];
+    let answer = 200;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.includes("/needs-you/")) return new Response(JSON.stringify({ error: "not in this test" }), { status: 404 });
+      sent.push({ url, body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify(answer === 200 ? { dismissed: true } : { error: "This can't be closed right now. Open it to answer it." }), { status: answer });
+    }));
+    try {
+      const notNow = () => document.querySelector<HTMLButtonElement>('[data-mid="m9"] [data-needs-you-not-now]')!;
+      expect(notNow().textContent).toBe("Not now");
+      dispatch.mockClear();
+      flushSync(() => notNow().click());
+      await vi.waitFor(() => expect(sent).toEqual([{ url: "/api/bots/scout/needs-you/cloudflare-sign-in/dismiss", body: { threadId: "scout-task" } }]));
+      expect(dispatch).not.toHaveBeenCalled();
+      answer = 409;
+      flushSync(() => notNow().click());
+      await vi.waitFor(() => expect(dispatch.mock.calls.map(([action]) => action)).toContainEqual({ type: "focusMessage", threadId: "scout-task", messageId: "cloudflare-sign-in" }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers no Not now on a Needs you proxy that is already settled", async () => {
+    const settled = message("m9", running.id, {
+      needsYou: { botId: "scout", botName: "Kennel", threadId: "scout-task", messageId: "cloudflare-sign-in", label: "Sign in to Cloudflare", status: "dismissed" },
+    });
+    await rowRendersAfter((current) => reducer(current, { type: "messagePatched", threadId: "pepper-thread", message: settled }));
+    const row = document.querySelector<HTMLElement>('[data-mid="m9"] [data-needs-you-proxy]')!;
+    expect(row.dataset.needsYouProxy).toBe("dismissed");
+    expect(row.querySelector("[data-needs-you-not-now]")).toBeNull();
+    expect(row.querySelector("[data-needs-you-open]")).not.toBeNull();
   });
 
   it("renders no row when another bot changes", async () => {

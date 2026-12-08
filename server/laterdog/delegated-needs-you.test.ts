@@ -37,6 +37,13 @@ describe("delegated cards", () => {
     child.createdAt = 3;
     expect(forwardNeedsYou(child, [node("clover"), child], host)).toBe(false);
   });
+  it("stops waiting on a Secure Form the person closed with Not now or answered in chat", () => {
+    for (const status of ["dismissed", "replied"] as const) {
+      const message = form();
+      message.secureForm!.status = status;
+      expect(cardNeed(message)).toEqual({ label: "Sign in to Cloudflare", status: "dismissed" });
+    }
+  });
   it("normalizes credential, device and takeover dismissals", () => {
     const base: WireMessage = { id: "c", at: 2, role: "bot", kind: "options" };
     expect(cardNeed({ ...base, secret: { label: "Cloudflare", dismissed: true } as WireMessage["secret"] })?.status).toBe("dismissed");

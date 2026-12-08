@@ -692,6 +692,77 @@ describe("a Secure Form from request to typing", () => {
     expect(forms.desk("dog-2", "thread-1").field("form-1", "password")).toMatchObject({ ok: false, text: expect.stringContaining("There is no Secure Form") });
     expect(forms.desk("dog-1", "thread-1").field("form-1", "password")).toMatchObject({ ok: true });
   });
+  const NOT_NOW_TEXT = "The person tapped Not now on this form, so it is closed and there is nothing to type. Don't ask again unless they bring it up.";
+  const REPLIED_TEXT = "The person answered in chat instead of filling this form, so it is closed. Go by what they said; ask again with request_secure_form only if it is still needed.";
+
+  it("closes on Not now and wakes the dog once to carry on without it", () => {
+    const { forms, card, resumed } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    const closed = { title: "Sign in to Example", host: "example.com", fields: SIGN_IN, status: "dismissed" };
+    expect(forms.dismiss("dog-1", "thread-1", "form-1")).toEqual({ ok: true, card: closed });
+    expect(card("form-1")).toEqual(closed);
+    expect(resumed).toEqual([{
+      botId: "dog-1",
+      threadId: "thread-1",
+      messageId: "form-1",
+      prompt: expect.stringContaining("the person tapped Not now on \"Sign in to Example\" for example.com, so that form is closed."),
+    }]);
+    expect(resumed[0]!.prompt).toContain("Don't ask for it again unless they bring it up.");
+    expect(forms.dismiss("dog-1", "thread-1", "form-1")).toEqual({ ok: true, card: closed });
+    expect(resumed).toHaveLength(1);
+    expect(forms.submit("dog-1", "thread-1", "form-1", SECRET)).toEqual({ ok: false, status: 409, error: "This form was closed. Ask your dog for a new one." });
+    expect(desk.field("form-1", "password")).toEqual({ ok: false, text: NOT_NOW_TEXT });
+    expect(desk.result("form-1", "signed_in")).toEqual({ ok: false, text: NOT_NOW_TEXT });
+  });
+
+  it("leaves a form the person already sent, or a replaced one, as it is", () => {
+    const { forms, card, resumed } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", SECRET);
+    expect(forms.dismiss("dog-1", "thread-1", "form-1")).toEqual({ ok: false, status: 409, error: "This form was already sent." });
+    desk.open(INPUT);
+    expect(forms.dismiss("dog-1", "thread-1", "form-1")).toEqual({ ok: false, status: 409, error: "A newer form replaced this one." });
+    expect(forms.dismiss("dog-1", "elsewhere", "form-2")).toEqual({ ok: false, status: 404, error: "This form is no longer available." });
+    expect(card("form-2")?.status).toBe("open");
+    expect(resumed).toHaveLength(1);
+  });
+
+  it("closes an open form when the person answers in chat instead, with no wake of its own", () => {
+    const { forms, card, resumed } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    expect(forms.answeredInChat("dog-1", "thread-1")).toBe(1);
+    expect(card("form-1")).toEqual({ title: "Sign in to Example", host: "example.com", fields: SIGN_IN, status: "replied" });
+    expect(resumed).toEqual([]);
+    expect(desk.field("form-1", "email")).toEqual({ ok: false, text: REPLIED_TEXT });
+    expect(forms.submit("dog-1", "thread-1", "form-1", SECRET)).toEqual({ ok: false, status: 409, error: "This form was closed. Ask your dog for a new one." });
+    expect(forms.answeredInChat("dog-1", "thread-1")).toBe(0);
+    expect(forms.answeredInChat("dog-1", "elsewhere")).toBe(0);
+    expect(desk.open(INPUT)).toEqual({ formId: "form-2" });
+    expect(card("form-1")?.status).toBe("replied");
+  });
+
+  it("keeps a form the person already sent while they chat, so the dog can still type it", () => {
+    const { forms, card } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", SECRET);
+    expect(forms.answeredInChat("dog-1", "thread-1")).toBe(0);
+    expect(card("form-1")?.status).toBe("sending");
+    expect(desk.field("form-1", "password")).toMatchObject({ ok: true });
+  });
+
+  it("in a group chat, closes only the forms of the dog the person is answering", () => {
+    const { forms, card } = chat(true);
+    forms.desk("dog-1", "thread-1").open(INPUT);
+    forms.desk("dog-2", "thread-1").open(INPUT);
+    expect(forms.answeredInChat("dog-1", "thread-1")).toBe(1);
+    expect(card("form-1")?.status).toBe("replied");
+    expect(card("form-2")?.status).toBe("open");
+    expect(forms.dismiss("dog-1", "thread-1", "form-2")).toEqual({ ok: false, status: 404, error: "This form is no longer available." });
+  });
 });
 
 describe("a Secure Form and the person's saved logins", () => {

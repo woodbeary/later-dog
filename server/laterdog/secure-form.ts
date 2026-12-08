@@ -13,6 +13,8 @@ import {
   type SecureFormCardData,
   type SecureFormField,
   type SecureFormResult,
+  type SecureFormSetAside,
+  type SecureFormStatus,
   type SecureFormTry,
   type SecureFormVaultState,
 } from "../../shared/secure-form.ts";
@@ -341,6 +343,28 @@ export function secureFormResumePrompt(card: SecureFormCardData, formId: string,
   ].filter(Boolean).join(" ");
 }
 
+export function secureFormNotNowPrompt(card: Pick<SecureFormCardData, "title" | "host">): string {
+  return [
+    `later.dog secure form update: the person tapped Not now on ${JSON.stringify(card.title)} for ${card.host}, so that form is closed.`,
+    "Carry on with whatever doesn't need it, and say in one short line what waits on it.",
+    "Don't ask for it again unless they bring it up.",
+  ].join(" ");
+}
+
+export function secureFormClosedText(status: SecureFormSetAside): string {
+  return status === "dismissed"
+    ? "The person tapped Not now on this form, so it is closed and there is nothing to type. Don't ask again unless they bring it up."
+    : "The person answered in chat instead of filling this form, so it is closed. Go by what they said; ask again with request_secure_form only if it is still needed.";
+}
+
+const isSetAside = (status: SecureFormStatus): status is SecureFormSetAside => status === "dismissed" || status === "replied";
+
+function closedError(status: SecureFormStatus): string {
+  if (status === "superseded") return "A newer form replaced this one.";
+  if (isSetAside(status)) return "This form was closed. Ask your dog for a new one.";
+  return "This form was already sent.";
+}
+
 export function secureFormMessageText(card: Pick<SecureFormCardData, "title" | "host">): string {
   return `Secure Form: ${card.title} (${card.host})`;
 }
@@ -466,12 +490,42 @@ export class SecureForms {
     return { ok: true, card: this.send(botId, threadId, messageId, card, values, { username: login.username, login: choice.login }) };
   }
 
+  dismiss(botId: string, threadId: string, messageId: string): SecureFormSubmit {
+    const card = this.find(botId, threadId, messageId);
+    if (!card) return { ok: false, status: 404, error: "This form is no longer available." };
+    if (card.status === "dismissed") return { ok: true, card };
+    if (card.status !== "open") return { ok: false, status: 409, error: closedError(card.status) };
+    const next = this.setAside(threadId, messageId, card, "dismissed");
+    this.host.resume({ botId, threadId, messageId, prompt: secureFormNotNowPrompt(card) });
+    return { ok: true, card: next };
+  }
+
+  answeredInChat(botId: string, threadId: string): number {
+    const owner = this.host.inThread(botId, threadId);
+    if (!owner) return 0;
+    let closed = 0;
+    for (const message of this.host.messages(threadId)) {
+      const card = message.kind === "secret" ? message.secureForm : undefined;
+      if (card?.status !== "open" || (owner.group && message.from?.botId !== botId)) continue;
+      this.setAside(threadId, message.id, card, "replied");
+      closed += 1;
+    }
+    return closed;
+  }
+
+  private setAside(threadId: string, messageId: string, card: SecureFormCardData, status: SecureFormSetAside): SecureFormCardData {
+    const key = formKey(threadId, messageId);
+    this.drop(key);
+    this.forgetAttempt(key);
+    const next: SecureFormCardData = { title: card.title, host: card.host, fields: card.fields.map(bareField), status };
+    this.host.patch(threadId, messageId, next);
+    return next;
+  }
+
   private openCard(botId: string, threadId: string, messageId: string): SecureFormCardData | { ok: false; status: 404 | 409; error: string } {
     const card = this.find(botId, threadId, messageId);
     if (!card) return { ok: false, status: 404, error: "This form is no longer available." };
-    if (card.status !== "open") {
-      return { ok: false, status: 409, error: card.status === "superseded" ? "A newer form replaced this one." : "This form was already sent." };
-    }
+    if (card.status !== "open") return { ok: false, status: 409, error: closedError(card.status) };
     return card;
   }
 
@@ -521,6 +575,7 @@ export class SecureForms {
     const card = this.find(botId, threadId, formId);
     if (!card) return { ok: false, text: "There is no Secure Form with that form_id in this conversation. Use the form_id from request_secure_form." };
     if (card.status === "superseded") return { ok: false, text: "A newer Secure Form replaced this one. Use the newest form_id." };
+    if (isSetAside(card.status)) return { ok: false, text: secureFormClosedText(card.status) };
     if (card.status === "open") {
       return { ok: false, text: card.tried?.rejected ? "The person already has this form again. End your turn; later.dog wakes you when they press Continue." : "The person has not filled in this form yet. End your turn; later.dog wakes you when they press Continue." };
     }
@@ -663,6 +718,7 @@ export class SecureForms {
     if (!card) return { ok: false, text: "There is no Secure Form with that form_id in this conversation. Use the form_id from request_secure_form." };
     if (card.status === "open") return { ok: false, text: "The person has not filled in this form yet. End your turn; later.dog wakes you when they press Continue." };
     if (card.status === "superseded") return { ok: false, text: "A newer Secure Form replaced this one. Use the newest form_id." };
+    if (isSetAside(card.status)) return { ok: false, text: secureFormClosedText(card.status) };
     const entry = card.fields.find((candidate) => candidate.id === field);
     if (!entry) return { ok: false, text: `This form has no field ${JSON.stringify(field)}. Its fields are ${card.fields.map((candidate) => candidate.id).join(", ")}.` };
     const key = formKey(threadId, formId);

@@ -726,6 +726,27 @@ it("forwards a child's credential card to its delegator and retains Needs you af
   } finally { stream.close(); }
 }), 90_000);
 
+it("lets the person close a forwarded Needs you with Not now from the delegator's chat", () => fixture(async f => {
+  f.plan[f.lead.id] = { turns: [
+    { steps: [{ tool: "request_credential", arguments: { credential_id: "openaiImageApiKey", reason: "Fixture credential" } }], reply: "Waiting for the credential" },
+    { reply: "Carried on without the credential" },
+    { reply: "Finished the remaining delegated work" },
+  ] };
+  await f.start();
+  await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 20_000 }).toBe("needs-you");
+  const proxy = (await f.messages(f.chief.activeTaskId)).find((m: any) => m.needsYou);
+  expect(proxy.needsYou.status).toBe("waiting");
+  const closed = await f.api(`/api/bots/${proxy.needsYou.botId}/needs-you/${proxy.needsYou.messageId}/dismiss`, { threadId: proxy.needsYou.threadId });
+  expect(closed).toEqual({ dismissed: true });
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).find((m: any) => m.id === proxy.id)?.needsYou?.status, { timeout: 15_000 }).toBe("dismissed");
+  const source = (await f.messages(f.lead.activeTaskId)).find((m: any) => m.secret);
+  expect(source.secret).toMatchObject({ dismissed: true });
+  await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 20_000 }).toBe("completed");
+  expect(await f.api(`/api/bots/${proxy.needsYou.botId}/needs-you/${proxy.needsYou.messageId}/dismiss`, { threadId: proxy.needsYou.threadId })).toEqual({ dismissed: true });
+  const chief = (await f.api("/api/bots?messages=0")).bots.find((b: any) => b.id === f.chief.id).tasks.find((t: any) => t.threadId === f.chief.activeTaskId);
+  expect(chief.activity).not.toBe("waiting-on-you");
+}), 90_000);
+
 it("answers the person as a normal reply when they write into a teammate's request, and still reports back", () => fixture(async f => {
   const ready = join(f.session.info.dataDir, "lead-ready");
   const gate = join(f.session.info.dataDir, "lead-gate");

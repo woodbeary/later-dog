@@ -1006,6 +1006,7 @@ import { DeviceApprovalWatcher, deviceApprovalOutcome, deviceApprovalResumePromp
 import { deviceApprovalAnswer, deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
 import { isOpenDeviceApproval, type DeviceApprovalCardData, type DeviceApprovalEndedBy } from "../shared/device-approval.ts";
 import { createSecureFormRoutes } from "./routes/secure-forms.ts";
+import { createNeedsYouDismissRoute } from "./routes/needs-you.ts";
 import { createVaultRoutes } from "./routes/vault.ts";
 import { RoutinePauses } from "./laterdog/routine-pause.ts";
 import { askFirstRules } from "../shared/ask-first.ts";
@@ -9739,6 +9740,7 @@ async function acceptDirectSend(
       }
       if (personPresent) answerTakeoverByTyping(currentAtStart.id, threadId);
       if (personPresent) answerDeviceApprovalsByTyping(threadId);
+      if (personPresent) secureForms.answeredInChat(currentAtStart.id, threadId);
 
       if (guardedStart) return guardedStart(currentAtStart);
 
@@ -14376,6 +14378,13 @@ function dispatchSecretResume(entry: SecretResumeEntry) {
   });
 }
 
+function dismissSecretCard(botId: string, threadId: string, messageId: string): boolean {
+  const message = secretMessage(botId, threadId, messageId);
+  if (!message?.secret || message.secret.superseded) return false;
+  if (phoneSecretSubmissions.has(phoneSecretSubmissionKey(threadId, message.id, message.secret.requestKey))) return false;
+  return resumeSecretCard(botId, threadId, message.id, "dismissed");
+}
+
 function resumeSecretCard(botId: string, threadId: string, messageId: string, outcome: SecretResumeEntry["outcome"]) {
   const message = secretMessage(botId, threadId, messageId);
   if (!message?.secret) return false;
@@ -15636,6 +15645,18 @@ ROUTES.push(createTakeoverRoutes({
   end: endTakeover,
 }));
 ROUTES.push(createSecureFormRoutes({ forms: secureForms }));
+ROUTES.push(createNeedsYouDismissRoute({
+  message: (botId, threadId, messageId) => connectorThread(botId, threadId) ? store.activePath(threadId).find((candidate) => candidate.id === messageId) : undefined,
+  dismiss: {
+    "secure-form": (botId, threadId, message) => secureForms.dismiss(botId, threadId, message.id).ok,
+    secret: (botId, threadId, message) => dismissSecretCard(botId, threadId, message.id),
+    "device-approval": (botId, threadId, message) => Boolean(endDeviceApproval(botId, threadId, message.id, "dismissed")),
+    takeover: (botId, threadId, message) => {
+      const asker = store.bot(botId);
+      return Boolean(asker && endTakeover({ botId: asker.id, threadId, messageId: message.id }, "skipped", takeoverLease.controlKey(asker)));
+    },
+  },
+}));
 ROUTES.push(createVaultRoutes({ vault: vaultStore }));
 ROUTES.push(createVaultCardRoute({ save: saveVaultCard }));
 ROUTES.push(createDogActivityRoutes({
