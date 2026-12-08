@@ -6995,9 +6995,17 @@ const jobWake = createJobWake(computerJobs, {
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: startContinuation,
   blocked: isTurnAdmissionBlocked,
+  turn: (threadId) => {
+    const bot = store.botByThread(threadId);
+    return bot && threadBusy(bot.id, threadId) ? liveTurnByThread.get(threadId) ?? null : null;
+  },
+  steer: (botId, threadId, prompt, onRead) => steerNoteIntoTurn(botId, threadId, prompt, onRead),
   log: (line) => console.log(`[computer jobs] ${line}`),
 });
 bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.started" && computerJobs.unannounced().some((job) => job.threadId === event.threadId)) {
+    setTimeout(() => { void restartPickupDone.then(() => jobWake.deliver()); }, 500).unref();
+  }
   if (event.type === "turn.completed" && computerJobs.unannounced().some((job) => job.threadId === event.threadId)) {
     setTimeout(() => { void restartPickupDone.then(() => jobWake.deliver()); }, 500).unref();
   }
@@ -13995,6 +14003,15 @@ function markConnectorResumeFailed(threadId: string, resumeKey: string, error: s
       connector: { ...message.connector, resumed: false, error: error.slice(0, 180) },
     });
   }
+}
+
+function steerNoteIntoTurn(botId: string, threadId: string, prompt: string, onRead: () => void): Promise<SteerOutcome> | null {
+  const bot = store.bot(botId);
+  if (!bot || store.groupByThread(threadId) || !threadBusy(botId, threadId)) return null;
+  const adapter = runningTurnInstance(bot, threadId)?.adapter;
+  if (!adapter?.capabilities.queueing || !adapter.steer) return null;
+  const words = steerWords(prompt);
+  return steerWhileRunning(() => adapter.steer!(threadId, words.text, words.images, onRead), () => threadBusy(botId, threadId));
 }
 
 function steerResumeIntoTurn<Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>, key: string, entry: Entry, prompt: string): void {
