@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { asksForPassword, firstEmpty, firstPhase, keptValues, monogram, saveAtFirst, savesOverAccount, type SignInPhase } from "@/lib/sign-in-choices";
 import { api, ApiError, type Message } from "@/state/store";
-import { REQUEST_PRIMARY, RequestCard } from "./RequestCard";
+import { REQUEST_PRIMARY, REQUEST_QUIET, RequestCard } from "./RequestCard";
 import { SettledRequest, type SettledLine } from "./SettledRequest";
 import { SiteIcon } from "./SiteIcon";
 
@@ -17,6 +17,8 @@ export function secureFormSettledLine(card: Pick<SecureFormCardData, "host" | "s
   const host = card.host;
   if (status === "open") return null;
   if (status === "superseded") return { outcome: "did-not", text: t("secureForm.settled.replaced") };
+  if (status === "dismissed") return { outcome: "did-not", text: t("secureForm.settled.dismissed") };
+  if (status === "replied") return { outcome: "did-not", text: t("secureForm.settled.replied") };
   if (card.outcome === "signed-in") {
     const signedIn = t("secureForm.settled.signedIn", { host });
     return { outcome: "went-through", text: card.vault === "saved" ? `${signedIn} · ${t("secureForm.vaultSaved")}` : signedIn };
@@ -60,6 +62,8 @@ export function SecureFormCard({
   const card = message.secureForm!;
   const status = useShownStatus(card);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closeFailed, setCloseFailed] = useState(false);
   const openButton = useRef<HTMLButtonElement>(null);
   const fillable = status === "open";
   const offers = useVaultOffers(fillable ? card.host : null);
@@ -73,6 +77,21 @@ export function SecureFormCard({
   const subtitle = rejected
     ? <span data-secure-form-rejected="" className="text-danger">{t("secureForm.rejected")}</span>
     : where;
+  const notNow = async () => {
+    if (closing) return;
+    setClosing(true);
+    setCloseFailed(false);
+    try {
+      await api(`/api/bots/${encodeURIComponent(botId)}/secure-forms/${encodeURIComponent(message.id)}/dismiss`, {
+        method: "POST",
+        body: JSON.stringify({ threadId }),
+      });
+    } catch {
+      setCloseFailed(true);
+    } finally {
+      setClosing(false);
+    }
+  };
 
   return (
     <RequestCard
@@ -84,18 +103,32 @@ export function SecureFormCard({
       active
       onActivate={() => setOpen(true)}
       trailing={(
-        <button
-          ref={openButton}
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label={t("secureForm.openAria", { title: card.title })}
-          aria-haspopup="dialog"
-          className={cn(REQUEST_PRIMARY, "group-hover/request:bg-ink/85")}
-        >
-          {t(rejected ? "secureForm.tryAgain" : "secureForm.open")}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-secure-form-not-now=""
+            onClick={() => void notNow()}
+            disabled={closing}
+            aria-label={t("secureForm.notNow")}
+            title={t("secureForm.notNow")}
+            className={cn(REQUEST_QUIET, "size-8 px-0")}
+          >
+            {closing ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <X size={15} aria-hidden="true" />}
+          </button>
+          <button
+            ref={openButton}
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-label={t("secureForm.openAria", { title: card.title })}
+            aria-haspopup="dialog"
+            className={cn(REQUEST_PRIMARY, "group-hover/request:bg-ink/85")}
+          >
+            {t(rejected ? "secureForm.tryAgain" : "secureForm.open")}
+          </button>
+        </div>
       )}
     >
+      {closeFailed && <p role="alert" data-secure-form-close-failed="" className="text-[12.5px] leading-[17px] text-danger">{t("secureForm.failed")}</p>}
       {open && (
         <SecureFormDialog
           botId={botId}

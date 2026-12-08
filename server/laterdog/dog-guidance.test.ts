@@ -22,6 +22,8 @@ import {
   HAND_OFF,
   HAND_OFF_HELD,
   KEEP_SERVING,
+  STATUS_CHECK,
+  CHECKED_NOT_GUESSED,
   KEEP_WORKINGS_PRIVATE,
   nicheRules,
   nicheTopics,
@@ -169,9 +171,24 @@ describe("the guidance every dog gets", () => {
     expect(REPLY_STYLE).toMatch(/times in their time zone with a short label such as PT, converting a timestamp that carries its own zone/);
     expect(REPLY_STYLE).toMatch(/never narrate your own feelings or claim to be human, and call someone "they" unless their pronouns are known/);
     expect(EVIDENCE_FIRST).toMatch(/Before saying a connected app cannot do something, look at its current tools\./);
-    expect(HAND_OFF).toMatch(/check on it before saying it is still working, and say plainly when it has stalled\.$/);
+    expect(HAND_OFF).toMatch(/keep to one or two helpers at a time\. Do not watch or wait for helpers or teammates inside your own turn\.$/);
     expect(SENDING).toMatch(/When you act through their accounts, write as them, in the first person\.$/);
     expect(SAFETY_FLOOR).toMatch(/If the person sends their own card for their purchases, accept it without a lecture, never repeat it back, and offer to keep it in the vault\.$/);
+  });
+
+  it("has a dog with tools check its helpers and the work's own log before saying how it is going, and every dog say what it checked", () => {
+    expect(STATUS_CHECK).toMatch(/^Before you answer "how's it going" or "well\?", call check_helpers and look where the work logs, and say plainly if it stalled\./);
+    expect(STATUS_CHECK).toMatch(/A watcher you start reports a stall within 10 minutes, never later\.$/);
+    expect(CHECKED_NOT_GUESSED).toBe("Say what you checked versus assumed; never state a guess about a site, computer, sign-in or file as fact.");
+    for (const input of [{ engine: "claude" as const, agents: true, background: true, model: "claude-opus-5-5" }, { engine: "codex" as const, agents: true, model: "gpt-5.6" }]) {
+      const text = dogGuidance(input);
+      expect(text).toContain(STATUS_CHECK);
+      expect(text).toContain(CHECKED_NOT_GUESSED);
+      expect(text.indexOf(STATUS_CHECK)).toBeLessThan(text.indexOf("</turn>"));
+    }
+    const plain = dogGuidance({ engine: "other", model: "kimi-k2.6" });
+    expect(plain).toContain(CHECKED_NOT_GUESSED);
+    expect(plain).not.toContain("check_helpers");
   });
 
   it("lets a dog with send_message answer in two or three whole messages", () => {
@@ -252,7 +269,7 @@ describe("the guidance every dog gets", () => {
   });
 
   it("names one place for each kind of work and uses connected apps before websites", () => {
-    expect(kitPrompt({ ownComputer: true })).toMatch(/quick commands run here, and installs, builds, test suites, media work and servers that must stay up go there/);
+    expect(kitPrompt({ ownComputer: true })).toMatch(/quick commands run here, and installs, builds, test suites and media work go there/);
     expect(connectedNowPrompt({ mac: true })).toMatch(/only for what only that Mac has .* and never for work your own computer can do/);
     expect(EVIDENCE_FIRST).toMatch(/Use a service's connected app before its website, and the browser only for a service with no connected app/);
     expect(HAND_OFF).toMatch(/browser or screen work beyond a quick look/);
@@ -453,7 +470,6 @@ describe("the guidance every dog gets", () => {
     expect(KEEP_SERVING).toContain("If the person says a link stopped working, check its run, the computer and the address first, tell them why it stopped from what you found");
     expect(computerPrompt("box")).toContain(KEEP_SERVING);
     expect(computerPrompt("local")).not.toContain(KEEP_SERVING);
-    expect(kitPrompt({ ownComputer: true })).toContain("servers that must stay up go there");
   });
 
   it("stays small", () => {

@@ -1,0 +1,108 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { AppConfig } from "../config.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
+import { chatAttachmentPath } from "./chat-attachments.ts";
+import { computerAttachmentNote, createAttachmentCarrier, namedAttachments, pointAtComputer, type AttachmentComputer } from "./attachments-on-computer.ts";
+
+const NAME = "9dd2572f-7a26-478a-9103-3d8eb9cd4531.m4a";
+const OTHER = "8e6c1b6a-0f6d-4f43-8f5e-0c2b0f6f3b11.txt";
+const DIR = "/data/.laterdog/attachments";
+
+describe("naming a chat attachment in a computer command", () => {
+  it("finds the attachments a command names, wherever the path says they live", () => {
+    expect(namedAttachments(`ls -l /data/.laterdog/attachments/${NAME}; cp '/pool/slot-1/tmp/m/data/.laterdog/attachments/${NAME}' x; cat ~/attachments/${OTHER}`)).toEqual([NAME, OTHER]);
+    expect(namedAttachments("ls /data/.laterdog/attachments/notes.txt")).toEqual([]);
+  });
+
+  it("points home and engine paths at the computer's copy, and leaves the rest alone", () => {
+    const command = `ls -l ${DIR}/${NAME} && ffmpeg -i "/pool/slot-1/tmp/m/data/.laterdog/attachments/${NAME}" out.wav; cat ~/attachments/${NAME} /home/dog/attachments/${NAME} ${DIR}/${OTHER}`;
+    expect(pointAtComputer(command, "/home/dog", [NAME])).toBe(
+      `ls -l /home/dog/attachments/${NAME} && ffmpeg -i "/home/dog/attachments/${NAME}" out.wav; cat ~/attachments/${NAME} /home/dog/attachments/${NAME} ${DIR}/${OTHER}`,
+    );
+  });
+
+  it("tells the dog where each attached file is on its computer", () => {
+    const text = `listen to this\n\n<attached-file path="${DIR}/${NAME}" name="jacob 2.m4a" />\n<attached-file path="/elsewhere/${OTHER}" name="x.txt" />`;
+    expect(computerAttachmentNote(text, DIR)).toBe(`${text}\n\n[later.dog: on your cloud computer, a command that names an attached file finds it at:\n- jacob 2.m4a: ~/attachments/${NAME}]`);
+    expect(computerAttachmentNote("no files here", DIR)).toBe("no files here");
+  });
+});
+
+describe("an attachment read from the computer side", () => {
+  let server: Server;
+  let root = "";
+  let remote = "";
+  let attachments = "";
+  let tools: typeof import("../cloud-computer-tools.ts");
+  const cfg = { box: { token: "synthetic-box-key" } } as AppConfig;
+  const bash = (command: string) => new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn("bash", ["-c", command], { cwd: remote, env: { PATH: process.env.PATH, HOME: remote }, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.on("close", (exitCode) => resolve({ exitCode, stdout, stderr }));
+  });
+  const computer: AttachmentComputer & { writes: string[] } = {
+    computerId: "cmp_fake1",
+    writes: [],
+    exec: (command) => bash(command),
+    write: async (path, bytes) => { computer.writes.push(path); mkdirSync(dirname(join(remote, path)), { recursive: true }); writeFileSync(join(remote, path), bytes); },
+  };
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), "laterdog-attach-computer-"));
+    remote = join(root, "computer-home");
+    attachments = join(root, "home", ".laterdog", "attachments");
+    mkdirSync(remote, { recursive: true });
+    mkdirSync(attachments, { recursive: true });
+    writeFileSync(join(attachments, NAME), Buffer.from("voice memo bytes"));
+    writeFileSync(join(attachments, OTHER), "another chat's file");
+    server = createServer(async (req, res) => {
+      let body = "";
+      for await (const part of req) body += part;
+      if (!(req.url ?? "").endsWith("/commands")) { res.writeHead(404); res.end(); return; }
+      res.end(JSON.stringify(await bash((JSON.parse(body) as { command: string }).command)));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("fixture did not bind");
+    vi.stubEnv("LATERDOG_BOX_API", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("LATERDOG_CLOUD_BOAT_TOKEN", undefined);
+    tools = await import("../cloud-computer-tools.ts");
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await removeTempDir(root);
+  });
+
+  it("copies this chat's attachment to the computer when a command names it by its home path, so the command can read it", async () => {
+    const carry = createAttachmentCarrier();
+    const messages = [{ role: "user", text: `here <attached-file path="${join(attachments, NAME)}" name="jacob 2.m4a" />`, attachments: [{ path: join(attachments, NAME) }] }];
+    const chat = { owned: (name: string) => chatAttachmentPath(join(attachments, name), attachments, messages), computer: async () => computer };
+    const exec = (command: string) => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal,
+      gate: async () => ({ held: false }), assertActive: () => {},
+      attachments: (_boxId, asked) => carry(asked, chat),
+    }) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+
+    const read = JSON.parse((await exec(`cat ${join(attachments, NAME)}`)).content[0]!.text);
+    expect(read).toMatchObject({ exitCode: 0, stdout: "voice memo bytes" });
+    expect(readFileSync(join(remote, "attachments", NAME), "utf8")).toBe("voice memo bytes");
+
+    const again = JSON.parse((await exec(`wc -c < ~/attachments/${NAME}`)).content[0]!.text);
+    expect(again.stdout.trim()).toBe("16");
+    expect(computer.writes).toEqual([`attachments/${NAME}`]);
+
+    await exec(`cat ${join(attachments, OTHER)}`);
+    expect(computer.writes).toEqual([`attachments/${NAME}`]);
+    expect(existsSync(join(remote, "attachments", OTHER))).toBe(false);
+  });
+});

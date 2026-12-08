@@ -39,7 +39,7 @@ describe("jobs a dog left running on its computer", () => {
     expect(await jobs.check({ ...reads, exit: async () => ({ exitCode: 0, at: now }) })).toEqual(["abcd1234"]);
     const [done] = jobs.unannounced();
     expect(done.end.how).toBe("finished");
-    expect(whyNotWoken(done, now)).toBeNull();
+    expect(whyNotWoken(done)).toBeNull();
     expect(stops).toBe(0);
   });
 

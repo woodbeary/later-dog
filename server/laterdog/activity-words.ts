@@ -90,6 +90,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^correct_cloud_job$/, "sending a fix to a cloud task"],
   [/^list_bots$/, "checking who's around"],
   [/^account_usage$/, "checking usage"],
+  [/^check_helpers$/, "checking on the work"],
   [/^switch_account$/, "switching accounts"],
   [/^dog_accounts$/, "checking dogs' accounts"],
   [/^dog_queue$/, "managing a teammate's work"],

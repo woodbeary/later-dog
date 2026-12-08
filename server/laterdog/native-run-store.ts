@@ -1,12 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { NativeActivity, NativeRun, NativeRunDetail, NativeRunList } from "../../shared/native-runs.ts";
+import { closeOpenSteps, keepSteps, STEPS_GAP_ID, stepsGap, type StoredStep } from "./native-run-steps.ts";
 
 export interface NativeRunDatabase {
   read<T>(read: (database: DatabaseSync) => T): T;
   write<T>(write: (database: DatabaseSync) => T): T;
 }
 
-export const nativeRunLimits = { legacyEvents: 5_000, activities: 1_000, detailBytes: 2 * 1024 * 1024, receipts: 1_000 };
+export const nativeRunLimits = { legacyEvents: 5_000, activities: 1_000, firstActivities: 100, detailBytes: 2 * 1024 * 1024, receipts: 1_000 };
 
 export function ensureNativeRuns(database: DatabaseSync): void {
   database.exec(`
@@ -170,15 +171,19 @@ export class NativeRunStore {
       }
       if (activity) database.prepare("INSERT INTO native_run_items(run_id, id, sequence, json) VALUES (?, ?, ?, ?) ON CONFLICT(run_id, id) DO UPDATE SET json = excluded.json")
         .run(id, activity.id, run.revision, JSON.stringify(activity));
-      const items = database.prepare("SELECT id, length(CAST(json AS BLOB)) AS bytes FROM native_run_items WHERE run_id = ? ORDER BY CASE WHEN json_extract(json, '$.state') IN ('running', 'waiting') THEN 0 ELSE 1 END, sequence DESC").all(id) as Array<{ id: string; bytes: number }>;
-      let bytes = 0;
-      for (const [index, item] of items.entries()) {
-        bytes += item.bytes;
-        if (index < nativeRunLimits.activities && bytes <= nativeRunLimits.detailBytes) continue;
-        database.prepare("DELETE FROM native_run_items WHERE run_id = ? AND id = ?").run(id, item.id);
-        run.truncated = true;
-      }
+      const items = database.prepare("SELECT id, sequence, json_extract(json, '$.state') IN ('running', 'waiting') AS open, json_extract(json, '$.startedAt') AS startedAt, length(CAST(json AS BLOB)) AS bytes FROM native_run_items WHERE run_id = ? AND id != ? ORDER BY sequence").all(id, STEPS_GAP_ID) as unknown as StoredStep[];
+      const { dropped } = keepSteps(items, nativeRunLimits);
+      for (const item of dropped) database.prepare("DELETE FROM native_run_items WHERE run_id = ? AND id = ?").run(id, item.id);
       run.activityCount = Math.max(run.activityCount, items.length);
+      if (dropped.length) {
+        run.truncated = true;
+        const earlier = database.prepare("SELECT sequence, json FROM native_run_items WHERE run_id = ? AND id = ?").get(id, STEPS_GAP_ID) as { sequence: number; json: string } | undefined;
+        const left = run.activityCount - (items.length - dropped.length);
+        const gap = stepsGap(earlier ? JSON.parse(earlier.json) as NativeActivity : undefined, dropped, left);
+        database.prepare("INSERT INTO native_run_items(run_id, id, sequence, json) VALUES (?, ?, ?, ?) ON CONFLICT(run_id, id) DO UPDATE SET json = excluded.json")
+          .run(id, STEPS_GAP_ID, earlier?.sequence ?? Math.min(...dropped.map(item => item.sequence)), JSON.stringify(gap));
+      }
+      if (run.observation !== "live") closeOpenSteps(database, run, at);
       const current = run.observation === "live" ? database.prepare("SELECT json FROM native_run_items WHERE run_id = ? AND json_extract(json, '$.state') IN ('running', 'waiting') ORDER BY CASE json_extract(json, '$.kind') WHEN 'request' THEN 0 ELSE 1 END, sequence DESC LIMIT 1").get(id) as { json: string } | undefined : undefined;
       const selected = current ? JSON.parse(current.json) as NativeActivity : undefined;
       run.currentActivity = selected ? { id: selected.id, actorId: selected.actorId, kind: selected.kind, label: selected.label, state: selected.state, startedAt: selected.startedAt } : undefined;
@@ -215,6 +220,7 @@ export class NativeRunStore {
           ? { ...actor, state: "stopped", endedAt: actor.endedAt ?? now, canStop: false }
           : { ...actor, canStop: false });
         saveRun(database, run);
+        closeOpenSteps(database, run, now);
         database.prepare("UPDATE native_runs SET sealed = 1 WHERE id = ?").run(run.id);
         database.prepare("DELETE FROM native_run_events WHERE run_id = ?").run(run.id);
       }

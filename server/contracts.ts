@@ -175,6 +175,7 @@ export interface ProviderAdapter {
   ): Promise<RequestOutcome>;
   steer?(threadId: ThreadId, text: string, images?: TurnImageInput[], onRead?: () => void): Promise<SteerOutcome>;
   hasSession(threadId: ThreadId): boolean;
+  waitsOnHelpers?(threadId: ThreadId): boolean;
   nativeCompactAt?(): Promise<number | undefined>;
   forksAtPoint?(): Promise<boolean>;
   compactionSigns?(threadId?: string, folder?: string | null): Promise<CompactionSigns>;

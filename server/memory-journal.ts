@@ -13,6 +13,8 @@ import {
   writeMemoryDoc,
 } from "./memory-store.ts";
 import { MountDown, untilFolderAnswers } from "./laterdog/mount-guard.ts";
+import { mountGuard } from "./laterdog/dog-mounts.ts";
+import { PARKED_DIFF_MS, parkUntilAnswer } from "./laterdog/parked-memory-diff.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { cachedMemoryFiles, memoryFilesReady, type MemoryFileRead } from "./workspace.ts";
 
@@ -417,7 +419,21 @@ export async function revertMemoryChange(botId: string, entryId: string, opts: {
 }
 
 const turnBots = new Map<string, { bots: Set<string>; at: number }>();
-const pendingEnds = new Map<string, { threadId: string; attempt: number; timer: ReturnType<typeof setTimeout> }>();
+type PendingEnd = { threadId: string; stop: () => void };
+const pendingEnds = new Map<string, PendingEnd>();
+
+function holdPending(botId: string, entry: PendingEnd): void {
+  const earlier = pendingEnds.get(botId);
+  if (earlier !== entry) earlier?.stop();
+  pendingEnds.set(botId, entry);
+}
+
+function dropPending(botId: string): PendingEnd | undefined {
+  const pending = pendingEnds.get(botId);
+  pending?.stop();
+  pendingEnds.delete(botId);
+  return pending;
+}
 
 async function currentDocs(botId: string, patienceMs = 0): Promise<Map<string, string>> {
   const read = async () => new Map([...await memoryFilesReady(botId)].map(([path, file]) => [path, file.text]));
@@ -436,28 +452,46 @@ export function pendingTurnDiffs(): string[] {
   return [...pendingEnds.keys()];
 }
 
-function deferEnd(botId: string, threadId: string, attempt: number, error: unknown): void {
+function deferEnd(botId: string, threadId: string, attempt: number, error: unknown, parkedAt?: number): void {
   const delay = END_RETRY_MS[attempt];
-  if (delay === undefined || !(error instanceof MountDown)) {
-    pendingEnds.delete(botId);
+  if (!(error instanceof MountDown) || (parkedAt !== undefined && Date.now() - parkedAt >= PARKED_DIFF_MS)) {
+    dropPending(botId);
     console.error(`memory-journal: could not diff ${botId}:`, error instanceof Error ? error.message : error);
     return;
   }
-  const timer = setTimeout(() => {
-    if (pendingEnds.get(botId)?.timer !== timer) return;
-    void currentDocs(botId, END_PATIENCE_MS).then((docs) => {
-      if (pendingEnds.get(botId)?.timer !== timer) return;
-      pendingEnds.delete(botId);
-      const rows = reconcile(botId, "bot", "turn", threadId, true, docs);
-      console.error(`memory-journal: diffed ${botId} on try ${attempt + 2} (${rows.length} change${rows.length === 1 ? "" : "s"})`);
-    }, (retryError: unknown) => {
-      if (pendingEnds.get(botId)?.timer === timer) deferEnd(botId, threadId, attempt + 1, retryError);
-    });
-  }, delay);
+  if (delay === undefined || parkedAt !== undefined) {
+    parkEnd(botId, threadId, error.folder, parkedAt ?? Date.now());
+    return;
+  }
+  const entry: PendingEnd = { threadId, stop: () => clearTimeout(timer) };
+  const timer = setTimeout(() => retryEnd(botId, entry, `on try ${attempt + 2}`, (retryError) => deferEnd(botId, threadId, attempt + 1, retryError)), delay);
   timer.unref?.();
-  const earlier = pendingEnds.get(botId);
-  if (earlier) clearTimeout(earlier.timer);
-  pendingEnds.set(botId, { threadId, attempt, timer });
+  holdPending(botId, entry);
+}
+
+function retryEnd(botId: string, entry: PendingEnd, how: string, again: (error: unknown) => void): void {
+  if (pendingEnds.get(botId) !== entry) return;
+  void currentDocs(botId, END_PATIENCE_MS).then((docs) => {
+    if (pendingEnds.get(botId) !== entry) return;
+    dropPending(botId);
+    const rows = reconcile(botId, "bot", "turn", entry.threadId, true, docs);
+    console.error(`memory-journal: diffed ${botId} ${how} (${rows.length} change${rows.length === 1 ? "" : "s"})`);
+  }, (retryError: unknown) => {
+    if (pendingEnds.get(botId) === entry) again(retryError);
+  });
+}
+
+function parkEnd(botId: string, threadId: string, folder: string, parkedAt: number): void {
+  const entry: PendingEnd = { threadId, stop: () => {} };
+  const back = () => retryEnd(botId, entry, "after the folder came back", (error) => deferEnd(botId, threadId, END_RETRY_MS.length, error, parkedAt));
+  const gaveUp = () => {
+    if (pendingEnds.get(botId) !== entry) return;
+    pendingEnds.delete(botId);
+    console.error(`memory-journal: could not diff ${botId}: its folder did not answer within ${PARKED_DIFF_MS / 3_600_000} h`);
+  };
+  entry.stop = parkUntilAnswer((path, listener) => mountGuard.onAnswer(path, listener), folder, parkedAt + PARKED_DIFF_MS - Date.now(), back, gaveUp);
+  holdPending(botId, entry);
+  console.error(`memory-journal: kept ${botId}'s diff until its folder answers again`);
 }
 
 export function memorySnapshotFiles(botId: string): Map<string, MemoryFileRead> {
@@ -496,10 +530,8 @@ export function beginMemoryTurnInBackground(botId: string, threadId: string): Pr
   turn.bots.add(botId);
   return currentDocs(botId)
     .then((docs) => {
-      const pending = pendingEnds.get(botId);
+      const pending = dropPending(botId);
       if (pending) {
-        clearTimeout(pending.timer);
-        pendingEnds.delete(botId);
         reconcile(botId, "bot", "turn", pending.threadId, true, docs);
       }
       reconcile(botId, "person", "disk", undefined, false, docs);
@@ -534,6 +566,6 @@ export function resetMemoryJournalState(): void {
   baselineBytes.clear();
   baselineTotal = 0;
   turnBots.clear();
-  for (const pending of pendingEnds.values()) clearTimeout(pending.timer);
+  for (const pending of pendingEnds.values()) pending.stop();
   pendingEnds.clear();
 }

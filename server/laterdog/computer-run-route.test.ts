@@ -8,7 +8,7 @@ import { bindDiagnostics, flushDiagnostics } from "./diagnostics-journal.ts";
 import type { ComputerRuns, RunOutcome, RunRecord } from "./computer-runs.ts";
 import { ComputerRuns as RealComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox } from "./computer-runs.ts";
 import { ComputerJobs } from "./computer-jobs.ts";
-import { STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
+import { ATTACHMENTS_NOT_A_FOLDER, STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
 
 function home() {
   const root = mkdtempSync(join(tmpdir(), "run-route-"));
@@ -92,6 +92,21 @@ describe("a run_on_computer call", () => {
     expect(entries).toEqual([expect.objectContaining({ kind: "computer.left-running", botId: "heloc", threadId: "thread-1", fields: expect.objectContaining({ via: "run", computer: "cmp_dog", runId: "abcd1234", names: "python3 arena.py", command: "python3 arena.py up" }) })]);
   });
 
+  it("runs a command that names a chat attachment with the computer's copy, and says how to reach attachments when asked to send their folder", async () => {
+    const root = home();
+    const seen: string[] = [];
+    const runs = { record: () => null, run: async (_box: RunBox, input: { command: string }) => { seen.push(input.command); return outcome("finished"); }, leftBehind: async () => [] } as unknown as ComputerRuns;
+    const deps = {
+      runs, computer: async () => ({ box: {} as RunBox }),
+      attachments: async (_box: RunBox, _botId: string, threadId: string, command: string) => `${command} # placed for ${threadId}`,
+    };
+    await handleComputerRun({ botId: "dog", threadId: "t1", body: { command: "ffprobe /data/.laterdog/attachments/x.m4a", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, deps);
+    expect(seen).toEqual(["ffprobe /data/.laterdog/attachments/x.m4a # placed for t1"]);
+    const refused = await handleComputerRun({ botId: "dog", threadId: "t1", body: { command: "ls", folder: "/data/.laterdog/attachments" }, workingFolder: null, allowedRoots: [], home: root },
+      { ...deps, managedScope: () => null });
+    expect(refused).toEqual({ status: 403, error: ATTACHMENTS_NOT_A_FOLDER });
+  });
+
   it("refuses an unknown run, a missing command and a folder outside the home", async () => {
     const computer = async () => { throw new Error("not reached"); };
     const none = fakeRuns(outcome("finished"));
@@ -168,7 +183,7 @@ describe("starting the computer inside one run_on_computer call", () => {
     const root = home();
     let at = 1_000_000;
     const waits: unknown[] = [];
-    const runs = { record: () => null, run: async (_box: unknown, input: { left: () => number }) => { waits.push(input.left()); return outcome("finished"); }, finish: async () => outcome("finished") } as unknown as ComputerRuns;
+    const runs = { record: () => null, run: async (_box: unknown, input: { left: () => number }) => { waits.push(input.left()); return outcome("finished"); }, finish: async () => outcome("finished"), leftBehind: async () => [] } as unknown as ComputerRuns;
     const computer = async () => { at += startupMs; return { box: {} as never }; };
     await handleComputerRun(ask(root), { runs, computer, now: () => at });
     expect(waits).toEqual([waitMs]);

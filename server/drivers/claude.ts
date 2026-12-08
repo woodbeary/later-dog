@@ -1128,6 +1128,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         stopRequested?: boolean;
         pendingSteers: Map<string, (() => void) | undefined>;
         deferred: NativeTurnResult | null;
+        heldForHelpers?: boolean;
         continuationGrace: ReturnType<typeof setTimeout> | null;
         armGrace?: () => void;
         continuationSilence: ReturnType<typeof setTimeout> | null;
@@ -1217,6 +1218,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     };
     const writeUser = (s: Session, threadId: string, promptMsg: ClaudeUserMessage): Promise<boolean> => {
       if (!s.child.stdin.writable || s.child.stdin.destroyed) return Promise.resolve(false);
+      if (s.turn) s.turn.heldForHelpers = false;
       return new Promise((resolve) => {
         try {
           s.child.stdin.write(JSON.stringify(promptMsg) + "\n", (error) => {
@@ -2189,6 +2191,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             if (t && !t.settled && session.helpers.backgroundRunning() && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired) {
               t.deferred = sumNativeTurnResults(t.deferred, native);
+              t.heldForHelpers = true;
               if (t.continuationGrace) clearTimeout(t.continuationGrace);
               t.continuationGrace = null;
               break;
@@ -2724,6 +2727,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return behavior === "allow" ? "allowed-once" : behavior === "answer" ? "answered" : "rejected";
         },
         hasSession: (threadId) => active.has(threadId),
+        waitsOnHelpers: (threadId) => {
+          const live = sessions.get(threadId);
+          return Boolean(live?.turn && !live.turn.settled && live.turn.heldForHelpers && live.helpers.backgroundRunning());
+        },
         contextUsage: async (threadId) => {
           const live = sessions.get(threadId);
           return live && !live.closing ? live.contextAsk.ask() : { kind: "none" };

@@ -29,6 +29,7 @@ export interface ComputerRunDeps {
   now?(): number;
   jobs?: ComputerJobLedger;
   windowMs?: number;
+  attachments?(box: RunBox, botId: string, threadId: string, command: string): Promise<string>;
 }
 
 const GITHUB_REMOTE = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
@@ -47,6 +48,7 @@ export function repositoryOf(folder: string): string | null {
   }
 }
 
+export const ATTACHMENTS_NOT_A_FOLDER = "Files attached to the chat are not a work folder. Run the command in your working folder and name the file by its path: later.dog copies it to ~/attachments on your cloud computer.";
 export const WINDOW_ENDED_TEXT = "This call's time ran out while sending the folder, before the command started, so nothing was run. Call run_on_computer again with the same folder and command; the files already sent stay on the computer.";
 export const STILL_STARTING_TEXT = "Your cloud computer is still starting, so nothing was run yet. Call run_on_computer again with the same folder and command to keep waiting.";
 export const PERSON_WROTE_TEXT = "A new message arrived while you waited, so this call stopped waiting early; the job keeps running. Answer it, then call run_on_computer again with the run_id to keep waiting.";
@@ -106,7 +108,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
   const selected = candidate && isAbsolute(candidate) ? resolveAssigned(candidate) : null;
   const managedFolder = record?.managedFolder ?? (!record && selected ? deps.managedScope?.(request.botId, selected) : null);
   if (!record && deps.managedScope && (!managedFolder || !selected || !request.allowedRoots.some(root => inside(selected, resolveAssigned(root))) && !managedFolder.id.startsWith("project-"))) {
-    return { status: 403, error: "Choose a work folder assigned to this conversation or a project shared with this dog." };
+    return { status: 403, error: /\/attachments\/?$/.test(requested) ? ATTACHMENTS_NOT_A_FOLDER : "Choose a work folder assigned to this conversation or a project shared with this dog." };
   }
   const folder = record ? record.folder : managedFolder ? selected : allowedFolder(requested, request);
   if (!folder) return { status: 400, error: "Pass folder: an existing project folder in the home, such as your working folder." };
@@ -140,7 +142,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       const left = () => stopped() || wrote() ? 0 : started + windowMs - now();
       outcome = record
         ? await deps.runs.finish(computer.box, record, undefined, left)
-        : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command, left, ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
+        : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command: deps.attachments && threadId ? await deps.attachments(computer.box, request.botId, threadId, command) : command, left, ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
       if (outcome.state === "finished" && !stopped()) {
         const processes = await deps.runs.leftBehind(computer.box, { id: outcome.id, computerId: record?.computerId ?? computer.box.computerId }).catch(() => []);
         if (processes.length) {

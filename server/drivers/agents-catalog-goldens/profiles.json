@@ -1,7 +1,7 @@
 {
   "direct": {
-    "bytes": 46443,
-    "sha256": "92807a1e011addbac7040ca46d9ff49cb9237d23d2eea9f03bf521896ecf138d",
+    "bytes": 46836,
+    "sha256": "adfdf0f752376ef6858acb41e2de4772854e38e59d2845eb2d16ab112e85da4d",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -10,6 +10,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -41,8 +42,8 @@
     ]
   },
   "direct+voice": {
-    "bytes": 47326,
-    "sha256": "1d34af00f72b0e9275211c14c4d753e28b6572c1255d1d6ef84af4c225728d93",
+    "bytes": 47719,
+    "sha256": "767bf7bc97d1a95271045397b1fc8dbd3dfdc077273bb789b7e6efc62d142e91",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -51,6 +52,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -83,8 +85,8 @@
     ]
   },
   "direct+shared": {
-    "bytes": 51866,
-    "sha256": "1c21aeec7c6c4398c6283c3531b7e5ab6a81f25443d0f56e789486d67dbf4361",
+    "bytes": 52259,
+    "sha256": "df5e359d5a67007161abc0b9758ee7ff4aa057396058568d77e623d360323a45",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -95,6 +97,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -126,8 +129,8 @@
     ]
   },
   "direct+shared+voice": {
-    "bytes": 52749,
-    "sha256": "7cf7043af6a2697e2b60500717ad722dbb014cdd89290e4f12a60f9fcd26fbee",
+    "bytes": 53142,
+    "sha256": "04c1e058ea746d4eb54a26bb3e3b3a0c0d83bf6a4fdef076559483c9f589a2e5",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -138,6 +141,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -170,8 +174,8 @@
     ]
   },
   "direct+skills": {
-    "bytes": 48307,
-    "sha256": "6254656cddc49be0cbb4aad7d3aa3ad9683034ed53298045d8368b5a2f0d934e",
+    "bytes": 48700,
+    "sha256": "e094bbf734266f11ff70d033cd27461a6427fe531f8875b27057d50602080b72",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -180,6 +184,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -213,8 +218,8 @@
     ]
   },
   "direct+skills+voice": {
-    "bytes": 49190,
-    "sha256": "1a6aeee43603cec7de0c4d084722ad56a3ba4bc611adf2f8609dc5370d5a1146",
+    "bytes": 49583,
+    "sha256": "26971b6d2b2c5be42e9dbc951ff00af29beeb3630a7cb7d5e89195997b022462",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -223,6 +228,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -257,8 +263,8 @@
     ]
   },
   "direct+skills+shared": {
-    "bytes": 53730,
-    "sha256": "a03e3056079b18e85ca3c6725936d8cfa249a7676b344728f3748f1bbf2afecd",
+    "bytes": 54123,
+    "sha256": "2710f7f8a4b89e609b8b049a38ddfdc7809c7b2f9e740292f2b93d1680ff4571",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -269,6 +275,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -302,8 +309,8 @@
     ]
   },
   "direct+skills+shared+voice": {
-    "bytes": 54613,
-    "sha256": "65ffc0afa5227efe792204e93906b0ff1191b7905c5147e2dff3d2b277a0744e",
+    "bytes": 55006,
+    "sha256": "a9f238342b3540c5ccce153494fefece503af9035cfe6157fc0b3e5cf0e28649",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -314,6 +321,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -348,8 +356,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 62014,
-    "sha256": "2b4af6447f98f47037e8bd540c005a243983cf6402a4e9ed4295a482cb930109",
+    "bytes": 62407,
+    "sha256": "96f18c4f9537b46814fbeef1dad8722ee7c962128978d4b64c44054a603612f0",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -363,6 +371,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",
@@ -402,8 +411,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 66044,
-    "sha256": "ff267d2f1f0639e97df7d611d60acc1837bdb58d14fec75de91257083b19cdea",
+    "bytes": 66437,
+    "sha256": "12126e7ec8be889799260974f2d851f56d8742b9c92c70801833409c2448dd55",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -421,6 +430,7 @@
       "coordinate_bots",
       "start_tasks",
       "stop_all",
+      "check_helpers",
       "list_bots",
       "account_usage",
       "switch_account",

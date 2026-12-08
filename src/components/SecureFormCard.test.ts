@@ -107,6 +107,29 @@ describe("the Secure Form card", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("closes for now from a quiet Not now beside Open, without opening the form", async () => {
+    const sent = later();
+    mount(form());
+    const notNow = document.querySelector<HTMLButtonElement>("[data-secure-form-not-now]")!;
+    expect(notNow.getAttribute("aria-label")).toBe("Not now");
+    press(notNow);
+    await vi.waitFor(() => expect(sent).toEqual([{ url: "/api/bots/pepper/secure-forms/form-1/dismiss", body: { threadId: "pepper-thread" } }]));
+    expect(dialog()).toBeNull();
+  });
+
+  it("says so when Not now doesn't go through, and keeps the form there to open", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "offline" }), { status: 503 })));
+    mount(form());
+    press(document.querySelector<HTMLButtonElement>("[data-secure-form-not-now]")!);
+    await vi.waitFor(() => expect(document.querySelector("[data-secure-form-close-failed]")?.textContent).toBe("That didn't go through. Try again."));
+    expect(openButton()).not.toBeNull();
+  });
+
+  it("offers no Not now once the details are on their way", () => {
+    mount(form({ status: "sending", until: Date.now() + 60_000 }));
+    expect(document.querySelector("[data-secure-form-not-now]")).toBeNull();
+  });
+
   it("opens a sealed form with a labelled field for each detail, starting at the first", () => {
     mount(form());
     press(openButton()!);
@@ -419,6 +442,8 @@ describe("Secure Form wording", () => {
     expect(secureFormSettledLine({ ...card, outcome: "next-step" }, "expired")?.text).toBe("Accepted on example.com, one more step");
     expect(secureFormSettledLine({ ...card, outcome: "signed-in" }, "superseded")?.text).toBe("Replaced by a newer form");
     expect(secureFormSettledLine({ ...card, outcome: "signed-in" }, "open")).toBeNull();
+    expect(["dismissed", "replied"].map((status) => secureFormSettledLine(card, status as SecureFormCardData["status"])))
+      .toEqual([{ outcome: "did-not", text: "Closed for now" }, { outcome: "did-not", text: "Answered in chat" }]);
   });
 
   it("counts a password of spaces as filled in, but not other fields", () => {

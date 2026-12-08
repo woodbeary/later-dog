@@ -429,17 +429,50 @@ fn copy_excl(from: &str, to: &str) -> R<()> {
     res.map_err(|e| io_fail(&e, "copyfile", from, Some(to)))
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct Phases {
+    pub lock: f64,
+    pub manifest: f64,
+    pub visit: f64,
+    pub upload: f64,
+    pub publish: f64,
+    pub apply: f64,
+}
+
+impl Phases {
+    pub fn time<T>(slot: &mut f64, work: impl FnOnce() -> T) -> T {
+        let began = std::time::Instant::now();
+        let value = work();
+        *slot += began.elapsed().as_secs_f64() * 1000.0;
+        value
+    }
+
+    pub fn text(&self) -> String {
+        let ms = |value: f64| if value.is_finite() && value > 0.0 { value.round() as u64 } else { 0 };
+        format!(
+            "{{\"lock\":{},\"manifest\":{},\"visit\":{},\"upload\":{},\"publish\":{},\"apply\":{}}}",
+            ms(self.lock),
+            ms(self.manifest),
+            ms(self.visit),
+            ms(self.upload),
+            ms(self.publish),
+            ms(self.apply)
+        )
+    }
+}
+
 pub struct Receipt {
     pub revision: Json,
     pub manifest: String,
     pub changed: bool,
+    pub phases: Phases,
 }
 
 impl Receipt {
     pub fn text(&self) -> String {
         let mut s = format!("{{\"revision\":{},\"manifest\":", json::stringify(&self.revision));
         json::quote(&mut s, &self.manifest);
-        s.push_str(&format!(",\"changed\":{}}}", self.changed));
+        s.push_str(&format!(",\"changed\":{},\"phasesMs\":{}}}", self.changed, self.phases.text()));
         s
     }
 }
@@ -558,10 +591,11 @@ pub fn sync_folder(binding_in: &Obj, state: &str, progress: Arc<Progress>, data_
     }
     let root = lstat(&bpath)?;
     let root_id = format!("{}:{}", root.dev, root.ino);
+    let mut phases = Phases::default();
     let mut kept_aside: HashSet<String> = HashSet::new();
     let mut attempt: i32 = 0;
     while attempt < 4 {
-        let head = store.head()?;
+        let head = Phases::time(&mut phases.manifest, || store.head())?;
         let head = match head {
             Some(h) if h.state == "live" && h.manifest.is_some() => h,
             other => {
@@ -579,18 +613,20 @@ pub fn sync_folder(binding_in: &Obj, state: &str, progress: Arc<Progress>, data_
         let known = saved.as_ref().is_some_and(|s| {
             json::strict_eq(&field(s, "revision"), &Some(head.revision.clone())) && text(s, "manifest").as_deref() == Some(manifest.as_str())
         }) && before.is_some();
-        let remote = if known { before.as_ref().unwrap().tree.clone() } else { store.tree(&manifest)? };
+        let remote = if known { before.as_ref().unwrap().tree.clone() } else { Phases::time(&mut phases.manifest, || store.tree(&manifest))? };
         if known {
             store.remember_stored(&remote, &manifest);
         }
         validate_links(&remote)?;
         reconcile_aliases(&bpath, &previous_aliases, &aliases, &remote)?;
         write_json(&identity, &with_grant(&binding, &store.net.grant().json))?;
-        let local = visit_folder(
-            &bpath,
-            &VisitOptions { known: before.as_ref(), reference: Some(&remote), aliases: Some(&aliases), link_for: &link_for },
-            &progress,
-        )?;
+        let local = Phases::time(&mut phases.visit, || {
+            visit_folder(
+                &bpath,
+                &VisitOptions { known: before.as_ref(), reference: Some(&remote), aliases: Some(&aliases), link_for: &link_for },
+                &progress,
+            )
+        })?;
         validate_links(&local.tree)?;
         let replaced = exists(&rebuilding)
             || saved.as_ref().is_some_and(|s| match field(s, "rootId") {
@@ -629,12 +665,14 @@ pub fn sync_folder(binding_in: &Obj, state: &str, progress: Arc<Progress>, data_
         validate_links(&next)?;
         let mut current = Head { revision: head.revision.clone(), manifest: head.manifest.clone(), state: head.state.clone() };
         if !equal_tree(&next, &remote) {
-            upload_changed(&store, &bpath, &local, &next, &remote, prior_mirror.as_ref().map(|(_, o)| o))?;
-            let after = visit_folder(&bpath, &VisitOptions { known: Some(&local), reference: None, aliases: Some(&aliases), link_for: &link_for }, &progress)?;
+            Phases::time(&mut phases.upload, || upload_changed(&store, &bpath, &local, &next, &remote, prior_mirror.as_ref().map(|(_, o)| o)))?;
+            let after = Phases::time(&mut phases.visit, || {
+                visit_folder(&bpath, &VisitOptions { known: Some(&local), reference: None, aliases: Some(&aliases), link_for: &link_for }, &progress)
+            })?;
             if !equal_tree(&after.tree, &local.tree) {
                 return fail("Working folder changed while a checkpoint was being prepared");
             }
-            match store.publish(&next, &head.revision)? {
+            match Phases::time(&mut phases.publish, || store.publish(&next, &head.revision))? {
                 None => {
                     attempt += 1;
                     continue;
@@ -648,13 +686,15 @@ pub fn sync_folder(binding_in: &Obj, state: &str, progress: Arc<Progress>, data_
         };
         let changed = !json::same(&current.revision, &head.revision);
         if save && !equal_tree(&local.tree, &next) {
-            return Ok(Receipt { revision: current.revision, manifest: cur_manifest, changed });
+            return Ok(Receipt { revision: current.revision, manifest: cur_manifest, changed, phases });
         }
         let arrivals = join2(&dir, "arrived");
         mkdir_p(&arrivals, 0o700)?;
-        apply_folder(&store, &bpath, &local, &next, &link_for, Some(&arrivals))?;
+        Phases::time(&mut phases.apply, || apply_folder(&store, &bpath, &local, &next, &link_for, Some(&arrivals)))?;
         rm_force(&arrivals)?;
-        let final_visit = visit_folder(&bpath, &VisitOptions { known: Some(&local), reference: Some(&next), aliases: Some(&aliases), link_for: &link_for }, &progress)?;
+        let final_visit = Phases::time(&mut phases.visit, || {
+            visit_folder(&bpath, &VisitOptions { known: Some(&local), reference: Some(&next), aliases: Some(&aliases), link_for: &link_for }, &progress)
+        })?;
         if !equal_tree(&final_visit.tree, &next) {
             return fail("Working folder changed while the durable checkout was arriving. Its current contents are retained.");
         }
@@ -694,7 +734,7 @@ pub fn sync_folder(binding_in: &Obj, state: &str, progress: Arc<Progress>, data_
         if exists(&rebuilding) {
             unlink(&rebuilding)?;
         }
-        return Ok(Receipt { revision: current.revision, manifest: cur_manifest, changed });
+        return Ok(Receipt { revision: current.revision, manifest: cur_manifest, changed, phases });
     }
     fail("The durable working folder changed concurrently. Both copies were preserved.")
 }

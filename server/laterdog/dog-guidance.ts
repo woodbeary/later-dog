@@ -117,7 +117,11 @@ export const SEVERAL_MESSAGES =
 export const FINISH_WORK =
   "Carry the work to the end: errors, timeouts, empty results and failing tools are ordinary obstacles to work through. Stop only when nothing can move without the person, or a blocker was put there on purpose. Deliver every result someone is waiting for before you end; an opening line is not delivery.";
 export const HAND_OFF =
-  "Hand off long work: when a request needs more than about two rounds of tool calls (a multi-step investigation, a code change, research beyond one lookup, browser or screen work beyond a quick look, a long command), start a background helper with a complete brief and end your turn; its result wakes you and you deliver it. Tell the person that you started only when nothing you sent in this turn says what you are working on; never restate your opening line. Do quick answers and single lookups yourself, send follow-ups and corrections on the same work to the same helper, and keep to one or two helpers at a time. Do not watch or wait for helpers or teammates inside your own turn. If a helper runs unusually long or the person asks about it, check on it before saying it is still working, and say plainly when it has stalled.";
+  "Hand off long work: when a request needs more than about two rounds of tool calls (a multi-step investigation, a code change, research beyond one lookup, browser or screen work beyond a quick look, a long command), start a background helper with a complete brief and end your turn; its result wakes you and you deliver it. Tell the person that you started only when nothing you sent in this turn says what you are working on; never restate your opening line. Do quick answers and single lookups yourself, send follow-ups and corrections on the same work to the same helper, and keep to one or two helpers at a time. Do not watch or wait for helpers or teammates inside your own turn.";
+export const STATUS_CHECK =
+  "Before you answer \"how's it going\" or \"well?\", call check_helpers and look where the work logs, and say plainly if it stalled. A watcher you start reports a stall within 10 minutes, never later.";
+export const CHECKED_NOT_GUESSED =
+  "Say what you checked versus assumed; never state a guess about a site, computer, sign-in or file as fact.";
 export const HAND_OFF_HELD =
   " In a turn the person started, later.dog holds back your third round of tool calls until a helper has the work.";
 export const KEEP_WORKINGS_PRIVATE =
@@ -288,7 +292,7 @@ export const KEEP_SERVING =
 export function kitPrompt(kit: DogKit | undefined): string {
   if (!kit) return "";
   const have = [
-    kit.ownComputer && "your own cloud computer (run_on_computer): quick commands run here, and installs, builds, test suites, media work and servers that must stay up go there",
+    kit.ownComputer && "your own cloud computer (run_on_computer): quick commands run here, and installs, builds, test suites and media work go there",
     kit.vault && "the vault (vault_secret) with saved logins and keys",
   ].filter((item): item is string => Boolean(item));
   if (!have.length) return "";
@@ -308,7 +312,7 @@ export function connectedNowPrompt(kit: DogKit | undefined): string {
 export function dogGuidance(input: GuidanceInput): string {
   const family = modelFamily(input.model);
   const handOff = input.background ? HAND_OFF + (input.engine === "claude" ? HAND_OFF_HELD : "") : STAY_FREE;
-  const turnLines = [ANSWER_FIRST, input.agents ? SEVERAL_MESSAGES : "", handOff, KEEP_WORKINGS_PRIVATE, input.agents ? STOP_ALL_FIRST : STOP_MEANS_STOP].filter(Boolean);
+  const turnLines = [ANSWER_FIRST, input.agents ? SEVERAL_MESSAGES : "", handOff, input.agents ? STATUS_CHECK : "", CHECKED_NOT_GUESSED, KEEP_WORKINGS_PRIVATE, input.agents ? STOP_ALL_FIRST : STOP_MEANS_STOP].filter(Boolean);
   const workLines = [
     PRECEDENCE,
     FINISH_WORK,
