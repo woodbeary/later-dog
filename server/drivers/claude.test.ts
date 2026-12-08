@@ -36,6 +36,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { ephemeralWorkspaceTokenPath } from "../workspace-backup-policy.ts";
 import * as procs from "../procs.ts";
 import { leftoverProgramsNotice } from "../laterdog/unconfirmed-stop.ts";
+import { notePoolLoss, poolAvoided } from "../laterdog/pool-opener.ts";
 import { HELPER_CONTRACT } from "../laterdog/helper-contract.ts";
 import { guidanceParts } from "../laterdog/dog-guidance.ts";
 import { buildSystemPrompt, userProfileSystemPrompt } from "../system-prompt.ts";
@@ -2590,6 +2591,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const nativeStates = new Map(recorder.events.slice(0, ended).flatMap(e => e.type === "native.observed" && e.observation.kind === "actor" && e.observation.actor.kind !== "parent" ? [[e.observation.actor.id, e.observation.actor.state] as const] : []));
     expect(nativeStates.size).toBeGreaterThan(1);
     expect([...nativeStates.values()]).toEqual(Array(nativeStates.size).fill("stopped"));
+  });
+
+  it("keeps a chat off the pool for a while once its pool engine is closed under it while its helpers work", async () => {
+    const starts = join(scratch, "pool-helpers-starts.txt");
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_STARTS: starts });
+    await instance.adapter.sendTurn({ threadId: "t-pool-helpers", botId: "bot-pool-helpers", text: "Check these notes" });
+    await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.text.includes("working now"));
+    notePoolLoss("bot-pool-helpers", "t-pool-helpers", "pool closed the engine: scratch_full");
+    const [engine] = readFileSync(starts, "utf8").trim().split("\n").map(Number);
+    process.kill(engine!, "SIGKILL");
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "exit_before_result" });
+    expect(poolAvoided("bot-pool-helpers", "t-pool-helpers")).toBe(true);
   });
 
   it("does not end the current turn or its approvals on a background-task result", async () => {
