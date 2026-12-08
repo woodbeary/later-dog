@@ -3,6 +3,9 @@ import { MINUTE } from "../src/idle";
 import { DESKTOP_GRACE_MS, DESKTOP_SCRIPT, PAINT_GRACE_MS } from "../src/ready";
 import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
 
+const timersModule = "node:timers";
+const { setImmediate } = await import(timersModule);
+
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
     constructor(

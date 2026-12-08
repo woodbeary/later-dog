@@ -1,9 +1,12 @@
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { readContainerFile as read } from "./container-file";
 import { describe, expect, it } from "vitest";
 
-const FLAGS = fileURLToPath(new URL("../container/chromium-flags", import.meta.url));
+const childProcessModule = "node:child_process";
+const urlModule = "node:url";
+const { spawnSync } = await import(childProcessModule);
+const { fileURLToPath } = await import(urlModule);
+
+const FLAGS: string = fileURLToPath(new URL("../container/chromium-flags", (import.meta as ImportMeta & { url: string }).url));
 const flagsFor = (...args: string[]) =>
   spawnSync("sh", ["-c", `CHROMIUM_FLAGS=""; . "$0"; printf %s "$CHROMIUM_FLAGS"`, FLAGS, ...args], { encoding: "utf8" }).stdout;
 
