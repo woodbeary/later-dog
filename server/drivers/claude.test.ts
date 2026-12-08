@@ -2602,6 +2602,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const [engine] = readFileSync(starts, "utf8").trim().split("\n").map(Number);
     process.kill(engine!, "SIGKILL");
     expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "exit_before_result" });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when the shared engine machine closed this chat's engine because its scratch space filled up." }));
     expect(poolAvoided("bot-pool-helpers", "t-pool-helpers")).toBe(true);
   });
 

@@ -8,7 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import { REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
-import { notePoolLoss, onPool, poolChosen, poolLossCause, poolSetting, savePoolSetting, POOL_AVOID_MS, POOL_ENGINE_ENV, POOL_NOTE, poolAvoided, poolEngineOpener, poolLaunch, poolLink, POOL_REATTACH_TRIES, takePoolLoss, type PoolService } from "./pool-opener.ts";
+import { notePoolLoss, onPool, poolChosen, poolLossCause, whenPoolLost, poolSetting, savePoolSetting, POOL_AVOID_MS, POOL_ENGINE_ENV, POOL_NOTE, poolAvoided, poolEngineOpener, poolLaunch, poolLink, POOL_REATTACH_TRIES, takePoolLoss, type PoolService } from "./pool-opener.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -142,6 +142,9 @@ it("remembers why a chat's pool engine was lost until the turn it cut short take
   expect(takePoolLoss("bot-why", "thread-why", 2_000)).toBe(true);
   expect(poolLossCause("bot-why", "thread-why", 2_000)).toBeNull();
   expect(poolLossCause("bot-other", "thread-why", 2_000)).toBeNull();
+  expect(whenPoolLost("pool closed the engine: scratch_full")).toBe("when the shared engine machine closed this chat's engine because its scratch space filled up");
+  expect(whenPoolLost("pool closed the engine: memory")).toBe("when the shared engine machine closed this chat's engine to free memory");
+  expect(whenPoolLost("pool stream went silent")).toBe("when this chat's engine on the shared engine machine stopped");
 });
 
 it("puts every dog on the pool except the ones it skips, so new dogs are included", () => {

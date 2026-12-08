@@ -51,6 +51,15 @@ export function poolLossCause(botId: string, threadId: string, now = Date.now())
   return loss && !loss.taken && now - loss.at <= LOSS_FRESH_MS ? loss.why : null;
 }
 
+const LOSS_WHEN: Record<string, string> = {
+  "pool closed the engine: scratch_full": "when the shared engine machine closed this chat's engine because its scratch space filled up",
+  "pool closed the engine: memory": "when the shared engine machine closed this chat's engine to free memory",
+};
+
+export function whenPoolLost(why: string): string {
+  return LOSS_WHEN[why] ?? "when this chat's engine on the shared engine machine stopped";
+}
+
 export function poolAvoided(botId: string, threadId: string, now = Date.now()): boolean {
   const loss = poolLosses.get(poolChat(botId, threadId));
   return loss !== undefined && loss.avoid && now - loss.at < POOL_AVOID_MS;
