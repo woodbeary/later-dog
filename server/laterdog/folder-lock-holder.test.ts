@@ -159,6 +159,12 @@ describe("the checkout holder record", () => {
     expect(readHolder(dir)).toBeNull();
   });
 
+  it("still fails loudly when the note cannot be written for any other reason", () => {
+    const file = join(scratch(), "a-file");
+    writeFileSync(file, "");
+    expect(() => writeHolder(file, { pid: process.pid, program: "node", action: "locked", startedAt: 0 })).toThrow(/ENOTDIR/);
+  });
+
   it("is not reported as a live holder when its process is gone", () => {
     const dir = scratch();
     writeHolder(dir, { pid: 4_000_000, program: "node", action: "locked", startedAt: 0 });

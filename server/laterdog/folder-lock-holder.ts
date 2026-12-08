@@ -36,10 +36,11 @@ export function writeHolder(dir: string, holder: LockHolder): void {
   const temporary = `${file}.${holder.pid}`;
   try {
     writeFileSync(temporary, JSON.stringify(holder) + "\n", { mode: 0o600 });
-    renameSync(temporary, file);
-  } catch {
-    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
   }
+  renameSync(temporary, file);
 }
 
 export function removeHolder(dir: string, pid: number): void {
