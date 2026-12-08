@@ -83,10 +83,11 @@ export class ComputerJobs implements ComputerJobLedger {
   }
 
   started(job: ComputerJob): void {
+    const known = this.#jobs.has(job.id);
     this.#jobs.set(job.id, job);
     this.#unverifiedLegacy.delete(job.id);
     this.#save();
-    noteJobStarted(job);
+    if (!known) noteJobStarted(job);
     this.#changed(job.threadId);
   }
 

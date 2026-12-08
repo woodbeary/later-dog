@@ -107,6 +107,15 @@ describe("computer job entries in the diagnostics journal", () => {
     ]);
   });
 
+  it("notes a job's start once, even when a call waits on it again while it still runs", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started(job);
+    jobs.started(job);
+    jobs.ended("abcd1234", runEnd({ state: "finished", exitCode: 0 }, startedAt + 2_000));
+    expect((await entries("job.started")).map((entry) => entry.fields?.id)).toEqual(["abcd1234"]);
+    expect((await entries("job.finished")).map((entry) => entry.fields?.id)).toEqual(["abcd1234"]);
+  });
+
   it("notes a job's end once, even when the ledger saw it finish before the call ended it", async () => {
     const jobs = new ComputerJobs(null);
     jobs.started(job);
