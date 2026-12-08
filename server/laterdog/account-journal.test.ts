@@ -129,12 +129,36 @@ describe("the account journal", () => {
     expect(shown).not.toContain("OAuth");
   });
 
-  it("notes each sign-in check by the account keeper with what it found and the minutes left", async () => {
+  it("notes a sign-in check by the account keeper when it finds something new, with what it found and the minutes left", async () => {
     const dir = bound();
-    const keeper = createAccountKeeper({ now: () => NOW, accounts: () => [{ instanceId: "adam", kind: "claude", handedOver: false, read: () => ({ expiresAt: NOW + 3 * 60 * 60_000, refreshable: true }) }] });
+    let expiresAt = NOW + 3 * 60 * 60_000;
+    const keeper = createAccountKeeper({ now: () => NOW, accounts: () => [{ instanceId: "adam", kind: "claude", handedOver: false, read: () => ({ expiresAt, refreshable: true }) }] });
     await keeper.check();
-    const [checked] = await entries(dir, "account.sign-in-checked");
-    expect(checked!.fields).toEqual({ account: "adam", by: "account-keeper", engine: "claude", ok: true, found: "fresh", ran: false, failures: 0, expiresInMinutes: 180 });
+    await keeper.check();
+    await keeper.check();
+    expiresAt = NOW - 60_000;
+    await keeper.check();
+    await keeper.check();
+    const checked = await entries(dir, "account.sign-in-checked");
+    expect(checked.map((entry) => entry.fields)).toEqual([
+      { account: "adam", by: "account-keeper", engine: "claude", ok: true, found: "fresh", ran: false, failures: 0, expiresInMinutes: 180 },
+      { account: "adam", by: "account-keeper", engine: "claude", ok: false, found: "signed-out", ran: false, failures: 0, expiresInMinutes: -1 },
+    ]);
+  });
+
+  it("notes every renewal the account keeper runs, even when it finds the same state again", async () => {
+    const dir = bound();
+    let renewals = 0;
+    const keeper = createAccountKeeper({ now: () => NOW, accounts: () => [{
+      instanceId: "adam", kind: "claude", handedOver: false,
+      read: () => ({ expiresAt: NOW + 60 * 60_000, refreshable: true }),
+      renew: async () => { renewals += 1; },
+    }] });
+    await keeper.check();
+    await keeper.check();
+    const checked = await entries(dir, "account.sign-in-checked");
+    expect(renewals).toBe(2);
+    expect(checked.map((entry) => [entry.fields?.found, entry.fields?.ran])).toEqual([["fresh", true], ["fresh", true]]);
   });
 
   it("notes each renewal by the Claude sign-in refresh, and a sign-in found missing", async () => {
@@ -177,6 +201,24 @@ describe("the turn record", () => {
     } } }]);
     expect(JSON.stringify(noted)).not.toContain("Rates today");
     expect(records.openTurns()).toBe(0);
+  });
+
+  it("names how the engine ended when it stopped before its result with nothing the classifier knows in its output", () => {
+    const noted: Array<{ kind: string; details: { fields?: Record<string, unknown> } }> = [];
+    const records = new TurnRecords((kind, details) => noted.push({ kind, details }), () => NOW);
+    const context = () => ({});
+    const fail = (turnId: string, message: string) => {
+      records.observe(event({ type: "turn.started", turnId }), context);
+      records.observe(event({ type: "runtime.error", turnId, message }), context);
+      records.observe(event({ type: "turn.completed", turnId, ok: false, stopReason: "exit_before_result" }), context);
+    };
+    fail("ended-by-signal", "claude exited null before result");
+    fail("killed", "claude exited 137 before result: Killed");
+    fail("codex-signal", "codex exited null (signal SIGKILL) before turn/completed");
+    fail("helper", "acp exited 1 before the prompt result: something nobody expected");
+    fail("known", "claude exited 1 before result: API Error: 529 Overloaded");
+    fail("other", "something nobody has seen");
+    expect(noted.map((entry) => entry.details.fields?.errorClass)).toEqual(["exit_null", "exit_137", "exit_null", "exit_1", "overloaded", "unknown"]);
   });
 
   it("leaves finished and stopped turns to the reply timings, so the journal's default view shows only what went wrong", () => {
