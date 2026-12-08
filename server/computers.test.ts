@@ -105,6 +105,11 @@ describe("the cloud computer facade", () => {
         if (action === "wake") { computer.state = wakeTo; return send(200, { computer }); }
         if (action === "sleep") { computer.state = "sleeping"; return send(200, { computer }); }
         if (action === "reset") { computer.state = "starting"; return send(200, { computer }); }
+        if (action === "previews" && method === "GET") return send(200, { previews: [] });
+        if (action === "previews" && method === "POST") {
+          const asked = JSON.parse(body) as { port: number; command: string; cwd: string };
+          return send(201, { preview: { id: "pv_abcdefghijkl", url: "https://abcdefghijklmnopqrstuvwxyz234567abcdefghijkl.laterdog.page/", port: asked.port, command: asked.command, cwd: asked.cwd, createdAt: "2026-12-07T20:00:00.000Z", serving: { state: "answering" } }, created: true });
+        }
         if (computer.state !== "running") return send(409, { error: { code: "asleep", message: "the computer is asleep" } });
         if (action === "update") { computer.state = "starting"; return send(200, { computer }); }
         if (action === "exec") return send(200, { exitCode: 0, stdout: `ran ${String(JSON.parse(body).command).length} characters`, stderr: "" });
@@ -575,6 +580,21 @@ describe("the cloud computer facade", () => {
       retired.useRetiredDogs(undefined);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("lists a dog's fixed links without waking its computer, and wakes it only to open one", async () => {
+    const computer = add("dog-preview", "sleeping");
+    const posts = () => ours().filter((request) => request.method === "POST").map((request) => request.path);
+    expect(await (await computers.previewComputer("dog-preview", false))!.list()).toEqual([]);
+    expect(posts()).toEqual([]);
+    const awake = await computers.previewComputer("dog-preview", { budgetMs: 60_000 });
+    const opened = await awake!.open({ port: 5173, command: "pnpm dev", cwd: "~/quiz", start: true });
+    expect(opened).toMatchObject({ created: true, preview: { port: 5173, cwd: "~/quiz", serving: { state: "answering" } } });
+    expect(posts()).toEqual([`/v1/computers/${computer.id}/wake`, `/v1/computers/${computer.id}/previews`]);
+    expect(JSON.parse(ours().at(-1)!.body)).toEqual({ port: 5173, command: "pnpm dev", cwd: "~/quiz", start: true });
+    expect(await computers.previewComputer("dog-without-one", false)).toBeNull();
+    vi.stubEnv("LATERDOG_COMPUTERS_API", "");
+    await expect(computers.previewComputer("dog-preview", false)).rejects.toThrow(/later\.dog's own cloud computers/);
   });
 
   describe("waking a computer for run_on_computer", () => {

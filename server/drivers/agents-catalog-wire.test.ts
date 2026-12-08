@@ -49,7 +49,7 @@ const REMOVED_PEER_TOOLS = ["ask_bot", "delegate_bot", "check_delegation", "wait
 const FULL = { direct: "direct+skills+shared+voice" } as const;
 const PHONE_TOOLS = ["read_phone", "add_to_phone", "change_on_phone", "nearby_places"];
 const MAC_MESSAGE_TOOLS = ["send_text", "read_texts", "send_email"];
-const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"];
+const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "preview_link", "connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"];
 
 const CLOUD_HOME_RESHAPED = ["select_computer", "run_on_computer", "shared_computer"];
 
@@ -62,8 +62,8 @@ const BUDGET_BASELINE: Record<string, number> = {
   "direct+skills+voice": 49003,
   "direct+skills+shared": 53543,
   "direct+skills+shared+voice": 54426,
-  "direct+skills+shared+voice+cloud-home": 62118,
-  "direct+skills+shared+voice+cloud-home+phone": 66148,
+  "direct+skills+shared+voice+cloud-home": 63549,
+  "direct+skills+shared+voice+cloud-home+phone": 67579,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -219,6 +219,12 @@ describe("agents proxy tools/list golden", () => {
   it("gives only a Cloud home's dogs a way to send heavy commands to their own cloud computer", () => {
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(toolsOf(wires[name]!).some((tool) => tool.name === "run_on_computer"), name).toBe(profile.env.LATERDOG_CLOUD_HOME === "1");
+    }
+  });
+
+  it("gives only a Cloud home's dogs fixed links to pages on their own cloud computer", () => {
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      expect(toolsOf(wires[name]!).some((tool) => tool.name === "preview_link"), name).toBe(profile.env.LATERDOG_CLOUD_HOME === "1");
     }
   });
 

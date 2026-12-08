@@ -35,6 +35,9 @@ import { trials } from "./trial-registry";
 import { QUIT_BROWSER_SCRIPT, QUIT_BROWSER_WAIT_MS } from "./quit-browser";
 import { DESKTOP_GRACE_MS, DESKTOP_SCRIPT, PAINT_GRACE_MS, READY_POLL_MS, type Upstream, answersRfb, desktopFromExit, holdUpstream } from "./ready";
 import { messagePage, newNonce, pageHeaders, viewerPage } from "./viewer";
+import { type PreviewHost, type PreviewOpened, PreviewDesk } from "./preview-desk";
+import { type PreviewInput, type PreviewLink, type PreviewView, isNavigation, previewDomain, previewTarget } from "./preview-links";
+import { endedResponse } from "./preview-pages";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
 
 export type State = "starting" | "running" | "sleeping" | "stopping" | "error";
@@ -139,6 +142,7 @@ export interface BuildJob {
 }
 
 const RECORD = "computer";
+const PREVIEWS = "previews";
 const DESKTOP_PORT = 6080;
 const DOG = "1000:1000";
 const DOG_HOME = "/home/dog";
@@ -251,6 +255,7 @@ export class DogComputer extends DurableObject<Env> {
   private readonly policy = idlePolicy(this.env);
   private readonly trialIdle: IdlePolicy = { ...idlePolicy(this.env), idleSleepMs: trialPolicy(this.env).idleSleepMs };
   private readonly viewers = new Map<WebSocket, WebSocket>();
+  private readonly previews = new PreviewDesk(this.previewHost(), () => previewDomain(this.env.PREVIEW_DOMAIN));
   private inFlight = 0;
   private engineStreams = 0;
   private deletingNow = false;
@@ -706,8 +711,25 @@ export class DogComputer extends DurableObject<Env> {
     }, { whileStarting: true });
   }
 
+  async openPreview(input: PreviewInput): Promise<Result<PreviewOpened>> {
+    this.markActive();
+    return this.previews.open(input);
+  }
+
+  async listPreviews(): Promise<Result<PreviewView[]>> {
+    return this.previews.list();
+  }
+
+  async closePreview(id: string): Promise<Result<{ closed: true }>> {
+    this.markActive();
+    return this.previews.close(id);
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const preview = previewTarget(url.hostname, previewDomain(this.env.PREVIEW_DOMAIN));
+    if (preview.kind === "link") return this.previews.serve(request, url, preview);
+    if (preview.kind === "unknown") return endedResponse(isNavigation(request));
     const target = route(request.method, url.pathname);
     if (target.kind === "computer" && target.op === "process" && target.id === this.load()?.id) return this.process(request);
     if (target.kind !== "desktop") return new Response("Not found", { status: 404 });
@@ -807,6 +829,39 @@ export class DogComputer extends DurableObject<Env> {
       closeQuietly(upstream, 1000, reason);
     }
     this.viewers.clear();
+    this.previews.closeSockets(code, reason);
+  }
+
+  private previewHost(): PreviewHost {
+    return {
+      machine: () => {
+        const record = this.load();
+        if (!record || this.deleting) return undefined;
+        return { id: record.id, state: record.state, generation: record.generation, eligible: record.kind !== TASK_KIND && !record.builder && hasDurableJobs(record) };
+      },
+      awake: () => this.ctx.container?.running === true,
+      wake: () => this.wake(),
+      shell: async (argv, env) => {
+        const result = await this.run(argv, { timeoutMs: 30_000, cap: 16 * 1024, user: DOG, cwd: DOG_HOME, env });
+        return { exitCode: result.exitCode, stdout: outputText(result.stdout) };
+      },
+      port: (port) => this.container().getTcpPort(port),
+      visited: () => this.noteViewerActivity(),
+      hold: () => {
+        this.inFlight += 1;
+        this.noteViewerActivity();
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          this.inFlight -= 1;
+          this.noteViewerActivity();
+        };
+      },
+      stored: () => this.ctx.storage.kv.get<PreviewLink[]>(PREVIEWS) ?? [],
+      store: (links) => this.ctx.storage.kv.put(PREVIEWS, links),
+      scriptEnv: DOG_ENV,
+    };
   }
 
   override async alarm(): Promise<void> {

@@ -15,6 +15,7 @@ import { boxMachine } from "./laterdog/box-machine.ts";
 import { workOnBox } from "./laterdog/box-screen.ts";
 import type { JobComputer } from "./laterdog/computer-jobs.ts";
 import { refuseRetiredDog, retiredDog } from "./laterdog/retired-dogs.ts";
+import { PREVIEWS_NEED_OWN_COMPUTERS, PREVIEWS_NOT_ON_BOX, type PreviewComputer } from "./laterdog/preview-links.ts";
 
 export { MAX_REMOTE_COMMAND_LENGTH, boatNameMatchesBot, boatTurnLifecycleAction, isolatedRemoteCommand, verifyBoatDeletionCredential, verifyToken } from "./boat.ts";
 export type { BoatIdentityInspection, BoatTurnLifecycleAction, ManagedBoatInventory, ManagedBoatInventoryInstance, ManagedBoatMutationClaim, ManagedBoatOwner } from "./boat.ts";
@@ -582,6 +583,16 @@ export async function heavyRunBox(botId: string, options: { repository?: string;
     read: (path) => client.readFile(ready.id, path),
   };
   return { box };
+}
+
+export async function previewComputer(botId: string, wake: false | { budgetMs: number; wanted?: () => boolean }): Promise<PreviewComputer | null> {
+  if (!computersSelected()) throw Object.assign(new Error(PREVIEWS_NEED_OWN_COMPUTERS), { status: 409 });
+  refuseRetiredDog(botId);
+  if (workOnBox(botId)) throw Object.assign(new Error(PREVIEWS_NOT_ON_BOX), { status: 409 });
+  const client = ownClient();
+  const id = wake ? (await heavyRunBox(botId, wake)).box.computerId : (await findOwn(client, botId))?.id;
+  if (!id) return null;
+  return { id, open: (input) => client.openPreview(id, input), list: () => client.previews(id), close: (previewId) => client.closePreview(id, previewId) };
 }
 
 export async function jobComputer(botId: string): Promise<JobComputer> {

@@ -102,8 +102,25 @@ export class FakeContainer {
 
   agent: { fetch(input: string, init?: RequestInit): Promise<Response> } | undefined;
 
-  getTcpPort(): { fetch(input: string, init?: RequestInit): Promise<Response> } {
+  readonly servers = new Map<number, (url: string, init: RequestInit) => Response | Promise<Response>>();
+  readonly connects: number[] = [];
+
+  getTcpPort(port?: number): { fetch(input: string, init?: RequestInit): Promise<Response>; connect?(address: string): { opened: Promise<unknown>; close(): Promise<void> } } {
     if (this.agent) return this.agent;
+    if (port !== undefined && port !== 6080) {
+      return {
+        fetch: async (input: string, init: RequestInit = {}) => {
+          const server = this.servers.get(port);
+          if (!server) throw new Error("connect(): Connection refused: container port not found.");
+          return server(input, init);
+        },
+        connect: () => {
+          this.connects.push(port);
+          const listening = this.servers.has(port);
+          return { opened: listening ? Promise.resolve({}) : Promise.reject(new Error("Connection refused.")), close: async () => undefined };
+        },
+      };
+    }
     return {
       fetch: async () => {
         const socket = new FakeSocket(this.rfbAnswers() ? RFB_BANNER : undefined);

@@ -9,6 +9,7 @@ import {
   buildSystemPrompt,
   CLOUD_HOME_PLACE,
   cloudHomePrompt,
+  PREVIEW_LINK_PROMPT,
   todayPrompt,
   userProfileSystemPrompt,
   profileParts,
@@ -387,6 +388,15 @@ describe("cloudHomePrompt", () => {
       expect(text).toContain("never ask them to set up this computer or a Local VM.");
       expect(text).toContain("$TMPDIR is this chat's own and is emptied when your turn ends, so keep what you need in your workspace, and never delete an earlier folder just to reuse its name. Anything that must keep running after your turn has to be started with the shell tool's own background option; anything started with &, nohup, setsid or tmux may be stopped when the turn ends.");
       expect(text).not.toMatch(/Computer panel|container runtime|configure/i);
+    }
+  });
+
+  it("sends every dog on a Cloud home to preview_link to show a page, never a tunnel address", () => {
+    for (const engine of ["claude", "codex", "other"] as const) {
+      const text = cloudHomePrompt(true, engine);
+      expect(text).toContain(PREVIEW_LINK_PROMPT);
+      expect(PREVIEW_LINK_PROMPT).toMatch(/share it with preview_link: one link that stays the same/);
+      expect(PREVIEW_LINK_PROMPT).toMatch(/Never share a trycloudflare\.com or other tunnel address/);
     }
   });
 
