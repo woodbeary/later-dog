@@ -46,10 +46,10 @@ export async function stopComputerJobs(jobs: ComputerJobs, threadId: string, dep
       release();
     }
     if (result === "gone") {
-      jobs.ended(job.id);
+      jobs.ended(job.id, { how: "stopped", stop: "gone", at: Date.now() });
       stopped.push(job.id);
     } else if (result === "partial") {
-      jobs.ended(job.id);
+      jobs.ended(job.id, { how: "stopped", stop: "partial", at: Date.now() });
       partly.push(job.id);
       deps.partlyStopped(threadId, job);
     } else {

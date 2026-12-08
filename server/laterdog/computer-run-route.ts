@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
-import type { ComputerJob, ComputerJobLedger } from "./computer-jobs.ts";
+import { runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
 import { completedRemoteRun, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
 import { noteLeftRunning, runLeftRunningNote } from "./left-running.ts";
@@ -153,7 +153,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
     }
     if (jobs) {
       const stillGoing = outcome.state === "running" && outcome.exitCode === null;
-      if (!stillGoing) jobs.ended(outcome.id);
+      if (!stillGoing) jobs.ended(outcome.id, runEnd(outcome, (deps.now ?? Date.now)()));
       else if (record && !stopped()) jobs.started(job(record));
     }
     if (stopped()) return { status: 409, error: stoppedWaitText(outcome) };
