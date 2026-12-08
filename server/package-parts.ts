@@ -30,7 +30,6 @@ export const pair = (release: unknown, written: unknown): PartPair => ({ r: part
 
 export interface LookValue {
   color: string;
-  mascotExpression: string | null;
   mascotBody: string | null;
   avatar: string | null;
   crop: string | null;
@@ -40,7 +39,6 @@ export function releaseLook(appearance: PackageAgent["appearance"]): LookValue {
   const bytes = appearance.avatar ? decodeBase64(appearance.avatar.data) : null;
   return {
     color: appearance.color,
-    mascotExpression: appearance.mascotExpression ?? null,
     mascotBody: appearance.mascotBody ?? null,
     avatar: bytes ? sha256Hex(bytes) : null,
     crop: appearance.avatar?.crop ?? null,

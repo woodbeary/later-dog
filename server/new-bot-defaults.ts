@@ -19,17 +19,16 @@ export const botDefaultModelSchema = z.object({
 }).strict().refine(value => value.effort === undefined || value.variant === undefined,
   "choose either a model variant or an effort level");
 
-const dropRetiredChief = (value: unknown): unknown => {
+const dropRetiredProfileFields = (value: unknown): unknown => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const { chiefOfStaff: _chief, managedSections: _sections, ...rest } = value as Record<string, unknown>;
+  const { chiefOfStaff: _chief, managedSections: _sections, mascotExpression: _expression, ...rest } = value as Record<string, unknown>;
   return rest;
 };
 
-export const botDefaultsProfileSchema = z.preprocess((value) => retireDefaultsPlace(dropRetiredChief(value)), profilePatchSchema.extend({
+export const botDefaultsProfileSchema = z.preprocess((value) => retireDefaultsPlace(dropRetiredProfileFields(value)), profilePatchSchema.extend({
   name: z.string().max(100).refine(fitsOnOneLine, "name must fit on one line").optional(),
   section: z.string().trim().max(60).optional(),
   color: z.enum(["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"]).optional(),
-  mascotExpression: z.string().max(60).nullable().optional(),
   modelSelection: botDefaultModelSchema.optional(),
   computer: z.enum(["cloud", "local", "off"]).nullable().optional(),
   cloudBackend: z.enum(["box", "vps"]).optional(),

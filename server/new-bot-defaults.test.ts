@@ -19,6 +19,11 @@ describe("new-bot templates", () => {
     expect(resolveBotCreationDefaults(defaults, { settings: { toolScope: null } }).profile).toEqual({ toolScope: null });
     expect(newBotDefaultsSchema.safeParse({ profile: { toolScope: { deny: ["mcp:*:read"] } } }).success).toBe(false);
   });
+  it("still reads saved defaults that pinned a resting face, without keeping it", () => {
+    const saved = newBotDefaultsSchema.parse({ profile: { title: "Support", color: "blue", mascotExpression: "happy" } });
+    expect(saved.profile).toEqual({ title: "Support", color: "blue" });
+    expect(newBotDefaultsSchema.parse({ profile: { mascotExpression: null } }).profile).toEqual({});
+  });
   it("stores Full as a preference without accepting reusable consent or identity", () => {
     expect(newBotDefaultsSchema.parse({ profile: { name: "", approvalMode: "full" } }).profile)
       .toEqual({ name: "", approvalMode: "full" });

@@ -423,13 +423,11 @@ export function presetFromDefaults(defaults: NewBotDefaults | undefined, options
     ...(trimmed(profile.description) ? { description: profile.description!.trim() } : {}),
     ...(trimmed(profile.soul) ? { soul: profile.soul! } : {}),
   };
-  const mascotExpression = profile.mascotExpression?.trim() || undefined;
   const mascotBody = profile.mascotBody?.trim() || undefined;
-  if (profile.color || mascotExpression || mascotBody || options.avatar) {
+  if (profile.color || mascotBody || options.avatar) {
     const crop = profile.avatarCrop === "rounded" || profile.avatarCrop === "square" ? profile.avatarCrop : "circle";
     bot.appearance = {
       color: profile.color ?? "yellow",
-      ...(mascotExpression ? { mascotExpression } : {}),
       ...(mascotBody ? { mascotBody } : {}),
       ...(options.avatar ? { avatar: { ...options.avatar, crop } } : {}),
     };

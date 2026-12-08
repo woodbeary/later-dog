@@ -73,7 +73,7 @@ describe("importing a whole team", () => {
     expect(result.section).toBe("Sales desk");
     expect(lead).toMatchObject({
       name: "Morgan", title: "Sales lead", soul: "You coordinate the desk. Keep answers short and cite the price list.\n",
-      color: "purple", mascotExpression: "focused", section: "Sales desk", chiefOfStaff: true,
+      color: "purple", section: "Sales desk", chiefOfStaff: true,
       composio: false, connectorTools: {}, avatarCrop: "circle", modelSelection: { instanceId: "claude", model: "default-model" },
       playbooks: [expect.objectContaining({ key: "qualify" })],
       installedPackage: { id: "sales-desk", release: "1.3.0", source: "file", agentKey: "lead", suggestedApproval: "auto",
@@ -81,6 +81,9 @@ describe("importing a whole team", () => {
     });
     expect(lead.avatarUrl).toMatch(/^\/api\/attachments\/[\w-]+\.png$/);
     expect(lead).not.toHaveProperty("approvalMode");
+    expect(JSON.stringify(fixture("full-team.v2.json"))).toContain("mascotExpression");
+    expect(JSON.stringify(document)).not.toContain("mascotExpression");
+    expect(lead).not.toHaveProperty("mascotExpression");
     expect(lead).not.toHaveProperty("autoApprove");
     expect(lead.installedPackage?.installId).toMatch(/^[0-9a-f-]{36}$/);
     expect(new Set(result.bots.map((bot) => bot.installedPackage?.installId)).size).toBe(1);

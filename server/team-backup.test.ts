@@ -271,6 +271,18 @@ describe("additive portable team backups", () => {
     expect(() => parseTeamBackup(backup)).toThrow("24000 bytes");
   });
 
+  it("restores older backups that pinned a resting face, without keeping the face", async () => {
+    const { store, routines } = fixture();
+    const backup = await createTeamBackup(store, routines.listRoutines(), "Older team");
+    expect(JSON.stringify(backup)).not.toContain("mascotExpression");
+    for (const bot of backup.bots) Object.assign(bot, { mascotExpression: "sleepy" });
+    expect(JSON.stringify(parseTeamBackup(backup))).not.toContain("mascotExpression");
+    const imported = importTeamBackup(store, routines, backup, selection()).bots;
+    await memoryWritesSettled();
+    expect(imported.length).toBe(backup.bots.length);
+    for (const bot of imported) expect(store.bot(bot.id)).not.toHaveProperty("mascotExpression");
+  });
+
   it("strips injected permissions, IDs and live actions from untrusted files", async () => {
     const { store, routines, chief } = fixture();
     const backup = await createTeamBackup(store, routines.listRoutines(), "My team");

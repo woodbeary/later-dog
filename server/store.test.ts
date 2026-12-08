@@ -88,6 +88,26 @@ describe("Store", () => {
     expect(allowsTool((restored as unknown as { toolScope: unknown }).toolScope, { kind: "native", name: "read" })).toBe(false);
   });
 
+  it("forgets a pinned resting face on load and lets the next ordinary save drop it, without rewriting dogs at startup", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Pinned face fixture" });
+    store.flushBots();
+    new Store(selection).flushBots();
+    const file = join(DATA_DIR, "bots.json");
+    const bots = JSON.parse(readFileSync(file, "utf8"));
+    bots[0].mascotExpression = "sleepy";
+    const saved = JSON.stringify(bots);
+    writeFileSync(file, saved);
+    const restored = new Store(selection);
+    expect(restored.bot(bot.id)).not.toHaveProperty("mascotExpression");
+    expect(readFileSync(file, "utf8")).toBe(saved);
+    restored.patchBot(bot.id, { title: "Renamed" });
+    restored.flushBots();
+    const written = JSON.parse(readFileSync(file, "utf8"));
+    expect(written[0]).toMatchObject({ id: bot.id, title: "Renamed" });
+    expect(written[0]).not.toHaveProperty("mascotExpression");
+  });
+
   it("takes a deleted bot out of every room it was in and passes its lead role on", () => {
     const store = new Store(selection);
     const [ada, ben, cleo] = [store.createBot({}), store.createBot({}), store.createBot({})];

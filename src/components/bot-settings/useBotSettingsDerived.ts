@@ -14,7 +14,6 @@ export type BotPatch = Partial<
     | "cloudBackend"
     | "autoStartVps"
     | "color"
-    | "mascotExpression"
     | "mascotBody"
     | "avatarUrl"
     | "avatarCrop"

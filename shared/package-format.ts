@@ -207,7 +207,6 @@ const packageDocumentV1Schema = z.object({
       soul: soulSchema.optional(),
       appearance: z.object({
         color: z.enum(COLORS, { error: "is not supported" }),
-        mascotExpression: optionalText(80),
         mascotBody: optionalText(40),
       }),
       playbooks: z.array(key).max(40).optional(),
@@ -291,7 +290,6 @@ const avatarSchema = z.object({
 
 const appearanceSchema = z.object({
   color: z.enum(COLORS, { error: "is not supported" }),
-  mascotExpression: optionalText(80),
   mascotBody: optionalText(40),
   avatar: avatarSchema.optional(),
 });
