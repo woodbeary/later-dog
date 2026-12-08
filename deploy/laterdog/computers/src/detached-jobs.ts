@@ -33,8 +33,8 @@ export function shellQuote(value: string): string {
 export function detachedJobStart(id: string, script: string): string {
   if (!DETACHED_JOB_ID.test(id)) throw new Error(`a detached job id is 8 lowercase hex digits, not ${JSON.stringify(id)}`);
   const at = `${DETACHED_JOB_LOGS}/${id}`;
-  const inner = `ps -o pgid= -p $$ | tr -cd 0-9 > "${at}.pgid"; ( ${script} ) > "${at}.log" 2>&1; echo $? > "${at}.exit"`;
-  return `mkdir -p "${DETACHED_JOB_LOGS}" && exec 9> "${at}.lock" || exit 1; setsid nohup bash -lc ${shellQuote(inner)} > /dev/null 2>&1 < /dev/null & echo started`;
+  const inner = `ps -o pgid= -p $$ | tr -cd 0-9 > "${at}.pgid"; ( . "${at}.command" ) > "${at}.log" 2>&1; echo $? > "${at}.exit"`;
+  return `mkdir -p "${DETACHED_JOB_LOGS}" && exec 9> "${at}.lock" && printf '%s\\n' ${shellQuote(script)} > "${at}.command" || exit 1; setsid nohup bash -lc ${shellQuote(inner)} > /dev/null 2>&1 < /dev/null & echo started`;
 }
 
 export function detachedJobState(id: string): string {

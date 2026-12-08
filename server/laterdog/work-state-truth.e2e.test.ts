@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -235,6 +235,13 @@ const LONGEST_SLEEPER_S = 90;
 const sleeper = (tag: string) => `node -e "setTimeout(() => {}, ${LONGEST_SLEEPER_S * 1000})" ${RUN_MARK}-${tag}`;
 const alive = (pattern: string) => spawnSync("pgrep", ["-f", pattern]).status === 0;
 
+function loseJob(tag: string) {
+  const logs = join(remote, "runs/.logs");
+  const file = readdirSync(logs).find((name) => name.endsWith(".command") && readFileSync(join(logs, name), "utf8").includes(`${RUN_MARK}-${tag}`));
+  if (!file) throw new Error(`no job runs ${RUN_MARK}-${tag}`);
+  process.kill(-Number(readFileSync(join(logs, file.replace(/\.command$/, ".pgid")), "utf8")), "SIGKILL");
+}
+
 afterEach(() => {
   spawnSync("pkill", ["-KILL", "-f", RUN_MARK]);
 });
@@ -321,7 +328,7 @@ it("says in a line both apps show that a job ended without a result, and does no
   const after = await jobThatOutlivesItsTurn(bot, 0, "seventh", sleeper("lost"));
   expect(after.work).toMatchObject({ kind: "running", computerJobs: 1 });
   expect(await until(async () => alive(`${RUN_MARK}-lost`), Boolean, "the command to start", 10_000)).toBe(true);
-  spawnSync("pkill", ["-KILL", "-f", `${RUN_MARK}-lost`]);
+  loseJob("lost");
   const rows = await until(() => wakeLines(bot.threadId), (found) => found.length > 0, "the line about the lost job", 30_000);
   expect(rows.map((row) => row.tool.name)).toEqual(["notice: Rex lost's command on its computer ended without a result."]);
   await until(() => botNow(bot.id), (state) => state.work?.kind === "idle" && !state.busy, "the chat to settle", 30_000);
