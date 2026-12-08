@@ -32,7 +32,7 @@ export const CLOUD_COMPUTER_TOOLS = [
   tool("scroll", "Scroll at a point on the cloud desktop.", { x: coordinate, y: coordinate, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 30 } }, ["x", "y", "direction"]),
   RUN_ACTIONS_TOOL,
   tool("open_url", "Open an HTTP or HTTPS URL in your tab of the cloud computer's browser. Tabs you open close when your turn ends, except the one on screen.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
-  tool("exec", "Run a shell command on the assigned cloud computer. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
+  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes: start longer work in the background (for example with nohup) and check on it with short calls. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
     command: { type: "string", minLength: 1, maxLength: 4000 },
     vault: VAULT_USES_SCHEMA,
     vault_capture: VAULT_CAPTURE_SCHEMA,
