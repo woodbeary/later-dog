@@ -37,6 +37,7 @@ export function createPuppies(host: PuppiesHost): (promptText: string) => void {
   const failFlow = env.FAKE_CLAUDE_PUPPIES_FAIL === "1";
   const foreground = env.FAKE_CLAUDE_PUPPIES_FOREGROUND === "1";
   const reportsItself = env.FAKE_CLAUDE_PUPPIES_REPORTS_ITSELF === "1";
+  const notes = env.FAKE_CLAUDE_PUPPIES_NOTES === "1";
   const { out } = host;
   let stage: Stage = "idle";
   let round = 0;
@@ -97,6 +98,9 @@ export function createPuppies(host: PuppiesHost): (promptText: string) => void {
   };
   const progress = (final = false) => {
     const { agent, agentTool, flow, flowTool } = ids();
+    if (!agentDone && notes) {
+      out({ type: "assistant", parent_tool_use_id: agentTool, agent_id: agent, session_id: host.sessionId, message: { content: [{ type: "text", text: `${(tick + 1) * 10} of 300 checked` }], usage: USAGE } });
+    }
     if (!agentDone) {
       system("task_progress", {
         task_id: agent, tool_use_id: agentTool, description: AGENT_STEPS[tick % AGENT_STEPS.length], last_tool_name: "Read",

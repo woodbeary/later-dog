@@ -189,6 +189,7 @@ export class ClaudeNativeActivity {
     });
     this.latestTasks.set(taskId, actor);
     if (invocation) this.invocations.set(invocation, actorId);
+    if (terminal(state)) this.endUnattributed(taskId, state, actor.endedAt);
     if (this.latestTasks.size > 512) this.latestTasks.delete(this.latestTasks.keys().next().value!);
     if (this.taskParents.size > 512) this.taskParents.delete(this.taskParents.keys().next().value!);
     if (this.invocations.size > 2_048) this.invocations.delete(this.invocations.keys().next().value!);
@@ -211,6 +212,13 @@ export class ClaudeNativeActivity {
     }
     const usage = fields(event.usage);
     if (count(usage.total_tokens) !== undefined) this.activity({ id: `claude-usage-${id(actorId)}`, actorId, kind: "notice", label: "Reported task usage", state: "done", startedAt: actor.startedAt, endedAt: this.now(), output: `${usage.total_tokens} total tokens${count(usage.tool_uses) !== undefined ? ` · ${usage.tool_uses} tool uses` : ""}${count(usage.duration_ms) !== undefined ? ` · ${usage.duration_ms} ms` : ""}` });
+  }
+
+  private endUnattributed(taskId: string, state: NativeActorState, endedAt: number | undefined): void {
+    for (const actor of this.actors.values()) {
+      if (!actor.id.startsWith("claude-unattributed-") || actor.nativeId !== taskId || terminal(actor.state)) continue;
+      this.actor({ ...actor, state, endedAt: endedAt ?? this.now(), activity: "Ended with its task" });
+    }
   }
 
   private activity(activity: NativeActivity): void {
