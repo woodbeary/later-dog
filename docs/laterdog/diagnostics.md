@@ -70,7 +70,9 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 - `account.benched`, `account.recovered`, `account.switched`, `account.signed-in-again`, `account.needs-setup`,
   `account.sign-in-checked`, `account.retried-same`: what the home decided about an AI account and why. `cause` is one of
   `usage-limit`, `refresh-lock-busy`, `token-revoked`, `sign-in-rejected` or `sign-in-missing`; `errorClass` is the
-  short class of the error that led there.
+  short class of the error that led there. The account keeper notes a sign-in check when it finds an account in a
+  new state (and once for each account after the home starts) and each time it runs a renewal; checks that find
+  nothing new are left out.
 - `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it (`holderProgram`,
   `holderPid`, `holderAction`, `holderSince`, `heldMinutes`). `folder.held-long`: the same, noted once per holder when
   the lock has been held for more than ten minutes while others wait.
@@ -87,7 +89,10 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   `turnRunning` and `helpersRunning` what was still at work, and `groupId` for a group chat. Many nudges with a long
   `quietMs` and no `dogAsked` mean a dog that goes quiet while it works.
 - `turn.failed`: a reply that ended in an error, with the account, model, `stopReason`, `errorClass`, how long it ran,
-  when its first output came and how many tools it called. Finished and stopped replies are in `timing.reply`.
+  when its first output came and how many tools it called. Finished and stopped replies are in `timing.reply`. When
+  the engine stopped before its result and its output named nothing known, `errorClass` is `exit_<code>`: `exit_null`
+  means something outside ended it (a signal, a lost engine machine), `exit_137` that it was killed, often for memory;
+  the home's log line for the chat (`log --contains <first 8 of the thread id>`) has the engine's last words.
 - `chat.send-landing`: the phone or the desktop held a sent message under the header and it ended somewhere else, or
   its row never appeared. `fields` say how far off it was; `events` are the trace of the hold, timed from the send.
 - `timing.reply`: one reply, in seconds from the person's message: `started`, `firstWords`, `done`, with `engine`,

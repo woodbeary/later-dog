@@ -150,13 +150,16 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
   let checking: Promise<void> | null = null;
 
   const publish = (next: SignInStatus, ran = false) => {
-    noteAccount("sign-in-checked", next.instanceId, {
-      by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures,
-      expiresInMinutes: next.expiresAt === null ? null : Math.round((next.expiresAt - next.checkedAt) / 60_000),
-    });
     const before = statuses.get(next.instanceId);
+    const changed = before?.state !== next.state;
+    if (ran || changed) {
+      noteAccount("sign-in-checked", next.instanceId, {
+        by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures,
+        expiresInMinutes: next.expiresAt === null ? null : Math.round((next.expiresAt - next.checkedAt) / 60_000),
+      });
+    }
     statuses.set(next.instanceId, next);
-    if (before?.state !== next.state) for (const listener of listeners) listener(next.instanceId);
+    if (changed) for (const listener of listeners) listener(next.instanceId);
     return next;
   };
 

@@ -25,11 +25,16 @@ export function turnOutcome(ok: boolean, stopReason: string | null | undefined):
   return stopReason === "interrupted" ? "stopped" : "error";
 }
 
+const ENGINE_EXIT = /\bexited (-?\d+|null)\b[^:]*?\bbefore\b/;
+
 function runtimeErrorClass(event: Extract<RuntimeEvent, { type: "runtime.error" }>): string {
   if (event.quota) return "usage-limit";
   if (event.claudeUpdate) return "update-required";
   if (event.setup) return typeof event.cause === "string" && event.cause ? event.cause.slice(0, 40) : "sign-in";
-  return errorClass(event.message);
+  const known = errorClass(event.message);
+  if (known !== "unknown") return known;
+  const exit = ENGINE_EXIT.exec(event.message ?? "");
+  return exit ? `exit_${exit[1]}` : known;
 }
 
 export class TurnRecords {
