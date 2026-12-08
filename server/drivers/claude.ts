@@ -2304,6 +2304,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return;
         } else if (session.turn?.deferred && !session.turn.settled) {
           const held = session.turn.deferred;
+          if (session.turn.input.botId) takePoolLoss(session.turn.input.botId, threadId);
           if (session.turn.continuationGrace) {
             settleResult(held);
           } else {
