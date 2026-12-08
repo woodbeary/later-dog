@@ -491,6 +491,10 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       text: `Reachable teammates:\n${lines.join("\n")}\n\nUse coordinate_bots for advice or concrete work, then end your turn. Busy teammates queue and results resume you automatically; for handoffs, relays and FYIs you don't need back, set reply "none".${rooms ? `\n\n${rooms}` : ""}`,
     };
   }
+  if (name === "check_helpers") {
+    const r = await api("/api/internal/helpers");
+    return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
+  }
   if (name === "account_usage") {
     const r = await api(`/api/internal/account-usage${args.refresh === true ? "?refresh=1" : ""}`);
     if (typeof r.text !== "string") return { text: JSON.stringify(r), isError: true };

@@ -33,7 +33,7 @@ const HELPER_TOOLS = new Set(["Agent", "Task"]);
 const HELPER_FOLLOW_UPS = new Set(["SendMessage"]);
 const OPENING_TOOLS = /(?:^|__)(?:react|send_message|attach_file)$/;
 const REPLYING_TOOLS = /(?:^|__)attach_file$/;
-const FREE_TOOLS = /(?:^|__)(?:react|send_message|attach_file|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
+const FREE_TOOLS = /(?:^|__)(?:react|send_message|attach_file|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|check_helpers|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
 
 type Turn = TurnShapeStart & { replied: boolean; rounds: number; resultSince: boolean; handedOff: boolean; held: number };
 
