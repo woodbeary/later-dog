@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PERSON_WROTE_TEXT, WROTE_BEFORE_START_TEXT, handleComputerRun, stoppedWaitText } from "./computer-run-route.ts";
 import { ComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox, type RunOutcome } from "./computer-runs.ts";
 import { ComputerJobs, type ComputerJobProbe } from "./computer-jobs.ts";
+import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import { BAD_WAIT_TEXT, STILL_RUNNING_TAIL_CHARS, stillRunningTail, waitCapMs, waitWindowMs } from "./run-wait.ts";
 import { isPoll, pollAnswer } from "../testing/poll-answer.ts";
 
@@ -227,6 +228,24 @@ describe("a wait that ends early still leaves the job on its chat", () => {
     expect(answer.error).not.toMatch(/still running/);
     expect(t.jobs.live("t1")).toEqual([]);
     expect(t.jobs.has(runId)).toBe(false);
+  });
+
+  it("writes the end of a job its own call saw finish to the diagnostics journal, with the exit code and run time", async () => {
+    const journal = mkdtempSync(join(tmpdir(), "laterdog-run-journal-"));
+    bindDiagnostics(journal);
+    try {
+      const t = tracked(MINUTE);
+      const begun = t.clock.at;
+      const answer = await t.start({ wait_minutes: 30 });
+      expect(answer.status).toBe(200);
+      const runId = runIdOf(answer.text);
+      await flushDiagnostics(journal);
+      const ends = await readDiagnostics(journal, { since: 0, limit: 10, kind: "job.finished" });
+      expect(ends.map((entry) => entry.fields)).toEqual([{ id: runId, program: "pnpm", how: "finished", exitCode: 0, ms: t.clock.at - begun }]);
+    } finally {
+      bindDiagnostics(null);
+      rmSync(journal, { recursive: true, force: true });
+    }
   });
 
   it("ends the job when Stop lands only after it finished and its files came back", async () => {
