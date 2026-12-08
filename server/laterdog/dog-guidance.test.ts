@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { buildSystemPrompt, profileParts, todayPrompt } from "../system-prompt.ts";
+import { buildSystemPrompt, computerPrompt, profileParts, todayPrompt } from "../system-prompt.ts";
 import { SHORT_ON_IT_NOTE } from "./work-updates.ts";
 import { EXISTING_ACCESS } from "./sign-in-passage.ts";
 import {
@@ -21,6 +21,7 @@ import {
   guidanceParts,
   HAND_OFF,
   HAND_OFF_HELD,
+  KEEP_SERVING,
   KEEP_WORKINGS_PRIVATE,
   nicheRules,
   nicheTopics,
@@ -251,7 +252,7 @@ describe("the guidance every dog gets", () => {
   });
 
   it("names one place for each kind of work and uses connected apps before websites", () => {
-    expect(kitPrompt({ ownComputer: true })).toMatch(/quick commands run here, and installs, builds, test suites and media work go there/);
+    expect(kitPrompt({ ownComputer: true })).toMatch(/quick commands run here, and installs, builds, test suites, media work and servers that must stay up go there/);
     expect(connectedNowPrompt({ mac: true })).toMatch(/only for what only that Mac has .* and never for work your own computer can do/);
     expect(EVIDENCE_FIRST).toMatch(/Use a service's connected app before its website, and the browser only for a service with no connected app/);
     expect(HAND_OFF).toMatch(/browser or screen work beyond a quick look/);
@@ -444,6 +445,15 @@ describe("the guidance every dog gets", () => {
     expect(ANSWER_IN_FIRST_SENTENCE).toMatch(/the one line you send before your first tool call still comes first/);
     expect(ANSWER_IN_FIRST_SENTENCE).not.toMatch(/what you are about to do|restating the request|Do not open/);
     expect(SHORT_ON_IT_NOTE).toMatch(/say in one line what you are doing first/);
+  });
+
+  it("tells a dog to keep what must stay up in a run, to say how long a shared link stays up, and to say why a dead one died", () => {
+    expect(KEEP_SERVING).toContain("(a server, tunnel, watcher or preview link) with run_on_computer, in the foreground, never with exec in the background: only a run keeps the computer awake");
+    expect(KEEP_SERVING).toContain("When you share a link to it, say how long it stays up.");
+    expect(KEEP_SERVING).toContain("If the person says a link stopped working, check its run, the computer and the address first, tell them why it stopped from what you found");
+    expect(computerPrompt("box")).toContain(KEEP_SERVING);
+    expect(computerPrompt("local")).not.toContain(KEEP_SERVING);
+    expect(kitPrompt({ ownComputer: true })).toContain("servers that must stay up go there");
   });
 
   it("stays small", () => {

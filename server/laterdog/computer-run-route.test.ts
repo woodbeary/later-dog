@@ -2,7 +2,9 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { bindDiagnostics, flushDiagnostics } from "./diagnostics-journal.ts";
 import type { ComputerRuns, RunOutcome, RunRecord } from "./computer-runs.ts";
 import { ComputerRuns as RealComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox } from "./computer-runs.ts";
 import { ComputerJobs } from "./computer-jobs.ts";
@@ -32,6 +34,7 @@ function fakeRuns(result: RunOutcome, record: Partial<RunRecord> | null = null) 
     record: () => record as RunRecord | null,
     run: async () => { calls.push("run"); return result; },
     finish: async () => { calls.push("finish"); return result; },
+    leftBehind: async () => [],
   } as unknown as ComputerRuns;
   return { runs, calls };
 }
@@ -61,6 +64,32 @@ describe("a run_on_computer call", () => {
     const later = fakeRuns(outcome("finished"), { id: "abcd1234", folder: "/x", restAfter: true } as Partial<RunRecord>);
     expect((await handleComputerRun({ botId: "dog", body: { run_id: "abcd1234" }, workingFolder: null, allowedRoots: [] }, { runs: later.runs, computer })).status).toBe(200);
     expect(later.calls).toEqual(["finish"]);
+  });
+
+  it("tells the dog and the diagnostics what a finished run left running, and looks only once the run has finished", async () => {
+    const root = home();
+    const dataDir = mkdtempSync(join(tmpdir(), "run-route-diag-"));
+    const computer = async () => ({ box: { computerId: "cmp_dog" } as never });
+    const asked: string[] = [];
+    const runsLeaving = (result: RunOutcome) => ({
+      record: () => null,
+      run: async () => result,
+      leftBehind: async (_box: unknown, record: { id: string }) => { asked.push(record.id); return [{ pid: 4242, command: "python3 arena.py serve" }]; },
+    } as unknown as ComputerRuns);
+    bindDiagnostics(dataDir);
+    let answer: Awaited<ReturnType<typeof handleComputerRun>>;
+    try {
+      answer = await handleComputerRun({ botId: "heloc", threadId: "thread-1", body: { command: "python3 arena.py up", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, { runs: runsLeaving(outcome("finished")), computer });
+      await handleComputerRun({ botId: "heloc", threadId: "thread-1", body: { command: "python3 arena.py serve", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, { runs: runsLeaving(outcome("running", null)), computer });
+      await flushDiagnostics(dataDir);
+    } finally {
+      bindDiagnostics(null);
+    }
+    expect(answer.text).toContain("The command finished but left this running: python3 arena.py serve (pid 4242).");
+    expect(answer.text).toContain("run it in the foreground with run_on_computer");
+    expect(asked).toEqual(["abcd1234"]);
+    const entries = readdirSync(join(dataDir, "diagnostics")).flatMap((file) => readFileSync(join(dataDir, "diagnostics", file), "utf8").trim().split("\n")).map((line) => JSON.parse(line));
+    expect(entries).toEqual([expect.objectContaining({ kind: "computer.left-running", botId: "heloc", threadId: "thread-1", fields: expect.objectContaining({ via: "run", computer: "cmp_dog", runId: "abcd1234", names: "python3 arena.py", command: "python3 arena.py up" }) })]);
   });
 
   it("refuses an unknown run, a missing command and a folder outside the home", async () => {

@@ -6,6 +6,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, wr
 import { isAbsolute, dirname, join, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
+import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
 
 export const PART_BYTES = 12 * 1024 * 1024;
 export const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
@@ -443,6 +444,12 @@ export class ComputerRuns {
     const said = stripVTControlCharacters((await box.exec(script, 30_000)).stdout).trim();
     if (!record.computerId && (said === "exited" || said === "alive")) this.#bindConfirmedRun(box, record);
     return said === "exited" || said === "alive" || said === "dead" ? said : "unsure";
+  }
+
+  async leftBehind(box: RunBox, record: Pick<RunRecord, "id" | "computerId">): Promise<LeftProcess[]> {
+    if (!/^[0-9a-f]{8}$/.test(record.id) || (record.computerId && record.computerId !== box.computerId)) return [];
+    const result = await box.exec(leftRunningProbe(RUN_MARKER, record.id), 30_000).catch(() => null);
+    return result ? takeLeftRunning(stripVTControlCharacters(result.stderr), record.id).processes : [];
   }
 
   window(budgetMs = WAIT_IN_ONE_CALL_MS): () => number {

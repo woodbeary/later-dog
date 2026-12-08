@@ -57,6 +57,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | Replies feel slow | `timings`, then `--kind timing. --thread <id>` for one chat |
 | The home stopped answering for a moment | `timings --kind timing.loop-held --count during` |
 | Something on the desktop broke or went blank | `--kind desktop.error` |
+| A link or server a dog shared stopped working | `--kind computer.left-running --thread <id>`, then `--kind job.` for its runs |
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The phone app crashed | `/api/phone/crashes` |
@@ -74,6 +75,11 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   the lock has been held for more than ten minutes while others wait.
 - `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
   and how long it ran.
+- `computer.left-running`: a command on a dog's cloud computer returned and left processes running. `via` is `exec`
+  when a plain command left them outside any run, so nothing keeps the computer awake for them and they stop when it
+  sleeps after its idle minutes (10, or 5 on a trial); `via` is `run` when a run finished and left them behind. With
+  `computer`, `count`, the process `names`, the start of the `command` and, for a run, its `runId`. When a link a dog
+  shared from such a command stops answering, check first whether that computer has slept since.
 - `turn.failed`: a reply that ended in an error, with the account, model, `stopReason`, `errorClass`, how long it ran,
   when its first output came and how many tools it called. Finished and stopped replies are in `timing.reply`.
 - `chat.send-landing`: the phone or the desktop held a sent message under the header and it ended somewhere else, or

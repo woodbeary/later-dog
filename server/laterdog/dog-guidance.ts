@@ -282,10 +282,13 @@ export function modelNotes(family: ModelFamily): readonly string[] {
   return MODEL_NOTES[family] ?? [];
 }
 
+export const KEEP_SERVING =
+  " Start anything that must stay up after a command (a server, tunnel, watcher or preview link) with run_on_computer, in the foreground, never with exec in the background: only a run keeps the computer awake. When you share a link to it, say how long it stays up. If the person says a link stopped working, check its run, the computer and the address first, tell them why it stopped from what you found, and offer to start it again.";
+
 export function kitPrompt(kit: DogKit | undefined): string {
   if (!kit) return "";
   const have = [
-    kit.ownComputer && "your own cloud computer (run_on_computer): quick commands run here, and installs, builds, test suites and media work go there",
+    kit.ownComputer && "your own cloud computer (run_on_computer): quick commands run here, and installs, builds, test suites, media work and servers that must stay up go there",
     kit.vault && "the vault (vault_secret) with saved logins and keys",
   ].filter((item): item is string => Boolean(item));
   if (!have.length) return "";

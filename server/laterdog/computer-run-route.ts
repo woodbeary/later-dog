@@ -6,6 +6,7 @@ import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import type { ComputerJob, ComputerJobLedger } from "./computer-jobs.ts";
 import { completedRemoteRun, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
+import { noteLeftRunning, runLeftRunningNote } from "./left-running.ts";
 
 export interface ComputerRunRequest {
   botId: string;
@@ -140,6 +141,13 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       outcome = record
         ? await deps.runs.finish(computer.box, record, undefined, left)
         : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command, left, ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
+      if (outcome.state === "finished" && !stopped()) {
+        const processes = await deps.runs.leftBehind(computer.box, { id: outcome.id, computerId: record?.computerId ?? computer.box.computerId }).catch(() => []);
+        if (processes.length) {
+          noteLeftRunning({ via: "run", computer: computer.box.computerId ?? "", command: record?.command ?? command, processes, runId: outcome.id }, { botId: request.botId, threadId });
+          outcome = { ...outcome, note: [outcome.note, runLeftRunningNote(processes)].filter(Boolean).join(" ") };
+        }
+      }
     }
     if (jobs) {
       const stillGoing = outcome.state === "running" && outcome.exitCode === null;
