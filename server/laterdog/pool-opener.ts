@@ -52,7 +52,7 @@ export function poolLossCause(botId: string, threadId: string, now = Date.now())
 }
 
 const LOSS_WHEN: Record<string, string> = {
-  "pool closed the engine: scratch_full": "when the shared engine machine closed this chat's engine because its scratch space filled up",
+  "pool closed the engine: disk_full": "when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest",
   "pool closed the engine: memory": "when the shared engine machine closed this chat's engine to free memory",
 };
 

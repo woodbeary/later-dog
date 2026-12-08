@@ -31,6 +31,7 @@ fn config() -> Config {
             estimate_floor: number("LATERDOG_POOL_ENGINE_ESTIMATE_MB", 300) * MIB,
         },
         scratch_bytes: number("LATERDOG_POOL_SCRATCH_MB", 512) * MIB,
+        disk_floor_bytes: number("LATERDOG_POOL_DISK_FLOOR_MB", 1024) * MIB,
         command_seconds: number("LATERDOG_POOL_COMMAND_SECONDS", 60),
         command_bytes: number("LATERDOG_POOL_COMMAND_MB", 512) * MIB,
         max_engines: number("LATERDOG_POOL_MAX_ENGINES", 40).clamp(1, 500) as u32,

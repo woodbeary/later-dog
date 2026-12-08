@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { RUST_CRATES } from "./native-toolchains.mjs";
 import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, PACKAGE_TYPES, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
 
 const script = fileURLToPath(new URL("./merge-gate.mjs", import.meta.url));
@@ -13,7 +14,7 @@ const recorded = (name: string, root: string) => JSON.parse(readFileSync(new URL
 const passing = " ✓ server/a.test.ts (3 tests) 20ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n";
 const failing = " FAIL  server/b.test.ts > b > breaks\nAssertionError\n FAIL  server/b.test.ts > b > breaks again\n FAIL  src/c.test.ts [ src/c.test.ts ]\n\n Test Files  2 failed | 4 passed (6)\n      Tests  2 failed | 9 passed (11)\n";
 const shard = { name: "suite 1/16", kind: "vitest", command: [] };
-const nativeOk = "native: toolchains rust 1.97.0 and go 1.27.4 match the image\nnative: cargo test deploy/laterdog/home-save: 6 passed, 0 failed, 0 ignored, exit 0\nnative: cargo 14 passed, 0 failed, 0 ignored in 3 crates\nnative: go 6 passed, 0 failed, 1 not run: TestActualKernelMount (this machine has no usable /dev/fuse)\nnative: folder tool 26 passed, 0 failed, 0 skipped in 2 files\n";
+const nativeOk = `native: toolchains rust 1.97.0 and go 1.27.4 match the image\nnative: cargo test deploy/laterdog/home-save: 6 passed, 0 failed, 0 ignored, exit 0\nnative: cargo 14 passed, 0 failed, 0 ignored in ${RUST_CRATES.length} crates\nnative: go 6 passed, 0 failed, 1 not run: TestActualKernelMount (this machine has no usable /dev/fuse)\nnative: folder tool 26 passed, 0 failed, 0 skipped in 2 files\n`;
 
 describe("merge gate verdict", () => {
   it("runs every test set in the repository, in this order", () => {
@@ -128,12 +129,12 @@ describe("merge gate verdict", () => {
   it("passes the native tools only when every crate, the Go module and both folder tool files ran, and shows their counts", () => {
     const step = gateSteps().find((candidate) => candidate.name === NATIVE_STEP)!;
     const passed = judgeStep(step, 0, nativeOk);
-    expect(passed).toMatchObject({ failed: false, note: "cargo 14 passed, 0 failed, 0 ignored in 3 crates; go 6 passed, 0 failed, 1 not run: TestActualKernelMount (this machine has no usable /dev/fuse); folder tool 26 passed, 0 failed, 0 skipped in 2 files" });
+    expect(passed).toMatchObject({ failed: false, note: `cargo 14 passed, 0 failed, 0 ignored in ${RUST_CRATES.length} crates; go 6 passed, 0 failed, 1 not run: TestActualKernelMount (this machine has no usable /dev/fuse); folder tool 26 passed, 0 failed, 0 skipped in 2 files` });
     expect(judgeStep(step, 0, nativeOk.replace("0 skipped in 2 files", "26 skipped in 2 files").replace("26 passed", "0 passed"))).toMatchObject({ failed: true });
     expect(judgeStep(step, 0, nativeOk.replace("0 skipped in 2 files", "3 skipped in 2 files"))).toMatchObject({ failed: true });
     expect(judgeStep(step, 0, nativeOk.replace("in 2 files", "in 1 files"))).toMatchObject({ failed: true });
-    expect(judgeStep(step, 0, nativeOk.replace("in 3 crates", "in 2 crates"))).toMatchObject({ failed: true });
-    expect(judgeStep(step, 0, nativeOk.replace("0 ignored in 3", "2 ignored in 3"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace(`in ${RUST_CRATES.length} crates`, `in ${RUST_CRATES.length - 1} crates`))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace("0 ignored in", "2 ignored in"))).toMatchObject({ failed: true });
     expect(judgeStep(step, 0, nativeOk.replace("go 6 passed", "go 0 passed"))).toMatchObject({ failed: true });
     expect(judgeStep(step, 0, nativeOk.replace(/native: toolchains.*\n/, ""))).toMatchObject({ failed: true });
     expect(judgeStep(step, 0, `${nativeOk}native: problem: go test skipped TestScoped (no reason)\n`)).toMatchObject({ failed: true, failing: ["edge native (printed native: problem: go test skipped TestScoped (no reason))"] });
