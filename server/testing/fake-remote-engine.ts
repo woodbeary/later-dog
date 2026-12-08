@@ -59,6 +59,7 @@ createInterface({ input: process.stdin }).on("line", async (raw) => {
     sessionLines: readFileSync(sessionFile, "utf8").trim().split("\n").length,
     credentialRefresh: "refreshToken" in credential, credentialAccess: typeof credential.accessToken === "string",
     hookAuthorityVisible: Boolean(process.env.LATERDOG_HOOK_TOKEN_FILE || process.env.PROBE_SECRET),
+    installsOff: process.env.npm_config_offline === "true" && process.env.PIP_NO_INDEX === "1",
     cwd: process.cwd(),
   }) });
   if (text === "late") setTimeout(() => writeFileSync(join(process.cwd(), "late.txt"), "after the result"), 300);
