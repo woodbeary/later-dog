@@ -361,7 +361,8 @@ test("a start in a checkout without its dependencies stops with that sentence, b
   const root = realpathSync(mkdtempSync(join(tmpdir(), "dev-desktop-missing-")));
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "electron"));
-  for (const file of ["scripts/dev-desktop.mjs", "scripts/dev-app.mjs", "scripts/dev-safe.mjs", "scripts/dev-home-proxy.mjs", "electron/app-variant.mjs", "electron/app-variant.cjs"]) copyFileSync(join(import.meta.dirname, "..", file), join(root, file));
+  mkdirSync(join(root, "server"));
+  for (const file of ["server/started-directly.ts", "scripts/dev-desktop.mjs", "scripts/dev-app.mjs", "scripts/dev-safe.mjs", "scripts/dev-home-proxy.mjs", "electron/app-variant.mjs", "electron/app-variant.cjs"]) copyFileSync(join(import.meta.dirname, "..", file), join(root, file));
   const result = spawnSync(process.execPath, [join(root, "scripts/dev-desktop.mjs")], { encoding: "utf8", env: { ...process.env, HOME: root } });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, new RegExp(`later\\.dog Dev's dependencies are missing in ${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\. Run pnpm install --frozen-lockfile`));

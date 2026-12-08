@@ -208,7 +208,7 @@ export async function runDesktop(plan, { spawnProcess = spawn, assertPorts: chec
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   try {
     if (process.argv.includes(LIVE_DATA_FLAG) || process.argv.length > 2) throw new Error("Run pnpm dev:desktop without live-data flags or extra arguments.");
     const absent = missingDependencies(projectRoot);

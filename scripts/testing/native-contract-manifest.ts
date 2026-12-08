@@ -32,6 +32,6 @@ export function buildNativeContractManifest(read: (path: string) => string = pat
   };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   writeFileSync(join(ROOT, NATIVE_CONTRACT_MANIFEST), `${JSON.stringify(buildNativeContractManifest(), null, 2)}\n`);
 }

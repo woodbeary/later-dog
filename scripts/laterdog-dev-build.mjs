@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DEV, VARIANT_FIELD, describeVariant } from "../electron/app-variant.mjs";
 import { fileDigest, macUpdateYaml } from "./laterdog-release-files.mjs";
@@ -91,4 +90,4 @@ function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (import.meta.main) main();

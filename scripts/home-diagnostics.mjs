@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { readSession } from "./dev-home-proxy.mjs";
 
@@ -238,7 +237,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   if (process.argv.includes("--help")) {
     process.stdout.write(`${USAGE}\n`);
   } else {

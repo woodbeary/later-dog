@@ -48,7 +48,7 @@ export async function publish({ bucket = process.env.LATERDOG_HOME_BUCKET || HOM
   return { hash, pointed: true };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   const mainHead = process.env.MAIN_HEAD || undefined;
   publish({ mainHead }).catch((error) => {
     process.stderr.write(`${error.message}\n`);

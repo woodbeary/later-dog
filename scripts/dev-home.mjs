@@ -235,7 +235,7 @@ async function main() {
   process.exitCode = 2;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   main().catch((error) => {
     process.stderr.write(`dev home: ${error.message}\n`);
     process.exitCode = 1;
