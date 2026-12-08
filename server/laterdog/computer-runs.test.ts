@@ -114,6 +114,22 @@ describe("a heavy command on the dog's own computer", () => {
     expect(outcome.output).not.toContain("package.json");
   });
 
+  it("runs a command that ends in a heredoc or a comment as a terminal would, and hands back its own syntax error with its exit code", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, fast);
+    const heredoc = await runs.run(box, { botId: "dog", folder, command: "cd src && cat - <<'EOF'\nread from a heredoc in $(pwd | sed 's,.*/,,')\nEOF" });
+    expect(heredoc).toMatchObject({ state: "finished", exitCode: 0 });
+    expect(heredoc.output).toBe("read from a heredoc in $(pwd | sed 's,.*/,,')\n");
+    const comment = await runs.run(box, { botId: "dog", folder, command: "echo kept # a closing comment" });
+    expect(comment).toMatchObject({ state: "finished", exitCode: 0, output: "kept\n" });
+    const broken = await runs.run(box, { botId: "dog", folder, command: "if true; then echo never" });
+    expect(broken.state).toBe("finished");
+    expect(broken.exitCode).toBeGreaterThan(0);
+    expect(broken.output).toMatch(/syntax error/);
+  });
+
   it("runs in a subfolder that is still empty on the home and brings back what it made there", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);

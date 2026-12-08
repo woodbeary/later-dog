@@ -227,6 +227,19 @@ describe("remote merge gate", () => {
     expect(execFileSync("bash", ["-c", detachedJobState("00c0ffee")], { env, encoding: "utf8" }).trim()).toBe("7");
   });
 
+  it.skipIf(!["linux", "darwin"].includes(process.platform))("runs a part whose script ends in a heredoc as a terminal would", async () => {
+    const home = mkdtempSync(join(tmpdir(), "detached-"));
+    scratch.push(home);
+    const env = { ...process.env, HOME: home };
+    const start = detachedJobStart("00c0ffef", "cat <<'EOF'\nfrom a heredoc\nEOF");
+    const shell = process.platform === "linux" ? start : start.replace("setsid nohup", "nohup");
+    expect(execFileSync("bash", ["-c", shell], { env, encoding: "utf8" }).trim()).toBe("started");
+    const logs = join(home, "runs/.logs");
+    for (let i = 0; i < 100 && !existsSync(join(logs, "00c0ffef.exit")); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(readFileSync(join(logs, "00c0ffef.exit"), "utf8").trim()).toBe("0");
+    expect(readFileSync(join(logs, "00c0ffef.log"), "utf8")).toBe("from a heredoc\n");
+  });
+
   it("gives a part's machine back as soon as the part ends, once", async () => {
     const calls: string[] = [];
     const call = async (method: string, path: string) => {
