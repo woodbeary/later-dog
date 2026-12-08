@@ -16,17 +16,25 @@ async function headersFrom(secret: string, at = NOW) {
 
 describe("a home telling its host whether it may sleep", () => {
   it("answers the home Worker's signed question, once per nonce", async () => {
-    const activity = createHomeActivity({ secret: SECRET, now: () => NOW, activity: () => ({ busy: false, nextAt: NOW + 60_000 }) });
+    const activity = createHomeActivity({ secret: SECRET, now: () => NOW, activity: () => ({ busy: false, nextAt: NOW + 60_000 }), present: () => false });
     const signed = await headersFrom(SECRET);
-    expect(activity.handle(signed)).toEqual({ status: 200, body: { busy: false, nextAt: NOW + 60_000 } });
+    expect(activity.handle(signed)).toEqual({ status: 200, body: { busy: false, nextAt: NOW + 60_000, present: false } });
     expect(activity.handle(signed)).toEqual({ status: 401, body: { error: "replayed_request" } });
   });
 
   it("refuses anyone without the secret, and stale questions", async () => {
-    const activity = createHomeActivity({ secret: SECRET, now: () => NOW, activity: () => ({ busy: true, nextAt: null }) });
+    const activity = createHomeActivity({ secret: SECRET, now: () => NOW, activity: () => ({ busy: true, nextAt: null }), present: () => true });
     expect(activity.handle(await headersFrom("someone-else"))).toMatchObject({ status: 401 });
     expect(activity.handle({ timestamp: undefined, nonce: undefined, signature: undefined })).toMatchObject({ status: 401 });
     expect(activity.handle(await headersFrom(SECRET, NOW - 10 * 60_000))).toEqual({ status: 401, body: { error: "stale_request" } });
+  });
+
+  it("says whether its person is around, so a release can wait for them to be away", async () => {
+    let around = true;
+    const activity = createHomeActivity({ secret: SECRET, now: () => NOW, activity: () => ({ busy: false, nextAt: null }), present: () => around });
+    expect(activity.handle(await headersFrom(SECRET))).toEqual({ status: 200, body: { busy: false, nextAt: null, present: true } });
+    around = false;
+    expect(activity.handle(await headersFrom(SECRET))).toEqual({ status: 200, body: { busy: false, nextAt: null, present: false } });
   });
 
   it("is busy while any dog works or a routine runs, and names the next routine otherwise", () => {

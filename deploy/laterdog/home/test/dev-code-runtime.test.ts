@@ -6,7 +6,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEV_CODE_DRAIN_LEASE_MS, DEV_CODE_HAND_OVER_MS, devCodeWatcher, holdNewTurns, homeIdle, letNewTurnsStart, unpackDevCode } from "../runtime/dev-code.mjs";
+import { DEV_CODE_DRAIN_LEASE_MS, DEV_CODE_HAND_OVER_MS, devCodeWatcher, holdNewTurns, homeActivity, letNewTurnsStart, unpackDevCode } from "../runtime/dev-code.mjs";
+import { createHttpStore } from "../runtime/sync.mjs";
 
 function bundle(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "dev-code-src-"));
@@ -85,12 +86,12 @@ describe("server code pushed to a test home", () => {
 
   function pushedHome(count: number) {
     const pushes = Array.from({ length: count }, (_, i) => bundle({ "cloud-home-start.js": `code ${i + 1}` }));
-    const state = { pointer: pushes[0]!.hash as string | null, quiet: false, clock: 1_000, logs: [] as string[], switched: [] as string[], held: [] as string[], accept: true };
+    const state = { pointer: pushes[0]!.hash as string | null, when: undefined as "away" | undefined, quiet: false, away: true, clock: 1_000, logs: [] as string[], switched: [] as string[], held: [] as string[], accept: true };
     const watcher = devCodeWatcher({
-      store: { devCode: async () => state.pointer ? { hash: state.pointer } : null, devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
+      store: { devCode: async () => state.pointer ? { hash: state.pointer, ...(state.when ? { when: state.when } : {}) } : null, devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
       base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: (line: string) => state.logs.push(line),
       onCode: async (next: { launcher: string }) => { state.switched.push(readFileSync(next.launcher, "utf8")); return state.accept; },
-      idle: async () => state.quiet,
+      activity: async () => ({ idle: state.quiet, away: state.away }),
       drain: async (ms: number) => { state.held.push(`hold ${ms}`); },
       undrain: async () => { state.held.push("release"); },
       now: () => state.clock,
@@ -154,13 +155,125 @@ describe("server code pushed to a test home", () => {
     const failing = devCodeWatcher({
       store: { devCode: async () => ({ hash: state.pointer! }), devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
       base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: () => {}, onCode: async () => { state.switched.push("switched"); },
-      idle: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:8799"); },
+      activity: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:8799"); },
     });
     state.pointer = pushes[0]!.hash;
     await failing.first();
     state.pointer = pushes[1]!.hash;
     expect(await failing.tick()).toBe(false);
     expect(state.switched).toEqual([]);
+  });
+
+  it("waits while its person is around for code marked to wait for them, holding nothing, and switches once they are away", async () => {
+    const { pushes, state, watcher, short } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.when = "away";
+    state.quiet = true;
+    state.away = false;
+    expect(await watcher.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS * 12;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
+    expect(state.held).toEqual([]);
+    expect(state.logs).toEqual([`pushed server code ${short(1)} waits until its person has been away a while and no dog is working`]);
+    expect(watcher.waiting()).toMatchObject({ hash: pushes[1]!.hash, when: "away", draining: false });
+    state.away = true;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+    expect(state.held).toEqual([]);
+  });
+
+  it("waits out a dog's running work once its person is away, never holding new turns or cutting it, however long it runs", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.when = "away";
+    expect(await watcher.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS * 24;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
+    expect(state.held).toEqual([]);
+    state.quiet = true;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+  });
+
+  it("lets turns held for an earlier push start when a push that waits for its person replaces it", async () => {
+    const { pushes, state, watcher, short } = pushedHome(3);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
+    state.pointer = pushes[2]!.hash;
+    state.when = "away";
+    state.away = false;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`, "release"]);
+    expect(state.logs.slice(-2)).toEqual([
+      `pushed server code ${short(2)} replaces ${short(1)}, which had not switched yet`,
+      `pushed server code ${short(2)} waits until its person has been away a while and no dog is working, so held turns start`,
+    ]);
+    state.clock += DEV_CODE_HAND_OVER_MS * 2;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
+    state.away = true;
+    state.quiet = true;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 3"]);
+  });
+
+  it("never switches code that waits for its person on an answer it cannot read", async () => {
+    const { pushes, state } = pushedHome(2);
+    const switched: string[] = [];
+    const failing = devCodeWatcher({
+      store: { devCode: async () => ({ hash: state.pointer!, when: "away" }), devBundle: async (hash: string) => pushes.find((push) => push.hash === hash)!.bytes },
+      base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: () => {}, onCode: async () => { switched.push("switched"); },
+      activity: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:8799"); },
+      now: () => state.clock,
+    });
+    await failing.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await failing.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS * 12;
+    expect(await failing.tick()).toBe(false);
+    expect(switched).toEqual([]);
+  });
+
+  it("switches code not marked to wait for its person even while they are around, as each save pushed from Dev does", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.quiet = true;
+    state.away = false;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+  });
+
+  it("stops waiting for its person when a push not marked to wait replaces the waiting one", async () => {
+    const { pushes, state, watcher, short } = pushedHome(3);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.when = "away";
+    state.quiet = true;
+    state.away = false;
+    expect(await watcher.tick()).toBe(false);
+    state.pointer = pushes[2]!.hash;
+    state.when = undefined;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 3"]);
+    expect(state.logs.at(-1)).toBe(`pushed server code ${short(2)} replaces ${short(1)}, which had not switched yet`);
+  });
+
+  it("reads whether a pushed bundle waits for its person from the pointer, and nothing else", async () => {
+    const hash = "a".repeat(64);
+    let pointer: unknown = { hash, label: "rel-1", when: "away" };
+    const store = createHttpStore("https://state.invalid/home", "test-token", async () => new Response(JSON.stringify(pointer), { status: 200 }));
+    expect(await store.devCode()).toEqual({ hash, label: "rel-1", when: "away" });
+    pointer = { hash, when: "now" };
+    expect(await store.devCode()).toEqual({ hash });
+    pointer = { hash, label: "rel-2" };
+    expect(await store.devCode()).toEqual({ hash, label: "rel-2" });
   });
 
   it("drops a waiting push and lets held turns start when the pointer goes back to the running code", async () => {
@@ -217,26 +330,30 @@ describe("server code pushed to a test home", () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  it("asks the server it runs whether any dog is working, signed with the home's secret", async () => {
+  it("asks the server it runs whether any dog is working and whether its person is around, signed with the home's secret", async () => {
     const secret = "a-bootstrap-secret-long-enough-for-the-home-0123456789";
-    let answer = { status: 200, body: { busy: true, nextAt: null } as unknown };
+    let answer = { status: 200, body: { busy: true, nextAt: null, present: true } as unknown };
     const home = await homeAnswering(secret, () => answer);
     try {
-      expect(await homeIdle({ secret, port: home.port })).toBe(false);
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: false });
+      answer = { status: 200, body: { busy: false, nextAt: null, present: false } };
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: true });
+      answer = { status: 200, body: { busy: false, nextAt: null, present: true } };
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: false });
+      expect(await homeActivity({ secret: "someone-else", port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 200, body: { busy: false, nextAt: null } };
-      expect(await homeIdle({ secret, port: home.port })).toBe(true);
-      expect(await homeIdle({ secret: "someone-else", port: home.port })).toBe(false);
+      expect(await homeActivity({ secret, port: home.port }), "a server from before it said whether its person is around").toEqual({ idle: true, away: false });
       answer = { status: 503, body: { error: "busy" } };
-      expect(await homeIdle({ secret, port: home.port })).toBe(false);
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 200, body: "not activity" };
-      expect(await homeIdle({ secret, port: home.port })).toBe(false);
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 404, body: { error: "not found" } };
-      expect(await homeIdle({ secret, port: home.port })).toBe(true);
-      expect(await homeIdle({ secret: undefined, port: home.port })).toBe(true);
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: true, away: false });
+      expect(await homeActivity({ secret: undefined, port: home.port })).toEqual({ idle: true, away: true });
     } finally {
       await home.close();
     }
-    await expect(homeIdle({ secret, port: home.port })).rejects.toThrow();
+    await expect(homeActivity({ secret, port: home.port })).rejects.toThrow();
   });
 
   it("keeps running what it has when the store cannot be read", async () => {

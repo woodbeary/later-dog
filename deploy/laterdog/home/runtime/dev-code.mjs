@@ -56,8 +56,8 @@ export function letNewTurnsStart(path) {
   rmSync(path, { force: true });
 }
 
-export async function homeIdle({ secret, port, timeoutMs = HOME_ACTIVITY_TIMEOUT_MS }) {
-  if (!secret) return true;
+export async function homeActivity({ secret, port, timeoutMs = HOME_ACTIVITY_TIMEOUT_MS }) {
+  if (!secret) return { idle: true, away: true };
   const timestamp = String(Math.floor(Date.now() / 1000));
   const nonce = randomBytes(24).toString("base64url");
   const signature = createHmac("sha256", secret).update(`v1\n${timestamp}\n${nonce}\nGET\n${HOME_ACTIVITY_PATH}`).digest("base64url");
@@ -65,13 +65,13 @@ export async function homeIdle({ secret, port, timeoutMs = HOME_ACTIVITY_TIMEOUT
     headers: { "x-laterdog-cloud-timestamp": timestamp, "x-laterdog-cloud-nonce": nonce, "x-laterdog-cloud-signature": `v1=${signature}` },
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (response.status === 404) return true;
-  if (!response.ok) return false;
+  if (response.status === 404) return { idle: true, away: false };
+  if (!response.ok) return { idle: false, away: false };
   const activity = await response.json().catch(() => null);
-  return activity?.busy === false;
+  return { idle: activity?.busy === false, away: activity?.present === false };
 }
 
-export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => false, idle = async () => true, drain = async () => {}, undrain = async () => {}, now = Date.now, intervalMs = DEV_CODE_POLL_MS, handOverMs = DEV_CODE_HAND_OVER_MS, leaseMs = DEV_CODE_DRAIN_LEASE_MS, unpack = unpackDevCode }) {
+export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => false, activity = async () => ({ idle: true, away: true }), drain = async () => {}, undrain = async () => {}, now = Date.now, intervalMs = DEV_CODE_POLL_MS, handOverMs = DEV_CODE_HAND_OVER_MS, leaseMs = DEV_CODE_DRAIN_LEASE_MS, unpack = unpackDevCode }) {
   let offered = null;
   let refused = null;
   let busy = false;
@@ -92,7 +92,7 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
         return { cancel: true };
       }
       const launcher = await unpack({ hash: pointer.hash, bytes: await store.devBundle(pointer.hash), base, root });
-      return { launcher, hash: pointer.hash, label: pointer.label };
+      return { launcher, hash: pointer.hash, label: pointer.label, ...(pointer.when === "away" ? { when: "away" } : {}) };
     } catch (error) {
       log(`pushed server code: ${error.message}`);
       return null;
@@ -117,10 +117,17 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
       }
       if (next) {
         if (waiting) log(`pushed server code ${short(next.hash)} replaces ${short(waiting.code.hash)}, which had not switched yet`);
-        waiting = { code: next, since: waiting?.since ?? now(), draining: waiting?.draining ?? false };
+        waiting = { code: next, since: waiting?.since ?? now(), draining: waiting?.draining ?? false, told: false };
       }
       if (!waiting) return false;
-      const quiet = await idle().catch(() => false);
+      const { idle: quiet, away } = await activity().catch(() => ({ idle: false, away: false }));
+      if (waiting.code.when === "away" && !(away && quiet)) {
+        const wasDraining = waiting.draining;
+        if (wasDraining) await Promise.resolve().then(undrain).catch(() => {});
+        if (!waiting.told) log(`pushed server code ${short(waiting.code.hash)} waits until its person has been away a while and no dog is working${wasDraining ? ", so held turns start" : ""}`);
+        waiting = { ...waiting, draining: false, told: true };
+        return false;
+      }
       if (!quiet && now() - waiting.since < handOverMs) {
         await Promise.resolve().then(() => drain(leaseMs)).catch((error) => log(`pushed server code: could not ask the server to hold new turns: ${error.message}`));
         if (!waiting.draining) log(`pushed server code ${short(waiting.code.hash)} waits for the turns already running to finish; new turns wait for the new server`);
@@ -147,7 +154,7 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
       return found;
     },
     tick,
-    waiting: () => waiting ? { hash: waiting.code.hash, since: waiting.since, draining: waiting.draining } : null,
+    waiting: () => waiting ? { hash: waiting.code.hash, since: waiting.since, draining: waiting.draining, ...(waiting.code.when ? { when: waiting.code.when } : {}) } : null,
     start() {
       timer = setInterval(() => {
         tick().catch((error) => log(`pushed server code: ${error.message}`));

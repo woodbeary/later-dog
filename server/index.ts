@@ -840,6 +840,7 @@ import { cloudEmailDelivery } from "./laterdog/email-me.ts";
 import { cloudGoogleConnection } from "./laterdog/google-shared.ts";
 import { CONNECT_MAC, macOffline, withConnectMac } from "./laterdog/connect-mac.ts";
 import { createHomeActivity, HOME_ACTIVITY_HORIZON_MS, homeActivityFrom } from "./laterdog/home-activity.ts";
+import { createPersonAround, personAwayMs } from "./laterdog/person-around.ts";
 import { createHomeActivityRoute } from "./routes/home-activity.ts";
 import { createDeskPrompts, createDeskVerifier, deskDogs, deskReplyFrom } from "./laterdog/desk-brain.ts";
 import { createDeskBrainRoute, recordDeskExchange } from "./laterdog/desk-exchange.ts";
@@ -1213,9 +1214,11 @@ const asOwnerRunNow = <T>(invoke: () => T): T => ownerRunNowScope.within(invoke)
 if (CLOUD_HOME) readMemoryOnlyFromRegularFiles();
 if (CLOUD_HOME) void Promise.all([readFolderToolAhead(), ...ENGINE_PROGRAMS.map((program) => warmExecutable(program))]).catch(() => {});
 const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootstrapSecret, sessions }) : null;
+const personAround = createPersonAround({ awayMs: personAwayMs(process.env.LATERDOG_PERSON_AWAY_MS) });
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
   activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id))), limitHold.nextAt()),
+  present: () => personAround.around(),
 })) : null;
 const turnTiming = createTurnTiming({ log: (line) => console.log(line) });
 const turnPhases = createTurnPhases({ log: (line) => console.log(line) });
@@ -2401,6 +2404,7 @@ function cloudCardAnswerer(card: { requestId?: string; answeredBy?: { kind: stri
 }
 
 async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: string, work: () => Promise<unknown>, via?: "call"): Promise<void> {
+  if (auth.kind === "session") personAround.heard();
   const open = (() => {
     const card = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card;
     return Boolean(card && !card.answered && !card.dismissed && !card.expired);
@@ -9715,6 +9719,7 @@ async function acceptDirectSend(
   guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>,
 ): Promise<DirectSendReceipt> {
   const { botId, threadId, text, sendId, replyTo, sender, trigger, via, personPresent, deliver, answerer } = input;
+  if (personPresent) personAround.heard();
   const requestedReplyToId = input.replyToId ?? replyTo?.id;
   const elsewhere = directThreadRefusal(botId, threadId);
   if (elsewhere) throw elsewhere;
@@ -15651,7 +15656,10 @@ const warmOnIntent = createWarmOnIntent({ log: (line) => notePlacement(DATA_DIR,
   const adapter = bot ? registry.get(bot.modelSelection.instanceId)?.adapter : undefined;
   return bot && adapter?.warm && !threadBusy(botId, threadId) && !hasQueuedSteeredMessages(botId, threadId) ? adapter.warm(threadId) : null;
 } });
-ROUTES.push(createWarmIntentRoutes({ intent: (person, botId, threadId) => warmOnIntent.intent(person, botId, threadId), target: (auth, botId, threadId) => {
+ROUTES.push(createWarmIntentRoutes({ intent: (person, botId, threadId) => {
+  personAround.heard();
+  return warmOnIntent.intent(person, botId, threadId);
+}, target: (auth, botId, threadId) => {
   if (!store.projectBotForTask(botId, threadId)) return { status: 404, error: "no such task" };
   const refusal = cloudGuestSendRefusal(auth, threadId) ?? directThreadRefusal(botId, threadId)?.body.error;
   if (refusal) return { status: 403, error: String(refusal) };
@@ -19447,6 +19455,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!text) return json(res, 400, { error: "text required" });
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such group" });
+      if (auth.kind === "session") personAround.heard();
       if (body.threadId !== undefined && (typeof body.threadId !== "string" || !/^[\w-]+$/.test(body.threadId))) {
         return json(res, 400, { error: "threadId must be a task id" });
       }
@@ -21000,6 +21009,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const replyToId = requestedReplyId(body.replyToId);
       const replyTo = resolveReplyTarget(threadId, replyToId);
       const sender = messageSender(auth);
+      if (auth.kind === "session") personAround.heard();
       const deskReply = deskVerify && !guarded && !expanded ? deskReplyFrom({ verify: deskVerify, headers: req.headers, path, sendId, reply: body.deskReply }) : null;
       if (deskReply && sendId) return json(res, 202, recordDeskExchange(store, { threadId, text, sendId, replyToId: replyTo?.id, sender, reply: deskReply }));
       const deliver = z.enum(SEND_DELIVERIES).optional().safeParse(body.deliver);
