@@ -1713,7 +1713,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         child = remote && "plan" in remote
           ? spawnPlacedEngine(remote.plan, (plan, signal) => opener!.open(botId!, plan, signal), required ? undefined : local, (where, why, steps) =>
             notePlacement(DATA_DIR, `[engine] ${botId!.slice(0, 8)} ${threadId.slice(0, 8)} runs on the ${where === "computer" ? "dog's cloud computer" : "home"}${why ? ` (${why})` : ""}${steps ? `; start: ${steps}` : ""}`), undefined,
-            { openBudgetMs: opener!.openBudgetMs, ...(ahead ? {} : { onWaiting: (wait) => emit({ ...base(threadId, turnId), ...engineWaitEvent(wait) }), onNotice: (message) => emit({ ...base(threadId, turnId), type: "runtime.notice", message }) }) }) as unknown as ReturnType<typeof spawnCli>
+            { openBudgetMs: opener!.openBudgetMs, onNotice: (message) => notePlacement(DATA_DIR, `[engine] ${botId!.slice(0, 8)} ${threadId.slice(0, 8)} ${message}`), ...(ahead ? {} : { onWaiting: (wait) => emit({ ...base(threadId, turnId), ...engineWaitEvent(wait) }) }) }) as unknown as ReturnType<typeof spawnCli>
           : local();
         coldStart.started(botId);
       } catch (error) {
