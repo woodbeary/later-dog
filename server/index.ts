@@ -161,6 +161,9 @@ import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-w
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createStopAllRoute, stopChildren, type ChildStopHost, type StopReport } from "./laterdog/stop-children.ts";
 import { createJobWake } from "./laterdog/job-wake.ts";
+import { createHelperPulse, lastHeardAt, PULSE_LOOKBACK_MS } from "./laterdog/helper-pulse.ts";
+import { readHelpers, runningHelpers } from "./laterdog/helper-report.ts";
+import { createHelperStatusRoute } from "./routes/helper-status.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
 import { createStartFreshRoutes } from "./routes/start-fresh.ts";
@@ -7054,6 +7057,53 @@ const stallWatch = createStallWatch({
   mode: stallWatchMode(process.env.LATERDOG_STALL_WATCH), ready: restartPickupDone });
 stallFacts = (threadId) => stallWatch.facts(threadId);
 stallWatch.start();
+function heldOnlyForHelpers(botId: string, threadId: string): boolean {
+  return runningTurnInstance(botForThread(botId, threadId), threadId)?.adapter.waitsOnHelpers?.(threadId) === true;
+}
+function readyForCheckIn(botId: string, threadId: string): boolean {
+  const busy = threadBusy(botId, threadId);
+  if (busy ? !heldOnlyForHelpers(botId, threadId) : store.hasPendingRequest(threadId)) return false;
+  return mayCarryOnByItself(threadId) && !roomHandoffs.activeDirect(threadId) && !hasQueuedSteeredMessages(botId, threadId) &&
+    !activeGroupTurnForBot(botId) && !chatWaitsForAccount(threadId) && !limitHold.waitsOnPerson(threadId) && !(threadId in limitHold.waiting()) &&
+    !usageStranded(threadId) && teammateCanRun(botId, threadId) && !delegatedNeedsYou(threadId) &&
+    !waitingOnPerson(threadId) && store.taskByThread(botId, threadId)?.activity !== "waiting-on-you" && !pickupStops.stopped(threadId);
+}
+async function deliverCheckIn(botId: string, threadId: string, prompt: string): Promise<void> {
+  if (threadBusy(botId, threadId)) {
+    const adapter = runningTurnInstance(botForThread(botId, threadId), threadId)?.adapter;
+    if (!adapter?.steer || !adapter.waitsOnHelpers?.(threadId)) throw new Error("the dog is working");
+    const words = steerWords(prompt);
+    const outcome = await adapter.steer(threadId, words.text, words.images);
+    if (outcome !== "steered") throw new Error(`the held turn did not take it (${outcome})`);
+    return;
+  }
+  if (botAtThreadCapacity(botId)) throw new Error("the dog has no free thread");
+  await startContinuation(botId, threadId, prompt, store.activePath(threadId).findLast((message) => message.role === "user")?.id ?? "");
+}
+const helperPulse = createHelperPulse({
+  chats: () => store.bots.flatMap((bot) => store.tasks(bot.id)
+    .filter((task) => !task.archivedAt && !store.groupByThread(task.threadId) && (task.updatedAt ?? task.createdAt) > Date.now() - PULSE_LOOKBACK_MS)
+    .map((task) => ({ botId: bot.id, threadId: task.threadId }))),
+  helpers: (threadId) => nativeRunDatabase.read((database) => runningHelpers(database, threadId, Date.now())),
+  heardAt: (threadId) => lastHeardAt(store.messagesTail(threadId, 400).messages),
+  ready: readyForCheckIn,
+  deliver: deliverCheckIn,
+  log: (line) => console.log(`[helper pulse] ${line}`),
+}, {
+  everyMs: Math.max(250, Number(process.env.LATERDOG_HELPER_PULSE_EVERY_MS) || 60_000),
+  times: {
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_STALL_MS) > 0 ? { stallMs: Number(process.env.LATERDOG_HELPER_PULSE_STALL_MS) } : {}),
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_SILENT_MS) > 0 ? { silentMs: Number(process.env.LATERDOG_HELPER_PULSE_SILENT_MS) } : {}),
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_LONG_MS) > 0 ? { longMs: Number(process.env.LATERDOG_HELPER_PULSE_LONG_MS) } : {}),
+    ...(Number(process.env.LATERDOG_HELPER_PULSE_GAP_MS) > 0 ? { gapMs: Number(process.env.LATERDOG_HELPER_PULSE_GAP_MS) } : {}),
+  },
+  ready: restartPickupDone,
+});
+if (process.env.LATERDOG_HELPER_PULSE !== "off") helperPulse.start();
+INTERNAL_ROUTES.push(createHelperStatusRoute({
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
+  helpers: (threadId, now) => readHelpers(nativeRunDatabase, threadId, now),
+}));
 function stuckTurn(botId: string, threadId: string): string | undefined {
   if (!threadBusy(botId, threadId) || helpersWorkingIn(threadId) || computerJobs.count(threadId) || waitingOnPerson(threadId)) return undefined;
   const watched = watchdog.snapshot(threadId);

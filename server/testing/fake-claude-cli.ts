@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPuppies } from "./fake-claude-puppies.ts";
 import { createNativeActivity } from "./fake-claude-native-activity.ts";
+import { createBackgroundHelper } from "./fake-claude-background-helper.ts";
 import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
 import { ASKS_COMMAND, ASKS_QUESTION, callDogTool, dogServer } from "./fake-claude-asks.ts";
 import { fakeDeviceApprovalPlan, playDeviceApprovalTurn } from "./fake-claude-device-approval.ts";
@@ -501,6 +502,7 @@ const playPuppies = createPuppies({
 });
 
 const playNativeActivity = createNativeActivity({ out, sessionId, model, endTurn: () => { turnRunning = false; finishIfDone(); } });
+const playBackgroundHelper = createBackgroundHelper({ out, sessionId, model, endTurn: () => { turnRunning = false; finishIfDone(); } });
 
 const playTurn = async (prompt: JsonValue, late = false) => {
   turnRunning = true;
@@ -723,6 +725,11 @@ const playTurn = async (prompt: JsonValue, late = false) => {
 
   if (mode === "native-activity") {
     await playNativeActivity();
+    return;
+  }
+
+  if (mode === "background-helper") {
+    await playBackgroundHelper(steerText(prompt));
     return;
   }
 

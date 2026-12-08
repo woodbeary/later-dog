@@ -56,14 +56,14 @@ const CLOUD_HOME_RESHAPED = ["select_computer", "run_on_computer", "shared_compu
 const BUDGET_BASELINE: Record<string, number> = {
   "direct": 46256,
   "direct+voice": 47139,
-  "direct+shared": 51142,
-  "direct+shared+voice": 51883,
+  "direct+shared": 52259,
+  "direct+shared+voice": 53142,
   "direct+skills": 48120,
   "direct+skills+voice": 49003,
   "direct+skills+shared": 53543,
   "direct+skills+shared+voice": 54426,
-  "direct+skills+shared+voice+cloud-home": 60667,
-  "direct+skills+shared+voice+cloud-home+phone": 64697,
+  "direct+skills+shared+voice+cloud-home": 62118,
+  "direct+skills+shared+voice+cloud-home+phone": 66148,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
