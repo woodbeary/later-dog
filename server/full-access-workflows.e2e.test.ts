@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { agentsToken } from "./testing/comms-token.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 it("applies requested Full Access workflows through MCP without duplicate approvals, while exact Ask tasks still wait", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
@@ -17,7 +18,7 @@ it("applies requested Full Access workflows through MCP without duplicate approv
   const guardedRoutes = new Map<string, string>();
   let restarted: ChildProcess | undefined;
   const providerTurns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const api = async (method: string, path: string, body?: unknown, status = 200, token?: string) => {
     const response = await fetch(`${url}${path}`, { method,
       headers: { "content-type": "application/json", origin: url, ...(token ? { authorization: `Bearer ${token}` } : {}) },

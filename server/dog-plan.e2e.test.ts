@@ -7,6 +7,7 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { request } from "../scripts/mcp-server.ts";
 import { openSse } from "./testing/sse.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const item = (text: string, status: string) => ({ text, status });
 
@@ -21,7 +22,7 @@ it("keeps a dog's plan per chat, on the wire, across a restart, and out of a hel
     const api = (path: string) => request(path, {}, session.info.url) as Promise<any>;
     const planPath = join(session.info.dataDir, "room-plan.json");
     const evidence = () => existsSync(planPath + ".evidence.jsonl")
-      ? readFileSync(planPath + ".evidence.jsonl", "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+      ? readJsonLines(planPath + ".evidence.jsonl")
       : [];
     const turn = async (bot: any, text: string) => {
       await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", text);

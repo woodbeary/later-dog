@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { request } from "../../scripts/mcp-server.ts";
 import { waitForExit } from "../testing/cleanup.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const LONG_CHAT = { FAKE_CLAUDE_VERSION: "2.1.316", FAKE_CLAUDE_CONTEXT_TOKENS: "190000", FAKE_CLAUDE_CONTEXT_WINDOW: "200000", FAKE_CLAUDE_COMPACT: "1" };
 const CHAT_MODEL = "claude-sonnet-4-6";
@@ -69,11 +70,11 @@ async function launch() {
     const use = async (instanceId: string) => api(`/api/bots/${bot.id}/tasks/${thread}`, { modelSelection: { instanceId, model: CHAT_MODEL } }, "PATCH");
     const messages = async () => (await api(`/api/threads/${thread}/messages`)).messages as any[];
     const turns = () => existsSync(`${plan}.evidence.jsonl`)
-      ? readFileSync(`${plan}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+      ? readJsonLines(`${plan}.evidence.jsonl`) : [];
     const lastPrompt = () => String(turns().at(-1).prompt.message.content);
     const summariserArgv = () => existsSync(oneShot) ? JSON.parse(readFileSync(oneShot, "utf8")).argv as string[] : [];
     const bookedUsage = () => readdirSync(join(dataDir, "usage")).flatMap(file =>
-      readFileSync(join(dataDir, "usage", file), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line))) as any[];
+      readJsonLines(join(dataDir, "usage", file))) as any[];
     return { api, send, use, messages, lastPrompt, summariserArgv, bookedUsage, bot, thread, close };
   } catch (error) { await close(); throw error; }
 }

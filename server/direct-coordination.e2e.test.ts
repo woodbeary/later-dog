@@ -7,6 +7,7 @@ import { launchVerificationServer, runControlLaterDog } from "../scripts/control
 import { request } from "../scripts/mcp-server.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { openSse } from "./testing/sse.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const told = (turn: any): string => {
   const content = turn.prompt?.message?.content;
@@ -38,7 +39,7 @@ async function fixtureSession(test: (f: any) => Promise<void>, fakeEnv: NodeJS.P
     };
     const save = () => writeFileSync(planPath, JSON.stringify(plan));
     const nodes = () => existsSync(join(session.info.dataDir, "room-handoffs.json")) ? JSON.parse(readFileSync(join(session.info.dataDir, "room-handoffs.json"), "utf8")) : [];
-    const evidence = () => existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+    const evidence = () => existsSync(`${planPath}.evidence.jsonl`) ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
     const messages = async (threadId: string) => (await api(`/api/threads/${threadId}/messages`)).messages;
     const start = async () => { save(); return cli("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Please have Engineering build and independently verify a CSV export. Own the result."); };
     const wait = () => cli("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "30");

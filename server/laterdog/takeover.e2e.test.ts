@@ -10,6 +10,7 @@ import { z } from "zod";
 import { launchVerificationServer, runControlLaterDog } from "../../scripts/control-laterdog.ts";
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import { TAKEOVER_PROMPT } from "./takeover.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 type Bot = { id: string; threadId: string; name: string; computer?: string | null };
 type Mounted = { command: string; args: string[]; env: Record<string, string> };
@@ -67,7 +68,7 @@ it("hands one step to the person, keeps it theirs through a dropped screen, and 
   const cards = async (threadId: string) => (await messages(threadId)).filter((message) => message.card?.takeoverRequest);
   const control = (bot: Bot) => api("GET", `/api/bots/${bot.id}/computer/control`);
   const prompts = () => existsSync(promptsLog)
-    ? readFileSync(promptsLog, "utf8").split("\n").filter(Boolean).map((line) => strings(JSON.parse(line)).join("\n"))
+    ? readJsonLines(promptsLog).map((prompt) => strings(prompt).join("\n"))
     : [];
   const said = (result: ToolResult) => result.content.map((item) => item.text).join("\n");
   const settled = async (bot: Bot, threadId: string, reply: string) => {

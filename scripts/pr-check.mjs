@@ -17,7 +17,7 @@ export const DURATIONS_FILE = `${CACHE_DIR}/durations.json`;
 export const CODE = /\.(?:[cm]?[jt]sx?)$/;
 export const ROOT_TESTS = [/^(?:evals|server|src|shared|scripts)\/.+\.test\.ts$/, /^(?:electron|scripts)\/.+\.test\.mjs$/];
 export const NODE_TESTS = /^electron\/[^/]+\.node-test\.mjs$/;
-export const SUBPROJECTS = { broker: "cloudflare/composio-broker" };
+export const SUBPROJECTS = { broker: "cloudflare/composio-broker", "broker types": "cloudflare/composio-broker", "evals types": "evals" };
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*|\bvi\.(?:doMock|mock)\s*\(\s*|\bnew URL\s*\(\s*)["'`]([^"'`\n]+)["'`]/g;
 const USAGE = "usage: pnpm pr-check [<base>] [--budget <seconds>] [--jobs <n>] [--all] [--no-fetch] [--plan]";
 
@@ -184,10 +184,14 @@ export function prVerdict(results, { gaps = [], notRun = 0, ms = 0, note = "" } 
 export function subprojectSteps(changed, root) {
   const steps = [];
   for (const step of gateSteps()) {
-    const dir = step.cwd ?? (step.name === "broker" ? SUBPROJECTS.broker : null);
+    const dir = step.cwd ?? SUBPROJECTS[step.name];
     if (!dir) continue;
     const files = filesUnder(changed, dir).filter((file) => existsSync(join(root, file)));
     if (!files.length) continue;
+    if (step.kind === "check") {
+      steps.push({ ...step, files });
+      continue;
+    }
     const command = step.cwd
       ? ["pnpm", "exec", "vitest", "related", "--run", "--passWithNoTests", ...files.map((file) => join(root, file))]
       : [...step.command.slice(0, 3), "related", "--run", "--passWithNoTests", ...step.command.slice(4), ...files.map((file) => join(root, file))];

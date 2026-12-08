@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
 import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
+import { readContainerFile } from "./container-file";
 
 type Call = { argv: string[]; options: { env?: Record<string, string>; user?: string; cwd?: string; stdin?: ReadableStream<Uint8Array> } };
 
@@ -139,25 +139,25 @@ describe("a dog's machine on the personal box", () => {
   });
 
   it("enters each dog's own network before anything of the dog runs, and refuses a dog whose network is missing", () => {
-    const enter = readFileSync(new URL("../container/enter-dog", import.meta.url), "utf8");
+    const enter = readContainerFile("../container/enter-dog");
     expect(enter).toContain("net=/run/netns/ldbox$uid");
     expect(enter).toMatch(/! \[ -e "\$net" \]/);
     expect(enter).toContain('exec nsenter --net="$net" unshare --mount');
     expect(enter.indexOf("nsenter --net")).toBeLessThan(enter.indexOf("setpriv"));
-    const agent = readFileSync(new URL("../container/box-agent.mjs", import.meta.url), "utf8");
+    const agent = readContainerFile("../container/box-agent.mjs");
     expect(agent).toContain('iifname "ldh*" oifname "ldh*" drop');
     expect(agent).toContain('iifname "ldh*" drop');
     expect(agent).toContain("masquerade");
   });
 
   it("installs a dog's packages into its own home through sudo or apt, never as root", () => {
-    const sudo = readFileSync(new URL("../container/dog-sudo", import.meta.url), "utf8");
+    const sudo = readContainerFile("../container/dog-sudo");
     expect(sudo).toContain('apt | apt-get) tool=${1##*/}; shift; exec /usr/local/lib/laterdog/dog-apt "$tool" "$@"');
-    const apt = readFileSync(new URL("../container/dog-apt", import.meta.url), "utf8");
+    const apt = readContainerFile("../container/dog-apt");
     expect(apt).toContain("prefix=$HOME/.local/apt");
     expect(apt).toContain('dpkg-deb -x "$deb" "$root"');
     expect(apt).not.toMatch(/\bdpkg -i\b|\bsudo\b.*apt-get install|chown root|setuid/);
-    expect(readFileSync(new URL("../container/dog-env.sh", import.meta.url), "utf8")).toContain("$HOME/.local/apt/bin");
+    expect(readContainerFile("../container/dog-env.sh")).toContain("$HOME/.local/apt/bin");
   });
 
   it("keeps each dog's Codex guard and hook settings owned by root and read-only to the dog, and installs only those two files", () => {

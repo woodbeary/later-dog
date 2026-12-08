@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import { appendNative, CLOUD_NATIVE_LIMITS, limitNativeLog, nativeLogCap, shortenLongText } from "./native.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 beforeAll(() => ensureDirs());
 
@@ -66,7 +67,7 @@ describe("stream log text limit", () => {
     const big = `START${"x".repeat(200_000)}END`;
     appendNative("t-limited", { dir: "in", source: "claude.sdk.message", msg: toolResult(big) });
     appendNative("t-limited", { dir: "out", source: "claude.session", msg: { changed: "short" } });
-    const lines = readFileSync(join(NATIVE_DIR, "t-limited.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const lines = readJsonLines(join(NATIVE_DIR, "t-limited.ndjson"));
     expect(lines).toHaveLength(2);
     const block = lines[0].msg.message.content[0];
     expect(block.type).toBe("tool_result");

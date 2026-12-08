@@ -17,6 +17,7 @@ import { GrokDriver } from "./grok.ts";
 import { CerebrasDriver } from "./cerebras.ts";
 import { MinimaxDriver } from "./minimax.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
+import { readJsonLines, parseJsonLines } from "../testing/json-lines.ts";
 
 interface ChatRequest {
   messages: Array<{
@@ -138,7 +139,7 @@ async function fixture(script: Script, provider: Provider = "openai-compat", api
     await removeTempDir(directory);
   });
   const effects = () => existsSync(join(directory, "effects.ndjson"))
-    ? readFileSync(join(directory, "effects.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    ? readJsonLines(join(directory, "effects.ndjson"))
     : [];
   return {
     instance, recorder, requests, threadId, directory, integrations, effects, rpcStarted,
@@ -1086,7 +1087,7 @@ describe("structured tool execution boundaries", () => {
     expect(f.effects()).toHaveLength(20);
     const log = readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8");
     expect(log.length).toBeLessThan(large.length);
-    const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })
+    const outgoing = parseJsonLines<{ dir: string; msg: unknown }>(log)
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg);
     expect(outgoing).toEqual(f.requests.map((request) => ({ model: "fixture-model", messageCount: request.messages.length })));
   });

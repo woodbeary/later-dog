@@ -9,6 +9,7 @@ import { fixtureCodexLogin } from "../testing/fake-ai-logins.ts";
 import { removableAccount, renamableAccount } from "./account-edit.ts";
 import { forgetAccountFolder, ownedAccountFolder } from "./account-folder.ts";
 import { CODEX_FILE_STORE, newChatGptAccount } from "./chatgpt-accounts.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const UUID = "0f6c5a52-8d1e-4c3b-9a7e-2b1d0c9e8f7a";
 
@@ -81,7 +82,7 @@ describe("adding a ChatGPT account", () => {
     }
     expect(readFileSync(join(folder, "auth.json"), "utf8")).toBe(login);
     expect(existsSync(join(root, "data", ".codex"))).toBe(false);
-    const seen = readFileSync(join(root, "data", "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { codexHome: string });
+    const seen = readJsonLines<{ codexHome: string }>(join(root, "data", "calls.jsonl"));
     expect(seen.every((call) => call.codexHome === folder)).toBe(true);
   });
 });

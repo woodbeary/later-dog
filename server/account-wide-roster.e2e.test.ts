@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const discoverySteps = () => [
   { tool: "list_bots", arguments: {} },
@@ -25,7 +26,7 @@ async function fixture(test: (f: any) => Promise<void>) {
   const plan: Record<string, any> = {};
   const readArray = (path: string) => existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
   const evidence = () => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const nodes = () => readArray(join(session.info.dataDir, "room-handoffs.json"));
   const messages = async (threadId: string) => (await api(`/api/threads/${threadId}/messages`)).messages;
   const receipts: unknown[] = [];

@@ -20,6 +20,7 @@ import { QwenAgentDriver } from "./qwen.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import * as procs from "../../procs.ts";
 import * as quietStatus from "./quiet-status.ts";
+import { readJsonLines } from "../../testing/json-lines.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
 
@@ -1263,8 +1264,7 @@ describe("ACP turns (fake CLI)", () => {
           "agent", "-m", model, "--reasoning-effort", "high", "stdio",
         ]);
         const sessionMethod = resumeCursor ? "session/load" : "session/new";
-        const sent = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
-          .trim().split("\n").map((line) => JSON.parse(line))
+        const sent = readJsonLines(join(NATIVE_DIR, `${threadId}.ndjson`))
           .find((entry) => entry.dir === "out" && entry.msg.method === sessionMethod);
         expect(sent.msg.params.mcpServers).toEqual([{ name: "agents", ...agents, env: [] }]);
         expect(JSON.parse(readFileSync(`${dump}.config.json`, "utf8"))).toEqual([
@@ -1894,7 +1894,7 @@ describe("ACP turns (fake CLI)", () => {
       const threadId = "t-new-rpc-recovery";
       const first = await instance.adapter.sendTurn({ threadId, text: "Hello" });
       expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId)).toMatchObject({ ok: false, stopReason: "rpc_error" });
-      const calls = () => readFileSync(appendFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const calls = () => readJsonLines(appendFile);
       expect(launches()).toBe(1);
       expect(calls().filter((entry) => entry.method === "session/prompt")).toHaveLength(0);
       expect(recorder.events.some((e) => e.type === "session.started")).toBe(false);
@@ -1938,7 +1938,7 @@ describe("ACP turns (fake CLI)", () => {
       const next = await instance.adapter.sendTurn({ threadId, text: "Continue after the interruption", resumeCursor: "fake-acp-session" });
       expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === next.turnId)).toMatchObject({ ok: true });
       expect(launches()).toBe(2);
-      const calls = readFileSync(appendFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const calls = readJsonLines(appendFile);
       expect(calls.filter((entry) => entry.method === "session/prompt")).toHaveLength(3);
       expect(calls.filter((entry) => entry.method === "session/load")).toHaveLength(1);
       expect(recorder.events.filter((e) => e.type === "turn.completed" && e.turnId === failed.turnId)).toHaveLength(1);
@@ -2090,7 +2090,7 @@ describe("ACP turns (fake CLI)", () => {
       });
       expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === third.turnId)).toMatchObject({ ok: true });
       expect(launches()).toBe(expectedLaunches);
-      const calls = readFileSync(appendFile, "utf8").trim().split("\n").map((line) => JSON.parse(line).method);
+      const calls = readJsonLines(appendFile).map((call) => call.method);
       expect(calls.filter((m) => m === "initialize")).toHaveLength(expectedLaunches);
       expect(calls.filter((m) => m === "session/new")).toHaveLength(1);
       expect(calls.filter((m) => m === "session/load")).toHaveLength(1);
@@ -2132,7 +2132,7 @@ describe("ACP turns (fake CLI)", () => {
         await instance.adapter.interruptTurn("qwen-stop");
         release();
         expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: false });
-        const calls = readFileSync(appendFile, "utf8").trim().split("\n").map((line) => JSON.parse(line).method);
+        const calls = readJsonLines(appendFile).map((call) => call.method);
         expect(calls.filter((method) => method === "initialize")).toHaveLength(1);
         expect(calls.filter((method) => method === "session/load")).toHaveLength(0);
         expect(calls.filter((method) => method === "session/prompt")).toHaveLength(1);
@@ -2223,7 +2223,7 @@ describe("ACP turns (fake CLI)", () => {
       process.env.FAKE_ACP_REJECT_LIVE_LOAD_FILE = rejectFile;
       await create();
       const rpcAll = () =>
-        readFileSync(appendFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string });
+        readJsonLines<{ pid: number; method: string }>(appendFile);
       const integration = (token: string) => ({
         command: process.execPath,
         args: [FAKE_CLI],

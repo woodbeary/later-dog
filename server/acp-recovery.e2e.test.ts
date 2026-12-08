@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { signedInGrokHome } from "./testing/fake-grok-home.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 it.each([false, true])("recovers the same conversation after an ACP internal error without replay (output: %s)", async (afterOutput) => {
   const fixture = await launchVerificationServer();
@@ -30,7 +31,7 @@ it.each([false, true])("recovers the same conversation after an ACP internal err
     return result;
   };
   const calls = () => existsSync(rpcFile)
-    ? readFileSync(rpcFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string }) : [];
+    ? readJsonLines<{ pid: number; method: string }>(rpcFile) : [];
   const prompts = () => calls().filter((call) => call.method === "session/prompt");
   try {
     await waitForExit(fixture.child, { signal: "SIGTERM" });

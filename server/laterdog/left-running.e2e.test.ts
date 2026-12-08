@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import { leasePortBlock } from "../testing/ports.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const FAKE_CLAUDE = join(ROOT, "server/testing/fake-claude-cli.ts");
@@ -190,7 +191,7 @@ describe("a dog's exec command that leaves a server running", () => {
     const recorded = await until(() => {
       const folder = join(data, "diagnostics");
       if (!existsSync(folder)) return [];
-      return readdirSync(folder).flatMap((file) => readFileSync(join(folder, file), "utf8").trim().split("\n").filter(Boolean)).map((line) => JSON.parse(line)).filter((entry) => entry.kind === "computer.left-running");
+      return readdirSync(folder).flatMap((file) => readJsonLines(join(folder, file))).filter((entry) => entry.kind === "computer.left-running");
     }, (entries) => entries.length > 0, 10_000);
     const thread = Object.values(sent.mcpConfig.mcpServers as Record<string, { env?: Record<string, string> }>).map((entry) => entry.env?.LATERDOG_THREAD_ID).find(Boolean);
     expect(thread).toEqual(expect.any(String));

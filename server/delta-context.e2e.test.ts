@@ -9,10 +9,11 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { request } from "../scripts/mcp-server.ts";
 import { withOnItNote } from "./laterdog/work-updates.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 
 async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.ProcessEnv; codex?: Record<string, string> } = {}) {
   const parentEnv = { ...process.env, FAKE_CLAUDE_VERSION: "2.1.270", ...options.env };

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlLaterDog, type VerificationServer } from "../scripts/control-laterdog.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 describe("usage ledger through real turns", () => {
   let session: VerificationServer;
@@ -44,7 +45,7 @@ describe("usage ledger through real turns", () => {
 
     const file = join(session.info.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
     await expect.poll(() => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0), { timeout: 10_000 }).toBe(2);
-    const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const rows = readJsonLines(file);
     expect(rows[0]).toMatchObject({
       botId, botName: "Ledger probe", instanceId: "claude", driverKind: "claudeAgent", costUsd: 0.01, trigger: { kind: "owner" },
     });

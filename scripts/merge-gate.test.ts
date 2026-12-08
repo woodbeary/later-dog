@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
+import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, PACKAGE_TYPES, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
 
 const script = fileURLToPath(new URL("./merge-gate.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -17,7 +17,7 @@ const nativeOk = "native: toolchains rust 1.97.0 and go 1.27.4 match the image\n
 
 describe("merge gate verdict", () => {
   it("runs every test set in the repository, in this order", () => {
-    expect(gateSteps().map((step) => step.name)).toEqual(["typecheck", "lint", "electron", "broker", "packaged-server", ...Array.from({ length: 16 }, (_, index) => `suite ${index + 1}/16`), "edge", "edge native", "control-plane", "computers"]);
+    expect(gateSteps().map((step) => step.name)).toEqual(["typecheck", "evals types", "lint", "electron", "broker", "broker types", "packaged-server", ...Array.from({ length: 16 }, (_, index) => `suite ${index + 1}/16`), "edge", "edge types", "edge native", "control-plane", "control-plane types", "computers", "computers types", "supervisor types"]);
     const step = (name: string) => gateSteps().find((candidate) => candidate.name === name);
     expect(step("electron")).toMatchObject({ kind: "check", command: ["pnpm", "test:electron"] });
     expect(step("broker")).toMatchObject({ kind: "vitest", command: ["pnpm", "exec", "vitest", "run", "--config", "cloudflare/composio-broker/vitest.config.ts"] });
@@ -28,6 +28,16 @@ describe("merge gate verdict", () => {
     expect(step(NATIVE_STEP)).toMatchObject({ kind: "check", with: "edge", platform: "linux", toolchains: ["rust", "go"], command: ["node", "scripts/native-tests.mjs"] });
     expect(step("edge")).toMatchObject({ toolchains: ["rust"] });
     const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+    expect(step("evals types")).toMatchObject({ kind: "check", with: "typecheck", command: ["pnpm", "evals:check", "--diagnostics"] });
+    expect(step("broker types")).toMatchObject({ kind: "check", with: "broker", command: ["pnpm", "broker:check", "--diagnostics"] });
+    expect(pkg.scripts["evals:check"]).toContain("tsc -p evals/tsconfig.json");
+    expect(pkg.scripts["broker:check"]).toContain("tsc -p cloudflare/composio-broker/tsconfig.json");
+    for (const [name, cwd, parent] of [["edge types", "deploy/laterdog/home", "edge"], ["control-plane types", "cloudflare/control-plane", "control-plane"], ["computers types", "deploy/laterdog/computers", "computers"], ["supervisor types", "deploy/laterdog/cloudflare", undefined]]) {
+      expect(step(name)).toMatchObject({ kind: "check", cwd, needs: `${cwd}/node_modules`, command: PACKAGE_TYPES });
+      expect(step(name)?.with).toBe(parent);
+      expect(step(name)?.install).toBe(parent ? step(parent)?.install : "pnpm install --ignore-workspace --frozen-lockfile");
+      expect(JSON.parse(readFileSync(join(repoRoot, cwd!, "package.json"), "utf8")).scripts.check).toMatch(/\btsc\b/);
+    }
     expect(pkg.scripts.test).toBe("vitest run && pnpm broker:test && pnpm test:electron && pnpm test:packaged-server");
   });
 
@@ -71,7 +81,7 @@ describe("merge gate verdict", () => {
     expect(pkg.scripts.typecheck).toBe(`tsc -b && NODE_OPTIONS=${SERVER_CHECK_HEAP} tsc -p tsconfig.server.json`);
     expect(pkg.scripts.lint).toBe("oxlint --deny-warnings .");
     expect(gateSteps()[0].command).toEqual(["sh", "-c", `pnpm exec tsc -b --verbose --force && NODE_OPTIONS=${SERVER_CHECK_HEAP} pnpm exec tsc -p tsconfig.server.json --diagnostics`]);
-    expect(gateSteps()[1].command).toEqual(["pnpm", "lint", "--format=json"]);
+    expect(gateSteps().find((step) => step.name === "lint")?.command).toEqual(["pnpm", "lint", "--format=json"]);
   });
 
   it("gives the server check the 4 GB of heap Node gives only machines with 16 GB or more, since it nearly fills the 2.2 GB default", () => {
@@ -101,6 +111,18 @@ describe("merge gate verdict", () => {
     expect(judgeStep(step("electron"), 0, "")).toMatchObject({ failed: true });
     expect(judgeStep(step("packaged-server"), 0, "")).toMatchObject({ failed: true });
     expect(judgeStep(step("lint"), 1, linted(""))).toMatchObject({ failed: true, failing: ["lint"] });
+  });
+
+  it("passes a package's type check only when it checked files and printed no type error", () => {
+    const step = (name: string) => gateSteps().find((candidate) => candidate.name === name)!;
+    const checked = "Files:                         203\nCheck time:                  0.95s\n";
+    for (const name of ["evals types", "broker types", "edge types", "control-plane types", "computers types", "supervisor types"]) {
+      expect(judgeStep(step(name), 0, checked), name).toMatchObject({ failed: false });
+      expect(judgeStep(step(name), 0, ""), name).toMatchObject({ failed: true });
+      expect(judgeStep(step(name), 0, checked.replace("203", "0")), name).toMatchObject({ failed: true });
+      expect(judgeStep(step(name), 0, `src/composio.ts(53,18): error TS2345: no\n${checked}`), name).toMatchObject({ failed: true, failing: [`${name} (printed error TS2345)`] });
+      expect(judgeStep(step(name), 2, checked), name).toMatchObject({ failed: true });
+    }
   });
 
   it("passes the native tools only when every crate, the Go module and both folder tool files ran, and shows their counts", () => {
@@ -135,7 +157,7 @@ describe("merge gate verdict", () => {
   });
 
   it("selects the native tools with the home tests, so --only edge runs both", () => {
-    expect(selectSteps(gateSteps(), ["--only", "edge"]).steps?.map((step) => step.name)).toEqual(["edge", NATIVE_STEP]);
+    expect(selectSteps(gateSteps(), ["--only", "edge"]).steps?.map((step) => step.name)).toEqual(["edge", "edge types", NATIVE_STEP]);
     expect(selectSteps(gateSteps(), ["--only", NATIVE_STEP]).steps?.map((step) => step.name)).toEqual([NATIVE_STEP]);
   });
 
@@ -181,7 +203,7 @@ describe("merge gate exit code", () => {
   afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
   interface Setup { failOn?: string; env?: Record<string, string>; deps?: string[]; before?: (repo: string, git: (cwd: string, ...args: string[]) => void, origin: string) => void }
-  const gate = (args: string[], { failOn = "", env = {}, deps = ["deploy/laterdog/home", "cloudflare/control-plane", "deploy/laterdog/computers"], before }: Setup = {}) => {
+  const gate = (args: string[], { failOn = "", env = {}, deps = ["deploy/laterdog/home", "cloudflare/control-plane", "deploy/laterdog/computers", "deploy/laterdog/cloudflare"], before }: Setup = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "laterdog-gate-test-"));
     dirs.push(dir);
     const origin = join(dir, "origin.git");
@@ -204,8 +226,9 @@ const out = process.argv.find((word) => word.startsWith("--outputFile.json="))?.
 const skip = words.includes("--shard=2/16") && process.env.FAKE_NO_BROWSER;
 if (out) require("node:fs").writeFileSync(out, (skip ? ${JSON.stringify(JSON.stringify(recorded("skip.json", "<cwd>")))} : ${JSON.stringify(JSON.stringify(recorded("stray.json", "<cwd>")))}).replaceAll("<cwd>", process.cwd()));
 if (words.includes("tsc -b") && process.env.FAKE_TYPE_ERROR) console.log("src/a.ts(1,1): error TS2322: no");
+if (words.includes("check --diagnostics") && process.cwd().endsWith(process.env.FAKE_PACKAGE_TYPE_ERROR || "\\0")) console.log("src/a.ts(1,1): error TS2322: no");
 if (words.includes("native-tests")) { console.log(process.env.FAKE_NATIVE_SKIP ? ${JSON.stringify(nativeOk)}.replace("0 skipped", "26 skipped") : ${JSON.stringify(nativeOk)}); process.exit(0); }
-console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includes("tsc -b") ? "Building project '/repo/tsconfig.json'...\\nFiles: 10" : words.includes("lint") ? '{ "diagnostics": [], "number_of_files": 10 }' : words.includes("test:electron") ? "ℹ tests 3\\nℹ fail 0" : words.includes("test:packaged-server") ? "packaged backup worker exported an encrypted archive ✓" : "checked");
+console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includes("tsc -b") ? "Building project '/repo/tsconfig.json'...\\nFiles: 10" : words.includes("lint") ? '{ "diagnostics": [], "number_of_files": 10 }' : words.includes("test:electron") ? "ℹ tests 3\\nℹ fail 0" : words.includes("test:packaged-server") ? "packaged backup worker exported an encrypted archive ✓" : words.includes("check --diagnostics") ? "Files: 10" : "checked");
 `);
     return spawnSync(process.execPath, [script, ...args], {
       cwd: repo, encoding: "utf8",
@@ -221,7 +244,7 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
 
   it("calls any --only run PARTIAL and exits 3, naming what ran", () => {
     const run = gate(["--only", "typecheck,lint"]);
-    expect(run.stdout).toMatch(/VERDICT: PARTIAL {2}head \w+, origin\/main \w+ \(ran only: typecheck, lint; a merge needs the whole gate\)/);
+    expect(run.stdout).toMatch(/VERDICT: PARTIAL {2}head \w+, origin\/main \w+ \(ran only: typecheck, evals types, lint; a merge needs the whole gate\)/);
     expect(run.stdout).not.toContain("VERDICT: PASS");
     expect(run.status).toBe(3);
   });
@@ -272,15 +295,28 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
     expect(run.status).toBe(1);
   });
 
+  it("fails a Worker package whose own type check prints an error, and runs that check in the package's folder", () => {
+    const run = gate(["--only", "computers"], { env: { FAKE_PACKAGE_TYPE_ERROR: "deploy/laterdog/computers" } });
+    expect(run.stdout).toContain("ok   computers exit 0");
+    expect(run.stdout).toContain("FAIL computers types exit 0");
+    expect(run.stdout).toContain("VERDICT: FAIL");
+    expect(run.status).toBe(1);
+    const elsewhere = gate(["--only", "edge types,supervisor types"], { env: { FAKE_PACKAGE_TYPE_ERROR: "deploy/laterdog/computers" } });
+    expect(elsewhere.stdout).toContain("ok   edge types exit 0");
+    expect(elsewhere.stdout).toContain("ok   supervisor types exit 0");
+    expect(elsewhere.status).toBe(3);
+  });
+
   it("fails a test set whose dependencies are missing, unless it is named as unavailable here, and then lists it on the verdict line", () => {
-    const missing = gate([], { deps: ["deploy/laterdog/home", "cloudflare/control-plane"] });
+    const missing = gate([], { deps: ["deploy/laterdog/home", "cloudflare/control-plane", "deploy/laterdog/cloudflare"] });
     expect(missing.stdout).toContain("FAIL computers  deploy/laterdog/computers/node_modules is missing");
     expect(missing.stdout).toContain("run pnpm install --ignore-workspace --frozen-lockfile in deploy/laterdog/computers");
-    expect(missing.stdout).toContain("Failing:\n  computers (deploy/laterdog/computers/node_modules is missing)");
+    expect(missing.stdout).toContain("Failing:\n  computers (deploy/laterdog/computers/node_modules is missing)\n  computers types (deploy/laterdog/computers/node_modules is missing)");
     expect(missing.status).toBe(1);
-    const named = gate([], { deps: ["deploy/laterdog/home", "cloudflare/control-plane"], env: { LATERDOG_GATE_UNAVAILABLE: "computers" } });
+    const named = gate([], { deps: ["deploy/laterdog/home", "cloudflare/control-plane", "deploy/laterdog/cloudflare"], env: { LATERDOG_GATE_UNAVAILABLE: "computers,computers types" } });
     expect(named.stdout).toContain("skip computers  not run here");
-    expect(named.stdout).toMatch(/VERDICT: PASS WITH GAPS {2}head \w+, origin\/main \w+; gaps: test sets not run: computers\n/);
+    expect(named.stdout).toContain("skip computers types  not run here");
+    expect(named.stdout).toMatch(/VERDICT: PASS WITH GAPS {2}head \w+, origin\/main \w+; gaps: test sets not run: computers, computers types\n/);
     expect(named.status).toBe(4);
     const present = gate([], { env: { LATERDOG_GATE_UNAVAILABLE: "computers" } });
     expect(present.stdout).toContain("ok   computers exit 0");
@@ -337,8 +373,8 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
   });
 
   it("names every gap on the verdict line when several are allowed at once", () => {
-    const run = gate([], { deps: ["deploy/laterdog/home", "cloudflare/control-plane"], env: { FAKE_NO_BROWSER: "1", LATERDOG_GATE_NO_BROWSER: "1", LATERDOG_GATE_OFFLINE: "1", LATERDOG_GATE_UNAVAILABLE: "computers" } });
-    expect(run.stdout).toMatch(/VERDICT: PASS WITH GAPS {2}head \w+, origin\/main \w+; gaps: not fetched; interface tests skipped: no browser \(1 file\); test sets not run: computers\n/);
+    const run = gate([], { deps: ["deploy/laterdog/home", "cloudflare/control-plane"], env: { FAKE_NO_BROWSER: "1", LATERDOG_GATE_NO_BROWSER: "1", LATERDOG_GATE_OFFLINE: "1", LATERDOG_GATE_UNAVAILABLE: "computers,computers types,supervisor types" } });
+    expect(run.stdout).toMatch(/VERDICT: PASS WITH GAPS {2}head \w+, origin\/main \w+; gaps: not fetched; interface tests skipped: no browser \(1 file\); test sets not run: computers, computers types, supervisor types\n/);
     expect(run.status).toBe(4);
   });
 

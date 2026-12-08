@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../../scripts/control-laterdog.ts";
 import { request } from "../../scripts/mcp-server.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const STEPS = 95;
 
@@ -24,7 +25,7 @@ async function fixture(test: (f: any) => Promise<void>) {
       [lead.id]: { steps: toolCalls, reply: "Finished the list" },
     };
     writeFileSync(planPath, JSON.stringify(steps));
-    const hooks = (): string[] => (existsSync(hookOutput) ? readFileSync(hookOutput, "utf8").trim().split("\n").filter(Boolean) : []).map((line) => JSON.parse(line).hook as string);
+    const hooks = (): string[] => (existsSync(hookOutput) ? readJsonLines(hookOutput) : []).map((ran) => ran.hook as string);
     const notices = (): string[] => hooks().filter((text) => /partly done/.test(text));
     await test({ cli, api, chief, lead, notices, hooks });
   } finally { await session.close(); }

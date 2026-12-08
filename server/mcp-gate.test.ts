@@ -8,6 +8,7 @@ import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, "mcp-gate.ts");
@@ -307,7 +308,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
   const ran = () => existsSync(join(scratch, "reply.json.calls"))
-    ? readFileSync(join(scratch, "reply.json.calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line).name as string) : [];
+    ? readJsonLines(join(scratch, "reply.json.calls")).map((call) => call.name as string) : [];
   const callWith = async (name: string, args: unknown, id: number) => {
     send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
     return JSON.parse(await nextLine());

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const FRAME = Buffer.alloc(417);
 FRAME.set([0xff, 0xfb, 0x90, 0x00]);
@@ -40,7 +41,7 @@ async function withVoiceFixture(test: (f: any) => Promise<void>) {
       },
       savePlan: (plan: Record<string, unknown>) => writeFileSync(planPath, JSON.stringify(plan)),
       evidence: () => existsSync(planPath + ".evidence.jsonl")
-        ? readFileSync(planPath + ".evidence.jsonl", "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        ? readJsonLines(planPath + ".evidence.jsonl")
         : [],
       messages: async (threadId: string) => (await api("/api/threads/" + threadId + "/messages")).messages,
       serveTts: async (options?: { holdUntil?: string }) => {

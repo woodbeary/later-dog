@@ -43,13 +43,14 @@ export async function installComposioHome(
   route: ComposioRoute,
   timeoutMs = COMPOSIO_INSTALL_TIMEOUT_MS,
 ): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel = () => {};
   const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("the connected-apps service did not answer")), timeoutMs);
+    const timer = setTimeout(() => reject(new Error("the connected-apps service did not answer")), timeoutMs);
+    cancel = () => clearTimeout(timer);
   });
   try {
     await Promise.race([homes.install(accountId, route.tokenHash), timedOut]);
   } finally {
-    clearTimeout(timer);
+    cancel();
   }
 }

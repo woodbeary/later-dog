@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
@@ -209,8 +210,8 @@ async function holdCompactingChat(h: ReturnType<typeof harness>, probe: string) 
   expect((await h.api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claude", model: "fake-model" } })).status).toBe(200);
   expect((await h.api("POST", `/api/bots/${created.id}/messages`, { text: "compact and hold this turn" })).status).toBe(202);
   const tokens = join(h.home(), ".laterdog", "hook-tokens");
-  const chatSessionId = () => (existsSync(probe) ? readFileSync(probe, "utf8").trim().split("\n") : [])
-    .map((line) => (JSON.parse(line) as { sessionId: string }).sessionId).find((id) => id !== "fake-session");
+  const chatSessionId = () => (existsSync(probe) ? readJsonLines<{ sessionId: string }>(probe) : [])
+    .map((probed) => probed.sessionId).find((id) => id !== "fake-session");
   await h.waitFor(async () => existsSync(tokens) && readdirSync(tokens).length > 0 && chatSessionId() !== undefined && (await h.getBot(created.id)).busy === true,
     "the turn to be running with its hooks token and session written");
   const token = readFileSync(join(tokens, readdirSync(tokens)[0]!), "utf8").trim();

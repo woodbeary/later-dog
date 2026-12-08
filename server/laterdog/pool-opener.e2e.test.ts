@@ -15,6 +15,7 @@ import { claudeProjectSlug, planClaudeRemote, REMOTE_ENGINE_BASE, REMOTE_ENGINES
 import type { EngineLink } from "./engine-remote.ts";
 import { EventEmitter, once } from "node:events";
 import { attachPool, openOnPool, POOL_EXIT_LINE, poolChat, poolChosen, poolEngineOpener, poolLink, poolSetting, relayFiles, savePoolSetting, type PoolService } from "./pool-opener.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const here = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 const BOOT = here("../../deploy/laterdog/computers/pool-agent/pool-relay");
@@ -343,7 +344,7 @@ it("resends what the home sent into a link that dropped before the pool read it,
   const two = await turn(first.engine, "two");
   expect(two.sessionLines).toBe(2);
   expect(pool.cutsLeft()).toBe(0);
-  expect(readFileSync(w.sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line).text)).toEqual(["one", "two"]);
+  expect(readJsonLines(w.sessionFile).map((entry) => entry.text)).toEqual(["one", "two"]);
   expect((await turn(first.engine, "three")).sessionLines).toBe(3);
   first.engine.stdin.end();
 }, 60_000);

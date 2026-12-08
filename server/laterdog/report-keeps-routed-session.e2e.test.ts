@@ -5,10 +5,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { waitForExit } from "../testing/cleanup.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const MODEL = "claude-sonnet-5";
 const VERSION = "2.1.270";
-const jsonl = (path: string): any[] => existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+const jsonl = (path: string): any[] => existsSync(path) ? readJsonLines(path) : [];
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 
 it("keeps a dog's session when a teammate reports into a chat its account battery runs on another account", async () => {

@@ -291,7 +291,7 @@ abstract class HomeHost extends base {
   }
 
   private async routeComposio(record: HomeRecord): Promise<void> {
-    const homes = (this.env as { COMPOSIO?: ComposioHomes }).COMPOSIO;
+    const homes = this.env.COMPOSIO as unknown as ComposioHomes | undefined;
     const route = await composioRoute(this.env.HOME_SECRET, record.accountId, this.env.COMPOSIO_BROKER_URL);
     if (!route || !homes) return;
     if ((await this.ctx.storage.get<string>(COMPOSIO_ROUTE_KEY)) === route.tokenHash) return;

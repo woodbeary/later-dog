@@ -161,17 +161,25 @@ describe("pr-check options and other test sets", () => {
   it("runs the related tests of a changed folder outside the root suite in that folder", () => {
     const root = mkdtempSync(join(tmpdir(), "laterdog-pr-check-sub-"));
     temporaryDirectories.push(root);
-    for (const file of ["cloudflare/control-plane/src/plan.ts", "cloudflare/composio-broker/src/worker.ts"]) {
+    for (const file of ["cloudflare/control-plane/src/plan.ts", "cloudflare/composio-broker/src/worker.ts", "evals/runners/run.ts", "deploy/laterdog/cloudflare/src/index.ts"]) {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), "export {};\n");
     }
     const steps = subprojectSteps(["cloudflare/control-plane/src/plan.ts", "cloudflare/composio-broker/src/worker.ts", "cloudflare/control-plane/src/gone.ts", "server/a.ts"], root);
     expect(steps.map((step) => [step.name, step.cwd, step.files])).toEqual([
       ["broker related", undefined, ["cloudflare/composio-broker/src/worker.ts"]],
+      ["broker types", undefined, ["cloudflare/composio-broker/src/worker.ts"]],
       ["control-plane related", "cloudflare/control-plane", ["cloudflare/control-plane/src/plan.ts"]],
+      ["control-plane types", "cloudflare/control-plane", ["cloudflare/control-plane/src/plan.ts"]],
     ]);
     expect(steps[0].command).toEqual(["pnpm", "exec", "vitest", "related", "--run", "--passWithNoTests", "--config", "cloudflare/composio-broker/vitest.config.ts", join(root, "cloudflare/composio-broker/src/worker.ts")]);
-    expect(steps[1].command).toEqual(["pnpm", "exec", "vitest", "related", "--run", "--passWithNoTests", join(root, "cloudflare/control-plane/src/plan.ts")]);
+    expect(steps[1].command).toEqual(["pnpm", "broker:check", "--diagnostics"]);
+    expect(steps[2].command).toEqual(["pnpm", "exec", "vitest", "related", "--run", "--passWithNoTests", join(root, "cloudflare/control-plane/src/plan.ts")]);
+    expect(steps[3].command).toEqual(["pnpm", "run", "check", "--diagnostics"]);
+    expect(subprojectSteps(["evals/runners/run.ts", "deploy/laterdog/cloudflare/src/index.ts"], root).map((step) => [step.name, step.cwd, step.command.join(" ")])).toEqual([
+      ["evals types", undefined, "pnpm evals:check --diagnostics"],
+      ["supervisor types", "deploy/laterdog/cloudflare", "pnpm run check --diagnostics"],
+    ]);
   });
 
   it("answers a branch with no changes without running anything", () => {

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import {
   claudeTokenExpiry,
   createClaudeRefreshGate,
 } from "./claude-refresh-lock.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 const CLI_WORDS = "Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh. This is usually transient; retry in a minute, and if it persists close other Claude Code processes or sign in again";
@@ -143,7 +144,7 @@ describe("a dog's turn that hits Claude Code's refresh lock", () => {
     recorder = recordEvents(instance.adapter);
   };
   const prompts = () => existsSync(join(scratch, "prompts.jsonl"))
-    ? readFileSync(join(scratch, "prompts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content)
+    ? readJsonLines(join(scratch, "prompts.jsonl")).map((prompt) => prompt.message.content)
     : [];
   const shown = () => JSON.stringify(recorder.events);
 

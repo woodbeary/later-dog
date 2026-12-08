@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withOnItNote, withSteerNote } from "./laterdog/work-updates.ts";
 import { leasePortBlock } from "./testing/ports.ts";
 import { agentsToken } from "./testing/comms-token.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
@@ -63,8 +64,7 @@ posixOnly("mid-turn steering e2e", () => {
     };
   };
   const nativeRows = (threadId: string): any[] =>
-    readFileSync(join(home, ".laterdog", "native", `${threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line)).filter((row) => row.dir === "out");
+    readJsonLines(join(home, ".laterdog", "native", `${threadId}.ndjson`)).filter((row) => row.dir === "out");
   const expectSentOnce = async (botId: string, threadId: string, text: string, queueId: string) => {
     const bot = await getBot(botId);
     const lines = bot.messages.filter((m: any) => m.role === "user" && m.text === text);
@@ -264,8 +264,7 @@ posixOnly("mid-turn steering e2e", () => {
       "bot:hello from fake claude",
       "bot:reply to: and also this",
     ]);
-    const events = readFileSync(join(home, ".laterdog", "events", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const events = readJsonLines(join(home, ".laterdog", "events", `${created.threadId}.ndjson`));
     const completed = events.filter((e) => e.type === "turn.completed");
     expect(completed).toHaveLength(1);
     const answered = events.findIndex((e) => e.type === "item.completed" && e.itemType === "assistant_text" && e.text === "reply to: and also this");
@@ -325,13 +324,7 @@ posixOnly("mid-turn steering e2e", () => {
     );
     await waitFor(async () => (await getBot(created.id)).busy === false, "the attached follow-up to settle");
 
-    const nativeRows = readFileSync(
-      join(home, ".laterdog", "native", `${created.threadId}.ndjson`),
-      "utf8",
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const nativeRows = readJsonLines(join(home, ".laterdog", "native", `${created.threadId}.ndjson`));
     const followUp = nativeRows
       .filter((row) => row.dir === "out" && row.source === "claude.sdk.message")
       .at(-1)?.msg;
@@ -391,13 +384,7 @@ posixOnly("mid-turn steering e2e", () => {
       (await getGroup())?.messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.text?.startsWith("reply to:")),
     ).toHaveLength(2);
 
-    const nativeRows = readFileSync(
-      join(home, ".laterdog", "native", `${room.threadId}.ndjson`),
-      "utf8",
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const nativeRows = readJsonLines(join(home, ".laterdog", "native", `${room.threadId}.ndjson`));
     const followUp = nativeRows
       .filter((row) => row.dir === "out" && row.source === "claude.sdk.message")
       .at(-1)?.msg;
@@ -597,8 +584,7 @@ posixOnly("mid-turn steering e2e", () => {
       "the steered codex message to be read",
     );
 
-    const nativeRows = readFileSync(join(home, ".laterdog", "native", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = readJsonLines(join(home, ".laterdog", "native", `${created.threadId}.ndjson`));
     const steerRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     expect(steerRow?.params).toMatchObject({
       threadId: "codex-thread-1",
@@ -831,8 +817,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(folded?.steered).toBe(true);
     expect(folded?.sender).toEqual(PAIRED);
 
-    const nativeRows = readFileSync(join(home, ".laterdog", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = readJsonLines(join(home, ".laterdog", "native", `${room.threadId}.ndjson`));
     const steerRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     expect(steerRow?.params).toMatchObject({ input: [{ type: "text", text: withSteerNote("steer these room words") }] });
 
@@ -925,8 +910,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(steered.body.steered).toBe(true);
     expect(steered.body.queueIds).toEqual([replying.body.queueId, plain.body.queueId]);
 
-    const nativeRows = readFileSync(join(home, ".laterdog", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = readJsonLines(join(home, ".laterdog", "native", `${room.threadId}.ndjson`));
     const foldRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     const foldedText = foldRow?.params.input.map((block: any) => block.text).join("\n") ?? "";
     expect(foldedText).toContain("steer this reply line");
@@ -972,8 +956,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(steered.body.steered).toBe(true);
     expect(steered.body.queueIds).toEqual([queued.body.queueId]);
 
-    const nativeRows = readFileSync(join(home, ".laterdog", "native", `${room.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
+    const nativeRows = readJsonLines(join(home, ".laterdog", "native", `${room.threadId}.ndjson`));
     const foldInput = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg.params.input;
     expect(foldInput).toContainEqual({ type: "localImage", path: imagePath });
     const foldedText = foldInput.map((block: any) => block.text ?? "").join("\n");
