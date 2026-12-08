@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { startedDirectly } from "./started-directly.ts";
 
-const AREAS = ["scripts", "server", "electron", "deploy", "cloudflare", "harness"];
+const AREAS = ["scripts", "server", "electron", "deploy", "cloudflare", "harness", "evals"];
 const HOME_IMAGE_SELF_CALL = "deploy/laterdog/home/runtime/archive-ownership.mjs";
 const HAND_CHECKS = [
   /process\.argv\[1\][^\n]*(?:import\.meta|fileURLToPath|pathToFileURL)/,
