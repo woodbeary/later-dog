@@ -8,12 +8,29 @@ export class WorkerEntrypoint<E> {
   constructor(readonly ctx: unknown, readonly env: E) {}
 }
 
+export class DurableObject<E> {
+  constructor(readonly ctx: Context, readonly env: E) {}
+}
+
+export interface FakeStart {
+  image: string;
+  instance?: string;
+  labels?: Record<string, string>;
+  env?: Record<string, string>;
+  enableInternet: boolean;
+}
+
 export interface FakeMachine {
   running: boolean;
   serving: boolean;
   starts: number;
   signals: number;
   exit: (() => void) | null;
+  started: FakeStart | null;
+  intercepts: Map<string, { props: unknown }>;
+  lingerMs: number | null;
+  execs: string[][];
+  ended: Array<() => void>;
 }
 
 export interface FakeWorld {
@@ -24,9 +41,18 @@ export interface FakeWorld {
   hooks: Set<string>;
   sessionChecks: number;
   answers: Map<string, (request: Request) => Response | Promise<Response>>;
+  images: Record<string, string>;
+  saveStatus: () => unknown;
 }
 
-export const world: FakeWorld = { live: new Map(), overlaps: [], sessions: new Set(), guests: new Set(), hooks: new Set(), sessionChecks: 0, answers: new Map() };
+export const FAKE_IMAGE = "registry.cloudflare.com/acct/laterdog-home@sha256:" + "a".repeat(64);
+
+export function cleanSaveStatus(): unknown {
+  const now = Date.now();
+  return { version: 1, state: "saved", final: false, startedAt: now - 2_000, updatedAt: now, endedAt: now, heldOnDiskBytes: 0, heldInMemoryBytes: 0, copies: [], deferred: 0, unsaved: { count: 0, paths: [] } };
+}
+
+export const world: FakeWorld = { live: new Map(), overlaps: [], sessions: new Set(), guests: new Set(), hooks: new Set(), sessionChecks: 0, answers: new Map(), images: { home: FAKE_IMAGE }, saveStatus: cleanSaveStatus };
 
 export function resetWorld(): void {
   world.live.clear();
@@ -36,6 +62,8 @@ export function resetWorld(): void {
   world.hooks.clear();
   world.sessionChecks = 0;
   world.answers.clear();
+  world.images = { home: FAKE_IMAGE };
+  world.saveStatus = cleanSaveStatus;
 }
 
 function presentedSession(request: Request): string | undefined {
@@ -73,6 +101,23 @@ export class FakeId {
 
 export class FakeStorage {
   readonly values = new Map<string, unknown>();
+  alarm: number | null = null;
+  readonly kv = {
+    get: <T>(key: string): T | undefined => structuredClone(this.values.get(key)) as T | undefined,
+    put: (key: string, value: unknown): void => {
+      this.values.set(key, structuredClone(value));
+    },
+    delete: (key: string): boolean => this.values.delete(key),
+  };
+  async getAlarm(): Promise<number | null> {
+    return this.alarm;
+  }
+  async setAlarm(at: number | Date): Promise<void> {
+    this.alarm = typeof at === "number" ? at : at.getTime();
+  }
+  async deleteAlarm(): Promise<void> {
+    this.alarm = null;
+  }
   async get<T>(key: string): Promise<T | undefined> {
     return structuredClone(this.values.get(key)) as T | undefined;
   }
@@ -87,19 +132,74 @@ export class FakeStorage {
   }
 }
 
+function bootMachine(id: FakeId, machine: FakeMachine): void {
+  const live = world.live.get(id.name) ?? new Set<string>();
+  if (live.size > 0) world.overlaps.push(`${id.namespace} started while ${[...live].join(", ")} was running`);
+  live.add(id.namespace);
+  world.live.set(id.name, live);
+  machine.running = true;
+  machine.starts += 1;
+}
+
+function exitMachine(id: FakeId, machine: FakeMachine): void {
+  machine.running = false;
+  machine.exit = null;
+  world.live.get(id.name)?.delete(id.namespace);
+  for (const ended of machine.ended.splice(0)) ended();
+}
+
 export function fakeContext(id: FakeId, storage = new FakeStorage()) {
-  const machine: FakeMachine = { running: false, serving: true, starts: 0, signals: 0, exit: null };
+  const machine: FakeMachine = { running: false, serving: true, starts: 0, signals: 0, exit: null, started: null, intercepts: new Map(), lingerMs: null, execs: [], ended: [] };
   const pending: Promise<unknown>[] = [];
   return {
     id,
     storage,
     pending,
     machine,
+    exports: {
+      HomeOutbound: (options: { props: unknown }) => ({ props: options.props }),
+    },
     container: {
       get running() {
         return machine.running;
       },
-      getTcpPort: () => ({ fetch: async (url: string, init: Request) => homeAnswer(id.namespace, new Request(url, init), machine) }),
+      get images() {
+        return world.images;
+      },
+      getTcpPort: () => ({ fetch: async (url: string, init?: RequestInit) => homeAnswer(id.namespace, new Request(url, init), machine) }),
+      start(options: FakeStart): void {
+        if (machine.running) throw new Error("start() cannot be called on a container that is already running");
+        machine.started = structuredClone(options);
+        bootMachine(id, machine);
+      },
+      monitor(): Promise<void> {
+        if (!machine.running) return Promise.resolve();
+        return new Promise<void>((resolve) => machine.ended.push(resolve));
+      },
+      signal(_signal: number): void {
+        if (!machine.running) return;
+        machine.signals += 1;
+        machine.exit = () => exitMachine(id, machine);
+      },
+      async destroy(): Promise<void> {
+        if (machine.running) exitMachine(id, machine);
+      },
+      async inspect() {
+        return machine.running && machine.started ? { image: machine.started.image, labels: machine.started.labels ?? {} } : null;
+      },
+      async exec(command: string[]) {
+        if (!machine.running) throw new Error("The container is not running");
+        machine.execs.push(command);
+        const status = command.join(" ") === "cat /run/laterdog-save-status.json" ? world.saveStatus() : null;
+        const stdout = new TextEncoder().encode(status === null ? "" : JSON.stringify(status));
+        return { pid: 7, output: async () => ({ exitCode: status === null ? 1 : 0, stdout: stdout.buffer, stderr: new ArrayBuffer(0) }) };
+      },
+      async setInactivityTimeout(ms: number): Promise<void> {
+        machine.lingerMs = ms;
+      },
+      async interceptOutboundHttp(host: string, fetcher: { props: unknown }): Promise<void> {
+        machine.intercepts.set(host, fetcher);
+      },
     },
     blockConcurrencyWhile: async (work: () => Promise<unknown>) => {
       const done = work();
@@ -160,14 +260,7 @@ export class Container<E> {
 
   async startAndWaitForPorts(..._args: unknown[]): Promise<void> {
     await Promise.resolve();
-    if (!this.machine.running) {
-      const live = world.live.get(this.ctx.id.name) ?? new Set<string>();
-      if (live.size > 0) world.overlaps.push(`${this.ctx.id.namespace} started while ${[...live].join(", ")} was running`);
-      live.add(this.ctx.id.namespace);
-      world.live.set(this.ctx.id.name, live);
-      this.machine.running = true;
-      this.machine.starts += 1;
-    }
+    if (!this.machine.running) bootMachine(this.ctx.id, this.machine);
     this.status = "healthy";
   }
 
@@ -182,9 +275,7 @@ export class Container<E> {
   }
 
   private exited(): void {
-    this.machine.running = false;
-    this.machine.exit = null;
-    world.live.get(this.ctx.id.name)?.delete(this.ctx.id.namespace);
+    exitMachine(this.ctx.id, this.machine);
     this.status = "stopped";
   }
 

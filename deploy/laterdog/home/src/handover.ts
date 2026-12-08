@@ -13,6 +13,7 @@ export interface HandoverSide {
 }
 
 export interface StartSteps {
+  claimed?(): Promise<void>;
   prepare(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -58,7 +59,10 @@ export class Handover {
     const turn = this.turn;
     this.starting += 1;
     try {
+      const was = this.holds();
       if (!(await this.mayRun(claim, turn))) return false;
+      if (!was) await steps.claimed?.();
+      if (this.turn !== turn) return false;
       await steps.prepare();
       if (this.turn !== turn) return false;
       await steps.start();

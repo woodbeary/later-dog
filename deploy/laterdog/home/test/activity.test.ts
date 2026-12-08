@@ -26,6 +26,13 @@ describe("whether a home may sleep", () => {
     expect(parseActivity(null)).toBeNull();
   });
 
+  it("keeps whether the person is around only when the server says so, so an older server never counts as away", () => {
+    expect(parseActivity({ busy: false, nextAt: null, present: false })).toEqual({ busy: false, nextAt: null, present: false });
+    expect(parseActivity({ busy: false, nextAt: null, present: true })).toEqual({ busy: false, nextAt: null, present: true });
+    expect(parseActivity({ busy: false, nextAt: null, present: "no" })).toEqual({ busy: false, nextAt: null });
+    expect(parseActivity({ busy: false, nextAt: null })).not.toHaveProperty("present");
+  });
+
   it("asks with a signed GET", async () => {
     const request = await signedActivityRequest("https://h1-home.later.dog", "secret", NOW);
     expect(request.method).toBe("GET");

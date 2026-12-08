@@ -24,17 +24,25 @@
       "constraints": { "regions": ["WNAM"] },
       "max_instances": 10,
       "observability": { "enabled": true }
+    },
+    {
+      "class_name": "CloudHome",
+      "scheduling_policy": "durable_object",
+      "images": { "home": { "dockerfile": "./Dockerfile", "build_context": "../../.." } },
+      "observability": { "enabled": true }
     }
   ],
   "durable_objects": {
     "bindings": [
       { "name": "HOMES", "class_name": "CloudHomeHost" },
-      { "name": "HOMES_LARGE", "class_name": "CloudHomeHostLarge" }
+      { "name": "HOMES_LARGE", "class_name": "CloudHomeHostLarge" },
+      { "name": "CLOUD_HOMES", "class_name": "CloudHome" }
     ]
   },
   "exports": {
     "CloudHomeHost": { "type": "durable-object", "storage": "sqlite" },
-    "CloudHomeHostLarge": { "type": "durable-object", "storage": "sqlite" }
+    "CloudHomeHostLarge": { "type": "durable-object", "storage": "sqlite" },
+    "CloudHome": { "type": "durable-object", "storage": "sqlite" }
   },
   "r2_buckets": [{ "binding": "STATE", "bucket_name": "laterdog-homes" }],
   "services": [
@@ -49,8 +57,10 @@
     "COMPOSIO_BROKER_URL": "https://laterdog-composio.lopez731.workers.dev",
     "CODEX_ARCHIVE_ACCOUNTS": "",
     "LARGE_HOME_ACCOUNTS": "",
+    "CLOUD_HOME_ACCOUNTS": "",
     "ALWAYS_ON_ACCOUNTS": "",
     "HOME_SLEEP_AFTER": "",
+    "HOME_PERSON_AWAY_MS": "",
     "HOME_WAKE_GUARD": "learning",
     "DEV_CODE": ""
   },

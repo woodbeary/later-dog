@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, applicationName, deployVerdict, personMessages, rolloutOf } from "./live-deploy-verdict.mjs";
+import { writeHomeDockerfile } from "./home-builds.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -141,6 +142,7 @@ export async function main(argv) {
     say(`${worker.script} could deploy now`);
     return 0;
   }
+  if (worker === LIVE_WORKERS.home) await writeHomeDockerfile();
   const child = spawn(process.execPath, [wranglerBin(worker.dir), "deploy", "--config", configPath, ...wranglerArgs], {
     cwd: join(root, worker.dir),
     stdio: "inherit",
