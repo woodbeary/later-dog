@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
 import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
-import { GATE_LINE, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict } from "./remote-gate.mjs";
+import { GATE_LINE, SETUP_EXITS, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, machineUnits, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict } from "./remote-gate.mjs";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -31,7 +31,18 @@ describe("remote merge gate", () => {
     const two = planParts(steps, 2);
     expect(two.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
     expect(two.map((part) => part.names.filter((name) => name.startsWith("suite ")).length)).toEqual([8, 8]);
-    expect(planParts(steps, 50)).toHaveLength(steps.length);
+    expect(planParts(steps, 50)).toHaveLength(steps.length - 1);
+    for (const machines of [1, 2, 16, 20]) {
+      const home = planParts(steps, machines).filter((part) => part.names.includes("edge") || part.names.includes("edge native"));
+      expect(home, `${machines} machines`).toHaveLength(1);
+      expect(home[0].names).toEqual(expect.arrayContaining(["edge", "edge native"]));
+    }
+  });
+
+  it("keeps a step that goes with another on its machine, and alone when the other is not in the run", () => {
+    const steps = [{ name: "a" }, { name: "b", with: "a" }, { name: "c" }];
+    expect(machineUnits(steps).map((unit) => unit.names)).toEqual([["a", "b"], ["c"]]);
+    expect(machineUnits([{ name: "b", with: "a" }]).map((unit) => unit.names)).toEqual([["b"]]);
   });
 
   it("starts from pnpm gate --remote: the gate hands over to the remote run instead of waiting on itself", () => {
@@ -167,8 +178,18 @@ describe("remote merge gate", () => {
     expect(script.indexOf("sudo -n chown 0:0 /")).toBeLessThan(script.indexOf("node scripts/merge-gate.mjs"));
     expect(script).toContain("(cd 'deploy/laterdog/home' && pnpm install --ignore-workspace --frozen-lockfile)");
     expect(script).not.toContain("deploy/laterdog/computers");
-    expect(script).toContain("apt-get install -y -qq --no-install-recommends cargo");
-    expect(partScript({ ...common, names: ["suite 1/16", "computers"], noBrowser: false })).not.toContain("apt-get");
+    expect(script).toContain("apt-get install -y -qq --no-install-recommends gcc libc6-dev");
+    expect(script).not.toMatch(/install[^\n]* cargo/);
+    expect(script).toContain("node scripts/native-toolchains.mjs install rust > ../logs/00-toolchains.log 2>&1 || { tail -20 ../logs/00-toolchains.log; exit 29; }");
+    expect(script.indexOf("native-toolchains.mjs install")).toBeLessThan(script.indexOf(" -- env "));
+    expect(script.indexOf("native-toolchains.mjs install")).toBeGreaterThan(script.indexOf("sudo -n apt-get install"));
+    const native = partScript({ ...common, names: ["suite 1/16", "edge", "edge native"], noBrowser: false });
+    expect(native).toContain("node scripts/native-toolchains.mjs install go rust >");
+    expect(native).toMatch(/--only 'suite 1\/16,edge,edge native'/);
+    expect(SETUP_EXITS[29]).toMatch(/toolchains/);
+    const plain = partScript({ ...common, names: ["suite 1/16", "computers"], noBrowser: false });
+    expect(plain).not.toContain("apt-get");
+    expect(plain).not.toContain("native-toolchains");
     const without = partScript({ ...common, noBrowser: true });
     expect(without).toContain("LATERDOG_GATE_NO_BROWSER=1");
     expect(without).not.toContain(UI_TESTS_ON);

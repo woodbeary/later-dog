@@ -19,27 +19,40 @@ export const PART_TIMEOUT_MS = 3 * 60 * 60_000;
 export const RESULTS_FILE = "results.json";
 export const UNREAD_LIMIT = 20;
 export const UI_TESTS_ON = "LATERDOG_UI_E2E";
-export const MACHINE_PACKAGES = { edge: ["cargo"] };
+export const TOOLCHAIN_PACKAGES = { rust: ["gcc", "libc6-dev"] };
 export const MACHINE_PREP = [
   `sudo -n chown 0:0 / || exit 28`,
 ];
 export const WITHOUT_PRIVILEGES = "setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all --";
 
-const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "control-plane": 90, computers: 150 };
+const ESTIMATED_SECONDS = { typecheck: 90, lint: 15, electron: 20, broker: 10, "packaged-server": 45, edge: 150, "edge native": 300, "control-plane": 90, computers: 150 };
 const SUITE_SECONDS = Math.round(7200 / SHARDS);
 
 export function estimatedSeconds(name) {
   return name.startsWith("suite ") ? SUITE_SECONDS : ESTIMATED_SECONDS[name] ?? 60;
 }
 
+export function machineUnits(steps) {
+  const units = new Map();
+  for (const [index, step] of steps.entries()) {
+    const key = step.with && steps.some((other) => other.name === step.with) ? step.with : step.name;
+    const unit = units.get(key) ?? { names: [], seconds: 0, index };
+    unit.names.push(step.name);
+    unit.seconds += estimatedSeconds(step.name);
+    units.set(key, unit);
+  }
+  return [...units.values()];
+}
+
 export function planParts(steps, machines) {
-  const count = Math.max(1, Math.min(machines, steps.length));
+  const units = machineUnits(steps);
+  const count = Math.max(1, Math.min(machines, units.length));
   const parts = Array.from({ length: count }, () => ({ names: [], seconds: 0 }));
-  const ordered = steps.map((step, index) => ({ step, index })).sort((a, b) => estimatedSeconds(b.step.name) - estimatedSeconds(a.step.name) || a.index - b.index);
-  for (const { step } of ordered) {
+  const ordered = [...units].sort((a, b) => b.seconds - a.seconds || a.index - b.index);
+  for (const unit of ordered) {
     const lightest = parts.reduce((best, part) => (part.seconds < best.seconds ? part : best), parts[0]);
-    lightest.names.push(step.name);
-    lightest.seconds += estimatedSeconds(step.name);
+    lightest.names.push(...unit.names);
+    lightest.seconds += unit.seconds;
   }
   const order = new Map(steps.map((step, index) => [step.name, index]));
   return parts.filter((part) => part.names.length).map((part, index) => ({ part: index + 1, names: part.names.sort((a, b) => order.get(a) - order.get(b)), seconds: part.seconds }));
@@ -77,8 +90,12 @@ export function checkoutLines({ repository, head, main, mergedAt }) {
 
 export function partScript({ repository, head, main, mergedAt, names, run, part, noBrowser, unavailable }) {
   const steps = gateSteps().filter((step) => names.includes(step.name));
-  const packages = [...new Set(steps.flatMap((step) => MACHINE_PACKAGES[step.name] ?? []))];
-  const tools = packages.length ? [`sudo -n apt-get update -qq > ../logs/00-packages.log 2>&1 && sudo -n apt-get install -y -qq --no-install-recommends ${packages.join(" ")} >> ../logs/00-packages.log 2>&1 || { tail -20 ../logs/00-packages.log; exit 27; }`] : [];
+  const toolchains = [...new Set(steps.flatMap((step) => step.toolchains ?? []))].sort();
+  const packages = [...new Set(toolchains.flatMap((name) => TOOLCHAIN_PACKAGES[name] ?? []))];
+  const tools = [
+    ...(packages.length ? [`sudo -n apt-get update -qq > ../logs/00-packages.log 2>&1 && sudo -n apt-get install -y -qq --no-install-recommends ${packages.join(" ")} >> ../logs/00-packages.log 2>&1 || { tail -20 ../logs/00-packages.log; exit 27; }`] : []),
+    ...(toolchains.length ? [`node scripts/native-toolchains.mjs install ${toolchains.join(" ")} > ../logs/00-toolchains.log 2>&1 || { tail -20 ../logs/00-toolchains.log; exit 29; }`, `say "$(grep -E '^(rust|go) .*installed' ../logs/00-toolchains.log | tr '\\n' ';')"`] : []),
+  ];
   const installs = steps.filter((step) => step.install).map((step) => `(cd ${shellQuote(step.cwd)} && ${step.install}) >> ../logs/00-install-more.log 2>&1 || { tail -20 ../logs/00-install-more.log; exit 22; }`);
   const env = [
     `LATERDOG_GATE_LOGS="$PWD/../logs"`,
@@ -402,4 +419,4 @@ export function resultsFromVerdict(text, names, logs = {}) {
   return { results, ...(commits ? { commits: { head: commits[1], base: commits[2], offline: false } } : {}) };
 }
 
-export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}`, 27: "the machine's packages could not be installed", 28: "the machine's root folder could not be given to root" };
+export const SETUP_EXITS = { 20: "no work folder", 21: "pnpm could not be installed", 22: "install failed", 23: "clone failed", 24: "the commit is not in the repository", 25: `the ${BASE} commit is not in the repository`, 26: `merge conflict with ${BASE}`, 27: "the machine's packages could not be installed", 28: "the machine's root folder could not be given to root", 29: "the pinned native toolchains could not be installed" };

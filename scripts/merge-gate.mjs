@@ -11,6 +11,8 @@ export const COMPUTERS_DIR = "deploy/laterdog/computers";
 export const SERVER_CHECK_HEAP = "--max-old-space-size=4096";
 export const TYPECHECK = `pnpm exec tsc -b --verbose --force && NODE_OPTIONS=${SERVER_CHECK_HEAP} pnpm exec tsc -p tsconfig.server.json --diagnostics`;
 export const OUTSIDE_WORKSPACE_INSTALL = "pnpm install --ignore-workspace --frozen-lockfile";
+export const NATIVE_STEP = "edge native";
+export const PLATFORM_NAMES = { linux: "Linux", darwin: "macOS", win32: "Windows" };
 
 export function gateSteps(shards = SHARDS) {
   return [
@@ -22,7 +24,13 @@ export function gateSteps(shards = SHARDS) {
     ...Array.from({ length: shards }, (_, index) => ({
       name: `suite ${index + 1}/${shards}`, kind: "vitest", command: ["pnpm", "exec", "vitest", "run", `--shard=${index + 1}/${shards}`],
     })),
-    { name: "edge", kind: "vitest", cwd: EDGE_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(EDGE_DIR, "node_modules"), command: ["pnpm", "exec", "vitest", "run"] },
+    { name: "edge", kind: "vitest", cwd: EDGE_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(EDGE_DIR, "node_modules"), toolchains: ["rust"], command: ["pnpm", "exec", "vitest", "run"] },
+    {
+      name: NATIVE_STEP, kind: "check", with: "edge", platform: "linux", toolchains: ["rust", "go"], command: ["node", "scripts/native-tests.mjs"],
+      expect: [/^native: toolchains rust \S+ and go \S+ match the image$/m, /^native: cargo [1-9]\d* passed, 0 failed, 0 ignored in 3 crates$/m, /^native: go [1-9]\d* passed, 0 failed/m, /^native: folder tool [1-9]\d* passed, 0 failed, 0 skipped in 2 files$/m],
+      refuse: [/^native: problem: .*$/m],
+      summary: /^native: (?:cargo|go|folder tool) \d.*$/gm,
+    },
     { name: "control-plane", kind: "vitest", cwd: CONTROL_PLANE_DIR, needs: join(CONTROL_PLANE_DIR, "node_modules"), command: ["pnpm", "exec", "vitest", "run"] },
     { name: "computers", kind: "vitest", cwd: COMPUTERS_DIR, install: OUTSIDE_WORKSPACE_INSTALL, needs: join(COMPUTERS_DIR, "node_modules"), command: ["pnpm", "exec", "vitest", "run"] },
   ];
@@ -37,7 +45,7 @@ export function selectSteps(steps, argv) {
   const value = argv[at + 1];
   if (!value || value.startsWith("--")) return { error: "--only needs step names separated by commas" };
   const names = value.split(",").map((name) => name.trim()).filter(Boolean);
-  const matches = (name, step) => step.name === name || (name === "suite" && step.name.startsWith("suite "));
+  const matches = (name, step) => step.name === name || step.with === name || (name === "suite" && step.name.startsWith("suite "));
   const unknown = names.filter((name) => !steps.some((step) => matches(name, step)));
   if (!names.length || unknown.length) return { error: `unknown step${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ") || value}; steps are ${steps.map((step) => step.name).join(", ")}, or suite for all its parts` };
   return { steps: steps.filter((step) => names.some((name) => matches(name, step))), partial: true };
@@ -45,13 +53,28 @@ export function selectSteps(steps, argv) {
 
 export function unavailableFrom(value, steps) {
   const names = (value ?? "").split(",").map((name) => name.trim()).filter(Boolean);
-  const unknown = names.filter((name) => !steps.some((step) => step.name === name && step.needs));
-  if (unknown.length) return { error: `LATERDOG_GATE_UNAVAILABLE names ${unknown.join(", ")}, which is not a step that needs its own dependencies (${steps.filter((step) => step.needs).map((step) => step.name).join(", ")})` };
+  const own = (step) => Boolean(step.needs || step.platform);
+  const unknown = names.filter((name) => !steps.some((step) => step.name === name && own(step)));
+  if (unknown.length) return { error: `LATERDOG_GATE_UNAVAILABLE names ${unknown.join(", ")}, which is not a step that needs its own dependencies (${steps.filter(own).map((step) => step.name).join(", ")})` };
   return { names: new Set(names) };
 }
 
-export function notRunHere(step) {
-  return { ...step, code: null, failed: false, failing: [], skippedNoBrowser: [], notRun: true, note: `not run here: ${step.needs} is missing and LATERDOG_GATE_UNAVAILABLE names it` };
+export function notRunHere(step, why = "") {
+  const because = why || (step.needs ? `${step.needs} is missing and LATERDOG_GATE_UNAVAILABLE names it` : "LATERDOG_GATE_UNAVAILABLE names it");
+  return { ...step, code: null, failed: false, failing: [], skippedNoBrowser: [], notRun: true, ...(why ? { why } : {}), note: `not run here: ${because}` };
+}
+
+export function wrongPlatform(step, platform) {
+  if (!step.platform || step.platform === platform) return null;
+  return notRunHere(step, `needs ${PLATFORM_NAMES[step.platform] ?? step.platform}, this is ${PLATFORM_NAMES[platform] ?? platform}`);
+}
+
+export function notRunBefore(step, { platform, unavailable, exists }) {
+  const elsewhere = wrongPlatform(step, platform);
+  if (elsewhere) return elsewhere;
+  if (step.needs && !exists(step.needs)) return unavailable.has(step.name) ? notRunHere(step) : missingDependencies(step);
+  if (!step.needs && unavailable.has(step.name)) return notRunHere(step);
+  return null;
 }
 
 export function missingDependencies(step) {
@@ -123,13 +146,18 @@ export function unhandledErrors(log) {
   return Number(/^\s*Errors\s+(\d+)\s+errors?/m.exec(log)?.[1] ?? 0);
 }
 
+export function checkSummary(step, log) {
+  if (!step.summary) return "";
+  return (log.match(new RegExp(step.summary.source, step.summary.flags.includes("g") ? step.summary.flags : `${step.summary.flags}g`)) ?? []).map((line) => line.replace(/^\w+: /, "")).join("; ");
+}
+
 export function judgeStep(step, code, log, report = null, root = "") {
   const plain = { ...step, code, skippedNoBrowser: [] };
   if (step.kind === "base") return { ...plain, failed: code !== 0, failing: code === 0 ? [] : [step.name], note: log.trim() };
   if (step.kind === "check") {
     const problems = checkProblems(step, log);
     const failed = code !== 0 || problems.length > 0;
-    return { ...plain, failed, failing: failed ? [problems.length ? `${step.name} (${problems.join("; ")})` : step.name] : [], note: "" };
+    return { ...plain, failed, failing: failed ? [problems.length ? `${step.name} (${problems.join("; ")})` : step.name] : [], note: checkSummary(step, log) };
   }
   const fromReport = reportProblems(report, root);
   const files = [...new Set([...fromReport.files, ...failingFiles(log)])];
@@ -150,11 +178,12 @@ export function judgeStep(step, code, log, report = null, root = "") {
 export function verdict(results, { noBrowser = false, partial = false, offline = false, unavailable = [] } = {}) {
   const failing = [...new Set(results.flatMap((result) => result.failing))];
   const skippedNoBrowser = [...new Set(results.flatMap((result) => result.skippedNoBrowser ?? []))];
-  const notRun = results.filter((result) => result.notRun).map((result) => result.name);
+  const notRunResults = results.filter((result) => result.notRun);
+  const notRun = notRunResults.map((result) => result.name);
   const gaps = [
     ...(offline ? ["not fetched"] : []),
     ...(noBrowser ? [`interface tests skipped: no browser${skippedNoBrowser.length ? ` (${skippedNoBrowser.length} file${skippedNoBrowser.length === 1 ? "" : "s"})` : " (none skipped this run)"}`] : []),
-    ...(unavailable.length ? [`test sets not run: ${notRun.length ? notRun.join(", ") : `none (LATERDOG_GATE_UNAVAILABLE names ${[...unavailable].join(", ")})`}`] : []),
+    ...(notRun.length || unavailable.length ? [`test sets not run: ${notRun.length ? notRunResults.map((result) => (result.why ? `${result.name} (${result.why})` : result.name)).join(", ") : `none (LATERDOG_GATE_UNAVAILABLE names ${[...unavailable].join(", ")})`}`] : []),
   ];
   const clean = results.some((result) => result.kind !== "base" && !result.notRun) && failing.length === 0 && (noBrowser || skippedNoBrowser.length === 0);
   const label = !clean ? "FAIL" : partial ? "PARTIAL" : gaps.length ? "PASS WITH GAPS" : "PASS";
@@ -166,7 +195,7 @@ export function savedResults(results, options) {
   return {
     label,
     commits: options.commits,
-    results: results.map(({ name, kind, code, failed, failing, skippedNoBrowser, notRun, note }) => ({ name, kind, code, failed, failing, skippedNoBrowser: skippedNoBrowser ?? [], ...(notRun ? { notRun } : {}), note: note ?? "" })),
+    results: results.map(({ name, kind, code, failed, failing, skippedNoBrowser, notRun, why, note }) => ({ name, kind, code, failed, failing, skippedNoBrowser: skippedNoBrowser ?? [], ...(notRun ? { notRun } : {}), ...(why ? { why } : {}), note: note ?? "" })),
   };
 }
 
@@ -263,10 +292,10 @@ async function main() {
   console.log(`${merged.log}`);
   for (const [index, step] of chosen.steps.entries()) {
     const logFile = join(logs, `${String(index + 1).padStart(2, "0")}-${step.name.replace(/[^a-z0-9]+/gi, "-")}.log`);
-    if (step.needs && !existsSync(join(root, step.needs))) {
-      const result = unavailable.names.has(step.name) ? notRunHere(step) : missingDependencies(step);
-      results.push(result);
-      console.log(`${result.notRun ? "skip" : "FAIL"} ${step.name}  ${result.note}`);
+    const before = notRunBefore(step, { platform: process.env.LATERDOG_GATE_PLATFORM || process.platform, unavailable: unavailable.names, exists: (path) => existsSync(join(root, path)) });
+    if (before) {
+      results.push(before);
+      console.log(`${before.notRun ? "skip" : "FAIL"} ${step.name}  ${before.note}`);
       continue;
     }
     const reportPath = logFile.replace(/\.log$/, ".json");
