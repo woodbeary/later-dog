@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const FABLE = "claude-fable-5-1";
 const OPUS = "claude-opus-5-5";
 const SONNET = "claude-sonnet-5";
 const jsonLines = (path: string): unknown[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 
 interface OneModelLimit { model: string; name: string; label: string; engine: Record<string, string> }
 

@@ -39,6 +39,7 @@ import {
   STATIC_ANTIGRAVITY_MODELS,
   antigravityPermissionMode,
 } from "./antigravity.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-acp-cli.ts");
 const scratch: string[] = [];
@@ -880,8 +881,8 @@ describe("Antigravity driver over shared ACP", () => {
       config: { cli: fake.executable, fullAuto: true },
     });
     recorder = recordEvents(instance.adapter);
-    const promptModes = () => readFileSync(`${dump}.prompts.jsonl`, "utf8").trim().split("\n")
-      .map((line) => JSON.parse(line).mode as string);
+    const promptModes = () => readJsonLines(`${dump}.prompts.jsonl`)
+      .map((prompt) => prompt.mode as string);
     const sequence = [
       ["full", "yolo"], ["full", "yolo"], ["ask", "default"], ["auto", "default"],
       ["ask", "default"], ["full", "yolo"], ["edits", "auto_edit"], ["ask", "default"],
@@ -933,7 +934,7 @@ describe("Antigravity driver over shared ACP", () => {
       });
       recorder = recordEvents(instance.adapter);
       const promptModes = () => existsSync(`${dump}.prompts.jsonl`)
-        ? readFileSync(`${dump}.prompts.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line).mode as string)
+        ? readJsonLines(`${dump}.prompts.jsonl`).map((prompt) => prompt.mode as string)
         : [];
       const turn = (approvalMode: "full" | "ask", index: number, startupRecovery = false) => instance!.adapter.sendTurn({
         threadId: "thread-unconfirmed-downgrade",

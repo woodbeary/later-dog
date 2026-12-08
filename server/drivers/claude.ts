@@ -8,7 +8,7 @@ import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { writeFileAtomic, writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath } from "../env-path.ts";
 import { brokerSocketPath, describeSpawnFailure, execCli, killCliTree, resolveCli, spawnCli } from "../procs.ts";
-import { onPool, POOL_LOST_REASON, POOL_WARM_MS, poolChosen, takePoolLoss } from "../laterdog/pool-opener.ts";
+import { onPool, POOL_LOST_REASON, POOL_WARM_MS, poolChosen, poolLossCause, takePoolLoss, whenPoolLost } from "../laterdog/pool-opener.ts";
 import { acceptedEnginePlacement, botFolderPresent, engineOpener, lendableClaudeSignIn, notePlacement, recordEngineTurn, planClaudeRemote, remoteEngineChoice, spawnPlacedEngine } from "../laterdog/engine-placement.ts";
 import { claudeSignInRefresh, plainEnvironment } from "../laterdog/claude-sign-in-refresh.ts";
 import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
@@ -2262,7 +2262,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (!confirmed) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: leftoverProgramsNotice("Claude Code") });
         if (session.helperTimer) clearTimeout(session.helperTimer);
         session.helperTimer = null;
-        const stoppedLine = helpersStoppedLine(session.helpers.stopAll());
+        const lostWhy = botId ? poolLossCause(botId, threadId) : null;
+        const stoppedLine = helpersStoppedLine(session.helpers.stopAll(), lostWhy === null ? undefined : whenPoolLost(lostWhy));
         session.nativeActivity.stopAll();
         if (stoppedLine) emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: stoppedLine });
         if (session.turn?.stopRequested && !session.turn.settled) {
@@ -2304,6 +2305,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return;
         } else if (session.turn?.deferred && !session.turn.settled) {
           const held = session.turn.deferred;
+          if (session.turn.input.botId) takePoolLoss(session.turn.input.botId, threadId);
           if (session.turn.continuationGrace) {
             settleResult(held);
           } else {

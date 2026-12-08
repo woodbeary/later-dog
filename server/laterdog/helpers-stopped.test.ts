@@ -13,4 +13,8 @@ describe("what stopped with the turn", () => {
   ] as const)("%j", (stopped, line) => {
     expect(helpersStoppedLine(stopped)).toBe(line);
   });
+
+  it("says what ended them when it was not the turn", () => {
+    expect(helpersStoppedLine({ helpers: 1, commands: 1 }, "when its engine stopped")).toBe("A helper and a command running in the background stopped when its engine stopped.");
+  });
 });

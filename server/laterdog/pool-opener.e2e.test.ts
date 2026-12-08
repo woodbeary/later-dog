@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { killCliTree } from "../procs.ts";
 import WebSocket, { WebSocketServer } from "ws";
+import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import { engineScripts } from "./engine-computer.ts";
 import { claudeProjectSlug, planClaudeRemote, REMOTE_ENGINE_BASE, REMOTE_ENGINES_FILE, spawnPlacedEngine, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
 import { EventEmitter, once } from "node:events";
 import { attachPool, openOnPool, POOL_EXIT_LINE, poolChat, poolChosen, poolEngineOpener, poolLink, poolSetting, relayFiles, savePoolSetting, type PoolService } from "./pool-opener.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const here = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 const BOOT = here("../../deploy/laterdog/computers/pool-agent/pool-relay");
@@ -219,7 +221,7 @@ it("runs a chat on a pool slot with home-held tools and credentials, keeps the w
   expect(one.cwd).toBe(`${scratchDir}/m${w.cwd}`);
   expect(JSON.parse(one.mcp).result).toMatchObject({ secret: "home-only" });
   expect(JSON.parse(one.mcp).result.ran).toContain(join(w.base, "data", "engine-launch"));
-  expect(one).toMatchObject({ credentialAccess: true, credentialRefresh: false, sessionLines: 1, input: null });
+  expect(one).toMatchObject({ credentialAccess: true, credentialRefresh: false, sessionLines: 1, input: null, installsOff: true });
   const two = await turn(first.engine, "again");
   expect(two.sessionLines).toBe(2);
   expect(readFileSync(w.sessionFile, "utf8").trim().split("\n")).toHaveLength(2);
@@ -342,7 +344,7 @@ it("resends what the home sent into a link that dropped before the pool read it,
   const two = await turn(first.engine, "two");
   expect(two.sessionLines).toBe(2);
   expect(pool.cutsLeft()).toBe(0);
-  expect(readFileSync(w.sessionFile, "utf8").trim().split("\n").map((line) => JSON.parse(line).text)).toEqual(["one", "two"]);
+  expect(readJsonLines(w.sessionFile).map((entry) => entry.text)).toEqual(["one", "two"]);
   expect((await turn(first.engine, "three")).sessionLines).toBe(3);
   first.engine.stdin.end();
 }, 60_000);
@@ -445,8 +447,12 @@ it("chooses the pool only for the dogs the setting names and falls back to the d
   plan.launch.cli = `${REMOTE_ENGINE_BASE}/cli/claude-code-9.9.9/node_modules/.bin/claude`;
   const before = JSON.stringify(plan.launch.roots);
   const opener = poolEngineOpener(computer, data, () => failing);
+  bindDiagnostics(data);
   await opener.open("bot-1", plan);
+  bindDiagnostics(null);
   expect(computerLinks).toEqual(["bot-1"]);
   expect(JSON.stringify(plan.launch.roots)).toBe(before);
   expect(readFileSync(join(data, "engine-placement.log"), "utf8")).toContain("falls back to the dog's computer");
+  await flushDiagnostics(data);
+  expect(await readDiagnostics(data, { since: 0, kind: "pool", limit: 5 })).toMatchObject([{ kind: "pool.fallback", botId: "bot-1", threadId: "thread-1", note: "The pool did not start a fresh engine (host_full: full)." }]);
 });

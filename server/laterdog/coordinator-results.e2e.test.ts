@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../../scripts/control-laterdog.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const SOME_BACK = "Some of your downstream room requests have settled";
 const ALL_BACK = "Your downstream room requests have settled";
@@ -12,7 +13,7 @@ it("gives a coordinator its first helpers' results while a slow one works, then 
   const planPath = join(dataDir, "room-plan.json");
   const rookGate = join(dataDir, "rook.gate");
   const turns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const nodes = (): any[] => existsSync(join(dataDir, "room-handoffs.json")) ? JSON.parse(readFileSync(join(dataDir, "room-handoffs.json"), "utf8")) : [];
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${url}${path}`, { method, headers: { "content-type": "application/json", origin: url },

@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { EDIT_REFUSAL } from "./laterdog/local-tool-message.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const OWNER = "o".repeat(43);
 const TOOLS = "t".repeat(43);
@@ -177,7 +178,7 @@ async function desktopFixture(parentEnv: NodeJS.ProcessEnv, scripted = false) {
 }
 
 const readPrompts = (file: string): string[] => existsSync(file)
-  ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.stringify(JSON.parse(line))) : [];
+  ? readJsonLines(file).map((call) => JSON.stringify(call)) : [];
 
 it("lets a local tool on the owner's Mac reach every dog as the owner, edits only its own messages, and keeps it out of packs", async () => {
   const dir = mkdtempSync(join(tmpdir(), "laterdog-local-tools-reach-"));

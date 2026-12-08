@@ -31,7 +31,7 @@ describe("remote merge gate", () => {
     const two = planParts(steps, 2);
     expect(two.flatMap((part) => part.names).sort()).toEqual(steps.map((step) => step.name).sort());
     expect(two.map((part) => part.names.filter((name) => name.startsWith("suite ")).length)).toEqual([8, 8]);
-    expect(planParts(steps, 50)).toHaveLength(steps.length - 1);
+    expect(planParts(steps, 50)).toHaveLength(steps.filter((step) => !step.with).length);
     for (const machines of [1, 2, 16, 20]) {
       const home = planParts(steps, machines).filter((part) => part.names.includes("edge") || part.names.includes("edge native"));
       expect(home, `${machines} machines`).toHaveLength(1);
@@ -113,7 +113,12 @@ describe("remote merge gate", () => {
     expect(read.results[2].skippedNoBrowser).toEqual(["scripts/testing/x-ui.e2e.test.ts"]);
     expect(read.results[3].failing).toEqual(["edge (deploy/laterdog/home/node_modules is missing)"]);
     const plan = planParts(gateSteps(), 16);
-    const parts = partsFor(plan).map((part) => (part.names.includes("suite 3/16") ? { ...part, names: ["typecheck", "suite 3/16", "edge"], ...read } : { ...part, results: part.results.filter((result) => !["typecheck", "edge"].includes(result.name)) }));
+    const read3 = ["typecheck", "suite 3/16", "edge"];
+    const parts = partsFor(plan).map((part) => {
+      if (!part.names.includes("suite 3/16")) return { ...part, results: part.results.filter((result) => !["typecheck", "edge"].includes(result.name)) };
+      const others = part.results.filter((result) => result.kind !== "base" && !read3.includes(result.name));
+      return { ...part, ...read, names: [...read3, ...others.map((result) => result.name)], results: [...read.results, ...others] };
+    });
     const joined = verdict(combineResults(parts).results);
     expect(joined.label).toBe("FAIL");
     expect(joined.failing).toEqual(["server/a.test.ts", "server/b.test.ts", "edge (deploy/laterdog/home/node_modules is missing)"]);

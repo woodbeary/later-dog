@@ -32,6 +32,7 @@ import {
   type PhoneSecretContext,
 } from "./phone-secret.ts";
 import { agentsToken } from "./testing/comms-token.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -8931,7 +8932,7 @@ describe("harness HTTP API", () => {
       const profile = config.browserProfiles.find((entry: { id: string }) => entry.id === "client");
       rmSync(join(home, "browser-calls.jsonl"), { force: true });
       expect((await api("PATCH", "/api/config", { browserProfiles: [] })).status).toBe(200);
-      const calls = readFileSync(join(home, "browser-calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const calls = readJsonLines(join(home, "browser-calls.jsonl"));
       expect(calls).toContainEqual({ args: ["close"], session: profile.partitionId ?? profile.id });
       expect(calls).toContainEqual({ args: ["session", "list", "--json"], session: profile.partitionId ?? profile.id });
       expect(calls.some((call: { args: string[] }) => call.args.includes("--all"))).toBe(false);

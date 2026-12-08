@@ -1,10 +1,17 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { COPY_COOKIES, SHARED_TOOLS, checkSite, checkTools } from "../container/box-shared.mjs";
 import { boxRoute } from "../src/box-routes";
+
+const childProcessModule = "node:child_process";
+const fsModule = "node:fs";
+const osModule = "node:os";
+const pathModule = "node:path";
+const processModule = "node:process";
+const { execFileSync, spawnSync } = await import(childProcessModule);
+const { mkdirSync, mkdtempSync, rmSync } = await import(fsModule);
+const { tmpdir } = await import(osModule);
+const { join } = await import(pathModule);
+const { getuid } = await import(processModule);
 
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -44,7 +51,7 @@ describe("the box's shared layer", () => {
     const other = profile(root, "dog-b", [["github.com", "old"], ["mail.example", "mine"]]);
     const fresh = join(root, "dog-c", "chromium");
     mkdirSync(fresh, { recursive: true });
-    const uid = process.getuid?.() ?? 0;
+    const uid: number = getuid?.() ?? 0;
     const out = execFileSync("python3", ["-I", "-c", COPY_COOKIES, source, "github.com", JSON.stringify([{ profile: other, uid }, { profile: fresh, uid }])], { encoding: "utf8" });
     expect(JSON.parse(out.trim())).toEqual({ cookies: 3, copied: { "dog-b": 3, "dog-c": 3 } });
     expect(names(other)).toBe("['.github.com:user', 'api.github.com:token', 'github.com:session', 'mail.example:mine']");

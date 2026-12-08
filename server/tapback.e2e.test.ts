@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
 import { openSse } from "./testing/sse.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 async function withFixture(test: (f: any) => Promise<void>) {
   const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
@@ -17,7 +18,7 @@ async function withFixture(test: (f: any) => Promise<void>) {
       frames: stream.frames,
       savePlan: (plan: Record<string, unknown>) => writeFileSync(planPath, JSON.stringify(plan)),
       evidence: () => existsSync(planPath + ".evidence.jsonl")
-        ? readFileSync(planPath + ".evidence.jsonl", "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        ? readJsonLines(planPath + ".evidence.jsonl")
         : [],
       messages: async (threadId: string) => (await api("/api/threads/" + threadId + "/messages")).messages,
       turn: async (bot: any, text: string) => {

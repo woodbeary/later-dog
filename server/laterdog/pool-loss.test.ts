@@ -2,14 +2,24 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type WebSocket from "ws";
 import { afterEach, expect, it } from "vitest";
+import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import { REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
-import { notePoolLoss, onPool, poolChosen, poolSetting, savePoolSetting, POOL_AVOID_MS, POOL_NOTE, poolAvoided, poolEngineOpener, poolLaunch, poolLink, POOL_REATTACH_TRIES, takePoolLoss, type PoolService } from "./pool-opener.ts";
+import { notePoolLoss, onPool, poolChosen, poolLossCause, whenPoolLost, poolSetting, savePoolSetting, POOL_AVOID_MS, POOL_ENGINE_ENV, POOL_NOTE, poolAvoided, poolEngineOpener, poolLaunch, poolLink, POOL_REATTACH_TRIES, takePoolLoss, type PoolService } from "./pool-opener.ts";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => {
+  bindDiagnostics(null);
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+async function journaled(data: string) {
+  await flushDiagnostics(data);
+  return (await readDiagnostics(data, { since: 0, kind: "pool", limit: 20 })).map(({ kind, botId, threadId, fields, note }) => ({ kind, botId, threadId, fields, note }));
+}
 
 function fakeSocket() {
   return Object.assign(new EventEmitter(), { send: () => {}, close: () => {}, terminate: () => {}, ping: () => {} }) as unknown as WebSocket;
@@ -53,6 +63,7 @@ it("keeps a chat off the pool for a while only after a loss that cut a turn shor
 it("opens a chat whose pool engine was just lost on the dog's computer, making its working folder on the home first for the home-side tools", async () => {
   const data = mkdtempSync(join(tmpdir(), "ldpool-loss-"));
   dirs.push(data);
+  bindDiagnostics(data);
   writeFileSync(join(data, REMOTE_ENGINES_FILE), JSON.stringify({ pool: { enabled: true } }));
   const opened: string[] = [];
   const computer: EngineOpener = { proxyPath: "/p", openBudgetMs: 1, async open(botId) { opened.push(botId); return {} as EngineLink; } };
@@ -66,6 +77,7 @@ it("opens a chat whose pool engine was just lost on the dog's computer, making i
   expect(opened).toEqual(["bot-lost"]);
   expect(made).toEqual(["/work/task"]);
   expect(readFileSync(join(data, "engine-placement.log"), "utf8")).toContain("lost this chat's engine");
+  expect(await journaled(data)).toEqual([{ kind: "pool.avoided", botId: "bot-lost", threadId: "thread-lost", fields: { minutes: POOL_AVOID_MS / 60_000 } }]);
 });
 
 it("tells a pool engine where its own files are", () => {
@@ -84,6 +96,7 @@ it("tells a pool engine where its own files are", () => {
 it("marks a chat as on the pool while its pool engine is open, and records a loss when the host drops it and its stream cannot be reattached", async () => {
   const data = mkdtempSync(join(tmpdir(), "ldpool-on-"));
   dirs.push(data);
+  bindDiagnostics(data);
   writeFileSync(join(data, REMOTE_ENGINES_FILE), JSON.stringify({ pool: { enabled: true } }));
   const staging = join(data, "launch");
   mkdirSync(staging);
@@ -105,7 +118,34 @@ it("marks a chat as on the pool while its pool engine is open, and records a los
   expect(poolAvoided("bot-on", "thread-on")).toBe(true);
   expect(streams).toBe(1 + POOL_REATTACH_TRIES);
   expect(readFileSync(join(data, "engine-placement.log"), "utf8")).toContain("lost its pool engine (pool stream closed)");
+  expect(await journaled(data)).toEqual([{ kind: "pool.lost", botId: "bot-on", threadId: "thread-on", fields: { reason: "pool stream closed", slot: 4 } }]);
 }, 20_000);
+
+it("gives a pool engine every fixed setting the pool means its engines to have, so package installs stay off there", () => {
+  const engines = readFileSync(fileURLToPath(new URL("../../deploy/laterdog/computers/pool-agent/src/engines.rs", import.meta.url)), "utf8");
+  const engineEnv = engines.slice(engines.indexOf("fn engine_env("), engines.indexOf("fn prepare_slot("));
+  const fixed = Object.fromEntries([...engineEnv.matchAll(/\("(\w+)"\.into\(\), "([^"]*)"\.into\(\)\)/g)].map(([, name, value]) => [name, value]));
+  expect(fixed).toMatchObject({ npm_config_offline: "true", PIP_NO_INDEX: "1" });
+  expect(POOL_ENGINE_ENV).toEqual(fixed);
+  const staging = mkdtempSync(join(tmpdir(), "ldpool-env-"));
+  dirs.push(staging);
+  const plan = { threadId: "t", stagingDir: staging, cli: { name: "@anthropic-ai/claude-code", version: "9" },
+    launch: { cli: "c", args: [], cwd: "/w", env: { PATH: "/usr/bin", LANG: "en_US.UTF-8", npm_config_offline: "false", CLAUDE_CONFIG_DIR: "/c" }, roots: [], outputIds: [], socketPath: "/home/dog/.laterdog-engine/run/x.sock", stateFile: "/s", lockFile: "/l", mcp: {}, hooks: [], hookEnv: {} } } as unknown as ClaudeRemotePlan;
+  poolLaunch(plan, 1, "/proxy");
+  expect(plan.launch.env).toMatchObject({ ...fixed, CLAUDE_CONFIG_DIR: "/c" });
+});
+
+it("remembers why a chat's pool engine was lost until the turn it cut short takes the loss", () => {
+  notePoolLoss("bot-why", "thread-why", "pool closed the engine: scratch_full", 1_000);
+  expect(poolLossCause("bot-why", "thread-why", 2_000)).toBe("pool closed the engine: scratch_full");
+  expect(poolLossCause("bot-why", "thread-why", 1_000 + 3 * 60_000)).toBeNull();
+  expect(takePoolLoss("bot-why", "thread-why", 2_000)).toBe(true);
+  expect(poolLossCause("bot-why", "thread-why", 2_000)).toBeNull();
+  expect(poolLossCause("bot-other", "thread-why", 2_000)).toBeNull();
+  expect(whenPoolLost("pool closed the engine: scratch_full")).toBe("when the shared engine machine closed this chat's engine because its scratch space filled up");
+  expect(whenPoolLost("pool closed the engine: memory")).toBe("when the shared engine machine closed this chat's engine to free memory");
+  expect(whenPoolLost("pool stream went silent")).toBe("when this chat's engine on the shared engine machine stopped");
+});
 
 it("puts every dog on the pool except the ones it skips, so new dogs are included", () => {
   const data = mkdtempSync(join(tmpdir(), "ldpool-skip-"));

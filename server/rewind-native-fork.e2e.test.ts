@@ -5,9 +5,10 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 const REWOUND = "The person rewound this conversation";
 
 async function fixture(test: (f: any) => Promise<void>, options: { claudeVersion?: string; claude?: Record<string, string>; codex?: Record<string, string> } = {}) {

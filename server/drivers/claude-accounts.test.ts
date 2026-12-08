@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { CLAUDE_ACCOUNT_ENV_KEYS, ClaudeDriver, resolveClaudeConfigDir } from "./claude.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FAKE_CLI = `#!/usr/bin/env node
 import { appendFileSync, readFileSync } from "node:fs";
@@ -61,7 +62,7 @@ async function create(configDir?: string, environment: Record<string, string> = 
 }
 
 function calls(dir: string): Array<{ args: string[]; configDir: string; home: string; env: NodeJS.ProcessEnv }> {
-  return readFileSync(join(dir, "calls.ndjson"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  return readJsonLines(join(dir, "calls.ndjson"));
 }
 
 beforeEach(() => {

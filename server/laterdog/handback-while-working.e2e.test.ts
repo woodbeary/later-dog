@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { launchVerificationServer } from "../../scripts/control-laterdog.ts";
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 type Bot = { id: string; threadId: string; name: string };
 type Message = Record<string, any>;
@@ -58,7 +59,7 @@ it("shows the dog waiting on the person while their step is open, and hands the 
   const dog = async (bot: Bot) => ((await api("GET", "/api/bots?messages=0")).bots as Array<Record<string, any>>).find((entry) => entry.id === bot.id)!;
   const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages`)).messages as Message[];
   const prompts = () => existsSync(promptsLog)
-    ? readFileSync(promptsLog, "utf8").split("\n").filter(Boolean).map((line) => strings(JSON.parse(line)).join("\n"))
+    ? readJsonLines(promptsLog).map((prompt) => strings(prompt).join("\n"))
     : [];
 
   try {

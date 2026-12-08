@@ -2,13 +2,13 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { bindDiagnostics, flushDiagnostics } from "./diagnostics-journal.ts";
 import type { ComputerRuns, RunOutcome, RunRecord } from "./computer-runs.ts";
 import { ComputerRuns as RealComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox } from "./computer-runs.ts";
 import { ComputerJobs } from "./computer-jobs.ts";
 import { ATTACHMENTS_NOT_A_FOLDER, STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 function home() {
   const root = mkdtempSync(join(tmpdir(), "run-route-"));
@@ -88,7 +88,7 @@ describe("a run_on_computer call", () => {
     expect(answer.text).toContain("The command finished but left this running: python3 arena.py serve (pid 4242).");
     expect(answer.text).toContain("run it in the foreground with run_on_computer");
     expect(asked).toEqual(["abcd1234"]);
-    const entries = readdirSync(join(dataDir, "diagnostics")).flatMap((file) => readFileSync(join(dataDir, "diagnostics", file), "utf8").trim().split("\n")).map((line) => JSON.parse(line));
+    const entries = readdirSync(join(dataDir, "diagnostics")).flatMap((file) => readJsonLines(join(dataDir, "diagnostics", file)));
     expect(entries).toEqual([expect.objectContaining({ kind: "computer.left-running", botId: "heloc", threadId: "thread-1", fields: expect.objectContaining({ via: "run", computer: "cmp_dog", runId: "abcd1234", names: "python3 arena.py", command: "python3 arena.py up" }) })]);
   });
 

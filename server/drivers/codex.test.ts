@@ -30,6 +30,7 @@ import { leftoverProgramsNotice } from "../laterdog/unconfirmed-stop.ts";
 import { CLOUD_QUIET_START_MS } from "../laterdog/wait-at-most.ts";
 import { autoVerdict } from "../auto-approve.ts";
 import { QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -3135,8 +3136,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       threadId: "t-instruction-retry", text: "continue", system: "Updated rules.", resumeCursor: "old-session",
     });
     await recorder.until((e) => e.type === "turn.completed" && e.ok === true);
-    const outgoing = readFileSync(join(NATIVE_DIR, "t-instruction-retry.ndjson"), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.dir === "out");
+    const outgoing = readJsonLines(join(NATIVE_DIR, "t-instruction-retry.ndjson")).filter((entry) => entry.dir === "out");
     expect(outgoing.filter((entry) => entry.msg.method === "thread/inject_items")).toHaveLength(1);
     expect(outgoing.filter((entry) => entry.msg.method === "turn/start")).toHaveLength(2);
   });

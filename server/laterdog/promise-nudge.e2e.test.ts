@@ -1,10 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlLaterDog } from "../../scripts/control-laterdog.ts";
 import { PROMISE_NUDGE } from "./promise-nudge.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
 const REPLIES = [
@@ -37,7 +38,7 @@ it.skipIf(process.platform === "win32")("with Auto-review off carries an owner's
   };
   const control = async (...args: string[]) => runControlLaterDog([...args, "--url", url]) as Promise<any>;
   const prompts = (): string[] => existsSync(promptsPath)
-    ? readFileSync(promptsPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.stringify(JSON.parse(line)))
+    ? readJsonLines(promptsPath).map((prompt) => JSON.stringify(prompt))
     : [];
   const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages;
   const replies = async (threadId: string) => {

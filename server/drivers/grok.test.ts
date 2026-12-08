@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +6,7 @@ import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { GrokDriver } from "./grok.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const SSE_BODY = (text: string) =>
   [
@@ -86,10 +86,7 @@ describe("GrokDriver turns (fake fetch)", () => {
     await instance.adapter.sendTurn({ threadId, text: "hi" });
     await recorder.until((event) => event.type === "turn.completed");
 
-    const entries = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { dir: string; msg: { model?: string } });
+    const entries = readJsonLines<{ dir: string; msg: { model?: string } }>(join(NATIVE_DIR, `${threadId}.ndjson`));
     expect(entries.find((entry) => entry.dir === "out")?.msg.model).toBe("grok-4.7");
     expect(requestedModels).toEqual(["grok-4.7"]);
     expect(instance.models.options).toContainEqual({ id: "grok-4.7", label: "Grok 4.7", contextWindow: 500_000 });

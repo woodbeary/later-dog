@@ -10,6 +10,7 @@ import type { FleetDeps } from "./fleet-cli.ts";
 import { emptyRegistry, fleetLayout, MANAGED_OPENROUTER } from "./fleet.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { appendUsage, flushUsageLedger, readUsage, summarizeUsage } from "./usage-ledger.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 function machine(root: string, options: { failing?: string[]; beforeRun?: (argv: string[]) => Promise<void> } = {}) {
   const files = new Map<string, string>();
@@ -125,7 +126,7 @@ describe.skipIf(process.platform === "win32")("fleet agent over its socket", () 
     expect(m.files.get(layout.fenceFile)).toContain("laterdog-acme");
     expect(await fleetRequest(socketPath, "GET", "/workspaces")).toMatchObject({ status: 200, body: { workspaces: [{ slug: "acme", status: "retained", live: "retained" }] } });
 
-    const audit = readFileSync(join(root, "audit.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const audit = readJsonLines(join(root, "audit.jsonl"));
     expect(audit.map((entry) => [entry.action, entry.ok])).toEqual([["create", true], ["users", true], ["users", false], ["suspend", true], ["delete", true]]);
     expect(readFileSync(join(root, "audit.jsonl"), "utf8")).not.toContain("sk-ant-fixture");
   });

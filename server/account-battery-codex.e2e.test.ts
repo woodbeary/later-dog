@@ -6,12 +6,13 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readUsage } from "./usage-ledger.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const MODEL = "gpt-fake-default";
 const FIRST = { instanceId: "codex-one", model: MODEL };
 const FAKE_CODEX = fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url));
 const jsonLines = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 
 it("continues a Codex conversation on ChatGPT account 2 with the conversation carried over, and comes back after the reset", async () => {
   const fixture = await launchVerificationServer({});

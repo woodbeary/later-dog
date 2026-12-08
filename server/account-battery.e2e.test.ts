@@ -6,11 +6,12 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readUsage } from "./usage-ledger.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const MODEL = "claude-sonnet-5";
 const FIRST = { instanceId: "claude", model: MODEL };
 const jsonLines = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 const promptText = (prompt: any): string => JSON.stringify(prompt?.message?.content ?? prompt);
 
 interface BatteryFixture {

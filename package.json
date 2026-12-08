@@ -77,6 +77,7 @@
     "test:packaged-server": "pnpm build:server && node scripts/smoke-packaged-server.mjs",
     "broker:types": "wrangler types --config cloudflare/composio-broker/wrangler.jsonc cloudflare/composio-broker/worker-configuration.d.ts",
     "broker:check": "pnpm broker:types && tsc -p cloudflare/composio-broker/tsconfig.json",
+    "evals:check": "NODE_OPTIONS=--max-old-space-size=4096 tsc -p evals/tsconfig.json --noEmit",
     "broker:test": "vitest run --config cloudflare/composio-broker/vitest.config.ts",
     "broker:deploy": "wrangler deploy --config cloudflare/composio-broker/wrangler.jsonc",
     "control-plane:types": "pnpm --filter @laterdog/control-plane types",

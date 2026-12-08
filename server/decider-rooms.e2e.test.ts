@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
+import { parseJsonLines } from "./testing/json-lines.ts";
 
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -274,7 +275,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
     expect(dump).not.toContain(KEY);
     const dir = join(data, "decider-log");
     const log = readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8")).join("");
-    const rows = log.trim().split("\n").map((line) => JSON.parse(line));
+    const rows = parseJsonLines(log);
     expect(rows.some((row) => row.seam === "roomRouting" && row.ok && row.choice === bots.Theo!.id)).toBe(true);
     expect(rows.some((row) => row.seam === "roomRouting" && !row.ok && row.reason === "overloaded")).toBe(true);
     expect(log).not.toContain(KEY);
