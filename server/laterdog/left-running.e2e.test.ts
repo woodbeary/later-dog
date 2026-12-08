@@ -70,6 +70,8 @@ describe("a dog's exec command that leaves a server running", () => {
       "if sys.argv[1:] == ['up'] and os.fork() == 0:",
       "    os.setsid()",
       "    if os.fork() == 0:",
+      "        quiet = os.open(os.devnull, os.O_RDWR)",
+      "        for stream in (0, 1, 2): os.dup2(quiet, stream)",
       "        os.execvp('sleep', ['sleep', '311'])",
       "    os._exit(0)",
       "import time; time.sleep(0.5)",

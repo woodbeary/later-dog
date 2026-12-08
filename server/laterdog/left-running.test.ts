@@ -67,6 +67,8 @@ describe("watching an exec command", () => {
       "    os.setsid()",
       "    if os.fork() == 0:",
       "        subprocess.Popen(['sleep', '127'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
+      "        quiet = os.open(os.devnull, os.O_RDWR)",
+      "        for stream in (0, 1, 2): os.dup2(quiet, stream)",
       "        os.execvp('sleep', ['sleep', '126'])",
       "    os._exit(0)",
       "print('The new quiz is up')",

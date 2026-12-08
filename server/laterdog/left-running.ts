@@ -41,7 +41,7 @@ export function leftRunningProbe(variable: string, mark: string): string {
     `tr '\\0' '\\n' < "$f" 2>/dev/null | grep -qx '${entry}' || continue;`,
     `s=$(sed 's/.*) //' "$p/stat" 2>/dev/null | cut -c1); [ "$s" = Z ] && continue;`,
     `c=$(tr '\\0\\t\\n\\r' '    ' < "$p/cmdline" 2>/dev/null | cut -c1-${COMMAND_CHARS}); [ -n "$c" ] || continue;`,
-    `printf '%s\\t%s\\n' "$q" "$c"; done)`,
+    `printf '%s\\t%s\\n' "$q" "$c"; done);`,
     `[ -n "$ld_left" ] && printf '\\n%s\\n%s\\n%s\\n' '${begin(mark)}' "$ld_left" '${end(mark)}' >&2`,
   ].join(" ");
 }
