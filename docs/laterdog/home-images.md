@@ -143,24 +143,34 @@ there builds the image with the Mac's Docker, which is what this change exists t
 deploy (`--containers-rollout=none`) leaves in `CloudHome`'s image map. Until it is, deploy the home Worker only through
 Workers Builds once any home is listed.
 
-Unproven: whether the whole image builds inside Workers Builds' 20-minute limit (4 vCPU, no Docker layer cache
-between builds), and whether the token Workers Builds makes may build and deploy containers (the permissions it
-lists name no Containers permission). In every test deploy the image was prepared before the Worker was uploaded, so
-a build that stops there deploys nothing; a build that fits but is slow is split next: a base built rarely, and a thin
-top built on each push.
+A build takes about six minutes from start to deploy, and the whole image builds in about four of them (4 vCPU, no
+Docker layer cache between builds), well inside Workers Builds' 20-minute limit. If it ever comes close, split the
+image: a base built rarely, and a thin top built on each push. The image is prepared before the Worker is uploaded,
+so a build that stops there deploys nothing.
 
-## Setting up the build (Jacob, once)
+## The build on Cloudflare
 
-1. Cloudflare dashboard → Workers & Pages → `laterdog-home` → Settings → Builds → Connect.
-2. Choose GitHub, the `woodbeary/later-dog` repository, branch `main`.
-3. Root directory `/`; build command, deploy command and the build variable as in the table above; API token: Create
-   new token.
-4. Turn off builds for non-production branches, then Save.
-5. My Profile → API Tokens → the token Workers Builds made → Edit → add Account → Containers → Edit → Continue to
-   summary → Update token.
+Workers Builds builds `laterdog-home` from `woodbeary/later-dog`, branch `main`, with the settings in the table
+above, under the trigger `Deploy main`; builds for other branches are off. It deploys with the account's existing
+build token, whose API token may list the live container applications, push the image, upload the Worker, publish
+its route and create the `CloudHome` application. Node comes from `.nvmrc` and pnpm from `packageManager`. Builds and
+their logs are in the dashboard under Workers & Pages → `laterdog-home` → Deployments, and in the Builds API
+(`/accounts/{account}/builds/...`).
 
-The first build runs on the next push to `main`. Node comes from `.nvmrc` (24.6.0) and pnpm from `packageManager`.
-The first deploy from `main` also ships every home Worker change merged since the live Worker source, `84f50949ff2f`.
+To build without a push, start the trigger with a commit: `POST /accounts/{account}/builds/triggers/{trigger}/builds`
+with `{"commit_hash": "<sha>"}`. A build started with only a branch stamps the image with the branch name instead of
+the commit.
+
+To set the build up again, connect the repository (`PUT /accounts/{account}/builds/repos/connections` with the GitHub
+account and repository ids), create a trigger for the `laterdog-home` Worker's tag with the settings above and a
+build token whose API token may edit Workers scripts, routes and Containers, then set the build variable. The
+dashboard does the same under Workers & Pages → `laterdog-home` → Settings → Builds.
+
+The first build ran on 2026-12-08 from `main` at `705f22dc4`, started by hand. It deployed Worker version `9573ecf6`
+with every home Worker change merged since the previous live source, `84f50949ff2f`. Both old container applications
+reported "No changes to be made" and kept their versions, and the `CloudHome` application was created with the image
+`laterdog-home-cloudhome-home@sha256:af501a7e…`. Rollback of the Worker code: `wrangler rollback` in
+`deploy/laterdog/home` to the previous version; the old images are untouched.
 
 ## Proof
 
@@ -180,5 +190,12 @@ in the pull request.
 - Every deploy reported "No changes to be made" for both old container applications, and their running computers
   kept running.
 
-Not seen live: the `front-door` and `no-answer` holds (the home tests cover them), a build in Workers Builds, a
-large home on `CloudHome`, and a home whose person uses it from the phone during a move.
+On 2026-12-08, after the first build, the test Worker ran the image Workers Builds made. A new test account, listed on
+`CloudHome` and in `LARGE_HOME_ACCOUNTS`, started its computer on that image at `standard-4` (4 vCPU, 12 GiB, 20 GB
+disk) in WNAM and answered a turn in 14 s. It started five minutes after the test deploy rather than at once: its
+`CloudHome` kept the previous Worker version, which did not list the account, until the runtime reset it. A listed
+home that already runs on its old class is forwarded during that time; a newly listed home with nothing running
+waits for the reset.
+
+Not seen live: the `front-door` and `no-answer` holds (the home tests cover them), and a home whose person uses it from
+the phone during a move.

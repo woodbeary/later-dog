@@ -123,9 +123,18 @@ describe.each(CLOUD_HOME_FILES)("%s CloudHome", (name) => {
     for (const centrally of ["image", "instance_type", "max_instances", "constraints", "rollout_kind"]) expect(entry).not.toHaveProperty(centrally);
   });
 
-  it("moves no account onto it, and keeps the person's own away time, until a deploy names them", () => {
-    expect(worker.vars.CLOUD_HOME_ACCOUNTS).toBe("");
+  it("keeps the person's own away time", () => {
     expect(worker.vars.HOME_PERSON_AWAY_MS).toBe("");
+  });
+});
+
+describe("accounts on CloudHome", () => {
+  it("moves the owner's home in production before anyone else's", () => {
+    expect(config("wrangler.production.json").vars.CLOUD_HOME_ACCOUNTS).toBe(OWNER);
+  });
+
+  it.each(["wrangler.jsonc", "wrangler.test.json"])("moves no account in %s until a deploy names one", (name) => {
+    expect(config(name).vars.CLOUD_HOME_ACCOUNTS).toBe("");
   });
 });
 
