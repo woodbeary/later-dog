@@ -6,6 +6,7 @@ import {
   HAND_OFF_NOW_AFTER_REPLY,
   HELPER_IN_BACKGROUND,
   HELPER_IN_BACKGROUND_AFTER_REPLY,
+  HELPER_WORKING_AFTER_REPLY,
   REPLY_FIRST_HELD,
   TurnShape,
 } from "./turn-shape.ts";
@@ -75,6 +76,34 @@ describe("the shape of a turn the person started", () => {
       expect(spoken).toMatch(/end your turn without another message/);
       expect(spoken).not.toMatch(/one line/);
     }
+  });
+
+  it("tells a dog the person has heard from to end its turn quietly once a helper has the work", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    const quiet = { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY };
+    const started = post({ tool_name: "Agent", tool_input: { prompt: "set up the phone line", run_in_background: true } });
+    const followUp = post({ tool_name: "SendMessage", tool_input: { to: "helper-1", message: "use the new voice" } });
+    expect(shape.afterTool("t", started)).toBeNull();
+    expect(shape.afterTool("t", followUp)).toBeNull();
+    shape.replied("t");
+    expect(shape.afterTool("t", post())).toBeNull();
+    expect(shape.afterTool("t", post({ tool_name: "Agent", tool_input: { prompt: "read the logs" } }))).toBeNull();
+    expect(shape.afterTool("t", post({ tool_name: "Bash", tool_input: { command: "pnpm test", run_in_background: true } }))).toBeNull();
+    expect(shape.afterTool("t", started)).toEqual(quiet);
+    expect(shape.afterTool("t", post({ tool_name: "Task", tool_input: { prompt: "check it", run_in_background: true } }))).toEqual(quiet);
+    expect(shape.afterTool("t", followUp)).toEqual(quiet);
+    expect(shape.afterTool("t", post({ tool_name: "Agent", tool_input: { run_in_background: true }, agent_id: "helper-1" }))).toBeNull();
+    expect(HELPER_WORKING_AFTER_REPLY).toMatch(/end your turn now without another message/i);
+    shape.end("t");
+    expect(shape.afterTool("t", started)).toBeNull();
+  });
+
+  it("leaves a turn that only carries a routine without the note", () => {
+    const shape = new TurnShape();
+    shape.begin("r", { replyFirst: false, handOff: false });
+    shape.replied("r");
+    expect(shape.afterTool("r", post({ tool_name: "Agent", tool_input: { run_in_background: true } }))).toBeNull();
   });
 
   it("takes a file the dog attaches as its reply and never counts attaching as a round", () => {
