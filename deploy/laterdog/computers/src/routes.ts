@@ -1,8 +1,8 @@
-import { isComputerId } from "./ids";
+import { PREVIEW_ID, isComputerId } from "./ids";
 
 export type CollectionOp = "list" | "create";
 export type TrialOp = "status" | "end";
-export type ComputerOp = "get" | "rename" | "delete" | "wake" | "sleep" | "reset" | "update" | "exec" | "process" | "readFile" | "writeFile" | "screenshot" | "desktop";
+export type ComputerOp = "get" | "rename" | "delete" | "wake" | "sleep" | "reset" | "update" | "exec" | "process" | "readFile" | "writeFile" | "screenshot" | "desktop" | "listPreviews" | "openPreview" | "closePreview";
 
 export type TaskLineOp = "line" | "settings" | "save_settings" | "take" | "ticket" | "drop";
 
@@ -16,7 +16,7 @@ export type Route =
   | { kind: "environments"; op: "list" | "prepare" }
   | { kind: "task_line"; op: TaskLineOp; id?: string }
   | { kind: "pool"; op: PoolOp; chat?: string }
-  | { kind: "computer"; op: ComputerOp; id: string }
+  | { kind: "computer"; op: ComputerOp; id: string; preview?: string }
   | { kind: "desktop"; id: string; token: string; resource: DesktopResource }
   | { kind: "redirect"; location: string }
   | { kind: "trial_page" }
@@ -54,6 +54,7 @@ const ACTIONS: Record<string, Record<string, ComputerOp>> = {
   files: { GET: "readFile", PUT: "writeFile" },
   screenshot: { GET: "screenshot" },
   desktop: { POST: "desktop" },
+  previews: { GET: "listPreviews", POST: "openPreview" },
 };
 
 const TICKET_PATH = /^\/v1\/task-line\/tickets\/(tkt_[a-z2-7]{16})$/;
@@ -89,6 +90,7 @@ function poolRoute(method: string, pathname: string): Route | undefined {
 }
 
 const API_PATH = /^\/v1\/computers(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/;
+const PREVIEW_PATH = /^\/v1\/computers\/([^/]+)\/previews\/([^/]+)\/?$/;
 const DESKTOP_PATH = /^\/desktop\/([^/]+)\/([^/]+)(\/.*)?$/;
 const VOICE_PATH = /^\/v1\/voice\/text-to-speech\/([A-Za-z0-9]{1,64})$/;
 const DESKTOP_TOKEN = /^[A-Za-z0-9._-]{1,128}$/;
@@ -140,6 +142,12 @@ export function route(method: string, pathname: string): Route {
     return op ? { kind: "trial", op } : { kind: "method_not_allowed", allow: Object.keys(TRIAL) };
   }
 
+  const preview = PREVIEW_PATH.exec(pathname);
+  if (preview) {
+    const [, id, previewId] = preview;
+    if (!isComputerId(id!) || !PREVIEW_ID.test(previewId!)) return { kind: "not_found", api: true };
+    return method === "DELETE" ? { kind: "computer", op: "closePreview", id: id!, preview: previewId! } : { kind: "method_not_allowed", allow: ["DELETE"] };
+  }
   const api = API_PATH.exec(pathname);
   if (api) {
     const [, id, action] = api;

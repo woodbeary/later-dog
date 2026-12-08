@@ -1,6 +1,8 @@
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 export const COMPUTER_ID = /^cmp_[a-z2-7]{12}$/;
 export const TRIAL_ID = /^trl_[a-z2-7]{16}$/;
+export const PREVIEW_ID = /^pv_[a-z2-7]{12}$/;
+export const PREVIEW_SECRET = /^[a-z2-7]{26}$/;
 
 type Fill = (bytes: Uint8Array) => Uint8Array;
 
@@ -18,6 +20,14 @@ export function newComputerId(fill: Fill = random): string {
 
 export function newTrialId(fill: Fill = random): string {
   return `trl_${base32(16, fill)}`;
+}
+
+export function newPreviewId(fill: Fill = random): string {
+  return `pv_${base32(12, fill)}`;
+}
+
+export function newPreviewSecret(fill: Fill = random): string {
+  return base32(26, fill);
 }
 
 export function isComputerId(value: string): boolean {

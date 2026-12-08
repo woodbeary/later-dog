@@ -42,6 +42,9 @@ import { trialPage, trialPageHeaders } from "./trial-page";
 import { type Grant, type PlanRow, planPolicy, trials } from "./trial-registry";
 import { cancelSubscription, createPlanLink, customerPlan, orderCustomer, paidThrough, squareConfigured, subscription } from "./square";
 import { messagePage, newNonce } from "./viewer";
+import { PREVIEW_START_PATH, type PreviewTarget, isNavigation, parsePreviewInput, previewDomain, previewTarget } from "./preview-links";
+import { endedResponse, previewPage } from "./preview-pages";
+import { NOT_ON_CLOUD } from "./preview-desk";
 import { AURA_FORMAT, ELEVENLABS_ENGINE, type ElevenLabsVoice, type SpeechRequest, VOICE_CHARS_PER_DAY, VOICE_MODEL, audioBytes, auraSpeaker, elevenLabsBudget, elevenLabsFor, elevenLabsRequest, elevenLabsVoice, includedVoices, speechRequest, voiceInput } from "./voice";
 import { SCRIBE_URL, TRANSCRIBE_MAX_BYTES, TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY, TRANSCRIBE_SECONDS_TOTAL_PER_DAY, type Transcript, type TranscriptionRequest, scribeForm, scribeKey, scribeTimeout, scribeTranscript, takesGateway, transcribeInput, transcribeModel, transcriptFrom, transcriptionRequest } from "./transcribe";
 import { type GatewayMetadata, gatewayId, gatewayMetadata, gatewayOptions, withMetadata } from "./gateway";
@@ -85,6 +88,7 @@ declare global {
     POOL_BUDGET_PERCENT?: string;
     POOL_CUT_SECONDS?: string;
     BOX_DOGS_PER_BOX?: string;
+    PREVIEW_DOMAIN?: string;
   }
 }
 
@@ -327,7 +331,9 @@ async function createComputer(request: Request, env: Env, caller: Caller): Promi
   return json({ computer: result.value }, 201, reservation.replayed ? { "idempotent-replayed": "true" } : {});
 }
 
-async function computerRequest(op: ComputerOp, id: string, request: Request, env: Env, url: URL, caller: Caller): Promise<Response> {
+const NO_PREVIEWS: Refusal = { status: 403, code: "previews_not_in_trial", message: NOT_ON_CLOUD };
+
+async function computerRequest(op: ComputerOp, id: string, request: Request, env: Env, url: URL, caller: Caller, previewId?: string): Promise<Response> {
   if (caller.trial && !(await caller.registry.has(id))) return apiError(NO_COMPUTER);
   const stub = computer(env, id);
   switch (op) {
@@ -399,7 +405,34 @@ async function computerRequest(op: ComputerOp, id: string, request: Request, env
       return answer(await stub.screenshot(), (bytes) => new Response(bytes, { headers: { "content-type": "image/jpeg", "cache-control": "no-store" } }));
     case "desktop":
       return answer(await stub.desktopLink(url.origin), (value) => json(value));
+    case "listPreviews":
+      return answer(await stub.listPreviews(), (value) => json({ previews: value }));
+    case "openPreview": {
+      if (trialLimited(caller)) return apiError(NO_PREVIEWS);
+      const body = await readJson(request);
+      if (!body.ok) return body.response;
+      const input = parsePreviewInput(body.value);
+      if (!input.ok) return apiError(input.refusal);
+      return answer(await stub.openPreview(input.value), (value) => json(value, value.created ? 201 : 200));
+    }
+    case "closePreview":
+      return answer(await stub.closePreview(previewId ?? ""), (value) => json(value));
   }
+}
+
+const PREVIEW_BUSY = "Too many requests from this network. Wait a minute, then try again.";
+
+async function previewRequest(request: Request, env: Env, url: URL, target: Exclude<PreviewTarget, { kind: "outside" }>): Promise<Response> {
+  const navigation = isNavigation(request);
+  const network = networkKey(request);
+  const limited = !(await allowed(env.PREVIEW_LIMIT, network)) || (url.pathname === PREVIEW_START_PATH && !(await allowed(env.PREVIEW_START_LIMIT, network)));
+  if (limited) {
+    const headers = { "retry-after": "60", "x-robots-tag": "noindex, nofollow" };
+    if (navigation) return previewPage(429, (nonce) => messagePage({ title: "Too many requests", message: PREVIEW_BUSY, nonce }), headers);
+    return json({ state: "busy", message: PREVIEW_BUSY }, 429, headers);
+  }
+  if (target.kind === "unknown") return endedResponse(navigation);
+  return computer(env, target.computerId).fetch(request);
 }
 
 const HOME_KEY: Refusal = { status: 409, code: "home_grant", message: "This computer is part of your later.dog Cloud." };
@@ -1176,6 +1209,10 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
   const url = new URL(request.url);
   const target = route(request.method, url.pathname);
   try {
+    if (via === "public") {
+      const preview = previewTarget(url.hostname, previewDomain(env.PREVIEW_DOMAIN));
+      if (preview.kind !== "outside") return await previewRequest(request, env, url, preview);
+    }
     if (via === "binding" && target.kind !== "health" && !url.pathname.startsWith("/v1/")) return apiError(NO_ENDPOINT);
     const box = boxRoute(request.method, url.pathname);
     if (box) {
@@ -1252,7 +1289,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
         if (target.kind === "trial_grant") return await grantTrial(request, env, caller);
         if (target.kind === "collection") return target.op === "list" ? await listComputers(caller) : await createComputer(request, env, caller);
         if (target.kind === "environments") return await environmentsRequest(target.op, request, env, caller);
-        return await computerRequest(target.op, target.id, request, env, url, caller);
+        return await computerRequest(target.op, target.id, request, env, url, caller, target.preview);
       }
     }
   } catch (error) {
