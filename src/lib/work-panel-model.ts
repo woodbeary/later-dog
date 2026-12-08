@@ -1,6 +1,7 @@
 import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native-runs";
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
+import { helperNoteLine } from "../../shared/native-run-selectors";
 import { ageWords, goingWords, lastMovedWords, liveStep, outcomeKindOfTool, stepLabel, stepPhrase, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
@@ -121,7 +122,8 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
     const lastActivityAt = actor.lastActivityAt ?? actor.startedAt;
     const finished = FINISHED.has(actor.state);
     const doing = actor.activity ?? actor.summary ?? actor.task;
-    cards.push({ id: `actor:${actor.id}`, title: actor.label, meta: finished ? lastMovedLine(now - lastActivityAt) : sideJobMeta(actor.startedAt, lastActivityAt, now), glyph: actor.kind === "subagent" ? "paw" : "play", canStop: false, startedAt: actor.startedAt, lastActivityAt, finished, ...(doing ? { doing } : {}) });
+    const note = finished ? null : helperNoteLine(actor.note, now);
+    cards.push({ id: `actor:${actor.id}`, title: actor.label, meta: finished ? lastMovedLine(now - lastActivityAt) : note ?? sideJobMeta(actor.startedAt, lastActivityAt, now), glyph: actor.kind === "subagent" ? "paw" : "play", canStop: false, startedAt: actor.startedAt, lastActivityAt, finished, ...(doing ? { doing } : {}) });
   }
   const today = startOfToday(now);
   return {
