@@ -428,6 +428,21 @@
       }
     },
     {
+      "name": "check_helpers",
+      "description": "Read what your helpers in this chat are doing: what each was asked, its latest note and step, when it last did anything, its failed steps and whether it is still running.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "list_bots",
       "description": "List the other dogs you can ask with coordinate_bots, with their team, model and whether they are free, and the group chats you are in, with their ids.",
       "inputSchema": {

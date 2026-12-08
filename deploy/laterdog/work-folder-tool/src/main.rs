@@ -19,6 +19,11 @@ use sync::*;
 use util::*;
 
 const LOCK_WAIT: Duration = Duration::from_secs(120);
+const ASKED_AT_ENV: &str = "LATERDOG_FOLDER_ASKED_MS";
+
+fn lock_wait_ms(asked: Option<String>, now: f64) -> f64 {
+    asked.and_then(|value| value.parse::<f64>().ok()).filter(|at| at.is_finite() && *at <= now).map(|at| now - at).unwrap_or(0.0)
+}
 
 fn data_root() -> String {
     std::env::var("LATERDOG_FOLDER_DATA_ROOT").unwrap_or_else(|_| "/data".to_string())
@@ -73,12 +78,14 @@ fn run_locked(path: &str, state: &str, input: &str, action: &str) -> Result<(), 
     mkdir_p(&dir, 0o700).map_err(Err)?;
     let give_up = Instant::now() + LOCK_WAIT;
     let exe = std::env::current_exe().map_err(|e| Err(failure(e.to_string())))?;
+    let asked = format!("{}", now_ms());
     loop {
         let remaining = give_up.saturating_duration_since(Instant::now()).as_millis() as f64;
         let mut child = Command::new("flock")
             .args(checkout_lock_args(&join2(&dir, CHECKOUT_LOCK), lock_try_seconds(remaining)))
             .arg(&exe)
             .args([action, path, state])
+            .env(ASKED_AT_ENV, &asked)
             .stdin(Stdio::piped())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -286,7 +293,8 @@ fn locked_sync(action: &str, path: &str, state: &str, input: &str) -> R<()> {
         None => read_obj(&file)?,
     };
     let progress = Arc::new(Progress::new(true));
-    let receipt = sync_folder(&binding, &state, progress, &data_root(), action == "save-locked")?;
+    let mut receipt = sync_folder(&binding, &state, progress, &data_root(), action == "save-locked")?;
+    receipt.phases.lock = lock_wait_ms(std::env::var(ASKED_AT_ENV).ok(), now_ms());
     out(&receipt.text());
     Ok(())
 }
@@ -296,5 +304,40 @@ fn main() {
     if let Err(e) = main_inner(&args) {
         let _ = std::io::stderr().write_all(format!("{}\n", e.message).as_bytes());
         std::process::exit(if e.code.as_deref() == Some(FOLDER_GONE) { FOLDER_GONE_EXIT } else { 1 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_wait_counts_from_when_the_checkout_was_asked_for() {
+        assert_eq!(lock_wait_ms(Some("1000".into()), 1250.0), 250.0);
+        assert_eq!(lock_wait_ms(None, 1250.0), 0.0);
+        assert_eq!(lock_wait_ms(Some("later".into()), 1250.0), 0.0);
+        assert_eq!(lock_wait_ms(Some("2000".into()), 1250.0), 0.0);
+    }
+
+    #[test]
+    fn a_receipt_names_each_phase_in_whole_milliseconds() {
+        let receipt = Receipt {
+            revision: Json::Num(3.0),
+            manifest: "m".into(),
+            changed: true,
+            phases: Phases { lock: 0.4, manifest: 12.6, visit: 3200.0, upload: 1_080_000.2, publish: 7.0, apply: f64::NAN },
+        };
+        assert_eq!(
+            receipt.text(),
+            "{\"revision\":3,\"manifest\":\"m\",\"changed\":true,\"phasesMs\":{\"lock\":0,\"manifest\":13,\"visit\":3200,\"upload\":1080000,\"publish\":7,\"apply\":0}}"
+        );
+    }
+
+    #[test]
+    fn a_timed_phase_adds_up_across_calls() {
+        let mut slot = 5.0;
+        let value = Phases::time(&mut slot, || 7);
+        assert_eq!(value, 7);
+        assert!(slot >= 5.0);
     }
 }

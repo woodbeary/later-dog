@@ -61,7 +61,7 @@ describe("the composer's usage ring", () => {
     ];
     const open = vi.fn();
     const stop = vi.fn(async () => {});
-    const button = await render(account(10), undefined, undefined, { rows, going: 2, open, stop });
+    const button = await render(account(10), undefined, undefined, { rows, now: 0, going: 2, open, stop });
     expect(button).not.toBeNull();
     expect(button?.getAttribute("data-chat-background-going")).toBe("2");
     await act(async () => (button as HTMLButtonElement).click());
@@ -77,6 +77,6 @@ describe("the composer's usage ring", () => {
 
   it("stays hidden when the only background work has finished", async () => {
     const rows: BackgroundRow[] = [{ id: "task:t2", kind: "task", title: "Old task", status: "finished", at: 0 }];
-    expect(await render(account(10), undefined, undefined, { rows, going: 0, open: () => {}, stop: async () => {} })).toBeNull();
+    expect(await render(account(10), undefined, undefined, { rows, now: 0, going: 0, open: () => {}, stop: async () => {} })).toBeNull();
   });
 });

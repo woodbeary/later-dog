@@ -20,6 +20,7 @@ export const CORE_AGENT_TOOLS: readonly string[] = [
   "attach_file",
   "start_tasks",
   "stop_all",
+  "check_helpers",
   "list_bots",
   "create_options_card",
   "folder",

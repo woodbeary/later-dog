@@ -1,4 +1,4 @@
-import type { NativeActor, NativeRun } from "./native-runs.ts";
+import type { NativeActor, NativeHelperNote, NativeRun } from "./native-runs.ts";
 
 export const NATIVE_PUPPY_LIMIT = 5;
 
@@ -66,4 +66,18 @@ export function nativeExecutionComparison(run: NativeRun, selected: NativeExecut
   ].filter((pair): pair is [string, string] => Boolean(pair[0] && pair[1]));
   if (!comparable.length) return { running, selected, status: "unknown" };
   return { running, selected, status: comparable.every(([actual, wanted]) => actual === wanted) ? "same" : "next-message" };
+}
+
+export function helperNoteAge(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (!(minutes >= 1)) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} hr ago` : `${Math.floor(hours / 24)} days ago`;
+}
+
+export function helperNoteLine(note: NativeHelperNote | undefined, now: number): string | null {
+  const text = note?.text.trim();
+  if (!text || !Number.isFinite(note!.at)) return null;
+  return `${text} · ${helperNoteAge(Math.max(0, now - note!.at))}`;
 }

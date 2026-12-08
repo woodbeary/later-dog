@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ComputerRuns, RunOutcome, RunRecord } from "./computer-runs.ts";
 import { ComputerRuns as RealComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox } from "./computer-runs.ts";
 import { ComputerJobs } from "./computer-jobs.ts";
-import { STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
+import { ATTACHMENTS_NOT_A_FOLDER, STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
 
 function home() {
   const root = mkdtempSync(join(tmpdir(), "run-route-"));
@@ -61,6 +61,21 @@ describe("a run_on_computer call", () => {
     const later = fakeRuns(outcome("finished"), { id: "abcd1234", folder: "/x", restAfter: true } as Partial<RunRecord>);
     expect((await handleComputerRun({ botId: "dog", body: { run_id: "abcd1234" }, workingFolder: null, allowedRoots: [] }, { runs: later.runs, computer })).status).toBe(200);
     expect(later.calls).toEqual(["finish"]);
+  });
+
+  it("runs a command that names a chat attachment with the computer's copy, and says how to reach attachments when asked to send their folder", async () => {
+    const root = home();
+    const seen: string[] = [];
+    const runs = { record: () => null, run: async (_box: RunBox, input: { command: string }) => { seen.push(input.command); return outcome("finished"); } } as unknown as ComputerRuns;
+    const deps = {
+      runs, computer: async () => ({ box: {} as RunBox }),
+      attachments: async (_box: RunBox, _botId: string, threadId: string, command: string) => `${command} # placed for ${threadId}`,
+    };
+    await handleComputerRun({ botId: "dog", threadId: "t1", body: { command: "ffprobe /data/.laterdog/attachments/x.m4a", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, deps);
+    expect(seen).toEqual(["ffprobe /data/.laterdog/attachments/x.m4a # placed for t1"]);
+    const refused = await handleComputerRun({ botId: "dog", threadId: "t1", body: { command: "ls", folder: "/data/.laterdog/attachments" }, workingFolder: null, allowedRoots: [], home: root },
+      { ...deps, managedScope: () => null });
+    expect(refused).toEqual({ status: 403, error: ATTACHMENTS_NOT_A_FOLDER });
   });
 
   it("refuses an unknown run, a missing command and a folder outside the home", async () => {

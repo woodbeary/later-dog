@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { WireMessage } from "../../shared/wire.ts";
 import { ComputerJobs, type ComputerJob } from "./computer-jobs.ts";
 import { MAX_RUN_MS } from "./computer-runs.ts";
-import { createJobWake, jobWakeLine, jobWakePrompt, WAKE_FRESH_MS, type JobWakeHost } from "./job-wake.ts";
+import type { SteerOutcome } from "../contracts.ts";
+import { createJobWake, jobSteerPrompt, jobWakeLine, jobWakePrompt, WAKE_FRESH_MS, type JobWakeHost } from "./job-wake.ts";
 
 const NOW = 10_000_000_000;
 const job = (id: string, threadId = "t1", startedAt = NOW - 60_000): ComputerJob => ({ id, botId: "scout", threadId, command: "pnpm test", startedAt });
@@ -89,13 +90,20 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(turns).toHaveLength(3);
   });
 
-  it("does not wake for an ending older than 30 minutes, and says so", async () => {
-    const { jobs, lines, turns, wake, busy } = setup();
+  it("keeps an ending older than 30 minutes for the chat's next turn instead of dropping it, and never says it was not woken", async () => {
+    const { jobs, lines, turns, wake, busy, path } = setup();
     ended(jobs, "aaaa0001", "finished", "t1", NOW - WAKE_FRESH_MS - 1);
     busy(true);
     wake.deliver(); await flush();
+    busy(false);
+    wake.deliver(); await flush();
     expect(turns).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's command finished. Scout was not woken for it."]);
+    expect(lines()).toEqual([]);
+    expect(jobs.unannounced()).toHaveLength(1);
+    path.push({ id: "user-2", role: "user", kind: "text", text: "How did it go?", at: NOW } as unknown as WireMessage);
+    expect(wake.deliver()).toEqual(["t1"]);
+    await flush();
+    expect(turns[0]!.prompt).toContain('run_id "aaaa0001"');
     expect(jobs.unannounced()).toEqual([]);
   });
 
@@ -203,7 +211,8 @@ describe("waking a dog when a job on its computer ends", () => {
     const late = setup();
     ended(late.jobs, "aaaa0002", how, "t1", NOW - WAKE_FRESH_MS - 1);
     late.wake.deliver(); await flush();
-    expect(late.lines()).toEqual([`notice: ${line}. Scout was not woken for it.`]);
+    expect(late.lines()).toEqual([]);
+    expect(late.jobs.unannounced()).toHaveLength(1);
   });
 
   it("keeps the ending when the account cannot take the turn yet, with no line until it starts", async () => {
@@ -276,5 +285,92 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(jobWakeLine("Scout", [one])).toBe("Scout's command finished, so it is carrying on.");
     expect(jobWakePrompt([one])).toContain("`pnpm test` finished with exit code 0");
     expect(jobWakePrompt([one])).toMatch(/when it changes nothing for them, end your turn without writing to them\.\]$/);
+  });
+});
+
+describe("handing a job's ending into the dog's running turn", () => {
+  function running(outcomes: SteerOutcome[] = ["steered"], over: Partial<JobWakeHost> = {}) {
+    const steers: Array<{ prompt: string; onRead: () => void }> = [];
+    const logs: string[] = [];
+    let turn: string | null = "turn-1";
+    const made = setup({
+      turn: () => turn,
+      steer: (_botId, _threadId, prompt, onRead) => { steers.push({ prompt, onRead }); return Promise.resolve(outcomes[Math.min(steers.length - 1, outcomes.length - 1)]!); },
+      log: (line) => logs.push(line),
+      ...over,
+    });
+    made.busy(true);
+    return { ...made, steers, logs, setTurn: (value: string | null) => { turn = value; } };
+  }
+
+  it("hands a finished command into the running turn, and the ending goes once the engine reads it", async () => {
+    const { jobs, steers, turns, lines, wake } = running();
+    ended(jobs, "aaaa0001");
+    wake.deliver(); await flush();
+    expect(turns).toEqual([]);
+    expect(steers).toHaveLength(1);
+    expect(steers[0]!.prompt).toContain('run_id "aaaa0001"');
+    expect(steers[0]!.prompt).toContain("ended while you were working");
+    expect(jobs.unannounced()).toHaveLength(1);
+    steers[0]!.onRead();
+    expect(jobs.unannounced()).toEqual([]);
+    expect(lines()).toEqual([]);
+  });
+
+  it("hands in an ending older than 30 minutes too, and never logs it as stale", async () => {
+    const { jobs, steers, logs, wake } = running();
+    ended(jobs, "aaaa0001", "finished", "t1", NOW - 3 * 60 * 60_000);
+    wake.deliver(); await flush();
+    expect(steers).toHaveLength(1);
+    steers[0]!.onRead();
+    expect(jobs.unannounced()).toEqual([]);
+    expect(logs.some((line) => line.includes("not woken"))).toBe(false);
+  });
+
+  it("hands each ending into a turn once, and again into the next turn if the first never read it", async () => {
+    const { jobs, steers, wake, setTurn } = running();
+    ended(jobs, "aaaa0001");
+    wake.deliver(); await flush();
+    wake.deliver(); await flush();
+    expect(steers).toHaveLength(1);
+    setTurn("turn-2");
+    wake.deliver(); await flush();
+    expect(steers).toHaveLength(2);
+  });
+
+  it("tries again on the next check when the engine refused it", async () => {
+    const { jobs, steers, wake } = running(["refused", "steered"]);
+    ended(jobs, "aaaa0001");
+    wake.deliver(); await flush();
+    wake.deliver(); await flush();
+    expect(steers).toHaveLength(2);
+  });
+
+  it("wakes the dog as before once its turn has ended unread", async () => {
+    const { jobs, steers, turns, wake, busy, setTurn } = running();
+    ended(jobs, "aaaa0001");
+    wake.deliver(); await flush();
+    expect(steers).toHaveLength(1);
+    setTurn(null);
+    busy(false);
+    expect(wake.deliver()).toEqual(["t1"]);
+    await flush();
+    expect(turns).toHaveLength(1);
+    expect(jobs.unannounced()).toEqual([]);
+  });
+
+  it("waits as before when the running turn cannot take a note", async () => {
+    const { jobs, turns, wake } = running(["steered"], { steer: () => null });
+    ended(jobs, "aaaa0001");
+    expect(wake.deliver()).toEqual([]);
+    await flush();
+    expect(turns).toEqual([]);
+    expect(jobs.unannounced()).toHaveLength(1);
+  });
+
+  it("words", () => {
+    const one = { ...job("aaaa0001"), end: { how: "failed" as const, exitCode: 2, at: 5 } };
+    expect(jobSteerPrompt([one])).toContain("`pnpm test` failed with exit code 2");
+    expect(jobSteerPrompt([one])).toMatch(/Do not write to the person just because of this note\.\]$/);
   });
 });

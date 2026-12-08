@@ -12,6 +12,7 @@ import type { SecureFormResult } from "../shared/secure-form.ts";
 import { imageFromOutput, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
 import { agentTab, OPEN_OPTIONS, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
+import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
 
 export type { RemoteExec };
 
@@ -32,7 +33,7 @@ export const CLOUD_COMPUTER_TOOLS = [
   tool("scroll", "Scroll at a point on the cloud desktop.", { x: coordinate, y: coordinate, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 30 } }, ["x", "y", "direction"]),
   RUN_ACTIONS_TOOL,
   tool("open_url", "Open an HTTP or HTTPS URL in your tab of the cloud computer's browser. Tabs you open close when your turn ends, except the one on screen.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
-  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes: start longer work in the background (for example with nohup) and check on it with short calls. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
+  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes: start longer work in the background (for example with nohup) and check on it with short calls that do not begin with sleep; to wait for work, run it with run_on_computer and wait on its run_id. A file the person attached to the chat is copied to ~/attachments when a command names it. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
     command: { type: "string", minLength: 1, maxLength: 4000 },
     vault: VAULT_USES_SCHEMA,
     vault_capture: VAULT_CAPTURE_SCHEMA,
@@ -210,6 +211,7 @@ export async function cloudComputerRpc(
     tabs?: (boxId: string, tool: string) => TabWatch;
     vault?: VaultItems;
     workingFolder?(boxId: string): Promise<{ cwd: string; save(): Promise<void> }>;
+    attachments?(boxId: string, command: string): Promise<string>;
     screen?: RemoteExec;
     screenCommands?: boolean;
     screenGate?(): Promise<{ held: boolean; blockedReason?: string }>;
@@ -224,6 +226,8 @@ export async function cloudComputerRpc(
   const args = params.arguments ?? {};
   const problem = cloudComputerCallProblem(params.name, args);
   if (problem) return { isError: true, content: [{ type: "text", text: problem }] };
+  const sleeping = params.name === "exec" ? refuseSleepPoll((args as { command?: unknown }).command) : null;
+  if (sleeping) return { isError: true, content: [{ type: "text", text: sleeping }] };
   if (params.name === "request_secure_form") {
     deps.assertActive();
     const desk = deps.secureForms;
@@ -261,10 +265,12 @@ export async function cloudComputerRpc(
     deps.assertActive();
     return now.held ? now.blockedReason || CONTROL_REFUSAL_PLAIN : null;
   };
+  const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
+  const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
   try {
     if (folder) deps.assertActive();
-    const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, args as Record<string, unknown>, deps.signal,
+    const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
       onScreen ? undefined : deps.tabs?.(boxId, params.name as string), deps.vault, onScreen, checkpoint, folder?.cwd);
     deps.assertActive();
     return result;
