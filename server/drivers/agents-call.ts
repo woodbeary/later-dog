@@ -12,6 +12,7 @@ import { parseTakeoverInput, takeoverRequestedText } from "../laterdog/takeover.
 import { groupChatMadeText, groupChatsText } from "../laterdog/group-chats.ts";
 import { LONGEST_WAIT_MINUTES } from "../laterdog/run-wait.ts";
 import { WAIT_IN_ONE_CALL_MS } from "../laterdog/computer-runs.ts";
+import { PREVIEW_CALL_WAIT_MS, PREVIEW_LINK_PATH } from "../laterdog/preview-links.ts";
 import { sharedCredentialText } from "../laterdog/shared-needs.ts";
 
 export interface ToolCallContext {
@@ -361,6 +362,13 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       ? await context.client.apiWait("/api/internal/computer-run", JSON.stringify(args), waitMs, context.signal)
       : await apiResponse("/api/internal/computer-run", { method: "POST", body: JSON.stringify(args) });
     if (!ok) return { text: String(body.error ?? "The command could not run on your computer."), isError: true };
+    return { text: String(body.text ?? ""), isError: body.failed === true };
+  }
+  if (name === "preview_link") {
+    const { ok, body } = context.client.apiWait
+      ? await context.client.apiWait(PREVIEW_LINK_PATH, JSON.stringify(args), PREVIEW_CALL_WAIT_MS, context.signal)
+      : await apiResponse(PREVIEW_LINK_PATH, { method: "POST", body: JSON.stringify(args) });
+    if (!ok) return { text: String(body.error ?? "The link could not be made."), isError: true };
     return { text: String(body.text ?? ""), isError: body.failed === true };
   }
   if (name === "folder") {

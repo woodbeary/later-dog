@@ -90,11 +90,15 @@ export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on later.dog 
 const KEEP_RUNNING_WITH_BACKGROUND_OPTION = " Anything that must keep running after your turn has to be started with the shell tool's own background option; anything started with &, nohup, setsid or tmux may be stopped when the turn ends.";
 const KEEP_RUNNING_MAY_STOP = " Anything you leave running may be stopped when your turn ends.";
 
+export const PREVIEW_LINK_PROMPT =
+  " To show them a page or app you made, run it there and share its preview_link link, which keeps working while that computer sleeps; never share a quick tunnel address.";
+
 export function cloudHomePrompt(sharedComputerTools: boolean, engine: GuidanceEngine): string {
   return ` You run on ${CLOUD_HOME_PLACE}.` + (sharedComputerTools
     ? " For something on their own Mac, such as a file in Downloads, an app or a command, use shared_computer: it reaches the Mac where later.dog is open and signed in to this account, and shows them a card first if they set that Mac to ask. If no Mac is connected, say so in one sentence: they install later.dog on the Mac and sign in with the same email, and it connects by itself."
     : " You cannot see or use their Mac or PC, its screen or its files from here. If they ask for something on it, say so in one sentence.")
     + " Every dog in this home shares one machine, so send heavy commands (installs, builds, typechecks, test suites, browser tests, media processing) to your own cloud computer with run_on_computer; keep quick ones here."
+    + PREVIEW_LINK_PROMPT
     + " $TMPDIR is this chat's own and is emptied when your turn ends, so keep what you need in your workspace, and never delete an earlier folder just to reuse its name."
     + (engine === "claude" ? KEEP_RUNNING_WITH_BACKGROUND_OPTION : KEEP_RUNNING_MAY_STOP)
     + " Their cloud computer is a desktop in the cloud with its own browser, where you can sign in to sites and do things on the web for them; call it their cloud computer, and never ask them to set up this computer or a Local VM.";

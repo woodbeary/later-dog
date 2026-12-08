@@ -179,6 +179,7 @@ import { RETIRED_DOGS_FILE, useRetiredDogs } from "./laterdog/retired-dogs.ts";
 import { clearDogOnBox } from "./laterdog/box-leftovers.ts";
 import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
+import { createPreviewLinkRoute } from "./routes/preview-link.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
 import { chatAttachmentPath } from "./laterdog/chat-attachments.ts";
 import { computerAttachmentNote, createAttachmentCarrier, type AttachmentComputer } from "./laterdog/attachments-on-computer.ts";
@@ -16064,6 +16065,14 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   maxWaitMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
   personWrote: (_botId, threadId, since) => store.activePath(threadId).some((message) => message.role === "user" && message.at >= since),
+}));
+INTERNAL_ROUTES.push(createPreviewLinkRoute({
+  owns: (botId, threadId) => connectorThread(botId, threadId) !== null,
+  folders: (botId, threadId) => messageFileRootsForThread(botId, threadId).filter((root) => root !== ATTACHMENTS_DIR),
+  computer: boat.previewComputer,
+  managedScope: assignedJobFolders?.resolve,
+  managedPath: assignedJobFolders?.path,
+  active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
 }));
 INTERNAL_ROUTES.push(createDogFolderRoute({
   owns: (botId, threadId) => connectorThread(botId, threadId) !== null,

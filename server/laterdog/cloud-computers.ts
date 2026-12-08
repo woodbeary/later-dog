@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import WebSocket from "ws";
+import { PREVIEW_LINK_ID, type PreviewLinkView, type PreviewOpenInput, previewClosedBody, previewListBody, previewOpenedBody } from "./preview-link-wire.ts";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export const COMPUTER_ID = /^cmp_[A-Za-z0-9_-]{1,64}$/;
@@ -291,6 +292,19 @@ export class ComputersClient {
 
   async environments(): Promise<RepositoryEnvironment[]> {
     return (await this.#read(await this.#send("/environments"), environmentsBody)).environments;
+  }
+
+  async previews(id: string): Promise<PreviewLinkView[]> {
+    return (await this.#read(await this.#send(`/computers/${computerPath(id)}/previews`, { timeoutMs: 30_000 }), previewListBody)).previews;
+  }
+
+  async openPreview(id: string, input: PreviewOpenInput): Promise<{ preview: PreviewLinkView; created: boolean }> {
+    return this.#read(await this.#send(`/computers/${computerPath(id)}/previews`, { method: "POST", body: JSON.stringify(input), headers: JSON_TYPE, timeoutMs: 90_000 }), previewOpenedBody);
+  }
+
+  async closePreview(id: string, previewId: string): Promise<void> {
+    if (!PREVIEW_LINK_ID.test(previewId)) throw Object.assign(new Error("invalid preview link id"), { status: 400 });
+    await this.#read(await this.#send(`/computers/${computerPath(id)}/previews/${previewId}`, { method: "DELETE", timeoutMs: 45_000 }), previewClosedBody);
   }
 
   async process(id: string): Promise<WebSocket> {

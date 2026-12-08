@@ -356,8 +356,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 62118,
-    "sha256": "08d09cf205639fad185490082c4678ab53a737381c893c5ce66109742d3cef9b",
+    "bytes": 63487,
+    "sha256": "d16fe705be1ee116f8be20c42e0896df7f0c39becdfae774ec103fdcc6eba5de",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -379,6 +379,7 @@
       "dog_accounts",
       "select_computer",
       "run_on_computer",
+      "preview_link",
       "attach_file",
       "create_bot",
       "delete_bot",
@@ -411,8 +412,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 66148,
-    "sha256": "3156c05ada003fe721e2bb2f2f9cb5181ebf77e2823cb04ab914a743d2003e63",
+    "bytes": 67517,
+    "sha256": "513828a61fb1e8cc56b61a4aa628d5321fdd16d911e13eef93ba3870963660f4",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -438,6 +439,7 @@
       "dog_accounts",
       "select_computer",
       "run_on_computer",
+      "preview_link",
       "attach_file",
       "create_bot",
       "delete_bot",

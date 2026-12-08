@@ -443,6 +443,20 @@ const TOOL_DEFINITIONS = [
     } },
   },
   {
+    name: "preview_link",
+    description:
+      "Share a page or app running on your own cloud computer through one fixed link. It stays the same when the computer sleeps, restarts or updates: opening it wakes the computer, starts command again and shows a short Starting page until the page answers. Use it whenever the person should see something in a browser, never a quick tunnel. command runs the server in the foreground on port, listening on 0.0.0.0 (it gets PORT and HOST), in the folder you sent with run_on_computer (same folder and subdir) or a folder on the computer such as ~/site. The same port again changes the command and keeps the link. list shows your links and whether each answers; close ends one for good. Anyone with the link can open it, so give it only to the person.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      action: { type: "string", enum: ["open", "list", "close"], description: "Default open." },
+      port: { type: "integer", minimum: 1024, maximum: 32767 },
+      command: { type: "string", maxLength: 2000, description: "Starts the server, e.g. pnpm dev --host 0.0.0.0 --port 5173." },
+      folder: { type: "string", description: "Default: your working folder." },
+      subdir: { type: "string" },
+      name: { type: "string", maxLength: 60, description: "Title on the Starting page." },
+      id: { type: "string", description: "The link to close." },
+    } },
+  },
+  {
     name: "folder",
     description:
       "Your own files: your working folder and the other folders this chat may use. Your built-in file and shell tools work in a scratch folder that is not your working folder and is cleared, so use this tool whenever you look at, search or change your files. Paths are relative to your working folder (or absolute inside your folders). list shows a folder; read returns text with its sha256 (256 KiB a call; pass offset to read on); search finds a regular expression (pattern) under path, optionally only in files matching glob, skipping .git and node_modules; write creates a file, and needs expected_sha256 from a read to replace one; edit swaps old_text for new_text exactly (once, or every time with replace_all); delete removes a file or an empty folder. For builds, tests, installs, big files or anything with many steps, use run_on_computer.",
@@ -1085,5 +1099,5 @@ function catalogTools(profile: CatalogProfile) {
   const VOICE_READY_TOOLS = profile.voiceNotes
     ? PHONE_READY_TOOLS
     : PHONE_READY_TOOLS.filter((tool) => !VOICE_TOOL_NAMES.has(tool.name));
-  return profile.cloudHome ? VOICE_READY_TOOLS : VOICE_READY_TOOLS.filter((tool) => tool.name !== "run_on_computer" && !GOOGLE_TOOL_NAMES.has(tool.name));
+  return profile.cloudHome ? VOICE_READY_TOOLS : VOICE_READY_TOOLS.filter((tool) => tool.name !== "run_on_computer" && tool.name !== "preview_link" && !GOOGLE_TOOL_NAMES.has(tool.name));
 }

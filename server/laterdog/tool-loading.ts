@@ -63,6 +63,7 @@ export const RARE_AGENT_TOOLS: readonly string[] = [
   "send_text",
   "account_usage",
   "switch_account",
+  "preview_link",
 ];
 
 const RARE = new Set(RARE_AGENT_TOOLS);
