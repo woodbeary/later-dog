@@ -180,6 +180,7 @@ import { boxGuestId, boxMachine } from "./laterdog/box-machine.ts";
 import { createComputerRunRoute } from "./routes/computer-run.ts";
 import { createDogFolderRoute } from "./routes/dog-folder.ts";
 import { chatAttachmentPath } from "./laterdog/chat-attachments.ts";
+import { computerAttachmentNote, createAttachmentCarrier, type AttachmentComputer } from "./laterdog/attachments-on-computer.ts";
 import { createStorageRoutes } from "./routes/storage.ts";
 import { createHomeLogRoutes } from "./routes/home-log.ts";
 import * as boat from "./computers.ts";
@@ -6999,9 +7000,17 @@ const jobWake = createJobWake(computerJobs, {
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: startContinuation,
   blocked: isTurnAdmissionBlocked,
+  turn: (threadId) => {
+    const bot = store.botByThread(threadId);
+    return bot && threadBusy(bot.id, threadId) ? liveTurnByThread.get(threadId) ?? null : null;
+  },
+  steer: (botId, threadId, prompt, onRead) => steerNoteIntoTurn(botId, threadId, prompt, onRead),
   log: (line) => console.log(`[computer jobs] ${line}`),
 });
 bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.started" && computerJobs.unannounced().some((job) => job.threadId === event.threadId)) {
+    setTimeout(() => { void restartPickupDone.then(() => jobWake.deliver()); }, 500).unref();
+  }
   if (event.type === "turn.completed" && computerJobs.unannounced().some((job) => job.threadId === event.threadId)) {
     setTimeout(() => { void restartPickupDone.then(() => jobWake.deliver()); }, 500).unref();
   }
@@ -9827,7 +9836,7 @@ async function acceptDirectSend(
         });
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           recordAcceptedSend(botId, threadId, { text, prompt: directPrompt(text, replyTo), replyToId: replyTo?.id, sendId, sender, trigger, via });
-          const words = steerWords(withSteerNote(directPrompt(text, replyTo)));
+          const words = steerWords(withSteerNote(directPrompt(currentAtStart.computer === "cloud" ? computerAttachmentNote(text, ATTACHMENTS_DIR) : text, replyTo)));
           const adapter = instance.adapter;
           steered = await steerWhileRunning(
             () => adapter.steer!(threadId, words.text, words.images, receipt.onRead),
@@ -10447,7 +10456,7 @@ async function startTurn(
       const heldFyis = unreadFyis(activeMessages);
       for (const note of heldFyis) store.patchMessage(threadId, note.id, { fyi: { ...note.fyi!, read: Date.now() } });
       const userTurnText = withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
-        providerText,
+        bot.computer === "cloud" ? computerAttachmentNote(providerText, ATTACHMENTS_DIR) : providerText,
         opts?.replyTo,
         cfg.profile?.name?.trim() || "User",
       ));
@@ -14049,6 +14058,15 @@ function markConnectorResumeFailed(threadId: string, resumeKey: string, error: s
   }
 }
 
+function steerNoteIntoTurn(botId: string, threadId: string, prompt: string, onRead: () => void): Promise<SteerOutcome> | null {
+  const bot = store.bot(botId);
+  if (!bot || store.groupByThread(threadId) || !threadBusy(botId, threadId)) return null;
+  const adapter = runningTurnInstance(bot, threadId)?.adapter;
+  if (!adapter?.capabilities.queueing || !adapter.steer) return null;
+  const words = steerWords(prompt);
+  return steerWhileRunning(() => adapter.steer!(threadId, words.text, words.images, onRead), () => threadBusy(botId, threadId));
+}
+
 function steerResumeIntoTurn<Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>, key: string, entry: Entry, prompt: string): void {
   const bot = store.bot(entry.botId);
   if (!bot || store.groupByThread(entry.threadId) || !threadBusy(entry.botId, entry.threadId)) return;
@@ -16018,6 +16036,10 @@ INTERNAL_ROUTES.push(createSwitchAccountRoute({
   timeZone: () => process.env.TZ,
 }));
 startPhases.mark("boot", "routes and dog services");
+const carryAttachments = createAttachmentCarrier();
+function chatAttachments(threadId: string, computer: () => Promise<AttachmentComputer | null>) {
+  return { owned: (name: string) => chatAttachmentPath(join(ATTACHMENTS_DIR, name), ATTACHMENTS_DIR, store.messagesFor(threadId)), computer };
+}
 const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), { syncFolder: assignedJobFolders?.sync });
 const checkComputerJobs = () => void computerJobs.check({
   computer: (botId) => boat.jobComputer(botId),
@@ -16032,6 +16054,7 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   folders: (botId, threadId) => messageFileRootsForThread(botId, threadId).filter((root) => root !== ATTACHMENTS_DIR),
   runs: computerRuns,
   jobs: computerJobs,
+  attachments: (box, _botId, threadId, command) => carryAttachments(command, chatAttachments(threadId, async () => box)),
   ...(Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) > 0 ? { windowMs: Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) } : {}),
   computer: boat.heavyRunBox,
   managedScope: assignedJobFolders?.resolve,
@@ -16975,6 +16998,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             await assignedJobFolders.sync(guest.box, internalSender.id, scope, "hydrate");
             return { cwd, save: () => assignedJobFolders.sync(guest.box, internalSender.id, scope, "checkpoint") };
           } : undefined,
+          attachments: (boxId, command) => carryAttachments(command, chatAttachments(internalCapability.threadId, async () => {
+            const computer = await boat.jobComputer(internalSender.id);
+            return computer.state === "running" && computer.box.computerId === boxId ? computer.box : null;
+          })),
           secureForms: secureForms.desk(internalSender.id, internalCapability.threadId),
           tabs: (boxId, tool) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, boxId, tool),
           vault: vaultItemsFor(internalCapability),
