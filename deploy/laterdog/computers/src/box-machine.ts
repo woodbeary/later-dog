@@ -165,7 +165,7 @@ export async function machineWrite(exec: Exec, dog: BoxDog, path: string, bytes:
   return { status: 200, body: { ok: true } };
 }
 
-export function machineProcess(exec: Exec, dog: BoxDog, request: Request, activity: { begin(): void; end(): void }): Response {
+export function machineProcess(exec: Exec, dog: BoxDog, request: Request, activity: { begin(): void; end(): void }, instance: string): Response {
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
   const pair = new WebSocketPair();
   const client = pair[0];
@@ -176,7 +176,7 @@ export function machineProcess(exec: Exec, dog: BoxDog, request: Request, activi
     canKeepEngine: (input) => Boolean(engineRelayPath(input)),
     start: (input, stdin, ongoingEngine) => {
       const relay = ongoingEngine && engineRelayPath(input);
-      const [command, placed] = dogExec(dog, relay ? ["node", relay] : ["timeout", "--kill-after=5", "7200s", "bash", "-lc", input.command], commandEnv(machineEnv(dog), input.env), input.cwd ?? boxHome(dog.name));
+      const [command, placed] = dogExec(dog, streamRoot(instance, relay ? ["node", relay] : ["timeout", "--kill-after=5", "7200s", "bash", "-lc", input.command]), commandEnv(machineEnv(dog), input.env), input.cwd ?? boxHome(dog.name));
       return exec(command, { ...placed, stdin });
     },
     active: () => {},
@@ -204,40 +204,44 @@ export function readUsage(text: string): BoxUsage {
 
 export const REAP_EVERY_MS = 5 * 60_000;
 
-export function reapScript(beforeEpochSeconds: number): string {
-  return `python3 - ${Math.floor(beforeEpochSeconds)} <<'LATERDOG_REAP'
-import os,signal,sys
-before=int(sys.argv[1])
-boot=int([l.split()[1] for l in open('/proc/stat') if l.startswith('btime')][0])
-tick=os.sysconf('SC_CLK_TCK')
-def stat(pid):
-  s=open('/proc/%s/stat'%pid).read()
-  rest=s[s.rindex(')')+2:].split()
-  return int(rest[1]),boot+int(rest[19])//tick
-pids=[p for p in os.listdir('/proc') if p.isdigit()]
-info={}
-for p in pids:
+export const BOX_STREAM = "LATERDOG_BOX_STREAM";
+
+export const streamRoot = (instance: string, argv: string[]): string[] => ["bash", "-c", `export ${BOX_STREAM}="$0:$$"; exec "$@"`, instance, ...argv];
+
+export function reapScript(instance: string): string {
+  if (!/^[\w-]{1,64}$/.test(instance)) throw new Error("A box object names itself with letters, digits and dashes.");
+  return `python3 - ${instance} <<'LATERDOG_REAP'
+import os,signal,sys,time
+current=sys.argv[1]
+key=b'${BOX_STREAM}='
+def stream_of(pid):
   try:
-    ppid,start=stat(p)
-    uid=os.stat('/proc/%s'%p).st_uid
-    cmd=open('/proc/%s/cmdline'%p,'rb').read()
-    info[int(p)]=(ppid,start,uid,cmd)
+    for item in open('/proc/%d/environ'%pid,'rb').read().split(b'\\0'):
+      if item.startswith(key):
+        instance,_,root=item[len(key):].decode().partition(':')
+        return instance,int(root)
   except Exception: pass
-agents={p for p,v in info.items() if p!=1 and b'box-agent.mjs' in v[3]}
-mine=set()
-p=os.getpid()
-while p in info and p not in mine: mine.add(p); p=info[p][0]
-def under_agent(p):
-  seen=set()
-  while p in info and p not in seen:
-    if p in agents: return True
-    seen.add(p); p=info[p][0]
-  return False
-killed=0
-for p,(ppid,start,uid,cmd) in info.items():
-  if (uid==1000 or uid>=${FIRST_DOG_UID}) and start<before and p not in mine and not under_agent(p):
-    try: os.kill(p,signal.SIGKILL); killed+=1
+  return None
+def group_of(pid):
+  try:
+    s=open('/proc/%d/stat'%pid).read()
+    return int(s[s.rindex(')')+2:].split()[2])
+  except Exception: return 0
+def owner(pid):
+  try: return os.stat('/proc/%d'%pid).st_uid
+  except Exception: return -1
+earlier=[]
+for pid in [int(p) for p in os.listdir('/proc') if p.isdigit()]:
+  stream=stream_of(pid)
+  if stream and stream[0]!=current: earlier.append((pid,stream))
+still_open=set(stream for pid,stream in earlier if pid==stream[1])
+left=[pid for pid,stream in earlier if stream in still_open and (owner(pid)==1000 or owner(pid)>=${FIRST_DOG_UID}) and (pid==stream[1] or group_of(pid)==stream[1])]
+for sig in (signal.SIGTERM,signal.SIGKILL):
+  for pid in left:
+    try: os.kill(pid,sig)
     except Exception: pass
-print('reaped',killed)
+  end=time.time()+(5 if sig==signal.SIGTERM else 0)
+  while time.time()<end and any(os.path.exists('/proc/%d'%p) for p in left): time.sleep(0.2)
+print('reaped',len(left))
 LATERDOG_REAP`;
 }

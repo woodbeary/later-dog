@@ -16,6 +16,7 @@ const ALWAYS_ON_MS = 5 * 60 * 60_000;
 const KEEP_AWAKE_MS = 30_000;
 const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
+const REAPED_AT = "reaped-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
 const USERS = "dog-users";
@@ -69,8 +70,7 @@ export class PersonalBox extends DurableObject<Env> {
   private homes = new Map<string, Promise<boolean>>();
   private sharedReplay: Promise<void> | undefined;
   private streams = 0;
-  private readonly began = Date.now();
-  private reapedAt = 0;
+  private readonly instance = crypto.randomUUID();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -411,17 +411,17 @@ export class PersonalBox extends DurableObject<Env> {
       this.ctx.storage.kv.put(SAVED_AT, Date.now());
       for (const desktop of status.desktops) await this.save(desktop.dog).catch(() => undefined);
     }
-    if (Date.now() - this.reapedAt >= REAP_EVERY_MS && Date.now() - this.began >= 2 * 60_000) {
-      this.reapedAt = Date.now();
+    if (Date.now() - (this.ctx.storage.kv.get<number>(REAPED_AT) ?? 0) >= REAP_EVERY_MS) {
+      this.ctx.storage.kv.put(REAPED_AT, Date.now());
       await this.reapOrphans().catch(() => undefined);
     }
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
   }
 
   private async reapOrphans(): Promise<void> {
-    const child = await this.container().exec(["/bin/bash", "-c", reapScript(this.began / 1000)], { env: ROOT_ENV });
+    const child = await this.container().exec(["/bin/bash", "-c", reapScript(this.instance)], { env: ROOT_ENV });
     const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
-    if (!/^reaped 0\b/m.test(out)) console.log(`laterdog computers: [box] ${out.trim()} processes left by an earlier start of this box`);
+    if (!/^reaped 0\b/m.test(out)) console.log(`laterdog computers: [box] ${out.trim()} processes of connections an earlier start of this box object left open`);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -431,7 +431,7 @@ export class PersonalBox extends DurableObject<Env> {
       const person = url.searchParams.get("person") ?? "";
       if (!validDog(dog) || !person) return Response.json({ error: { code: "invalid_dog", message: "Name the dog." } }, { status: 400 });
       if (!(await this.machine(person, dog))) return Response.json((NO_MACHINE.body), { status: NO_MACHINE.status });
-      return machineProcess((argv, options) => this.container().exec(argv, options), this.dog(dog), request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } });
+      return machineProcess((argv, options) => this.container().exec(argv, options), this.dog(dog), request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } }, this.instance);
     }
     const container = this.ctx.container;
     if (!validDog(dog) || !container?.running) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
