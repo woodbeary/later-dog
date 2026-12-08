@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { NEEDS_BROWSER, NOT_THIS_RUN, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
+import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
 
 const script = fileURLToPath(new URL("./merge-gate.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -13,10 +13,11 @@ const recorded = (name: string, root: string) => JSON.parse(readFileSync(new URL
 const passing = " ✓ server/a.test.ts (3 tests) 20ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n";
 const failing = " FAIL  server/b.test.ts > b > breaks\nAssertionError\n FAIL  server/b.test.ts > b > breaks again\n FAIL  src/c.test.ts [ src/c.test.ts ]\n\n Test Files  2 failed | 4 passed (6)\n      Tests  2 failed | 9 passed (11)\n";
 const shard = { name: "suite 1/16", kind: "vitest", command: [] };
+const nativeOk = "native: toolchains rust 1.97.0 and go 1.27.4 match the image\nnative: cargo test deploy/laterdog/home-save: 6 passed, 0 failed, 0 ignored, exit 0\nnative: cargo 14 passed, 0 failed, 0 ignored in 3 crates\nnative: go 6 passed, 0 failed, 1 not run: TestActualKernelMount (this machine has no usable /dev/fuse)\nnative: folder tool 26 passed, 0 failed, 0 skipped in 2 files\n";
 
 describe("merge gate verdict", () => {
   it("runs every test set in the repository, in this order", () => {
-    expect(gateSteps().map((step) => step.name)).toEqual(["typecheck", "lint", "electron", "broker", "packaged-server", ...Array.from({ length: 16 }, (_, index) => `suite ${index + 1}/16`), "edge", "control-plane", "computers"]);
+    expect(gateSteps().map((step) => step.name)).toEqual(["typecheck", "lint", "electron", "broker", "packaged-server", ...Array.from({ length: 16 }, (_, index) => `suite ${index + 1}/16`), "edge", "edge native", "control-plane", "computers"]);
     const step = (name: string) => gateSteps().find((candidate) => candidate.name === name);
     expect(step("electron")).toMatchObject({ kind: "check", command: ["pnpm", "test:electron"] });
     expect(step("broker")).toMatchObject({ kind: "vitest", command: ["pnpm", "exec", "vitest", "run", "--config", "cloudflare/composio-broker/vitest.config.ts"] });
@@ -24,6 +25,8 @@ describe("merge gate verdict", () => {
     for (const [name, cwd] of [["edge", "deploy/laterdog/home"], ["control-plane", "cloudflare/control-plane"], ["computers", "deploy/laterdog/computers"]]) {
       expect(step(name)).toMatchObject({ kind: "vitest", cwd, needs: `${cwd}/node_modules`, command: ["pnpm", "exec", "vitest", "run"] });
     }
+    expect(step(NATIVE_STEP)).toMatchObject({ kind: "check", with: "edge", platform: "linux", toolchains: ["rust", "go"], command: ["node", "scripts/native-tests.mjs"] });
+    expect(step("edge")).toMatchObject({ toolchains: ["rust"] });
     const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
     expect(pkg.scripts.test).toBe("vitest run && pnpm broker:test && pnpm test:electron && pnpm test:packaged-server");
   });
@@ -100,6 +103,42 @@ describe("merge gate verdict", () => {
     expect(judgeStep(step("lint"), 1, linted(""))).toMatchObject({ failed: true, failing: ["lint"] });
   });
 
+  it("passes the native tools only when every crate, the Go module and both folder tool files ran, and shows their counts", () => {
+    const step = gateSteps().find((candidate) => candidate.name === NATIVE_STEP)!;
+    const passed = judgeStep(step, 0, nativeOk);
+    expect(passed).toMatchObject({ failed: false, note: "cargo 14 passed, 0 failed, 0 ignored in 3 crates; go 6 passed, 0 failed, 1 not run: TestActualKernelMount (this machine has no usable /dev/fuse); folder tool 26 passed, 0 failed, 0 skipped in 2 files" });
+    expect(judgeStep(step, 0, nativeOk.replace("0 skipped in 2 files", "26 skipped in 2 files").replace("26 passed", "0 passed"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace("0 skipped in 2 files", "3 skipped in 2 files"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace("in 2 files", "in 1 files"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace("in 3 crates", "in 2 crates"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace("0 ignored in 3", "2 ignored in 3"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace("go 6 passed", "go 0 passed"))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, nativeOk.replace(/native: toolchains.*\n/, ""))).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, `${nativeOk}native: problem: go test skipped TestScoped (no reason)\n`)).toMatchObject({ failed: true, failing: ["edge native (printed native: problem: go test skipped TestScoped (no reason))"] });
+    expect(judgeStep(step, 1, nativeOk)).toMatchObject({ failed: true });
+    expect(judgeStep(step, 0, "")).toMatchObject({ failed: true });
+  });
+
+  it("runs the native tools only on Linux, and names the gap anywhere else instead of passing", () => {
+    const step = gateSteps().find((candidate) => candidate.name === NATIVE_STEP)!;
+    const none = new Set<string>();
+    const exists = () => true;
+    expect(notRunBefore(step, { platform: "linux", unavailable: none, exists })).toBeNull();
+    const mac = notRunBefore(step, { platform: "darwin", unavailable: none, exists })!;
+    expect(mac).toMatchObject({ notRun: true, failed: false, why: "needs Linux, this is macOS", note: "not run here: needs Linux, this is macOS" });
+    const results = [judgeStep(shard, 0, passing, recorded("stray.json", "/repo"), "/repo"), mac];
+    expect(verdict(results)).toMatchObject({ pass: false, label: "PASS WITH GAPS", gaps: ["test sets not run: edge native (needs Linux, this is macOS)"] });
+    expect(savedResults(results, {}).results[1]).toMatchObject({ notRun: true, why: "needs Linux, this is macOS" });
+    expect(notRunBefore(step, { platform: "linux", unavailable: new Set([NATIVE_STEP]), exists })).toMatchObject({ notRun: true, note: "not run here: LATERDOG_GATE_UNAVAILABLE names it" });
+    expect(unavailableFrom(NATIVE_STEP, gateSteps()).names).toEqual(new Set([NATIVE_STEP]));
+    expect(notRunBefore(gateSteps().find((candidate) => candidate.name === "edge")!, { platform: "darwin", unavailable: none, exists })).toBeNull();
+  });
+
+  it("selects the native tools with the home tests, so --only edge runs both", () => {
+    expect(selectSteps(gateSteps(), ["--only", "edge"]).steps?.map((step) => step.name)).toEqual(["edge", NATIVE_STEP]);
+    expect(selectSteps(gateSteps(), ["--only", NATIVE_STEP]).steps?.map((step) => step.name)).toEqual([NATIVE_STEP]);
+  });
+
   it("passes only when every step passed and at least one ran", () => {
     const clean = recorded("stray.json", "/repo");
     expect(verdict([])).toEqual({ pass: false, label: "FAIL", failing: [], skippedNoBrowser: [], notRun: [], gaps: [] });
@@ -165,11 +204,12 @@ const out = process.argv.find((word) => word.startsWith("--outputFile.json="))?.
 const skip = words.includes("--shard=2/16") && process.env.FAKE_NO_BROWSER;
 if (out) require("node:fs").writeFileSync(out, (skip ? ${JSON.stringify(JSON.stringify(recorded("skip.json", "<cwd>")))} : ${JSON.stringify(JSON.stringify(recorded("stray.json", "<cwd>")))}).replaceAll("<cwd>", process.cwd()));
 if (words.includes("tsc -b") && process.env.FAKE_TYPE_ERROR) console.log("src/a.ts(1,1): error TS2322: no");
+if (words.includes("native-tests")) { console.log(process.env.FAKE_NATIVE_SKIP ? ${JSON.stringify(nativeOk)}.replace("0 skipped", "26 skipped") : ${JSON.stringify(nativeOk)}); process.exit(0); }
 console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includes("tsc -b") ? "Building project '/repo/tsconfig.json'...\\nFiles: 10" : words.includes("lint") ? '{ "diagnostics": [], "number_of_files": 10 }' : words.includes("test:electron") ? "ℹ tests 3\\nℹ fail 0" : words.includes("test:packaged-server") ? "packaged backup worker exported an encrypted archive ✓" : "checked");
 `);
     return spawnSync(process.execPath, [script, ...args], {
       cwd: repo, encoding: "utf8",
-      env: { ...process.env, LATERDOG_GATE_NO_BROWSER: "", LATERDOG_GATE_WRAP: `${process.execPath} ${fake}`, LATERDOG_GATE_OFFLINE: "", LATERDOG_GATE_UNAVAILABLE: "", LATERDOG_GATE_LOGS: join(dir, "logs"), ...env },
+      env: { ...process.env, LATERDOG_GATE_NO_BROWSER: "", LATERDOG_GATE_WRAP: `${process.execPath} ${fake}`, LATERDOG_GATE_OFFLINE: "", LATERDOG_GATE_UNAVAILABLE: "", LATERDOG_GATE_PLATFORM: "linux", LATERDOG_GATE_LOGS: join(dir, "logs"), ...env },
     });
   };
 
@@ -209,6 +249,20 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
     const allowed = gate([], { env: { FAKE_NO_BROWSER: "1", LATERDOG_GATE_NO_BROWSER: "1" } });
     expect(allowed.stdout).toMatch(/VERDICT: PASS WITH GAPS {2}head \w+, origin\/main \w+; gaps: interface tests skipped: no browser \(1 file\)\n/);
     expect(allowed.status).toBe(4);
+  });
+
+  it("names the native tools as a gap on a Mac, and fails a run where the folder tool tests skipped", () => {
+    const mac = gate([], { env: { LATERDOG_GATE_PLATFORM: "darwin" } });
+    expect(mac.stdout).toContain("skip edge native  not run here: needs Linux, this is macOS");
+    expect(mac.stdout).toMatch(/VERDICT: PASS WITH GAPS {2}head \w+, origin\/main \w+; gaps: test sets not run: edge native \(needs Linux, this is macOS\)\n/);
+    expect(mac.status).toBe(4);
+    const linux = gate(["--only", "edge"]);
+    expect(linux.stdout).toContain("ok   edge native exit 0");
+    expect(linux.stdout).toContain("folder tool 26 passed, 0 failed, 0 skipped in 2 files");
+    const skipped = gate([], { env: { FAKE_NATIVE_SKIP: "1" } });
+    expect(skipped.stdout).toContain("FAIL edge native exit 0");
+    expect(skipped.stdout).toContain("VERDICT: FAIL");
+    expect(skipped.status).toBe(1);
   });
 
   it("fails a typecheck that printed errors even when the wrapper reports success", () => {
