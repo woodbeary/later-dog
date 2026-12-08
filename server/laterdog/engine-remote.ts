@@ -312,7 +312,7 @@ export class RemoteSession extends EventEmitter {
         const aside = await this.#request({ type: "set_aside_transcript", root: root.id, path: receipt.path, hash: guest.hash }, SYNC_REPLY_MS, true);
         if (typeof aside?.setAside !== "string") throw new Error("Native transcript changed on both the home and computer. Both copies were preserved.");
         remote.delete(key);
-        this.emit("notice", `This chat's conversation on its computer had changed apart from the home's copy, so the home's copy continues and the computer's is kept beside it as ${aside.setAside.split("/").at(-1)}.`);
+        this.emit("notice", `kept the computer's diverged copy of the conversation as ${aside.setAside.split("/").at(-1)}; the home's copy continues`);
         continue;
       }
       const recovery = await this.#request({ type: "recover_transcript", root: root.id, path: receipt.path, hash: guest.hash }, SYNC_REPLY_MS, true);
