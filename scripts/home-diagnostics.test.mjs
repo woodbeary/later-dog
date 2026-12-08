@@ -114,6 +114,12 @@ describe("printing what the home kept", () => {
     expect(tally(entries, "kind")).toEqual(["     3  account.benched", "     1  folder.busy"]);
     expect(tally(entries, "cause")).toEqual(["     2  refresh-busy", "     1  (none)", "     1  revoked"]);
   });
+
+  it("tallies entries by the dog they came from", () => {
+    const nudges = [{ kind: "nudge", botId: "heloc" }, { kind: "nudge", botId: "heloc" }, { kind: "nudge", botId: "kennel" }, { kind: "nudge", fields: { groupId: "crew" } }];
+    expect(tally(nudges, "botId")).toEqual(["     2  heloc", "     1  (none)", "     1  kennel"]);
+    expect(tally(nudges, "groupId")).toEqual(["     3  (none)", "     1  crew"]);
+  });
 });
 
 describe("asking the home", () => {
