@@ -3,7 +3,9 @@ import type { NativeActivity, NativeActor, NativeActorState, NativeObservation, 
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { Helper, HelpersSnapshot } from "../../shared/helpers.ts";
 import { redactSecrets } from "../redact.ts";
+import { noteHelperProgress } from "./helper-progress-note.ts";
 import { NativeRunStore } from "./native-run-store.ts";
+import { closeEndedActors, supersededBy } from "./native-run-closing.ts";
 
 const terminal = (state: NativeActorState): boolean => state === "done" || state === "failed" || state === "stopped";
 const active = (state: NativeActorState): boolean => state === "running" || state === "waiting";
@@ -114,6 +116,7 @@ export class NativeRunProjector {
           if (incoming.state === "failed" && before?.state !== "failed") next.failureCount += 1;
         }
       }
+      noteHelperProgress(next, activity, at);
       if (event.type === "turn.completed") {
         next.endedAt = at;
         next.state = event.ok ? "done" : /interrupt|cancel|stop/i.test(event.stopReason ?? "") ? "stopped" : "failed";
@@ -122,7 +125,7 @@ export class NativeRunProjector {
       }
       if (event.type === "session.exited" && !next.endedAt) {
         next.observation = "interrupted";
-        next.actors = next.actors.map(actor => ({ ...actor, canStop: false }));
+        next.actors = closeEndedActors(next.actors, at);
       }
       if (next.endedAt && (next.observation === "partial" || next.observation === "complete")) next.observation = next.actors.some(actor => actor.id !== "parent" && !actor.ambient && !terminal(actor.state)) ? "partial" : "complete";
       return { run: next, activity };
@@ -132,8 +135,20 @@ export class NativeRunProjector {
       if (!current || run.startedAt >= current.startedAt) this.latest.set(event.threadId, id);
       this.publish(run);
       if (event.type === "turn.completed") this.endTurnElsewhere(run, at);
+      if (run.revision === 1) this.closeSuperseded(run, at);
     }
     return run;
+  }
+
+  private closeSuperseded(newer: NativeRun, at: number): void {
+    for (const older of this.store.live(newer.threadId)) {
+      if (!supersededBy(older, newer)) continue;
+      const run = this.store.apply(older.id, `superseded:${newer.id}`, at, { supersededBy: newer.id }, previous => ({
+        run: { ...previous!, observation: "interrupted", state: "stopped", endedAt: previous!.endedAt ?? at, currentActivity: undefined, revision: previous!.revision + 1, actors: closeEndedActors(previous!.actors, at) },
+        activity: { id: "observation-superseded", actorId: "parent", kind: "notice", label: "Activity ended", text: "A newer turn started before this one reported its end.", state: "stopped", startedAt: at, endedAt: at },
+      }), { final: true });
+      if (run) this.publish(run);
+    }
   }
 
   private endTurnElsewhere(ended: NativeRun, at: number): void {

@@ -33,6 +33,12 @@ describe("background work rows for a chat", () => {
     expect(rows[0]!.stop).toEqual({ kind: "actor", threadId: "chat", runId: "run-1", actorId: "a" });
   });
 
+  it("carries a running helper's latest progress note, and leaves it off once the helper is done", () => {
+    const note = { text: "146 of 300 checked", at: NOW - 120_000 };
+    const rows = backgroundWorkRows(source({ runs: [run([actor("a", { note }), actor("b", { note, state: "done", endedAt: NOW - 1_000 })])] }));
+    expect(rows.map((row) => [row.title, row.note])).toEqual([["helper a", note], ["helper b", undefined]]);
+  });
+
   it("keeps finished helpers only for a while and never offers to stop them", () => {
     const rows = backgroundWorkRows(source({ runs: [run([actor("new", { state: "done", endedAt: NOW - 60_000, canStop: true }), actor("old", { state: "done", endedAt: NOW - BACKGROUND_FINISHED_MS - 1 })], { observation: "complete" })] }));
     expect(rows.map((row) => [row.title, row.status, row.stop])).toEqual([["helper new", "finished", undefined]]);

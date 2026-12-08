@@ -1,6 +1,11 @@
 export type NativeActorState = "running" | "waiting" | "paused" | "done" | "failed" | "stopped";
 export type NativeActivityKind = "tool" | "search" | "reasoning" | "message" | "plan" | "hook" | "compaction" | "request" | "notice";
 
+export interface NativeHelperNote {
+  text: string;
+  at: number;
+}
+
 export interface NativeActor {
   id: string;
   parentId?: string;
@@ -18,6 +23,7 @@ export interface NativeActor {
   startedAt: number;
   endedAt?: number;
   lastActivityAt?: number;
+  note?: NativeHelperNote;
   background?: boolean;
   ambient?: boolean;
   canStop?: boolean;

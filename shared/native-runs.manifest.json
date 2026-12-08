@@ -3,11 +3,11 @@
   "sources": [
     {
       "path": "shared/native-runs.ts",
-      "sha256": "1b5183a4460e424fd3b5c1570ac16a03ef2faaf0aacfb7025d6af2df7ecb3d1a"
+      "sha256": "5ac7d7845ae928d9b5e7dff2692f32dec371a9f7ba663fc2744d533747564e22"
     },
     {
       "path": "shared/native-run-selectors.ts",
-      "sha256": "5a65b00b095ff4089e9abc82b1a1ded2b1dc22bd29de687526f99acc5638d780"
+      "sha256": "c7a33e66763d932ba96ceed4025eb0a5550b4df9a8f350f74f348fef84a4204d"
     }
   ],
   "wire": {
