@@ -896,7 +896,7 @@ describe("the cloud computer facade", () => {
       mkdirSync(join(root, "site"));
       const finished = { id: "abcd1234", state: "finished" as const, exitCode: 0, output: "ok", broughtBack: [], skipped: [], sentFiles: 0, sentBytes: 0 };
       const ran: string[] = [];
-      const runs = { record: () => null, run: async () => { ran.push("run"); return finished; }, finish: async () => finished } as unknown as ComputerRuns;
+      const runs = { record: () => null, run: async () => { ran.push("run"); return finished; }, finish: async () => finished, leftBehind: async () => [] } as unknown as ComputerRuns;
       const call = (active?: () => boolean) => handleComputerRun({ botId: "dog-heavy-adjacent", body: { command: "pnpm test", folder: join(root, "site") }, workingFolder: null, allowedRoots: [root], ...(active ? { active } : {}) }, { runs, computer: computers.heavyRunBox, repositoryOf: () => null });
       expect((await call()).status).toBe(200);
       expect((await call()).status).toBe(200);

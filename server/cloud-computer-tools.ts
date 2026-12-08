@@ -136,10 +136,9 @@ export async function runCloudComputerTool(
     case "open_url": command = openUrlCommand(String(a.url), tabs ? choose(tabs) : undefined, a.new_tab === true); break;
     case "exec": {
       command = commandCwd ? "cd -- " + quote(commandCwd) + " || exit 1\n" + String(a.command) : String(a.command);
-      const mark = ownExec ? null : newExecMark();
       const run = async (wrapped: string, abort: AbortSignal): Promise<ExecResult & { left_running?: string }> => {
         if (ownExec) return ownExec(wrapped, abort);
-        if (!mark) return runCommand(cfg, boxId, isolatedRemoteCommand(wrapped), { signal: abort });
+        const mark = newExecMark();
         const raw = await runCommand(cfg, boxId, isolatedRemoteCommand(watchLeftRunning(wrapped, mark)), { signal: abort });
         const left = takeLeftRunning(raw.stderr, mark);
         if (!left.processes.length) return raw;
