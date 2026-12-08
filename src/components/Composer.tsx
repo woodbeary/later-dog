@@ -66,7 +66,6 @@ import {
 import { admitPictures, joinNotices, PICTURES_PER_MESSAGE } from "@/lib/picture-limit";
 import { useTextWrapped } from "@/lib/composer-expand";
 import { leavesComposer, showsModelPill } from "@/lib/composer-engaged";
-import { normalizeState } from "@/lib/mascot";
 import { groupComposerHint, jevRoomRoutingOn, roomRespondersForComposer } from "@/lib/group-routing";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
@@ -1066,7 +1065,7 @@ export function Composer({
                 {peer.bot ? (
                   <BotAvatar
                     bot={peer.bot}
-                    state={normalizeState(peer.bot.mascotExpression) ?? "happy"}
+                    state="idle"
                     size={24}
                   />
                 ) : (

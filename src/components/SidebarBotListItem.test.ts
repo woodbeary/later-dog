@@ -208,6 +208,29 @@ describe("BotListItem", () => {
     expect(renderRow(bot({ busy: true }), "icons")).not.toContain("data-status=");
   });
 
+  it("types on the dog's face and says it is writing back while the home reports its reply", () => {
+    const step = { id: "reply:thread-atlas:5", kind: "replying" as const, startedAt: 5, lastActivityAt: 5 };
+    const markup = renderRow(bot({ busy: true, step } as Partial<Bot>));
+    expect(markup).toContain('data-mood="reply"');
+    expect(markup).toMatch(/data-row-preview="" class="truncate">(Writing back|Typing a reply)<\/span>/);
+  });
+
+  it("rests every dog with nothing happening the same way, has news while unread and looks alarmed after a failed run", () => {
+    expect(renderRow(bot({ title: "Software engineer", description: "Builds and debugs code" }))).toContain('data-mood="rest"');
+    expect(renderRow(bot({ mascotExpression: "excited" } as Partial<Bot>))).toContain('data-mood="rest"');
+    expect(renderRow(bot({ unread: true }))).toContain('data-mood="notify"');
+    expect(renderRow(bot({ messages: [{ id: "m1", role: "bot", kind: "activity", at: 1, tool: { name: "Turn failed", ok: false } }] }))).toContain('data-mood="alert"');
+  });
+
+  it("lets the open dog rest calmly after a cue, and acts only while something happens", () => {
+    const cued = { ...initialState, selectedId: "atlas", mascotMotion: { botId: "atlas", nonce: 4, kind: "blink" as const } };
+    const resting = renderToStaticMarkup(createElement(BotListItem, botRowProps(cued, vi.fn(), bot(), { density: "comfortable", onMenu: vi.fn() })));
+    expect(resting).toContain('data-mood="rest"');
+    expect(resting).not.toContain("data-acting");
+    const working = renderToStaticMarkup(createElement(BotListItem, botRowProps(cued, vi.fn(), bot({ busy: true }), { density: "comfortable", onMenu: vi.fn() })));
+    expect(working).toContain("data-acting");
+  });
+
   it("gives a waiting dog an orange dot and orange words, in place of the blue unread dot", () => {
     const waiting = renderRow(bot({ busy: true, activity: "waiting-on-you", unread: true }));
     expect(waiting).toContain('data-testid="waiting-dot"');

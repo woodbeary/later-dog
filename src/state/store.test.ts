@@ -1537,6 +1537,16 @@ describe("pending queued chip", () => {
     expect(landed.mascotMotion).toMatchObject({ botId: "b1", kind: "working" });
   });
 
+  it("blinks when a step finishes in the middle of a turn, saving the glad face for the finished turn", () => {
+    const withBot = reducer(initialState, { type: "botPatched", bot });
+    const ran = reducer(withBot, { type: "messageAdded", threadId: "t1", message: { id: "ran", at: 2, role: "bot", kind: "activity", tool: { name: "Bash", ok: true } } });
+    expect(ran.mascotMotion).toMatchObject({ botId: "b1", kind: "blink" });
+    const patched = reducer(ran, { type: "messagePatched", threadId: "t1", message: { id: "ran", at: 2, role: "bot", kind: "activity", tool: { name: "Bash", ok: true } } });
+    expect(patched.mascotMotion).toMatchObject({ botId: "b1", kind: "blink" });
+    const failed = reducer(ran, { type: "messageAdded", threadId: "t1", message: { id: "failed", at: 3, role: "bot", kind: "activity", tool: { name: "Bash", ok: false } } });
+    expect(failed.mascotMotion).toMatchObject({ botId: "b1", kind: "failure" });
+  });
+
   it("keeps a Shift+Enter multiline message as one entry", () => {
     const withBot = reducer(initialState, { type: "botPatched", bot });
     const queued = reducer(withBot, {

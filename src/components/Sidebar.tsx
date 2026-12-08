@@ -36,7 +36,7 @@ import { isPersistentQuestionCard } from "../../shared/ask-question";
 import { peerLine } from "@/lib/peer-message";
 
 import { BotAvatar, drawsFace } from "./Avatar";
-import { stateForBot } from "@/lib/mascot";
+import { useBotLook } from "@/lib/dog-look";
 import { cn } from "@/lib/cn";
 import { PaneErrorLine } from "./PaneErrorLine";
 import { useHeldMenuMotion } from "./MenuMotion";
@@ -827,6 +827,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
   const visible = useVisibleMessages(bot);
   const facts = dogRowFacts(bot, pendingQueued);
   const { working, unread } = facts;
+  const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, [], false);
   const radius = avatarCropRadius(botAvatarProfile(bot).avatarCrop);
   return (
@@ -865,13 +866,13 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
         <span className="flex size-16 items-center justify-center overflow-hidden" style={{ borderRadius: radius }}>
           <BotAvatar
             bot={bot}
-            state={stateForBot({ ...bot, messages: visible })}
+            state={look.state}
             doing={facts.doing}
             size={64}
             motion={mascotMotion?.kind ?? "none"}
             motionKey={mascotMotion?.nonce ?? 0}
-            animated={working || unread || (mascotMotion?.kind ?? "none") !== "none"}
-            acting={working || (mascotMotion?.kind ?? "none") !== "none"}
+            animated={working || unread || look.fresh || (mascotMotion?.kind ?? "none") !== "none"}
+            acting={working || look.fresh}
           />
         </span>
         <RowDot kind={facts.dot} ring={selected ? "border-card" : "border-panel"} className="absolute right-0 bottom-0" />
@@ -953,6 +954,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   );
   const facts = dogRowFacts(bot, pendingQueued);
   const { working, unread } = facts;
+  const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, instances, showToolCalls);
   const ring = selected ? "border-card" : "border-panel";
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
@@ -961,13 +963,13 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
       <span className="relative flex shrink-0" data-row-face="" style={{ width: avatarSize, height: avatarSize }}>
         <BotAvatar
           bot={bot}
-          state={stateForBot({ ...bot, messages: visible })}
+          state={look.state}
           doing={facts.doing}
           size={avatarSize}
           motion={mascotMotion?.kind ?? "none"}
           motionKey={mascotMotion?.nonce ?? 0}
-          animated={working || unread || (mascotMotion?.kind ?? "none") !== "none"}
-          acting={working || (mascotMotion?.kind ?? "none") !== "none"}
+          animated={working || unread || look.fresh || (mascotMotion?.kind ?? "none") !== "none"}
+          acting={working || look.fresh}
         />
         {!renaming && (iconOnly || facts.dot !== "unread") && <RowDot kind={facts.dot} ring={ring} className="absolute -right-0.5 -bottom-0.5" />}
         {onLiveCall && iconOnly && (

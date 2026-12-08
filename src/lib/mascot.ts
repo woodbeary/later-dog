@@ -1,9 +1,8 @@
-import { CURSOR_STATES, type CursorState } from "@/components/CursorAvatar";
+import type { CursorState } from "@/components/CursorAvatar";
 import { botShowsUnread } from "./bot-unread";
 import { lastNonReceipt } from "./receipts";
 
 export type DogState = CursorState;
-export const DOG_STATES = CURSOR_STATES;
 
 export const STATE_GROUPS = {
   Lifecycle: ["sleeping", "waking", "idle", "waiting", "listening", "thinking", "searching", "working"],
@@ -94,31 +93,6 @@ export const DOG_MOTIONS = [
 
 export type DogMotion = "none" | (typeof DOG_MOTIONS)[number];
 
-interface LegacyStates {
-  [state: string]: DogState;
-}
-
-const LEGACY_STATES: LegacyStates = {
-  deadpan: "idle",
-  friendly: "happy",
-  focused: "working",
-  thinking: "thinking",
-  excited: "excited",
-  sleepy: "drowsy",
-  surprised: "surprised",
-  skeptical: "suspicious",
-  worried: "scared",
-  mischievous: "playful",
-};
-
-const KNOWN_STATES = new Set<string>(DOG_STATES);
-
-export function normalizeState(value: string | null | undefined): DogState | null {
-  if (!value) return null;
-  if (KNOWN_STATES.has(value)) return value as DogState;
-  return LEGACY_STATES[value] ?? null;
-}
-
 export const PICKABLE_STATES: DogState[] = [
   "idle",
   "happy",
@@ -136,77 +110,45 @@ type MascotMessage = {
   kind: string;
   tool?: { ok?: boolean };
   comm?: unknown;
+  needsYou?: { status: string };
 };
 
 export type MascotBotProfile = {
   name: string;
-  title?: string;
-  description?: string;
-  mascotExpression?: string | null;
   busy?: boolean;
   activity?: string;
-  work?: { kind: string };
+  work?: { kind: string; cause?: string };
   unread?: boolean;
   threadId?: string;
   tasks?: Array<{ threadId: string; unread?: boolean }> | null;
   messages?: MascotMessage[];
 };
 
+function asksForYou(bot: MascotBotProfile): boolean {
+  return bot.activity === "waiting-on-you" || bot.work?.kind === "needs-you" || Boolean(bot.messages?.some((message) => message.needsYou?.status === "waiting"));
+}
+
+function runFailed(bot: MascotBotProfile): boolean {
+  if (bot.work?.kind === "stopped" && bot.work.cause !== "you") return true;
+  const last = lastNonReceipt(bot.messages);
+  return last?.kind === "activity" && last.tool?.ok === false;
+}
+
 export function stateForBot(bot: MascotBotProfile): DogState {
-  if (bot.activity === "waiting-on-you") return "curious";
+  if (asksForYou(bot)) return "curious";
   if (bot.work?.kind === "waiting-on-dog") return "waiting";
   if (bot.busy) return turnState(bot.messages);
-  const pinned = normalizeState(bot.mascotExpression);
-  if (pinned) return pinned;
-
-  const last = lastNonReceipt(bot.messages);
-
-  if (last?.kind === "activity" && last.tool?.ok === false) return "alerting";
+  if (runFailed(bot)) return "alerting";
   if (botShowsUnread(bot)) return "notifying";
-  if (last?.kind === "options") return "curious";
-  return keywordState(bot);
+  if (lastNonReceipt(bot.messages)?.kind === "options") return "curious";
+  return "idle";
+}
+
+export function endedWell(bot: MascotBotProfile): boolean {
+  return !bot.busy && (bot.work === undefined || bot.work.kind === "idle") && !runFailed(bot) && !asksForYou(bot);
 }
 
 export function turnState(messages: readonly MascotMessage[] | undefined): DogState {
   const last = lastNonReceipt(messages);
   return last?.kind === "activity" && last.tool && last.tool.ok === undefined && !last.comm ? "working" : "thinking";
-}
-
-export function restingStateForBot(bot: MascotBotProfile): DogState {
-  return normalizeState(bot.mascotExpression) ?? keywordState(bot);
-}
-
-function keywordState(bot: MascotBotProfile): DogState {
-  const profile = `${bot.name} ${bot.title ?? ""} ${bot.description ?? ""}`.toLowerCase();
-  const matches = (words: RegExp) => words.test(profile);
-
-  if (matches(/\b(code|coding|developer|development|engineer|engineering|build|debug|program|software)\b/)) {
-    return "working";
-  }
-  if (matches(/\b(research|researcher|search|investigate|strategy|strategist|study|learn|knowledge)\b/)) {
-    return "searching";
-  }
-  if (matches(/\b(marketing|growth|launch|campaign|social|sales|outreach|brand)\b/)) {
-    return "excited";
-  }
-  if (matches(/\b(overnight|night|background|async|queue|batch|long-running)\b/)) {
-    return "drowsy";
-  }
-  if (matches(/\b(monitor|monitoring|incident|alert|watch|status|uptime)\b/)) {
-    return "radar";
-  }
-  if (matches(/\b(review|reviewer|audit|critic|critique|quality|qa|test|legal)\b/)) {
-    return "suspicious";
-  }
-  if (matches(/\b(security|secure|compliance|risk|privacy|finance|financial)\b/)) {
-    return "scared";
-  }
-  if (matches(/\b(design|designer|creative|brainstorm|art|illustration|music|story)\b/)) {
-    return "playful";
-  }
-  if (matches(/\b(support|help|success|onboarding|coach|teacher|guide|welcome)\b/)) {
-    return "happy";
-  }
-
-  return "idle";
 }

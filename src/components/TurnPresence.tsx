@@ -19,7 +19,7 @@ import type { Bot } from "@/state/store";
 import { BotAvatar, drawsFace } from "./Avatar";
 import { openWorkPanel } from "@/lib/work-panel";
 import { faceSaysIt, ofThisTurn, sideJobCount, workLine, workLineFace } from "@/lib/work-line";
-import { liveStep, type LiveStep } from "../../shared/step-words";
+import { stepNow, type LiveStep } from "../../shared/step-words";
 
 export function TurnPresence({
   avatar,
@@ -154,7 +154,7 @@ export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: m
   const run = runs.find(candidate => candidate.botId === bot.id && candidate.observation === "live" && !candidate.endedAt && ofThisTurn(candidate.startedAt, bot.turnStartedAt));
   const reported = (bot as Bot & { step?: LiveStep | null }).step;
   const homeStep = (reported && ofThisTurn(reported.startedAt, bot.turnStartedAt) ? reported : null) ?? fallback;
-  const step = liveStep(run) ?? homeStep;
+  const step = stepNow(run, homeStep);
   const now = useMinuteClock(working && step ? step.startedAt : null);
   const line = workLine({ working, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), now });
   if (!line) return null;

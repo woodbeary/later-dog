@@ -97,8 +97,15 @@ describe("dog state contract", () => {
     expect(dogMood("drowsy")).toBe("sleep");
   });
 
+  it("has news for the person with its own face, apart from the startle of a failure", () => {
+    expect(dogMood("notifying")).toBe("notify");
+    expect(dogMood("alerting")).toBe("alert");
+    expect(moodAct("notify")).not.toEqual(moodAct("alert"));
+    expect(moodAct("notify")).not.toEqual(moodAct("rest"));
+  });
+
   it("acts out the step a busy dog is on, and keeps its own face whenever it is not busy", () => {
-    const steps = { thinking: "think", reading: "read", page: "read", writing: "write", editing: "edit", running: "run", searching: "search", web: "look", screen: "use", computer: "use", team: "team", working: "work", retrying: "retry" } as const;
+    const steps = { thinking: "think", reading: "read", page: "read", writing: "write", editing: "edit", running: "run", searching: "search", web: "look", screen: "use", computer: "use", team: "team", working: "work", retrying: "retry", replying: "reply" } as const;
     for (const [doing, mood] of Object.entries(steps)) {
       expect(dogMood("working", doing as keyof typeof steps), doing).toBe(mood);
       expect(dogMood("thinking", doing as keyof typeof steps), doing).toBe(mood);
@@ -403,6 +410,27 @@ describe("each state acts out several different things", () => {
     expect(Math.min(...track(talk, "yaw"))).toBeLessThan(-20);
     expect(peaks(track(talk, "mouth"), 0.2)).toBeGreaterThanOrEqual(4);
     expect(Math.max(...track(listen, "yaw"))).toBeGreaterThan(20);
+  });
+
+  it("writes back facing the person: perks up when the answer comes, mouths the words as it types in little bobs, and looks up at them now and then", () => {
+    const base = moodAct("reply");
+    expect(Math.abs(base.yaw)).toBeLessThan(4);
+    expect(base.pitch).toBeLessThan(0);
+    expect(base.pitch).toBeGreaterThan(moodAct("write").pitch);
+    expect(base.mouth).toBeGreaterThan(0.05);
+    expect(base.tongue).toBe(0);
+    expect(base.lid).toBeLessThan(0.85);
+    expect(base.roll).toBeGreaterThan(4);
+    expect(BROWED).not.toContain("reply");
+    expect(BROWED).toContain("run");
+    const entry = PLANS.reply.entry!;
+    expect(Math.max(...track(entry, "lift"))).toBeGreaterThan(5);
+    expect(Math.max(...track(entry, "open"))).toBeGreaterThan(0.1);
+    const typing = PLANS.reply.acts[0];
+    expect(peaks(track(typing, "pitch"), 2)).toBeGreaterThanOrEqual(6);
+    expect(peaks(track(typing, "mouth"), 0.08)).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...track(typing, "pitch"))).toBeGreaterThan(12);
+    expect(Math.max(...track(typing, "gazeY"))).toBeGreaterThan(0.5);
   });
 
   it("asks for the person by tilting its head all the way to each side", () => {

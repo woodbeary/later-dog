@@ -169,7 +169,7 @@ function DogAvatarComponent(
           name={name ?? label}
           gaze={{ x: (gaze?.x ?? 0) + pointer.x + (turn ?? 0) / 40, y: (gaze?.y ?? 0) + pointer.y }}
           paused={!animated}
-          acting={acting}
+          acting={acting || motionState !== null}
         />
       ) : (
       <CursorAvatar

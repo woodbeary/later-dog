@@ -26,7 +26,7 @@ import { UnreadDivider } from "./UnreadDivider";
 import { CompactionChip, DigestChip } from "./DigestChip";
 import { roomActivityVisible } from "@/lib/room-activity";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
-import { DOG_COLORS, normalizeState } from "@/lib/mascot";
+import { DOG_COLORS } from "@/lib/mascot";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FailedTurnRow } from "./FailedTurnRow";
 import { botEngine, failedTurnCause } from "@/lib/failed-turn";
@@ -112,7 +112,7 @@ function ClusterLabel({ bot, name, color, tinted = false }: { bot?: Bot; name: s
     <div className="mt-1 flex items-center gap-1.5 pl-0.5">
       <BotAvatar
         bot={bot ?? { name, color: color as Bot["color"] }}
-        state={normalizeState(bot?.mascotExpression) ?? "happy"}
+        state="idle"
         size={16}
         motion="none"
         motionKey={0}

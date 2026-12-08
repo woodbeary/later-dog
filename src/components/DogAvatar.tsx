@@ -150,6 +150,7 @@ export const DogFace = forwardRef<BreedAvatarHandle, DogFaceProps>(function DogF
       data-breed={breed}
       data-ears={look.ears.kind}
       data-paused={paused ? "" : undefined}
+      data-acting={acting && !paused ? "" : undefined}
       style={{ "--dog-ink": color } as CSSProperties}
       role={title ? "img" : undefined}
       aria-label={title ?? undefined}

@@ -122,6 +122,18 @@ it("lets a drawn face that is thinking say so on its own: the words stay for scr
   expect(host.querySelector("[data-work-line]")?.textContent).toBe(`${phrase.textContent} · for 1 min`);
 });
 
+it("types its reply with its face and says so as soon as the home reports it writing back, and thinks again once it stops", () => {
+  const face = () => host.querySelector("[data-work-line] svg");
+  receiveNativeRun(run({ currentActivity: undefined }));
+  const replying: LiveStep = { id: "reply:jt:5", kind: "replying", startedAt: 5, lastActivityAt: 5 };
+  draw({ face: "thinking", bot: { ...bot, step: replying } as unknown as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("reply");
+  expect(host.querySelector("[data-work-line-phrase]")?.textContent).toBe(stepPhrase("replying", replying.id));
+  expect(host.querySelector("[data-work-line-phrase]")?.className).not.toBe("sr-only");
+  draw({ face: "thinking", bot: { ...bot, step: null } as unknown as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("think");
+});
+
 it("keeps the words beside a photo, which cannot act the thinking out", () => {
   receiveNativeRun(run({ currentActivity: undefined }));
   draw({ face: "thinking", bot: { ...bot, avatarUrl: "/api/attachments/juniper.png", avatarCrop: "circle" } as unknown as Bot });

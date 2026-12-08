@@ -1,7 +1,7 @@
 import type { DogState } from "@/lib/mascot";
 import type { ActivityKind } from "../../shared/step-words";
 
-export type DogMood = "rest" | "wait" | "listen" | "ask" | "think" | "work" | "read" | "write" | "edit" | "run" | "search" | "look" | "use" | "team" | "retry" | "alert" | "happy" | "sleep" | "sad" | "angry";
+export type DogMood = "rest" | "wait" | "listen" | "ask" | "think" | "work" | "read" | "write" | "edit" | "run" | "search" | "look" | "use" | "team" | "retry" | "reply" | "notify" | "alert" | "happy" | "sleep" | "sad" | "angry";
 export type DogDoing = ActivityKind | "retrying";
 export type DogPose = { x: number; y: number; rotation: number; sx: number; sy: number };
 export type DogMatrix = [number, number, number, number, number, number];
@@ -12,7 +12,7 @@ const MOODS = {
   thinking: "think", confused: "think", suspicious: "think",
   working: "work", writing: "write", sending: "work", uploading: "work", loading: "work", dragging: "work", progress: "work",
   searching: "search", radar: "search",
-  alerting: "alert", notifying: "alert", scared: "alert", surprised: "alert", waking: "alert", spawning: "alert",
+  notifying: "notify", alerting: "alert", scared: "alert", surprised: "alert", waking: "alert", spawning: "alert",
   happy: "happy", excited: "happy", laughing: "happy", playful: "happy", celebrate: "happy", bouncing: "happy", proud: "happy",
   sleeping: "sleep", drowsy: "sleep", "powering-down": "sleep", bored: "sleep",
   sad: "sad", shy: "sad",
@@ -21,7 +21,7 @@ const MOODS = {
 
 const DOING = {
   thinking: "think", reading: "read", writing: "write", editing: "edit", running: "run", searching: "search",
-  web: "look", page: "read", screen: "use", computer: "use", team: "team", working: "work", retrying: "retry",
+  web: "look", page: "read", screen: "use", computer: "use", team: "team", working: "work", retrying: "retry", replying: "reply",
 } satisfies Record<DogDoing, DogMood>;
 
 const BUSY: readonly DogState[] = ["working", "thinking"];

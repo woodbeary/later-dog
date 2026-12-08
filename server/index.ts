@@ -156,6 +156,7 @@ import { startMemoryGuard } from "./laterdog/memory-guard.ts";
 import { parseHelperModelChoice } from "./laterdog/helper-model.ts";
 import { makeSpace } from "./laterdog/space-maker.ts";
 import { liveStepsFrom } from "./laterdog/live-step.ts";
+import { ReplyTyping } from "./laterdog/reply-typing.ts";
 import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
 import { ComputerRuns } from "./laterdog/computer-runs.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
@@ -4696,7 +4697,8 @@ enginePlans.listen((threadId, items) => {
   recordPlan(threadId, items, store.botByThread(threadId)?.id);
   planChanged(threadId);
 });
-const liveSteps = liveStepsFrom(nativeRunDatabase);
+const replyTyping = new ReplyTyping();
+const liveSteps = liveStepsFrom(nativeRunDatabase, undefined, (threadId) => replyTyping.since(threadId));
 const wireTask = (task: TaskRecord, botModel: ModelSelection): WireTask => {
   const { snoozedUntil, ...base } = toWireTask(task, botModel, store.bots);
   const statusLine = liveStatusLine(task.threadId);
@@ -8561,6 +8563,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
   if (!privateImageEvent && !privateTapbackText) broadcast({ kind: "runtime", event: publicEvent });
   executionEvidence.observe(event);
   if (workSignals.observe(event)) announceHelpersChanged(event.threadId);
+  if (replyTyping.observe(event)) announceHelpersChanged(event.threadId);
   const backoff = backsOff(event);
   const carryingOn = automaticallyCarriesOn(event) || backoff !== undefined;
   const routineRun = privateImageEvent ? null : carryingOn ? routineRunForTurn(event.threadId) : (routines?.handleRuntimeEvent(event) ?? null);

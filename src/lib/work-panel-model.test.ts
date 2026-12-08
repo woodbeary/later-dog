@@ -29,6 +29,14 @@ describe("steps", () => {
     expect(rows.map(row => row.glyph)).toEqual(["spinner", "pencil", "play", "magnifier", "page"]);
   });
 
+  it("shows the dog writing back as the live step, the same words as the working line, once the home reports its reply", () => {
+    const replying = { id: "reply:t1:9", kind: "replying" as const, startedAt: at(9, 40), lastActivityAt: at(9, 40) };
+    const thinking = run({ lastActivityAt: at(9, 40) });
+    const { rows } = stepRows(thinking, activities, NOW, replying);
+    expect(rows[0]).toMatchObject({ id: replying.id, label: stepPhrase("replying", replying.id), glyph: "spinner", live: true, time: "for 1 min" });
+    expect(stepRows(live, activities, NOW, null).rows[0]!.id).toBe("a8");
+  });
+
   it("times the live step now, then for 3 min, and finished ones by the clock", () => {
     expect(stepRows(live, activities, at(9, 38) + 20_000).rows[0]!.time).toBe("now");
     expect(stepRows(live, activities, NOW).rows[0]!.time).toBe("for 3 min");

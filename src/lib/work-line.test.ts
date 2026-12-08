@@ -35,6 +35,15 @@ describe("the working line under the last message", () => {
     expect(workLine({ working: true, run: run(), sideJobs: 0, now: 181_000 })).toMatchObject({ age: "for 3 min" });
   });
 
+  it("says the dog is writing back from the moment the home reports its reply, ahead of the run's own step", () => {
+    const replying = { id: "reply:t:5000", kind: "replying" as const, startedAt: 5_000, lastActivityAt: 5_000 };
+    const line = workLine({ working: true, run: run({ currentActivity: undefined }), step: replying, sideJobs: 0, now: 6_000 });
+    expect(line).toEqual({ kind: "step", stepId: replying.id, phrase: stepPhrase("replying", replying.id), age: null, sideJobs: null });
+    expect(["Writing back", "Typing a reply"]).toContain(line?.kind === "step" && line.phrase);
+    const other = { id: "s-1", kind: "editing" as const, startedAt: 0, lastActivityAt: 0 };
+    expect(workLine({ working: true, run: run(), step: other, sideJobs: 0, now: 2_000 })).toMatchObject({ stepId: "act-7" });
+  });
+
   it("falls back to the home's step when the chat has no live run", () => {
     const line = workLine({ working: true, step: { id: "s-1", kind: "editing", startedAt: 0, lastActivityAt: 0 }, sideJobs: 2, now: 1_000 });
     expect(line).toEqual({ kind: "step", stepId: "s-1", phrase: stepPhrase("editing", "s-1"), age: null, sideJobs: "2 side jobs" });

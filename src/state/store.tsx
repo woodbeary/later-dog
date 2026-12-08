@@ -1662,7 +1662,7 @@ function baseReducer(state: AppState, action: Action): AppState {
             ? action.message.tool?.ok === false
               ? "failure"
               : action.message.tool?.ok === true
-                ? "success"
+                ? "blink"
                 : "working"
             : action.message.role === "bot" && action.message.kind === "text"
               ? "blink"
@@ -1726,7 +1726,7 @@ function baseReducer(state: AppState, action: Action): AppState {
           ? action.message.tool?.ok === false
             ? "failure"
             : action.message.tool?.ok === true
-              ? "success"
+              ? "blink"
               : "working"
           : null;
       const next = motion ? withMascotMotion(state, bot.id, motion) : state;

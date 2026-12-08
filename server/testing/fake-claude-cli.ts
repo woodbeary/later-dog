@@ -85,6 +85,16 @@ const streamInPieces = async (text: string, plan: { everyMs: number; chars: numb
     if (plan.everyMs > 0) await new Promise((resolve) => setTimeout(resolve, plan.everyMs));
   }
 };
+const pace = (() => {
+  try {
+    const plan = JSON.parse(process.env.FAKE_CLAUDE_PACE ?? "{}") as { thinkMs?: unknown; toolMs?: unknown };
+    const ms = (value: unknown) => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0);
+    return { thinkMs: ms(plan.thinkMs), toolMs: ms(plan.toolMs) };
+  } catch {
+    return { thinkMs: 0, toolMs: 0 };
+  }
+})();
+const pause = (ms: number) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 let toolUseCount = 0;
 let scriptedReplyIndex = 0;
 const nextScriptedReply = (): string[] => {
@@ -836,10 +846,12 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   if (scriptedToolCalls) {
     const asksFirst = process.env.FAKE_CLAUDE_ASK_BEFORE_TOOLS === "1";
     if (asksFirst) out({ type: "assistant", message: { content: [{ type: "text", text: "On it." }], usage } });
+    await pause(pace.thinkMs);
     for (const call of scriptedToolCalls) {
       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
       if (call.pending) continue;
+      await pause(pace.toolMs);
       if (asksFirst) {
         let denied = 0;
         for (;;) {
