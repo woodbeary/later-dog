@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { bindDiagnostics, flushDiagnostics } from "./diagnostics-journal.ts";
-import { leftRunningNote, leftRunningProbe, noteLeftRunning, processName, processNames, runLeftRunningNote, takeLeftRunning, watchLeftRunning } from "./left-running.ts";
+import { leftRunningNote, leftRunningProbe, newExecMark, noteLeftRunning, processName, processNames, runLeftRunningNote, takeLeftRunning, watchLeftRunning } from "./left-running.ts";
 
 const MARK = "0123456789ab";
 const block = (mark: string, lines: string) => `\n@@laterdog-left-running ${mark}@@\n${lines}\n@@laterdog-left-running-end ${mark}@@\n`;
@@ -85,7 +85,7 @@ describe("watching an exec command", () => {
   });
 
   it.runIf(linux)("says nothing when the command left nothing behind", () => {
-    const ran = watched("sleep 0.1 & wait; echo done");
+    const ran = watched("sleep 0.1 & wait; echo done", newExecMark());
     expect(ran.stdout).toBe("done\n");
     expect(ran.stderr).toBe("");
   });
