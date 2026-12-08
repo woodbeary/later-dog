@@ -462,3 +462,11 @@ it("hands the server the connected-apps broker: its address in the environment, 
   expect(JSON.stringify(server)).not.toContain(brokerToken);
   expect(JSON.stringify(edge)).not.toContain(brokerToken);
 });
+
+it("hands the server how long its person counts as here, so a test home can be told its person left sooner", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const { server, dropped } = cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin", LATERDOG_PERSON_AWAY_MS: "60000" }, "/data");
+  expect(server.LATERDOG_PERSON_AWAY_MS).toBe("60000");
+  expect(dropped).not.toContain("LATERDOG_PERSON_AWAY_MS");
+  expect(cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin" }, "/data").server).not.toHaveProperty("LATERDOG_PERSON_AWAY_MS");
+});
