@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, userFor, withRoom, type BoxDog } from "../src/box-machine";
+import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, streamRoot, userFor, withRoom, type BoxDog } from "../src/box-machine";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 import { readContainerFile } from "./container-file";
 
@@ -113,12 +113,18 @@ describe("a dog's machine on the personal box", () => {
     expect(readUsage("")).toEqual({});
   });
 
-  it("reaps only dog users' processes started before this box object, outside the desktops and itself", () => {
-    const script = reapScript(1795964612.9);
-    expect(script.startsWith("python3 - 1795964612 <<'LATERDOG_REAP'")).toBe(true);
-    expect(script).toContain("(uid==1000 or uid>=30001) and start<before and p not in mine and not under_agent(p)");
-    expect(script).toContain("p!=1 and b'box-agent.mjs'");
+  it("ends only the process groups of connections an earlier box object left open, and names its object safely", () => {
+    const script = reapScript("4b0c7a52-1f0e-4a8e-9c1d-2f3e4a5b6c7d");
+    expect(script.startsWith("python3 - 4b0c7a52-1f0e-4a8e-9c1d-2f3e4a5b6c7d <<'LATERDOG_REAP'")).toBe(true);
+    expect(script).toContain("key=b'LATERDOG_BOX_STREAM='");
+    expect(script).toContain(`(uid==1000 or uid>=${FIRST_DOG_UID}) and (pid==stream[1] or group_of(pid)==stream[1])`);
+    expect(script).not.toContain("start<before");
     expect(script.trimEnd().endsWith("LATERDOG_REAP")).toBe(true);
+    expect(() => reapScript("x; kill -9 -1")).toThrow();
+  });
+
+  it("starts each connection's command marked with its box object and its own process, the group a disconnect ends", () => {
+    expect(streamRoot("object-1", ["timeout", "7200s", "bash", "-lc", "make"])).toEqual(["bash", "-c", 'export LATERDOG_BOX_STREAM="$0:$$"; exec "$@"', "object-1", "timeout", "7200s", "bash", "-lc", "make"]);
   });
 
   it("gives every dog its own network, reachable only through its own link to the box, and never shares one", () => {
