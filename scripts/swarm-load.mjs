@@ -475,6 +475,6 @@ async function main() {
   await writeFile(join(out, "run.log"), `${lines.join("\n")}\n`);
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (import.meta.main) {
   main().catch((error) => { console.error(error.message); process.exit(1); });
 }

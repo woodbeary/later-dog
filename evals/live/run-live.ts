@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import type { Step } from "../types.ts";
 import type { WorldContext } from "../runners/base-world.ts";
 import type { WorldSnapshot } from "../scorers/snapshot.ts";
@@ -227,6 +227,6 @@ export async function runLiveMain(args: string[]): Promise<number> {
   return scenariosPass && thresholds.pass ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   process.exitCode = await runLiveMain(process.argv.slice(2));
 }

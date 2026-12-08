@@ -129,7 +129,7 @@ async function lockedSync(action: string, path: string, state: string, input: st
   process.stdout.write(JSON.stringify(result) + "\n");
 }
 
-if (process.argv[1] === entry)
+if (import.meta.main)
   void main().catch((e: Error) => {
     console.error(e.message);
     process.exitCode = e instanceof FolderGone ? FOLDER_GONE_EXIT : 1;

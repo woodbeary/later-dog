@@ -2,7 +2,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { selectCiScope } from "./ci-scope.mjs";
 import { BASE, gateSteps, judgeStep, readReport, runStep } from "./merge-gate.mjs";
 import { loadShardWeights, planShards } from "./testing/duration-sequencer.ts";
@@ -359,7 +358,7 @@ async function main() {
   process.exit(outcome.code);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(`pr-check: ${error instanceof Error ? error.stack : String(error)}`);
     process.exit(1);

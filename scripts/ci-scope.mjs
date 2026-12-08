@@ -1,7 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 export function selectCiScope(files) {
   let runtime = false;
@@ -19,7 +17,7 @@ export function selectCiScope(files) {
 const ALL_OS = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR_OS = ["ubuntu-latest", "windows-latest"];
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   let scope = { runtime: true };
   let vitestOs = ALL_OS;
   if (process.env.GITHUB_EVENT_NAME === "pull_request") {

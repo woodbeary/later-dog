@@ -513,6 +513,19 @@ export class SecureForms {
     return closed;
   }
 
+  answeredEarlier(botId: string, threadId: string, messageIds: readonly string[]): number {
+    const owner = this.host.inThread(botId, threadId);
+    if (!owner || owner.group) return 0;
+    let closed = 0;
+    for (const messageId of messageIds) {
+      const card = this.find(botId, threadId, messageId);
+      if (card?.status !== "open") continue;
+      this.setAside(threadId, messageId, card, "replied");
+      closed += 1;
+    }
+    return closed;
+  }
+
   private setAside(threadId: string, messageId: string, card: SecureFormCardData, status: SecureFormSetAside): SecureFormCardData {
     const key = formKey(threadId, messageId);
     this.drop(key);

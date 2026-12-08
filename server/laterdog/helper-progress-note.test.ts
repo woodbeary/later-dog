@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NativeActor, NativeObservation } from "../../shared/native-runs.ts";
-import { helperNoteAge, helperNoteLine } from "../../shared/native-run-selectors.ts";
+import { helperNoteAge, helperNoteLine } from "../../shared/helper-note.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { HELPER_NOTE_LIMIT, helperNoteOf, helperNoteText } from "./helper-progress-note.ts";
 import { NativeRunProjector } from "./native-run-projector.ts";

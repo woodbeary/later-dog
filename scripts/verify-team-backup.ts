@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { pathToFileURL } from "node:url";
 import { launchVerificationServer, runControlLaterDog } from "./control-laterdog.ts";
 import { request } from "./mcp-server.ts";
 import { parseTeamBackup } from "../shared/team-backup.ts";
@@ -92,7 +91,7 @@ export async function verifyTeamBackup(report: (event: unknown) => void = () => 
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   verifyTeamBackup((event) => console.log(JSON.stringify(event))).catch((error) => {
     console.error(error);
     process.exitCode = 1;
