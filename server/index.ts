@@ -133,6 +133,7 @@ import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { bindDiagnostics } from "./laterdog/diagnostics-journal.ts";
+import { noteLeftRunning } from "./laterdog/left-running.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
 import { TurnRecords } from "./laterdog/turn-record.ts";
@@ -17021,6 +17022,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           screen,
           screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
+          leftRunning: found => noteLeftRunning(found, { botId: internalSender.id, threadId: internalCapability.threadId }),
         }) });
       }
       if (method === "GET" && path === "/api/internal/shared-computers" && lendingEnabled()) {

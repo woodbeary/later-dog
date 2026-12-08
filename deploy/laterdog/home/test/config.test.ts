@@ -1,8 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { FROZEN_HOME_IMAGES } from "../../../../scripts/home-builds.mjs";
 
 const here = new URL("../", import.meta.url);
 const OWNER = "7eaec07f-4e74-4682-81c2-d3bf10549606";
+const CLOUD_HOME_FILES = ["wrangler.jsonc", "wrangler.production.json", "wrangler.test.json"];
+
+interface ContainerEntry {
+  class_name: string;
+  image?: string;
+  scheduling_policy?: string;
+  images?: Record<string, Record<string, unknown>>;
+}
 
 function config(name: string) {
   return JSON.parse(readFileSync(new URL(name, here), "utf8"));
@@ -16,17 +25,20 @@ describe.each(["wrangler.jsonc", "wrangler.production.json", "wrangler.bootstrap
     expect(container("CloudHomeHost")).toMatchObject({ instance_type: "standard-1", max_instances: 400 });
     expect(container("CloudHomeHostLarge")).toMatchObject({ instance_type: "standard-4", max_instances: 10 });
     expect(container("CloudHomeHostLarge").image_build_context).toBe(container("CloudHomeHost").image_build_context);
-    expect(worker.containers).toHaveLength(2);
+    expect(worker.containers.filter((entry: ContainerEntry) => entry.scheduling_policy !== "durable_object")).toHaveLength(2);
   });
 
-  it("binds both classes as SQLite Durable Objects", () => {
+  it("binds every home class as a SQLite Durable Object", () => {
+    const cloud = CLOUD_HOME_FILES.includes(name);
     expect(worker.durable_objects.bindings).toEqual([
       { name: "HOMES", class_name: "CloudHomeHost" },
       { name: "HOMES_LARGE", class_name: "CloudHomeHostLarge" },
+      ...(cloud ? [{ name: "CLOUD_HOMES", class_name: "CloudHome" }] : []),
     ]);
     expect(worker.exports).toEqual({
       CloudHomeHost: { type: "durable-object", storage: "sqlite" },
       CloudHomeHostLarge: { type: "durable-object", storage: "sqlite" },
+      ...(cloud ? { CloudHome: { type: "durable-object", storage: "sqlite" } } : {}),
     });
     expect(worker.migrations).toBeUndefined();
   });
@@ -98,5 +110,38 @@ describe("wrangler.production.json dev code", () => {
 describe("wrangler.test.json dev code", () => {
   it("runs server code pushed for testing", () => {
     expect(config("wrangler.test.json").vars.DEV_CODE).toBe("1");
+  });
+});
+
+describe.each(CLOUD_HOME_FILES)("%s CloudHome", (name) => {
+  const worker = config(name);
+  const entry = worker.containers.find((candidate: ContainerEntry) => candidate.class_name === "CloudHome");
+
+  it("runs beside its Durable Object, which picks the image and the size each time it starts a home", () => {
+    expect(entry.scheduling_policy).toBe("durable_object");
+    expect(Object.keys(entry.images)).toEqual(["home"]);
+    for (const centrally of ["image", "instance_type", "max_instances", "constraints", "rollout_kind"]) expect(entry).not.toHaveProperty(centrally);
+  });
+
+  it("moves no account onto it, and keeps the person's own away time, until a deploy names them", () => {
+    expect(worker.vars.CLOUD_HOME_ACCOUNTS).toBe("");
+    expect(worker.vars.HOME_PERSON_AWAY_MS).toBe("");
+  });
+});
+
+describe("CloudHome images", () => {
+  const entry = (name: string) => config(name).containers.find((candidate: ContainerEntry) => candidate.class_name === "CloudHome");
+
+  it("builds production's image on Cloudflare from the repository, through the generated Dockerfile", () => {
+    expect(entry("wrangler.production.json").images.home).toEqual({ dockerfile: "./.builds/Dockerfile", build_context: "../../.." });
+  });
+
+  it("starts test homes on a digest-pinned image, so a test deploy builds nothing", () => {
+    expect(entry("wrangler.test.json").images.home.image).toMatch(/^registry\.cloudflare\.com\/[a-f0-9]{32}\/[a-z0-9-]+@sha256:[a-f0-9]{64}$/);
+  });
+
+  it.each(["wrangler.production.json", "wrangler.test.json"])("keeps the old computers in %s on the images a Builds deploy checks, so it rolls none of them", (name) => {
+    const old = config(name).containers.filter((candidate: ContainerEntry) => candidate.scheduling_policy !== "durable_object");
+    expect(Object.fromEntries(old.map((candidate: ContainerEntry) => [candidate.class_name, candidate.image]))).toEqual(FROZEN_HOME_IMAGES);
   });
 });

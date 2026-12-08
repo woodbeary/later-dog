@@ -6,7 +6,7 @@ import { PAGE_FIRST_PROMPT } from "./laterdog/page-tools.ts";
 import { isTimeZone } from "./laterdog/time-zone.ts";
 import { askFirstRules } from "../shared/ask-first.ts";
 import { volatileSectionsOf, type VolatileSection } from "./laterdog/volatile-sections.ts";
-import { REPLY_STYLE, type GuidanceEngine } from "./laterdog/dog-guidance.ts";
+import { KEEP_SERVING, REPLY_STYLE, type GuidanceEngine } from "./laterdog/dog-guidance.ts";
 import { renderStable, withProposalResults } from "./laterdog/prompt-layout.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 
@@ -82,7 +82,7 @@ const COMPUTER_PARAGRAPH: Record<ComputerPromptKind, string> = {
 
 export function computerPrompt(kind: ComputerPromptKind | null, options: { pageTools?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + (kind === "box" ? (options.pageTools ? PAGE_FIRST_PROMPT : "") + SECURE_FORM_PROMPT : SIGN_IN_PROMPT);
+  return COMPUTER_PARAGRAPH[kind] + (kind === "box" ? KEEP_SERVING + (options.pageTools ? PAGE_FIRST_PROMPT : "") + SECURE_FORM_PROMPT : SIGN_IN_PROMPT);
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on later.dog in the cloud, not on their own computer";

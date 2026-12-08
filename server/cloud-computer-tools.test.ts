@@ -10,6 +10,7 @@ let server: Server;
 let tools: typeof import("./cloud-computer-tools.ts");
 let holdCommand = false;
 let commandReply: Record<string, unknown> = {};
+let replyTo: ((command: string) => Record<string, unknown>) | undefined;
 let commandStarted: (() => void) | undefined;
 const calls: Array<{ path: string; body: any; authorization?: string }> = [];
 const cfg: AppConfig = { box: { token: "synthetic-box-key" } } as AppConfig;
@@ -22,7 +23,7 @@ beforeAll(async () => {
     calls.push({ path, body: body ? JSON.parse(body) : null, authorization: req.headers.authorization });
     if (path.endsWith("/commands")) {
       commandStarted?.();
-      if (!holdCommand) res.end(JSON.stringify(commandReply));
+      if (!holdCommand) res.end(JSON.stringify(replyTo ? replyTo(JSON.parse(body).command) : commandReply));
       return;
     }
     if (path.includes("/artifacts?")) { res.end(Buffer.from(jpeg, "base64")); return; }
@@ -35,7 +36,7 @@ beforeAll(async () => {
   vi.stubEnv("LATERDOG_CLOUD_BOAT_TOKEN", undefined);
   tools = await import("./cloud-computer-tools.ts");
 });
-beforeEach(() => { calls.length = 0; holdCommand = false; commandStarted = undefined; commandReply = { exitCode: 0, stdout: "captured", stderr: "" }; });
+beforeEach(() => { calls.length = 0; holdCommand = false; commandStarted = undefined; replyTo = undefined; commandReply = { exitCode: 0, stdout: "captured", stderr: "" }; });
 afterAll(async () => { vi.unstubAllEnvs(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
 
 const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } = { held: false }, signal = new AbortController().signal, secureForms?: SecureFormDesk) => {
@@ -49,6 +50,69 @@ const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } =
   });
   return { done, gated: () => gated, checks: () => checks };
 };
+
+describe("an exec command that leaves something running", () => {
+  const markOf = (command: string) => /LATERDOG_EXEC_MARK=([0-9a-f]+)/.exec(command)?.[1] ?? "";
+  const leaving = (exitCode: number, stderr = "") => (command: string) => {
+    const mark = markOf(command);
+    return { exitCode, stdout: "The new quiz is up\n", stderr: `${stderr}\n@@laterdog-left-running ${mark}@@\n4242\tpython3 arena.py serve\n4250\tcloudflared tunnel --url http://localhost:8000\n@@laterdog-left-running-end ${mark}@@\n` };
+  };
+  const call = (args: Record<string, unknown>, found: unknown[] = []) => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: args } }, {
+    cfg, boxId: () => "bx_23456789", signal: new AbortController().signal,
+    gate: async () => ({ held: false }), assertActive: () => {},
+    leftRunning: (entry) => { found.push(entry); },
+  }) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+
+  it("watches every exec command with its own mark and keeps the dog's command inside it", async () => {
+    await call({ command: "cd ~/designarena && python3 arena.py up" });
+    await call({ command: "true" });
+    const [first, second] = calls.map((entry) => entry.body.command as string);
+    expect(first).toContain("cd ~/designarena && python3 arena.py up");
+    expect(first).toContain("exit $ld_rc");
+    expect(markOf(first)).toMatch(/^[0-9a-f]{12}$/);
+    expect(markOf(second)).not.toBe(markOf(first));
+  });
+
+  it("tells the dog what was left running, keeps the exit code and the command's own output, and reports it once", async () => {
+    replyTo = leaving(0, "starting");
+    const found: Array<{ via: string; computer: string; command: string; processes: unknown[] }> = [];
+    const result = await call({ command: "cd ~/designarena && python3 arena.py up" }, found);
+    expect(result.isError).toBe(false);
+    const shown = JSON.parse(result.content[0].text);
+    expect(shown).toMatchObject({ ok: true, exitCode: 0, stdout: "The new quiz is up\n", stderr: "starting" });
+    expect(shown.left_running).toContain("python3 arena.py serve (pid 4242); cloudflared tunnel --url http://localhost:8000 (pid 4250)");
+    expect(shown.left_running).toContain("run_on_computer");
+    expect(found).toEqual([{ via: "exec", computer: "bx_23456789", command: "cd ~/designarena && python3 arena.py up", processes: [{ pid: 4242, command: "python3 arena.py serve" }, { pid: 4250, command: "cloudflared tunnel --url http://localhost:8000" }] }]);
+  });
+
+  it("keeps a failing exit code when something was left running", async () => {
+    replyTo = leaving(3);
+    const result = await call({ command: "./start.sh" });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ ok: false, exitCode: 3, stderr: "" });
+  });
+
+  it("adds nothing when nothing was left running", async () => {
+    commandReply = { exitCode: 0, stdout: "hi\n", stderr: "" };
+    const found: unknown[] = [];
+    const result = await call({ command: "echo hi" }, found);
+    expect(JSON.parse(result.content[0].text)).toEqual({ ok: true, exitCode: 0, stdout: "hi\n", stderr: "" });
+    expect(found).toEqual([]);
+  });
+
+  it("leaves commands on a screen the home runs itself unwatched", async () => {
+    const seen: string[] = [];
+    await tools.runCloudComputerTool(cfg, "fixture", "exec", { command: "echo hi" }, new AbortController().signal, undefined, undefined, async (command) => { seen.push(command); return { ok: true, exitCode: 0, stdout: "", stderr: "" }; });
+    expect(seen).toEqual(["echo hi"]);
+  });
+
+  it("says no word about nohup or starting work in the background", () => {
+    const exec = tools.CLOUD_COMPUTER_TOOLS.find((entry) => entry.name === "exec")!.description;
+    expect(exec).not.toMatch(/nohup|in the background \(/);
+    expect(exec).toContain("Something that must keep running after the call (a server, tunnel, watcher or preview link) goes through run_on_computer, which keeps the computer awake while it runs");
+    expect(exec).toContain("what an exec command leaves running stops when the computer sleeps");
+  });
+});
 
 describe("cloud computer tools", () => {
   it("lists the same fifteen tools for every engine", async () => {

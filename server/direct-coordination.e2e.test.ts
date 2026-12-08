@@ -324,14 +324,17 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
     { reply: "It is documented" },
   ] };
   f.save();
-  const send = async (text: string) => {
+  const turnsOf = (botId: string) => f.evidence().filter((turn: any) => turn.botId === botId).length;
+  const send = async (text: string, round: number) => {
     await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", text);
+    await expect.poll(() => ({ lead: turnsOf(f.lead.id), chief: turnsOf(f.chief.id) }), { timeout: 30_000 })
+      .toEqual({ lead: round, chief: round * 2 });
     expect((await f.wait()).status).toBe("settled");
   };
   const leadTasks = async () => (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id).tasks;
-  await send("Ask Engineering to build the CSV export.");
-  await send("Now ask them to add the header row.");
-  await send("Now ask them to document it.");
+  await send("Ask Engineering to build the CSV export.", 1);
+  await send("Now ask them to add the header row.", 2);
+  await send("Now ask them to document it.", 3);
   const main = f.lead.activeTaskId;
   const tasks = await leadTasks();
   expect(tasks).toHaveLength(1);

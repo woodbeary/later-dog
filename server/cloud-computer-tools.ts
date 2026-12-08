@@ -10,8 +10,9 @@ import type { TabListing, TabWatch } from "./laterdog/tab-keeper.ts";
 import { fillSecureField, parseSecureFormInput, SECURE_FORM_TOOLS, secureFormRequestedText, type SecureFormDesk } from "./laterdog/secure-form.ts";
 import type { SecureFormResult } from "../shared/secure-form.ts";
 import { imageFromOutput, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
-import { agentTab, OPEN_OPTIONS, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
+import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
+import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
 
 export type { RemoteExec };
@@ -33,7 +34,7 @@ export const CLOUD_COMPUTER_TOOLS = [
   tool("scroll", "Scroll at a point on the cloud desktop.", { x: coordinate, y: coordinate, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 30 } }, ["x", "y", "direction"]),
   RUN_ACTIONS_TOOL,
   tool("open_url", "Open an HTTP or HTTPS URL in your tab of the cloud computer's browser. Tabs you open close when your turn ends, except the one on screen.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
-  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes: start longer work in the background (for example with nohup) and check on it with short calls that do not begin with sleep; to wait for work, run it with run_on_computer and wait on its run_id. A file the person attached to the chat is copied to ~/attachments when a command names it. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
+  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes and is for commands that finish; check on work with short calls that do not begin with sleep, and to wait for work, run it with run_on_computer and wait on its run_id. Something that must keep running after the call (a server, tunnel, watcher or preview link) goes through run_on_computer, which keeps the computer awake while it runs; what an exec command leaves running stops when the computer sleeps. A file the person attached to the chat is copied to ~/attachments when a command names it. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
     command: { type: "string", minLength: 1, maxLength: 4000 },
     vault: VAULT_USES_SCHEMA,
     vault_capture: VAULT_CAPTURE_SCHEMA,
@@ -77,6 +78,7 @@ export async function runCloudComputerTool(
   ownExec?: RemoteExec,
   checkpoint?: () => Promise<string | null>,
   commandCwd?: string,
+  leftRunning?: (found: LeftRunning) => void,
 ): Promise<CloudComputerResult> {
   const exec: RemoteExec = ownExec ?? ((command, abort) => runCommand(cfg, boxId, isolatedRemoteCommand(command), { signal: abort }));
   const fullSize = !ownExec && !servedByComputers(boxId);
@@ -135,8 +137,21 @@ export async function runCloudComputerTool(
     case "open_url": command = openUrlCommand(String(a.url), tabs ? choose(tabs) : undefined, a.new_tab === true); break;
     case "exec": {
       command = commandCwd ? "cd -- " + quote(commandCwd) + " || exit 1\n" + String(a.command) : String(a.command);
-      if (a.vault === undefined && a.vault_capture === undefined) break;
-      return execWithVault((wrapped, abort) => ownExec ? ownExec(wrapped, abort) : runCommand(cfg, boxId, isolatedRemoteCommand(wrapped), { signal: abort }), { ...a, command }, signal, vault);
+      const run = async (wrapped: string, abort: AbortSignal): Promise<ExecResult & { left_running?: string }> => {
+        if (ownExec) return ownExec(wrapped, abort);
+        const mark = newExecMark();
+        const raw = await runCommand(cfg, boxId, isolatedRemoteCommand(watchLeftRunning(wrapped, mark)), { signal: abort });
+        const left = takeLeftRunning(raw.stderr, mark);
+        if (!left.processes.length) return raw;
+        leftRunning?.({ via: "exec", computer: boxId, command: String(a.command), processes: left.processes });
+        return { ...raw, stderr: left.stderr, left_running: leftRunningNote(left.processes) };
+      };
+      if (a.vault === undefined && a.vault_capture === undefined) {
+        const raw = await run(command, signal);
+        signal.throwIfAborted();
+        return { isError: !raw.ok, content: [{ type: "text", text: JSON.stringify(raw) }] };
+      }
+      return execWithVault(run, { ...a, command }, signal, vault);
     }
     default: return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool." }] };
   }
@@ -215,6 +230,7 @@ export async function cloudComputerRpc(
     screen?: RemoteExec;
     screenCommands?: boolean;
     screenGate?(): Promise<{ held: boolean; blockedReason?: string }>;
+    leftRunning?(found: LeftRunning): void;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   if (request?.method === "tools/list") {
@@ -271,7 +287,7 @@ export async function cloudComputerRpc(
   try {
     if (folder) deps.assertActive();
     const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
-      onScreen ? undefined : deps.tabs?.(boxId, params.name as string), deps.vault, onScreen, checkpoint, folder?.cwd);
+      onScreen ? undefined : deps.tabs?.(boxId, params.name as string), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning);
     deps.assertActive();
     return result;
   } finally {

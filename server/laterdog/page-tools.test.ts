@@ -75,7 +75,7 @@ describe("page tools on the cloud computer's own browser", () => {
 
   it("tell a dog to read the page first only while the switch is on, and leave the instructions byte for byte otherwise", () => {
     const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-    expect(sha(computerPrompt("box"))).toBe("0c6978f3aa34968697f9d99806c34f1be4d70acedec689e00f2867d07f5507da");
+    expect(sha(computerPrompt("box"))).toBe("cc15c6ce550eae8424cf4d3ddbc44b8176e2f34743b90eba365df207b41fbf5d");
     expect(computerPrompt("box", { pageTools: false })).toBe(computerPrompt("box"));
     expect(computerPrompt("local", { pageTools: true })).toBe(computerPrompt("local"));
     const steered = computerPrompt("box", { pageTools: true });
