@@ -148,7 +148,7 @@ export async function main(env = process.env) {
   return new Promise((resolve) => child.on("exit", (code) => resolve(code ?? 1)));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   main().then((code) => process.exit(code), (error) => {
     process.stderr.write(`home builds: ${error.message}\n`);
     process.exit(1);
