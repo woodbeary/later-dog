@@ -11,6 +11,8 @@ describe("detached jobs", () => {
     const start = detachedJobStart("0a1b2c3d", "echo hi");
     expect(start).toContain('exec 9> "$HOME/runs/.logs/0a1b2c3d.lock"');
     expect(start).toContain('> "$HOME/runs/.logs/0a1b2c3d.pgid"');
+    expect(start).toContain(`printf '%s\\n' 'echo hi' > "$HOME/runs/.logs/0a1b2c3d.command"`);
+    expect(start).toContain('( . "$HOME/runs/.logs/0a1b2c3d.command" )');
     expect(start).toContain("setsid nohup bash -lc");
     expect(detachedJobState("0a1b2c3d")).toBe('cat "$HOME/runs/.logs/0a1b2c3d.exit" 2>/dev/null || echo running');
     expect(() => detachedJobStart("../x", "true")).toThrow(/8 lowercase hex/);
