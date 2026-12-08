@@ -15,7 +15,6 @@ import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { transcriptRowShown } from "@/lib/room-activity";
-import { normalizeState } from "@/lib/mascot";
 import { groupResponseHint, jevRoomRoutingOn } from "@/lib/group-routing";
 import { CitationSelectionToolbar } from "./CitationUI";
 import { Composer } from "./Composer";
@@ -174,7 +173,7 @@ export function GroupView({ group }: { group: Group }) {
         title={`${b.name}${busy ? " — working…" : ""}`}
         className="relative inline-flex rounded-full"
       >
-        <BotAvatar bot={b} state={busy ? "thinking" : normalizeState(b.mascotExpression) ?? "happy"} size={24} animated={busy} />
+        <BotAvatar bot={b} state={busy ? "thinking" : "idle"} size={24} animated={busy} />
         {busy && showPlace && (
           <span
             className="absolute -right-1 -top-1 flex size-3.5 items-center justify-center rounded-full border border-app bg-accent text-accent-ink"

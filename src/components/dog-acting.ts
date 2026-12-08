@@ -55,6 +55,12 @@ const winkAtYou = act(
   blink(550, 380, 1),
 );
 
+const hopForYou = act(
+  hop(0, 520, 8, 0.12),
+  hop(560, 480, 6, 0.1),
+  pose(0, 1100, { open: 0.1, mouth: 0.2, earLift: 1.5 }, 150, 300),
+);
+
 const RUN_BASE: Partial<DogAct> = { pitch: -6, open: 0.12, earLeft: 6, earRight: 6, earLift: 0.6, browLeft: 0.8, browRight: 0.8 };
 
 const RUN_ACTS: readonly Act[] = [
@@ -380,6 +386,52 @@ export const PLANS: Record<DogMood, MoodPlan> = {
         wave(200, 900, "mouth", 0.3, 3, "steady"),
       ),
     ],
+  },
+  reply: {
+    cycle: 3600,
+    base: { pitch: -4, roll: 6, gazeY: -0.2, lid: -0.2, mouth: 0.3, earLeft: 8, earRight: 8, earLift: 0.6 },
+    entry: act(
+      hop(0, 600, 7, 0.1),
+      pose(0, 1000, { pitch: 10, gazeY: 0.9, open: 0.2, lid: 0.2, earLift: 2.2, mouth: 0.3 }, 120, 420),
+      wave(120, 500, "earLeft", 12, 2, "shake"),
+      wave(120, 500, "earRight", -12, 2, "shake"),
+    ),
+    acts: [
+      act(
+        wave(0, 1900, "pitch", 5, 10, "steady"),
+        wave(0, 1900, "lift", 1.2, 10, "steady"),
+        wave(0, 1900, "mouth", 0.2, 5, "steady"),
+        keys(0, 1900, "yaw", 0, -6, -3, 0, 3, 6, 0),
+        pose(1900, 950, { pitch: 16, gazeY: 1, open: 0.1, lid: 0.12, mouth: 0.22 }, 220, 320),
+        blink(2350, 200),
+      ),
+      act(
+        pose(0, 2100, { grow: 0.12, lid: -0.18, pitch: -5 }, 320, 400),
+        wave(250, 1600, "pitch", 4, 8, "steady"),
+        wave(250, 1600, "mouth", 0.16, 4, "steady"),
+      ),
+      act(
+        keys(0, 2300, "yaw", 0, -22, -11, 0, 11, 22, 0),
+        keys(0, 2300, "x", 0, -2.5, -1.2, 0, 1.2, 2.5, 0),
+        wave(0, 2300, "mouth", 0.14, 6, "steady"),
+        blink(1150, 200),
+      ),
+      act(
+        pose(0, 1700, { roll: 14, yaw: -8, pitch: 6, gazeX: -0.4, gazeY: 0.5, lid: -0.1 }, 260, 380),
+        wave(1100, 600, "mouth", 0.2, 2, "steady"),
+      ),
+      act(
+        wave(0, 1400, "lift", 5.5, 3, "steady"),
+        wave(0, 1400, "earLeft", 10, 3, "steady"),
+        wave(0, 1400, "earRight", 10, 3, "steady"),
+        pose(0, 1400, { mouth: 0.3, open: 0.08 }, 200, 300),
+      ),
+    ],
+  },
+  notify: {
+    cycle: 4400,
+    base: { pitch: 6, gazeY: 0.15, open: 0.1, mouth: 0.28, tongue: 0.4, earLeft: 10, earRight: 10, earLift: 1.2 },
+    acts: [hopForYou, curiousTilt, winkAtYou, lookAround],
   },
   ask: {
     cycle: 3000,

@@ -1,6 +1,6 @@
 import type { NativeRun } from "../../shared/native-runs";
 import type { WorkState } from "../../shared/work-state";
-import { ageWords, helpersLine, liveStep, sideJobsWords, stepPhrase, type LiveStep } from "../../shared/step-words";
+import { ageWords, helpersLine, sideJobsWords, stepNow, stepPhrase, type LiveStep } from "../../shared/step-words";
 import { t } from "./i18n";
 import type { LocaleKey } from "@/locales";
 import type { DogState } from "./mascot";
@@ -54,7 +54,7 @@ export function workLine({ working, run, step, work, sideJobs, now }: WorkLineIn
   if (waiting) return { kind: "waiting", text: t(waiting) };
   if (!working || (work && work.kind !== "running")) return null;
   if (heldBySideJobs(run, sideJobs)) return { kind: "waiting", text: t("workLine.sideJobs", { sideJobs: sideJobsWords(sideJobs) }) };
-  const current = liveStep(run) ?? step ?? null;
+  const current = stepNow(run, step);
   if (!current) return null;
   return {
     kind: "step",

@@ -61,10 +61,10 @@ export const SPARKS = {
 const HIDDEN = [0, 0, 0, 0, 0, 0, 0];
 
 const EAR_LEANS: Record<EarKind, Partial<Record<DogMood, readonly [rotation: number, y: number]>>> = {
-  floppy: { listen: [14, -1], alert: [14, -1], ask: [14, -1], search: [14, -1], run: [14, -1], retry: [14, -1], look: [14, -1], team: [9, 0], think: [18, 0], happy: [9, 0], work: [4, 0], read: [4, 0], write: [4, 0], edit: [4, 0], use: [6, 0], sleep: [-8, 1.5], sad: [-8, 1.5], angry: [-12, 0], wait: [-4, 0] },
-  upright: { listen: [3, -1.5], alert: [3, -1.5], ask: [3, -1.5], search: [3, -1.5], run: [3, -1.5], retry: [3, -1.5], look: [3, -1.5], think: [-10, 0], happy: [-5, 0], team: [-5, 0], sleep: [-24, 2], sad: [-24, 2], angry: [-30, 1], wait: [-6, 0] },
-  fold: { listen: [10, -0.5], alert: [10, -0.5], ask: [10, -0.5], search: [10, -0.5], run: [10, -0.5], retry: [10, -0.5], look: [10, -0.5], team: [10, -0.5], happy: [10, -0.5], sleep: [-12, 1], sad: [-12, 1], angry: [-12, 1], wait: [-4, 0] },
-  puff: { listen: [6, -1], alert: [6, -1], ask: [6, -1], search: [6, -1], run: [6, -1], retry: [6, -1], look: [6, -1], team: [6, -1], happy: [6, -1], sleep: [-4, 2], sad: [-4, 2], wait: [-4, 0] },
+  floppy: { listen: [14, -1], alert: [14, -1], notify: [14, -1], ask: [14, -1], search: [14, -1], run: [14, -1], retry: [14, -1], look: [14, -1], team: [9, 0], reply: [9, 0], think: [18, 0], happy: [9, 0], work: [4, 0], read: [4, 0], write: [4, 0], edit: [4, 0], use: [6, 0], sleep: [-8, 1.5], sad: [-8, 1.5], angry: [-12, 0], wait: [-4, 0] },
+  upright: { listen: [3, -1.5], alert: [3, -1.5], notify: [3, -1.5], ask: [3, -1.5], search: [3, -1.5], run: [3, -1.5], retry: [3, -1.5], look: [3, -1.5], think: [-10, 0], happy: [-5, 0], team: [-5, 0], reply: [-5, 0], sleep: [-24, 2], sad: [-24, 2], angry: [-30, 1], wait: [-6, 0] },
+  fold: { listen: [10, -0.5], alert: [10, -0.5], notify: [10, -0.5], ask: [10, -0.5], search: [10, -0.5], run: [10, -0.5], retry: [10, -0.5], look: [10, -0.5], team: [10, -0.5], reply: [10, -0.5], happy: [10, -0.5], sleep: [-12, 1], sad: [-12, 1], angry: [-12, 1], wait: [-4, 0] },
+  puff: { listen: [6, -1], alert: [6, -1], notify: [6, -1], ask: [6, -1], search: [6, -1], run: [6, -1], retry: [6, -1], look: [6, -1], team: [6, -1], reply: [6, -1], happy: [6, -1], sleep: [-4, 2], sad: [-4, 2], wait: [-4, 0] },
 };
 
 export function earBase(kind: EarKind, mood: DogMood, right: boolean): DogPose {

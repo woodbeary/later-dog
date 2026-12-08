@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { NativeRun } from "./native-runs.ts";
 import {
   activityKindOfTool, ageWords, foldSentence, goingWords, helpersLine, lastMovedWords, liveStep, outcomeKindOfTool,
-  sideJobsStillGoing, sideJobsWords, stepLabel, stepPhrase, stepTime, type ActivityKind, type OutcomeKind,
+  sideJobsStillGoing, sideJobsWords, stepLabel, stepNow, stepPhrase, stepTime, type ActivityKind, type LiveStep, type OutcomeKind,
 } from "./step-words.ts";
 
 describe("tool names", () => {
@@ -73,6 +73,7 @@ describe("live phrases", () => {
     ["computer", ["Looking at the screen", "Taking a look", "Clicking around"]],
     ["team", ["Checking in with the others"]],
     ["working", ["Working on it"]],
+    ["replying", ["Writing back", "Typing a reply"]],
   ] as Array<[ActivityKind, string[]]>)("draws %s phrases only from its own list", (kind, phrases) => {
     const seen = new Set(Array.from({ length: 60 }, (_, index) => stepPhrase(kind, `step-${index}`)));
     expect([...seen].sort()).toEqual([...phrases].sort());
@@ -268,5 +269,27 @@ describe("the live step", () => {
     expect(liveStep(run({ lastActivityAt: 7_000, revision: 9 }))?.id).toBe(between!.id);
     expect(liveStep(run({ lastActivityAt: 9_000, activityCount: 5 }))?.id).toBe("run-1:thinking:5");
     expect(liveStep(run())).toEqual({ id: "run-1:thinking:4", kind: "thinking", startedAt: 1_000, lastActivityAt: 1_000 });
+  });
+});
+
+describe("the step to show", () => {
+  const run = { id: "run-1", observation: "live", startedAt: 100, lastActivityAt: 400, activityCount: 3 } as NativeRun;
+  const reading = { ...run, currentActivity: { id: "read-1", actorId: "parent", kind: "tool", label: "Read", state: "running", startedAt: 300 } } as NativeRun;
+  const replying: LiveStep = { id: "reply:chat:500", kind: "replying", startedAt: 500, lastActivityAt: 500 };
+  const homeReading: LiveStep = { id: "read-0", kind: "reading", startedAt: 200, lastActivityAt: 200 };
+
+  it("takes the home's word that the dog is replying, since a run cannot see a reply being typed", () => {
+    expect(liveStep(run)?.kind).toBe("thinking");
+    expect(stepNow(run, replying)).toBe(replying);
+    expect(stepNow(reading, replying)).toBe(replying);
+    expect(stepNow(undefined, replying)).toBe(replying);
+  });
+
+  it("otherwise reads the run first and the home's step after it, as before", () => {
+    expect(stepNow(reading, homeReading)).toEqual(liveStep(reading));
+    expect(stepNow(run, homeReading)?.kind).toBe("thinking");
+    expect(stepNow(undefined, homeReading)).toBe(homeReading);
+    expect(stepNow(undefined, null)).toBeNull();
+    expect(stepNow(undefined, undefined)).toBeNull();
   });
 });

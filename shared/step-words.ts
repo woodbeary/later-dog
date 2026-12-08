@@ -1,6 +1,6 @@
 import type { NativeRun } from "./native-runs.ts";
 
-export type ActivityKind = "thinking" | "reading" | "writing" | "editing" | "running" | "searching" | "web" | "page" | "screen" | "computer" | "team" | "working";
+export type ActivityKind = "thinking" | "reading" | "writing" | "editing" | "running" | "searching" | "web" | "page" | "screen" | "computer" | "team" | "working" | "replying";
 export type OutcomeKind = "edit" | "command" | "check" | "cloud" | "read" | "wrote" | "search" | "chats" | "web" | "page" | "open" | "screen" | "computer" | "team" | "phone" | "delete" | "dog" | "note" | "help" | "plan" | "tool";
 export interface LiveStep { id: string; kind: ActivityKind; startedAt: number; lastActivityAt: number }
 
@@ -47,6 +47,7 @@ const PHRASES: Record<ActivityKind, string[]> = {
   computer: LOOKING_AT,
   team: ["Checking in with the others"],
   working: ["Working on it"],
+  replying: ["Writing back", "Typing a reply"],
 };
 
 interface Told { single: string; many: string }
@@ -220,6 +221,10 @@ export function stepTime(startedAt: number, now: number): string {
   weekAgo.setDate(weekAgo.getDate() - 6);
   if (day < today && day >= weekAgo.getTime()) return `${DAYS[start.getDay()]!} ${clock}`;
   return `${MONTHS[start.getMonth()]!} ${start.getDate()} ${clock}`;
+}
+
+export function stepNow(run: NativeRun | undefined, reported: LiveStep | null | undefined): LiveStep | null {
+  return reported?.kind === "replying" ? reported : liveStep(run) ?? reported ?? null;
 }
 
 export function liveStep(run: NativeRun | undefined): LiveStep | null {

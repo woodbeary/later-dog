@@ -6,6 +6,12 @@ export const LIVE_STEP_THROTTLE_MS = 5_000;
 
 interface Sent { step: LiveStep; at: number }
 
+export type ReplyingSince = (threadId: string) => number | undefined;
+
+export function replyingStep(threadId: string, since: number): LiveStep {
+  return { id: `reply:${threadId}:${since}`, kind: "replying", startedAt: since, lastActivityAt: since };
+}
+
 const same = (a: LiveStep | null, b: LiveStep | null): boolean =>
   a === b || Boolean(a && b && a.id === b.id && a.kind === b.kind && a.startedAt === b.startedAt && a.lastActivityAt === b.lastActivityAt);
 
@@ -13,14 +19,21 @@ export class LiveSteps {
   private readonly sent = new Map<string, Sent>();
   private readonly runOf: (threadId: string) => NativeRun | undefined;
   private readonly now: () => number;
+  private readonly replyingSince: ReplyingSince;
 
-  constructor(runOf: (threadId: string) => NativeRun | undefined, now: () => number = Date.now) {
+  constructor(runOf: (threadId: string) => NativeRun | undefined, now: () => number = Date.now, replyingSince: ReplyingSince = () => undefined) {
     this.runOf = runOf;
     this.now = now;
+    this.replyingSince = replyingSince;
+  }
+
+  private next(threadId: string): LiveStep | null {
+    const since = this.replyingSince(threadId);
+    return since === undefined ? liveStep(this.runOf(threadId)) : replyingStep(threadId, since);
   }
 
   step(threadId: string): LiveStep | null {
-    const next = liveStep(this.runOf(threadId));
+    const next = this.next(threadId);
     const last = this.sent.get(threadId);
     const at = this.now();
     if (last && !this.free(last, next, at)) return last.step;
@@ -30,7 +43,7 @@ export class LiveSteps {
   }
 
   due(threadId: string): boolean {
-    const next = liveStep(this.runOf(threadId));
+    const next = this.next(threadId);
     const last = this.sent.get(threadId);
     if (!last) return next !== null;
     return this.free(last, next, this.now()) && !same(last.step, next);
@@ -41,7 +54,7 @@ export class LiveSteps {
   }
 }
 
-export function liveStepsFrom(database: NativeRunDatabase, now?: () => number): LiveSteps {
+export function liveStepsFrom(database: NativeRunDatabase, now?: () => number, replyingSince?: ReplyingSince): LiveSteps {
   const runs = new NativeRunStore(database);
-  return new LiveSteps(threadId => runs.live(threadId)[0], now);
+  return new LiveSteps(threadId => runs.live(threadId)[0], now, replyingSince);
 }

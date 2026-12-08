@@ -62,7 +62,7 @@ import { sideJobCount } from "@/lib/work-line";
 import { WorkPanel } from "./WorkPanel";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { transcriptRowShown } from "@/lib/room-activity";
-import { restingStateForBot, turnState } from "@/lib/mascot";
+import { turnState } from "@/lib/mascot";
 import { liveActivity } from "@/lib/live-activity";
 import type { LiveStep } from "../../shared/step-words";
 import { peerLine, type PeerLine } from "@/lib/peer-message";
@@ -1157,7 +1157,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
             className={cn(CHATHEAD_PILL, "hover:bg-raised-hover")}
           >
             <span className="relative flex shrink-0">
-              <BotAvatar bot={bot} state={restingStateForBot(bot)} size={24} animated={false} />
+              <BotAvatar bot={bot} state="idle" size={24} animated={false} />
               <HeaderStatusDot bot={bot} />
             </span>
             <span className="min-w-0 truncate text-[14px] leading-5 font-medium text-ink">{bot.name}</span>

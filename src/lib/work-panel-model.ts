@@ -2,7 +2,7 @@ import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
 import { helperNoteLine } from "../../shared/helper-note";
-import { ageWords, goingWords, lastMovedWords, liveStep, outcomeKindOfTool, stepLabel, stepPhrase, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
+import { ageWords, goingWords, lastMovedWords, outcomeKindOfTool, stepLabel, stepNow, stepPhrase, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
 import { ofThisTurn } from "./work-line";
@@ -64,10 +64,10 @@ function ownActors(run: NativeRun): Set<string> | null {
   return roots.length ? new Set(roots) : null;
 }
 
-export function stepRows(run: NativeRun | undefined, activities: readonly NativeActivity[], now: number): { rows: StepRow[]; trimmed: boolean } {
+export function stepRows(run: NativeRun | undefined, activities: readonly NativeActivity[], now: number, reported: LiveStep | null = null): { rows: StepRow[]; trimmed: boolean } {
   if (!run) return { rows: [], trimmed: false };
   const own = ownActors(run);
-  const step = liveStep(run);
+  const step = stepNow(run, reported);
   const rows: StepRow[] = [];
   if (step) {
     const age = ageWords(now - step.startedAt);
