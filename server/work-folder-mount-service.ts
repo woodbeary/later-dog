@@ -45,7 +45,7 @@ async function main() {
   await permissions?.refresh();
   delete env.LATERDOG_CLOUD_BOOTSTRAP_SECRET;
   const names = new WorkFolderNamespace(layout, dataDir, visibleWorkspace(dataDir));
-  const open = (scope: FolderScope) => openGuestFolder(scope, async id => {
+  const open = (scope: FolderScope, signal?: AbortSignal) => openGuestFolder(scope, async id => {
     await permissions?.refresh();
     const projects = linkedProjects(layout, dataDir, scope, scope.owner);
     const grantFor = (s: FolderScope) => folderGrant(origin, secret, s, scope.owner, id);
@@ -56,7 +56,7 @@ async function main() {
         ...(scope.id === "loose" ? { aliases: visibleAliases(layout, scope.owner) } : {}),
       },
     };
-  }, syncComputerWorkFolder, say);
+  }, syncComputerWorkFolder, say, { signal });
   const storage = async (scope: FolderScope) => {
     const base = workFolderBaseUrl(origin, scope.owner, scope.id);
     const headers = { authorization: "Bearer " + await workFolderAuthority(secret, scope.owner, scope.id), "content-type": "application/json" };
