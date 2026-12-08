@@ -164,7 +164,7 @@ it("a command that finishes while the dog's long turn is still running is handed
 
   writeFileSync(runFile(), "");
   writeFileSync(gate(), "finish");
-  const reply = await until(async () => (await messages(bot.threadId)).find((row) => row.role === "bot" && row.kind === "text" && String(row.text ?? "").includes("+ steered:")),
+  const reply: any = await until(async () => (await messages(bot.threadId)).find((row) => row.role === "bot" && row.kind === "text" && String(row.text ?? "").includes("+ steered:")),
     Boolean, "the turn's reply carrying the handed-in result");
   expect(reply.text).toContain("A command you started on your cloud computer ended while you were working");
   expect(reply.text).toContain(`run_id "${runId}"`);
