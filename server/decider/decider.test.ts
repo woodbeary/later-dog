@@ -11,6 +11,7 @@ import { jevEndpoint, parseJevResponse } from "./jev.ts";
 import { KEY_CHECK_QUESTION, KEY_CHECK_STATE, RELAY_MAX_STATE_BYTES, relayAccepts } from "./relay.ts";
 import { ROOM_ROUTING_STATE_KEYS, roomRoutingRequest } from "./room-routing.ts";
 import type { DeciderJob, DeciderSeam } from "./types.ts";
+import { parseJsonLines } from "../testing/json-lines.ts";
 
 const KEY = "tsk_unit_secret_key_0123456789abcdef";
 const ON: AppConfig = { decider: { enabled: true, key: KEY, jobs: { roomRouting: true } } };
@@ -242,7 +243,7 @@ describe("the decision log", () => {
     expect(file).toMatch(/^\d{4}-\d{2}\.ndjson$/);
     if (process.platform !== "win32") expect(statSync(join(dir, file!)).mode & 0o777).toBe(0o600);
     const text = readFileSync(join(dir, file!), "utf8");
-    const rows = text.trim().split("\n").map((line) => JSON.parse(line));
+    const rows = parseJsonLines(text);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ seam: "roomRouting", provider: "jev", ok: true, choice: "theo", pTop: 0.94, inputTokens: 612 });
     expect(rows[0].margin).toBeCloseTo(0.88);

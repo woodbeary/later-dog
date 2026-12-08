@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { leasePortBlock } from "../testing/ports.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
@@ -47,7 +48,7 @@ describe.skipIf(process.platform === "win32")("what fills a chat's context windo
       return !bot.busy && bot.messages.filter((m: any) => m.role === "bot" && m.kind === "text").length > before;
     }, `the reply to "${text}"`);
   };
-  const asked = () => (existsSync(seen) ? readFileSync(seen, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const asked = () => (existsSync(seen) ? readJsonLines(seen) : []);
 
   beforeAll(async () => {
     chmodSync(FAKE_CLAUDE, 0o755);

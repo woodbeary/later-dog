@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { bindDiagnostics, flushDiagnostics } from "./diagnostics-journal.ts";
 import { leftRunningNote, leftRunningProbe, newExecMark, noteLeftRunning, processName, processNames, runLeftRunningNote, takeLeftRunning, watchLeftRunning } from "./left-running.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const MARK = "0123456789ab";
 const block = (mark: string, lines: string) => `\n@@laterdog-left-running ${mark}@@\n${lines}\n@@laterdog-left-running-end ${mark}@@\n`;
@@ -130,7 +131,7 @@ describe("the diagnostic", () => {
       bindDiagnostics(null);
     }
     const files = readdirSync(join(dataDir, "diagnostics"));
-    const entries = files.flatMap((file) => readFileSync(join(dataDir, "diagnostics", file), "utf8").trim().split("\n")).map((line) => JSON.parse(line));
+    const entries = files.flatMap((file) => readJsonLines(join(dataDir, "diagnostics", file)));
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
       source: "home", kind: "computer.left-running", botId: "heloc", threadId: "thread-1",

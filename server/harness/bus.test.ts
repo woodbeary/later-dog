@@ -6,6 +6,7 @@ import { EVENTS_DIR, ensureDirs } from "../config.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
 import { EventBus } from "./bus.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const testEvent = (over: Partial<RuntimeEvent> = {}): RuntimeEvent =>
   ({
@@ -62,10 +63,7 @@ describe("EventBus", () => {
     const bus = new EventBus();
     bus.publish(testEvent({ threadId: "log-me" }));
 
-    const logged = readFileSync(join(EVENTS_DIR, "log-me.ndjson"), "utf8")
-      .trim()
-      .split("\n")
-      .map((l) => JSON.parse(l));
+    const logged = readJsonLines(join(EVENTS_DIR, "log-me.ndjson"));
     expect(logged).toHaveLength(1);
     expect(logged[0].type).toBe("turn.started");
   });
@@ -195,7 +193,7 @@ describe("EventBus streamed text", () => {
   const delta = (text: string, over: Partial<RuntimeEvent> = {}): RuntimeEvent =>
     testEvent({ type: "content.delta", streamKind: "assistant_text", delta: text, turnId: "turn-1", ...over } as Partial<RuntimeEvent>);
   const logged = (threadId: string) =>
-    readFileSync(join(EVENTS_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line) as RuntimeEvent);
+    readJsonLines<RuntimeEvent>(join(EVENTS_DIR, `${threadId}.ndjson`));
   const summary = (events: RuntimeEvent[]) =>
     events.map((event) => (event.type === "content.delta" ? `${event.threadId}:${event.streamKind}:${event.delta}` : `${event.threadId}:${event.type}`));
 

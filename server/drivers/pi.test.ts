@@ -23,6 +23,7 @@ import {
   splitPiModel,
   updatePiModelCatalog,
 } from "./pi.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-pi-cli.ts");
 const MODELS_LINE =
@@ -296,12 +297,12 @@ describe("PiDriver catalog (fake CLI)", () => {
       config: { cli: FAKE_CLI, fullAuto: false },
     });
     try {
-      const startup = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const startup = readJsonLines(dump);
       expect(startup.some((entry) => entry.argv?.[0] === "update")).toBe(false);
 
       writeFileSync(dump, "");
       await instance.refreshModels?.();
-      const refresh = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const refresh = readJsonLines(dump);
       expect(refresh.map((entry) => entry.argv)).toEqual([
         ["update", "--models", "--no-approve"],
         ["--mode", "rpc", "--no-session"],
@@ -354,7 +355,7 @@ describe("PiDriver turns (fake CLI)", () => {
     const dump = join(dir, "rpc.jsonl");
     await create(undefined, { FAKE_PI_DUMP: dump });
     await expect(instance.adapter.sendTurn({ threadId: "missing-enforcement", text: "Must not reach a provider", toolScope: { allow: [] } })).rejects.toThrow(/tool selection.*enforcement/i);
-    const rows = readFileSync(dump, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const rows = readJsonLines(dump);
     expect(rows.some((row) => row.argv?.includes("-e"))).toBe(true);
     expect(rows.find((row) => row.argv?.includes("-e"))?.mcpConfig?.toolScope).toEqual({ allow: [] });
     expect(rows.some((row) => row.prompt !== undefined)).toBe(false);
@@ -426,10 +427,7 @@ describe("PiDriver turns (fake CLI)", () => {
     });
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
 
-    const rows = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { prompt?: { message?: string; images?: unknown[] } });
+    const rows = readJsonLines<{ prompt?: { message?: string; images?: unknown[] } }>(dump);
     expect(rows.find((row) => row.prompt)?.prompt).toEqual({
       message: "What is this?",
       images: [{ type: "image", data: base64, mimeType: "image/png" }],
@@ -467,8 +465,7 @@ describe("PiDriver turns (fake CLI)", () => {
     await create(undefined, { FAKE_PI_DUMP: dump });
     const threadId = "t-pi-prompt-split-" + randomUUID();
     const prompts = () =>
-      readFileSync(dump, "utf8").split("\n").filter(Boolean)
-        .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+      readJsonLines<{ prompt?: { message?: string } }>(dump)
         .filter((row) => row.prompt).map((row) => row.prompt!.message!);
     const send = async (text: string, volatile: string, cursor?: string) => {
       const { turnId } = await instance.adapter.sendTurn({
@@ -499,8 +496,7 @@ describe("PiDriver turns (fake CLI)", () => {
     await create("compaction", { FAKE_PI_DUMP: dump });
     const threadId = "t-pi-compaction-" + randomUUID();
     const prompts = () =>
-      readFileSync(dump, "utf8").split("\n").filter(Boolean)
-        .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+      readJsonLines<{ prompt?: { message?: string } }>(dump)
         .filter((row) => row.prompt).map((row) => row.prompt!.message!);
     const send = async (text: string, cursor?: string) => {
       const { turnId } = await instance.adapter.sendTurn({
@@ -528,8 +524,7 @@ describe("PiDriver turns (fake CLI)", () => {
     await create("compaction-recovery", { FAKE_PI_DUMP: dump });
     const threadId = "t-pi-compaction-recovery-" + randomUUID();
     const prompts = () =>
-      readFileSync(dump, "utf8").split("\n").filter(Boolean)
-        .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+      readJsonLines<{ prompt?: { message?: string } }>(dump)
         .filter((row) => row.prompt).map((row) => row.prompt!.message!);
     const send = async (text: string, cursor?: string) => {
       const { turnId } = await instance.adapter.sendTurn({
@@ -557,8 +552,7 @@ describe("PiDriver turns (fake CLI)", () => {
     await create("compaction-recovery-upstream", { FAKE_PI_DUMP: dump });
     const threadId = "t-pi-compaction-recovery-upstream-" + randomUUID();
     const prompts = () =>
-      readFileSync(dump, "utf8").split("\n").filter(Boolean)
-        .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+      readJsonLines<{ prompt?: { message?: string } }>(dump)
         .filter((row) => row.prompt).map((row) => row.prompt!.message!);
     const send = async (text: string, cursor?: string) => {
       const { turnId } = await instance.adapter.sendTurn({
@@ -599,8 +593,7 @@ describe("PiDriver turns (fake CLI)", () => {
       await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
       const session = recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId) as { sessionId: string };
       cursor ??= session.sessionId;
-      const row = readFileSync(dump, "utf8").split("\n").filter(Boolean)
-        .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+      const row = readJsonLines<{ prompt?: { message?: string } }>(dump)
         .filter((r) => r.prompt).at(-1);
       messages.push(row!.prompt!.message!);
     }
@@ -639,8 +632,7 @@ describe("PiDriver turns (fake CLI)", () => {
       resumeCursor: "/fake/pi-session-1.json",
     });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
-    const row = readFileSync(dump, "utf8").split("\n").filter(Boolean)
-      .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+    const row = readJsonLines<{ prompt?: { message?: string } }>(dump)
       .filter((r) => r.prompt).at(-1);
     expect(row?.prompt?.message).toBe("Standing rules.\n\nMemory: likes quiet hours.\n\nsecond");
   });
@@ -657,8 +649,7 @@ describe("PiDriver turns (fake CLI)", () => {
       systemVolatile: "Memory: likes quiet hours.",
     });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
-    const message = readFileSync(dump, "utf8").split("\n").filter(Boolean)
-      .map((line) => JSON.parse(line) as { prompt?: { message?: string } })
+    const message = readJsonLines<{ prompt?: { message?: string } }>(dump)
       .find((row) => row.prompt)?.prompt?.message;
     expect(message).toBe("Standing rules.\n\nMemory: likes quiet hours.\n\nbare");
   });
@@ -699,10 +690,7 @@ describe("PiDriver turns (fake CLI)", () => {
       effort: "high",
     });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
-    const levels = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { thinkingLevel?: string })
+    const levels = readJsonLines<{ thinkingLevel?: string }>(dump)
       .filter((record) => record.thinkingLevel !== undefined)
       .map((record) => record.thinkingLevel!);
     expect(levels).toEqual(["high"]);
@@ -716,10 +704,7 @@ describe("PiDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === none.turnId);
     const plain = await instance.adapter.sendTurn({ threadId: "t-plain", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === plain.turnId);
-    const levels = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { thinkingLevel?: string })
+    const levels = readJsonLines<{ thinkingLevel?: string }>(dump)
       .filter((record) => record.thinkingLevel !== undefined)
       .map((record) => record.thinkingLevel!);
     expect(levels).toEqual(["off"]);
@@ -746,10 +731,7 @@ describe("PiDriver turns (fake CLI)", () => {
       else process.env.XAI_API_KEY = savedXai;
     }
 
-    const rows = readFileSync(dump, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { argv: string[]; envConfigured: string[] });
+    const rows = readJsonLines<{ argv: string[]; envConfigured: string[] }>(dump);
     expect(rows.some((row) => row.argv.join(" ") === "--mode rpc --no-session")).toBe(true);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
@@ -776,10 +758,7 @@ describe("PiDriver turns (fake CLI)", () => {
     });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
 
-    const rows = readFileSync(dump, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { argv: string[]; mcpConfig?: { mcpServers?: Record<string, any> } | null });
+    const rows = readJsonLines<{ argv: string[]; mcpConfig?: { mcpServers?: Record<string, any> } | null }>(dump);
     const mcpRow = rows.find((r) => r.mcpConfig != null);
     expect(mcpRow).toBeTruthy();
 
@@ -920,10 +899,7 @@ describe("PiDriver turns (fake CLI)", () => {
     });
     expect(outcome).toBe("answered");
     await recorder.until((e) => e.type === "turn.completed");
-    const rows = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { uiResponse?: { id?: string; value?: string; cancelled?: boolean } });
+    const rows = readJsonLines<{ uiResponse?: { id?: string; value?: string; cancelled?: boolean } }>(dump);
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-select", value: "Green" });
   });
 
@@ -940,10 +916,7 @@ describe("PiDriver turns (fake CLI)", () => {
       message: "  Toronto  ",
     });
     await recorder.until((e) => e.type === "turn.completed");
-    const rows = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { uiResponse?: { id?: string; value?: string } });
+    const rows = readJsonLines<{ uiResponse?: { id?: string; value?: string } }>(dump);
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-input", value: "  Toronto  " });
   });
 
@@ -959,7 +932,7 @@ describe("PiDriver turns (fake CLI)", () => {
       behavior: "answer", message: `The user answered your questions.\n\nQ: Which color?\nA: ${label.trim().slice(0, 120)}`,
     });
     await recorder.until(e => e.type === "turn.completed");
-    const rows = readFileSync(dump, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+    const rows = readJsonLines(dump);
     expect(rows.find(row => row.uiResponse)?.uiResponse).toMatchObject(collision
       ? { id: "ask-select", cancelled: true } : { id: "ask-select", value: label });
   });
@@ -977,10 +950,7 @@ describe("PiDriver turns (fake CLI)", () => {
     const resolved = await recorder.until((e) => e.type === "request.resolved");
     expect(resolved).toMatchObject({ behavior: "deny", source: "user" });
     await recorder.until((e) => e.type === "turn.completed");
-    const rows = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { uiResponse?: { id?: string; cancelled?: boolean } });
+    const rows = readJsonLines<{ uiResponse?: { id?: string; cancelled?: boolean } }>(dump);
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-select", cancelled: true });
   });
 
@@ -996,10 +966,7 @@ describe("PiDriver turns (fake CLI)", () => {
       const resolved = await recorder.until((e) => e.type === "request.resolved" && e.requestId === opened.requestId);
       expect(resolved).toMatchObject({ behavior: "deny", source: "timeout" });
       await recorder.until((e) => e.type === "turn.completed");
-      const rows = readFileSync(dump, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as { uiResponse?: { id?: string; cancelled?: boolean } });
+      const rows = readJsonLines<{ uiResponse?: { id?: string; cancelled?: boolean } }>(dump);
       expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-select", cancelled: true });
     } finally {
       vi.useRealTimers();
@@ -1052,11 +1019,7 @@ describe("PiDriver turns (fake CLI)", () => {
       model: encodeInjectId("omlx", "MiniMax-M3-4bit"),
     });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
-    const dumps = readFileSync(dump, "utf8")
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { setModel?: { provider: string; modelId: string } });
+    const dumps = readJsonLines<{ setModel?: { provider: string; modelId: string } }>(dump);
     expect(dumps.some((row) => row.setModel?.provider === "omlx" && row.setModel?.modelId === "MiniMax-M3-4bit")).toBe(
       true,
     );
@@ -1254,10 +1217,7 @@ describe("PiDriver mid-turn steer (fake CLI)", () => {
     const onRead = vi.fn();
     await expect(instance.adapter.steer!("t-steer", envelope, undefined, onRead)).resolves.toBe("steered");
     await expect.poll(() => onRead.mock.calls.length).toBe(1);
-    const rows = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { steer?: { id?: string; message?: string } });
+    const rows = readJsonLines<{ steer?: { id?: string; message?: string } }>(dump);
     const frame = rows.find((row) => row.steer)?.steer;
     expect(frame?.message).toBe(envelope);
     expect(typeof frame?.id).toBe("string");
@@ -1287,10 +1247,7 @@ describe("PiDriver mid-turn steer (fake CLI)", () => {
     const second = instance.adapter.steer!("t-race", "second aside");
     await expect(first).resolves.toBe("refused");
     await expect(second).resolves.toBe("steered");
-    const frames = readFileSync(dump, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { steer?: { id?: string } })
+    const frames = readJsonLines<{ steer?: { id?: string } }>(dump)
       .flatMap((row) => (row.steer ? [row.steer] : []));
     expect(frames).toHaveLength(2);
     expect(new Set(frames.map((frame) => frame.id)).size).toBe(2);

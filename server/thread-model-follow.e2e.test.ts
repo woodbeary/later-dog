@@ -5,11 +5,12 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const SPARE = "spare";
 const FAKE_CLI = fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.meta.url));
 const lines = (path: string): unknown[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 const notice = (message: any) => typeof message.tool?.name === "string" && message.tool.name.includes("isn't available, so it now uses");
 
 type Engines = { spare?: "missing" | "disabled" | "signed-out"; claude?: "signed-out" };

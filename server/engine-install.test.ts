@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { enginesBinDir, enginesPrefix, installNpmEngine, npmPackageOf, serverIns
 import { augmentedPath, findCliCandidates, registerPathDir, resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import * as procs from "./procs.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const FAKE_NPM = `#!/usr/bin/env node
 if (process.env.FAKE_NPM_MODE === 'stubborn') process.on('SIGTERM', () => {});
@@ -67,7 +68,7 @@ function useFakeNpm() {
     resetPathCacheForTests();
     await removeTempDir(ctx.scratch);
   });
-  const calls = () => readFileSync(join(ctx.scratch, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; cwd: string; secret: string | null });
+  const calls = () => readJsonLines<{ args: string[]; cwd: string; secret: string | null }>(join(ctx.scratch, "calls.jsonl"));
   return { ctx, calls };
 }
 

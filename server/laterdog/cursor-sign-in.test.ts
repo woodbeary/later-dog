@@ -9,6 +9,7 @@ import { CursorAgentDriver } from "../drivers/acp/cursor.ts";
 import { DeviceAuthController } from "../drivers/device-auth.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { CURSOR_DEVICE_SIGN_IN, readCursorStatus } from "./cursor-sign-in.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FAKE_CURSOR = fileURLToPath(new URL("../testing/fake-cursor-login-cli.ts", import.meta.url));
 const PAGE = "https://cursor.com/loginDeepControl?challenge=fixture-challenge&uuid=fixture-uuid&mode=login";
@@ -58,7 +59,7 @@ describe.skipIf(process.platform === "win32")("Cursor sign-in from later.dog", (
     instances.push(instance);
     return instance;
   };
-  const calls = () => readFileSync(join(home, "fake-cursor-calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; noOpenBrowser: string | null });
+  const calls = () => readJsonLines<{ args: string[]; noOpenBrowser: string | null }>(join(home, "fake-cursor-calls.jsonl"));
   const pid = () => Number(readFileSync(join(home, "fake-cursor-login.pid"), "utf8"));
   const alive = (target: number) => { try { process.kill(target, 0); return true; } catch { return false; } };
   const stored = () => join(home, ".config", "cursor", "auth.json");

@@ -9,6 +9,7 @@ import type { ProviderInstance } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { DeviceAuthController } from "../device-auth.ts";
 import { GROK_DEVICE_SIGN_IN, GrokAgentDriver, grokSignedIn } from "./grok.ts";
+import { readJsonLines } from "../../testing/json-lines.ts";
 
 const FAKE_GROK = fileURLToPath(new URL("../../testing/fake-grok-login-cli.ts", import.meta.url));
 const PAGE = "https://accounts.x.ai/device";
@@ -79,7 +80,7 @@ describe.skipIf(process.platform === "win32")("Grok Build sign-in with a device 
     instances.push(instance);
     return instance;
   };
-  const calls = () => readFileSync(join(home, "fake-grok-calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const calls = () => readJsonLines(join(home, "fake-grok-calls.jsonl"));
   const pid = () => Number(readFileSync(join(home, "fake-grok-login.pid"), "utf8"));
   const alive = (target: number) => { try { process.kill(target, 0); return true; } catch { return false; } };
 

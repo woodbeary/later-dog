@@ -1,8 +1,9 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const PARTS = 5;
 const parts = (marker: string) => Array.from({ length: PARTS }, (_, index) => ({ title: `${marker} ${index + 1}`, instruction: `${marker}-PART Check page ${index + 1}.` }));
@@ -55,7 +56,7 @@ it("the person's Stop and a dog's stop_all end the swarm parts and tasks a chat 
     await cli("send", "--bot", olive.id, "--task", second, "--text", "STOP-EVERYTHING please, never mind.");
     expect((await cli("wait", "--bot", olive.id, "--task", second, "--timeout", "60")).status).toBe("settled");
     await expect.poll(() => busyChildren(second), { timeout: 30_000, interval: 250 }).toBe(0);
-    const turns = readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const turns = readJsonLines(`${planPath}.evidence.jsonl`);
     const stopTurn = turns.find((turn: any) => turn.threadId === second && turn.evidence.some((entry: any) => entry.step?.tool === "stop_all"));
     const answer = stopTurn.evidence.find((entry: any) => entry.step?.tool === "stop_all").response.result.content[0].text;
     expect(answer).toBe("Stopped the swarm for “check pages” (0 of 5 parts done, 2 stopped while working, 3 never started); 1 task “Long draft”. Tell the person in a sentence what stopped and what did not.");

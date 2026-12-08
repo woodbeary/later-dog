@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { waitForExit } from "../testing/cleanup.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FABLE = "claude-fable-5-1";
 const SONNET = "claude-sonnet-5";
 const HELD = new Set(["waiting-for-usage", "needs-you"]);
 const jsonLines = (path: string): unknown[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 
 it("on one account with only Fable resting, the Fable dog's chat is held and the Sonnet dog's chat is not", async () => {
   const fixture = await launchVerificationServer({});

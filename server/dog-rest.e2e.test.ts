@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 it("lets a Full-access dog move another dog to Recently deleted and back with no card, keeping its chats and memory, and never the main dog or itself", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
@@ -16,7 +17,7 @@ it("lets a Full-access dog move another dog to Recently deleted and back with no
   const guardedRoutes = new Map<string, string>();
   let restarted: ChildProcess | undefined;
   const providerTurns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const api = async (method: string, path: string, body?: unknown, status = 200, token?: string) => {
     const response = await fetch(`${url}${path}`, { method,
       headers: { "content-type": "application/json", origin: url, ...(token ? { authorization: `Bearer ${token}` } : {}) },

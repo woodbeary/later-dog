@@ -29,6 +29,7 @@ import { OPENCODE_PROVIDER_ENV } from "../../config.ts";
 import { hostedWorkspaceConfigured } from "../../enterprise.ts";
 import { TASK_WORKSPACES_DIR, workspaceDir } from "../../workspace.ts";
 import type { ModelCatalog, ProviderInstance, SendTurnInput } from "../../contracts.ts";
+import { readJsonLines } from "../../testing/json-lines.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
 
@@ -655,8 +656,8 @@ describe("OpenCode after a login added since its process started", () => {
       return { done, events: recorder.events.filter((event) => event.turnId === turnId) };
     };
     const launches = () => Number(readFileSync(join(scratch, "launches"), "utf8"));
-    const prompts = () => readFileSync(join(scratch, "rpc.jsonl"), "utf8").trim().split("\n")
-      .filter((line) => (JSON.parse(line) as { method: string }).method === "session/prompt").length;
+    const prompts = () => readJsonLines<{ method: string }>(join(scratch, "rpc.jsonl"))
+      .filter((call) => call.method === "session/prompt").length;
     const login = () => {
       writeFileSync(modelsFile, `opencode/big-pickle,${added}`);
       mkdirSync(join(scratch, "data", "opencode"), { recursive: true });
@@ -704,7 +705,7 @@ describe("OpenCode catalog probes", () => {
     try {
       const rpc = join(scratch, "rpc.jsonl");
       await discoverOpenCodeModels({ ...process.env, HOME: scratch, FAKE_ACP_MODELS: "opencode/big-pickle", FAKE_ACP_RPC_APPEND_FILE: rpc }, FAKE_CLI);
-      const folder = (readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; cwd: string })
+      const folder = (readJsonLines<{ method: string; cwd: string }>(rpc)
         .find((entry) => entry.method === "session/new"))!.cwd;
       const root = execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], { cwd: folder, encoding: "utf8" }).trim();
       expect(root).toMatch(/^[0-9a-f]{40,64}$/u);

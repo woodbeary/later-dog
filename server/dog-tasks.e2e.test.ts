@@ -1,8 +1,9 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 it("lets a dog start tasks that run on their own, each answering in its own conversation and passing its result back into the chat that started it", async () => {
   const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
@@ -41,7 +42,7 @@ it("lets a dog start tasks that run on their own, each answering in its own conv
       expect(messages.find((message: any) => message.role === "user").text).toContain(marker);
       expect(messages.findLast((message: any) => message.role === "bot" && message.kind === "text").text).toBe(answer);
     }
-    const evidence = () => readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const evidence = () => readJsonLines(`${planPath}.evidence.jsonl`);
     const returned = () => evidence().filter((turn: any) => turn.threadId === olive.activeTaskId && turn.turnIndex > 0).map((turn: any) => JSON.stringify(turn.prompt)).join("\n");
     await expect.poll(() => returned(), { timeout: 45_000 }).toContain("Three flights found.");
     await expect.poll(() => returned(), { timeout: 45_000 }).toContain("Two hotels found.");

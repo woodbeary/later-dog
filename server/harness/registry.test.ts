@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { resetPathCacheForTests } from "../env-path.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
 import { ProviderRegistry } from "./registry.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 describe("ProviderRegistry", () => {
   it.each(["claude", "codex", "grok", "kimi"])("uses a completed background %s sign-in check without another client request", async instanceId => {
@@ -396,7 +397,7 @@ process.exit(0);
     const [described] = await registry.describe();
     expect(described.install?.server).toEqual({ package: "fake-engine" });
     expect(await registry.installRuntime("a")).toBe(true);
-    const calls = readFileSync(process.env.FAKE_NPM_LOG!, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
+    const calls = readJsonLines<string[]>(process.env.FAKE_NPM_LOG!);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual(["install", "-g", "--prefix", join(scratch, "data", "tools", "npm"), "--loglevel=error", "--include=optional", "--allow-scripts=fake-engine", "fake-engine@latest"]);
     expect(existsSync(join(scratch, "data", "tools", "npm", "bin", "fakebin"))).toBe(true);

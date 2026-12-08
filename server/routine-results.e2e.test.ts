@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 it("runs every routine in the dog's one conversation, waits behind the person's turn and keeps approvals there", async () => {
   const fixture = await launchVerificationServer();
@@ -202,7 +203,7 @@ it("lets only a routine's own turns move its run while the person chats, delegat
   const cli = (...args: string[]) => runControlLaterDog([...args, "--url", fixture.info.url]) as Promise<any>;
   const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages?limit=200`)).messages as any[];
   const turns = () => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   try {
     const ops = (await cli("new-bot", "--name", "Ops", "--section", "Operations")).bot;
     const lead = (await cli("new-bot", "--name", "Lead", "--section", "Operations")).bot;
@@ -275,7 +276,7 @@ it("cancels a waiting routine without touching the person's reply or their teamm
   const cli = (...args: string[]) => runControlLaterDog([...args, "--url", fixture.info.url]) as Promise<any>;
   const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages?limit=200`)).messages as any[];
   const turns = () => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   try {
     const ops = (await cli("new-bot", "--name", "Ops", "--section", "Operations")).bot;
     const lead = (await cli("new-bot", "--name", "Lead", "--section", "Operations")).bot;

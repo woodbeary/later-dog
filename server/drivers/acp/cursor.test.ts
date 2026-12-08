@@ -19,6 +19,7 @@ import {
   STATIC_CURSOR_MODELS,
   resolveCursorAcpModelId,
 } from "./cursor.ts";
+import { readJsonLines } from "../../testing/json-lines.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
 
@@ -294,10 +295,7 @@ describe("CursorAgentDriver", () => {
     try {
       const { turnId } = await instance.adapter.sendTurn({ threadId: "t-cursor-ask-unwired", text: "hi" });
       await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
-      const outbound = readFileSync(join(NATIVE_DIR, "t-cursor-ask-unwired.ndjson"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as { dir?: string; msg?: { id?: number; error?: { code?: number } } });
+      const outbound = readJsonLines<{ dir?: string; msg?: { id?: number; error?: { code?: number } } }>(join(NATIVE_DIR, "t-cursor-ask-unwired.ndjson"));
       const reply = outbound.filter((entry) => entry.dir === "out" && entry.msg?.id === 9300).at(-1);
       expect(reply?.msg?.error).toMatchObject({ code: -32601 });
     } finally {

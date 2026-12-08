@@ -10,6 +10,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
 import { openSse } from "./testing/sse.ts";
 import { agentsToken } from "./testing/comms-token.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -47,7 +48,7 @@ const dumpOf = (threadId: string): { systemPrompt?: string; mcpConfig?: any } | 
 };
 const promptsOf = (threadId: string): any[] => {
   try {
-    return readFileSync(join(gates, `${threadId}.prompts.jsonl`), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+    return readJsonLines(join(gates, `${threadId}.prompts.jsonl`));
   } catch {
     return [];
   }

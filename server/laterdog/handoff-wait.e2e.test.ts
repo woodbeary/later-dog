@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../../scripts/control-laterdog.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const SETTLED_LINE = "Your downstream room requests have settled";
 
@@ -44,7 +45,7 @@ async function setUp(fixture: Awaited<ReturnType<typeof launchVerificationServer
     ] },
   }));
   const turns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
-    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+    ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const task = async (threadId: string) => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === chief.id)
     .tasks.find((stored: any) => stored.threadId === threadId);
   const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];

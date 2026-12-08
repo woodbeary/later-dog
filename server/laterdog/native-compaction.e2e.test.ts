@@ -7,10 +7,11 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { request } from "../../scripts/mcp-server.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { botsSaved } from "../testing/saved-bots.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const LONG_CHAT = { FAKE_CLAUDE_VERSION: "2.1.316", FAKE_CLAUDE_CONTEXT_TOKENS: "190000", FAKE_CLAUDE_CONTEXT_WINDOW: "200000", FAKE_CLAUDE_COMPACT: "1" };
 const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, fakeEnv: NodeJS.ProcessEnv = LONG_CHAT) {
   const f = await setup(fakeEnv);

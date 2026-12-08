@@ -1,8 +1,9 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const PARTS = 24;
 const parts = (marker: string) => Array.from({ length: PARTS }, (_, index) => ({ title: `${marker} ${index + 1}`, instruction: `${marker}-PART Check page ${index + 1}.` }));
@@ -28,7 +29,7 @@ it("runs two dogs' swarms of 24 parts each a bounded number at a time and gather
 
     await cli("send", "--bot", olive.id, "--task", olive.activeTaskId, "--text", "Swarm it: check every page.");
     expect((await cli("wait", "--bot", olive.id, "--task", olive.activeTaskId, "--timeout", "30")).status).toBe("settled");
-    const evidence = () => readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const evidence = () => readJsonLines(`${planPath}.evidence.jsonl`);
     const offTurn = evidence().find((turn: any) => turn.threadId === olive.activeTaskId);
     expect(offTurn.evidence[0].result.tools.map((tool: { name: string }) => tool.name)).not.toContain("start_swarm");
 

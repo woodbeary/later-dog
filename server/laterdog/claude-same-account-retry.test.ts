@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { claudeSignedInAtHome } from "./claude-fresh-sign-in.ts";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 vi.mock("./claude-fresh-sign-in.ts", async (importOriginal) => {
   const real = await importOriginal<typeof import("./claude-fresh-sign-in.ts")>();
@@ -62,7 +63,7 @@ describe("a sign-in error on one copy of an account that is still signed in", ()
     recorder = recordEvents(instance.adapter);
   };
   const prompts = () => existsSync(join(scratch, "prompts.jsonl"))
-    ? readFileSync(join(scratch, "prompts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content)
+    ? readJsonLines(join(scratch, "prompts.jsonl")).map((prompt) => prompt.message.content)
     : [];
   const errors = () => recorder.events.filter((event) => event.type === "runtime.error");
   const retriedSame = async () => {

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
+import { parseJsonLines } from "./testing/json-lines.ts";
 
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -255,10 +256,7 @@ posixOnly("conversation branching e2e (fake ACP fleet)", () => {
 
       const bot = await getBot(created.id);
       const log = readFileSync(join(home, ".laterdog", "native", `${bot.threadId}.ndjson`), "utf8");
-      const prompts = log
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
+      const prompts = parseJsonLines(log)
         .filter((e) => e.dir === "out" && e.msg?.method === "session/prompt")
         .map((e) => JSON.stringify(e.msg.params));
       expect(prompts).toHaveLength(3);

@@ -40,6 +40,7 @@ import { HELPER_CONTRACT } from "../laterdog/helper-contract.ts";
 import { guidanceParts } from "../laterdog/dog-guidance.ts";
 import { buildSystemPrompt, userProfileSystemPrompt } from "../system-prompt.ts";
 import * as localInject from "./local-inject.ts";
+import { readJsonLines, parseJsonLines } from "../testing/json-lines.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 const dumpedPid = (dump: string): number => JSON.parse(readFileSync(dump, "utf8")).pid;
@@ -1068,10 +1069,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-native-images.ndjson"), "utf8");
     expect(nativeLog).not.toContain(png.toString("base64"));
     expect(nativeLog).not.toContain(jpeg.toString("base64"));
-    const outgoing = nativeLog
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line))
+    const outgoing = parseJsonLines(nativeLog)
       .filter((row) => row.dir === "out" && row.source === "claude.sdk.message")
       .at(-1);
     expect(outgoing.msg.message.content).toEqual([
@@ -1358,7 +1356,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.pid).toBe(firstPid);
-    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const sent = readJsonLines(prompts);
     expect(sent).toHaveLength(2);
     expect(sent[0].message.content).toContain("likes tea");
     expect(sent[0].message.content.endsWith("one")).toBe(true);
@@ -1399,7 +1397,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
     expect(launched()).toHaveLength(2);
     expect(JSON.parse(readFileSync(dump, "utf8")).pid).toBe(launched()[1]);
-    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const sent = readJsonLines(prompts);
     expect(sent.map((prompt) => String(prompt.message.content).endsWith("two") || String(prompt.message.content).endsWith("one"))).toEqual([true, true]);
     delete process.env.FAKE_CLAUDE_STARTS;
   });
@@ -1431,7 +1429,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await send("two", "80%");
     await send("three", "41%");
     expect(JSON.parse(readFileSync(dump, "utf8")).pid).toBe(firstPid);
-    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    const sent = readJsonLines(prompts).map((prompt) => prompt.message.content);
     expect(sent).toHaveLength(3);
     expect(sent[0]).toContain("[Account]\nSession 80% left.");
     expect(sent[0]).toContain("[Memory]\nYour memory:\nlikes tea");
@@ -1491,7 +1489,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await send("two", true);
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const sent = readJsonLines(prompts);
     expect(sent).toHaveLength(2);
     expect(sent[0].message.content).toContain("Tagged: @Testy");
     expect(sent[1].message.content).toContain("Tagged: @Testy");
@@ -1643,7 +1641,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await send("one");
     await send("two");
     await send("three");
-    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    const sent = readJsonLines(prompts).map((prompt) => prompt.message.content);
     expect(sent).toHaveLength(3);
     expect(sent[0]).toContain("likes tea");
     expect(sent[1]).toBe("two");
@@ -1673,7 +1671,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await send("one");
     await send("two");
     await send("three");
-    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content);
+    const sent = readJsonLines(prompts).map((prompt) => prompt.message.content);
     expect(sent[0]).toContain("PROFILE_TEXT");
     expect(sent[1]).toBe("two");
     expect(sent[2]).toContain("MEMORY_TEXT");

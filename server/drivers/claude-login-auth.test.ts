@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { ClaudeLoginController, claudeLoginCode, claudeLoginPrompt, claudeSignInLink } from "./claude-login-auth.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 
 const FAKE = `#!/usr/bin/env node
 import { appendFileSync, existsSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -102,7 +103,7 @@ describe("Claude server-owned sign-in", () => {
     controllers.push(controller);
     return controller;
   };
-  const calls = () => readFileSync(join(home, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const calls = () => readJsonLines(join(home, "calls.jsonl"));
   const alive = (pid: number) => {
     try {
       process.kill(pid, 0);

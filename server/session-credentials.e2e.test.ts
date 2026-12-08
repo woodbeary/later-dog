@@ -7,9 +7,10 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { signedInGrokHome } from "./testing/fake-grok-home.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 
 const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  ? readJsonLines(path) : [];
 const withBrowser = process.platform !== "win32";
 const itAutoThisComputer = process.platform === "linux" ? it.skip : it;
 
