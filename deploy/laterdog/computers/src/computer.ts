@@ -77,6 +77,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; refusal: Refusal }
 export const TASK_KIND = "task";
 export const TASK_MAX_AWAKE_MS = 72 * 60 * MINUTE;
 export const TASK_RETRY_MS = 5 * MINUTE;
+export const TASK_SAVE_TRIES = (24 * 60 * MINUTE) / TASK_RETRY_MS;
 export const TASK_BACKSTOP_MS = 15 * MINUTE;
 
 export interface TaskMachineInput {
@@ -352,20 +353,31 @@ export class DogComputer extends DurableObject<Env> {
       this.closeViewers(4001, "The task machine stopped.");
       if (container?.running) {
         const started = Date.now();
+        let unsaved: string | undefined;
         try {
           await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
           await this.flushWorkFolders();
         } catch (error) {
-          const failures = (record.retireFailures ?? 0) + 1;
-          this.update((r) => {
-            r.state = previous === "stopping" ? "running" : previous;
-            r.retireFailures = failures;
-          });
-          await this.ctx.storage.setAlarm(Date.now() + TASK_RETRY_MS);
-          console.error(`laterdog computers: [task] ${record.id} kept running because its folders could not be saved (${reason}, try ${failures}): ${describeError(error)}`);
-          return fail(502, "save_failed", `The task machine's folders could not be saved, so it was left running: ${describeError(error)}`);
+          unsaved = describeError(error);
         }
-        console.log(`laterdog computers: [task] ${record.id} saved its folders in ${Date.now() - started} ms (${reason})`);
+        if (unsaved === undefined) console.log(`laterdog computers: [task] ${record.id} saved its folders in ${Date.now() - started} ms (${reason})`);
+        else {
+          const failures = (record.retireFailures ?? 0) + 1;
+          if (failures < TASK_SAVE_TRIES) {
+            this.update((r) => {
+              r.state = previous === "stopping" ? "running" : previous;
+              r.retireFailures = failures;
+            });
+            await this.ctx.storage.setAlarm(Date.now() + TASK_RETRY_MS);
+            console.error(`laterdog computers: [task] ${record.id} kept running because its folders could not be saved (${reason}, try ${failures} of ${TASK_SAVE_TRIES}): ${unsaved}`);
+            return fail(502, "save_failed", `The task machine's folders could not be saved, so it was left running: ${unsaved}`);
+          }
+          const kept = await within(container.snapshotContainer({ name: `${record.id}-unsaved` }), SLEEP_SAVE_LIMIT_MS).then(
+            (snapshot) => (snapshot ? `snapshot ${snapshot.id} of ${snapshot.size} bytes keeps its disk` : "its disk could not be kept: the snapshot ran past its time limit"),
+            (error: unknown) => `its disk could not be kept: ${describeError(error)}`,
+          );
+          console.error(`laterdog computers: [task] ${record.id} retired without saving its folders after ${failures} failed saves, a day of tries (${reason}); ${kept}. The last save said: ${unsaved}`);
+        }
         await container.destroy().catch((error) => console.error(`laterdog computers: [task] ${record.id} stop failed: ${describeError(error)}`));
       }
       this.deleting = true;
