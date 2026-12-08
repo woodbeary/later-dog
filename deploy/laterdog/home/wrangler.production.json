@@ -28,10 +28,23 @@
     },
     {
       "class_name": "CloudHomeHostLarge",
-      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:01f827c56f4815b80b0d3ed64a27cee2978dd69ce724e9652723ca41e44987bb",
+      "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-home-reliability@sha256:f1b95d6e682448c34f19d49fa8e837007ee8977aa11479441eff360106ae29c2",
       "instance_type": "standard-4",
       "constraints": { "regions": ["WNAM"] },
       "max_instances": 10,
+      "observability": {
+        "enabled": true
+      }
+    },
+    {
+      "class_name": "CloudHome",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "home": {
+          "dockerfile": "./.builds/Dockerfile",
+          "build_context": "../../.."
+        }
+      },
       "observability": {
         "enabled": true
       }
@@ -46,6 +59,10 @@
       {
         "name": "HOMES_LARGE",
         "class_name": "CloudHomeHostLarge"
+      },
+      {
+        "name": "CLOUD_HOMES",
+        "class_name": "CloudHome"
       }
     ]
   },
@@ -55,6 +72,10 @@
       "storage": "sqlite"
     },
     "CloudHomeHostLarge": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "CloudHome": {
       "type": "durable-object",
       "storage": "sqlite"
     }
@@ -94,8 +115,10 @@
     "COMPOSIO_BROKER_URL": "https://laterdog-composio.lopez731.workers.dev",
     "CODEX_ARCHIVE_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "LARGE_HOME_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
+    "CLOUD_HOME_ACCOUNTS": "",
     "ALWAYS_ON_ACCOUNTS": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "HOME_SLEEP_AFTER": "",
+    "HOME_PERSON_AWAY_MS": "",
     "HOME_WAKE_GUARD": "learning",
     "DEV_CODE": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "EDGE_ROUTES": "[{\"home\": \"*\", \"prefix\": \"/api/internal/index/\", \"kinds\": [\"index\"]}, {\"home\": \"*\", \"prefix\": \"/api/internal/coordinator/\", \"kinds\": [\"turns\"]}]",

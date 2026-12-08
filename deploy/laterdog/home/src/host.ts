@@ -4,7 +4,8 @@ import { workFolderCensus, type FolderCensusRequest } from "./work-folder-census
 import { handleWorkFolderPlacement, previousBackupVerification, workFolderControlPath } from "./work-folder-placement.ts";
 import { handleWorkFolder } from "./work-folder-store.ts";
 import { WORK_FOLDER_ROUTE } from "../../../../shared/work-folder-store.ts";
-import { Container, type OutboundHandlerContext } from "@cloudflare/containers";
+import { Container } from "@cloudflare/containers";
+import type { DurableObject } from "cloudflare:workers";
 import { parseActivity, signedActivityRequest, sleepDecision, type HomeActivity } from "./activity.ts";
 import { clearToRestart, personActs, settingsFingerprint, settingsWaiting } from "./settings-restart.ts";
 import { grantedAsHome, includedKeyDue } from "./included.ts";
@@ -15,6 +16,9 @@ import { handleOwnerEmail, type OwnerMail } from "./email.ts";
 import { GOOGLE_HOST, handleGoogle, type GoogleAccounts } from "./google.ts";
 import { composioEnvironment, composioRoute, installComposioHome, type ComposioHomes } from "./composio.ts";
 import { Handover, type HandoverPeer, type HomeStanding } from "./handover.ts";
+import type { MachineContext, MachineWait } from "./machine-host.ts";
+import { cloudHomeListed, mutationHost } from "./home-routing.ts";
+import { mergedTimes, mergedById, type HandoverReport, type PortableHome } from "./home-move.ts";
 import { homeNamespace, largeHomeAccounts, otherSize, type HomeSize } from "./size.ts";
 import { fetchThroughRestart } from "./connect-retry.ts";
 import { authorizedState, EMAIL_HOST, forgetHomeState, handleState, STATE_HOST, stateOwner } from "./state.ts";
@@ -45,7 +49,7 @@ import {
   type WakeCredential,
   type Wakers,
 } from "./wake-guard.ts";
-import { objectIdFor, placedObject, placedObjectById, reportPlacement } from "../../../../shared/placement.ts";
+import { objectIdFor, placedObject, reportPlacement } from "../../../../shared/placement.ts";
 
 export const HOME_PORT = 8080;
 const RECORD_KEY = "home";
@@ -118,18 +122,45 @@ interface WakerList {
   forgetWaker(key: string): Promise<void>;
 }
 
-export class CloudHomeHost extends Container<Env> {
+export interface HomePeer extends HandoverPeer, WakerList {
+  portable(): Promise<PortableHome | null>;
+  handedOver(outbox: string[], dropped: string[]): Promise<void>;
+}
+
+export interface HomeMachine {
+  defaultPort?: number;
+  sleepAfter: string | number;
+  enableInternet: boolean;
+  envVars?: Record<string, string>;
+  getState(): Promise<{ status: string }>;
+  setOutboundByHost(host: string, method: string, params?: unknown): Promise<void>;
+  startAndWaitForPorts(port?: number, options?: MachineWait): Promise<void>;
+  containerFetch(request: Request, port?: number): Promise<Response>;
+  fetch(request: Request): Promise<Response>;
+  stop(): Promise<void>;
+  destroy(): Promise<void>;
+  schedule(when: Date | number, callback: string): Promise<unknown>;
+  deleteSchedules(callback: string): void;
+  renewActivityTimeout(): void;
+  onActivityExpired(): Promise<void>;
+  onStop(ended: { exitCode: number; reason: string }): void | Promise<void>;
+}
+
+export type HomeMachineBase = abstract new (...args: any[]) => DurableObject<Env> & HomeMachine;
+
+export function homeHost<Base extends HomeMachineBase>(base: Base) {
+abstract class HomeHost extends base {
   defaultPort = HOME_PORT;
-  sleepAfter = PERSON_SLEEP_AFTER;
+  sleepAfter: string | number = PERSON_SLEEP_AFTER;
   enableInternet = true;
   readonly size: HomeSize = "standard";
-  private record: HomeRecord | null = null;
-  private booting: Promise<void> | null = null;
+  protected record: HomeRecord | null = null;
+  protected booting: Promise<void> | null = null;
   private lastStart: { wake: HomeWake; at: number } | null = null;
   private storedStanding: HomeStanding | null = null;
   private signalled = false;
   private serverUp = false;
-  private removed = false;
+  protected removed = false;
   private wakers: Wakers = {};
   private lastPersonAt = Date.now();
   private ownerKeys: Record<string, number> = {};
@@ -155,11 +186,7 @@ export class CloudHomeHost extends Container<Env> {
   private readonly cutover = new WorkFolderCutover({
     bucket: this.env.STATE,
     physicalId: this.ctx.id.toString(),
-    configuredImage: () => {
-      try {
-        return this.ctx.container?.images.base?.match(/(?:^|@)sha256:([a-f0-9]{64})$/)?.[1] ?? null;
-      } catch { return null; }
-    },
+    configuredImage: () => this.configuredImageDigest(),
     disk: () => this.ctx.container,
     cold: () => !this.ctx.container?.running && !this.booting && !this.admittedRequests && !this.delivering && !this.outbox.length && !this.answering.size,
     stop: () => {
@@ -187,8 +214,8 @@ export class CloudHomeHost extends Container<Env> {
       if (originalDisk && this.ctx.container?.running) await this.destroy();
     },
   });
-  private readonly handover = new Handover({
-    standing: () => this.storedStanding ?? (this.size === "standard" ? "holding" : "released"),
+  protected readonly handover = new Handover({
+    standing: () => this.storedStanding ?? this.defaultStanding(),
     stand: async (standing) => {
       this.storedStanding = standing;
       await this.ctx.storage.put(STANDING_KEY, standing);
@@ -197,6 +224,21 @@ export class CloudHomeHost extends Container<Env> {
     quiet: () => this.quiet(),
     sibling: () => this.sibling(),
   });
+
+  protected defaultStanding(): HomeStanding {
+    return this.size === "standard" ? "holding" : "released";
+  }
+
+  protected frontDoor(record: HomeRecord): boolean {
+    if (cloudHomeListed(this.env, record.accountId)) return false;
+    return (this.size === "large") === largeHomeAccounts(this.env.LARGE_HOME_ACCOUNTS).includes(record.accountId);
+  }
+
+  protected configuredImageDigest(): string | null {
+    try {
+      return this.ctx.container?.images.base?.match(/(?:^|@)sha256:([a-f0-9]{64})$/)?.[1] ?? null;
+    } catch { return null; }
+  }
 
   override onStop({ exitCode, reason }: { exitCode: number; reason: string }): void {
     this.serverUp = false;
@@ -208,8 +250,9 @@ export class CloudHomeHost extends Container<Env> {
     }
   }
 
-  constructor(ctx: DurableObjectState<{}>, env: Env) {
-    super(ctx, env);
+  constructor(...args: any[]) {
+    super(...args);
+    const ctx = this.ctx;
     reportPlacement(ctx, "home");
     void ctx.blockConcurrencyWhile(async () => {
       await this.cutover.load();
@@ -260,15 +303,23 @@ export class CloudHomeHost extends Container<Env> {
     }
   }
 
-  private stateHome(machineId: string): string {
+  protected stateHome(machineId: string): string {
     return objectIdFor(this.env.HOMES, machineId);
+  }
+
+  protected peers(machineId: string): HomePeer[] {
+    const cloudHomes = (this.env as Partial<Env>).CLOUD_HOMES;
+    return [
+      placedObject(homeNamespace(this.env, otherSize(this.size)), machineId) as unknown as HomePeer,
+      ...(cloudHomes ? [placedObject(cloudHomes, machineId) as unknown as HomePeer] : []),
+    ];
   }
 
   private sibling(): HandoverPeer {
     const record = this.record;
     if (!record) throw new Error("This home has no owner yet.");
-    const namespace = homeNamespace(this.env, otherSize(this.size));
-    return placedObject(namespace, record.machineId);
+    const peers = this.peers(record.machineId);
+    return { release: async () => (await Promise.all(peers.map((peer) => peer.release()))).every(Boolean) };
   }
 
   async controlWorkFolderReverse(machineId: string, nonce: string, request: ReverseRequest) {
@@ -311,7 +362,7 @@ export class CloudHomeHost extends Container<Env> {
     return this.handover.holds() ? "holding" : "released";
   }
 
-  private async quiet(): Promise<void> {
+  protected async quiet(): Promise<void> {
     if (this.cutover.closed()) return;
     this.deleteSchedules("maintain");
     this.deleteSchedules("wakeForRoutine");
@@ -320,13 +371,14 @@ export class CloudHomeHost extends Container<Env> {
     await this.stop();
   }
 
-  override startAndWaitForPorts(...args: Parameters<Container<Env>["startAndWaitForPorts"]>): Promise<void> {
+  override startAndWaitForPorts(port?: number, options?: MachineWait): Promise<void> {
     if (this.cutover.closed()) return Promise.reject(new Error("Original home disk is held"));
     if (this.removed) return Promise.reject(new Error(REMOVED));
-    return this.handover.launch(() => super.startAndWaitForPorts(...args));
+    return this.handover.launch(() => super.startAndWaitForPorts(port, options));
   }
 
   private async environment(record: HomeRecord): Promise<Record<string, string>> {
+    const personAwayMs: string = this.env.HOME_PERSON_AWAY_MS;
     return {
       LATERDOG_CLOUD_ROLE: "home",
       LATERDOG_CLOUD_MACHINE_ID: record.machineId,
@@ -340,6 +392,7 @@ export class CloudHomeHost extends Container<Env> {
       ...(record.includedKey ? { LATERDOG_INCLUDED_KEY: record.includedKey, LATERDOG_INCLUDED_API: this.env.INCLUDED_API } : {}),
       ...(largeHomeAccounts(this.env.CODEX_ARCHIVE_ACCOUNTS).includes(record.accountId) ? { LATERDOG_ARCHIVE_CODEX_SESSIONS: "1" } : {}),
       ...(devCodeOn(this.env.DEV_CODE, record.accountId) ? { LATERDOG_DEV_CODE: "1" } : {}),
+      ...(personAwayMs ? { LATERDOG_PERSON_AWAY_MS: personAwayMs } : {}),
       ...composioEnvironment(
         await composioRoute(this.env.HOME_SECRET, record.accountId, this.env.COMPOSIO_BROKER_URL),
         await this.ctx.storage.get<string>(COMPOSIO_ROUTE_KEY),
@@ -407,6 +460,7 @@ export class CloudHomeHost extends Container<Env> {
       this.boot(record, false);
       return;
     }
+    if (!this.booting && (await this.moveWhenAway(record))) return;
     if (!this.booting && (await this.restartIntoNewSettings(record))) return;
     if (!this.booting) await this.checkAnswering(record);
   }
@@ -424,7 +478,11 @@ export class CloudHomeHost extends Container<Env> {
     this.boot(record, false);
   }
 
-  private async armKeepUp({ again = false } = {}): Promise<void> {
+  protected async moveWhenAway(_record: HomeRecord): Promise<boolean> {
+    return false;
+  }
+
+  protected async armKeepUp({ again = false } = {}): Promise<void> {
     const now = Date.now();
     const due = await this.ctx.storage.get<number>(KEEP_UP_DUE_KEY);
     if (!again && due !== undefined && due > now - KEEP_UP_EVERY_S * 1000) return;
@@ -577,7 +635,7 @@ export class CloudHomeHost extends Container<Env> {
     this.boot(this.record, false);
   }
 
-  private async activity(record: HomeRecord): Promise<HomeActivity | null> {
+  protected async activity(record: HomeRecord): Promise<HomeActivity | null> {
     if (!this.ctx.container?.running) return null;
     const secret = await bootstrapSecret(this.env.HOME_SECRET, record.machineId);
     const response = await this.containerFetch(await signedActivityRequest(record.origin, secret), HOME_PORT);
@@ -616,7 +674,7 @@ export class CloudHomeHost extends Container<Env> {
       }
       const kind = deskKind(request);
       const again = await this.sentAgain(request);
-      const response = await fetchThroughRestart((attempt) => wakes ? super.fetch(attempt) : this.quietly(attempt), request);
+      const response = await fetchThroughRestart(async (attempt) => wakes ? super.fetch(attempt) : this.quietly(attempt), request);
       if (again && response.ok) await this.forgetDropped(again);
       if (credential && key) this.learn(record, credential, key, response);
       return kind ? this.keepAnswer(record, kind, key, request, response) : response;
@@ -886,7 +944,7 @@ export class CloudHomeHost extends Container<Env> {
     const state = await this.machineState();
     if (state === "serving") await this.deliverDesk(record);
     else if (state === "stopped") this.boot(record, true);
-    if (this.outbox.length) await this.armDesk();
+    if (this.outbox.length && (this.handover.holds() || this.frontDoor(record))) await this.armDesk();
   }
 
   private async rememberDropped(sends: readonly QueuedSend[], why: DroppedSend["why"], now: number): Promise<void> {
@@ -973,13 +1031,18 @@ export class CloudHomeHost extends Container<Env> {
     return true;
   }
 
-  private mayHaveMoved(): boolean {
+  protected mayHaveMoved(): boolean {
     return this.size === "large" || this.storedStanding !== null;
   }
 
   private otherSizeHost(record: HomeRecord): WakerList {
-    const namespace = homeNamespace(this.env, otherSize(this.size));
-    return placedObject(namespace, record.machineId);
+    const peers = this.peers(record.machineId);
+    return {
+      knowsWaker: async (key) => (await Promise.all(peers.map((peer) => peer.knowsWaker(key).catch(() => false)))).some(Boolean),
+      forgetWaker: async (key) => {
+        await Promise.all(peers.map((peer) => peer.forgetWaker(key).catch(() => undefined)));
+      },
+    };
   }
 
   private async siblingKnows(key: string): Promise<boolean> {
@@ -1093,11 +1156,12 @@ export class CloudHomeHost extends Container<Env> {
     return this.running();
   }
 
-  private boot(known: HomeRecord, claim: boolean): void {
+  protected boot(known: HomeRecord, claim: boolean): void {
     if (this.booting || this.removed) return;
     let record = known;
     let startedWith: string | null = null;
-    this.booting = this.handover.start(claim, {
+    this.booting = this.handover.start(claim && this.frontDoor(known), {
+      claimed: () => this.receive(known),
       prepare: async () => {
         record = await this.grantIncluded(known);
         await this.armMaintenance();
@@ -1139,6 +1203,11 @@ export class CloudHomeHost extends Container<Env> {
     }
   }
 
+  protected async keepRecord(record: HomeRecord): Promise<void> {
+    await this.ctx.storage.put(RECORD_KEY, record);
+    this.record = record;
+  }
+
   private async markReady(record: HomeRecord): Promise<void> {
     const current = this.record ?? record;
     if (current.readyAt) return;
@@ -1146,15 +1215,83 @@ export class CloudHomeHost extends Container<Env> {
     await this.ctx.storage.put(RECORD_KEY, ready);
     this.record = ready;
   }
+
+  async identity(): Promise<HomeIdentity | null> {
+    const record = this.record;
+    if (!record || this.removed) return null;
+    return { machineId: record.machineId, accountId: record.accountId, host: record.host, origin: record.origin };
+  }
+
+  async readySince(): Promise<number | null> {
+    return this.record?.readyAt ?? null;
+  }
+
+  async handoverReport(withActivity = false): Promise<HandoverReport> {
+    const record = this.record;
+    const holding = Boolean(record) && !this.removed && this.handover.holds();
+    const running = this.ctx.container?.running === true;
+    const quiet = !this.booting && !this.delivering && !this.outbox.length && !this.answering.size;
+    const frontDoor = record !== null && this.frontDoor(record);
+    if (!withActivity || !holding || !running || !record) return { holding, running, quiet, frontDoor, activity: null };
+    return { holding, running, quiet, frontDoor, activity: await within(this.activity(record).catch(() => null), ANSWER_CHECK_TIMEOUT_MS, null) };
+  }
+
+  async portable(): Promise<PortableHome | null> {
+    const record = this.record;
+    if (!record || this.handover.holds()) return null;
+    return { outbox: this.outbox, dropped: this.dropped, ownerKeys: this.ownerKeys, deskDevices: this.deskDevices, brain: this.brain, readyAt: record.readyAt ?? null };
+  }
+
+  async handedOver(outbox: string[], dropped: string[]): Promise<void> {
+    if (this.handover.holds()) return;
+    this.outbox = this.outbox.filter((queued) => !outbox.includes(queued.id));
+    this.dropped = withoutDropped(this.dropped, dropped);
+    await this.ctx.storage.put(OUTBOX_KEY, this.outbox);
+    await this.ctx.storage.put(DROPPED_KEY, this.dropped);
+    if (!this.outbox.length) this.deleteSchedules("deliverQueued");
+  }
+
+  private async receive(record: HomeRecord): Promise<void> {
+    for (const peer of this.peers(record.machineId)) {
+      try {
+        const carried = await peer.portable();
+        if (!carried) continue;
+        await this.carry(carried);
+        await peer.handedOver(carried.outbox.map((queued) => queued.id), carried.dropped.map((send) => send.id));
+      } catch (error) {
+        console.error(`laterdog home ${record.machineId}: could not carry over what its other computer held: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  private async carry(carried: PortableHome): Promise<void> {
+    this.outbox = mergedById(this.outbox, carried.outbox);
+    this.dropped = mergedById(this.dropped, carried.dropped);
+    this.ownerKeys = mergedTimes(this.ownerKeys, carried.ownerKeys, Infinity);
+    this.deskDevices = mergedTimes(this.deskDevices, carried.deskDevices, DESK_DEVICES_KEPT);
+    if (carried.brain && (!this.brain || carried.brain.at > this.brain.at)) this.brain = carried.brain;
+    await this.ctx.storage.put(OUTBOX_KEY, this.outbox);
+    await this.ctx.storage.put(DROPPED_KEY, this.dropped);
+    await this.ctx.storage.put(OWNER_KEYS_KEY, this.ownerKeys);
+    await this.ctx.storage.put(DESK_DEVICES_KEY, this.deskDevices);
+    if (this.brain) await this.ctx.storage.put(BRAIN_KEY, this.brain);
+    const record = this.record;
+    if (record && !record.readyAt && carried.readyAt) {
+      this.record = { ...record, readyAt: carried.readyAt };
+      await this.ctx.storage.put(RECORD_KEY, this.record);
+    }
+    if (this.outbox.length) await this.armDesk();
+  }
+}
+return HomeHost;
 }
 
-CloudHomeHost.outboundHandlers = {
-  state: async (request: Request, env: Env, context: OutboundHandlerContext<{ token: string; machineId?: string; home?: string; devCode?: boolean }>) => {
+export const homeOutboundHandlers = {
+  state: async (request: Request, env: Env, context: MachineContext<{ token: string; machineId?: string; home?: string; devCode?: boolean }>) => {
     if (!(await authorizedState(request, context.params?.token))) return new Response("Unauthorized", { status: 401 });
     if (cutoverMutable(request)) {
       const stable = stateOwner(context);
-      const namespace = stable === context.containerId ? env.HOMES : env.HOMES_LARGE;
-      return placedObjectById(namespace, context.containerId).mutateHomeState(stable, context.params!.token, request);
+      return mutationHost(env, context.className, stable, context.containerId).mutateHomeState(stable, context.params!.token, request);
     }
     const path = new URL(request.url).pathname;
     if (workFolderControlPath(path)) {
@@ -1165,11 +1302,15 @@ CloudHomeHost.outboundHandlers = {
     const devCode = context.params?.devCode === true || devCodeOn(env.DEV_CODE) ? await handleDevCode(request, env.STATE, String(env.HOME_HOST_SUFFIX) === "-hometest.later.dog" ? context.params?.home : undefined) : null;
     return devCode ?? handleState(request, env.STATE, stateOwner(context));
   },
-  email: async (request: Request, env: Env, context: OutboundHandlerContext<{ token: string; accountId: string }>) =>
+  email: async (request: Request, env: Env, context: MachineContext<{ token: string; accountId: string }>) =>
     handleOwnerEmail(request, context.params, env.ACCOUNTS as unknown as OwnerMail),
-  google: async (request: Request, env: Env, context: OutboundHandlerContext<{ token: string; accountId: string }>) =>
+  google: async (request: Request, env: Env, context: MachineContext<{ token: string; accountId: string }>) =>
     handleGoogle(request, context.params, env.ACCOUNTS as unknown as GoogleAccounts),
 };
+
+export class CloudHomeHost extends homeHost(Container) {}
+
+CloudHomeHost.outboundHandlers = homeOutboundHandlers;
 
 export class CloudHomeHostLarge extends CloudHomeHost {
   override readonly size: HomeSize = "large";

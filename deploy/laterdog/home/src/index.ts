@@ -4,6 +4,9 @@ import type { FolderCensusRequest } from "./work-folder-census.ts";
 import { ContainerProxy } from "@cloudflare/containers";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { CloudHomeHost, CloudHomeHostLarge, type HomeActivityReport, type HomeSummary, type PairOutcome } from "./host.ts";
+import { CloudHome } from "./cloud-home.ts";
+import { HomeOutbound } from "./machine-host.ts";
+import { cloudHomeListed, cloudHomeOwner, EVERY_HOME } from "./home-routing.ts";
 import { CAPABILITY_CLAIMS_HEADER, edgeDeps, routeAtEdge, type EdgeEnv } from "./edge-routes.ts";
 import { admitAtEdge } from "./edge-admission.ts";
 import { MACHINE_LABEL, homeIdentity, machineFromHost } from "./identity.ts";
@@ -12,7 +15,7 @@ import { replayable } from "./connect-retry.ts";
 import { wakeResponse } from "./waking.ts";
 import { placedObject } from "../../../../shared/placement.ts";
 
-export { CloudHomeHost, CloudHomeHostLarge, ContainerProxy };
+export { CloudHome, CloudHomeHost, CloudHomeHostLarge, ContainerProxy, HomeOutbound };
 
 const CLIENT_IP_HEADER = "x-laterdog-client-ip";
 const PAIRING_LABEL = /^[^\p{Cc}]{1,80}$/u;
@@ -22,19 +25,30 @@ function hostFor(env: Env, size: HomeSize, machineId: string) {
   return placedObject(namespace, machineId);
 }
 
+function cloudHomeFor(env: Env, machineId: string) {
+  return placedObject(env.CLOUD_HOMES, machineId);
+}
+
 async function homeFor(env: Env, accountId: string) {
   const identity = await homeIdentity(env.HOME_SECRET, accountId, env.HOME_HOST_SUFFIX);
   const size: HomeSize = (await largeHomes(env)).has(identity.machineId) ? "large" : "standard";
-  return { identity, size, stub: hostFor(env, size, identity.machineId) };
+  const cloud = cloudHomeListed(env, accountId);
+  return { identity, size, cloud, stub: cloud ? cloudHomeFor(env, identity.machineId) : hostFor(env, size, identity.machineId) };
 }
 
 async function adoptedHomeFor(env: Env, accountId: string) {
   const home = await homeFor(env, accountId);
-  if (home.size === "large") await home.stub.adopt(home.identity);
+  if (home.size === "large" || home.cloud) await home.stub.adopt(home.identity);
   return home;
 }
 
 async function hostForMachine(env: Env, machineId: string) {
+  const cloud = await cloudHomeOwner(env, machineId);
+  if (cloud) {
+    const stub = cloudHomeFor(env, machineId);
+    if (cloud !== EVERY_HOME) await stub.adopt(cloud);
+    return stub;
+  }
   const owner = (await largeHomes(env)).get(machineId);
   if (!owner) return hostFor(env, "standard", machineId);
   const stub = hostFor(env, "large", machineId);
@@ -60,8 +74,8 @@ export class WorkFolderMigrationApi extends WorkerEntrypoint<Env> {
 
 export class HomesApi extends WorkerEntrypoint<Env> {
   async open(accountId: string): Promise<HomeSummary> {
-    const { identity, size, stub } = await homeFor(this.env, accountId);
-    if (size === "large") await hostFor(this.env, "standard", identity.machineId).reopen();
+    const { identity, size, cloud, stub } = await homeFor(this.env, accountId);
+    if (size === "large" || cloud) await hostFor(this.env, "standard", identity.machineId).reopen();
     await stub.reopen();
     await stub.adopt(identity);
     const summary = await stub.summary();
@@ -93,6 +107,7 @@ export class HomesApi extends WorkerEntrypoint<Env> {
     const { identity, size } = await homeFor(this.env, accountId);
     const standard = hostFor(this.env, "standard", identity.machineId);
     await standard.bury();
+    if ((this.env as Partial<Env>).CLOUD_HOMES) await cloudHomeFor(this.env, identity.machineId).forget();
     if (size === "large" || (await standard.standing()) === "released") await hostFor(this.env, "large", identity.machineId).forget();
     return standard.remove();
   }

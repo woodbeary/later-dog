@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { buildSystemPrompt, profileParts, todayPrompt } from "../system-prompt.ts";
+import { buildSystemPrompt, computerPrompt, profileParts, todayPrompt } from "../system-prompt.ts";
 import { SHORT_ON_IT_NOTE } from "./work-updates.ts";
 import { EXISTING_ACCESS } from "./sign-in-passage.ts";
 import {
@@ -21,6 +21,7 @@ import {
   guidanceParts,
   HAND_OFF,
   HAND_OFF_HELD,
+  KEEP_SERVING,
   STATUS_CHECK,
   CHECKED_NOT_GUESSED,
   KEEP_WORKINGS_PRIVATE,
@@ -461,6 +462,14 @@ describe("the guidance every dog gets", () => {
     expect(ANSWER_IN_FIRST_SENTENCE).toMatch(/the one line you send before your first tool call still comes first/);
     expect(ANSWER_IN_FIRST_SENTENCE).not.toMatch(/what you are about to do|restating the request|Do not open/);
     expect(SHORT_ON_IT_NOTE).toMatch(/say in one line what you are doing first/);
+  });
+
+  it("tells a dog to keep what must stay up in a run, to say how long a shared link stays up, and to say why a dead one died", () => {
+    expect(KEEP_SERVING).toContain("(a server, tunnel, watcher or preview link) with run_on_computer, in the foreground, never with exec in the background: only a run keeps the computer awake");
+    expect(KEEP_SERVING).toContain("When you share a link to it, say how long it stays up.");
+    expect(KEEP_SERVING).toContain("If the person says a link stopped working, check its run, the computer and the address first, tell them why it stopped from what you found");
+    expect(computerPrompt("box")).toContain(KEEP_SERVING);
+    expect(computerPrompt("local")).not.toContain(KEEP_SERVING);
   });
 
   it("stays small", () => {

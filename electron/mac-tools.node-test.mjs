@@ -97,6 +97,23 @@ test("on a home grant, ~ in cwd is the lent home folder", async t => {
   assert.equal(JSON.parse(ran.content[0].text).output.trim(), path.join(dir, "proj"));
 });
 
+test("a command, search or listing that would download files only in iCloud is refused before it starts", async t => {
+  const { dir, folder, grant, commands } = await fixture(t);
+  const archive = path.join(dir, "Documents", "Archive");
+  await mkdir(archive, { recursive: true });
+  const marker = path.join(dir, "ran");
+  const cloudCheck = async (file, args) => file === "/usr/bin/stat"
+    ? { stdout: `${args.at(-1) === archive ? "40000000" : "0"} Directory\n`, failed: false, timedOut: false }
+    : { stdout: `${archive}\n`, failed: false, timedOut: false };
+  const call = operation => executeSharedOperation(grant, { folder_id: folder.id, ...operation }, new AbortController().signal, undefined, { commands, home: dir, platform: "darwin", cloudCheck });
+  await assert.rejects(call({ action: "run_command", command: `du -sh ~/Documents; touch ${JSON.stringify(marker)}` }), /^Error: du would go through ~\/Documents\/Archive, which is only in iCloud/);
+  await assert.rejects(stat(marker), { code: "ENOENT" });
+  await assert.rejects(call({ action: "search_files", path: "Documents", pattern: "lease" }), /^Error: This search would go through ~\/Documents\/Archive/);
+  await assert.rejects(call({ action: "list_files", path: "Documents/Archive" }), /^Error: Listing this folder would go through ~\/Documents\/Archive/);
+  assert.equal(JSON.parse((await call({ action: "run_command", command: "echo ok" })).content[0].text).output.trim(), "ok");
+  assert.ok(JSON.parse((await call({ action: "list_files", path: "Documents" })).content[0].text));
+});
+
 test("command tools need the terminal grant", async t => {
   const { run } = await fixture(t, { terminal: false });
   for (const action of ["run_command", "command_output", "command_input", "command_stop"]) {

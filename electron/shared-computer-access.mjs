@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { lentScreenArguments, lentScreenToolListing } from "./lent-screen-tools.mjs";
+import { cloudFolderRefusal, cloudWalkRefusal } from "./cloud-only-walks.mjs";
 import { createCommandRunner, createLoginEnvironment } from "./mac-commands.mjs";
 import { searchFolder } from "./mac-search.mjs";
 
@@ -318,6 +319,9 @@ async function commandOperation(grant, operation, signal, access) {
   const runner = access.commands ?? commands;
   if (operation.action === "run_command") {
     const cwd = await commandFolder(grant, operation.cwd, access);
+    const walkRefusal = await cloudWalkRefusal(operation.command, { cwd, home: access.home, platform: access.platform, run: access.cloudCheck });
+    if (walkRefusal) throw new Error(walkRefusal);
+    signal.throwIfAborted();
     if (grant.home === true && typeof operation.command === "string") {
       const home = grant.folders[0]?.path ?? os.homedir();
       for (const name of PRIVATE_FOLDERS) {
@@ -446,6 +450,12 @@ async function fileOperation(grant, folder, operation, signal, access) {
   const protectedRoots = await protectedIdentities(grant.protectedPaths);
   await assertOutsideProtected(protectedRoots, target);
   signal.throwIfAborted();
+  if (operation.action === "search_files" || operation.action === "list_files") {
+    const search = operation.action === "search_files";
+    const refusal = await cloudFolderRefusal(target, { verb: search ? "This search" : "Listing this folder", depth: search ? Infinity : 1, kind: search ? "reads" : "lists", home: access.home, platform: access.platform, run: access.cloudCheck });
+    if (refusal) throw new Error(refusal);
+    signal.throwIfAborted();
+  }
   if (operation.action === "search_files") {
     return text(await searchFolder({
       target, protectedPaths: grant.protectedPaths, pattern: operation.pattern, glob: operation.glob,

@@ -214,6 +214,54 @@ describe("a heavy command on the dog's own computer", () => {
     expect(readFileSync(join(folder, "out.txt"), "utf8")).toBe("done\n");
   });
 
+  it("serves a server started in the foreground after the call returns, with its first output and run id, until it is stopped", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, { sleep: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 200))) });
+    writeFileSync(join(folder, "index.html"), "the quiz\n");
+    writeFileSync(join(folder, "serve.py"), "import http.server, socketserver\nserver = socketserver.TCPServer(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)\nprint('serving on', server.server_address[1], flush=True)\nserver.serve_forever()\n");
+    const serve = "python3 serve.py";
+    const outcome = await runs.run(box, { botId: "dog", folder, command: serve, outputs: "remote", left: runs.window(3_000) });
+    try {
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ state: "running" });
+      expect(outcome.exitCode).toBeNull();
+      expect(outcome.note).toContain(`run_id "${outcome.id}"`);
+      const port = Number(/serving on (\d+)/.exec(outcome.output)?.[1]);
+      expect(port).toBeGreaterThan(0);
+      expect(await (await fetch(`http://127.0.0.1:${port}/index.html`)).text()).toBe("the quiz\n");
+      expect(await runs.liveness(box, runs.record("dog", outcome.id)!)).toBe("alive");
+      expect(await (await fetch(`http://127.0.0.1:${port}/index.html`)).text()).toBe("the quiz\n");
+    } finally {
+      expect(await runs.stop(box, runs.record("dog", outcome.id)!)).toBe("gone");
+    }
+  });
+
+  it.runIf(existsSync("/proc/self/environ"))("names what a finished run left running and nothing from another run", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, fast);
+    const left = await runs.run(box, { botId: "dog", folder, command: "setsid nohup sleep 131 > /dev/null 2>&1 < /dev/null & echo started", outputs: "remote" });
+    const clean = await runs.run(box, { botId: "dog", folder, command: "echo clean", outputs: "remote" });
+    try {
+      expect(left.state).toBe("finished");
+      expect((await runs.leftBehind(box, runs.record("dog", left.id)!)).map((entry) => entry.command)).toEqual(["sleep 131"]);
+      expect(await runs.leftBehind(box, runs.record("dog", clean.id)!)).toEqual([]);
+    } finally {
+      spawnSync("pkill", ["-f", "^sleep 131$"]);
+    }
+  });
+
+  it("never looks for what a run left on a computer that did not run it", async () => {
+    const commands: string[] = [];
+    const box = { computerId: "cmp_new", exec: async (command: string) => { commands.push(command); return { exitCode: 0, stdout: "", stderr: "" }; } } as unknown as RunBox;
+    const runs = new ComputerRuns(mkdtempSync(join(tmpdir(), "computer-runs-")), fast);
+    expect(await runs.leftBehind(box, { id: "abcd1234", computerId: "cmp_old" })).toEqual([]);
+    expect(await runs.leftBehind(box, { id: "not-a-run" })).toEqual([]);
+    expect(commands).toEqual([]);
+  });
+
   it("never finds its own shell when it asks the computer whether a run is still going", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);
