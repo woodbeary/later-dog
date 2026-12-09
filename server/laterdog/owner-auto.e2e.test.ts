@@ -79,6 +79,8 @@ beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "laterdog-owner-auto-"));
   const dataDir = join(home, ".laterdog");
   mkdirSync(dataDir, { recursive: true });
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "fixture-access-token", refreshToken: "fixture-refresh-token", expiresAt: Date.now() + 365 * 24 * 3_600_000 } }), { mode: 0o600 });
   const cli = join(home, "held-claude.mjs");
   writeFileSync(cli, `#!/usr/bin/env node
 if (process.argv[2] === "auth") { console.log(JSON.stringify({ loggedIn: true, email: "person@example.test" })); process.exit(0); }
