@@ -15,6 +15,7 @@ import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
 import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts";
 import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
+import { replyTiming } from "../laterdog/turn-timing.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
 import { coldStart, type ColdStartReads } from "../laterdog/cold-start-glance.ts";
 import { claudeResumeRefusal, claudeResumeRefusalInOutput, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
@@ -1568,7 +1569,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           rememberVolatile(threadId, live);
           const running = live.turn;
           writeTurnCommsToken([turnCommsToken, ...toolTokens]);
-          if (!(await writeUser(live, threadId, message)) && !running?.stopRequested) closeSession(threadId, "stdin write failed");
+          if (!(await writeUser(live, threadId, message))) {
+            if (!running?.stopRequested) closeSession(threadId, "stdin write failed");
+          } else replyTiming.promptSent(threadId, { warm: true, effort: turn.effort });
           startPhases.end(threadId, "prompt sent to warm engine");
           if (mcpConfigPath) {
             try {
@@ -1936,6 +1939,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               }
               session.sawInit = true;
               startTimeline()?.mark("ready");
+              replyTiming.mark(threadId, "engineReady");
               if (session.turn) session.turn.awaitingInit = false;
               if (session.turn && typeof o.model === "string") session.turn.usageModel = o.model;
               session.nativePermissionMode = typeof o.permissionMode === "string" ? o.permissionMode : null;
@@ -1983,6 +1987,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             break;
           case "stream_event": {
             if (o.parent_tool_use_id) break;
+            replyTiming.mark(threadId, "modelAnswered");
             const ev = o.event ?? {};
             if (ev.type === "message_start") startTimeline()?.mark("model answered");
             if (ev.type !== "content_block_delta") break;
@@ -2031,9 +2036,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               });
               break;
             }
-            if (session.turn && !o.parent_tool_use_id && claudeModelAnswered(o)) {
-              session.turn.usageLimited = false;
-              delete session.turn.rateLimit;
+            if (!o.parent_tool_use_id && claudeModelAnswered(o)) {
+              replyTiming.mark(threadId, "modelAnswered");
+              if (session.turn) {
+                session.turn.usageLimited = false;
+                delete session.turn.rateLimit;
+              }
             }
             if (!o.parent_tool_use_id && text.trim() && claudeApiErrorFrame(o)) {
               if (session.turn) session.turn.failureShown = true;
@@ -2505,7 +2513,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!(await writeUser(session, threadId, launchMsg))) {
         if (!session.turn?.stopRequested) settle(false, "stdin_write_failed");
         closeSession(threadId, "stdin write failed");
-      } else rememberVolatile(threadId, session);
+      } else {
+        replyTiming.promptSent(threadId, { warm: false, effort: turn.effort });
+        rememberVolatile(threadId, session);
+      }
 
       return { turnId };
     };

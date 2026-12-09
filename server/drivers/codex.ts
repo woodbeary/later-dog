@@ -75,6 +75,8 @@ import { sessionIdlePolicy } from "./session-idle.ts";
 import { codexToolTouch } from "../laterdog/tool-touches.ts";
 import { codexCompactionEvent } from "../laterdog/native-compaction.ts";
 import { helpersStoppedLine } from "../laterdog/helpers-stopped.ts";
+import { createTurnPhases } from "../laterdog/turn-head-start.ts";
+import { replyTiming } from "../laterdog/turn-timing.ts";
 
 export { decodeCodexSelection, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 
@@ -122,6 +124,15 @@ export class CodexRpcError extends Error {
 
 class CodexComputerSessionLost extends Error {
   constructor() { super("The computer's engine could not find this chat's saved session."); }
+}
+
+const MODEL_STREAMS = new Set(["item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta"]);
+const NOT_FROM_MODEL = new Set(["userMessage", "contextCompaction"]);
+
+export function codexModelOutput(method: string, params: { item?: { type?: unknown } }): boolean {
+  if (MODEL_STREAMS.has(method)) return true;
+  const type = params.item?.type;
+  return (method === "item/started" || method === "item/completed") && typeof type === "string" && !NOT_FROM_MODEL.has(type);
 }
 
 export function codexForkEndsAt(forked: unknown, lastTurnId: string): forked is { thread: { id: string; turns: Array<{ id: string }> }; model?: unknown } {
@@ -762,6 +773,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       close: (why: string) => Promise<void>;
     }
     const parked = new Map<string, ParkedEngine>();
+    const startPhases = createTurnPhases({ log: (line) => console.log(line), name: "codex turn start" });
     const closeParked = (why: string) => Promise.all([...parked.values()].map((engine) => engine.close(why)));
 
     let nativeSequence = 0;
@@ -778,6 +790,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     });
 
     const sendTurn = async (turn: SendTurnInput) => {
+      startPhases.begin(turn.threadId);
       if (!turn.botId && remoteEngineChoice(DATA_DIR, "").required) throw new Error("This cloud engine needs its dog to select the computer.");
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const generation = planGeneration;
@@ -853,6 +866,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
       const warmKey = codexWarmKey(turn, launchEnv(), turn.botId ? remoteEngineChoice(DATA_DIR, turn.botId) : undefined);
       const warmable = !turn.images?.length && !turn.fork && !turn.sessionReset && !turn.startupRecovery && typeof turn.resumeCursor === "string";
+      startPhases.mark(threadId, "setup");
       const resting = parked.get(threadId);
       if (resting) {
         const unfit = warmable && resting.key === warmKey && resting.session === turn.resumeCursor ? resting.unfit() : "its settings changed";
@@ -981,6 +995,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           env,
           stdio: ["pipe", "pipe", "pipe"],
         });
+        startPhases.mark(threadId, "engine launched");
 
       const externalAuth = remote ? codexExternalAuthChannel(remote.account, child.stdin) : undefined;
       let nativePath: string | undefined;
@@ -998,6 +1013,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let nativeActivity = newNativeActivity();
       let lastTotal: { input: number; output: number; cachedInput: number } | undefined;
       let engineVersion: string | undefined;
+      let warmEngine = false;
       let parkedAs: ParkedEngine | undefined;
       let toolsReachHome = false;
       let developerInstructions = "";
@@ -1072,6 +1088,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 }
                 unconfirmedTurnStart = false;
                 codexTurnId = v.turn.id;
+                replyTiming.mark(threadId, "engineReady");
                 if (codexThreadId) nativeActivity.start(codexThreadId, codexTurnId!);
                 startingNativeTurn = false;
                 for (const notification of earlyNotifications.splice(0)) {
@@ -1423,6 +1440,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             ? p.turn?.id : p.turnId;
           if (eventTurnId !== codexTurnId && !(msg.method === "guardianWarning" && eventTurnId === undefined)) return;
         }
+        if (codexModelOutput(msg.method, p)) replyTiming.mark(threadId, "modelAnswered");
         switch (msg.method) {
           case "guardianWarning":
             if (typeof p.message === "string" && /automatic approval review.*timed out/i.test(p.message)) reviewWarning = true;
@@ -1749,6 +1767,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         const startTurn = () => {
           if (remote) pendingDispatch?.start();
+          replyTiming.promptSent(threadId, { warm: warmEngine, effort: turn.effort });
           promptSubmitted = true;
           startingNativeTurn = true;
           unconfirmedTurnStart = true;
@@ -1767,6 +1786,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           approvalParams = approvalParams.fallback;
           await startTurn();
         }
+        startPhases.end(threadId, warmEngine ? "prompt sent to warm engine" : "prompt sent");
         recordEngineTurn(DATA_DIR, DRIVER_KIND, instanceId, turn, turnId, acceptedEnginePlacement(child));
         if (commitVolatile && !compacted) commitVolatile();
       };
@@ -1806,6 +1826,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         parkedAs = undefined;
         if (parked.get(threadId) === engine) parked.delete(threadId);
         warmEngines.wake(engine);
+        warmEngine = true;
         turn = next.turn;
         turnId = next.turnId;
         stopSignal = next.stopSignal;
@@ -1859,6 +1880,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         engineVersion = typeof initialized?.userAgent === "string" ? initialized.userAgent.match(/\b\d+\.\d+\.\d+(?:[-+][^\s()]+)?/)?.[0] : undefined;
         nativeActivity.capabilities(engineVersion);
         send({ jsonrpc: "2.0", method: "initialized", params: {} });
+        startPhases.mark(threadId, "engine initialized");
         if (remote?.plan.launch.hooks.length) {
           if (!verifiedCodexGuard(await request("configRequirements/read", {}))) throw new Error("Codex could not verify the home shell guard on its computer.");
           toolsReachHome = true;
@@ -1874,6 +1896,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             if (!listing.found) emit({ ...base(threadId, turnId), type: "runtime.notice", message: codexModelUnlisted(listedModel) });
           }
         }
+        startPhases.mark(threadId, "sign-in and model list");
         let effectiveConfig: unknown;
         try {
           const configured = await request("config/read", {
@@ -1957,6 +1980,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             promptText = rebuild.text;
           }
         }
+        startPhases.mark(threadId, "configuration read");
         if (cursor) {
           const resumeThread = () => request("thread/resume", {
             ...selectionConfig,
@@ -2053,6 +2077,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const selected = remote.selectedRollout(codexThreadId, nativePath);
           if (selected.needsSelection && !await placedChild.selectTranscript("sessions", selected.name)) throw new Error("The computer did not acknowledge the native Codex checkpoint path.");
         }
+        startPhases.mark(threadId, "thread opened");
         await beginTurn(resumedNativeThread, promptText, rebuiltFromReplay, startedModel);
       } catch (e) {
         if (e instanceof CodexComputerSessionLost && !state.settled && !abandoned && !stopRequested) {
