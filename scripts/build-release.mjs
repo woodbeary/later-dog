@@ -41,7 +41,7 @@ export async function releaseOnMerge({ target, subject, contains, build, open, l
       const live = await holdsLiveCode(seen.pointer, contains);
       if (!live.ok) throw new Error(`not released: ${live.why.replace("this checkout does not contain", `${id} does not contain`)}`);
     }
-    const label = releaseLabel(target.commit, subject, true);
+    const label = releaseLabel(target.commit, subject, target.personal);
     log(`building ${id} (${label})`);
     const packed = await build({ id, label, commit: target.commit });
     await uploadBundle(bucket, packed);
