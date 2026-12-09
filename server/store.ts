@@ -1479,8 +1479,8 @@ export class Store {
     return this.threads.has(threadId) ? local() : mdb.openInTail(threadId, limit, local);
   }
 
-  shownTail(threadId: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
-    return this.messagesTail(threadId, cap, () => mdb.readShownTail(threadId, messagesFile(threadId), cap, enough));
+  shownTail(threadId: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean, firstRows = cap): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {
+    return this.messagesTail(threadId, cap, () => mdb.readShownTail(threadId, messagesFile(threadId), cap, enough, firstRows));
   }
 
   messagesTail(threadId: string, limit: number, read = () => mdb.readThreadTail(threadId, messagesFile(threadId), limit)): { messages: Message[]; hasMore: boolean; activeLeafId: string | null } {

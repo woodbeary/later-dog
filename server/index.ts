@@ -909,6 +909,7 @@ import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./late
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
 import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
 import { ChatsAtHand } from "./laterdog/chats-at-hand.ts";
+import { firstShownRows } from "./laterdog/shown-slices.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -6278,7 +6279,7 @@ function messagePage(threadId: string, limit: number, before?: string | null, vi
   const slim = (message: Message) => slimMessage(view.brief ? briefStep(message) : message);
   if (!before) {
     const tail = view.shown
-      ? store.shownTail(threadId, SHOWN_PAGE_ROW_CAP, (messages, complete) => complete || shownPageReached(messages, limit))
+      ? store.shownTail(threadId, SHOWN_PAGE_ROW_CAP, (messages, complete) => complete || shownPageReached(messages, limit), firstShownRows(limit))
       : store.messagesTail(threadId, limit);
     const start = view.shown ? shownPageStart(tail.messages, tail.messages.length, limit) : 0;
     return { messages: tail.messages.slice(start).map(slim), hasMore: start > 0 || tail.hasMore, activeLeafId: tail.activeLeafId };
