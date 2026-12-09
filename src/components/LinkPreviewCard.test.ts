@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COLLAPSE_MS } from "@/lib/collapse-phase";
-import { LINK_PREVIEW_WAIT_MS } from "@/lib/link-previews";
+import { forgetLinkPreviews, KEPT_FOUND_MS, KEPT_MISSED_MS, KEPT_PREVIEWS_KEY, LINK_PREVIEW_WAIT_MS } from "@/lib/link-previews";
 
 type Answer = { resolve: (value: unknown) => void; reject: (error: unknown) => void };
 
@@ -38,6 +38,8 @@ const slot = (url: string) => host.querySelector<HTMLElement>(`[data-link-previe
 const fold = (url: string) => slot(url)?.closest<HTMLElement>(".collapsible") ?? null;
 
 beforeEach(() => {
+  localStorage.clear();
+  forgetLinkPreviews();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
   document.body.append(host);
@@ -118,6 +120,55 @@ describe("a link preview holds its place", () => {
     const asks = network.asked.length;
     await show(`Look at ${url}`);
     expect(network.asked.length).toBe(asks + 1);
+    expect(slot(url)!.dataset.previewSlot).toBe("loading");
+  });
+});
+
+describe("what a link preview learned lasts past a restart", () => {
+  async function learn(found: string, missed: string) {
+    await show(`${found} and ${missed}`);
+    await answer(found, { url: found, title: "Kept page", site: "Kept" });
+    await answer(missed, null);
+    await act(async () => { vi.advanceTimersByTime(COLLAPSE_MS + 20); });
+    await act(async () => root.render(createElement("div")));
+  }
+
+  it("draws a reply final from its first frame after a restart, without asking again", async () => {
+    vi.useFakeTimers();
+    const found = "https://kept.example/found";
+    const missed = "https://kept.example/missed";
+    await learn(found, missed);
+    forgetLinkPreviews();
+    const asks = network.asked.length;
+    await show(`Again: ${found} and ${missed}`);
+    expect(network.asked.length).toBe(asks);
+    expect(slot(found)!.dataset.previewSlot).toBe("found");
+    expect(slot(found)!.textContent).toContain("Kept page");
+    expect(slot(missed)).toBeNull();
+  });
+
+  it("asks again once an answer is old: a miss after a day, a preview after a week", async () => {
+    vi.useFakeTimers();
+    const found = "https://aging.example/found";
+    const missed = "https://aging.example/missed";
+    await learn(found, missed);
+    vi.setSystemTime(Date.now() + KEPT_MISSED_MS + 1_000);
+    forgetLinkPreviews();
+    await show(`${found} and ${missed}`);
+    expect(slot(found)!.dataset.previewSlot).toBe("found");
+    expect(slot(missed)!.dataset.previewSlot).toBe("loading");
+    await act(async () => root.render(createElement("div")));
+    vi.setSystemTime(Date.now() + KEPT_FOUND_MS);
+    forgetLinkPreviews();
+    await show(`${found} and ${missed}`);
+    expect(slot(found)!.dataset.previewSlot).toBe("loading");
+  });
+
+  it("starts over from a kept list it cannot read", async () => {
+    localStorage.setItem(KEPT_PREVIEWS_KEY, "{not json");
+    forgetLinkPreviews();
+    const url = "https://unread.example/page";
+    await show(`See ${url}`);
     expect(slot(url)!.dataset.previewSlot).toBe("loading");
   });
 });

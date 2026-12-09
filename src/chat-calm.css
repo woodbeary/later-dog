@@ -61,13 +61,24 @@
   opacity: 0;
 }
 
+.link-preview-slot {
+  transition:
+    background-color var(--dur-150) var(--ease-calm),
+    width var(--dur-200) var(--ease-calm);
+}
+
+.link-preview-slot[data-preview-slot="none"] {
+  width: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .link-preview-fill {
+  .link-preview-fill,
+  .link-preview-slot {
     transition: none;
   }
 }
 
-:root[data-reduced-motion="true"] .link-preview-fill {
+:root[data-reduced-motion="true"] :is(.link-preview-fill, .link-preview-slot) {
   transition: none;
 }
 
