@@ -17,10 +17,17 @@ function page(title, body, refresh = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="20">' : ""}<title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
 }
 
-export function listPage(runs, problem = "") {
+const WATCH_WORDS = { waiting: "released, waiting for the home to take it", checking: "running; its checks come 30 min in", healthy: "running and its checks pass", "put-back": "taken back", moved: "the pointer moved before it could be taken back", "not-taken": "not taken yet", "before-watching": "released before the watch began", restored: "the release it replaced is back", gone: "the pointer was removed", stuck: "could not be taken back" };
+
+export function watchLine(watch) {
+  if (!watch) return "";
+  return `<p>Home release: <strong>${escapeHtml(watch.id ?? "")}</strong> ${escapeHtml(WATCH_WORDS[watch.state] ?? watch.state)}${watch.reason ? `: ${escapeHtml(watch.reason)}` : ""}</p>`;
+}
+
+export function listPage(runs, problem = "", watch = null) {
   const items = runs.map((run) => `<li><a href="/runs/${escapeHtml(run.id)}">${escapeHtml(runTitle(run))}</a> ${escapeHtml(WORDS[run.state] ?? run.state)}${run.verdict ? `: ${escapeHtml(run.verdict)}` : ""} <span class="quiet">${escapeHtml(run.createdAt.slice(0, 16).replace("T", " "))} UTC</span></li>`).join("");
   const forms = `<h2>Train</h2><form method="post" action="/runs"><p><select name="program"><option value="train">later.dog</option><option value="phone-train">Phone</option></select> <input name="prs" inputmode="numeric" placeholder="Pull requests, e.g. 510 511" required> <button>Start</button></p></form><h2>Phone update</h2><form method="post" action="/runs"><input type="hidden" name="program" value="phone-ota"><p><input name="message" maxlength="200" placeholder="What it changes" required> <button>Publish</button></p></form>`;
-  return page("Releases", `<h1>Releases</h1>${problem ? `<p><strong>${escapeHtml(problem)}</strong></p>` : ""}${forms}<p class="quiet">A train gates the pull requests together on main and moves main to them only on a pass. A later.dog merge then releases itself to your home once you are away. A phone update publishes phone main after its full check.</p><ul>${items}</ul>`);
+  return page("Releases", `<h1>Releases</h1>${watchLine(watch)}${problem ? `<p><strong>${escapeHtml(problem)}</strong></p>` : ""}${forms}<p class="quiet">A train gates the pull requests together on main and moves main to them only on a pass. A later.dog merge then releases itself to your home once you are away. A phone update publishes phone main after its full check.</p><ul>${items}</ul>`);
 }
 
 export function runPage(run) {

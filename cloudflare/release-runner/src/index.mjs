@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { accessEmail, computersCall, machinesFrom, newRun, parseStart, PROGRAMS, proxyDecision, secretsFor, sha256Hex, START_EVERY_MS, step, undoLine, WATCH_EVERY_MS } from "./runs.mjs";
 import { listPage, runPage } from "./pages.mjs";
+import { homeReader, watchStep } from "./watch.mjs";
+import { pointerStore } from "../../../scripts/home-pointer.mjs";
 
 const RUN_PATH = /^\/runs\/([a-z0-9]{12})$/;
 const PROXY_PATH = /^\/runs\/([a-z0-9]{12})\/v1(\/.*)$/;
@@ -29,6 +31,25 @@ function html(body, status = 200) {
 export class ReleaseRuns extends DurableObject {
   async runs() {
     return (await this.ctx.storage.get("runs")) ?? {};
+  }
+
+  async watch() {
+    const env = this.env;
+    if (!env.HOME_URL || !env.HOME_HEALTH_KEY || !env.HOMES || !env.POINTER_KEY) return { off: "the release watch needs HOME_URL, POINTER_KEY, the HOMES bucket and the HOME_HEALTH_KEY secret" };
+    const installedAt = (await this.ctx.storage.get("watchInstalledAt")) ?? Date.now();
+    await this.ctx.storage.put("watchInstalledAt", installedAt);
+    const before = (await this.ctx.storage.get("watch")) ?? null;
+    const name = env.HOME_NAME || "your home";
+    const { watch, tell } = await watchStep(before, { pointers: pointerStore(env.HOMES, env.POINTER_KEY), home: homeReader({ url: env.HOME_URL, key: env.HOME_HEALTH_KEY }), now: Date.now(), installedAt, name });
+    await this.ctx.storage.put("watch", watch);
+    if (tell && env.ACCOUNTS && env.OWNER_ACCOUNT) {
+      this.ctx.waitUntil(env.ACCOUNTS.sendOwnerEmail(env.OWNER_ACCOUNT, { subject: `later.dog release: ${tell.subject}`, text: `${tell.text}\n\n${env.PAGE_ORIGIN}/`, attachments: [] }).catch(() => {}));
+    }
+    return { watch };
+  }
+
+  async watching() {
+    return (await this.ctx.storage.get("watch")) ?? null;
   }
 
   async list() {
@@ -124,7 +145,7 @@ async function servePages(request, env, url) {
   const owners = String(env.OWNER_EMAILS ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean);
   const who = await accessEmail(request, { team: env.ACCESS_TEAM, audience: env.ACCESS_AUD, owners, keys: accessKeys }).catch(() => ({ refuse: "the sign-in could not be read" }));
   if (who.refuse) return html(`<p>${who.refuse}.</p>`, 403);
-  if (url.pathname === "/" && request.method === "GET") return html(listPage(await board(env).list()));
+  if (url.pathname === "/" && request.method === "GET") return html(listPage(await board(env).list(), "", await board(env).watching()));
   if (url.pathname === "/runs" && request.method === "POST") {
     if (request.headers.get("origin") !== env.PAGE_ORIGIN) return html("<p>Start a train from its page.</p>", 403);
     const parsed = parseStart(Object.fromEntries(await request.formData()));
@@ -142,6 +163,9 @@ async function servePages(request, env, url) {
 }
 
 export default {
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(board(env).watch());
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.origin === env.RUNNER_ORIGIN) return serveRunner(request, env, url);

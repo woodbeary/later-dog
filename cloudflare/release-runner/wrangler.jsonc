@@ -12,6 +12,8 @@
   "observability": { "enabled": true, "logs": { "enabled": true, "head_sampling_rate": 1 } },
   "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "ReleaseRuns" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReleaseRuns"] }],
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "r2_buckets": [{ "binding": "HOMES", "bucket_name": "laterdog-homes" }],
   "services": [
     { "binding": "COMPUTERS", "service": "laterdog-computers", "entrypoint": "ComputersApi" },
     { "binding": "ACCOUNTS", "service": "laterdog-control-plane", "entrypoint": "AccountsApi" }
@@ -22,7 +24,10 @@
     "OWNER_ACCOUNT": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "ACCESS_TEAM": "",
     "ACCESS_AUD": "",
-    "OTA_CHANNEL": "beta"
+    "OTA_CHANNEL": "beta",
+    "HOME_URL": "",
+    "HOME_NAME": "your home",
+    "POINTER_KEY": "dev-code/current.json"
   },
   "secrets": { "required": ["GH_TOKEN", "OWNER_EMAILS"] }
 }
