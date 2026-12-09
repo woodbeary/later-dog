@@ -14791,7 +14791,7 @@ const secureForms = new SecureForms({
     addDetails: (details) => { vaultStore.addDetails(details); },
   },
 });
-setTimeout(() => settleFormsAnsweredInChat({
+setTimeout(() => void settleFormsAnsweredInChat({
   chats: function* () {
     for (const bot of store.bots) {
       yield { botId: bot.id, threadId: bot.threadId };
@@ -14800,7 +14800,7 @@ setTimeout(() => settleFormsAnsweredInChat({
   },
   tail: (threadId) => store.messagesTail(threadId, SETTLE_TAIL).messages,
   close: (chat, messageIds) => secureForms.answeredEarlier(chat.botId, chat.threadId, messageIds),
-}), SETTLE_AFTER_START_MS).unref();
+}).catch((error: unknown) => console.warn(`[forms] answered forms could not be settled at start: ${(error as Error).message}`)), SETTLE_AFTER_START_MS).unref();
 
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
