@@ -47,12 +47,24 @@ function regionsText(regions) {
   return regions?.length ? regions.join(", ") : "any region";
 }
 
+export function rolledOut(apps) {
+  return apps.filter((app) => app.policy !== "durable_object");
+}
+
 export function deployVerdict({ now, rollout, people, homes, apps }) {
   const lines = [];
   const refusals = [];
   if (rollout === "dry-run") return { allowed: true, lines: ["dry run: nothing is deployed"], refusals };
   if (rollout === "none") {
-    return { allowed: true, lines: ["Worker code only (--containers-rollout=none): no home or computer restarts"], refusals };
+    return { allowed: true, lines: ["Worker code only (--containers-rollout=none): no home or computer restarts, and the deployed images stay"], refusals };
+  }
+  for (const app of apps) {
+    if (app.policy === "durable_object") lines.push(`${app.name}: runs beside its Durable Object, which starts new images itself; this deploy restarts none of its computers`);
+  }
+  const rolled = rolledOut(apps);
+  if (rolled.length === 0) {
+    lines.push("no container app here takes part in a rollout, so this deploy restarts no home or computer");
+    return { allowed: true, lines, refusals };
   }
   for (const { host, at } of people) {
     const minutes = Math.floor((now - at) / 60_000);
@@ -64,11 +76,7 @@ export function deployVerdict({ now, rollout, people, homes, apps }) {
     else if (home.busy === null) refusals.push(`${home.machineId}: cannot tell whether a turn is running (${home.why ?? "no answer"})`);
     else lines.push(`${home.machineId}: no turn running`);
   }
-  for (const app of apps) {
-    if (app.policy === "durable_object") {
-      lines.push(`${app.name}: runs beside its Durable Object; Cloudflare keeps no prepared instances for it, so each restarted computer starts cold`);
-      continue;
-    }
+  for (const app of rolled) {
     if (!sameRegions(app.configRegions, app.liveRegions)) {
       refusals.push(`${app.name}: its prepared instances are in ${regionsText(app.liveRegions)} but this deploy moves it to ${regionsText(app.configRegions)}, where none are prepared yet`);
       continue;

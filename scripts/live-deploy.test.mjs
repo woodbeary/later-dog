@@ -35,10 +35,18 @@ describe("a deploy that restarts homes or computers", () => {
       .toEqual(["laterdog-home-cloudhomehostlarge: its prepared instances are in any region but this deploy moves it to WNAM, where none are prepared yet"]);
   });
 
-  it("goes ahead when everyone is quiet, nothing runs and instances wait, and says that computers start cold", () => {
+  it("goes ahead when everyone is quiet, nothing runs and instances wait, and says that computers beside their Durable Objects are not restarted", () => {
     const verdict = deployVerdict({ ...quiet, apps: [readyHome, { name: "laterdog-computers-dogcomputer", policy: "durable_object", configRegions: [], liveRegions: [], prepared: 0 }] });
     expect(verdict.allowed).toBe(true);
-    expect(verdict.lines).toContain("laterdog-computers-dogcomputer: runs beside its Durable Object; Cloudflare keeps no prepared instances for it, so each restarted computer starts cold");
+    expect(verdict.lines).toContain("laterdog-computers-dogcomputer: runs beside its Durable Object, which starts new images itself; this deploy restarts none of its computers");
+  });
+
+  it("lets a new image through while the person writes and a turn runs when every container app runs beside its Durable Object, since no rollout restarts those", () => {
+    const computers = ["dogcomputer", "poolhost", "personalbox"].map((name) => ({ name: `laterdog-computers-${name}`, policy: "durable_object", configRegions: [], liveRegions: [], prepared: 0 }));
+    const verdict = deployVerdict({ ...quiet, people: [{ host: HOST, at: AT }], homes: [{ machineId: "h1", running: true, busy: true }], apps: computers });
+    expect(verdict).toMatchObject({ allowed: true, refusals: [] });
+    expect(verdict.lines).toContain("no container app here takes part in a rollout, so this deploy restarts no home or computer");
+    expect(deployVerdict({ ...quiet, people: [{ host: HOST, at: AT }], apps: [...computers, readyHome] }).allowed).toBe(false);
   });
 
   it("lets a dry run and a Worker-only deploy through without asking anything", () => {

@@ -198,6 +198,14 @@ entrypoint. Pool hosts are placed by their own load, outside the task line's cap
 - **Scale.** Out by one host when every host has been above 80% memory for 2 minutes, or when no host can take a chat
   because every engine on it is in a turn; in by draining one host that has been below 30% for 15 minutes, removed
   once none of its engines is in a turn. Never fewer than one host, never more than `POOL_HOSTS_MAX` (4).
+- **New image.** At every check (30 s) the line compares the image a host runs (`inspect()`) with the Worker's `pool`
+  image. A host on an older image (`older` in `GET /v1/pool`) keeps serving while a host on the new image starts
+  beside it. Once that host is ready, the older one drains: it takes no more chats, warm or not, and is removed once
+  nothing is attached to it, so no session is cut. A chat with a session there keeps it until the home lets go of it,
+  10 minutes after its last turn. If the new host never answers, the older one keeps serving and the line keeps
+  restarting the new one. `GET /v1/pool?detail=1` shows each host's `images` (`running`, `configured`). The logs say
+  `[pool] <id> runs image <digest> and new hosts start <digest>`, then `[pool] drain <id>: a host on the new image is
+  ready`.
 - **Health.** The line checks every host's agent every 30 s. A starting host turns `live` when its agent first answers;
   a live host that misses three checks is started again and its chats start cold.
 - **Cost.** Memory and disk are billed while a host runs, CPU only when used: about $0.076 an hour per idle host, plus
@@ -809,7 +817,10 @@ Secrets go to wrangler on stdin and are never printed. Run it again to redeploy;
 2 minutes 29 seconds with Docker's build cache warm.
 
 For Worker-only changes, `pnpm run deploy:worker` (`--containers-rollout=none`) redeploys without building the image.
-It keeps the image the last deploy prepared. It took 7 seconds.
+It keeps the image the last deploy prepared. It took 7 seconds. To ship a new image digest from `wrangler.jsonc`, run
+`node scripts/live-deploy.mjs computers` from the repository root, without `none`. It uploads the new image map, and
+restarts no running computer: each starts the new image when its own object starts it again. Pool hosts are replaced
+by hosts on the new image, then drained (warm engine pool, above).
 
 ### Turning on free trials
 

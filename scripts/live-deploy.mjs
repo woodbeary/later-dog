@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, applicationName, deployVerdict, personMessages, rolloutOf } from "./live-deploy-verdict.mjs";
+import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, applicationName, deployVerdict, personMessages, rolledOut, rolloutOf } from "./live-deploy-verdict.mjs";
 import { writeHomeDockerfile } from "./home-builds.mjs";
 
 const run = promisify(execFile);
@@ -95,6 +95,7 @@ async function gather(worker, configPath, asOf) {
       prepared: app?.health?.instances?.healthy ?? 0,
     };
   });
+  if (rolledOut(apps).length === 0) return { people: [], homes: [], apps };
   const homeApps = (await liveApplications(HOME_SCRIPT)).filter((app) => HOME_CLASSES.some((name) => app.name === applicationName(HOME_SCRIPT, name)));
   const machineIds = (await Promise.all(homeApps.map((app) => activeInstances(app.id)))).flat().map((instance) => instance.name).filter(Boolean);
   const [events, homes] = await Promise.all([recentPersonEvents(asOf), homeActivity([...new Set(machineIds)])]);

@@ -73,6 +73,11 @@ export class FakeContainer {
     this.running = false;
   }
 
+  async inspect(): Promise<{ image: string; labels: Record<string, string> } | null> {
+    const started = this.starts.at(-1) as { image?: string; labels?: Record<string, string> } | undefined;
+    return this.running && started ? { image: started.image ?? "", labels: started.labels ?? {} } : null;
+  }
+
   async setInactivityTimeout(): Promise<void> {
     await Promise.resolve();
   }

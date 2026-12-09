@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENGINES_PER_HOST, HEADROOM_ENGINES, PACKED_ENGINES_PER_HOST, type HostLoad, MINUTE, POOL_INSTANCE, POOL_VCPUS, type PoolHostRecord, hostHourlyUsd, nearlyFull, observe, parseEngineSpec, place, planScale, poolSettings } from "../src/pool-policy";
+import { ENGINES_PER_HOST, HEADROOM_ENGINES, PACKED_ENGINES_PER_HOST, type HostLoad, MINUTE, POOL_INSTANCE, POOL_VCPUS, type PoolHostRecord, digestOf, hostHourlyUsd, nearlyFull, observe, olderImage, parseEngineSpec, place, planScale, poolSettings } from "../src/pool-policy";
 
 const GIB = 1024 ** 3;
 const settings = poolSettings({ POOL_HOSTS_MAX: "4" });
@@ -47,6 +47,31 @@ describe("placing a chat on the pool", () => {
     expect(place([host("a", "ready", busy(ENGINES_PER_HOST, 0.8))], "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
     expect(place([host("a", "ready", busy(ENGINES_PER_HOST, 0.2, 8.9))], "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
     expect(place([host("a", "ready", busy(PACKED_ENGINES_PER_HOST, 0.2))], "chat-1", undefined)).toEqual({ sticky: false, scaleOut: true });
+  });
+
+  it("never returns a chat to a draining host, even one where its engine is still warm", () => {
+    const hosts = [host("a", "draining", load(1, ["chat-1"])), host("b", "ready", load(1))];
+    expect(place(hosts, "chat-1", "a")).toEqual({ host: "b", sticky: false, scaleOut: false });
+  });
+
+  it("marks a host that runs an older image than the one new hosts start, and no other", () => {
+    const older = { running: "r/pool@sha256:aaaaaaaaaaaa11", configured: "r/pool@sha256:bbbbbbbbbbbb22" };
+    expect(olderImage(older)).toBe(true);
+    expect(olderImage({ running: older.configured, configured: older.configured })).toBe(false);
+    expect(olderImage({ running: "", configured: older.configured })).toBe(false);
+    expect(digestOf(older.running)).toBe("aaaaaaaaaaaa");
+    expect(observe(host("a", "ready", load(1)), load(1), 5, settings, true)).toMatchObject({ state: "ready", older: true });
+    expect(observe(host("a", "ready", load(1), { older: true }), load(1), 5, settings, false)).not.toHaveProperty("older");
+  });
+
+  it("serves from a host on an older image until a host on the new one is ready, and only then drains it", () => {
+    const olderHost = (busy: number) => host("old", "ready", load(1, ["chat-1"], busy), { older: true });
+    expect(planScale([olderHost(1)], 0, settings)).toEqual({ add: 1, drain: [], remove: [] });
+    expect(planScale([olderHost(1), host("new", "starting")], 0, settings)).toEqual({ add: 0, drain: [], remove: [] });
+    expect(planScale([olderHost(1), host("new", "ready", load(1))], 0, settings)).toEqual({ add: 0, drain: ["old"], remove: [] });
+    expect(planScale([{ ...olderHost(0), state: "draining" }, host("new", "ready", load(1))], 0, settings)).toEqual({ add: 0, drain: [], remove: ["old"] });
+    expect(place([olderHost(0), host("new", "starting")], "chat-1", "old")).toEqual({ host: "old", sticky: true, scaleOut: false, warm: true });
+    expect(place([olderHost(0), host("new", "ready", load(1))], "chat-1", "old")).toEqual({ host: "new", sticky: false, scaleOut: false });
   });
 
   it("never places on a host that is starting, draining or was skipped", () => {
