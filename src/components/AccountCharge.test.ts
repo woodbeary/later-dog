@@ -102,6 +102,24 @@ describe("a resting account", () => {
     expect(host.querySelector("[data-recharge]")!.getAttribute("data-recharge")).toBe("50");
     expect(host.textContent).toMatch(/^RechargingBack at [^·]+ · in 1h$/);
   });
+
+  it("gives the time it is back a line of its own that wraps between whole parts and never cuts them off", () => {
+    const host = mount(createElement(RestCharge, { rest: { since: at(-HOUR), until: at(HOUR + 2 * 60_000) }, now: NOW }));
+    const until = host.querySelector("[data-rest-until]")!;
+    expect(until.textContent).toMatch(/^Back at [^·]+ · in 1h 2m$/);
+    expect([...until.children].map(part => [part.getAttribute("class"), part.textContent])).toEqual([["inline-block", expect.stringMatching(/^Back at /)], ["inline-block", "· in 1h 2m"]]);
+    const title = host.querySelector("[data-recharge]")!.parentElement!;
+    expect(title.textContent).toBe("Recharging");
+    for (const node of [until, ...until.querySelectorAll("*"), title, title.firstElementChild!]) {
+      expect(node.getAttribute("class") ?? "").not.toMatch(/\b(truncate|whitespace-nowrap|overflow-hidden|text-ellipsis|line-clamp-\d)\b/);
+    }
+  });
+
+  it("names no time when the reset is only an estimate", () => {
+    const host = mount(createElement(RestCharge, { rest: { since: at(-HOUR), until: at(HOUR), estimated: true }, now: NOW }));
+    expect(host.querySelector("[data-rest-until]")).toBeNull();
+    expect(host.textContent).toBe("Recharging");
+  });
 });
 
 describe("an account set aside because its sign-in stopped working", () => {
