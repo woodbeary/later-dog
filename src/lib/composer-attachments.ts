@@ -107,6 +107,7 @@ export function fileAttachment(name: string, path: string, size: number): FileAt
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_MAX_BYTES = 100 * 1024 * 1024;
 export const PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
+export const PASTED_TEXT_MAX_BYTES = 25 * 1024 * 1024;
 
 const DOCUMENT_MIMES: Readonly<Record<string, string>> = {
   txt: "text/plain",
