@@ -1,9 +1,11 @@
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
+import { PART_BYTES, quote } from "./computer-runs.ts";
 import { isAttachmentName } from "./engine-attachments.ts";
 
 export const COMPUTER_ATTACHMENTS = "attachments";
 export const COMPUTER_ATTACHMENTS_SHOWN = `~/${COMPUTER_ATTACHMENTS}`;
+const PARTS = `${COMPUTER_ATTACHMENTS}/.parts`;
 
 const NAME = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{1,8}";
 const NAMED = new RegExp(`attachments/(${NAME})(?![A-Za-z0-9])`, "g");
@@ -31,9 +33,38 @@ export function pointAtComputer(command: string, home: string, names: readonly s
   return command.replace(ABSOLUTE, (whole, name: string) => placed.has(name) && !whole.startsWith(`${there}/`) ? `${there}/${name}` : whole);
 }
 
-export function createAttachmentCarrier(options: { timeoutMs?: number } = {}) {
+export async function placeAttachment(computer: AttachmentComputer, home: string, name: string, source: string, options: { timeoutMs: number; partBytes?: number }): Promise<void> {
+  const partBytes = options.partBytes ?? PART_BYTES;
+  const file = await open(source, "r");
+  const written: string[] = [];
+  try {
+    const { size } = await file.stat();
+    const count = Math.max(1, Math.ceil(size / partBytes));
+    for (let index = 0; index < count; index += 1) {
+      const length = Math.min(partBytes, size - index * partBytes);
+      const part = Buffer.alloc(length);
+      const { bytesRead } = await file.read(part, 0, length, index * partBytes);
+      if (bytesRead !== length) throw new Error("The attached file changed while it was being copied to the cloud computer, so nothing was run; try again.");
+      const path = `${PARTS}/${name}.${String(index).padStart(4, "0")}`;
+      await computer.write(path, part);
+      written.push(`${home}/${path}`);
+    }
+    const parts = written.map(quote).join(" ");
+    const whole = quote(`${home}/${PARTS}/${name}`);
+    const target = quote(`${home}/${COMPUTER_ATTACHMENTS}/${name}`);
+    const joined = await computer.exec(`cat ${parts} > ${whole} && test "$(wc -c < ${whole})" -eq ${size} && mv -f ${whole} ${target}; joined=$?; rm -f ${parts} ${whole}; exit $joined`, options.timeoutMs);
+    written.length = 0;
+    if (joined.exitCode !== 0) throw new Error("The attached file did not arrive whole on the cloud computer, so nothing was run; try again.");
+  } finally {
+    await file.close();
+    if (written.length) await computer.exec(`rm -f ${written.map(quote).join(" ")}`, options.timeoutMs).catch(() => null);
+  }
+}
+
+export function createAttachmentCarrier(options: { timeoutMs?: number; partBytes?: number } = {}) {
   const homes = new Map<string, string>();
   const placed = new Set<string>();
+  const placing = new Map<string, Promise<void>>();
   const timeoutMs = options.timeoutMs ?? 30_000;
 
   const homeOf = async (computer: AttachmentComputer): Promise<string | null> => {
@@ -57,8 +88,14 @@ export function createAttachmentCarrier(options: { timeoutMs?: number } = {}) {
     for (const { name, path } of owned) {
       const key = `${computer.computerId ?? ""}/${name}`;
       if (placed.has(key)) continue;
-      await computer.write(`${COMPUTER_ATTACHMENTS}/${name}`, await readFile(path));
-      placed.add(key);
+      let pending = placing.get(key);
+      if (!pending) {
+        pending = placeAttachment(computer, home, name, path, { timeoutMs, partBytes: options.partBytes })
+          .then(() => { placed.add(key); })
+          .finally(() => placing.delete(key));
+        placing.set(key, pending);
+      }
+      await pending;
     }
     return pointAtComputer(command, home, owned.map((entry) => entry.name));
   };
