@@ -1,23 +1,26 @@
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { readSession } from "./dev-home-proxy.mjs";
+import { CHECK_KINDS, checkLines, checkReport } from "./home-checks.mjs";
 
 export const PAGE_LIMIT = 500;
 export const MAX_PAGES = 40;
 const SPAN = /^(\d+)([mhd])$/;
 const SPAN_MS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
-const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", pushes: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
-const JOURNAL_VIEWS = new Set(["diagnostics", "timings", "pushes"]);
+const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", pushes: "/api/diagnostics", checks: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
+const JOURNAL_VIEWS = new Set(["diagnostics", "timings", "pushes", "checks"]);
+export const CHECKS_WINDOW = "24h";
 export const TIMING_KINDS = "timing.";
 export const PUSH_KINDS = "push.";
 export const LATEST_PUSHES = 10;
 const VALUE_FLAGS = new Set(["since", "kind", "source", "thread", "limit", "contains", "lines", "session", "via", "count"]);
 const SWITCHES = new Set(["events", "json", "all"]);
 
-export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|log|health] [options]
+export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|checks|log|health] [options]
 
   diagnostics   what went wrong: the home's diagnostics journal, timings left out (default)
   timings       where the time goes: replies and each step of starting one, the last week by default
   pushes        every phone ping decision: counts by outcome, receipt errors and the latest few
+  checks        is the home healthy: pings, turns, freezes, sign-ins, left running; exits 1 when one fails
   log           the home's own server log
   health        the home's health log
 
@@ -47,7 +50,7 @@ export function parseArgs(argv, now = Date.now()) {
   const rest = [...argv];
   if (rest[0] && !rest[0].startsWith("--")) {
     const what = rest.shift();
-    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, pushes, log or health`;
+    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, pushes, checks, log or health`;
     options.what = what;
   }
   while (rest.length) {
@@ -75,6 +78,11 @@ export function parseArgs(argv, now = Date.now()) {
   }
   if (options.what === "pushes") {
     if (!query.has("kind")) query.set("kind", PUSH_KINDS);
+    options.all = true;
+  }
+  if (options.what === "checks") {
+    if (query.has("kind") || options.count) return "checks reads its own kinds; use --since, --json, --via or --session";
+    if (!query.has("since")) query.set("since", CHECKS_WINDOW);
     options.all = true;
   }
   if (options.count || options.all) {
@@ -131,18 +139,66 @@ function grouped(entries, keyOf) {
   return [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
 
+export const REPLY_STEPS = [
+  ["message → prompt sent", null, "promptSent"],
+  ["prompt sent → model answered", "promptSent", "modelAnswered"],
+  ["model answered → first text", "modelAnswered", "firstWords"],
+  ["first text → first shown", "firstWords", "firstShown"],
+];
+
+const isSeconds = (value) => typeof value === "number" && Number.isFinite(value);
+
+export function replySteps(fields = {}) {
+  return REPLY_STEPS.map(([, from, to]) => {
+    const start = from === null ? 0 : fields[from];
+    return isSeconds(start) && isSeconds(fields[to]) ? Math.round((fields[to] - start) * 10) / 10 : null;
+  });
+}
+
+function replyGroupLines(label, replies) {
+  const fields = replies.map((entry) => entry.fields ?? {});
+  const failed = fields.filter((field) => field.ok === false).length;
+  const steps = fields.map((field) => replySteps(field));
+  const rows = [
+    ["first shown", spread(fields.map((field) => field.firstShown))],
+    ...REPLY_STEPS.map(([name], index) => [`  ${name}`, spread(steps.map((step) => step[index]))]),
+    ["first words", spread(fields.map((field) => field.firstWords))],
+    ["done", spread(fields.map((field) => field.done))],
+  ];
+  const lines = [`  ${label} (${replies.length}${failed ? `, ${failed} failed` : ""})`];
+  for (const [name, stats] of rows) if (stats || name === "first shown") lines.push(`    ${name.padEnd(32)} ${String(stats?.n ?? 0).padStart(5)}  ${spreadText(stats)}`);
+  const held = fields.filter((field) => field.holdsBeforeText > 0);
+  const tooled = fields.filter((field) => field.toolsBeforeText > 0).length;
+  if (held.length || tooled) {
+    const why = grouped(held, (field) => String(field.holdWhy ?? "?")).map(([reason, list]) => `${reason} ${list.length}`).join(", ");
+    lines.push(`    before any text: ${tooled} with tools, ${held.length} held${why ? ` (${why})` : ""}`);
+  }
+  const prompt = spread(fields.map((field) => field.promptTokens));
+  const shares = fields.filter((field) => field.inputTokens > 0 && isSeconds(field.cacheRead)).map((field) => field.cacheRead / field.inputTokens);
+  if (prompt || shares.length) {
+    const share = spread(shares);
+    lines.push(`    prompt ${prompt ? `${Math.round(prompt.p50)} tokens p50` : "not counted"}, cache read ${share ? `${Math.round(share.p50 * 100)}% of input p50, ${Math.round(percentile([...shares].sort((a, b) => a - b), 0.1) * 100)}% at the low end` : "not counted"}`);
+  }
+  return lines;
+}
+
+const engineStart = (fields = {}) => fields.warm === true ? "warm engine" : fields.warm === false ? "cold engine" : "engine start not marked";
+const modelSetting = (fields = {}) => [fields.engine ?? "?", fields.model, fields.effort ? `Thinking ${fields.effort}` : null].filter(Boolean).join(" · ");
+
+export function replyReport(list) {
+  const lines = [`replies (${list.length}): seconds from the message, p50 / p90 / max; each reply's four steps add up to its first shown`];
+  lines.push(...replyGroupLines("all", list));
+  for (const [label, replies] of grouped(list, (entry) => engineStart(entry.fields))) lines.push(...replyGroupLines(label, replies));
+  for (const [label, replies] of grouped(list, (entry) => modelSetting(entry.fields))) lines.push(...replyGroupLines(label, replies));
+  return lines;
+}
+
 export function timingReport(entries) {
   const lines = [];
   for (const [kind, list] of grouped(entries, (entry) => entry.kind)) {
     if (lines.length) lines.push("");
     if (kind === "timing.reply") {
-      lines.push(`replies (${list.length}): seconds from the message, p50 / p90 / max`);
-      for (const [engine, replies] of grouped(list, (entry) => [entry.fields?.engine ?? "?", entry.fields?.model].filter(Boolean).join(" · "))) {
-        const failed = replies.filter((entry) => entry.fields?.ok === false).length;
-        const first = spread(replies.map((entry) => entry.fields?.firstWords));
-        const done = spread(replies.map((entry) => entry.fields?.done));
-        lines.push(`  ${engine.padEnd(32)} ${String(replies.length).padStart(5)}  first words ${spreadText(first)}  done ${spreadText(done)}${failed ? `  failed ${failed}` : ""}`);
-      }
+      lines.push(...replyReport(list));
       continue;
     }
     lines.push(`${kind.replace(/^timing\./, "")} (${list.length}): seconds per step, p50 / p90 / max`);
@@ -237,6 +293,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
     out(text.replace(/\n$/, ""));
     return;
   }
+  if (options.what === "checks") return runChecks(home, options, fetchImpl, out, now);
   const { entries, complete } = options.all
     ? await readAll(home, options.query, fetchImpl)
     : { ...JSON.parse(await read(home, READS.diagnostics, options.query, fetchImpl)), complete: true };
@@ -266,11 +323,35 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   }
 }
 
+async function runChecks(home, options, fetchImpl, out, now) {
+  const since = sinceTime(options.query.get("since"), now);
+  if (!since) throw new Error("--since is a span like 30m, 2h or 3d, or a date");
+  const entries = [];
+  let complete = true;
+  for (const kind of CHECK_KINDS) {
+    const query = new URLSearchParams(options.query);
+    query.set("kind", kind);
+    const read = await readAll(home, query, fetchImpl);
+    entries.push(...read.entries);
+    complete &&= read.complete;
+  }
+  const report = checkReport(entries, now, now - Date.parse(since));
+  const failed = report.filter((check) => check.status === "fail").length;
+  if (options.json) out(JSON.stringify({ since, until: new Date(now).toISOString(), complete, checks: report }, null, 2));
+  else {
+    for (const line of checkLines(report, `home checks from ${since.replace(/\.\d{3}Z$/, "Z")} to ${new Date(now).toISOString().replace(/\.\d{3}Z$/, "Z")}, ${entries.length} entries read`)) out(line);
+    if (!complete) out(`some kinds had more than ${MAX_PAGES * PAGE_LIMIT} entries; only the newest were read`);
+  }
+  return { failed };
+}
+
 if (import.meta.main) {
   if (process.argv.includes("--help")) {
     process.stdout.write(`${USAGE}\n`);
   } else {
-    run(process.argv.slice(2)).catch((error) => {
+    run(process.argv.slice(2)).then((result) => {
+      if (result?.failed) process.exitCode = 1;
+    }, (error) => {
       process.stderr.write(`diagnostics: ${error.message}\n`);
       process.exitCode = 1;
     });
