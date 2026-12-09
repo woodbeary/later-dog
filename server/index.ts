@@ -908,6 +908,8 @@ import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards
 import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
 import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
+import { ChatsAtHand } from "./laterdog/chats-at-hand.ts";
+import { firstShownRows } from "./laterdog/shown-slices.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -1415,6 +1417,10 @@ async function installWhileRestoring(threadId: string): Promise<void> {
     console.warn(`[home-state] ${threadId} could not be read from its chat object while messages.db comes back: ${(error as Error).message}`);
   }
 }
+const chatsAtHand = new ChatsAtHand({
+  atHand: (threadId) => !historyWriter || messagesMirrorReady() || store.hasCachedThread(threadId),
+  bring: (threadId) => installWhileRestoring(threadId),
+});
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
 function edgeReplaySession(req: IncomingMessage): SessionRecord | null {
@@ -5902,7 +5908,9 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   },
 }, Date.now, roomHandoffLimits(cfg));
 function syncDelegatedNeedsYou(node: RoomHandoff): boolean {
-  return forwardNeedsYou(node, roomHandoffs.path(node), {
+  const path = roomHandoffs.path(node);
+  if (node.status === "needs-you" && !chatsAtHand.ready([node.threadId, ...path.map((step) => step.threadId)])) return true;
+  return forwardNeedsYou(node, path, {
     messages: (threadId) => store.messagesFor(threadId),
     name: (botId) => store.bot(botId)?.name ?? "Teammate",
     allowed: (child, parent) => !roomHandoffProblem(child, parent),
@@ -6273,7 +6281,7 @@ function messagePage(threadId: string, limit: number, before?: string | null, vi
   const slim = (message: Message) => slimMessage(view.brief ? briefStep(message) : message);
   if (!before) {
     const tail = view.shown
-      ? store.shownTail(threadId, SHOWN_PAGE_ROW_CAP, (messages, complete) => complete || shownPageReached(messages, limit))
+      ? store.shownTail(threadId, SHOWN_PAGE_ROW_CAP, (messages, complete) => complete || shownPageReached(messages, limit), firstShownRows(limit))
       : store.messagesTail(threadId, limit);
     const start = view.shown ? shownPageStart(tail.messages, tail.messages.length, limit) : 0;
     return { messages: tail.messages.slice(start).map(slim), hasMore: start > 0 || tail.hasMore, activeLeafId: tail.activeLeafId };
@@ -9800,6 +9808,7 @@ async function acceptDirectSend(
     sendId ? `bot:${botId}:${threadId}:${sendId}` : undefined,
     sendFingerprint(text, requestedReplyToId),
     async (): Promise<DirectSendReceipt> => {
+      await readChatHistory(threadId);
       const landed = landedDirectSend(botId, threadId, sendId, text, requestedReplyToId);
       if (landed) return landed;
       const capped = spendCapRefusal();
@@ -14798,7 +14807,7 @@ const secureForms = new SecureForms({
     addDetails: (details) => { vaultStore.addDetails(details); },
   },
 });
-setTimeout(() => settleFormsAnsweredInChat({
+setTimeout(() => void settleFormsAnsweredInChat({
   chats: function* () {
     for (const bot of store.bots) {
       yield { botId: bot.id, threadId: bot.threadId };
@@ -14807,7 +14816,7 @@ setTimeout(() => settleFormsAnsweredInChat({
   },
   tail: (threadId) => store.messagesTail(threadId, SETTLE_TAIL).messages,
   close: (chat, messageIds) => secureForms.answeredEarlier(chat.botId, chat.threadId, messageIds),
-}), SETTLE_AFTER_START_MS).unref();
+}).catch((error: unknown) => console.warn(`[forms] answered forms could not be settled at start: ${(error as Error).message}`)), SETTLE_AFTER_START_MS).unref();
 
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
@@ -19605,6 +19614,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
         sendFingerprint(text, replyToId),
         async () => {
+          await readChatHistory(threadId);
           const landed = landedSend({
             messages: () => store.messagesFor(threadId),
             queued: (id) => queuedChannelMessage(group.id, threadId, id),

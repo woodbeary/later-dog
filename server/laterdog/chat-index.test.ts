@@ -148,6 +148,28 @@ describe("the home's small chat index", () => {
     expect(reads.state()).toMatchObject({ fromIndex: 3, fellBack: 1 });
   });
 
+  it("reads a page of shown messages from as few kept rows as the page needs, growing the read only when a slice falls short", () => {
+    const { reads } = homeIndex(["talk", "acts"]);
+    reads.setMode("off");
+    for (let i = 1; i <= 180; i += 1) appendMessage("talk", msg(`t${i}`, i, { parentId: i > 1 ? `t${i - 1}` : null } as Partial<Message>));
+    for (let i = 1; i <= 180; i += 1) {
+      const shown = i % 6 === 0;
+      appendMessage("acts", msg(`a${i}`, i, { ...(shown ? {} : { role: "bot", kind: "activity", text: null, tool: { name: "read_file", ok: true } }), parentId: i > 1 ? `a${i - 1}` : null } as unknown as Partial<Message>));
+    }
+    const page = (threadId: string, shown: number, firstRows?: number) => {
+      const tail = readShownTail(threadId, "/nope", 1_000, (messages, complete) => complete || shownPageReached(messages, shown), firstRows);
+      return { read: tail.messages.length, hasMore: tail.hasMore, page: tail.messages.slice(shownPageStart(tail.messages, tail.messages.length, shown)).map((message) => message.id) };
+    };
+    const local = { talk: page("talk", 15), acts: page("acts", 15) };
+    reads.setMode("on");
+    const talk = page("talk", 15, 30);
+    expect(talk).toEqual({ read: 30, hasMore: true, page: local.talk.page });
+    const acts = page("acts", 15, 30);
+    expect(acts.read).toBe(120);
+    expect(acts.page).toEqual(local.acts.page);
+    expect(reads.state()).toMatchObject({ fromIndex: 2, fellBack: 0 });
+  });
+
   it("reads a whole chat from its kept tail when the tail holds all of it, and a longer chat from the home's database", () => {
     const { reads } = homeIndex(["s", "l", "e"]);
     reads.setMode("off");

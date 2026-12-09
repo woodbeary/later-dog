@@ -40,9 +40,14 @@ export function formsAnsweredLater(messages: readonly SettleMessage[]): string[]
   return answered.reverse();
 }
 
-export function settleFormsAnsweredInChat(host: SettleHost): number {
+const nextTurnOfTheLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+export async function settleFormsAnsweredInChat(host: SettleHost): Promise<number> {
   let closed = 0;
+  let first = true;
   for (const chat of host.chats()) {
+    if (!first) await nextTurnOfTheLoop();
+    first = false;
     const answered = formsAnsweredLater(host.tail(chat.threadId));
     if (!answered.length) continue;
     const here = host.close(chat, answered);

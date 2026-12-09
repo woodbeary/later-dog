@@ -14,6 +14,7 @@ import { ensureHistoryOutbox, noteHistoryChat, noteHistoryMessage, objectSendabl
 import { HOME_STATE_FILE, MESSAGES_WINDOW_FILE, ensureStateMeta, mergeWindow, messagesComeLater, moveStateBack, moveStateIn, noteWindowDrop, type MirrorPlace, type MovedRows, type WindowMerge } from "./laterdog/home-state-db.ts";
 import type { IndexReads } from "./laterdog/chat-index-reads.ts";
 import type { ChatIndex } from "./laterdog/chat-index.ts";
+import { shownSlices } from "./laterdog/shown-slices.ts";
 import { MessageSearchWorker, WITHIN_BUDGET, type ReadQuery } from "./message-search-worker.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import { ftsQuery, rangeClause, type RecallRange, type SearchMode } from "../shared/search-index-query.ts";
@@ -662,14 +663,20 @@ export function readKeptTail(threadId: string, limit: number): { messages: Messa
   return { messages: kept.rows.map((json) => rowToMessage({ json })), complete: kept.rows.length >= Math.min(limit, index.stats(threadId).count) };
 }
 
-export function readShownTail(threadId: string, legacyFile: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean): ThreadTailRows {
+export function readShownTail(threadId: string, legacyFile: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean, firstRows = cap): ThreadTailRows {
   if (!indexReads || indexReads.mode === "off") return readThreadTailHere(threadId, legacyFile, cap);
-  return indexReads.answer("shown", [threadId], () => readThreadTailHere(threadId, legacyFile, cap), (index) => {
-    const tail = index.tail(threadId, cap, true);
+  return indexReads.answer("shown", [threadId], () => readThreadTailHere(threadId, legacyFile, cap), (index) => shownFromIndex(index, threadId, cap, enough, firstRows));
+}
+
+function shownFromIndex(index: ChatIndex, threadId: string, cap: number, enough: (messages: readonly Message[], complete: boolean) => boolean, firstRows: number): ThreadTailRows | undefined {
+  for (const rows of shownSlices(cap, firstRows)) {
+    const tail = index.tail(threadId, rows, true);
     if (!tail) return undefined;
     const messages = tail.rows.map((json) => rowToMessage({ json }));
-    return enough(messages, !tail.hasMore || messages.length >= cap) ? { messages, activeLeafId: tail.leaf, hasMore: tail.hasMore } : undefined;
-  });
+    if (enough(messages, !tail.hasMore || messages.length >= cap)) return { messages, activeLeafId: tail.leaf, hasMore: tail.hasMore };
+    if (tail.rows.length < rows) return undefined;
+  }
+  return undefined;
 }
 
 export function readThreadTail(threadId: string, legacyFile: string, limit: number): ThreadTailRows {
