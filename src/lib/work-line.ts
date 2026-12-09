@@ -1,7 +1,7 @@
 import type { NativeRun } from "../../shared/native-runs";
 import type { WorkState } from "../../shared/work-state";
 import { ageWords, helpersLine, sideJobsWords, stepNow, type LiveStep } from "../../shared/step-words";
-import { BUSY_WORDS, stepLinePhrase } from "./line-words";
+import { BUSY_WORDS, LINE_WORDS, stepLinePhrase } from "./line-words";
 import { t } from "./i18n";
 import type { LocaleKey } from "@/locales";
 import type { DogState } from "./mascot";
@@ -14,6 +14,7 @@ export type WorkLine =
 
 export interface WorkLineInput {
   working: boolean;
+  sent?: boolean;
   run?: NativeRun;
   step?: LiveStep | null;
   work?: WorkState;
@@ -75,8 +76,11 @@ function heldBySideJobs(run: NativeRun | undefined, sideJobs: number): boolean {
   return run.actors.find(actor => actor.kind === "parent")?.state === "waiting";
 }
 
+export const SENT_LINE: WorkLine = { kind: "step", stepId: null, phrase: LINE_WORDS.thinking, age: null, sideJobs: null };
+
 export function workLine(input: WorkLineInput): WorkLine | null {
   const { working, run, step, work, sideJobs, now } = input;
+  if (input.sent) return SENT_LINE;
   if (work?.kind === "waiting-on-dog") {
     const helpers = helpersLine(work.dogs.map(dog => ({ name: dog.name, state: dog.ask ? "needsYou" as const : "running" as const })));
     if (!helpers) return null;
