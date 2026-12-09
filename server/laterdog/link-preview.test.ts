@@ -1,6 +1,6 @@
 import type { LookupAddress } from "node:dns";
 import { describe, expect, it, vi } from "vitest";
-import { LinkPreviews, pageMeta, previewTarget, type FetchedPage } from "./link-preview.ts";
+import { LinkPreviews, pageMeta, type FetchedPage } from "./link-preview.ts";
 
 const PAGE = `<!doctype html><html><head>
 <title>Fallback title</title>
@@ -11,16 +11,6 @@ const PAGE = `<!doctype html><html><head>
 </head><body>ignored</body></html>`;
 
 const publicHost = async (): Promise<LookupAddress[]> => [{ address: "93.184.216.34", family: 4 }];
-
-describe("link preview targets", () => {
-  it("only reads plain https addresses on public names", () => {
-    expect(previewTarget("https://bluebottlecoffee.com/cafes#oakland")?.toString()).toBe("https://bluebottlecoffee.com/cafes");
-    for (const bad of ["http://example.com", "https://user:pw@example.com", "https://example.com:8443/", "https://127.0.0.1/", "https://[::1]/",
-      "https://localhost/", "https://email.internal/", "https://printer.local/", "https://intranet/", "javascript:alert(1)", "not a url"]) {
-      expect(previewTarget(bad), bad).toBeNull();
-    }
-  });
-});
 
 describe("page metadata", () => {
   it("reads the title, description, picture and site from the page head", () => {

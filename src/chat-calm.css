@@ -53,6 +53,35 @@
   transition: none;
 }
 
+.link-preview-fill {
+  transition: opacity var(--dur-200) var(--ease-calm);
+}
+
+.link-preview-fill[data-filled="false"] {
+  opacity: 0;
+}
+
+.link-preview-slot {
+  transition:
+    background-color var(--dur-150) var(--ease-calm),
+    width var(--dur-200) var(--ease-calm);
+}
+
+.link-preview-slot[data-preview-slot="none"] {
+  width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-preview-fill,
+  .link-preview-slot {
+    transition: none;
+  }
+}
+
+:root[data-reduced-motion="true"] :is(.link-preview-fill, .link-preview-slot) {
+  transition: none;
+}
+
 .thinking-phrase {
   animation-name: shimmer, phrase-in;
   animation-duration: 2.2s, var(--dur-150);

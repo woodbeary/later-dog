@@ -15,6 +15,11 @@ describe("links worth a preview", () => {
     expect(previewLinks("http://plain.example/ is not https")).toEqual([]);
   });
 
+  it("leaves out links the home will not read, so no slot waits for a preview that cannot come", () => {
+    expect(previewLinks("https://localhost:3000/ https://10.0.0.2/admin https://example.com:8443/ https://printer.local/ https://ok.example/page"))
+      .toEqual(["https://ok.example/page"]);
+  });
+
   it("names a link by its host", () => {
     expect(linkHost("https://www.tartine.com/menu")).toBe("tartine.com");
   });

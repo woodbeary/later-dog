@@ -90,6 +90,14 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
       if (scenario === "held") {
         expect(followup.at(-1).content).toContain("NOT performed");
         await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release" });
+        await expect.poll(() => requests.length, { timeout: 20_000 }).toBe(before + 4);
+        expect(JSON.stringify(requests[before + 2].messages.at(-1))).toContain("the person used your screen from");
+        await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).tasks.find((entry: any) => entry.threadId === bot.activeTaskId).busy, { timeout: 20_000 }).toBe(false);
+        const noted = requests.slice(before + 2);
+        expect(noted).toHaveLength(2);
+        expect(noted.filter(request => JSON.stringify(request.messages).includes("the person used your screen from"))).toHaveLength(2);
+        expect(noted.map(request => request.messages.filter((message: any) => JSON.stringify(message).includes("the person used your screen from")).length)).toEqual([1, 1]);
+        expect(noted[1].messages.filter((message: any) => message.role === "tool").length).toBeGreaterThan(noted[0].messages.filter((message: any) => message.role === "tool").length);
       } else {
         expect(followup.at(-1).content[1].type).toBe("image_url");
       }
