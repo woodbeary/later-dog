@@ -18,6 +18,7 @@ import { composioEnvironment, composioRoute, installComposioHome, type ComposioH
 import { Handover, type HandoverPeer, type HomeStanding } from "./handover.ts";
 import type { MachineContext, MachineWait } from "./machine-host.ts";
 import { cloudHomeListed, mutationHost } from "./home-routing.ts";
+import { cloudHomeName, FIRST_GENERATION, knownGenerations } from "./home-generations.ts";
 import { mergedTimes, mergedById, type HandoverReport, type PortableHome } from "./home-move.ts";
 import { homeNamespace, largeHomeAccounts, otherSize, type HomeSize } from "./size.ts";
 import { fetchThroughRestart } from "./connect-retry.ts";
@@ -110,6 +111,8 @@ export interface HomeRecord extends HomeIdentity {
   includedAt?: number;
   includedHome?: true;
   readyAt?: number;
+  generation?: number;
+  handedTo?: number[];
 }
 
 export type PairOutcome =
@@ -125,7 +128,7 @@ interface WakerList {
 
 export interface HomePeer extends HandoverPeer, WakerList {
   portable(): Promise<PortableHome | null>;
-  handedOver(outbox: string[], dropped: string[]): Promise<void>;
+  handedOver(outbox: string[], dropped: string[], to?: number): Promise<void>;
 }
 
 export interface HomeMachine {
@@ -310,9 +313,10 @@ abstract class HomeHost extends base {
 
   protected peers(machineId: string): HomePeer[] {
     const cloudHomes = (this.env as Partial<Env>).CLOUD_HOMES;
+    const generations = this.record ? knownGenerations(this.env, this.record) : [FIRST_GENERATION];
     return [
       placedObject(homeNamespace(this.env, otherSize(this.size)), machineId) as unknown as HomePeer,
-      ...(cloudHomes ? [placedObject(cloudHomes, machineId) as unknown as HomePeer] : []),
+      ...(cloudHomes ? generations.map((generation) => placedObject(cloudHomes, cloudHomeName(machineId, generation)) as unknown as HomePeer) : []),
     ];
   }
 
@@ -1250,13 +1254,20 @@ abstract class HomeHost extends base {
     return { outbox: this.outbox, dropped: this.dropped, ownerKeys: this.ownerKeys, deskDevices: this.deskDevices, brain: this.brain, readyAt: record.readyAt ?? null };
   }
 
-  async handedOver(outbox: string[], dropped: string[]): Promise<void> {
+  async handedOver(outbox: string[], dropped: string[], to = FIRST_GENERATION): Promise<void> {
     if (this.handover.holds()) return;
+    await this.rememberSuccessor(to);
     this.outbox = this.outbox.filter((queued) => !outbox.includes(queued.id));
     this.dropped = withoutDropped(this.dropped, dropped);
     await this.ctx.storage.put(OUTBOX_KEY, this.outbox);
     await this.ctx.storage.put(DROPPED_KEY, this.dropped);
     if (!this.outbox.length) this.deleteSchedules("deliverQueued");
+  }
+
+  private async rememberSuccessor(generation: number): Promise<void> {
+    const record = this.record;
+    if (!record || generation === (record.generation ?? FIRST_GENERATION) || record.handedTo?.includes(generation)) return;
+    await this.keepRecord({ ...record, handedTo: [...(record.handedTo ?? []), generation] });
   }
 
   private async receive(record: HomeRecord): Promise<void> {
@@ -1265,7 +1276,7 @@ abstract class HomeHost extends base {
         const carried = await peer.portable();
         if (!carried) continue;
         await this.carry(carried);
-        await peer.handedOver(carried.outbox.map((queued) => queued.id), carried.dropped.map((send) => send.id));
+        await peer.handedOver(carried.outbox.map((queued) => queued.id), carried.dropped.map((send) => send.id), record.generation ?? FIRST_GENERATION);
       } catch (error) {
         console.error(`laterdog home ${record.machineId}: could not carry over what its other computer held: ${error instanceof Error ? error.message : String(error)}`);
       }

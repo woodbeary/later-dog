@@ -14,6 +14,8 @@ import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
 import { replayable } from "./connect-retry.ts";
 import { wakeResponse } from "./waking.ts";
 import { placedObject, placedObjectFrom, workerColo } from "../../../../shared/placement.ts";
+import { cloudHomeName, FIRST_GENERATION, frontGeneration, homeGenerations } from "./home-generations.ts";
+import type { HomeIdentity } from "./identity.ts";
 
 export { CloudHome, CloudHomeHost, CloudHomeHostLarge, ContainerProxy, HomeOutbound };
 
@@ -25,30 +27,38 @@ function hostFor(env: Env, size: HomeSize, machineId: string) {
   return placedObject(namespace, machineId);
 }
 
-function cloudHomeFor(env: Env, machineId: string, callerColo: string | null | undefined) {
-  return placedObjectFrom(env.CLOUD_HOMES, machineId, callerColo);
+function cloudHomeFor(env: Env, machineId: string, callerColo: string | null | undefined, generation = FIRST_GENERATION) {
+  return placedObjectFrom(env.CLOUD_HOMES, cloudHomeName(machineId, generation), callerColo);
+}
+
+async function adoptCloudHome(env: Env, identity: HomeIdentity, callerColo: string | null | undefined) {
+  const generation = frontGeneration(env, identity.accountId);
+  const stub = cloudHomeFor(env, identity.machineId, callerColo, generation);
+  await stub.adopt(identity, generation);
+  return stub;
 }
 
 async function homeFor(env: Env, accountId: string) {
   const identity = await homeIdentity(env.HOME_SECRET, accountId, env.HOME_HOST_SUFFIX);
   const size: HomeSize = (await largeHomes(env)).has(identity.machineId) ? "large" : "standard";
   const cloud = cloudHomeListed(env, accountId);
-  return { identity, size, cloud, stub: cloud ? cloudHomeFor(env, identity.machineId, await workerColo()) : hostFor(env, size, identity.machineId) };
+  const generation = frontGeneration(env, accountId);
+  const colo = cloud ? await workerColo() : null;
+  const stub = cloud ? cloudHomeFor(env, identity.machineId, colo, generation) : hostFor(env, size, identity.machineId);
+  const adopt = () => (cloud ? cloudHomeFor(env, identity.machineId, colo, generation).adopt(identity, generation) : stub.adopt(identity));
+  return { identity, size, cloud, stub, adopt };
 }
 
 async function adoptedHomeFor(env: Env, accountId: string) {
   const home = await homeFor(env, accountId);
-  if (home.size === "large" || home.cloud) await home.stub.adopt(home.identity);
+  if (home.size === "large" || home.cloud) await home.adopt();
   return home;
 }
 
 async function hostForMachine(env: Env, machineId: string, callerColo: string | null | undefined) {
   const cloud = await cloudHomeOwner(env, machineId);
-  if (cloud) {
-    const stub = cloudHomeFor(env, machineId, callerColo);
-    if (cloud !== EVERY_HOME) await stub.adopt(cloud);
-    return stub;
-  }
+  if (cloud === EVERY_HOME) return cloudHomeFor(env, machineId, callerColo);
+  if (cloud) return adoptCloudHome(env, cloud, callerColo);
   const owner = (await largeHomes(env)).get(machineId);
   if (!owner) return hostFor(env, "standard", machineId);
   const stub = hostFor(env, "large", machineId);
@@ -74,10 +84,10 @@ export class WorkFolderMigrationApi extends WorkerEntrypoint<Env> {
 
 export class HomesApi extends WorkerEntrypoint<Env> {
   async open(accountId: string): Promise<HomeSummary> {
-    const { identity, size, cloud, stub } = await homeFor(this.env, accountId);
+    const { identity, size, cloud, stub, adopt } = await homeFor(this.env, accountId);
     if (size === "large" || cloud) await hostFor(this.env, "standard", identity.machineId).reopen();
     await stub.reopen();
-    await stub.adopt(identity);
+    await adopt();
     const summary = await stub.summary();
     if (!summary) throw new Error("The home could not be opened.");
     return summary;
@@ -107,7 +117,9 @@ export class HomesApi extends WorkerEntrypoint<Env> {
     const { identity, size } = await homeFor(this.env, accountId);
     const standard = hostFor(this.env, "standard", identity.machineId);
     await standard.bury();
-    if ((this.env as Partial<Env>).CLOUD_HOMES) await placedObject(this.env.CLOUD_HOMES, identity.machineId).forget();
+    if ((this.env as Partial<Env>).CLOUD_HOMES) {
+      for (const generation of homeGenerations(this.env, accountId)) await placedObject(this.env.CLOUD_HOMES, cloudHomeName(identity.machineId, generation)).forget();
+    }
     if (size === "large" || (await standard.standing()) === "released") await hostFor(this.env, "large", identity.machineId).forget();
     return standard.remove();
   }

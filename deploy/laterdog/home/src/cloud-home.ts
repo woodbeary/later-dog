@@ -11,6 +11,7 @@ import { within } from "./hang-watch.ts";
 import type { HomeStanding } from "./handover.ts";
 import { cloudHomeListed } from "./home-routing.ts";
 import { placedObject } from "../../../../shared/placement.ts";
+import { cloudHomeName, FIRST_GENERATION, frontGeneration, otherGenerations } from "./home-generations.ts";
 
 export const HOME_IMAGE = "home";
 export const FORWARD_MEMORY_MS = 15_000;
@@ -46,7 +47,7 @@ export class CloudHome extends homeHost(MachineHost) {
   }
 
   protected override frontDoor(record: HomeRecord): boolean {
-    return cloudHomeListed(this.env, record.accountId);
+    return cloudHomeListed(this.env, record.accountId) && (record.generation ?? FIRST_GENERATION) === frontGeneration(this.env, record.accountId);
   }
 
   protected override peers(machineId: string): HomePeer[] {
@@ -57,11 +58,15 @@ export class CloudHome extends homeHost(MachineHost) {
     return this.ctx.container?.images[HOME_IMAGE]?.match(DIGEST)?.[1] ?? null;
   }
 
-  override async adopt(identity: HomeIdentity): Promise<void> {
+  override async adopt(identity: HomeIdentity, generation = FIRST_GENERATION): Promise<void> {
     const fresh = this.record === null;
     await super.adopt(identity);
-    const record = this.record;
+    let record = this.record;
     if (!record) return;
+    if (fresh && generation !== FIRST_GENERATION) {
+      record = { ...record, generation };
+      await this.keepRecord(record);
+    }
     if (fresh) await this.carryReadiness(record);
     if (!this.handover.holds() && alwaysOn(this.env.ALWAYS_ON_ACCOUNTS, record.accountId)) await this.armKeepUp();
   }
@@ -147,7 +152,13 @@ export class CloudHome extends homeHost(MachineHost) {
   }
 
   private formerHomes(machineId: string): FormerHome[] {
-    return [placedObject(this.env.HOMES, machineId), placedObject(this.env.HOMES_LARGE, machineId)] as unknown as FormerHome[];
+    const record = this.record;
+    const generations = record ? otherGenerations(this.env, record) : [];
+    return [
+      placedObject(this.env.HOMES, machineId),
+      placedObject(this.env.HOMES_LARGE, machineId),
+      ...generations.map((generation) => placedObject(this.env.CLOUD_HOMES, cloudHomeName(machineId, generation))),
+    ] as unknown as FormerHome[];
   }
 
   private async adoptFormer(request: Request): Promise<void> {

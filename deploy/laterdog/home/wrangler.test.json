@@ -135,6 +135,7 @@
     "CODEX_ARCHIVE_ACCOUNTS": "test-cold-codex-writer",
     "LARGE_HOME_ACCOUNTS": "test-cold-codex-writer",
     "CLOUD_HOME_ACCOUNTS": "",
+    "HOME_GENERATIONS": "",
     "ALWAYS_ON_ACCOUNTS": "",
     "HOME_SLEEP_AFTER": "2m",
     "HOME_PERSON_AWAY_MS": "",
