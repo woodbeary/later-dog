@@ -2,7 +2,8 @@
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { backAt, rechargeProgress, RechargeLine, RestCharge, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
+import { backAt, rechargeProgress, RechargeLine, recharging, RestCharge, restNeedsSignIn, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
+import { AccountCharge, AccountChargeColumns } from "./AccountBattery";
 
 const NOW = Date.UTC(2026, 9, 9, 12);
 const HOUR = 3_600_000;
@@ -100,5 +101,49 @@ describe("a resting account", () => {
     expect(host.querySelector("[data-sleeping-dog]")).not.toBeNull();
     expect(host.querySelector("[data-recharge]")!.getAttribute("data-recharge")).toBe("50");
     expect(host.textContent).toMatch(/^RechargingBack at [^·]+ · in 1h$/);
+  });
+});
+
+describe("an account set aside because its sign-in stopped working", () => {
+  const usage = { since: at(-HOUR), until: at(HOUR), why: "usage" };
+  const failed = { since: at(-HOUR), until: at(HOUR / 2), why: "signInFailed" };
+  const signedOut = { since: at(-HOUR), until: at(30 * 24 * HOUR), why: "signedOut" };
+
+  it("says it needs signing in instead of when it is back", () => {
+    expect(backAt(failed, NOW)).toBe("Needs signing in");
+    expect(backAt(signedOut, NOW)).toBe("Needs signing in");
+    expect(backAt(usage, NOW)).toMatch(/^Back at /);
+  });
+
+  it("tells when the home tries a failed sign-in again, and gives no time once the account is signed out", () => {
+    expect(restSummary(failed, NOW)).toMatch(/^Needs signing in · Tries again at \d{1,2}:\d{2}/);
+    expect(restSummary(signedOut, NOW)).toBe("Needs signing in");
+  });
+
+  it("never recharges: no progress, no sleeping dog, no battery", () => {
+    expect(rechargeProgress(failed, NOW)).toBeNull();
+    expect(recharging(failed)).toBe(false);
+    expect(recharging(usage)).toBe(true);
+    const card = mount(createElement(RestCharge, { rest: failed, now: NOW }));
+    expect(card.querySelector("[data-rest-sign-in] [data-sign-in-mark]")).not.toBeNull();
+    expect(card.querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(card.querySelector("[data-recharge]")).toBeNull();
+    expect(card.textContent).toMatch(/^Needs signing inTries again at /);
+    expect(mount(createElement(RestCharge, { rest: signedOut, now: NOW })).textContent).toBe("Needs signing in");
+    const column = mount(createElement(AccountCharge, { rest: signedOut, now: NOW, used: 40 }));
+    expect(column.textContent).toBe("Needs signing in");
+    expect(column.querySelector("[data-battery]")).toBeNull();
+    const columns = mount(createElement(AccountChargeColumns, { rest: failed, now: NOW, used: 40 }));
+    expect(columns.textContent).toBe("");
+    expect(columns.querySelector("[data-battery]")).toBeNull();
+  });
+
+  it("reads a home from before the reason was sent: a sign-in rest by its kind, any other rest as usage", () => {
+    expect(restNeedsSignIn({ until: at(HOUR), kind: "setup" })).toBe(true);
+    expect(backAt({ until: at(HOUR), kind: "setup" }, NOW)).toBe("Needs signing in");
+    expect(restNeedsSignIn({ until: at(HOUR) })).toBe(false);
+    expect(restNeedsSignIn({ until: at(HOUR), kind: "rate_limit" })).toBe(false);
+    expect(backAt({ until: at(HOUR), kind: "rate_limit" }, NOW)).toMatch(/^Back at /);
+    expect(restNeedsSignIn({ until: at(HOUR), why: "somethingNew" })).toBe(false);
   });
 });

@@ -110,6 +110,21 @@ describe("the account list", () => {
     expect(row("claude-work")!.title).toMatch(/^Work\nBack at [^\n]+ · in 1h$/);
   });
 
+  it("says an account whose sign-in stopped working needs signing in, with its own mark and no ring or sleeping dog", async () => {
+    const until = new Date(NOW + 1_800_000).toISOString();
+    await show({ resting: {
+      "claude-work": { since: new Date(NOW - 3_600_000).toISOString(), until, why: "signInFailed" },
+      "claude": { until: new Date(NOW + 30 * 86_400_000).toISOString(), why: "signedOut" },
+    } });
+    expect(row("claude-work")!.textContent).toBe("WorkNeeds signing in");
+    expect(row("claude")!.textContent).toBe("PersonalNeeds signing in");
+    expect(ring("claude-work")).toBeNull();
+    expect(row("claude-work")!.querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(row("claude-work")!.title).toMatch(/^Work\nNeeds signing in · Tries again at \d{1,2}:\d{2}/);
+    expect(row("claude")!.title).toBe("Personal\nNeeds signing in");
+    expect(usageRingFor(usage("claude", 10, 10), { until, why: "signedOut" }, NOW)).toBeNull();
+  });
+
   it("says only roughly when a rest without a known reset ends", async () => {
     await show({ resting: { "claude-work": { since: new Date(NOW - 3_600_000).toISOString(), until: new Date(NOW + 3_600_000).toISOString(), estimated: true } } });
     expect(row("claude-work")!.textContent).toContain("Recharging");

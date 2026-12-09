@@ -14,7 +14,7 @@ import { EngineSetup } from "./EngineSetup";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { IncludedAiAccount } from "./IncludedAiAccount";
 import { creditsLine, usageLines, usageReading, usePlanUsage, type PlanProvider, resetDistance } from "./PlanUsage";
-import { backAt, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
+import { backAt, recharging, restNeedsSignIn, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
 import { AccountCharge } from "./AccountBattery";
 import { useAccountDrag, type AccountDrag } from "./account-drag";
 import { pill } from "./account-pill";
@@ -342,7 +342,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
       )}
       <div data-account-row className={ROW}>
         <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-control text-ink">
-          {usage?.rest || (usage?.used !== undefined && usage.used >= 100 && !credits) ? <SleepingDog size={25} /> : <AccountMark kind={instance.driverKind} />}
+          {recharging(usage?.rest) || (usage?.used !== undefined && usage.used >= 100 && !credits) ? <SleepingDog size={25} /> : <AccountMark kind={instance.driverKind} />}
         </span>
         {asking ? (
           <div
@@ -418,7 +418,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
             {isSignedIn && instance.enabled !== undefined && (
               <Switch checked={instance.enabled} disabled={busy !== null} aria-label={t("accounts.use", { name })} onClick={() => void switchAccount()} />
             )}
-            {!isSignedIn && (
+            {(!isSignedIn || restNeedsSignIn(usage?.rest)) && (
               <button type="button" disabled={busy !== null} onClick={onSignIn} className={pill}>{t("accounts.signIn")}</button>
             )}
             {canRemove && (

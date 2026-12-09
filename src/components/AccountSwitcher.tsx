@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { signedIn, useCarryOn } from "./AccountsPanel";
 import { creditsLine, USAGE_TEXT, usageLines, usageReading, usageTone, type PlanProvider, type PlanUsageReport, type UsageTone } from "./PlanUsage";
-import { backAt, rechargeProgress, restSummary, SleepingDog, usageLeft, type AccountRest } from "./AccountCharge";
+import { backAt, rechargeProgress, restNeedsSignIn, restSummary, SleepingDog, usageLeft, type AccountRest } from "./AccountCharge";
 import { useAccountDrag } from "./account-drag";
 
 export { ACCOUNT_DRAG_TYPE, movedTo } from "./account-drag";
@@ -141,6 +141,7 @@ export function AccountSwitcher({ accounts, currentId, report, now, resting, onP
 }
 
 export function usageRingFor(provider: PlanProvider | undefined, rest: AccountRest | undefined, now: number): UsageRingLevel | null {
+  if (restNeedsSignIn(rest)) return null;
   if (rest) {
     const progress = rechargeProgress(rest, now);
     return { level: progress === null ? null : Math.round(progress * 100), tone: "accent", charging: true };

@@ -6,12 +6,12 @@ import { t } from "@/lib/i18n";
 import { dogTint } from "@/lib/mascot";
 import { failedTurnCause } from "@/lib/failed-turn";
 import { restingFor } from "@/lib/account-rests";
-import { requestAddAccount } from "@/lib/add-account-request";
+import { requestAccountSignIn, requestAddAccount } from "@/lib/add-account-request";
 import { Switch } from "./SettingsPrimitives";
 import { signedIn, subscriptionAccounts, useCarryOn } from "./AccountsPanel";
 import { pill } from "./account-pill";
 import { resetClock, resetDistance } from "./PlanUsage";
-import { rechargeProgress, RechargeLine, SleepingDog } from "./AccountCharge";
+import { rechargeProgress, RechargeLine, recharging, restNeedsSignIn, SignInMark, SleepingDog } from "./AccountCharge";
 import { DogAvatar } from "./Avatar";
 
 function limitHeadline(kind: string | undefined, name: string): string {
@@ -61,9 +61,11 @@ export function LimitRow({ tool, onRetry, botId, threadId }: {
   const bot = state.bot;
   const model = bot?.modelSelection.model;
   const restsNow = restingFor(battery, model, now);
-  const rest = quota.instanceId ? restsNow[quota.instanceId] : undefined;
+  const held = quota.instanceId ? restsNow[quota.instanceId] : undefined;
+  const signsIn = Boolean(held && Date.parse(held.until) > now && restNeedsSignIn(held));
+  const rest = recharging(held) ? held : undefined;
   const until = rest ? (rest.estimated ? undefined : rest.until) : quota.resetsAt;
-  const over = rest ? !(Date.parse(rest.until) > now) : battery && limited ? true : Boolean(until && !(Date.parse(until) > now));
+  const over = !signsIn && (rest ? !(Date.parse(rest.until) > now) : battery && limited ? true : Boolean(until && !(Date.parse(until) > now)));
   const cause = failedTurnCause(tool.name) ?? tool.name;
   const actionable = Boolean(onRetry && botId && threadId);
 
@@ -104,7 +106,7 @@ export function LimitRow({ tool, onRetry, botId, threadId }: {
     <div className="flex justify-start" data-limit-row="">
       <div className="w-fit max-w-[min(42rem,78%)] rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-[13.5px] text-ink">
         <div className="flex items-start gap-2">
-          {over ? (
+          {signsIn ? <SignInMark size={20} /> : over ? (
             <span aria-hidden="true" className="shrink-0"><DogAvatar color={dogTint(bot?.color)} bodyId={bot?.mascotBody ?? undefined} state="waking" size={20} trackPointer={false} /></span>
           ) : <SleepingDog size={20} color={dogTint(bot?.color)} bodyId={bot?.mascotBody ?? undefined} />}
           <div className="min-w-0 flex-1">
@@ -113,12 +115,15 @@ export function LimitRow({ tool, onRetry, botId, threadId }: {
               : limitHeadline(quota.kind, instance?.displayName || t("chat.limit.thisAccount"))}</p>
             {actionable && (
               <p className="text-[12.5px] text-ink-secondary">
-                {over ? t("chat.limit.resetDone")
+                {signsIn ? t("accounts.needsSignIn") : over ? t("chat.limit.resetDone")
                   : until ? t("chat.limit.resets", { time: resetClock(until, now), when: resetDistance(until, now) ?? t("planUsage.lessThanMinute") })
                   : t("chat.limit.resetUnknown")}
               </p>
             )}
-            {actionable && !over && <div className="mt-2 flex items-center gap-2"><RechargeLine progress={recharge} /><span className="text-[12px] text-ink-secondary">{t("accounts.recharging")}</span></div>}
+            {actionable && !over && !signsIn && <div className="mt-2 flex items-center gap-2"><RechargeLine progress={recharge} /><span className="text-[12px] text-ink-secondary">{t("accounts.recharging")}</span></div>}
+            {actionable && signsIn && quota.instanceId && (
+              <button type="button" data-limit-sign-in onClick={() => requestAccountSignIn(quota.instanceId!)} className={`${pill} mt-2`}>{t("accounts.signIn")}</button>
+            )}
           </div>
         </div>
         {actionable && automaticPickup && <p role="status" className="mt-2 text-[12.5px] text-ink-secondary">{

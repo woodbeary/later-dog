@@ -528,7 +528,7 @@ export interface ConfigStatus {
     sequence?: string[];
     order: Record<string, string[]>;
     googleKeys?: Record<string, "free" | "paid">;
-    resting?: Record<string, { until: string; since?: string; kind?: string; estimated?: boolean; sharedWith?: string }>;
+    resting?: Record<string, { until: string; since?: string; kind?: string; estimated?: boolean; sharedWith?: string; why?: string }>;
     modelResting?: Record<string, Array<{ model: string; label: string; until: string; since?: string; kind?: string; estimated?: boolean; sharedWith?: string }>>;
     waiting?: Record<string, string>;
     routed?: Record<string, WireAccountRoute>;

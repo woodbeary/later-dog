@@ -472,6 +472,26 @@ describe("Accounts", () => {
     expect(usageOf("chatgpt")).toBeNull();
   });
 
+  it("says a signed-in account whose sign-in stopped working needs signing in, offers Sign in, and never sleeps it", async () => {
+    const until = new Date(Date.now() + 1_800_000).toISOString();
+    await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { since: new Date().toISOString(), until, why: "signInFailed" } } } } }));
+    expect(usageOf("claude")?.textContent).toBe("Needs signing in");
+    expect(usageOf("claude")?.getAttribute("title")).toMatch(/^Needs signing in · Tries again at /);
+    expect(box("claude").querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(box("claude").querySelector("[data-recharge]")).toBeNull();
+    await click(button("Sign in", box("claude")));
+    expect(lastSignIn()).toMatchObject({ kind: "claude", props: { instanceId: "claude" } });
+  });
+
+  it("reads a sign-in rest from a home that sends no reason by its kind, and shows no time once the account is signed out", async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { until, kind: "setup" } } } } }));
+    expect(usageOf("claude")?.textContent).toBe("Needs signing in");
+    await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { until, why: "signedOut" } } } } }));
+    expect(usageOf("claude")?.getAttribute("title")).toBe("Needs signing in");
+    expect(button("Sign in", box("claude"))).not.toBeNull();
+  });
+
   it("renames an account inline once and takes the server's list", async () => {
     await click(row("claude-work")!.querySelector<HTMLButtonElement>('[aria-label="Rename Work"]'));
     const input = row("claude-work")!.querySelector<HTMLInputElement>('input[aria-label="Account name"]')!;
