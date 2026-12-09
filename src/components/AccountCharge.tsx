@@ -98,9 +98,9 @@ export function RestCharge({ rest, now }: { rest: AccountRest; now: number }) {
     return (
       <div data-rest-sign-in="" className="flex items-center gap-3">
         <SignInMark size={26} />
-        <p className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-[12px]">
-          <span className="shrink-0 font-medium text-ink">{t("accounts.needsSignIn")}</span>
-          {retry && <span className="truncate tabular-nums text-ink-secondary">{retry}</span>}
+        <p className="flex min-w-0 flex-1 flex-col gap-0.5 text-[12px]">
+          <span className="font-medium text-ink">{t("accounts.needsSignIn")}</span>
+          {retry && <span className="tabular-nums text-ink-secondary">{retry}</span>}
         </p>
       </div>
     );

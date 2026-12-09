@@ -39,14 +39,7 @@ export function usageValueClass(used: number | undefined): string {
 }
 
 export function AccountChargeColumns({ used, rest, now }: { used?: number; rest?: AccountRest; now: number }) {
-  if (restNeedsSignIn(rest)) {
-    return (
-      <>
-        <span data-account-battery-column className="flex w-8 shrink-0 items-center" />
-        <span data-account-value-column data-account-charge="sign-in" className="w-10 shrink-0" />
-      </>
-    );
-  }
+  if (restNeedsSignIn(rest)) return null;
   const progress = rest && !rest.estimated ? rechargeProgress(rest, now) : null;
   const recharged = progress === null ? null : Math.round(progress * 100);
   const value = rest

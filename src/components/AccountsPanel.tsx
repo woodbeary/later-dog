@@ -384,8 +384,8 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
                   />
                 )}
               </div>
-              <p className="h-4 truncate text-[12px] leading-4 text-ink-secondary">
-                {instance.enabled === false ? t("accounts.off") : isSignedIn ? [email, plan].filter(Boolean).join(" · ") || t("accounts.signedIn") : t("accounts.signedOut")}
+              <p data-account-state className="h-4 truncate text-[12px] leading-4 text-ink-secondary">
+                {instance.enabled === false ? t("accounts.off") : restNeedsSignIn(usage?.rest) ? restSummary(usage.rest, now) : isSignedIn ? [email, plan].filter(Boolean).join(" · ") || t("accounts.signedIn") : t("accounts.signedOut")}
               </p>
               <p data-account-resets className="mt-0.5 h-4 truncate text-[11px] leading-4 text-ink-secondary">{provider?.ok ?
                 ([[t("planUsage.fiveHour"), provider.fiveHour], [t("planUsage.weekly"), provider.weekly]] as const).flatMap(([label, window]) => {
@@ -394,7 +394,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
                 }).join(" · ") : ""
               }</p>
             </div>
-            {usage && (
+            {usage && !restNeedsSignIn(usage.rest) && (
               <span data-account-usage title={usage.detail} className="shrink-0">
                 {credits && !usage.rest
                   ? <span data-credit-balance className="text-[12px] tabular-nums text-ink-secondary">{credits}</span>
