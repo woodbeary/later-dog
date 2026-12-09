@@ -13,7 +13,7 @@ import {
 
 const pre = (tool_name: string, tool_input: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ event: "PreToolUse", payload: { tool_name, tool_input, ...extra } });
 const post = (extra: Record<string, unknown> = {}) => ({ event: "PostToolUse", payload: { tool_name: "Read", tool_response: "ok", ...extra } });
-const reason = (decision: ReturnType<TurnShape["beforeTool"]>) => decision?.permissionDecisionReason ?? null;
+const reason = (hold: ReturnType<TurnShape["beforeTool"]>) => hold?.output.permissionDecisionReason ?? null;
 
 describe("the shape of a turn the person started", () => {
   it("holds every tool, a plan included, until the person has had a reply, and lets a tapback through", () => {
@@ -131,6 +131,21 @@ describe("the shape of a turn the person started", () => {
     expect(reason(shape.beforeTool("t", pre("Read")))).toBe(REPLY_FIRST_HELD);
   });
 
+  it("names why it held each tool, so the home's log tells the holds apart", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true, questions: false });
+    expect(shape.beforeTool("t", pre("AskUserQuestion"))?.why).toBe("question");
+    expect(shape.beforeTool("t", pre("Read"))?.why).toBe("reply-first");
+    shape.replied("t");
+    expect(shape.beforeTool("t", pre("Agent", { prompt: "fix it" }))?.why).toBe("foreground-helper");
+    for (const tool of ["Read", "Grep"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      shape.afterTool("t", post());
+    }
+    expect(shape.beforeTool("t", pre("Edit"))?.why).toBe("hand-off");
+    expect(shape.facts("t")).toMatchObject({ held: 4, rounds: 3 });
+  });
+
   it("does not count a helper's results as the dog's rounds", () => {
     const shape = new TurnShape();
     shape.begin("t", { replyFirst: false, handOff: true });
@@ -145,8 +160,8 @@ describe("questions the dog asks the person", () => {
   it("holds a question card outside dog setup and lets it through while a new dog is being set up", () => {
     const shape = new TurnShape();
     shape.begin("t", { replyFirst: false, handOff: false, questions: false });
-    expect(shape.beforeTool("t", pre("AskUserQuestion"))?.permissionDecisionReason).toBe(DECIDE_YOURSELF);
-    expect(shape.beforeTool("t", pre("mcp__codex__request_user_input"))?.permissionDecisionReason).toBe(DECIDE_YOURSELF);
+    expect(reason(shape.beforeTool("t", pre("AskUserQuestion")))).toBe(DECIDE_YOURSELF);
+    expect(reason(shape.beforeTool("t", pre("mcp__codex__request_user_input")))).toBe(DECIDE_YOURSELF);
     expect(shape.beforeTool("t", pre("Bash"))).toBeNull();
     shape.begin("new", { replyFirst: false, handOff: false, questions: true });
     expect(shape.beforeTool("new", pre("AskUserQuestion"))).toBeNull();

@@ -2,6 +2,10 @@ export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?
 
 export type PreToolDenial = { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
 
+export type HoldReason = "question" | "reply-first" | "foreground-helper" | "hand-off";
+
+export type TurnHold = { why: HoldReason; output: PreToolDenial };
+
 export type PostToolNote = { hookEventName: "PostToolUse"; additionalContext: string };
 
 export const REPLY_FIRST_HELD =
@@ -47,8 +51,9 @@ function toolName(payload: Record<string, unknown>): string {
   return typeof payload.tool_name === "string" ? payload.tool_name : "";
 }
 
-function deny(reason: string): PreToolDenial {
-  return { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason };
+function hold(turn: Turn, why: HoldReason, reason: string): TurnHold {
+  turn.held += 1;
+  return { why, output: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
 }
 
 export class TurnShape {
@@ -83,25 +88,18 @@ export class TurnShape {
     return !fromHelper(payload) && !OPENING_TOOLS.test(toolName(payload));
   }
 
-  beforeTool(threadId: string, body: unknown): PreToolDenial | null {
+  beforeTool(threadId: string, body: unknown): TurnHold | null {
     const turn = this.#turns.get(threadId);
     if (!turn) return null;
     const payload = record(record(body).payload ?? body);
     if (fromHelper(payload)) return null;
     const name = toolName(payload);
     const input = record(payload.tool_input);
-    if (turn.questions === false && QUESTION_TOOLS.test(name)) {
-      turn.held += 1;
-      return deny(DECIDE_YOURSELF);
-    }
-    if (turn.replyFirst && !turn.replied && !OPENING_TOOLS.test(name)) {
-      turn.held += 1;
-      return deny(REPLY_FIRST_HELD);
-    }
+    if (turn.questions === false && QUESTION_TOOLS.test(name)) return hold(turn, "question", DECIDE_YOURSELF);
+    if (turn.replyFirst && !turn.replied && !OPENING_TOOLS.test(name)) return hold(turn, "reply-first", REPLY_FIRST_HELD);
     if (HELPER_TOOLS.has(name)) {
       if (turn.handOff && !turn.handedOff && input.run_in_background !== true) {
-        turn.held += 1;
-        return deny(turn.replied ? HELPER_IN_BACKGROUND_AFTER_REPLY : HELPER_IN_BACKGROUND);
+        return hold(turn, "foreground-helper", turn.replied ? HELPER_IN_BACKGROUND_AFTER_REPLY : HELPER_IN_BACKGROUND);
       }
       turn.handedOff = true;
       return null;
@@ -113,8 +111,7 @@ export class TurnShape {
       turn.resultSince = false;
     }
     if (turn.rounds <= TURN_SHAPE_ROUNDS) return null;
-    turn.held += 1;
-    return deny(turn.replied ? HAND_OFF_NOW_AFTER_REPLY : HAND_OFF_NOW);
+    return hold(turn, "hand-off", turn.replied ? HAND_OFF_NOW_AFTER_REPLY : HAND_OFF_NOW);
   }
 
   afterTool(threadId: string, body: unknown): PostToolNote | null {

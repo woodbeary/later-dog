@@ -170,7 +170,7 @@ import { createHelperStatusRoute } from "./routes/helper-status.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
 import { createStartFreshRoutes } from "./routes/start-fresh.ts";
-import { DECIDE_YOURSELF, REPLY_FIRST_HELD, TurnShape } from "./laterdog/turn-shape.ts";
+import { TurnShape } from "./laterdog/turn-shape.ts";
 import { DOG_PURGE_AFTER_MS, DogRestStore, purgeDue } from "./laterdog/dog-rest.ts";
 import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.ts";
 import { HeavyCommandGuard, preToolUseDecision } from "./laterdog/heavy-commands.ts";
@@ -16901,8 +16901,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           for (let waited = 0; waited < 600 && turnShape.awaitsReply(threadId, body); waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
           const held = turnShape.beforeTool(threadId, body);
           if (held) {
-            console.log(`[turn-shape] held chat=${threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${held.permissionDecisionReason === REPLY_FIRST_HELD ? "reply-first" : held.permissionDecisionReason === DECIDE_YOURSELF ? "question" : "hand-off"}`);
-            return json(res, 200, { ok: true, hookSpecificOutput: held });
+            console.log(`[turn-shape] held chat=${threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${held.why}`);
+            return json(res, 200, { ok: true, hookSpecificOutput: held.output });
           }
         }
         const note = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;

@@ -4,7 +4,7 @@ import { dogGuidance } from "./dog-guidance.ts";
 import { KEEP_GOING_PROMPT, KEEP_GOING_WITH_BACKGROUND_PROMPT, workUpdatesPrompt } from "./work-updates.ts";
 
 const KEPT_FOR_CLAUDE: Readonly<Record<string, { model: string; text: string }>> = {
-  VERIFIED_OR_ASSUMED: { model: "claude-opus-5-5", text: "In reports, say plainly what you verified and what you assumed." },
+  CHECKED_NOT_GUESSED: { model: "claude-opus-5-5", text: "Say what you checked versus assumed; never state a guess about a site, computer, sign-in or file as fact." },
   FINISH_WORK: { model: "claude-opus-5-5", text: "Carry the work to the end: errors, timeouts, empty results and failing tools are ordinary obstacles to work through." },
   DECIDE_YOURSELF: { model: "claude-opus-5-5", text: "Make engineering choices yourself with current best practice and say what you chose." },
   ANSWER_FIRST_OPENING: { model: "claude-opus-5-5", text: "otherwise say in one line what you are doing before your first tool call (\"Checking now.\"), not what you do not know yet" },
