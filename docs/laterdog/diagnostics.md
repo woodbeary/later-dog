@@ -83,8 +83,8 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   dog's), `not-worthy` (`why` is `full-access-approval` or `helper-dog`; the ping still shows in the app) or
   `built-null` (`why` is `notifications-off` or `nothing-to-say`). `push.receipt`: the push service's later answer for
   a sent ticket when it was a refusal, or `lookup-failed` when the receipts could not be read; a phone the service says
-  no longer has the app is dropped. `push.device`: a phone registering, unregistering or being forgotten; `known=true`
-  marks a repeat registration that changed nothing, and a registration the request turned away has `kept=false`,
+  no longer has the app is dropped. `push.device`: a phone registering, unregistering or being forgotten. A repeat
+  registration that changes nothing writes no entry; a registration the request turned away has `kept=false`,
   `why` and `got`, the shape of what was sent (length and prefix, never the token). Every sent ping carries `ping`,
   a short id, in its `push.decision` and in the ping's own data, so the phone's report of that ping matches it.
 - `phone.pings` (from the phone): its ping state when it changes, with the iOS `permission`, `switchedOff`, the

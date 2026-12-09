@@ -272,16 +272,16 @@ export function createPhonePush(options: {
           device({ action: "register", phone: tokenTail(token), app: "untagged", kept: false, why: "the later.dog app is registered", ...asked });
           return false;
         }
-        const repeat = tokens.includes(token);
-        if (!repeat) write([...others, token].slice(-MAX_TOKENS), native);
-        device({ action: "register", phone: tokenTail(token), app: "untagged", kept: true, ...(repeat ? { known: true } : {}), ...asked });
+        if (tokens.includes(token)) return true;
+        write([...others, token].slice(-MAX_TOKENS), native);
+        device({ action: "register", phone: tokenTail(token), app: "untagged", kept: true, ...asked });
         return true;
       }
       const confirmed = [...native.filter((known) => known !== token), token];
       const dropped = others.filter((known) => !confirmed.includes(known));
-      const repeat = native.includes(token) && tokens.includes(token) && !dropped.length;
-      if (!repeat) write([...others.filter((known) => confirmed.includes(known)), token].slice(-MAX_TOKENS), confirmed);
-      device({ action: "register", phone: tokenTail(token), app: "later.dog", kept: true, ...(repeat ? { known: true } : {}), ...(dropped.length ? { stoppedSendingTo: dropped.map(tokenTail).join(", ") } : {}) });
+      if (native.includes(token) && tokens.includes(token) && !dropped.length) return true;
+      write([...others.filter((known) => confirmed.includes(known)), token].slice(-MAX_TOKENS), confirmed);
+      device({ action: "register", phone: tokenTail(token), app: "later.dog", kept: true, ...(dropped.length ? { stoppedSendingTo: dropped.map(tokenTail).join(", ") } : {}) });
       return true;
     },
     unregister(token) {
@@ -357,13 +357,7 @@ export async function phonePushRequest(
   method: string,
   readBody: () => Promise<unknown>,
   push: PhonePush,
-  url?: URL,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  if (method === "GET") {
-    const token = url?.searchParams.get("token") ?? "";
-    if (!EXPO_PUSH_TOKEN.test(token)) return { status: 400, body: { error: "token must be an Expo push token" } };
-    return { status: 200, body: { ...push.status(token) } };
-  }
   if (method !== "POST" && method !== "DELETE") return { status: 405, body: { error: "method not allowed" } };
   const body = await readBody().catch(() => undefined);
   const field = (name: string): unknown => body && typeof body === "object" && name in body ? (body as Record<string, unknown>)[name] : undefined;

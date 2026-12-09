@@ -208,13 +208,10 @@ describe("why a ping did not arrive is visible", () => {
     expect(noted.entries).toContainEqual({ kind: "push.device", fields: { action: "register", phone: "…543210", app: "untagged", kept: false, why: "the later.dog app is registered" } });
   });
 
-  it("tells the phone whether it is registered", async () => {
+  it("tells the phone whether it gets pings only in the registration's answer, never from a token in a URL", async () => {
     const push = createPhonePush({ dataDir: folder(), note: noted.note });
-    const ask = (token: string) => phonePushRequest("GET", async () => ({}), push, new URL(`https://home/api/phone/push?token=${encodeURIComponent(token)}`));
-    expect(await ask(TOKEN)).toEqual({ status: 200, body: { registered: false, app: null, getsPings: false, phones: 0 } });
     expect(await phonePushRequest("POST", async () => ({ token: TOKEN, app: "later.dog" }), push)).toEqual({ status: 200, body: { ok: true, registered: true, app: "later.dog", getsPings: true, phones: 1 } });
-    expect(await ask(TOKEN)).toEqual({ status: 200, body: { registered: true, app: "later.dog", getsPings: true, phones: 1 } });
-    expect((await ask("nope")).status).toBe(400);
+    expect(await phonePushRequest("GET", async () => ({}), push)).toEqual({ status: 405, body: { error: "method not allowed" } });
   });
 
   it("sends a real test ping and reports what Expo said, receipts included", async () => {
@@ -262,7 +259,7 @@ describe("no registration is invisible and repeating one is harmless", () => {
     expect(push.tokens()).toEqual([]);
   });
 
-  it("answers a repeat registration the same way, without rewriting the saved phones", async () => {
+  it("answers a repeat registration the same way, without rewriting the saved phones or the journal", async () => {
     const dataDir = folder();
     const push = createPhonePush({ dataDir, note: noted.note });
     const register = () => phonePushRequest("POST", async () => ({ token: TOKEN, app: "later.dog" }), push);
@@ -273,8 +270,11 @@ describe("no registration is invisible and repeating one is harmless", () => {
     expect(readFileSync(join(dataDir, "phone-push.json"), "utf8")).toBe(saved.replace("\n", " \n"));
     expect(noted.entries.map((entry) => entry.fields)).toEqual([
       { action: "register", phone: "…456789", app: "later.dog", kept: true },
-      { action: "register", phone: "…456789", app: "later.dog", kept: true, known: true },
     ]);
+    await phonePushRequest("POST", async () => ({ token: OTHER }), push);
+    await phonePushRequest("POST", async () => ({ token: OTHER }), push);
+    expect(noted.entries).toHaveLength(3);
+    expect(noted.entries.at(-1)?.fields).toEqual({ action: "register", phone: "…543210", app: "untagged", kept: false, why: "the later.dog app is registered" });
   });
 
   it("tells the phone apart when the home has its token but does not ping it", async () => {

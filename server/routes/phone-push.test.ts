@@ -40,7 +40,7 @@ it("registers the native app and sends its test ping through HTTP and Expo recei
     const registered = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: native, app: "later.dog" }) });
     expect(await registered.json()).toEqual({ ok: true, registered: true, app: "later.dog", getsPings: true, phones: 1 });
     expect(JSON.parse(readFileSync(join(dataDir, "phone-push.json"), "utf8"))).toEqual({ tokens: [native], native: [native] });
-    expect(await (await fetch(`${base}?token=${encodeURIComponent(native)}`)).json()).toEqual({ registered: true, app: "later.dog", getsPings: true, phones: 1 });
+    expect((await fetch(`${base}?token=${encodeURIComponent(native)}`)).status).toBe(405);
     expect((await fetch(`${base}/test`)).status).toBe(405);
     expect(await (await fetch(`${base}/test`, { method: "POST" })).json()).toEqual({ ok: true, phones: 1, accepted: 1, errors: [] });
     expect(sent).toEqual([[{ to: native, title: "Test ping", body: "Pings from your dogs reach this phone.", sound: "default", data: { kind: "test", ping: "fixture-ping" } }]]);
@@ -56,6 +56,7 @@ it("registers the native app and sends its test ping through HTTP and Expo recei
     ]);
     const again = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: native, app: "later.dog" }) });
     expect(await again.json()).toEqual({ ok: true, registered: true, app: "later.dog", getsPings: true, phones: 1 });
+    expect(noted).toHaveLength(2);
   } finally {
     server.close();
     server.closeAllConnections();
