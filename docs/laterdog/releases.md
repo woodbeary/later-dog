@@ -100,6 +100,10 @@ To find it, list `homes/` in `laterdog-homes-test` and pick the one whose `manif
 6. Deletes the merged pull requests' branches once GitHub shows them merged, deletes the train branch, removes the
    worktree.
 
+`--trailer "Token: value"`, repeatable, adds a git trailer to the end of every merge commit the train makes, so whoever
+ran it (a person, or a dog on any engine) is named in them, for example `--trailer "Run-By: dog heloc"`. A line that is
+not a valid trailer stops the train before anything is fetched.
+
 A train lands code on main; it does not release it. Release with `pnpm release when-quiet` afterwards.
 
 ## What needs a new image
