@@ -5,15 +5,19 @@ export const PAGE_LIMIT = 500;
 export const MAX_PAGES = 40;
 const SPAN = /^(\d+)([mhd])$/;
 const SPAN_MS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
-const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
+const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", pushes: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
+const JOURNAL_VIEWS = new Set(["diagnostics", "timings", "pushes"]);
 export const TIMING_KINDS = "timing.";
+export const PUSH_KINDS = "push.";
+export const LATEST_PUSHES = 10;
 const VALUE_FLAGS = new Set(["since", "kind", "source", "thread", "limit", "contains", "lines", "session", "via", "count"]);
 const SWITCHES = new Set(["events", "json", "all"]);
 
-export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|log|health] [options]
+export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|log|health] [options]
 
   diagnostics   what went wrong: the home's diagnostics journal, timings left out (default)
   timings       where the time goes: replies and each step of starting one, the last week by default
+  pushes        every phone ping decision: counts by outcome, receipt errors and the latest few
   log           the home's own server log
   health        the home's health log
 
@@ -43,7 +47,7 @@ export function parseArgs(argv, now = Date.now()) {
   const rest = [...argv];
   if (rest[0] && !rest[0].startsWith("--")) {
     const what = rest.shift();
-    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, log or health`;
+    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, pushes, log or health`;
     options.what = what;
   }
   while (rest.length) {
@@ -67,6 +71,10 @@ export function parseArgs(argv, now = Date.now()) {
   if (options.what === "timings") {
     if (!query.has("kind")) query.set("kind", TIMING_KINDS);
     if (!query.has("since")) query.set("since", "7d");
+    options.all = true;
+  }
+  if (options.what === "pushes") {
+    if (!query.has("kind")) query.set("kind", PUSH_KINDS);
     options.all = true;
   }
   if (options.count || options.all) {
@@ -148,6 +156,22 @@ export function timingReport(entries) {
   return lines.length ? lines : ["No timings in that window."];
 }
 
+export function pushReport(entries, latest = LATEST_PUSHES) {
+  const decisions = entries.filter((entry) => entry.kind === "push.decision");
+  const receipts = entries.filter((entry) => entry.kind === "push.receipt");
+  if (!decisions.length && !receipts.length) return ["No phone pings in that window."];
+  const lines = [`ping decisions (${decisions.length}) by outcome`];
+  for (const [outcome, list] of grouped(decisions, (entry) => String(entry.fields?.outcome ?? "?"))) {
+    const reasons = grouped(list.filter((entry) => entry.fields?.why), (entry) => String(entry.fields.why)).map(([why, rows]) => `${why} ${rows.length}`);
+    lines.push(`  ${outcome.padEnd(14)} ${String(list.length).padStart(5)}${reasons.length ? `  ${reasons.join(", ")}` : ""}`);
+  }
+  lines.push("", `receipt problems (${receipts.length})`);
+  for (const [error, list] of grouped(receipts, (entry) => String(entry.fields?.error ?? "?"))) lines.push(`  ${String(list.length).padStart(5)}  ${error}`);
+  lines.push("", `latest ${Math.min(latest, decisions.length)} decisions`);
+  for (const entry of decisions.slice(0, latest)) lines.push(`  ${entryLine(entry)}`);
+  return lines;
+}
+
 const ENTRY_KEYS = new Set(["kind", "source", "botId", "threadId", "app"]);
 
 export function tally(entries, by) {
@@ -208,7 +232,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   const options = parseArgs(argv, now);
   if (typeof options === "string") throw new Error(`${options}\n\n${USAGE}`);
   const home = target(options);
-  if (options.what !== "diagnostics") {
+  if (!JOURNAL_VIEWS.has(options.what)) {
     const text = await read(home, READS[options.what], options.query, fetchImpl);
     out(text.replace(/\n$/, ""));
     return;
@@ -223,6 +247,11 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   if (options.count) {
     for (const line of tally(entries, options.count)) out(line);
     out(`${entries.length} entries${complete ? "" : `, the newest ${MAX_PAGES * PAGE_LIMIT} only`}`);
+    return;
+  }
+  if (options.what === "pushes") {
+    for (const line of pushReport(entries)) out(line);
+    if (!complete) out(`the newest ${MAX_PAGES * PAGE_LIMIT} entries only`);
     return;
   }
   if (options.what === "timings") {

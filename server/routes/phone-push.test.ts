@@ -13,6 +13,7 @@ it("registers the native app and sends its test ping through HTTP and Expo recei
   const sent: unknown[] = [];
   const push = createPhonePush({
     dataDir,
+    note: () => undefined,
     later: (run) => run(),
     fetcher: (async (url: string, init: RequestInit) => {
       if (url === EXPO_RECEIPTS_URL) return Response.json({ data: { receipt: { status: "ok" } } });

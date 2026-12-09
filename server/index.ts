@@ -132,7 +132,7 @@ import { PHONE_NOT_YOURS, PhoneDesk, phoneWants, type PhoneJob, type PhoneOwner 
 import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from "./routes/phone-desk.ts";
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
-import { bindDiagnostics } from "./laterdog/diagnostics-journal.ts";
+import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning } from "./laterdog/left-running.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
@@ -324,7 +324,7 @@ import { fleetAvailable, fleetRequest, fleetSocketPath } from "./fleet-client.ts
 import { entitled } from "./enterprise.ts";
 import { HOSTED_CONTRACT_HEADER, HOSTED_CONTRACT_METADATA, HOSTED_CONTRACT_VERSION } from "./hosted-contract.ts";
 import { describeSpawnFailure, execCli } from "./procs.ts";
-import { blockedTarget, buildNotification, buildSpendNotification, type Notification } from "./notify.ts";
+import { blockedTarget, composeNotification, buildSpendNotification, type NotificationOutcome } from "./notify.ts";
 import { RESTORE_FILES_RESOURCE } from "../shared/runtime-events.ts";
 import {
   isModelVariant,
@@ -920,7 +920,8 @@ import { signInNeeded } from "./laterdog/sign-in-needed.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
-import { pushWorthy } from "./laterdog/push-gate.ts";
+import { whyNotPushed } from "./laterdog/push-gate.ts";
+import { createNotifier } from "./laterdog/push-decisions.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
@@ -1990,7 +1991,7 @@ function flagMacPrompt(capability: InternalCapability, result: unknown): unknown
   if (!prompt || !bot || !macPromptGate(capability.threadId)) return result;
   const words = macPromptWords(prompt.owner);
   store.appendMessage(capability.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${words}.`, ok: false } });
-  notify(buildNotification("takeover", bot, capability.threadId, `${words}.`, { avatarUrl: bot.avatarUrl, promptKey: `mac:${prompt.owner}` }));
+  notify(composeNotification("takeover", bot, capability.threadId, `${words}.`, { avatarUrl: bot.avatarUrl, promptKey: `mac:${prompt.owner}` }));
   return result;
 }
 
@@ -4674,7 +4675,7 @@ const planChanged = (threadId: string) => {
 forgetDeletedChats(store, dogPlans);
 const finishedPlans = new FinishedPlans();
 const planDoneNotice = (bot: BotRecord, threadId: string, steps: number) =>
-  buildNotification("plan-done", bot, threadId, planDoneDetail(steps), { avatarUrl: bot.avatarUrl });
+  composeNotification("plan-done", bot, threadId, planDoneDetail(steps), { avatarUrl: bot.avatarUrl });
 const leadChat = (bot: BotRecord, threadId: string) =>
   !store.groupByThread(threadId) && !helperTurn(bot.id, threadId) && !store.taskByThread(bot.id, threadId)?.openedBy?.botId;
 const recordPlan = (threadId: string, items: PlanItem[], botId?: string) => {
@@ -5846,7 +5847,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
         role: "bot", kind: "activity",
         tool: { name: `Resumed with ${who} results, reviewing`, ok: true },
       });
-      notify(buildNotification("delegation-settled", bot, node.threadId, `Results in from ${who}`, { avatarUrl: bot.avatarUrl }));
+      notify(composeNotification("delegation-settled", bot, node.threadId, `Results in from ${who}`, { avatarUrl: bot.avatarUrl }));
     }
     if (sender && parent && isUnattended(sender.id, parent.threadId)) markUnattended(bot.id, node.threadId);
     if (!group) return new Promise<HandoffRunResult>(resolve => {
@@ -5910,7 +5911,7 @@ function syncDelegatedNeedsYou(node: RoomHandoff): boolean {
       const bot = store.bot(parent.botId);
       if (parent.groupId) store.patchGroup(parent.groupId, { unread: true });
       else store.patchTask(parent.botId, parent.threadId, { unread: true });
-      if (bot) notify(buildNotification("takeover", bot, parent.threadId, `${need.botName} needs you: ${need.label}`, { avatarUrl: bot.avatarUrl }));
+      if (bot) notify(composeNotification("takeover", bot, parent.threadId, `${need.botName} needs you: ${need.label}`, { avatarUrl: bot.avatarUrl }));
     },
   });
 }
@@ -6019,7 +6020,7 @@ function finishGroupRoutineRun(
     const dog = store.bot(routineRun.botId);
     if (dog) {
       const notificationBot = routineSourceOwner(routineRun)?.bot ?? dog;
-      notify(buildNotification(
+      notify(composeNotification(
         "done",
         notificationBot,
         routineSourceThread(routineRun) ?? routineRun.threadId ?? operation.threadId,
@@ -6667,7 +6668,7 @@ const providerLabel = (provider: string): string => {
   return bare.charAt(0).toUpperCase() + bare.slice(1);
 };
 
-const phonePush = createPhonePush({ dataDir: DATA_DIR });
+const phonePush = createPhonePush({ dataDir: DATA_DIR, note: noteDiagnostic });
 
 function helperTurn(botId: string, threadId: string): boolean {
   for (const node of roomHandoffs.nodes.values()) {
@@ -6676,10 +6677,14 @@ function helperTurn(botId: string, threadId: string): boolean {
   return false;
 }
 
-function notify(notification: Notification | null) {
-  if (!notification) return;
-  broadcast({ kind: "notify", notification });
-  if (pushWorthy(notification, { fullAccess: fullAccessForSource(notification.botId, notification.threadId), helper: helperTurn(notification.botId, notification.threadId) })) void phonePush.send(notification);
+const notifier = createNotifier({
+  broadcast: (notification) => broadcast({ kind: "notify", notification }),
+  notPushed: (notification) => whyNotPushed(notification, { fullAccess: fullAccessForSource(notification.botId, notification.threadId), helper: helperTurn(notification.botId, notification.threadId) }),
+  push: phonePush,
+  note: noteDiagnostic,
+});
+function notify(outcome: NotificationOutcome) {
+  notifier(outcome);
 }
 
 const groupSpeakers = new Map<string, { botId: string; name: string; color: string }>();
@@ -8792,7 +8797,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             else if (asker.busy) store.setActivity(asker.id, "waiting-on-you");
             if (event.requestId) showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
             const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || asker;
-            notify(buildNotification(
+            notify(composeNotification(
               permission ? "approval" : "question",
               notificationBot,
               (routineRun && routineSourceThread(routineRun)) || event.threadId,
@@ -9200,7 +9205,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || bot;
           notify(planSteps !== undefined && !routineReportThread
             ? planDoneNotice(bot, event.threadId, planSteps)
-            : buildNotification("done", notificationBot, routineReportThread ?? event.threadId, completionDetail, { avatarUrl: notificationBot.avatarUrl }));
+            : composeNotification("done", notificationBot, routineReportThread ?? event.threadId, completionDetail, { avatarUrl: notificationBot.avatarUrl }));
         } else if (planSteps !== undefined && !quiet) notify(planDoneNotice(bot, event.threadId, planSteps));
         if (screenPollers.has(event.threadId)) {
           const settleLeafId = store.activePath(event.threadId).at(-1)?.id;
@@ -9343,7 +9348,7 @@ function reportIncident(input: { kind: IncidentKind; bot: BotRecord; threadId: s
     detail: redactSecretsInText(input.detail),
   };
   if (incidentLedger.note(threadId).muted) return;
-  notify(buildNotification("incident", bot, threadId, incidentChip(incident), {
+  notify(composeNotification("incident", bot, threadId, incidentChip(incident), {
     avatarUrl: bot.avatarUrl,
     ...(group ? { group: { id: group.id, name: group.name } } : {}),
   }));
@@ -10680,7 +10685,7 @@ async function startTurn(
           tool: failedTurnTool(message, placeFailure ? { place: placeFailure.row } : {}),
         });
         if (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation) {
-          notify(buildNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
+          notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
           resourceOwner.lazyClaimFailureReported = true;
         }
         opts?.onDispatchError?.(message);
@@ -11276,7 +11281,7 @@ async function startTurn(
       });
       if (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation) {
         notify(
-          buildNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }),
+          composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }),
         );
       }
       store.setTaskActivity(bot.id, threadId, "idle");
@@ -11536,7 +11541,7 @@ routines = new RoutineManager({
     if (!bot) return;
     const detail = run.error ? `${run.routineName}: ${run.error}` : run.routineName;
     const notificationBot = routineSourceOwner(run)?.bot ?? bot;
-    notify(buildNotification("routine-failed", notificationBot, routineSourceThread(run) ?? run.threadId ?? bot.threadId, detail));
+    notify(composeNotification("routine-failed", notificationBot, routineSourceThread(run) ?? run.threadId ?? bot.threadId, detail));
   },
   onRunDeferred: (run) => {
     const bot = store.bot(run.botId);
@@ -11546,7 +11551,7 @@ routines = new RoutineManager({
       : null;
     const detail = `${redactSecretsInText(run.routineName)}: target busy${minutes != null ? ` for ${minutes} minutes` : ""}`;
     const notificationBot = routineSourceOwner(run)?.bot ?? bot;
-    notify(buildNotification("routine-deferred", notificationBot, routineSourceThread(run) ?? bot.threadId, detail));
+    notify(composeNotification("routine-deferred", notificationBot, routineSourceThread(run) ?? bot.threadId, detail));
   },
 });
 if (CLOUD_HOME && CLOUD_OWNER_KEY && cloudRoutineAuthors) {
@@ -11898,7 +11903,7 @@ async function askPersonFirst(bot: BotRecord, threadId: string, request: AlwaysA
       }).id;
       appendDecision(DATA_DIR, { threadId, requestId, botId: bot.id, botName: bot.name, tool: request.tool, summary: detail, decision: "card-shown", source: "always-asks", rule: hit.id });
       if (store.taskByThread(bot.id, threadId)?.busy) store.setTaskActivity(bot.id, threadId, "waiting-on-you");
-      notify(buildNotification("approval", bot, threadId, detail, { avatarUrl: bot.avatarUrl, requestId, mustAsk: true }));
+      notify(composeNotification("approval", bot, threadId, detail, { avatarUrl: bot.avatarUrl, requestId, mustAsk: true }));
     },
     late: (requestId) => {
       lateAsks.add(requestId);
@@ -14637,7 +14642,7 @@ function noticeDeviceApprovalExpired(botId: string, threadId: string, card: Devi
   const owner = connectorThread(botId, threadId);
   if (!owner) return;
   announceHelpersChanged(threadId);
-  notify(buildNotification("takeover", owner.bot, threadId, deviceApprovalExpiredNotice(card), { group: owner.group ? { id: owner.group.id, name: owner.group.name } : undefined }));
+  notify(composeNotification("takeover", owner.bot, threadId, deviceApprovalExpiredNotice(card), { group: owner.group ? { id: owner.group.id, name: owner.group.name } : undefined }));
 }
 
 function renewDeviceApproval(botId: string, threadId: string, messageId: string): DeviceApprovalCardData | null {
@@ -14768,7 +14773,7 @@ const secureForms = new SecureForms({
       secureForm: card,
     });
     if (!options?.quiet) {
-      notify(buildNotification("takeover", bot, threadId, secureFormMessageText(card), {
+      notify(composeNotification("takeover", bot, threadId, secureFormMessageText(card), {
         group: group ? { id: group.id, name: group.name } : undefined,
       }));
     }
@@ -14779,7 +14784,7 @@ const secureForms = new SecureForms({
   alert: (botId, threadId, card) => {
     const owner = connectorThread(botId, threadId);
     if (!owner) return;
-    notify(buildNotification("takeover", owner.bot, threadId, secureFormRetryText(card), {
+    notify(composeNotification("takeover", owner.bot, threadId, secureFormRetryText(card), {
       group: owner.group ? { id: owner.group.id, name: owner.group.name } : undefined,
     }));
   },
@@ -16194,7 +16199,7 @@ const googleRouteDeps: GoogleRouteDeps = {
       card: { title: `Connect ${input.service}`, subtitle: "Approve read-only Gmail on Google's page", options: [], deviceApproval },
     }).id;
     deviceApprovals.add({ botId: sender.id, threadId, messageId, expiresAt: input.expiresAt });
-    notify(buildNotification("takeover", sender, threadId, `Connect ${input.service}: approve on Google's page`, owner?.group ? { group: { id: owner.group.id, name: owner.group.name } } : undefined));
+    notify(composeNotification("takeover", sender, threadId, `Connect ${input.service}: approve on Google's page`, owner?.group ? { group: { id: owner.group.id, name: owner.group.name } } : undefined));
     return messageId;
   },
   finishCard: finishGoogleCard,
@@ -16213,7 +16218,7 @@ INTERNAL_ROUTES.push(createDeviceApprovalRequestRoute({
   messages: store,
   watch: (wait) => deviceApprovals.add(wait),
   unwatch: (wait) => deviceApprovals.remove(wait),
-  notify: (sender, threadId, detail, room) => notify(buildNotification("takeover", sender, threadId, detail, { group: room })),
+  notify: (sender, threadId, detail, room) => notify(composeNotification("takeover", sender, threadId, detail, { group: room })),
   now: () => Date.now(),
 }));
 ROUTES.push(createDeviceApprovalCardRoutes({
@@ -16230,7 +16235,7 @@ INTERNAL_ROUTES.push(createTakeoverRequestRoute({
     return store.taskByThread(sender.id, threadId)?.surface ?? threadBot.computer ?? (screen?.surface === "browser" ? "browser" : undefined);
   },
   messages: store,
-  notify: (sender, threadId, detail, room) => notify(buildNotification("takeover", sender, threadId, detail, { group: room })),
+  notify: (sender, threadId, detail, room) => notify(composeNotification("takeover", sender, threadId, detail, { group: room })),
 }));
 ROUTES.push(createAntigravityLeftoverRoutes({
   hosted: Boolean(hostedModels),
@@ -18182,7 +18187,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
               store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
             }
-            notify(buildNotification("approval", currentSender, threadId, summary, { avatarUrl: currentSender.avatarUrl, requestId: held.requestId }));
+            notify(composeNotification("approval", currentSender, threadId, summary, { avatarUrl: currentSender.avatarUrl, requestId: held.requestId }));
             const answer = await held.answer;
             outboundRequests.forget(held.requestId);
             if (internalCapabilityIsActive(internalCapability)) {
@@ -18271,7 +18276,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const helpPlace = store.taskByThread(bot.id, internalCapability.threadId)?.surface ?? bot.computer;
           const helpWhere = helpPlace && helpPlace !== "off" ? ` on ${surfaceLabel(helpPlace)}` : "";
           notify(
-            buildNotification("takeover", bot, target.threadId, `${snapshot.helpReason ?? "asked you to take over"}${helpWhere}`, {
+            composeNotification("takeover", bot, target.threadId, `${snapshot.helpReason ?? "asked you to take over"}${helpWhere}`, {
               group: target.group,
             }),
           );

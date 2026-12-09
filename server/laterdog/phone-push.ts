@@ -1,23 +1,26 @@
-import { appendFileSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../atomic.ts";
 import type { Notification } from "../notify.ts";
 import { replyable } from "../../shared/notification.ts";
+import type { DiagnosticDetails, DiagnosticFields } from "./diagnostics-journal.ts";
 import { createPushGate } from "./push-gate.ts";
 
 export const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 export const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
 export const EXPO_PUSH_TOKEN = /^Expo(?:nent)?PushToken\[[A-Za-z0-9_-]{8,128}\]$/;
-export const PUSH_LOG_FILE = "phone-push.log";
+export const PUSH_DECISION = "push.decision";
+export const PUSH_RECEIPT = "push.receipt";
+export const PUSH_DEVICE = "push.device";
 const MAX_TOKENS = 20;
-const LOG_MAX_BYTES = 64 * 1024;
-const LOG_KEEP_LINES = 300;
 const RECEIPT_DELAY_MS = 60_000;
 const TEST_RECEIPT_DELAY_MS = 4_000;
+const FIELD_CHARS = 160;
 const URGENT = new Set<string>(["approval", "question", "takeover", "phone"]);
 export const REPLY_CATEGORY = "reply";
 
 export type PushApp = "later.dog" | "expo-go";
+export type PushNote = (kind: string, details: DiagnosticDetails) => void;
 
 export interface PushStatus {
   registered: boolean;
@@ -46,6 +49,13 @@ interface PushTicket {
   details?: { error?: string };
 }
 
+interface PingContext {
+  pushKind: string;
+  botId?: string;
+  threadId?: string;
+  turnId?: string;
+}
+
 export function tokenTail(token: string): string {
   return `…${token.replace(/\]$/, "").slice(-6)}`;
 }
@@ -56,8 +66,18 @@ function ticketError(ticket: PushTicket | undefined): string | null {
   return [ticket.details?.error, ticket.message].filter(Boolean).join(": ") || "unknown error";
 }
 
+function clip(text: string): string {
+  const line = text.replace(/[\r\n]+/g, " ");
+  return line.length > FIELD_CHARS ? `${line.slice(0, FIELD_CHARS - 1)}…` : line;
+}
+
+export function pushContentAvailable(notification: Pick<Notification, "botId" | "threadId">): boolean {
+  return Boolean(notification.botId && notification.threadId);
+}
+
 export function createPhonePush(options: {
   dataDir: string;
+  note: PushNote;
   fetcher?: typeof fetch;
   warn?: (message: string) => void;
   now?: () => Date;
@@ -67,7 +87,6 @@ export function createPhonePush(options: {
   gatherMs?: number;
 }): PhonePush {
   const file = join(options.dataDir, "phone-push.json");
-  const logFile = join(options.dataDir, PUSH_LOG_FILE);
   const fetcher = options.fetcher ?? ((input: string | URL | Request, init?: RequestInit) => fetch(input, init));
   const warn = options.warn ?? ((message: string) => console.warn(message));
   const now = options.now ?? (() => new Date());
@@ -75,22 +94,15 @@ export function createPhonePush(options: {
   const receiptDelayMs = options.receiptDelayMs ?? RECEIPT_DELAY_MS;
   const testReceiptDelayMs = options.testReceiptDelayMs ?? TEST_RECEIPT_DELAY_MS;
   const gate = createPushGate({ now: () => now().getTime(), later, gatherMs: options.gatherMs });
-  const log = (line: string) => {
-    try {
-      appendFileSync(logFile, `${now().toISOString()} ${line.replace(/[\r\n]+/g, " ").slice(0, 1800)}\n`, { mode: 0o600 });
-      if (statSync(logFile).size > LOG_MAX_BYTES) {
-        const kept = readFileSync(logFile, "utf8").trimEnd().split("\n").slice(-LOG_KEEP_LINES);
-        while (Buffer.byteLength(`${kept.join("\n")}\n`) > LOG_MAX_BYTES) kept.shift();
-        writeFileAtomic(logFile, `${kept.join("\n")}\n`, { mode: 0o600 });
-      }
-    } catch (error) {
-      warn(`[phone-push] could not write ${PUSH_LOG_FILE}: ${error instanceof Error ? error.message : String(error)}`);
+  const note = (kind: string, context: PingContext | null, fields: DiagnosticFields) => {
+    const { botId, threadId, ...rest } = context ?? {};
+    const clipped: DiagnosticFields = {};
+    for (const [key, value] of Object.entries({ ...rest, ...fields })) {
+      if (value !== undefined) clipped[key] = typeof value === "string" ? clip(value) : value;
     }
+    options.note(kind, { ...(botId ? { botId } : {}), ...(threadId ? { threadId } : {}), fields: clipped });
   };
-  const problem = (line: string) => {
-    log(line);
-    warn(`[phone-push] ${line}`);
-  };
+  const device = (fields: DiagnosticFields) => note(PUSH_DEVICE, null, fields);
   const valid = (list: unknown): string[] => Array.isArray(list)
     ? list.filter((token): token is string => typeof token === "string" && EXPO_PUSH_TOKEN.test(token)) : [];
   const load = (): { tokens: string[]; native: string[] } => {
@@ -114,10 +126,10 @@ export function createPhonePush(options: {
   const forget = (gone: string[], why: string) => {
     if (!gone.length) return;
     write(read().filter((token) => !gone.includes(token)));
-    log(`forgot ${gone.map(tokenTail).join(", ")}: ${why}`);
+    device({ action: "forgot", phones: gone.map(tokenTail).join(", "), why });
   };
 
-  const checkReceipts = async (ids: Map<string, string>): Promise<string[]> => {
+  const checkReceipts = async (ids: Map<string, string>, context: PingContext): Promise<string[]> => {
     if (!ids.size) return [];
     let answer: { data?: Record<string, PushTicket> } | null;
     try {
@@ -129,12 +141,14 @@ export function createPhonePush(options: {
       answer = (await response.json().catch(() => null)) as typeof answer;
       if (!response.ok || !answer?.data) {
         const error = `receipts: the push service answered ${response.status}`;
-        problem(error);
+        warn(`[phone-push] ${error}`);
+        note(PUSH_RECEIPT, context, { outcome: "lookup-failed", tickets: [...ids.keys()].join(" "), error });
         return [error];
       }
     } catch (error) {
       const why = `receipts: could not reach the push service: ${error instanceof Error ? error.message : String(error)}`;
-      problem(why);
+      warn(`[phone-push] ${why}`);
+      note(PUSH_RECEIPT, context, { outcome: "lookup-failed", tickets: [...ids.keys()].join(" "), error: why });
       return [why];
     }
     const errors: string[] = [];
@@ -145,19 +159,31 @@ export function createPhonePush(options: {
       const error = ticketError(receipt);
       if (!error) continue;
       errors.push(`${tokenTail(token)} ${error}`);
-      problem(`receipt for ${tokenTail(token)}: ${error}`);
+      warn(`[phone-push] receipt for ${tokenTail(token)}: ${error}`);
+      note(PUSH_RECEIPT, context, { outcome: "refused", ticket: id, phone: tokenTail(token), error });
       if (receipt.details?.error === "DeviceNotRegistered") gone.push(token);
     }
-    forget(gone, "Apple says the app is no longer on that phone");
+    forget(gone, "the push service says the app is no longer on that phone");
     return errors;
   };
 
   const deliver = async (
     tokens: string[],
     message: (to: string) => Record<string, unknown>,
-    label: string,
+    context: PingContext,
     receipts: "later" | "wait",
   ): Promise<PushSendReport> => {
+    const decided = (report: PushSendReport, tickets: string[]): PushSendReport => {
+      const outcome = report.accepted === 0 ? "failed" : report.errors.length ? "partly-sent" : "sent";
+      note(PUSH_DECISION, context, {
+        outcome,
+        phones: report.phones,
+        accepted: report.accepted,
+        ...(tickets.length ? { tickets: tickets.join(" ") } : {}),
+        ...(report.errors.length ? { error: report.errors.join("; ") } : {}),
+      });
+      return report;
+    };
     let response: Response;
     try {
       response = await fetcher(EXPO_PUSH_URL, {
@@ -167,14 +193,14 @@ export function createPhonePush(options: {
       });
     } catch (error) {
       const why = `could not reach the push service: ${error instanceof Error ? error.message : String(error)}`;
-      problem(`${label}: ${why}`);
-      return { phones: tokens.length, accepted: 0, errors: [why] };
+      warn(`[phone-push] ${context.pushKind}: ${why}`);
+      return decided({ phones: tokens.length, accepted: 0, errors: [why] }, []);
     }
     const answer = (await response.json().catch(() => null)) as { data?: PushTicket[] } | null;
     if (!response.ok || !Array.isArray(answer?.data)) {
       const why = `the push service answered ${response.status}`;
-      problem(`${label}: ${why}`);
-      return { phones: tokens.length, accepted: 0, errors: [why] };
+      warn(`[phone-push] ${context.pushKind}: ${why}`);
+      return decided({ phones: tokens.length, accepted: 0, errors: [why] }, []);
     }
     const errors: string[] = [];
     const ids = new Map<string, string>();
@@ -184,54 +210,53 @@ export function createPhonePush(options: {
       const error = ticketError(ticket);
       if (error) {
         errors.push(`${tokenTail(token)} ${error}`);
-        problem(`${label} to ${tokenTail(token)}: ${error}`);
+        warn(`[phone-push] ${context.pushKind} to ${tokenTail(token)}: ${error}`);
         if (ticket?.details?.error === "DeviceNotRegistered") gone.push(token);
       } else if (ticket?.id) ids.set(ticket.id, token);
     });
-    forget(gone, "Apple says the app is no longer on that phone");
-    if (ids.size) log(`${label}: accepted for ${[...ids.values()].map(tokenTail).join(", ")}`);
-    const report = { phones: tokens.length, accepted: ids.size, errors };
+    forget(gone, "the push service says the app is no longer on that phone");
+    const report = decided({ phones: tokens.length, accepted: ids.size, errors }, [...ids.keys()]);
     if (receipts === "wait") {
       await new Promise<void>((resolve) => later(resolve, testReceiptDelayMs));
-      const late = await checkReceipts(ids);
+      const late = await checkReceipts(ids, context);
       return { ...report, accepted: Math.max(0, ids.size - late.length), errors: [...errors, ...late] };
     }
-    later(() => void checkReceipts(ids), receiptDelayMs);
+    if (ids.size) later(() => void checkReceipts(ids, context), receiptDelayMs);
     return report;
   };
 
   return {
     register(token, app) {
       if (!EXPO_PUSH_TOKEN.test(token)) {
-        log("register refused: not an Expo push token");
+        device({ action: "register", kept: false, why: "not a push token" });
         return false;
       }
       const { tokens, native } = load();
       const others = tokens.filter((known) => known !== token);
       if (app === "expo-go") {
         if (others.length !== tokens.length) write(others, native);
-        log(`register ${tokenTail(token)} from Expo Go: not kept`);
+        device({ action: "register", phone: tokenTail(token), app: "expo-go", kept: false });
         return false;
       }
       if (app !== "later.dog") {
         if (native.length) {
-          log(`register ${tokenTail(token)} without an app name: not kept, the later.dog app is registered`);
+          device({ action: "register", phone: tokenTail(token), app: "untagged", kept: false, why: "the later.dog app is registered" });
           return false;
         }
         write([...others, token].slice(-MAX_TOKENS), native);
-        log(`register ${tokenTail(token)} without an app name: kept`);
+        device({ action: "register", phone: tokenTail(token), app: "untagged", kept: true });
         return true;
       }
       const confirmed = [...native.filter((known) => known !== token), token];
       const dropped = others.filter((known) => !confirmed.includes(known));
       write([...others.filter((known) => confirmed.includes(known)), token].slice(-MAX_TOKENS), confirmed);
-      log(`register ${tokenTail(token)} from later.dog: kept${dropped.length ? `; stopped sending to ${dropped.map(tokenTail).join(", ")}` : ""}`);
+      device({ action: "register", phone: tokenTail(token), app: "later.dog", kept: true, ...(dropped.length ? { stoppedSendingTo: dropped.map(tokenTail).join(", ") } : {}) });
       return true;
     },
     unregister(token) {
       const tokens = read();
       if (tokens.includes(token)) write(tokens.filter((known) => known !== token));
-      log(`unregister ${tokenTail(token)}`);
+      device({ action: "unregister", phone: tokenTail(token) });
     },
     tokens: read,
     status(token) {
@@ -240,33 +265,41 @@ export function createPhonePush(options: {
       return { registered: true, app: native.includes(token) ? "later.dog" : "untagged" };
     },
     send(notification) {
+      const context: PingContext = {
+        pushKind: notification.kind,
+        botId: notification.botId,
+        threadId: notification.threadId,
+        ...(notification.turnId ? { turnId: notification.turnId } : {}),
+      };
       const tokens = confirmed();
       if (!tokens.length) {
-        if (read().length) log(`ping (${notification.kind}): held back, no phone has said it is the later.dog app`);
+        const untagged = read().length;
+        note(PUSH_DECISION, context, { outcome: "no-device", ...(untagged ? { why: `${untagged} saved token(s) never said they are the later.dog app` } : {}) });
         return Promise.resolve({ phones: 0, accepted: 0, errors: [] });
       }
-      return new Promise<PushSendReport>((resolve) => {
-        let sent = false;
-        gate(notification, (ready) => {
-          sent = true;
-          const urgent = URGENT.has(ready.kind);
-          void deliver(tokens, (to) => ({
-            to,
-            title: ready.title,
-            body: ready.body,
-            sound: "default",
-            data: { kind: ready.kind, botId: ready.botId, threadId: ready.threadId },
-            ...(urgent ? { priority: "high", interruptionLevel: "time-sensitive" } : {}),
-            ...(ready.botId && ready.threadId && replyable(ready.kind) ? { categoryId: REPLY_CATEGORY } : {}),
-          }), `ping (${ready.kind})`, "later").then(resolve);
-        });
-        if (!sent) resolve({ phones: tokens.length, accepted: 0, errors: [] });
+      const sent: { report?: Promise<PushSendReport> } = {};
+      const verdict = gate(notification, (ready) => {
+        const urgent = URGENT.has(ready.kind);
+        const chat = pushContentAvailable(ready);
+        sent.report = deliver(tokens, (to) => ({
+          to,
+          title: ready.title,
+          body: ready.body,
+          sound: "default",
+          data: { kind: ready.kind, botId: ready.botId, threadId: ready.threadId },
+          ...(chat ? { _contentAvailable: true } : {}),
+          ...(urgent ? { priority: "high", interruptionLevel: "time-sensitive" } : {}),
+          ...(chat && replyable(ready.kind) ? { categoryId: REPLY_CATEGORY } : {}),
+        }), context, "later");
       });
+      if (sent.report) return sent.report;
+      if (verdict === "repeat" || verdict === "joined") note(PUSH_DECISION, context, { outcome: "held", why: verdict === "repeat" ? "already pushed recently" : "folded into another dog's ping" });
+      return Promise.resolve({ phones: tokens.length, accepted: 0, errors: [] });
     },
     async test() {
       const tokens = confirmed().length ? confirmed() : read();
       if (!tokens.length) {
-        log("test ping: no phone is registered");
+        note(PUSH_DECISION, { pushKind: "test" }, { outcome: "no-device" });
         return { phones: 0, accepted: 0, errors: ["No phone is registered for pings."] };
       }
       return deliver(tokens, (to) => ({
@@ -275,7 +308,7 @@ export function createPhonePush(options: {
         body: "Pings from your dogs reach this phone.",
         sound: "default",
         data: { kind: "test" },
-      }), "test ping", "wait");
+      }), { pushKind: "test" }, "wait");
     },
   };
 }

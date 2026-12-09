@@ -13,7 +13,7 @@ import {
   type ApprovalBus,
 } from "./peer-approval.ts";
 import { closeMessageDb } from "./message-db.ts";
-import type { Notification } from "./notify.ts";
+import { isUnsent, type Notification } from "./notify.ts";
 import { Store, type BotRecord } from "./store.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "fake-model" });
@@ -80,7 +80,7 @@ describe("peer approval card lifecycle", () => {
 
   it("tells the person the bot is waiting on them: a waiting state and a notification", async () => {
     const frames: Array<Notification | null> = [];
-    bus = { store, broadcast: () => {}, notify: (frame) => frames.push(frame) };
+    bus = { store, broadcast: () => {}, notify: (frame) => frames.push(isUnsent(frame) ? null : frame) };
     store.setTaskActivity(from.id, from.threadId, "working");
 
     const verdict = requestPeerApproval(bus, from, target, "Helper, can you take the deploy?", "ask_bot");
@@ -105,7 +105,7 @@ describe("peer approval card lifecycle", () => {
 
   it("aims the notification and legacy activity at the room when the card is raised there", () => {
     const frames: Array<Notification | null> = [];
-    bus = { store, broadcast: () => {}, notify: (frame) => frames.push(frame) };
+    bus = { store, broadcast: () => {}, notify: (frame) => frames.push(isUnsent(frame) ? null : frame) };
     const room = store.createGroup("Standup", [from.id, target.id], false);
     store.setActivity(from.id, "working");
 
@@ -171,7 +171,7 @@ describe("peer approval card lifecycle", () => {
     const fullThread = from.threadId;
     const askThread = store.createTask(from.id, "Ask sibling")!.threadId;
     store.patchBot(from.id, { approvalMode: "full" });
-    bus = { store, broadcast: () => {}, notify: frame => frames.push(frame),
+    bus = { store, broadcast: () => {}, notify: frame => frames.push(isUnsent(frame) ? null : frame),
       autoApply: (botId, threadId) => botId === from.id && threadId === fullThread };
     for (const action of ["ask_bot", "delegate_bot"] as const) {
       await expect(requestPeerApproval(bus, from, target, "ping", action, fullThread)).resolves.toBe("allow");

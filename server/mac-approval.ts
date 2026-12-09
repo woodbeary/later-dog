@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MAC_ALLOW_KEY } from "../shared/cloud-home.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
-import { buildNotification, type Notification } from "./notify.ts";
+import { composeNotification, type NotificationOutcome } from "./notify.ts";
 import { commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
 import type { BotRecord, Store } from "./store.ts";
 
@@ -155,7 +155,7 @@ interface OpenCard {
 
 export interface MacApprovalDeps {
   store: Store;
-  notify: (notification: Notification | null) => void;
+  notify: (notification: NotificationOutcome) => void;
   file: string;
   cardMs?: number | ((threadId: string) => number);
   sweepMs?: number;
@@ -338,7 +338,7 @@ export class MacApprovals {
     }
     const doing = doingWords(kind, tool);
     const detail = `Wants to ${doing}${subtitle ? `: ${oneLine(subtitle)}` : ""}`;
-    this.deps.notify(buildNotification("approval", bot, threadId, detail, {
+    this.deps.notify(composeNotification("approval", bot, threadId, detail, {
       avatarUrl: bot.avatarUrl,
       group: room && !room.dm ? { id: room.id, name: room.name } : undefined,
     }));

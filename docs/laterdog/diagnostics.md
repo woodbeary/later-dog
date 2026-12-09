@@ -33,6 +33,13 @@ pnpm diagnostics timings --since 7d
 Where reply time goes: first words and finish per engine and model, and each step of starting a reply.
 
 ```bash
+pnpm diagnostics pushes --since 3d
+```
+
+Every phone ping the home decided on: counts by outcome and reason, the push service's receipt problems, and the
+latest decisions.
+
+```bash
 pnpm diagnostics --since 30d --count cause
 ```
 
@@ -61,6 +68,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The person keeps asking "well?" or "continue" | `--kind nudge --since 7d --count botId`, then `--kind nudge --thread <id>` for how long each dog was quiet |
+| A dog finished but no ping reached the phone | `pushes`, then `--kind push. --thread <id>` |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
 | A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |
@@ -76,6 +84,13 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 - `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it (`holderProgram`,
   `holderPid`, `holderAction`, `holderSince`, `heldMinutes`). `folder.held-long`: the same, noted once per holder when
   the lock has been held for more than ten minutes while others wait.
+- `push.decision`: what happened to one ping, with its `pushKind`, `turnId` when a turn sent it, and `outcome`:
+  `sent` or `partly-sent` (with the push service's `tickets`), `failed` (with its `error`), `no-device` (no phone has
+  registered the later.dog app), `held` (the same approval was pushed recently, or the ping was folded into another
+  dog's), `not-worthy` (`why` is `full-access-approval` or `helper-dog`; the ping still shows in the app) or
+  `built-null` (`why` is `notifications-off` or `nothing-to-say`). `push.receipt`: the push service's later answer for
+  a sent ticket when it was a refusal, or `lookup-failed` when the receipts could not be read; a phone the service says
+  no longer has the app is dropped. `push.device`: a phone registering, unregistering or being forgotten.
 - `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
   and how long it ran.
 - `computer.left-running`: a command on a dog's cloud computer returned and left processes running. `via` is `exec`

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { entryLine, eventLines, parseArgs, run, spread, tally, timingReport } from "./home-diagnostics.mjs";
+import { entryLine, eventLines, parseArgs, pushReport, run, spread, tally, timingReport } from "./home-diagnostics.mjs";
 
 const now = Date.parse("2026-12-07T12:00:00.000Z");
 const cleanups = [];
@@ -48,6 +48,12 @@ describe("reading the arguments", () => {
     expect(options).toMatchObject({ what: "timings", all: true });
     expect(String(options.query)).toBe("kind=timing.&since=7d&limit=500");
     expect(String(parseArgs(["timings", "--kind", "timing.reply", "--since", "1d"], now).query)).toBe("kind=timing.reply&since=1d&limit=500");
+  });
+
+  it("reads every ping decision of the last day for the pushes view", () => {
+    const options = parseArgs(["pushes"], now);
+    expect(options).toMatchObject({ what: "pushes", all: true });
+    expect(String(options.query)).toBe("kind=push.&limit=500");
   });
 
   it("passes a journal window on as written and turns a log window into a time", () => {
@@ -101,6 +107,30 @@ describe("printing what the home kept", () => {
       "  total                                2    2.0 /  7.1 /  7.1",
     ]);
     expect(timingReport([])).toEqual(["No timings in that window."]);
+  });
+
+  it("counts ping decisions by outcome and reason, then lists receipt problems and the latest decisions", () => {
+    const decision = (at, outcome, more = {}) => ({ at, source: "home", kind: "push.decision", botId: "b1", threadId: "thread-123456", fields: { pushKind: "done", outcome, ...more } });
+    const entries = [
+      decision("2026-12-08T10:03:00.000Z", "sent", { tickets: "x1" }),
+      { at: "2026-12-08T10:02:30.000Z", source: "home", kind: "push.receipt", fields: { outcome: "refused", error: "DeviceNotRegistered" } },
+      decision("2026-12-08T10:02:00.000Z", "built-null", { why: "nothing-to-say" }),
+      decision("2026-12-08T10:01:00.000Z", "not-worthy", { why: "helper-dog" }),
+      decision("2026-12-08T10:00:00.000Z", "sent"),
+      { at: "2026-12-08T09:00:00.000Z", source: "home", kind: "push.device", fields: { action: "register" } },
+    ];
+    const lines = pushReport(entries, 2);
+    expect(lines.slice(0, 4)).toEqual([
+      "ping decisions (4) by outcome",
+      "  sent               2",
+      "  built-null         1  nothing-to-say 1",
+      "  not-worthy         1  helper-dog 1",
+    ]);
+    expect(lines).toContain("      1  DeviceNotRegistered");
+    expect(lines.at(-3)).toBe("latest 2 decisions");
+    expect(lines.at(-2)).toContain("outcome=sent tickets=x1");
+    expect(lines.at(-1)).toContain("outcome=built-null why=nothing-to-say");
+    expect(pushReport([])).toEqual(["No phone pings in that window."]);
     expect(spread([5, 1, 3, null, 2, 4, 6, 7, 8, 9, 10])).toEqual({ n: 10, p50: 5, p90: 9, max: 10 });
   });
 
