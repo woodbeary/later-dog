@@ -164,7 +164,7 @@ posixOnly("usage attribution e2e", () => {
     await waitFor(() => ledger(bot.id).length === 1, "the owner's turn to be booked");
     expect(ledger(bot.id)[0].trigger).toEqual(owner);
 
-    await waitFor(async () => (await getBot(bot.id)).messages.some((m: any) => m.text === "person's follow-up"), "the queued turn to start");
+    await waitFor(() => existsSync(reachedEngine) && readFileSync(reachedEngine, "utf8").includes("person's follow-up"), "the queued turn to reach the engine");
     await api("POST", `/api/bots/${bot.id}/interrupt`);
     await waitFor(() => ledger(bot.id).length === 2, "the queued turn to be booked");
     expect(ledger(bot.id)[1].trigger).toEqual(person);
