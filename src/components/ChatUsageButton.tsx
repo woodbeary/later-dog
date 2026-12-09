@@ -5,7 +5,8 @@ import { useContextBreakdown } from "@/lib/context-breakdown";
 import type { ChatNow } from "../../shared/context-breakdown";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import type { AccountRest } from "./AccountCharge";
+import { restNeedsSignIn, type AccountRest } from "./AccountCharge";
+import { pill } from "./account-pill";
 import { ChatContextBreakdown, contextRowShown } from "./ChatContextBreakdown";
 import { useMenuMotion } from "./MenuMotion";
 import { ChatBackgroundWork, type ChatBackground } from "./ChatBackgroundWork";
@@ -28,6 +29,7 @@ export interface ChatUsageButtonProps {
   background?: ChatBackground;
   onOpen(): void;
   onSeeAll(): void;
+  onSignIn?: () => void;
 }
 
 const windowUsed = (window: PlanProvider["weekly"]) => (window.available && typeof window.usedPercent === "number" ? window.usedPercent : 0);
@@ -38,7 +40,7 @@ export function chatUsageRingShown(provider: PlanProvider | undefined, resting: 
   return Math.max(windowUsed(provider.weekly), windowUsed(provider.fiveHour)) >= USAGE_NOTICE_FROM;
 }
 
-export function ChatUsageButton({ mark, title, reading, threadId, chat, accountName, provider, resting, now, background, onOpen, onSeeAll }: ChatUsageButtonProps) {
+export function ChatUsageButton({ mark, title, reading, threadId, chat, accountName, provider, resting, now, background, onOpen, onSeeAll, onSignIn }: ChatUsageButtonProps) {
   const [open, setOpen] = useState(false);
   const breakdown = useContextBreakdown(threadId, open);
   const contextShown = contextRowShown(reading, breakdown);
@@ -104,6 +106,11 @@ export function ChatUsageButton({ mark, title, reading, threadId, chat, accountN
             <section data-chat-usage-account className={cn("flex flex-col gap-2.5 px-3.5 pb-3 pt-3", (contextShown || backgroundShown) && "border-t border-hairline/40")}>
               {accountName && <p className="truncate text-[13px] font-medium text-ink">{accountName}</p>}
               <AccountUsage provider={provider} now={now} resting={resting} />
+              {onSignIn && restNeedsSignIn(resting) && (
+                <button type="button" data-chat-usage-sign-in onClick={() => { setOpen(false); onSignIn(); }} className={cn(pill, "self-start")}>
+                  {t("accounts.signIn")}
+                </button>
+              )}
             </section>
           )}
           <button

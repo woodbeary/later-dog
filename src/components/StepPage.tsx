@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { NativeActivity } from "../../shared/native-runs";
 import { copyText } from "@/lib/copy-text";
 import { PANEL_WORDS, stepDetail } from "@/lib/work-panel-model";
+import type { TurnNote } from "@/lib/left-running";
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -35,6 +36,14 @@ export function StepPage({ activity }: { activity: NativeActivity | undefined })
       <Part label={detail.outputLabel} text={detail.output} />
       {detail.shortened && <p className="work-panel-sub mt-2">{PANEL_WORDS.shortened}</p>}
       {detail.hidden && <p className="work-panel-sub mt-2">{PANEL_WORDS.hidden}</p>}
+    </div>
+  );
+}
+
+export function NotePage({ note }: { note: TurnNote }) {
+  return (
+    <div className="work-panel-detail" data-step-page data-step-note>
+      <p className="work-panel-said">{note.text}</p>
     </div>
   );
 }

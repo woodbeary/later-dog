@@ -72,6 +72,19 @@ describe("compact account batteries", () => {
     expect(restStatus(rest, false, now)).toMatch(/^Back at /);
     expect(restStatus({ ...rest, estimated: true }, true, now)).toBe("Recharging");
   });
+  it("says a row whose sign-in stopped working needs signing in, with its own mark, no battery and the Sign in action", () => {
+    expect(restStatus({ ...rest, why: "signedOut" }, true, now)).toBe("Needs signing in");
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(AccountMenu, { now, onPick: vi.fn(), rows: [
+      { instance: instance("a"), label: "Personal", selected: true, rest: { ...rest, why: "signInFailed" }, signIn: true, provider },
+    ] }));
+    const row = host.querySelector('[data-account-row="a"]')!;
+    expect(row.querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(row.querySelector("[data-battery]")).toBeNull();
+    expect(row.querySelector("[data-recharge]")).toBeNull();
+    expect(row.querySelector("[data-account-status]")!.textContent).toBe("Needs signing in");
+    expect(row.querySelector("[data-account-sign-in]")!.textContent).toBe("Sign in");
+  });
   it("keeps every column on every row so batteries and numbers line up", () => {
     const host = render();
     for (const id of ["a", "b"]) {

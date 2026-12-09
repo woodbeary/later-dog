@@ -6,7 +6,7 @@ import { useStoreSelector } from "@/state/store-selectors";
 import { t } from "@/lib/i18n";
 import { restingFor } from "@/lib/account-rests";
 
-import { RechargeLine, SleepingDog, rechargeProgress } from "./AccountCharge";
+import { RechargeLine, SignInMark, SleepingDog, rechargeProgress, restNeedsSignIn } from "./AccountCharge";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { plainClientError } from "@/lib/plain-client-error";
 import { wentAheadView } from "../../shared/went-ahead";
@@ -19,7 +19,9 @@ function CarriedAccount({ from, to, text, model }: { from: string; to: string; t
   const rest = restingFor(battery, model, now)[from];
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   return <div role="status" data-account-carry className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
-    {rest && Date.parse(rest.until) > now && <><SleepingDog size={20} /><RechargeLine progress={rest.estimated ? null : rechargeProgress(rest, now)} /></>}
+    {rest && Date.parse(rest.until) > now && (restNeedsSignIn(rest)
+      ? <SignInMark size={20} />
+      : <><SleepingDog size={20} /><RechargeLine progress={rest.estimated ? null : rechargeProgress(rest, now)} /></>)}
     <ArrowRight size={13} aria-hidden="true" />{active && <InstanceProviderMark instance={active} size={15} />}
     <span className="min-w-0 break-words">{text}</span>
   </div>;

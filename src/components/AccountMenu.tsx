@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n";
 import type { InstanceInfo } from "@/state/store";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { resetClock } from "@/lib/reset-time";
-import { backAt, SleepingDog, type AccountRest } from "./AccountCharge";
+import { backAt, recharging, restNeedsSignIn, SleepingDog, type AccountRest } from "./AccountCharge";
 import { AccountChargeColumns } from "./AccountBattery";
 import { creditsLine, usageReading, type PlanProvider } from "./PlanUsage";
 import { useAccountDrag } from "./account-drag";
@@ -27,7 +27,7 @@ export function activeRowId(rows: readonly AccountMenuRow[]): string | undefined
 }
 
 export function restStatus(rest: AccountRest, selected: boolean, now: number): string {
-  if (!selected || rest.estimated) return backAt(rest, now);
+  if (!selected || rest.estimated || restNeedsSignIn(rest)) return backAt(rest, now);
   return t("accounts.restingBackAt", { time: resetClock(rest.until, now) });
 }
 
@@ -77,7 +77,7 @@ export function AccountMenu({ rows, onPick, onAdd, onReorder, onSettings, auto =
               )}
             >
               <span className="flex size-5 shrink-0 items-center justify-center">
-                {row.rest || (reading && reading.used >= 100 && !credits) ? <SleepingDog size={19} /> : <InstanceProviderMark instance={row.instance} size={16} />}
+                {recharging(row.rest) || (reading && reading.used >= 100 && !credits) ? <SleepingDog size={19} /> : <InstanceProviderMark instance={row.instance} size={16} />}
               </span>
               <span data-account-name-line className="flex h-[1lh] min-w-0 flex-auto flex-wrap content-start items-center gap-x-2.5 overflow-hidden">
                 <span data-account-label title={row.label} className="min-w-0 flex-auto truncate">{row.label}</span>

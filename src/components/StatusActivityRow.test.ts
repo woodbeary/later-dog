@@ -60,6 +60,21 @@ describe("account carry notices", () => {
     }
   });
 
+  it("marks the account it left as needing a sign-in, not as resting, when its sign-in stopped working", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
+    fixture.resting = { a: { until: "2026-10-13T18:00:00Z", why: "signedOut" } };
+    try {
+      const host = render("notice");
+      expect(host.querySelector("[data-account-carry] [data-sign-in-mark]")).not.toBeNull();
+      expect(host.querySelector("[data-sleeping-dog]")).toBeNull();
+      expect(host.querySelector("[data-recharge]")).toBeNull();
+      expect(host.textContent).toBe("Running on Work");
+    } finally {
+      fixture.resting = { a: fixture.rest };
+    }
+  });
+
   it("keeps other notices as plain status rows", () => {
     const host = render("notice", false);
     expect(host.querySelector("[data-account-carry]")).toBeNull();

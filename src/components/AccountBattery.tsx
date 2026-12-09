@@ -1,7 +1,7 @@
 import { Zap } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { backAt, rechargeProgress, RechargeLine, usageLeft, type AccountRest } from "./AccountCharge";
+import { backAt, rechargeProgress, RechargeLine, restNeedsSignIn, restSummary, usageLeft, type AccountRest } from "./AccountCharge";
 import { BAR_TONE, USAGE_TEXT, usageTone } from "./PlanUsage";
 
 export function BatteryMeter({ used, label, className }: { used: number; label?: string; className?: string }) {
@@ -39,6 +39,7 @@ export function usageValueClass(used: number | undefined): string {
 }
 
 export function AccountChargeColumns({ used, rest, now }: { used?: number; rest?: AccountRest; now: number }) {
+  if (restNeedsSignIn(rest)) return null;
   const progress = rest && !rest.estimated ? rechargeProgress(rest, now) : null;
   const recharged = progress === null ? null : Math.round(progress * 100);
   const value = rest
@@ -62,6 +63,13 @@ export function AccountChargeColumns({ used, rest, now }: { used?: number; rest?
 }
 
 export function AccountCharge({ used, rest, now, className }: { used?: number; rest?: AccountRest; now: number; className?: string }) {
+  if (rest && restNeedsSignIn(rest)) {
+    return (
+      <span data-account-charge="sign-in" title={restSummary(rest, now)} className={cn("min-w-0 shrink-[1000] truncate text-[12px] text-ink-secondary", className)}>
+        {backAt(rest, now)}
+      </span>
+    );
+  }
   if (rest) {
     const back = backAt(rest, now);
     return (

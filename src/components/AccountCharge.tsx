@@ -1,18 +1,30 @@
+import { KeyRound } from "lucide-react";
 import { DEFAULT_DOG_COLOR, type DogColor } from "@/lib/mascot";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { resetClock, resetDistance } from "@/lib/reset-time";
 import type { MascotBodyId } from "../../shared/mascot-bodies";
+import { needsSigningIn, restWhy } from "../../shared/account-rest-why";
 import { DogAvatar } from "./Avatar";
 
 export interface AccountRest {
   until: string;
   since?: string;
   estimated?: boolean;
+  kind?: string;
+  why?: unknown;
+}
+
+export function restNeedsSignIn(rest: AccountRest | undefined): boolean {
+  return rest !== undefined && needsSigningIn(rest);
+}
+
+export function recharging(rest: AccountRest | undefined): boolean {
+  return rest !== undefined && !needsSigningIn(rest);
 }
 
 export function rechargeProgress(rest: AccountRest, now: number): number | null {
-  if (rest.estimated) return null;
+  if (rest.estimated || needsSigningIn(rest)) return null;
   const until = Date.parse(rest.until);
   const since = rest.since ? Date.parse(rest.since) : Number.NaN;
   if (!Number.isFinite(until) || !Number.isFinite(since) || until <= since) return null;
@@ -23,11 +35,17 @@ export function usageLeft(used: number): number {
   return Math.min(100, Math.max(0, 100 - Math.round(used)));
 }
 
+export function signInRetry(rest: AccountRest, now: number): string | null {
+  return restWhy(rest) === "signInFailed" ? t("accounts.triesAgainAt", { time: resetClock(rest.until, now) }) : null;
+}
+
 export function backAt(rest: AccountRest, now: number): string {
+  if (needsSigningIn(rest)) return t("accounts.needsSignIn");
   return rest.estimated ? t("accounts.recharging") : t("accounts.backAt", { time: resetClock(rest.until, now) });
 }
 
 export function restSummary(rest: AccountRest, now: number): string {
+  if (needsSigningIn(rest)) return [backAt(rest, now), signInRetry(rest, now)].filter(Boolean).join(" · ");
   const when = rest.estimated ? null : resetDistance(rest.until, now);
   return [backAt(rest, now), when ? t("accounts.inWhen", { when }) : null].filter(Boolean).join(" · ");
 }
@@ -66,7 +84,27 @@ export function RechargeLine({ progress, className }: { progress: number | null;
   );
 }
 
+export function SignInMark({ size = 16, className }: { size?: number; className?: string }) {
+  return (
+    <span data-sign-in-mark="" aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center text-ink-secondary", className)} style={{ width: size, height: size }}>
+      <KeyRound size={Math.round(size * 0.72)} strokeWidth={2} />
+    </span>
+  );
+}
+
 export function RestCharge({ rest, now }: { rest: AccountRest; now: number }) {
+  if (needsSigningIn(rest)) {
+    const retry = signInRetry(rest, now);
+    return (
+      <div data-rest-sign-in="" className="flex items-center gap-3">
+        <SignInMark size={26} />
+        <p className="flex min-w-0 flex-1 flex-col gap-0.5 text-[12px]">
+          <span className="font-medium text-ink">{t("accounts.needsSignIn")}</span>
+          {retry && <span className="tabular-nums text-ink-secondary">{retry}</span>}
+        </p>
+      </div>
+    );
+  }
   return (
     <div data-rest-charge="" className="flex items-center gap-3">
       <SleepingDog size={26} className="mt-1" />

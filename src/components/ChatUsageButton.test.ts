@@ -75,6 +75,23 @@ describe("the composer's usage ring", () => {
     expect(open).toHaveBeenCalledWith(rows[1]);
   });
 
+  it("says an account whose sign-in stopped working needs signing in, and signs in from the card", async () => {
+    const onSignIn = vi.fn();
+    await act(async () => root.render(createElement(ChatUsageButton, {
+      mark: "M", title: "Needs signing in", reading: null, threadId: "t", accountName: "Work", provider: undefined,
+      resting: { until: "1970-01-01T06:00:00Z", why: "signedOut" }, now: 0, onOpen: () => {}, onSeeAll: () => {}, onSignIn,
+    })));
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-chat-usage]")!.click());
+    const card = host.querySelector("[data-chat-usage-account]")!;
+    expect(card.textContent).toBe("WorkNeeds signing inSign in");
+    expect(card.querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(card.querySelector("[data-recharge]")).toBeNull();
+    await act(async () => card.querySelector<HTMLButtonElement>("[data-chat-usage-sign-in]")!.click());
+    expect(onSignIn).toHaveBeenCalledOnce();
+    const panel = host.querySelector("[data-chat-usage-panel]");
+    expect(panel === null || panel.getAttribute("aria-hidden") === "true").toBe(true);
+  });
+
   it("stays hidden when the only background work has finished", async () => {
     const rows: BackgroundRow[] = [{ id: "task:t2", kind: "task", title: "Old task", status: "finished", at: 0 }];
     expect(await render(account(10), undefined, undefined, { rows, now: 0, going: 0, open: () => {}, stop: async () => {} })).toBeNull();

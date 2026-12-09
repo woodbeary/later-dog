@@ -7,6 +7,7 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { waitForExit } from "./testing/cleanup.ts";
 import { readUsage } from "./usage-ledger.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
+import { restingSignedIn } from "./testing/battery-rests.ts";
 
 const MODEL = "claude-sonnet-5";
 const FIRST = { instanceId: "claude", model: MODEL };
@@ -31,7 +32,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -76,7 +77,7 @@ async function withBatteryFixture(
         ...(options.firstRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.firstRateLimit) } : {}),
         ...(options.delegateBeforeLimit ? { FAKE_CLAUDE_USAGE_LIMIT_ROOM_PLAN: join(dataDir, "room-plan.json") } : {}),
         ...(options.gated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
-        FAKE_CLAUDE_MODE: options.slowFirst ? "slow" : "usage-limit", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate, FAKE_CLAUDE_USAGE_LIMIT_GATE: gate, FAKE_CLAUDE_USAGE_RESETS_IN: String(options.resetsIn ?? 3_600),
+        FAKE_CLAUDE_MODE: options.signInEnds ? "not-logged-in" : options.slowFirst ? "slow" : "usage-limit", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate, FAKE_CLAUDE_USAGE_LIMIT_GATE: gate, FAKE_CLAUDE_USAGE_RESETS_IN: String(options.resetsIn ?? 3_600),
         FAKE_CLAUDE_PROMPTS: firstFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         ...(options.afterTool ? { FAKE_CLAUDE_USAGE_LIMIT_AFTER_TOOL: "1" } : {}),
@@ -214,7 +215,7 @@ it("continues on account 2 with the conversation carried over, switches once, an
     expect(secondPrompts()).toHaveLength(2);
 
     rmSync(gate);
-    await expect.poll(async () => Object.keys((await api("GET", "/api/config")).accountBattery.resting), { timeout: 30_000, interval: 500 }).toEqual([]);
+    await expect.poll(async () => restingSignedIn((await api("GET", "/api/config")).accountBattery), { timeout: 30_000, interval: 500 }).toEqual([]);
     await chat.send("STAYS_ON_SECOND_9S");
     await chat.settled((rows) => rows.at(-1)?.role === "bot" && secondPrompts().length === 3);
     expect(firstPrompts()).toHaveLength(2);
@@ -230,6 +231,30 @@ it("continues on account 2 with the conversation carried over, switches once, an
     await expect.poll(() => bookedTo(chat.threadId), { timeout: 10_000 })
       .toEqual(["claude", "claude", "claude-two", "claude-two", "claude-two", "claude"]);
     await control("messages", "--bot", chat.bot.id, "--task", chat.threadId, "--limit", "30");
+  });
+}, 120_000);
+
+it("says an account rests because its sign-in ended, moves the chat on, and clears it when the person signs in", async () => {
+  await withBatteryFixture({ signInEnds: true }, async (fixture) => {
+    const { api, secondPrompts, evidence } = fixture;
+    const chat = await batteryBot(fixture, "Sign-in ends");
+    await chat.send("SIGN_IN_ENDS_4K");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(secondPrompts()).toHaveLength(1);
+    const rows = await chat.messages();
+    evidence.push({ afterSignInEnded: rows });
+    expect(lastReply(rows)).toMatchObject({ text: "hello from account 2", turnSucceeded: true });
+    expect(switches(rows).map((row) => row.tool.name)).toEqual([expect.stringMatching(/needs signing in again/)]);
+    const battery = (await api("GET", "/api/config")).accountBattery;
+    evidence.push({ battery });
+    expect(battery.resting.claude).toMatchObject({ kind: "setup", why: "signInFailed" });
+    expect(battery.resting["claude-two"]).toBeUndefined();
+    expect(battery.troubles.claude).toEqual([expect.objectContaining({ kind: "sign_in" })]);
+
+    const signIn = await api("POST", "/api/instances/claude/auth/start", {});
+    evidence.push({ signIn });
+    expect(signIn.auth.phase).toBe("succeeded");
+    expect((await api("GET", "/api/config")).accountBattery.resting.claude).toBeUndefined();
   });
 }, 120_000);
 
@@ -330,7 +355,8 @@ it("tries each account once and queues newer words while all accounts recharge",
     expect(repliesAfter(rows, "BOTH_OUT_OF_USAGE_5U")).toEqual([]);
     expect(rows.findLast((row) => row.kind !== "digest")?.tool?.ok).toBe(false);
     const battery = (await api("GET", "/api/config")).accountBattery;
-    expect(Object.keys(battery.resting).sort()).toEqual(["claude", "claude-two"]);
+    expect(restingSignedIn(battery).sort()).toEqual(["claude", "claude-two"]);
+    expect(battery.resting.chatgpt).toMatchObject({ kind: "setup", why: "signedOut" });
     const queued = await fixture.api("POST", `/api/bots/${chat.bot.id}/messages`, { threadId: chat.threadId, text: "ALL_RESTING_6W" });
     expect(queued.queued).toBe(true);
     expect(limitRows(await chat.messages())).toHaveLength(1);
@@ -536,7 +562,7 @@ it("changes nothing while the battery is off, beyond reporting the limit as a fa
     evidence.push({ rows });
     expect(switches(rows)).toHaveLength(0);
     expect(repliesAfter(rows, "BATTERY_OFF_1A")).toEqual([]);
-    expect(Object.keys((await api("GET", "/api/config")).accountBattery.resting)).toEqual(["claude"]);
+    expect(restingSignedIn((await api("GET", "/api/config")).accountBattery)).toEqual(["claude"]);
     const refused = await api("PUT", "/api/config", { accountBattery: { enabled: true, order: { claudeAgent: ["claude", "nobody"] } } }, 400);
     expect(refused.error).toMatch(/nobody/);
     const saved = await api("PUT", "/api/config", { accountBattery: { enabled: true, order: { claudeAgent: ["claude-two", "claude"] } } });
@@ -575,7 +601,7 @@ it("continues on the account the person picks with the battery off, and stays th
     expect(firstPrompts()).toHaveLength(1);
 
     rmSync(gate);
-    await expect.poll(async () => Object.keys((await api("GET", "/api/config")).accountBattery.resting), { timeout: 40_000, interval: 500 }).toEqual([]);
+    await expect.poll(async () => restingSignedIn((await api("GET", "/api/config")).accountBattery), { timeout: 40_000, interval: 500 }).toEqual([]);
     await chat.send("STILL_ON_PICK_6R");
     await chat.settled((rows) => rows.at(-1)?.role === "bot" && secondPrompts().length === 3);
     const final = await chat.messages();

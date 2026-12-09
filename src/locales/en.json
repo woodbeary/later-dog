@@ -1935,6 +1935,8 @@
   "accounts.inWhen": "in {when}",
   "accounts.recharging": "Recharging",
   "accounts.recharged": "{percent}% recharged",
+  "accounts.needsSignIn": "Needs signing in",
+  "accounts.triesAgainAt": "Tries again at {time}",
   "accounts.empty": "No accounts yet. Add Claude, ChatGPT, Grok or Cursor to use a plan you already have.",
   "accounts.add": "Add account",
   "accounts.usageDetails": "Details",

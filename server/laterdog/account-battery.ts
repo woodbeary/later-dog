@@ -13,6 +13,7 @@ import { modelFamily } from "../../shared/model-family.ts";
 import { SETUP_STOP, limitHit, modelLimitName, modelRestKey, restModel, restOwner, sameModel } from "./account-limits.ts";
 import { sameModelId } from "./model-change.ts";
 import { noteAccount, type AccountAbout, type BenchWhy } from "./account-journal.ts";
+import { knownRestWhy, restWhy, type RestWhy } from "../../shared/account-rest-why.ts";
 
 export { NEARLY_EMPTY_PERCENT, SETUP_STOP };
 
@@ -24,6 +25,7 @@ const ALWAYS_LISTED: readonly string[] = ["claudeAgent", "codex"];
 
 export const DEFAULT_REST_MS = 5 * 60 * 60 * 1000;
 export const SETUP_REST_MS = 30 * 60 * 1000;
+export const SIGNED_OUT_REST_MS = 30 * 24 * 60 * 60 * 1000;
 export const USAGE_FRESH_MS = 2 * 60 * 1000;
 export const USAGE_REFRESH_WAIT_MS = 10_000;
 const MAX_AWAY = 500;
@@ -73,6 +75,11 @@ export interface BatteryAccount {
   defaultModel?: string;
 }
 
+export function signingInRest(rest: (Rest & { sharedWith?: string }) | undefined, now: number): Rest & { sharedWith?: string } {
+  const kept = rest && restWhy(rest) !== "usage" ? rest : undefined;
+  return { since: kept?.since ?? new Date(now).toISOString(), until: kept?.until ?? new Date(now + SIGNED_OUT_REST_MS).toISOString(), kind: SETUP_STOP, why: "signedOut" };
+}
+
 export function signedInReading(snapshot: ProviderSnapshot): { signedIn?: boolean } {
   if (checkUnknown(snapshot)) return {};
   return { signedIn: snapshot.state !== "unavailable" && snapshot.authenticated !== false };
@@ -85,6 +92,7 @@ export interface Rest {
   estimated?: boolean;
   since: string;
   reading?: string;
+  why?: RestWhy;
 }
 
 export interface Quota {
@@ -267,6 +275,7 @@ const restSchema = z.object({
   estimated: z.boolean().optional(),
   since: z.string().max(64),
   reading: z.string().max(512).optional(),
+  why: z.unknown().transform(knownRestWhy).optional(),
 });
 const stateSchema = z.object({
   version: z.literal(1),
@@ -901,6 +910,7 @@ export class AccountBattery {
       ...(reset ? {} : { estimated: true }),
       since: new Date(now).toISOString(),
       ...(reading ? { reading: reading.key } : {}),
+      why: "usage",
     };
     const key = limited ? modelRestKey(instanceId, limited) : instanceId;
     this.state.resting[key] = rest;
@@ -991,7 +1001,10 @@ export class AccountBattery {
 
   private limitsKey(accounts: readonly BatteryAccount[]): string {
     return JSON.stringify(accounts.filter((account) => account.eligible)
-      .flatMap((account) => this.limitsOf(account, accounts).map((rest) => [account.instanceId, rest.model ?? "", rest.until])).sort());
+      .flatMap((account) => [
+        ...this.limitsOf(account, accounts).map((rest) => [account.instanceId, rest.model ?? "", rest.until]),
+        ...account.enabled && account.signedIn === false ? [[account.instanceId, "", "signedOut"]] : [],
+      ]).sort());
   }
 
   private resting(accounts: readonly BatteryAccount[]): Record<string, Rest> {
@@ -1010,7 +1023,8 @@ export class AccountBattery {
     for (const account of accounts) {
       if (!account.eligible) continue;
       const rest = this.restOf(account, accounts);
-      if (rest) resting[account.instanceId] = rest;
+      if (account.enabled && account.signedIn === false) resting[account.instanceId] = signingInRest(rest, this.now());
+      else if (rest) resting[account.instanceId] = { ...rest, why: restWhy(rest) };
       const models = modelRestsShown(this.limitsOf(account, accounts));
       if (models.length) modelResting[account.instanceId] = models;
     }
@@ -1115,11 +1129,27 @@ export class AccountBattery {
     noteAccount("needs-setup", instanceId, { cause: cause ?? null, errorClass: errorClass ?? null, alreadyBenched: already }, about);
     if (already && existing) return existing;
     const now = this.now();
-    const rest: Rest = { until: new Date(now + SETUP_REST_MS).toISOString(), kind: SETUP_STOP, since: new Date(now).toISOString() };
+    const rest: Rest = { until: new Date(now + SETUP_REST_MS).toISOString(), kind: SETUP_STOP, since: new Date(now).toISOString(), why: "signInFailed" };
     this.state.resting[instanceId] = rest;
     this.save();
     noteAccount("benched", instanceId, { cause: cause ?? null, restMinutes: restMinutes(rest, now), errorClass: errorClass ?? null }, about);
     return rest;
+  }
+
+  setAside(instanceId: string, failures: number): Rest {
+    if (this.setAsideNow(instanceId)) return this.state.resting[instanceId]!;
+    const now = this.now();
+    const rest: Rest = { until: new Date(now + SIGNED_OUT_REST_MS).toISOString(), kind: SETUP_STOP, since: new Date(now).toISOString(), why: "signedOut" };
+    this.state.resting[instanceId] = rest;
+    this.save();
+    noteAccount("benched", instanceId, { cause: "sign-in-checks-failed", failures, restMinutes: null, errorClass: null });
+    this.options.onChange?.();
+    return rest;
+  }
+
+  setAsideNow(instanceId: string): boolean {
+    const rest = this.state.resting[instanceId];
+    return rest?.why === "signedOut" && Date.parse(rest.until) > this.now();
   }
 
   ranOut(account: BatteryAccount, accounts: readonly BatteryAccount[], model: string, about: AccountAbout = {}): void {

@@ -184,3 +184,34 @@ describe("a completed sign-in's outcome", () => {
     await expect(sessions.complete("codex", "owner", "random-flow", "wrong")).resolves.toMatchObject({ phase: "failed", message: "That code was not accepted." });
   });
 });
+
+describe("a finished sign-in", () => {
+  it("tells the home once the person's sign-in succeeds, and not while it waits", async () => {
+    const { instance, auth } = fixture();
+    const signedIn = vi.fn();
+    const sessions = new ProviderAuthSessions(signedIn);
+    await sessions.start(instance, "owner");
+    await sessions.status("codex", "owner", "random-flow");
+    expect(signedIn).not.toHaveBeenCalled();
+    instance.getAuthentication.mockResolvedValue({ ...auth, phase: "succeeded" });
+    await sessions.status("codex", "owner", "random-flow");
+    expect(signedIn).toHaveBeenCalledWith("codex");
+  });
+
+  it("tells the home when a sign-in succeeds at once or through a pasted code", async () => {
+    const { instance, auth } = fixture();
+    const signedIn = vi.fn();
+    const sessions = new ProviderAuthSessions(signedIn);
+    instance.startAuthentication.mockResolvedValueOnce({ ...auth, phase: "succeeded" });
+    await sessions.start(instance, "owner");
+    expect(signedIn).toHaveBeenCalledTimes(1);
+    await sessions.start(instance, "owner");
+    instance.getAuthentication.mockResolvedValue({ ...auth, phase: "failed" });
+    await sessions.complete("codex", "owner", "random-flow", "code");
+    expect(signedIn).toHaveBeenCalledTimes(1);
+    await sessions.start(instance, "owner");
+    instance.getAuthentication.mockResolvedValue({ ...auth, phase: "succeeded" });
+    await sessions.complete("codex", "owner", "random-flow", "code");
+    expect(signedIn).toHaveBeenCalledTimes(2);
+  });
+});

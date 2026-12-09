@@ -77,6 +77,13 @@ describe("the working line under the last message", () => {
     expect(workLine({ working: true, work: { kind: "idle" }, sideJobs: 0, now: 0 })).toBeNull();
   });
 
+  it("says Thinking from the moment a message is sent until the home reports the turn, whatever the last turn left behind", () => {
+    const stale = run({ currentActivity: { id: "act-old", actorId: "parent", kind: "tool", label: "Bash", state: "running", startedAt: 1_000 } });
+    expect(workLine({ working: false, sent: true, sideJobs: 0, now: 2_000 })).toEqual({ kind: "step", stepId: null, phrase: "Thinking", age: null, sideJobs: null });
+    expect(workLine({ working: false, sent: true, run: stale, work: { kind: "stopped", cause: "you" }, sideJobs: 2, helperNote: "old note", turnStartedAt: 0, now: 9_000_000 })).toMatchObject({ phrase: "Thinking", age: null, sideJobs: null });
+    expect(workLine({ working: false, sent: true, work: { kind: "idle" }, sideJobs: 0, now: 2_000 })).toMatchObject({ phrase: LINE_WORDS.thinking });
+  });
+
   it("says Thinking when the run has no current step, and names the kind of step the run is on", () => {
     expect(workLine({ working: true, run: run({ currentActivity: undefined }), sideJobs: 0, now: 2_000 })).toMatchObject({ phrase: "Thinking" });
     const on = (kind: NonNullable<NativeRun["currentActivity"]>["kind"], label: string) => workLine({ working: true, run: run({ currentActivity: { id: "act-9", actorId: "parent", kind, label, state: "running", startedAt: 1_000 } }), sideJobs: 0, now: 2_000 });
