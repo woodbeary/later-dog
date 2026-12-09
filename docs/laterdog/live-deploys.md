@@ -65,8 +65,9 @@ Limits:
   writes untyped Durable Object namespaces, and the Workers stop typechecking. A plain `wrangler deploy` in
   `deploy/laterdog/computers`, or in `deploy/laterdog/home` with its default config, is therefore not stopped at build.
   The package scripts are, and `scripts/live-deploy.test.mjs` fails if either package calls Wrangler's deploy directly.
-- Home server code published with `scripts/publish-home-code.mjs` restarts the home's server process, not its container.
-  The home applies it at a moment when no dog is mid-turn, but it does not wait for 20 quiet minutes.
+- Home server code released with `pnpm release` ([releases.md](releases.md)) restarts the home's server process, not its
+  container. `pnpm release now` switches once the turns already running finish; `pnpm release when-quiet` waits until
+  its person has been away a while and no dog is working.
 - `HomesApi.activity` exists only once a `laterdog-home` Worker built from this code is live. Until then every running
   home answers "cannot tell", and a container rollout is refused. Deploy the Worker with
   `--containers-rollout=none` first.
