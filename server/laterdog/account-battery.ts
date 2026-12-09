@@ -75,6 +75,11 @@ export interface BatteryAccount {
   defaultModel?: string;
 }
 
+export function signingInRest(rest: (Rest & { sharedWith?: string }) | undefined, now: number): Rest & { sharedWith?: string } {
+  const kept = rest && restWhy(rest) !== "usage" ? rest : undefined;
+  return { since: kept?.since ?? new Date(now).toISOString(), until: kept?.until ?? new Date(now + SIGNED_OUT_REST_MS).toISOString(), kind: SETUP_STOP, why: "signedOut" };
+}
+
 export function signedInReading(snapshot: ProviderSnapshot): { signedIn?: boolean } {
   if (checkUnknown(snapshot)) return {};
   return { signedIn: snapshot.state !== "unavailable" && snapshot.authenticated !== false };
@@ -996,7 +1001,10 @@ export class AccountBattery {
 
   private limitsKey(accounts: readonly BatteryAccount[]): string {
     return JSON.stringify(accounts.filter((account) => account.eligible)
-      .flatMap((account) => this.limitsOf(account, accounts).map((rest) => [account.instanceId, rest.model ?? "", rest.until])).sort());
+      .flatMap((account) => [
+        ...this.limitsOf(account, accounts).map((rest) => [account.instanceId, rest.model ?? "", rest.until]),
+        ...account.enabled && account.signedIn === false ? [[account.instanceId, "", "signedOut"]] : [],
+      ]).sort());
   }
 
   private resting(accounts: readonly BatteryAccount[]): Record<string, Rest> {
@@ -1015,7 +1023,8 @@ export class AccountBattery {
     for (const account of accounts) {
       if (!account.eligible) continue;
       const rest = this.restOf(account, accounts);
-      if (rest) resting[account.instanceId] = { ...rest, why: restWhy(rest) };
+      if (account.enabled && account.signedIn === false) resting[account.instanceId] = signingInRest(rest, this.now());
+      else if (rest) resting[account.instanceId] = { ...rest, why: restWhy(rest) };
       const models = modelRestsShown(this.limitsOf(account, accounts));
       if (models.length) modelResting[account.instanceId] = models;
     }

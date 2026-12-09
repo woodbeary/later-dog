@@ -872,7 +872,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, signedInReading, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput } from "./laterdog/carry-on.ts";
@@ -996,6 +996,7 @@ import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logi
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { keeperSaw } from "./laterdog/sign-in-rests.ts";
+import { accountSignedIn } from "./laterdog/account-signed-in.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
 import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
 import { engineAnswer } from "./laterdog/person-denied.ts";
@@ -1685,6 +1686,7 @@ claudeSignInRefresh.keepIn(join(DATA_DIR, "providers", "claude-signed-out.json")
 claudeSignInRefresh.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
   if (!claudeSignInRefresh.signedOut(instanceId)) accountBattery.signedInAgain(instanceId, "sign-in-refresh");
+  accountBattery.noteReadings(batteryAccounts());
 });
 const BOX_SCREENS_FILE = join(DATA_DIR, "laterdog", "box-screens.json");
 useBoxScreens(CLOUD_HOME ? BOX_SCREENS_FILE : undefined);
@@ -1697,6 +1699,7 @@ const accountKeeper = createAccountKeeper({
 accountKeeper.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
   keeperSaw(accountBattery, accountKeeper.status().find((status) => status.instanceId === instanceId));
+  accountBattery.noteReadings(batteryAccounts());
 });
 if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
@@ -1742,9 +1745,7 @@ function batteryAccounts(): BatteryAccount[] {
         (instance.driverKind === "geminiAgent"
           ? googleKeyUse(cfg.accountBattery, instance.instanceId) !== undefined
           : (configs[instance.instanceId]?.access ?? registry.access(instance.instanceId)) === "subscription" && snapshot?.account?.method !== "api-key"),
-      ...(snapshot ? signedInReading(snapshot) : {}),
-      ...(claudeSignInRefresh.signedOut(instance.instanceId) ? { signedIn: false } : {}),
-      ...(accountKeeper.signedOut(instance.instanceId) ? { signedIn: false } : {}),
+      ...accountSignedIn({ snapshot, refreshFoundSignedOut: claudeSignInRefresh.signedOut(instance.instanceId), keeperFoundSignedOut: accountKeeper.signedOut(instance.instanceId) }),
       ...(snapshot?.account?.email ? { email: snapshot.account.email } : {}),
       models: instance.models.options.map((option) => option.id), defaultModel: instance.models.default,
     };
@@ -2856,7 +2857,10 @@ function queuedTurnTrigger(item: { trigger?: UsageTrigger; sender?: ResolvedSend
   if (item.peerAsk) return undefined;
   return item.sender ? { kind: "user", label: item.sender.name } : { kind: "owner" };
 }
-const providerAuthSessions = new ProviderAuthSessions((instanceId) => accountBattery.signedInAgain(instanceId, "sign-in"));
+const providerAuthSessions = new ProviderAuthSessions((instanceId) => {
+  accountBattery.signedInAgain(instanceId, "sign-in");
+  void claudeSignInRefresh.check();
+});
 const mcpOAuth = new McpOAuthManager({
   file: join(DATA_DIR, "mcp-oauth.json"),
   isOwnerLive: (owner) => owner === "loopback" || sessions.isLive(owner),
