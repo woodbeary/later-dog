@@ -48,6 +48,13 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
+async function modelReadEnded(callsLog: string): Promise<void> {
+  await expect.poll(() => {
+    const reader = existsSync(callsLog) ? readJsonLines<{ pid: number; method: string }>(callsLog).find((call) => call.method === "model/list") : undefined;
+    return reader !== undefined && !processIsAlive(reader.pid);
+  }, { timeout: 15_000 }).toBe(true);
+}
+
 const CONTROL_PLANE_FIXTURE = {
   LATERDOG_CLOUD_READY_TOKEN: "ready-should-not-leak", LATERDOG_CLOUD_BOOTSTRAP: "bootstrap-should-not-leak",
   LATERDOG_LICENSE_KEY: "license-should-not-leak", LATERDOG_INSTALLATION_CREDENTIAL: "fleet-should-not-leak",
@@ -2805,7 +2812,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   }, 20_000);
 
   it.each([false, true])("ends the turn once Codex itself has exited, even when its programs cannot be confirmed closed (exits before the stop gives up: %s)", async (closeFirst) => {
+    const callsLog = join(scratch, "codex-calls.jsonl");
+    vi.stubEnv("FAKE_CODEX_CALLS_LOG", callsLog);
     await create({ mode: "safety-completion" });
+    await modelReadEnded(callsLog);
     const stopping = vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => {
       if (closeFirst && child.exitCode === null && child.signalCode === null) {
         const closed = once(child, "close");
