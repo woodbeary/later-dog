@@ -66,9 +66,10 @@ describe("the release runner", () => {
     expect(() => runnerScript({ run: "r", job: "0a1b2c3d", commit: "main", prs: [1], api })).toThrow("full commit");
   });
 
-  it("hands the run's credentials over in a file the job reads and removes, not in its command", () => {
+  it("hands the run's credentials over in a file the job reads and removes, and starts the job once even when asked twice", () => {
     const command = startCommand({ job: "0a1b2c3d", script: "echo hi", secrets });
     expect(command).toContain("umask 077");
+    expect(command.split("\n")[0]).toBe('if [ -e "$HOME/runs/.logs/0a1b2c3d.command" ]; then echo started; exit 0; fi');
     expect(command).toContain("GH_TOKEN='fixture-github-token'");
     const script = runnerScript({ run: "r", job: "0a1b2c3d", commit, prs: [1], api });
     expect(script).toContain('rm -f "$secrets"');

@@ -45,7 +45,7 @@ export function runnerScript({ run, job, commit, prs, api, repository = REPOSITO
 
 export function startCommand({ job, script, secrets }) {
   const lines = Object.entries(secrets).map(([name, value]) => `${name}=${shellQuote(value)}`).join("\n");
-  return `umask 077 && cat > "$HOME/release-${job}.env" <<'LATERDOG_RELEASE_ENV'\n${lines}\nLATERDOG_RELEASE_ENV\n${detachedJobStart(job, script)}`;
+  return `if [ -e "$HOME/runs/.logs/${job}.command" ]; then echo started; exit 0; fi\numask 077 && cat > "$HOME/release-${job}.env" <<'LATERDOG_RELEASE_ENV'\n${lines}\nLATERDOG_RELEASE_ENV\n${detachedJobStart(job, script)}`;
 }
 
 export function readCommand(job, offset) {
