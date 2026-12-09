@@ -339,6 +339,7 @@ export interface WireMessage {
   comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: string; direction?: "to" | "from" };
   threadRef?: { botId: string; threadId: string; title: string };
   cloudTask?: import("./cloud-task.ts").CloudTaskRef;
+  linkPreviews?: import("./link-previews.ts").LinkPreviewAnswers;
   queued?: boolean;
   queueId?: string;
 }
@@ -509,6 +510,7 @@ export type ServerFrame =
   | { kind: "bot.queued"; queues: BotQueuedMessages }
   | { kind: "message"; threadId: string; message: WireMessage }
   | { kind: "message.patch"; threadId: string; message: WireMessage }
+  | { kind: "link.previews"; threadId: string; messageId: string; linkPreviews: import("./link-previews.ts").LinkPreviewAnswers }
   | { kind: "thread"; threadId: string; activeLeafId: string }
   | { kind: "bot"; bot: WireBot }
   | { kind: "group"; group: WireGroup }

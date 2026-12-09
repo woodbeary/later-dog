@@ -215,6 +215,7 @@ export interface Message {
   comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: DogColor; direction?: "to" | "from" };
   threadRef?: { botId: string; threadId: string; title: string };
   cloudTask?: import("../../shared/cloud-task").CloudTaskRef;
+  linkPreviews?: import("../../shared/wire").WireMessage["linkPreviews"];
   queued?: boolean;
   queueId?: string;
   routedBy?: import("../../shared/wire").WireMessage["routedBy"];
@@ -794,7 +795,7 @@ export interface AppState {
   } | null;
   pendingQueued: Record<string, QueuedRow[]>;
   consumedQueueIds: Record<string, true>;
-  backgroundThreadEvents: Record<string, Array<Extract<Action, { type: "messageAdded" | "messagePatched" | "threadActive" | "optimisticMessageRemoved" }>>>;
+  backgroundThreadEvents: Record<string, Array<Extract<Action, { type: "messageAdded" | "messagePatched" | "linkPreviewsLearned" | "threadActive" | "optimisticMessageRemoved" }>>>;
   loadingOlder: Record<string, true>;
   transcriptGeneration: Record<string, number>;
 }
@@ -1002,6 +1003,7 @@ export type Action =
   | { type: "messageAdded"; threadId: string; message: Message }
   | { type: "messagePatched"; threadId: string; message: Message }
   | { type: "reactionsSet"; threadId: string; messageId: string; reactions: Message["reactions"] }
+  | { type: "linkPreviewsLearned"; threadId: string; messageId: string; linkPreviews: NonNullable<Message["linkPreviews"]> }
   | { type: "optimisticMessageRemoved"; threadId: string; sendId: string; restoreLeafId?: string | null }
   | { type: "sendHeld"; threadId: string; sendId: string }
   | { type: "outboxShown"; items: OutboxItem[] }
@@ -1122,6 +1124,14 @@ function bumpTranscriptGeneration(state: AppState, threadId: string | undefined 
       [threadId]: (state.transcriptGeneration[threadId] ?? 0) + 1,
     },
   };
+}
+
+function withHeldMessage(state: AppState, threadId: string, messageId: string, change: (message: Message) => Message): AppState {
+  const changed = (messages: Message[]) => messages.map((m) => (m.id === messageId ? change(m) : m));
+  const bot = state.bots.find((b) => b.threadId === threadId);
+  if (bot) return updateBot(state, bot.id, (b) => ({ ...b, messages: changed(b.messages) }));
+  if (!state.groups.some((g) => g.threadId === threadId)) return state;
+  return { ...state, groups: state.groups.map((g) => (g.threadId === threadId ? { ...g, messages: changed(g.messages) } : g)) };
 }
 
 function updateBot(state: AppState, botId: string, fn: (b: Bot) => Bot): AppState {
@@ -1294,7 +1304,7 @@ export function reducer(state: AppState, action: Action): AppState {
 }
 
 function baseReducer(state: AppState, action: Action): AppState {
-  if (action.type === "messageAdded" || action.type === "messagePatched" || action.type === "threadActive" || action.type === "optimisticMessageRemoved") {
+  if (action.type === "messageAdded" || action.type === "messagePatched" || action.type === "linkPreviewsLearned" || action.type === "threadActive" || action.type === "optimisticMessageRemoved") {
     const owner = state.bots.find((bot) => (bot.threadId !== action.threadId || bot.awaitingThreadSnapshot) && bot.tasks?.some((task) => task.threadId === action.threadId));
     if (owner) {
       const frames = [...(state.backgroundThreadEvents[action.threadId] ?? []), action].slice(-256);
@@ -1734,13 +1744,10 @@ function baseReducer(state: AppState, action: Action): AppState {
         messages: b.messages.map((m) => (m.id === action.message.id ? action.message : m)),
       }));
     }
-    case "reactionsSet": {
-      const react = (messages: Message[]) => messages.map((m) => (m.id === action.messageId ? { ...m, reactions: action.reactions } : m));
-      const bot = state.bots.find((b) => b.threadId === action.threadId);
-      if (bot) return updateBot(state, bot.id, (b) => ({ ...b, messages: react(b.messages) }));
-      if (!state.groups.some((g) => g.threadId === action.threadId)) return state;
-      return { ...state, groups: state.groups.map((g) => (g.threadId === action.threadId ? { ...g, messages: react(g.messages) } : g)) };
-    }
+    case "reactionsSet":
+      return withHeldMessage(state, action.threadId, action.messageId, (message) => ({ ...message, reactions: action.reactions }));
+    case "linkPreviewsLearned":
+      return withHeldMessage(state, action.threadId, action.messageId, (message) => ({ ...message, linkPreviews: action.linkPreviews }));
     case "computerStart": {
       const { [action.botId]: _ended, ...others } = state.computerStarts;
       return {
@@ -3395,6 +3402,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "message.patch":
           rawDispatch({ type: "messagePatched", threadId: frame.threadId, message: frame.message as Message });
+          break;
+        case "link.previews":
+          rawDispatch({ type: "linkPreviewsLearned", threadId: frame.threadId, messageId: frame.messageId, linkPreviews: frame.linkPreviews });
           break;
         case "thread":
           rawDispatch({ type: "threadActive", threadId: frame.threadId, activeLeafId: frame.activeLeafId });
