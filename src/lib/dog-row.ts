@@ -1,5 +1,6 @@
 import { currentTaskBot, visibleMessages, type AppState, type Bot } from "@/state/store";
-import { helpersLine, stepPhrase, type LiveStep } from "../../shared/step-words";
+import { helpersLine, type LiveStep } from "../../shared/step-words";
+import { BUSY_WORDS, stepLinePhrase } from "./line-words";
 import type { DogDoing } from "@/components/dog-motion";
 import { botShowsUnread } from "./bot-unread";
 import { sidebarWorkLine, somethingRunsFor } from "./work-state";
@@ -45,7 +46,7 @@ export function dogRowFacts(bot: Bot, pendingQueued: AppState["pendingQueued"]):
     queued,
     unread,
     work: waiting ? null : sidebarWorkLine(current.work),
-    step: working ? (live ? stepPhrase(live.kind, live.id) : stepPhrase("working", "")) : null,
+    step: working ? (live ? stepLinePhrase(live) : BUSY_WORDS.working) : null,
     doing: working ? (current.work?.kind === "retrying" ? "retrying" : live?.kind ?? null) : null,
     helperAsk: helpers?.needsYou ? helpers.text : null,
     dot: waiting ? "waiting" : busy ? "working" : unread ? "unread" : null,

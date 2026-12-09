@@ -4,7 +4,8 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, type Bot } from "@/state/store";
-import { helpersLine, stepPhrase } from "../../shared/step-words";
+import { helpersLine } from "../../shared/step-words";
+import { workLine } from "@/lib/work-line";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 
@@ -51,8 +52,16 @@ const step = { id: "run-9:tool-3", kind: "running", startedAt: 1, lastActivityAt
 describe("a dog's row in the sidebar", () => {
   it("says the working dog's step in the same words as its chat line", () => {
     const row = draw(dog({ busy: true, activity: "working", step }));
-    expect(preview(row).textContent).toBe(stepPhrase(step.kind, step.id));
-    expect(row.getAttribute("aria-label")).toBe(`Juniper · ${stepPhrase(step.kind, step.id)}`);
+    const chatLine = workLine({ working: true, step, sideJobs: 0, now: 2 });
+    expect(chatLine?.kind === "step" && chatLine.phrase).toBe("Running a command");
+    expect(preview(row).textContent).toBe("Running a command");
+    expect(row.getAttribute("aria-label")).toBe("Juniper · Running a command");
+    for (const [kind, words] of [["reading", "Reading files"], ["editing", "Editing files"], ["web", "Searching the web"], ["replying", "Typing"]] as const) {
+      const other = { ...step, id: `run-9:${kind}`, kind };
+      const line = workLine({ working: true, step: other, sideJobs: 0, now: 2 });
+      expect(line?.kind === "step" && line.phrase).toBe(words);
+      expect(preview(draw(dog({ busy: true, activity: "working", step: other }))).textContent).toBe(words);
+    }
   });
 
   it("lets a drawn face that is thinking say so on its own: the row shows its latest words, and the label still says it is thinking", () => {
@@ -61,11 +70,11 @@ describe("a dog's row in the sidebar", () => {
     const resting = preview(draw(dog({ messages: asked }))).textContent;
     const row = draw(dog({ busy: true, activity: "working", step: thinking, messages: asked }));
     expect(preview(row).textContent).toBe(resting);
-    expect(row.getAttribute("aria-label")).toBe(`Juniper · ${stepPhrase(thinking.kind, thinking.id)}`);
+    expect(row.getAttribute("aria-label")).toBe("Juniper · Thinking");
     const photo = draw(dog({ busy: true, activity: "working", step: thinking, messages: asked, avatarUrl: "/api/attachments/juniper.png", avatarCrop: "circle" } as Partial<Bot>));
-    expect(preview(photo).textContent).toBe(stepPhrase(thinking.kind, thinking.id));
+    expect(preview(photo).textContent).toBe("Thinking");
     const fresh = draw(dog({ busy: true, activity: "working", step: thinking }));
-    expect(preview(fresh).textContent).toBe(stepPhrase(thinking.kind, thinking.id));
+    expect(preview(fresh).textContent).toBe("Thinking");
   });
 
   it("shows one green dot on the face for a working dog, and no animated dots", () => {

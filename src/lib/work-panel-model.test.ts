@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native-runs";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
-import { stepPhrase } from "../../shared/step-words";
 import { helperRows, panelTitle, sideJobCards, stepDetail, stepRows, todoRows } from "./work-panel-model";
 
 const at = (h: number, m: number) => new Date(2026, 10, 17, h, m).getTime();
@@ -25,7 +24,7 @@ describe("steps", () => {
 
   it("lists the live step first, then finished steps newest first, leaving out plans, words and thoughts", () => {
     const { rows } = stepRows(live, activities, NOW);
-    expect(rows.map(row => row.label)).toEqual([stepPhrase("running", "a8"), "Changed the order form", "Ran the order form tests", "Searched for “pickup”", "Read the order form"]);
+    expect(rows.map(row => row.label)).toEqual(["Running a command", "Changed the order form", "Ran the order form tests", "Searched for “pickup”", "Read the order form"]);
     expect(rows.map(row => row.glyph)).toEqual(["spinner", "pencil", "play", "magnifier", "page"]);
   });
 
@@ -33,7 +32,7 @@ describe("steps", () => {
     const replying = { id: "reply:t1:9", kind: "replying" as const, startedAt: at(9, 40), lastActivityAt: at(9, 40) };
     const thinking = run({ lastActivityAt: at(9, 40) });
     const { rows } = stepRows(thinking, activities, NOW, replying);
-    expect(rows[0]).toMatchObject({ id: replying.id, label: stepPhrase("replying", replying.id), glyph: "spinner", live: true, time: "for 1 min" });
+    expect(rows[0]).toMatchObject({ id: replying.id, label: "Typing", glyph: "spinner", live: true, time: "for 1 min" });
     expect(stepRows(live, activities, NOW, null).rows[0]!.id).toBe("a8");
   });
 
@@ -93,7 +92,7 @@ describe("dogs helping", () => {
       { botId: "w", name: "Wren", state: "running", step: { id: "s2", kind: "running", startedAt: NOW - 20_000, lastActivityAt: NOW } },
       { botId: "p", name: "Pip", state: "needsYou" },
     ], NOW);
-    expect(rows.map(row => row.phrase)).toEqual([expect.stringMatching(/ · for 2 min$/), expect.not.stringMatching(/for/), "Needs your answer"]);
+    expect(rows.map(row => row.phrase)).toEqual(["Reading files · for 2 min", "Running a command", "Needs your answer"]);
     expect(rows[2]!.needsYou).toBe(true);
   });
 });

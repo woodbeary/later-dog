@@ -16,9 +16,9 @@ import { ActivityPeek } from "./ActivityPeek";
 import type { DogColor, DogState } from "@/lib/mascot";
 import type { MascotBodyId } from "../../shared/mascot-bodies";
 import type { Bot } from "@/state/store";
-import { BotAvatar, drawsFace } from "./Avatar";
+import { BotAvatar } from "./Avatar";
 import { openWorkPanel } from "@/lib/work-panel";
-import { faceSaysIt, ofThisTurn, sideJobCount, workLine, workLineFace } from "@/lib/work-line";
+import { helperNoteNow, ofThisTurn, sideJobCount, workLine, workLineFace } from "@/lib/work-line";
 import { stepNow, type LiveStep } from "../../shared/step-words";
 
 export function TurnPresence({
@@ -36,7 +36,6 @@ export function TurnPresence({
   steps = [],
   updates = [],
   showDelayMs = ROW_SHOW_DELAY_MS,
-  faceSays = false,
 }: {
   avatar: ReactNode;
   visible: boolean;
@@ -52,7 +51,6 @@ export function TurnPresence({
   steps?: readonly TurnStep[];
   updates?: readonly string[];
   showDelayMs?: number;
-  faceSays?: boolean;
 }) {
   const helpers = useThreadHelpers(threadId);
   const nativeRuns = useNativeRuns(threadId);
@@ -119,7 +117,7 @@ export function TurnPresence({
           className="thinking-row flex min-h-9 items-center gap-2 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 disabled:pointer-events-none"
         >
           {avatar}
-          {showWorking && activity.phrase && <span className={faceSays && kind === "thinking" ? "sr-only" : "thinking-shimmer thinking-phrase animate-shimmer max-w-[200px] overflow-hidden text-ellipsis whitespace-nowrap text-[13px] motion-reduce:animate-none"}>{activity.phrase}</span>}
+          {showWorking && activity.phrase && <span className={"thinking-shimmer thinking-phrase animate-shimmer max-w-[200px] overflow-hidden text-ellipsis whitespace-nowrap text-[13px] motion-reduce:animate-none"}>{activity.phrase}</span>}
           {visible && activity.elapsed && <span className="text-[11.5px] tabular-nums text-ink-tertiary">{activity.elapsed}</span>}
           <Puppies helpers={shownHelpers} color={color} bodyId={bodyId} />
         </button>
@@ -151,16 +149,17 @@ function useMinuteClock(since: number | null): number {
 
 export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: mood = "working" }: { bot: Bot; working: boolean; onOpenDog: (botId: string) => void; fallback?: LiveStep | null; face?: DogState }) {
   const runs = useNativeRuns(bot.threadId);
-  const run = runs.find(candidate => candidate.botId === bot.id && candidate.observation === "live" && !candidate.endedAt && ofThisTurn(candidate.startedAt, bot.turnStartedAt));
+  const ownRuns = runs.filter(candidate => candidate.botId === bot.id);
+  const run = ownRuns.find(candidate => candidate.observation === "live" && !candidate.endedAt && ofThisTurn(candidate.startedAt, bot.turnStartedAt));
   const reported = (bot as Bot & { step?: LiveStep | null }).step;
   const homeStep = (reported && ofThisTurn(reported.startedAt, bot.turnStartedAt) ? reported : null) ?? fallback;
   const step = stepNow(run, homeStep);
-  const now = useMinuteClock(working && step ? step.startedAt : null);
-  const line = workLine({ working, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), now });
+  const turnStartedAt = bot.turnStartedAt ?? null;
+  const now = useMinuteClock(working ? step?.startedAt ?? turnStartedAt : null);
+  const line = workLine({ working, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), helperNote: helperNoteNow(ownRuns), turnStartedAt, now });
   if (!line) return null;
   const threadId = bot.threadId;
   const look = workLineFace(line, bot.work, mood, step);
-  const quiet = faceSaysIt(line, look, drawsFace(bot));
   const face = <span aria-hidden="true" className="flex size-5 shrink-0"><BotAvatar bot={bot} state={look.state} doing={look.doing} size={20} label="" /></span>;
   if (line.kind === "helpers" && line.needsYou && line.open) {
     const open = line.open;
@@ -177,8 +176,8 @@ export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: m
     <div data-work-line className="work-line">
       <button type="button" onClick={() => openWorkPanel({ kind: "work", threadId })} className="work-line-button">
         {face}
-        <span data-work-line-phrase className={cn(quiet ? "sr-only" : line.kind === "step" && "thinking-shimmer thinking-phrase animate-shimmer motion-reduce:animate-none")}>{line.kind === "step" ? line.phrase : line.text}</span>
-        {line.kind === "step" && line.age && <span data-work-line-age>{quiet ? <><span className="sr-only">{" · "}</span>{line.age}</> : ` · ${line.age}`}</span>}
+        <span data-work-line-phrase className={cn(line.kind === "step" && "thinking-shimmer thinking-phrase animate-shimmer motion-reduce:animate-none")}>{line.kind === "step" ? line.phrase : line.text}</span>
+        {line.kind === "step" && line.age && <span data-work-line-age>{` · ${line.age}`}</span>}
       </button>
       {line.kind === "step" && line.sideJobs && (
         <button type="button" data-work-line-side-jobs onClick={() => openWorkPanel({ kind: "side-jobs", threadId })} className="work-line-button">{` · ${line.sideJobs}`}</button>
