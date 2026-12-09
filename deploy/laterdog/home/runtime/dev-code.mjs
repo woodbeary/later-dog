@@ -154,6 +154,9 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
       return found;
     },
     tick,
+    running(hash) {
+      offered = hash;
+    },
     waiting: () => waiting ? { hash: waiting.code.hash, since: waiting.since, draining: waiting.draining, ...(waiting.code.when ? { when: waiting.code.when } : {}) } : null,
     start() {
       timer = setInterval(() => {

@@ -325,6 +325,7 @@ async function main() {
       if (plan.launcher !== launcher) void pinHelper(plan.launcher);
       launcher = plan.launcher;
       launcherHash = plan.hash;
+      devCode?.running(plan.hash);
       start();
       return;
     }
