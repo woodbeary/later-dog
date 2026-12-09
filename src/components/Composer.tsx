@@ -820,7 +820,7 @@ export function Composer({
     uploadStarted();
     void fileAttachmentFromFile(new File([pasted], name, { type: "text/plain" }))
       .then((file) => {
-        if (file) replaceDraftAttachment(draftId, attachment.id, { ...attachment, file });
+        replaceDraftAttachment(draftId, attachment.id, { ...attachment, file });
       })
       .catch((error) => dispatch({ type: "reportError", error, pane: errorPane }))
       .finally(() => changeDraftAttachmentPending(draftId, false));

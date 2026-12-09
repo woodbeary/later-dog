@@ -1,5 +1,29 @@
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { FILE_LINK_MS, FILE_LINK_PATH, FileLinks } from "./file-links.ts";
+import { openMessageFile } from "../message-file.ts";
+import { FILE_LINK_MS, FILE_LINK_PATH, FileLinks, sendMessageFile } from "./file-links.ts";
+
+function capturedResponse() {
+  const chunks: Buffer[] = [];
+  const response = Object.assign(new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      chunks.push(chunk);
+      done();
+    },
+  }), {
+    headers: {} as Record<string, string>,
+    writeHead(_status: number, headers: Record<string, string>) {
+      response.headers = headers;
+      return response;
+    },
+  });
+  return { response, body: () => Buffer.concat(chunks).toString("utf8") };
+}
 
 describe("download links for files shared in a chat", () => {
   it("hands out an unguessable link that leads to the checked file", () => {
@@ -29,5 +53,23 @@ describe("download links for files shared in a chat", () => {
     now += 1;
     expect(links.target(link)).toBeNull();
     expect(links.size).toBe(0);
+  });
+
+  it("serves a shared web page as a plain download, whether shown or saved", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-file-links-"));
+    try {
+      const stored = join(dir, "4e8d0d3c-51d2-4f43-9a7e-0c1b2d3e4f50.html");
+      writeFileSync(stored, "<script>alert(1)</script>");
+      for (const shown of [{ preview: true }, { preview: false, downloadName: "page.html" }] as const) {
+        const { response, body } = capturedResponse();
+        await sendMessageFile(response as unknown as ServerResponse, await openMessageFile(stored, [dir]), shown);
+        await once(response, "finish");
+        expect(response.headers["content-type"]).toBe("application/octet-stream");
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+        expect(body()).toBe("<script>alert(1)</script>");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

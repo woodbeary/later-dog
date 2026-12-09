@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { fromMarkdown } from "mdast-util-from-markdown";
 
+import { fileExtension, fileType } from "../shared/file-types.ts";
 import { windowsPathDestinations } from "../shared/markdown-windows-paths.ts";
 import { FILE_MAX_BYTES } from "./attachments.ts";
 
@@ -280,48 +281,8 @@ function containedBy(root: string, candidate: string): boolean {
 }
 
 export function mimeFor(path: string): string {
-  switch (extname(path).toLowerCase()) {
-    case ".md": return "text/markdown; charset=utf-8";
-    case ".txt": return "text/plain; charset=utf-8";
-    case ".csv": return "text/csv; charset=utf-8";
-    case ".tsv": return "text/tab-separated-values; charset=utf-8";
-    case ".json": return "application/json";
-    case ".pdf": return "application/pdf";
-    case ".rtf": return "application/rtf";
-    case ".png": return "image/png";
-    case ".jpg":
-    case ".jpeg": return "image/jpeg";
-    case ".gif": return "image/gif";
-    case ".webp": return "image/webp";
-    case ".mp4": return "video/mp4";
-    case ".m4v": return "video/x-m4v";
-    case ".webm": return "video/webm";
-    case ".mov": return "video/quicktime";
-    case ".mp3": return "audio/mpeg";
-    case ".m4a": return "audio/mp4";
-    case ".aac": return "audio/aac";
-    case ".wav": return "audio/wav";
-    case ".ogg":
-    case ".oga": return "audio/ogg";
-    case ".opus": return "audio/opus";
-    case ".flac": return "audio/flac";
-    case ".doc": return "application/msword";
-    case ".docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    case ".xls": return "application/vnd.ms-excel";
-    case ".xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    case ".ppt": return "application/vnd.ms-powerpoint";
-    case ".pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-    case ".odt": return "application/vnd.oasis.opendocument.text";
-    case ".ods": return "application/vnd.oasis.opendocument.spreadsheet";
-    case ".odp": return "application/vnd.oasis.opendocument.presentation";
-    case ".zip": return "application/zip";
-    case ".7z": return "application/x-7z-compressed";
-    case ".rar": return "application/vnd.rar";
-    case ".tar": return "application/x-tar";
-    case ".gz":
-    case ".tgz": return "application/gzip";
-    default: return "application/octet-stream";
-  }
+  const type = fileType(path);
+  return type.startsWith("text/") ? `${type}; charset=utf-8` : type;
 }
 
 export async function openMessageFile(href: string, roots: readonly string[]): Promise<OpenedMessageFile> {
@@ -502,12 +463,12 @@ export function messageFileDisposition(name: string): string {
 
 export function messageFileDownloadName(displayName: string | undefined, canonicalName: string): string {
   const canonical = safeDisplayName(canonicalName);
-  if (!displayName) return canonical;
-  const display = safeDisplayName(displayName);
-  const actualExtension = extname(canonical);
-  if (!actualExtension) return canonical;
-  if (extname(display).toLowerCase() === actualExtension.toLowerCase()) return display;
-  const displayExtension = extname(display);
-  const stem = displayExtension ? display.slice(0, -displayExtension.length) : display;
-  return safeDisplayName(`${stem || "download"}${actualExtension}`);
+  const display = displayName ? safeDisplayName(displayName).replace(/[.\s]+$/, "") : "";
+  if (!display) return canonical;
+  const actual = fileExtension(canonical);
+  const shown = fileExtension(display);
+  if (shown === actual) return display;
+  if (!actual) return canonical;
+  const stem = shown ? display.slice(0, -(shown.length + 1)) : display;
+  return safeDisplayName(`${stem || "download"}${canonical.slice(-(actual.length + 1))}`);
 }

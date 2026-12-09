@@ -1,39 +1,11 @@
 import { extname } from "node:path";
 import { z } from "zod";
+import { fileType } from "../../shared/file-types.ts";
 
 export const EMAIL_ME_MAX_BYTES = 3_500_000;
 export const EMAIL_ME_MAX_ATTACHMENTS = 10;
 const PART = 256 * 1024;
 const FILENAME = /^[^\p{Cc}/\\]{1,200}$/u;
-
-const TYPES: Record<string, string> = {
-  ".pdf": "application/pdf",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".heic": "image/heic",
-  ".txt": "text/plain",
-  ".md": "text/markdown",
-  ".csv": "text/csv",
-  ".json": "application/json",
-  ".html": "text/html",
-  ".zip": "application/zip",
-  ".doc": "application/msword",
-  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ".xls": "application/vnd.ms-excel",
-  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".ppt": "application/vnd.ms-powerpoint",
-  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".key": "application/vnd.apple.keynote",
-  ".pages": "application/vnd.apple.pages",
-  ".numbers": "application/vnd.apple.numbers",
-  ".mov": "video/quicktime",
-  ".mp4": "video/mp4",
-  ".mp3": "audio/mpeg",
-  ".m4a": "audio/mp4",
-};
 
 const fromText = z.object({ filename: z.string().regex(FILENAME), text: z.string().max(EMAIL_ME_MAX_BYTES) }).strict();
 const fromBase64 = z.object({ filename: z.string().regex(FILENAME), base64: z.string().max(Math.ceil(EMAIL_ME_MAX_BYTES / 3) * 4 + 4) }).strict();
@@ -81,7 +53,7 @@ export interface EmailMeDeps {
 export type EmailMeAnswer = { status: number; body: Record<string, unknown> };
 
 export function attachmentType(filename: string): string {
-  return TYPES[extname(filename).toLowerCase()] ?? "application/octet-stream";
+  return extname(filename).toLowerCase() === ".html" ? "text/html" : fileType(filename);
 }
 
 function readResult(result: unknown): { content: string; bytes: number; size?: number } {

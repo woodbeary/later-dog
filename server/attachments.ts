@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { link, open, unlink } from "node:fs/promises";
 import { join, extname } from "node:path";
+import { extensionType, fileExtension } from "../shared/file-types.ts";
 import { DATA_DIR } from "./config.ts";
 
 export const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
@@ -45,48 +46,7 @@ const IMAGE_MIMES: Record<string, string> = {
   "image/webp": ".webp",
 };
 
-const FILE_MIMES: Readonly<Record<string, string>> = {
-  "video/mp4": ".mp4",
-  "video/webm": ".webm",
-  "video/quicktime": ".mov",
-  "audio/opus": ".opus",
-  "audio/ogg": ".ogg",
-  "audio/mpeg": ".mp3",
-  "audio/mp4": ".m4a",
-  "audio/x-m4a": ".m4a",
-  "audio/aac": ".aac",
-  "audio/wav": ".wav",
-  "audio/x-wav": ".wav",
-  "audio/wave": ".wav",
-  "audio/flac": ".flac",
-  "audio/x-flac": ".flac",
-  "audio/webm": ".webm",
-  "text/plain": ".txt",
-  "text/markdown": ".md",
-  "text/csv": ".csv",
-  "text/tab-separated-values": ".tsv",
-  "application/json": ".json",
-  "application/pdf": ".pdf",
-  "application/rtf": ".rtf",
-  "text/rtf": ".rtf",
-  "application/msword": ".doc",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-  "application/vnd.ms-excel": ".xls",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-  "application/vnd.ms-powerpoint": ".ppt",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-  "application/vnd.oasis.opendocument.text": ".odt",
-  "application/vnd.oasis.opendocument.spreadsheet": ".ods",
-  "application/vnd.oasis.opendocument.presentation": ".odp",
-  "application/zip": ".zip",
-  "application/x-zip-compressed": ".zip",
-  "application/x-7z-compressed": ".7z",
-  "application/vnd.rar": ".rar",
-  "application/x-rar-compressed": ".rar",
-  "application/x-tar": ".tar",
-  "application/gzip": ".gz",
-  "application/x-gzip": ".gz",
-};
+const STORED_SUFFIX = /^(?:\.[a-z0-9]{1,16})?$/;
 
 export function extensionForMime(mime: string | undefined): string | null {
   if (!mime) return null;
@@ -240,10 +200,6 @@ async function withUploadLock<T>(uploadId: string | undefined, operation: () => 
   }
 }
 
-const KNOWN_ATTACHMENT_EXTENSIONS = Array.from(
-  new Set([...Object.values(IMAGE_MIMES), ...Object.values(FILE_MIMES)]),
-);
-
 function statSizeIfFile(path: string): number | null {
   try {
     const stat = statSync(path);
@@ -253,13 +209,13 @@ function statSizeIfFile(path: string): number | null {
   }
 }
 
-function committedPathForUpload(uploadId: string, extension: string): string | null {
+function committedPathForUpload(uploadId: string, suffix: string): string | null {
   ensureAttachmentsDir();
-  const exactPath = join(ATTACHMENTS_DIR, `${uploadId}${extension}`);
+  const exactPath = join(ATTACHMENTS_DIR, `${uploadId}${suffix}`);
   if (statSizeIfFile(exactPath) !== null) return exactPath;
-  for (const other of KNOWN_ATTACHMENT_EXTENSIONS) {
-    if (other === extension) continue;
-    if (statSizeIfFile(join(ATTACHMENTS_DIR, `${uploadId}${other}`)) !== null) {
+  for (const stored of readdirSync(ATTACHMENTS_DIR)) {
+    if (!stored.startsWith(uploadId) || !STORED_SUFFIX.test(stored.slice(uploadId.length))) continue;
+    if (statSizeIfFile(join(ATTACHMENTS_DIR, stored)) !== null) {
       throw statusError(409, "uploadId was already used for another content type");
     }
   }
@@ -286,55 +242,43 @@ function statusError(status: number, message: string): Error & { status: number 
   return Object.assign(new Error(message), { status });
 }
 
-function normalizedMime(mime: string | undefined): string | null {
-  const value = mime?.split(";")[0]?.trim().toLowerCase();
-  return value || null;
+export interface SharedFileName {
+  name: string;
+  extension: string | null;
 }
 
-export function extensionForFileMime(mime: string | undefined): string | null {
-  const value = normalizedMime(mime);
-  return value ? FILE_MIMES[value] ?? null : null;
-}
-
-export function sanitizeSharedFileName(name: string, mime: string): string {
-  const extension = extensionForFileMime(mime);
-  if (!extension) throw statusError(400, "content-type must be a supported document or audio type");
-
-  const normalized = name.normalize("NFKC").trim();
+export function sharedFileName(requested: string, typeFrom: string = requested): SharedFileName {
+  const normalized = requested.normalize("NFKC").trim();
   if (!normalized) throw statusError(400, "name is required");
   if (normalized.length > 512) throw statusError(400, "name is too long");
   if (/[\\/]/.test(normalized) || /%(?:00|2f|5c)/i.test(normalized)) {
     throw statusError(400, "name must be a filename, not a path");
   }
 
-  const dot = normalized.lastIndexOf(".");
-  const withoutExtension = dot > 0 ? normalized.slice(0, dot) : normalized;
-  const safeCharacters = Array.from(withoutExtension, (character) => {
+  const safe = visibleStem(Array.from(normalized, (character) => {
     const code = character.charCodeAt(0);
     return code <= 31 || code === 127 || "<>:\"|?*".includes(character) ? "_" : character;
-  }).join("");
-  const stem = safeCharacters
-    .replace(/^\.+/, "")
-    .replace(/[.\s]+$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const boundedStem = Array.from(stem).slice(0, 180).join("");
-  if (!boundedStem) throw statusError(400, "name must contain visible characters");
-  return `${boundedStem}${extension}`;
+  }).join(""));
+  const shown = fileExtension(safe);
+  const extension = typeFrom === requested ? shown : fileExtension(typeFrom.normalize("NFKC"));
+  const unbounded = visibleStem(shown ? safe.slice(0, safe.lastIndexOf(".")) : safe);
+  const stem = visibleStem(Array.from(unbounded).slice(0, 180).join(""));
+  if (!stem) throw statusError(400, "name must contain visible characters");
+  return { name: extension ? `${stem}.${extension}` : stem, extension };
+}
+
+function visibleStem(value: string): string {
+  return value.replace(/\s+/g, " ").replace(/^[.\s]+/, "").replace(/[.\s]+$/, "");
 }
 
 export async function saveFile(
   chunks: AsyncIterable<Uint8Array>,
   originalName: string,
-  mime: string,
-  options: { uploadId?: string; expectedBytes?: number } = {},
+  options: { uploadId?: string; expectedBytes?: number; typeFrom?: string } = {},
 ): Promise<SavedFile> {
-  const normalized = normalizedMime(mime);
-  if (!normalized || !extensionForFileMime(normalized)) {
-    throw statusError(400, "content-type must be a supported document or audio type");
-  }
-  const name = sanitizeSharedFileName(originalName, normalized);
-  const extension = extensionForFileMime(normalized)!;
+  const { name, extension } = sharedFileName(originalName, options.typeFrom);
+  const suffix = extension ? `.${extension}` : "";
+  const mime = extensionType(extension);
   const uploadId = validateAttachmentUploadId(options.uploadId);
   const expectedBytes = options.expectedBytes;
   if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0)) {
@@ -347,7 +291,7 @@ export async function saveFile(
   return withUploadLock(uploadId, async () => {
     ensureAttachmentsDir();
     if (uploadId) cleanupAttachmentPartialsForUpload(uploadId);
-    const existing = uploadId ? committedPathForUpload(uploadId, extension) : null;
+    const existing = uploadId ? committedPathForUpload(uploadId, suffix) : null;
     if (existing) {
       const incomingHash = createHash("sha256");
       let bytes = 0;
@@ -366,11 +310,11 @@ export async function saveFile(
       if (statSync(existing).size !== bytes || await digestFile(existing) !== incomingHash.digest("hex")) {
         throw statusError(409, "uploadId was already used for different file bytes");
       }
-      return { path: existing, name, mime: normalized, bytes };
+      return { path: existing, name, mime, bytes };
     }
 
     const id = uploadId ?? randomUUID();
-    const path = join(ATTACHMENTS_DIR, `${id}${extension}`);
+    const path = join(ATTACHMENTS_DIR, `${id}${suffix}`);
     const partialPath = join(ATTACHMENTS_DIR, `.laterdog-upload-${id}-${randomUUID()}.partial`);
     const reservation = new AttachmentReservation();
     if (expectedBytes) reservation.reserve(expectedBytes);
@@ -414,7 +358,7 @@ export async function saveFile(
         }
         await unlink(partialPath);
       }
-      return { path, name, mime: normalized, bytes };
+      return { path, name, mime, bytes };
     } catch (error) {
       if (file && !closed) await file.close().catch(() => undefined);
       await unlink(partialPath).catch(() => { partialCleanupFailed = true; });

@@ -109,6 +109,14 @@ describe("email_me", () => {
     expect(attachmentType("mystery.xyz")).toBe("application/octet-stream");
   });
 
+  it("types email attachments by the shared table and keeps emailed pages as pages", () => {
+    expect(attachmentType("photos.7z")).toBe("application/x-7z-compressed");
+    expect(attachmentType("clip.webm")).toBe("video/webm");
+    expect(attachmentType("data.tsv")).toBe("text/tab-separated-values");
+    expect(attachmentType("Report.HTML")).toBe("text/html");
+    expect(attachmentType("logo.svg")).toBe("application/octet-stream");
+  });
+
   it("delivers through the home's email channel with its token and explains refusals", async () => {
     const fetcher = vi.fn(async () => Response.json({ error: "You've sent today's emails. They come back tomorrow." }, { status: 429 }));
     const deliver = cloudEmailDelivery("http://email.internal/send", "token-1", fetcher as unknown as typeof fetch);

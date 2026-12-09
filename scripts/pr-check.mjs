@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { selectCiScope } from "./ci-scope.mjs";
-import { BASE, gateSteps, judgeStep, readReport, runStep } from "./merge-gate.mjs";
+import { BASE, SERVER_CHECK_HEAP, gateSteps, judgeStep, readReport, runStep } from "./merge-gate.mjs";
 import { loadShardWeights, planShards } from "./testing/duration-sequencer.ts";
 import { parseVitestJson } from "./testing/update-shard-weights.mjs";
 
@@ -20,6 +20,13 @@ export const NODE_TESTS = /^electron\/[^/]+\.node-test\.mjs$/;
 export const SUBPROJECTS = { broker: "cloudflare/composio-broker", "broker types": "cloudflare/composio-broker", "evals types": "evals" };
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*|\bvi\.(?:doMock|mock)\s*\(\s*|\bnew URL\s*\(\s*)["'`]([^"'`\n]+)["'`]/g;
 const USAGE = "usage: pnpm pr-check [<base>] [--budget <seconds>] [--jobs <n>] [--all] [--no-fetch] [--plan]";
+
+export function typecheckSteps(refuse) {
+  return [
+    { name: "typecheck app", kind: "check", refuse, command: ["pnpm", "exec", "tsc", "-p", "tsconfig.json", "--incremental", "--tsBuildInfoFile", join(CACHE_DIR, "app.tsbuildinfo")] },
+    { name: "typecheck server", kind: "check", refuse, env: { NODE_OPTIONS: SERVER_CHECK_HEAP }, command: ["pnpm", "exec", "tsc", "-p", "tsconfig.server.json", "--incremental", "--tsBuildInfoFile", join(CACHE_DIR, "server.tsbuildinfo")] },
+  ];
+}
 
 export function parseArgs(argv) {
   const options = { base: BASE, budget: TEST_BUDGET_SECONDS, jobs: JOBS, all: false, fetch: true, plan: false };
@@ -292,8 +299,7 @@ async function main() {
     const typecheck = gateStep("typecheck");
     const lint = gateStep("lint");
     if (!options.plan) {
-      pending.push(run({ name: "typecheck app", kind: "check", refuse: typecheck.refuse, command: ["pnpm", "exec", "tsc", "-p", "tsconfig.json", "--incremental", "--tsBuildInfoFile", join(CACHE_DIR, "app.tsbuildinfo")] }));
-      pending.push(run({ name: "typecheck server", kind: "check", refuse: typecheck.refuse, command: ["pnpm", "exec", "tsc", "-p", "tsconfig.server.json", "--incremental", "--tsBuildInfoFile", join(CACHE_DIR, "server.tsbuildinfo")] }));
+      for (const step of typecheckSteps(typecheck.refuse)) pending.push(run(step));
       const lintable = changed.filter((file) => CODE.test(file) && existsSync(join(root, file)));
       if (lintable.length) pending.push(run({ name: `lint ${lintable.length} file${lintable.length === 1 ? "" : "s"}`, kind: "check", refuse: lint.refuse, command: ["pnpm", "exec", "oxlint", "--deny-warnings", "--format=json", ...lintable] }));
     }
