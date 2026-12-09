@@ -233,13 +233,13 @@ function git(root, ...args) {
 export const BASE = "origin/main";
 
 export function baseCheck(root, { offline = false } = {}) {
-  const head = git(root, "rev-parse", "--short", "HEAD").text || "unknown";
+  const head = git(root, "rev-parse", "HEAD").text || "unknown";
   const commits = { head, base: "unknown", offline };
   if (!offline) {
     const fetched = git(root, "fetch", "--quiet", "origin", "main");
     if (fetched.code !== 0) return { code: 1, commits, log: `head ${head}; could not fetch origin main (${fetched.error.split("\n")[0] || `exit ${fetched.code}`}); set LATERDOG_GATE_OFFLINE=1 only to judge against the origin/main already here` };
   }
-  const base = git(root, "rev-parse", "--verify", "--quiet", "--short", `${BASE}^{commit}`);
+  const base = git(root, "rev-parse", "--verify", "--quiet", `${BASE}^{commit}`);
   if (base.code !== 0) return { code: 1, commits, log: `head ${head}; ${BASE} is not known here` };
   commits.base = base.text;
   const merged = git(root, "merge-base", "--is-ancestor", BASE, "HEAD").code === 0;

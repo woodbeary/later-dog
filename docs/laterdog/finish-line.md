@@ -1,5 +1,7 @@
 # Finish line: desktop, iPhone and Cloud
 
+**Releases (2026-12-08):** server code reaches a Cloud home with `pnpm release`, pull requests land with `pnpm train`, and `pnpm release rollback` takes a release back; [releases.md](releases.md) says how. Pointer writes refuse when the pointer changed underneath them, so no lock outside the repository is needed.
+
 **Start here (2026-11-30):** [handoff-2026-11-30.md](handoff-2026-11-30.md) is the capacity program's handoff: the checklist with what is left, live versions and rollbacks, open branches, test infrastructure to delete, and Jacob's to-dos.
 
 **Earlier (2026-11-25):** [handoff-2026-11-25.md](handoff-2026-11-25.md) hands the refinement program over: what exists, what is proven and what is not, and every next package with where to look and which number should move.
