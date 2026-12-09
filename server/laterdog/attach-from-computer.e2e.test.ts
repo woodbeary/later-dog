@@ -49,6 +49,8 @@ it("a dog attaches a file it made on its cloud computer by that computer's own p
     const dump = await api(`/api/threads/${bot.activeTaskId}/export?format=json`);
     const files = (dump.messages as Array<{ attachments?: Array<{ kind: string; name?: string; mime: string }> }>).flatMap((message) => message.attachments ?? []);
     expect(files).toEqual([expect.objectContaining({ kind: "file", name: "A xAI HELOC Maria.mp3", mime: "audio/mpeg" })]);
+    const posted = (dump.messages as Array<{ turnId?: string; attachments?: unknown[] }>).find((message) => message.attachments?.length);
+    expect(posted?.turnId, "a file the turn posted belongs to that turn, so its finished ping can name it").toEqual(expect.any(String));
 
     const missing = await post("/api/internal/attach-file", { path: "/tmp/vd/out/none.mp3" });
     expect(missing.status).toBe(404);

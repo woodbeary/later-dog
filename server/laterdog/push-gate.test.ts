@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Notification } from "../../shared/notification.ts";
 import { plainAction } from "./plain-action.ts";
-import { pushWorthy } from "./push-gate.ts";
+import { whyNotPushed } from "./push-gate.ts";
 import { buildNotification } from "../notify.ts";
 
 const bot = { id: "b1", name: "Leash", threadId: "t1" };
@@ -9,20 +9,20 @@ const note = (kind: Notification["kind"], extra: Partial<Notification> = {}): No
 
 describe("which notifications reach the phone", () => {
   it("never pushes an approval for a dog on Full access, unless a rule says always ask", () => {
-    expect(pushWorthy(note("approval"), { fullAccess: true, helper: false })).toBe(false);
-    expect(pushWorthy(note("approval", { mustAsk: true }), { fullAccess: true, helper: false })).toBe(true);
-    expect(pushWorthy(note("approval"), { fullAccess: false, helper: false })).toBe(true);
+    expect(whyNotPushed(note("approval"), { fullAccess: true, helper: false })).toBe("full-access-approval");
+    expect(whyNotPushed(note("approval", { mustAsk: true }), { fullAccess: true, helper: false })).toBeNull();
+    expect(whyNotPushed(note("approval"), { fullAccess: false, helper: false })).toBeNull();
   });
 
   it("keeps routine updates from helper dogs off the phone, but not what only the person can do", () => {
     const helper = { fullAccess: false, helper: true };
     for (const kind of ["done", "delegation-settled", "turn-failed", "incident", "routine-failed"] as const) {
-      expect(pushWorthy(note(kind), helper)).toBe(false);
+      expect(whyNotPushed(note(kind), helper)).toBe("helper-dog");
     }
     for (const kind of ["approval", "question", "takeover", "phone"] as const) {
-      expect(pushWorthy(note(kind), helper)).toBe(true);
+      expect(whyNotPushed(note(kind), helper)).toBeNull();
     }
-    expect(pushWorthy(note("done"), { fullAccess: false, helper: false })).toBe(true);
+    expect(whyNotPushed(note("done"), { fullAccess: false, helper: false })).toBeNull();
   });
 });
 

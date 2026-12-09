@@ -19,7 +19,7 @@ import {
   type MacCheck,
 } from "./mac-approval.ts";
 import { closeMessageDb } from "./message-db.ts";
-import type { Notification } from "./notify.ts";
+import { isUnsent, type Notification } from "./notify.ts";
 import { Store, type BotRecord } from "./store.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "fake-model" });
@@ -35,7 +35,7 @@ describe("Mac approval gate", () => {
   let gate: MacApprovals;
 
   const make = (extra: { cardMs?: MacApprovalDeps["cardMs"]; sweepMs?: number; shown?: MacApprovalDeps["shown"]; waived?: MacApprovalDeps["waived"] } = {}) =>
-    new MacApprovals({ store, file: join(folder, "mac-access.json"), notify: (note) => notes.push(note), ...extra });
+    new MacApprovals({ store, file: join(folder, "mac-access.json"), notify: (note) => notes.push(isUnsent(note) ? null : note), ...extra });
 
   const ask = (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) =>
     gate.check({ bot: dog, threadId: dog.threadId, computer: MAC, computerId: MAC_ID, operation, active: () => true, ...over });
