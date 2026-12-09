@@ -1,3 +1,4 @@
+import { fileType } from "../../shared/file-types.ts";
 import { isCitationAttachment, serializeCitation, type CitationAttachment } from "./citations.ts";
 
 export type PasteAttachment = {
@@ -108,56 +109,6 @@ export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_MAX_BYTES = 100 * 1024 * 1024;
 export const PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 export const PASTED_TEXT_MAX_BYTES = 25 * 1024 * 1024;
-
-const DOCUMENT_MIMES: Readonly<Record<string, string>> = {
-  txt: "text/plain",
-  md: "text/markdown",
-  markdown: "text/markdown",
-  csv: "text/csv",
-  tsv: "text/tab-separated-values",
-  json: "application/json",
-  pdf: "application/pdf",
-  rtf: "application/rtf",
-  doc: "application/msword",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xls: "application/vnd.ms-excel",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ppt: "application/vnd.ms-powerpoint",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
-  odp: "application/vnd.oasis.opendocument.presentation",
-  zip: "application/zip",
-  "7z": "application/x-7z-compressed",
-  rar: "application/vnd.rar",
-  tar: "application/x-tar",
-  gz: "application/gzip",
-  tgz: "application/gzip",
-};
-
-const ACCEPTED_DOCUMENT_MIMES = new Set(Object.values(DOCUMENT_MIMES));
-
-const AUDIO_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
-  opus: "audio/opus",
-  ogg: "audio/ogg",
-  mp3: "audio/mpeg",
-  m4a: "audio/mp4",
-  aac: "audio/aac",
-  wav: "audio/wav",
-  flac: "audio/flac",
-  webm: "audio/webm",
-};
-const ACCEPTED_AUDIO_MIMES = new Set([
-  ...Object.values(AUDIO_MIMES_BY_EXTENSION),
-  "audio/x-m4a", "audio/x-wav", "audio/wave", "audio/x-flac",
-]);
-
-export function documentMime(file: Pick<File, "name" | "type">): string | null {
-  const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
-  if (ACCEPTED_DOCUMENT_MIMES.has(declared)) return declared;
-  const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  return DOCUMENT_MIMES[extension] ?? null;
-}
 
 export function isImageFile(file: { type: string; size?: number }): boolean {
   return (
@@ -312,12 +263,7 @@ export async function imageAttachmentFromFile(
   };
 }
 
-export async function fileAttachmentFromFile(file: File): Promise<FileAttachment | null> {
-  const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
-  const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  const mime = documentMime(file) ??
-    (ACCEPTED_AUDIO_MIMES.has(declared) ? declared : AUDIO_MIMES_BY_EXTENSION[extension]);
-  if (!mime) return null;
+export async function fileAttachmentFromFile(file: File): Promise<FileAttachment> {
   if (file.size > FILE_MAX_BYTES) {
     throw Object.assign(new Error(`${file.name} exceeds ${FILE_MAX_BYTES / 1024 / 1024} MB`), { status: 413 });
   }
@@ -326,7 +272,7 @@ export async function fileAttachmentFromFile(file: File): Promise<FileAttachment
     `/api/files?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}`,
     {
       method: "POST",
-      headers: { "content-type": mime },
+      headers: { "content-type": fileType(file.name) },
       body: file,
     },
   );
@@ -482,7 +428,7 @@ function transcriptFileName(path: string, suppliedName?: string): string {
 }
 
 export function isPrivateAttachmentPath(path: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/i
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\.[a-z0-9]{1,16})?$/i
     .test(attachmentBasename(path));
 }
 
@@ -761,9 +707,7 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
   const attachments = results.flatMap((result) => result.attachments);
   const rejectedNames = results.flatMap((result) => result.rejectedNames);
   const uploadErrors = results.flatMap((result) => result.uploadError ? [result.uploadError] : []);
-  const pathless = rejectedNames.length
-    ? `Unable to attach ${rejectedNames.join(", ")}. Choose a supported image, document, audio or archive file.`
-    : null;
+  const pathless = rejectedNames.length ? `Unable to attach ${rejectedNames.join(", ")}.` : null;
   const failed = uploadErrors.length ? uploadErrors.join("; ") : null;
   return {
     attachments,

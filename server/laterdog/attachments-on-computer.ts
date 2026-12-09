@@ -1,13 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isAttachmentName } from "./engine-attachments.ts";
+import { ATTACHMENT_NAME, isAttachmentName } from "./engine-attachments.ts";
 
 export const COMPUTER_ATTACHMENTS = "attachments";
 export const COMPUTER_ATTACHMENTS_SHOWN = `~/${COMPUTER_ATTACHMENTS}`;
 
-const NAME = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{1,8}";
-const NAMED = new RegExp(`attachments/(${NAME})(?![A-Za-z0-9])`, "g");
-const ABSOLUTE = new RegExp(`/[^\\s'"\`;|&<>()$]*?/attachments/(${NAME})(?![A-Za-z0-9])`, "g");
+const NAMED = new RegExp(`attachments/(${ATTACHMENT_NAME})`, "g");
+const ABSOLUTE = new RegExp(`/[^\\s'"\`;|&<>()$]*?/attachments/(${ATTACHMENT_NAME})`, "g");
 const TAG = /<attached-(?:file|image) path="([^"]*)" name="([^"]*)" \/>/g;
 
 export interface AttachmentComputer {

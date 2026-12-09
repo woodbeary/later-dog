@@ -419,6 +419,15 @@ describe("message-linked files", () => {
     expect(messageFileDownloadName("setup.exe", "4e8d.pdf")).toBe("setup.pdf");
     expect(messageFileDownloadName("preview.jpg", "4e8d.png")).toBe("preview.png");
   });
+
+  it("downloads a shared file that has no extension under its own name", () => {
+    const stored = "4e8d0d3c-51d2-4f43-9a7e-0c1b2d3e4f50";
+    expect(messageFileDownloadName("Makefile", stored)).toBe("Makefile");
+    expect(messageFileDownloadName("notes.final draft", stored)).toBe("notes.final draft");
+    expect(messageFileDownloadName("setup.exe", stored)).toBe(stored);
+    expect(messageFileDownloadName("setup.exe.", stored)).toBe(stored);
+    expect(messageFileDownloadName("model.stl", `${stored}.stl`)).toBe("model.stl");
+  });
 });
 
 describe("mimeFor", () => {
@@ -430,5 +439,15 @@ describe("mimeFor", () => {
     expect(mimeFor("/data/attachments/site.tar.gz")).toBe("application/gzip");
     expect(mimeFor("/data/attachments/site.tgz")).toBe("application/gzip");
     expect(mimeFor("/data/attachments/tool.exe")).toBe("application/octet-stream");
+  });
+
+  it("serves every shared file by the one table, and nothing a browser would run", () => {
+    expect(mimeFor("/data/attachments/deck.key")).toBe("application/vnd.apple.keynote");
+    expect(mimeFor("/data/attachments/clip.mov")).toBe("video/quicktime");
+    expect(mimeFor("/data/attachments/notes.md")).toBe("text/markdown; charset=utf-8");
+    expect(mimeFor("/data/attachments/script.py")).toBe("application/octet-stream");
+    expect(mimeFor("/data/attachments/page.html")).toBe("application/octet-stream");
+    expect(mimeFor("/data/attachments/logo.svg")).toBe("application/octet-stream");
+    expect(mimeFor("/data/attachments/4e8d0d3c-51d2-4f43-9a7e-0c1b2d3e4f50")).toBe("application/octet-stream");
   });
 });

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const DATA_ROOT = mkdtempSync(join(tmpdir(), "laterdog-bot-attachment-"));
 process.env.LATERDOG_HOME = join(DATA_ROOT, "data");
-const { ATTACH_SUPPORTED_TYPES, attachForTurn, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
+const { attachForTurn, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
 const { ATTACHMENTS_DIR, FILE_MAX_BYTES, IMAGE_MAX_BYTES } = await import("./attachments.ts");
 const { availableTools, catalogProfileFromEnv } = await import("./drivers/agents-catalog.ts");
 
@@ -92,14 +92,34 @@ describe("saveBotAttachment", () => {
     expect(saved.attachment).toMatchObject({ kind: "file", name: "notes.txt" });
   });
 
-  it("names what is supported when the type is not", async () => {
-    for (const name of ["page.html", "logo.svg", "run.exe", "noextension"]) {
-      writeFileSync(join(WORK, name), "x");
-      await expect(saveBotAttachment({ path: name, roots: [WORK] }), name).rejects.toMatchObject({
-        status: 415,
-        message: expect.stringContaining("Supported:"),
-      });
-    }
+  it("sends a script from the dog's folder as a file", async () => {
+    writeFileSync(join(WORK, "build.py"), "print('built')\n");
+    const saved = await saveBotAttachment({ path: "build.py", roots: [WORK] });
+    expect(saved.attachment).toMatchObject({ kind: "file", name: "build.py", mime: "application/octet-stream" });
+    expect(saved.attachment.path).toMatch(/\.py$/);
+    expect(readFileSync(saved.attachment.path, "utf8")).toBe("print('built')\n");
+  });
+
+  it.each([
+    ["page.html", "application/octet-stream"],
+    ["logo.svg", "application/octet-stream"],
+    ["run.exe", "application/octet-stream"],
+    ["noextension", "application/octet-stream"],
+    ["scan.heic", "image/heic"],
+    ["notes.sqlite", "application/octet-stream"],
+  ])("sends %s as a plain file of type %s", async (name, mime) => {
+    writeFileSync(join(WORK, name), "x");
+    const saved = await saveBotAttachment({ path: name, roots: [WORK] });
+    expect(saved.attachment).toMatchObject({ kind: "file", name, mime });
+  });
+
+  it("types a file by the file itself, never by the name the dog gives it", async () => {
+    writeFileSync(join(WORK, "page2.html"), "<script>alert(1)</script>");
+    const disguised = await saveBotAttachment({ path: "page2.html", name: "chart.png", roots: [WORK] });
+    expect(disguised.attachment).toMatchObject({ kind: "file", name: "chart.html", mime: "application/octet-stream" });
+    writeFileSync(join(WORK, "out.py"), "print(1)");
+    const renamed = await saveBotAttachment({ path: "out.py", name: "Summary.txt", roots: [WORK] });
+    expect(renamed.attachment).toMatchObject({ kind: "file", name: "Summary.py", mime: "application/octet-stream" });
   });
 
   it("hands the person a zip the dog made", async () => {
@@ -108,9 +128,10 @@ describe("saveBotAttachment", () => {
     expect(saved.attachment).toMatchObject({ kind: "file", name: "results.zip" });
   });
 
-  it("is described to dogs with the types and sizes it takes", () => {
+  it("is described to dogs as taking a file of any type, with its sizes", () => {
     const tool = availableTools(catalogProfileFromEnv({})).find((candidate) => candidate.name === "attach_file");
-    expect(tool?.description).toContain(`Supported: ${ATTACH_SUPPORTED_TYPES}.`);
+    expect(tool?.description).toContain("a finished file of any type");
+    expect(tool?.description).not.toContain("Supported:");
     expect(tool?.description).toContain(`Up to ${FILE_MAX_BYTES / 1024 / 1024} MB (images ${IMAGE_MAX_BYTES / 1024 / 1024} MB).`);
   });
 

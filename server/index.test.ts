@@ -4384,20 +4384,21 @@ describe("harness HTTP API", () => {
     });
     expect(saved.status).toBe(201);
     const result = (await saved.json()) as { path: string; name: string; mime: string; bytes: number };
-    expect(result).toMatchObject({ name: "scores.csv", mime: "text/csv", bytes: contents.byteLength });
-    expect(result.path).toMatch(/[\\/]attachments[\\/][0-9a-f-]+\.csv$/);
+    expect(result).toMatchObject({ name: "scores.exe", mime: "application/octet-stream", bytes: contents.byteLength });
+    expect(result.path).toMatch(/[\\/]attachments[\\/][0-9a-f-]+\.exe$/);
     expect(readFileSync(result.path).equals(contents)).toBe(true);
     if (process.platform !== "win32") {
       expect(statSync(dirname(result.path)).mode & 0o777).toBe(0o700);
       expect(statSync(result.path).mode & 0o777).toBe(0o600);
     }
 
-    const unsupported = await fetch(`${BASE}/api/files?name=payload.exe`, {
+    const program = await fetch(`${BASE}/api/files?name=payload.exe`, {
       method: "POST",
       headers: { "content-type": "application/x-msdownload" },
       body: Buffer.from("MZ program"),
     });
-    expect(unsupported.status).toBe(400);
+    expect(program.status).toBe(201);
+    expect(await program.json()).toMatchObject({ name: "payload.exe", mime: "application/octet-stream" });
 
     const missingName = await fetch(`${BASE}/api/files`, {
       method: "POST",
@@ -4458,6 +4459,156 @@ describe("harness HTTP API", () => {
       body: Buffer.from("hello"),
     });
     expect(malformedId.status).toBe(400);
+  });
+
+  it("takes a shared file of any type and types it by its name, whatever it declares", async () => {
+    for (const [name, declared, stored, mime] of [
+      ["model.stl", "model/stl", "model.stl", "application/octet-stream"],
+      ["notes.sqlite", "application/vnd.sqlite3", "notes.sqlite", "application/octet-stream"],
+      ["Trip.MOV", "application/octet-stream", "Trip.mov", "video/quicktime"],
+      ["build.py", "text/x-python", "build.py", "application/octet-stream"],
+      ["book.epub", "application/epub+zip", "book.epub", "application/octet-stream"],
+    ] as const) {
+      const bytes = Buffer.from(`bytes of ${name}`);
+      const response = await fetch(`${BASE}/api/files?name=${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "content-type": declared },
+        body: bytes,
+      });
+      expect(response.status, name).toBe(201);
+      const saved = (await response.json()) as { path: string; name: string; mime: string; bytes: number };
+      expect(saved, name).toMatchObject({ name: stored, mime, bytes: bytes.byteLength });
+      expect(saved.path.endsWith(`.${stored.split(".").at(-1)}`), saved.path).toBe(true);
+      expect(readFileSync(saved.path).equals(bytes), name).toBe(true);
+    }
+  });
+
+  it("retries a shared file of an unknown type by its upload ID", async () => {
+    const uploadId = "33333333-3333-4333-8333-333333333333";
+    const send = (name: string, body: string) => fetch(`${BASE}/api/files?name=${name}&uploadId=${uploadId}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: Buffer.from(body),
+    });
+    const first = await send("model.stl", "solid cube");
+    expect(first.status).toBe(201);
+    const { path } = (await first.json()) as { path: string };
+    expect(path.endsWith(`${uploadId}.stl`), path).toBe(true);
+    const retry = await send("model.stl", "solid cube");
+    expect(retry.status).toBe(201);
+    expect(((await retry.json()) as { path: string }).path).toBe(path);
+    const otherBytes = await send("model.stl", "solid sphere");
+    expect(otherBytes.status).toBe(409);
+    expect(await otherBytes.json()).toMatchObject({ error: "uploadId was already used for different file bytes" });
+    const otherType = await send("model.obj", "solid cube");
+    expect(otherType.status).toBe(409);
+    expect(await otherType.json()).toMatchObject({ error: "uploadId was already used for another content type" });
+    expect(readFileSync(path, "utf8")).toBe("solid cube");
+  });
+
+  it("still refuses a path for a shared file's name, and an empty file, whatever the type", async () => {
+    for (const name of ["..%2F..%2Fbuild.py", "..%5C..%5Cmodel.stl", "..%252F..%252Fnotes.sqlite"]) {
+      const traversal = await fetch(`${BASE}/api/files?name=${name}`, {
+        method: "POST",
+        headers: { "content-type": "text/x-python" },
+        body: Buffer.from("print(1)"),
+      });
+      expect(traversal.status, name).toBe(400);
+      expect(await traversal.json(), name).toMatchObject({ error: "name must be a filename, not a path" });
+    }
+    const empty = await fetch(`${BASE}/api/files?name=data.sqlite`, {
+      method: "POST",
+      headers: { "content-type": "application/vnd.sqlite3" },
+      body: Buffer.alloc(0),
+    });
+    expect(empty.status).toBe(400);
+    expect(await empty.json()).toMatchObject({ error: "empty file" });
+  });
+
+  it("hands a shared file of any type to the dog as a path, and serves a web page only as a download", async () => {
+    const created = await api("POST", "/api/bots", {
+      modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+      requireAvailableModel: true,
+    });
+    expect(created.status).toBe(201);
+    const bot = created.body.bot;
+    const idle = () => expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots
+      .find((entry: { id: string }) => entry.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
+    const upload = async (name: string, type: string, bytes: Buffer) => {
+      const response = await fetch(`${BASE}/api/files?name=${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "content-type": type },
+        body: bytes,
+      });
+      expect(response.status, name).toBe(201);
+      return (await response.json()) as { path: string; name: string; mime: string };
+    };
+    try {
+      const pageBytes = Buffer.from("<!doctype html><script>alert(1)</script>");
+      const modelBytes = Buffer.from("solid cube\nendsolid cube\n");
+      const page = await upload("page.html", "text/html", pageBytes);
+      const logo = await upload("logo.svg", "image/svg+xml", Buffer.from("<svg onload=\"alert(1)\"/>"));
+      const model = await upload("model.stl", "model/stl", modelBytes);
+      expect(page).toMatchObject({ name: "page.html", mime: "application/octet-stream" });
+      expect(logo).toMatchObject({ name: "logo.svg", mime: "application/octet-stream" });
+      const preview = `![page](<${page.path}>)`;
+      const text = [
+        "Look at these",
+        `<attached-file path="${page.path}" name="page.html" />`,
+        `<attached-file path="${model.path}" name="model.stl" />`,
+        preview,
+      ].join("\n\n");
+
+      rmSync(fakeClaudeDump, { force: true });
+      const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text });
+      expect(sent.status).toBe(202);
+      const prompt = await dumpedPromptText();
+      expect(prompt).toContain(`<attached-file path="${model.path}" name="model.stl" />`);
+      expect(prompt).toContain(`<attached-file path="${page.path}" name="page.html" />`);
+      await api("POST", `/api/bots/${bot.id}/interrupt`, {});
+      await idle();
+
+      const messageFile = `${BASE}/api/threads/${bot.threadId}/messages/${sent.body.message.id}/file`;
+      const file = (body: unknown) => fetch(messageFile, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const download = await file({ path: page.path });
+      expect(download.status).toBe(200);
+      expect(download.headers.get("content-type")).toBe("application/octet-stream");
+      expect(download.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(download.headers.get("content-disposition")).toMatch(/^attachment;.*page\.html/);
+      expect(Buffer.from(await download.arrayBuffer()).equals(pageBytes)).toBe(true);
+
+      const linked = await file({ path: page.path, link: true });
+      expect(linked.status).toBe(200);
+      const link = (await linked.json()) as { link: string; name: string; mime: string };
+      expect(link).toMatchObject({ name: "page.html", mime: "application/octet-stream" });
+      const fromLink = await fetch(`${BASE}${link.link}`);
+      expect(fromLink.status).toBe(200);
+      expect(fromLink.headers.get("content-type")).toBe("application/octet-stream");
+      expect(fromLink.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(fromLink.headers.get("content-disposition")).toMatch(/^attachment;/);
+      expect(Buffer.from(await fromLink.arrayBuffer()).equals(pageBytes)).toBe(true);
+
+      const stored = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=20`)).body.messages
+        .find((message: { id: string }) => message.id === sent.body.message.id) as { text: string };
+      const shown = await fetch(`${messageFile}?preview=1&ref=${stored.text.indexOf(preview)}`);
+      expect(shown.status).toBe(415);
+      await shown.arrayBuffer();
+
+      const modelDownload = await file({ path: model.path });
+      expect(modelDownload.status).toBe(200);
+      expect(modelDownload.headers.get("content-type")).toBe("application/octet-stream");
+      expect(modelDownload.headers.get("content-disposition")).toContain("model.stl");
+      expect(Buffer.from(await modelDownload.arrayBuffer()).equals(modelBytes)).toBe(true);
+    } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`, {}).catch(() => undefined);
+      await idle().catch(() => undefined);
+      await api("DELETE", `/api/bots/${bot.id}`).catch(() => undefined);
+      rmSync(fakeClaudeDump, { force: true });
+    }
   });
 
   it("persists only app-owned bot avatars and supported crop shapes", async () => {
@@ -10850,7 +11001,6 @@ describe("bot memory API", () => {
       const xlsx = Buffer.from("PK-fake-workbook-bytes");
       writeFileSync(join(workspace, "budget.xlsx"), xlsx);
       writeFileSync(join(workspace, "song.mp3"), "ID3-fake-audio");
-      writeFileSync(join(workspace, "page.html"), "<script>alert(1)</script>");
       const token = await mintTestCapability(BASE, bot.id, bot.threadId);
       const attach = (body: unknown) => fetch(`${BASE}/api/internal/attach-file`, {
         method: "POST",
@@ -10901,9 +11051,6 @@ describe("bot memory API", () => {
       const missingWords = ((await missing.json()) as { error: string }).error;
       expect(missingWords).toContain("Save it in your working folder");
       expect(missingWords).not.toContain("on your cloud computer");
-      const unsupported = await attach({ path: "page.html" });
-      expect(unsupported.status).toBe(415);
-      expect(((await unsupported.json()) as { error: string }).error).toContain("Supported:");
       expect((await attach({ path: "" })).status).toBe(400);
       expect((await attach({ path: join(home, "outside.pdf") })).status).toBeGreaterThanOrEqual(403);
 
@@ -10928,6 +11075,51 @@ describe("bot memory API", () => {
       for (let count = 2; count < 10; count += 1) expect((await attach({ path: "song.mp3" })).status).toBe(200);
       const flooded = await attach({ path: "song.mp3" });
       expect(flooded.status).toBe(429);
+    } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("lets a bot send a file of any type it made, and serves a web page only as a download", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const workspace = workspaceOf(bot.id);
+      mkdirSync(workspace, { recursive: true });
+      writeFileSync(join(workspace, "build.py"), "print('built')\n");
+      writeFileSync(join(workspace, "page.html"), "<script>alert(1)</script>");
+      const token = await mintTestCapability(BASE, bot.id, bot.threadId);
+      const attach = (body: unknown) => fetch(`${BASE}/api/internal/attach-file`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      const script = await attach({ path: "build.py" });
+      expect(script.status).toBe(200);
+      expect(await script.json()).toMatchObject({ ok: true, name: "build.py" });
+      const page = await attach({ path: "page.html", name: "chart.png" });
+      expect(page.status).toBe(200);
+      expect(await page.json()).toMatchObject({ ok: true, name: "chart.html" });
+
+      const dump = await api("GET", `/api/threads/${bot.threadId}/export?format=json`);
+      const attached = (dump.body.messages as Array<{ id: string; attachments?: Array<{ kind: string; path: string; mime: string; name?: string }> }>)
+        .filter((message) => message.attachments?.length);
+      expect(attached.map((message) => message.attachments![0])).toEqual([
+        expect.objectContaining({ kind: "file", name: "build.py", mime: "application/octet-stream" }),
+        expect.objectContaining({ kind: "file", name: "chart.html", mime: "application/octet-stream" }),
+      ]);
+      expect(readFileSync(attached[0]!.attachments![0]!.path, "utf8")).toBe("print('built')\n");
+
+      const served = await fetch(`${BASE}/api/threads/${bot.threadId}/messages/${attached[1]!.id}/file`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: attached[1]!.attachments![0]!.path }),
+      });
+      expect(served.status).toBe(200);
+      expect(served.headers.get("content-type")).toBe("application/octet-stream");
+      expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(served.headers.get("content-disposition")).toMatch(/^attachment;.*chart\.html/);
+      expect(await served.text()).toBe("<script>alert(1)</script>");
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }

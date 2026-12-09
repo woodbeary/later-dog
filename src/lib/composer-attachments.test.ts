@@ -8,7 +8,6 @@ import {
   clipboardHasImages,
   clipboardImageFiles,
   composeMessage,
-  documentMime,
   FILE_MAX_BYTES,
   fileAttachment,
   fileAttachmentFromFile,
@@ -466,9 +465,9 @@ describe("clipboardHasImages", () => {
 describe("private document intake", () => {
   it.each([
     ["Voice note.opus", "", "audio/opus"],
-    ["Voice note.opus", "audio/ogg; codecs=opus", "audio/ogg"],
+    ["Voice note.opus", "audio/ogg; codecs=opus", "audio/opus"],
     ["Recording.M4A", "application/octet-stream", "audio/mp4"],
-    ["recording.wav", "audio/x-wav", "audio/x-wav"],
+    ["recording.wav", "audio/x-wav", "audio/wav"],
   ])("uploads %s as audio without a local path", async (name, type, mime) => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
       path: "/private/attachments/recording.opus", name, bytes: 3,
@@ -496,15 +495,30 @@ describe("private document intake", () => {
     }
   });
 
-  it("recognises supported documents by declared mime or filename", () => {
-    expect(documentMime({ name: "notes.bin", type: "text/markdown; charset=utf-8" })).toBe("text/markdown");
-    expect(documentMime({ name: "REPORT.PDF", type: "" })).toBe("application/pdf");
-    expect(documentMime({ name: "archive.zip", type: "application/zip" })).toBe("application/zip");
-    expect(documentMime({ name: "archive.zip", type: "application/x-zip-compressed" })).toBe("application/zip");
-    expect(documentMime({ name: "archive.zip", type: "" })).toBe("application/zip");
-    expect(documentMime({ name: "backup.tgz", type: "application/x-compressed" })).toBe("application/gzip");
-    expect(documentMime({ name: "photos.7z", type: "" })).toBe("application/x-7z-compressed");
-    expect(documentMime({ name: "program.exe", type: "application/x-msdownload" })).toBeNull();
+  it.each([
+    ["Trip.mov", "video/quicktime", "video/quicktime"],
+    ["build.py", "text/x-python", "application/octet-stream"],
+    ["model.stl", "", "application/octet-stream"],
+    ["page.html", "text/html", "application/octet-stream"],
+    ["Makefile", "", "application/octet-stream"],
+  ])("uploads %s, whatever its type, with the type its name gives", async (name, declared, mime) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      path: "/private/attachments/22222222-2222-4222-8222-222222222222", name, bytes: 3,
+    }), { status: 201, headers: { "content-type": "application/json" } }));
+    try {
+      const file = new File([new Uint8Array([1, 2, 3])], name, { type: declared });
+      await expect(fileAttachmentFromFile(file)).resolves.toMatchObject({ kind: "file", name, size: 3 });
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/files\?name=/),
+        expect.objectContaining({ method: "POST", body: file, headers: { "content-type": mime } }));
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps a shared file with no extension private in the transcript", () => {
+    const path = "/private/attachments/123e4567-e89b-42d3-a456-426614174000";
+    expect(splitTranscriptAttachments(`<attached-file path="${path}" name="Makefile" />`).files[0])
+      .toMatchObject({ path, name: "Makefile", private: true });
   });
 
   it("uploads a 55 MB zip, which the old 25 MB cap refused", async () => {

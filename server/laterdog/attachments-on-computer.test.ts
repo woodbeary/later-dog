@@ -26,6 +26,15 @@ describe("naming a chat attachment in a computer command", () => {
     );
   });
 
+  it("finds, points at and names attachments stored with no extension or a long one", () => {
+    const bare = "3f2c1a9e-7b6d-4e5f-8a1b-2c3d4e5f6a7b";
+    const long = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d.excalidraw";
+    expect(namedAttachments(`file ${DIR}/${bare}; cat ~/attachments/${long} ~/attachments/${bare}-copy`)).toEqual([bare, long]);
+    expect(pointAtComputer(`make -f ${DIR}/${bare}`, "/home/dog", [bare])).toBe(`make -f /home/dog/attachments/${bare}`);
+    const text = `<attached-file path="${DIR}/${bare}" name="Makefile" />`;
+    expect(computerAttachmentNote(text, DIR)).toBe(`${text}\n\n[later.dog: on your cloud computer, a command that names an attached file finds it at:\n- Makefile: ~/attachments/${bare}]`);
+  });
+
   it("tells the dog where each attached file is on its computer", () => {
     const text = `listen to this\n\n<attached-file path="${DIR}/${NAME}" name="jacob 2.m4a" />\n<attached-file path="/elsewhere/${OTHER}" name="x.txt" />`;
     expect(computerAttachmentNote(text, DIR)).toBe(`${text}\n\n[later.dog: on your cloud computer, a command that names an attached file finds it at:\n- jacob 2.m4a: ~/attachments/${NAME}]`);

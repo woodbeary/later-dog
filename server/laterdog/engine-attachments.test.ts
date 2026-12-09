@@ -65,3 +65,17 @@ it("answers the folder tool's read of a chat attachment from the attachments fol
   expect((await call({ action: "read", path: join(attachments, PICTURE) })).status).toBe(403);
   expect((await call({ action: "write", path: join(attachments, FILE), content: "changed" })).status).toBe(403);
 });
+
+it("carries attachments stored with no extension or a long one, and nothing whose name only starts like one", () => {
+  const bare = "3f2c1a9e-7b6d-4e5f-8a1b-2c3d4e5f6a7b";
+  const long = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d.excalidraw";
+  const text = `<attached-file path="${DIR}/${bare}" name="Makefile" />\n\n<attached-file path="${DIR}/${long}" name="board.excalidraw" />`;
+  const line = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] } });
+  expect(attachmentNames(line, DIR)).toEqual([bare, long]);
+  expect(attachmentNames(`${DIR}/${bare}x ${DIR}/${bare}-copy ${DIR}/${bare}.TXT ${DIR}/${bare}.${"a".repeat(17)}`, DIR)).toEqual([]);
+  const placed = JSON.parse(placeAttachments(line, DIR, "/pool/slot-2/data/.laterdog/attachments", [bare, long])).message.content[0].text;
+  expect(placed).toBe(`<attached-file path="/pool/slot-2/data/.laterdog/attachments/${bare}" name="Makefile" />\n\n<attached-file path="/pool/slot-2/data/.laterdog/attachments/${long}" name="board.excalidraw" />`);
+  const messages = [{ role: "user", text }];
+  expect(chatAttachmentPath(`${DIR}/${bare}`, DIR, messages)).toBe(`${DIR}/${bare}`);
+  expect(chatAttachmentPath(`${DIR}/${long}`, DIR, messages)).toBe(`${DIR}/${long}`);
+});

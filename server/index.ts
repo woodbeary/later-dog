@@ -18872,9 +18872,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         req.resume();
         return json(res, 400, { error: "name is required" });
       }
-      const rawType = Array.isArray(req.headers["content-type"])
-        ? req.headers["content-type"][0]
-        : req.headers["content-type"];
       const rawLength = Array.isArray(req.headers["content-length"])
         ? req.headers["content-length"][0]
         : req.headers["content-length"];
@@ -18889,7 +18886,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       try {
         const chunks = req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>;
-        const saved = await saveFile(chunks, name, rawType ?? "", { uploadId, expectedBytes: declaredLength });
+        const saved = await saveFile(chunks, name, { uploadId, expectedBytes: declaredLength });
         return json(res, 201, saved);
       } catch (error) {
         req.resume();
