@@ -2,7 +2,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { createAccountKeeper, createSignInRoutes, due, grokRenewalCommand, jwtExpiry, keeperRenewing, keptAccounts, readCodexSignIn, readGrokSignIn, type KeptAccount, type SavedSignIn } from "./account-keeper.ts";
+import { AccountBattery } from "./account-battery.ts";
+import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
+import { keeperSaw } from "./sign-in-rests.ts";
+import { KEEPER_SET_ASIDE_RETRY_MS, createAccountKeeper, createSignInRoutes, due, grokRenewalCommand, jwtExpiry, keeperRenewing, keptAccounts, readCodexSignIn, readGrokSignIn, type KeptAccount, type SavedSignIn } from "./account-keeper.ts";
 
 const scratch: string[] = [];
 afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -225,7 +228,7 @@ it("renews Grok with the account's own command, without its profile flags", () =
   expect(grokRenewalCommand("node /data/grok.js")).toBe('"node" "/data/grok.js"');
 });
 
-it("sets an account aside on the third failed renewal in a row and stops renewing it until a sign-in is saved again", async () => {
+it("sets an account aside on the third failed renewal in a row, renews it no sooner than every 6 hours, and lets a saved sign-in clear it", async () => {
   let now = 1_000_000_000_000;
   const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, () => {}, { kind: "grok" });
   const aside = new Set<string>();
@@ -255,13 +258,54 @@ it("sets an account aside on the third failed renewal in a row and stops renewin
   expect(aside.size).toBe(0);
 });
 
-it("keeps a set-aside account set aside after a restart without renewing it", async () => {
-  const now = 1_000_000_000_000;
+it("keeps a set-aside account set aside after a restart, trying it again only 6 hours on", async () => {
+  let now = 1_000_000_000_000;
   const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, () => {}, { kind: "grok" });
   const keeper = createAccountKeeper({ accounts: () => [account], now: () => now, setAside: () => true });
   await keeper.check();
   expect(box.calls).toBe(0);
   expect(keeper.status()[0]).toMatchObject({ state: "signed-out", setAside: true });
+  now += KEEPER_SET_ASIDE_RETRY_MS - 1;
+  await keeper.check();
+  expect(box.calls).toBe(0);
+  now += 1;
+  await keeper.check();
+  expect(box.calls).toBe(1);
+  expect(keeper.status()[0]).toMatchObject({ state: "signed-out", failures: 4, setAside: true });
+  now += KEEPER_SET_ASIDE_RETRY_MS / 2;
+  await keeper.check();
+  expect(box.calls).toBe(1);
+  now += KEEPER_SET_ASIDE_RETRY_MS / 2;
+  await keeper.check();
+  expect(box.calls).toBe(2);
+});
+
+it("clears a set-aside account with one journal entry when a slow retry renews it", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-keeper-journal-")));
+  scratch.push(dir);
+  bindDiagnostics(dir);
+  try {
+    let now = 1_000_000_000_000;
+    const battery = new AccountBattery({ config: () => ({ enabled: true, order: {} }), now: () => now });
+    battery.setAside("a", 3);
+    const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, b => { b.saved = { expiresAt: now + 10 * HOUR, refreshable: true }; }, { kind: "grok" });
+    const keeper = createAccountKeeper({ accounts: () => [account], now: () => now, setAside: id => battery.setAsideNow(id) });
+    keeper.onChange(id => keeperSaw(battery, keeper.status().find(status => status.instanceId === id)));
+    await keeper.check();
+    expect(box.calls).toBe(0);
+    expect(battery.setAsideNow("a")).toBe(true);
+    now += KEEPER_SET_ASIDE_RETRY_MS;
+    await keeper.check();
+    expect(box.calls).toBe(1);
+    expect(keeper.status()[0]).toMatchObject({ state: "renewed", failures: 0, setAside: false });
+    expect(battery.setAsideNow("a")).toBe(false);
+    await keeper.check();
+    await flushDiagnostics(dir);
+    const again = (await readDiagnostics(dir, { since: 0, limit: 50, kind: "account.signed-in-again" }));
+    expect(again.map(entry => entry.fields)).toEqual([{ account: "a", via: "account-keeper" }]);
+  } finally {
+    bindDiagnostics(null);
+  }
 });
 
 it("still renews a set-aside account when the person asks", async () => {
