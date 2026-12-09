@@ -7,6 +7,7 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { waitForExit } from "./testing/cleanup.ts";
 import { readUsage } from "./usage-ledger.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
+import { restingSignedIn } from "./testing/battery-rests.ts";
 
 const MODEL = "gpt-fake-default";
 const FIRST = { instanceId: "codex-one", model: MODEL };
@@ -114,7 +115,7 @@ it("continues a Codex conversation on ChatGPT account 2 with the conversation ca
     expect(jsonLines(firstFile)).toHaveLength(2);
 
     rmSync(gate);
-    await expect.poll(async () => Object.keys((await api("GET", "/api/config")).accountBattery.resting), { timeout: 30_000, interval: 500 }).toEqual([]);
+    await expect.poll(async () => restingSignedIn((await api("GET", "/api/config")).accountBattery), { timeout: 30_000, interval: 500 }).toEqual([]);
     await send("STAYS_ON_CODEX_TWO_7Q");
     await settled((rows) => rows.at(-1)?.role === "bot" && jsonLines(secondFile).length === 3);
     expect(jsonLines(firstFile)).toHaveLength(2);
