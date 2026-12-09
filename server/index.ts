@@ -544,6 +544,7 @@ import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-threa
 import type { SkillPackageStamp } from "./skills.ts";
 import { prepareTurnFolders } from "./laterdog/turn-folders.ts";
 import { homeAvailableBytes } from "./laterdog/home-memory.ts";
+import { warmRecipeKey, warmRecipes } from "./laterdog/warm-recipes.ts";
 import { knownMemory, promptMemory } from "./laterdog/memory-prompt-snapshot.ts";
 import { SearchUnavailable } from "./message-search-worker.ts";
 import {
@@ -1212,9 +1213,11 @@ if (CLOUD_HOME) installHomeServerLog({ dir: join(DATA_DIR, HOME_SERVER_LOG_DIR) 
 if (CLOUD_HOME) startHomeHealthLog({ file: join(DATA_DIR, HOME_HEALTH_FILE) });
 if (CLOUD_HOME) startIncludedModelWatch();
 if (CLOUD_HOME) startMemoryGuard();
-const vaultStore = new VaultStore(join(DATA_DIR, "vault.json"), CLOUD_HOME
+const vaultKey = CLOUD_HOME
   ? cloudVaultKey(CLOUD_HOME.bootstrapSecret, CLOUD_HOME.machineId)
-  : testVaultKey(process.env.LATERDOG_TEST_VAULT_KEY));
+  : testVaultKey(process.env.LATERDOG_TEST_VAULT_KEY);
+const vaultStore = new VaultStore(join(DATA_DIR, "vault.json"), vaultKey);
+warmRecipes.unlock(warmRecipeKey(vaultKey));
 delete process.env.LATERDOG_TEST_VAULT_KEY;
 const TIME_ZONE_FILE = join(DATA_DIR, "time-zone.json");
 restoreTimeZone(TIME_ZONE_FILE);

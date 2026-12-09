@@ -16,6 +16,7 @@ import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts"
 import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { replyTiming } from "../laterdog/turn-timing.ts";
+import { warmRecipes } from "../laterdog/warm-recipes.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
 import { coldStart, type ColdStartReads } from "../laterdog/cold-start-glance.ts";
 import { claudeResumeRefusal, claudeResumeRefusalInOutput, classifyResumeFailure, mayReplay, recoveryPromptFor } from "../resume-recovery.ts";
@@ -1154,6 +1155,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const rememberTurn = (threadId: string, input: SendTurnInput, sessionId: string | null) => {
       lastTurns.delete(threadId);
       lastTurns.set(threadId, { input, sessionId });
+      warmRecipes.save(threadId, input, sessionId);
       for (const oldest of lastTurns.keys()) {
         if (lastTurns.size <= REMEMBERED_TURNS) break;
         lastTurns.delete(oldest);
@@ -1283,7 +1285,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (!live.turn && !live.idleCompaction && !live.helpers.running()) armIdle(threadId);
         return Promise.resolve("warm");
       }
-      const last = lastTurns.get(threadId);
+      const last = lastTurns.get(threadId) ?? warmRecipes.read(threadId);
       if (!last?.sessionId) return Promise.resolve("unknown");
       const input: SendTurnInput = { ...last.input, text: "", images: undefined, resumeCursor: last.sessionId, sessionReset: false,
         fork: undefined, recoveryText: undefined, recoveryIsReplay: undefined };
