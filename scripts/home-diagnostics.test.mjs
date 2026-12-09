@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { entryLine, eventLines, parseArgs, pushReport, run, spread, tally, timingReport } from "./home-diagnostics.mjs";
+import { entryLine, eventLines, parseArgs, pushReport, replySteps, run, spread, tally, timingReport } from "./home-diagnostics.mjs";
 
 const now = Date.parse("2026-12-07T12:00:00.000Z");
 const cleanups = [];
@@ -87,19 +87,66 @@ describe("printing what the home kept", () => {
       .toEqual(["    +     0 ms  send.start", "    +   912 ms  send.check  off=-23 held=true"]);
   });
 
-  it("sums up replies by engine and the steps of starting one, slowest step first and the total last", () => {
-    const reply = (engine, model, firstWords, done, ok = true) => ({ kind: "timing.reply", fields: { engine, model, firstWords, done, ok } });
+  it("leads replies with first shown and splits the seconds before it into four steps, overall, by engine start and by model and Thinking", () => {
+    const reply = (fields) => ({ kind: "timing.reply", fields: { engine: "claudeAgent", model: "claude-opus-5", ok: true, ...fields } });
+    const marked = (warm, promptSent, modelAnswered, firstWords, firstShown, more = {}) =>
+      reply({ warm, effort: "high", promptSent, engineReady: promptSent, modelAnswered, firstWords, firstShown, done: firstShown + 4, ...more });
     const start = (fields) => ({ kind: "timing.turn-start", fields });
     expect(timingReport([
-      reply("codex", "gpt-5.5", 3.2, 9.0),
-      reply("codex", "gpt-5.5", 4.0, 12.5, false),
-      reply("claudeAgent", null, null, 30.0, false),
+      marked(true, 0.4, 2.0, 5.0, 6.0, { toolsBeforeText: 1, holdsBeforeText: 1, holdWhy: "reply-first", promptTokens: 30_000, inputTokens: 60_000, cacheRead: 57_000 }),
+      marked(true, 0.6, 2.6, 6.6, 7.0, { promptTokens: 32_000, inputTokens: 32_000, cacheRead: 16_000 }),
+      marked(false, 3.0, 9.0, 11.0, 12.0, { ok: false }),
+      reply({ engine: "codex", model: "gpt-5.5", firstWords: 3.2, done: 9.0 }),
       start({ context: 0.2, folders: 1.5, total: 2.0 }),
       start({ context: 0.4, folders: 6.0, total: 7.1 }),
     ])).toEqual([
-      "replies (3): seconds from the message, p50 / p90 / max",
-      "  codex · gpt-5.5                      2  first words   3.2 /  4.0 /  4.0  done   9.0 / 12.5 / 12.5  failed 1",
-      "  claudeAgent                          1  first words                 never  done  30.0 / 30.0 / 30.0  failed 1",
+      "replies (4): seconds from the message, p50 / p90 / max; each reply's four steps add up to its first shown",
+      "  all (4, 1 failed)",
+      "    first shown                          3    7.0 / 12.0 / 12.0",
+      "      message → prompt sent              3    0.6 /  3.0 /  3.0",
+      "      prompt sent → model answered       3    2.0 /  6.0 /  6.0",
+      "      model answered → first text        3    3.0 /  4.0 /  4.0",
+      "      first text → first shown           3    1.0 /  1.0 /  1.0",
+      "    first words                          4    5.0 / 11.0 / 11.0",
+      "    done                                 4   10.0 / 16.0 / 16.0",
+      "    before any text: 1 with tools, 1 held (reply-first 1)",
+      "    prompt 30000 tokens p50, cache read 50% of input p50, 50% at the low end",
+      "  warm engine (2)",
+      "    first shown                          2    6.0 /  7.0 /  7.0",
+      "      message → prompt sent              2    0.4 /  0.6 /  0.6",
+      "      prompt sent → model answered       2    1.6 /  2.0 /  2.0",
+      "      model answered → first text        2    3.0 /  4.0 /  4.0",
+      "      first text → first shown           2    0.4 /  1.0 /  1.0",
+      "    first words                          2    5.0 /  6.6 /  6.6",
+      "    done                                 2   10.0 / 11.0 / 11.0",
+      "    before any text: 1 with tools, 1 held (reply-first 1)",
+      "    prompt 30000 tokens p50, cache read 50% of input p50, 50% at the low end",
+      "  cold engine (1, 1 failed)",
+      "    first shown                          1   12.0 / 12.0 / 12.0",
+      "      message → prompt sent              1    3.0 /  3.0 /  3.0",
+      "      prompt sent → model answered       1    6.0 /  6.0 /  6.0",
+      "      model answered → first text        1    2.0 /  2.0 /  2.0",
+      "      first text → first shown           1    1.0 /  1.0 /  1.0",
+      "    first words                          1   11.0 / 11.0 / 11.0",
+      "    done                                 1   16.0 / 16.0 / 16.0",
+      "  engine start not marked (1)",
+      "    first shown                          0                  never",
+      "    first words                          1    3.2 /  3.2 /  3.2",
+      "    done                                 1    9.0 /  9.0 /  9.0",
+      "  claudeAgent · claude-opus-5 · Thinking high (3, 1 failed)",
+      "    first shown                          3    7.0 / 12.0 / 12.0",
+      "      message → prompt sent              3    0.6 /  3.0 /  3.0",
+      "      prompt sent → model answered       3    2.0 /  6.0 /  6.0",
+      "      model answered → first text        3    3.0 /  4.0 /  4.0",
+      "      first text → first shown           3    1.0 /  1.0 /  1.0",
+      "    first words                          3    6.6 / 11.0 / 11.0",
+      "    done                                 3   11.0 / 16.0 / 16.0",
+      "    before any text: 1 with tools, 1 held (reply-first 1)",
+      "    prompt 30000 tokens p50, cache read 50% of input p50, 50% at the low end",
+      "  codex · gpt-5.5 (1)",
+      "    first shown                          0                  never",
+      "    first words                          1    3.2 /  3.2 /  3.2",
+      "    done                                 1    9.0 /  9.0 /  9.0",
       "",
       "turn-start (2): seconds per step, p50 / p90 / max",
       "  folders                              2    1.5 /  6.0 /  6.0",
@@ -107,6 +154,12 @@ describe("printing what the home kept", () => {
       "  total                                2    2.0 /  7.1 /  7.1",
     ]);
     expect(timingReport([])).toEqual(["No timings in that window."]);
+  });
+
+  it("measures a step only when the reply has both of its marks", () => {
+    expect(replySteps({ promptSent: 0.4, modelAnswered: 2.15, firstWords: 5, firstShown: 6 })).toEqual([0.4, 1.8, 2.9, 1]);
+    expect(replySteps({ promptSent: 0.4, firstWords: 5 })).toEqual([0.4, null, null, null]);
+    expect(replySteps({})).toEqual([null, null, null, null]);
   });
 
   it("counts ping decisions by outcome and reason, then lists receipt problems and the latest decisions", () => {

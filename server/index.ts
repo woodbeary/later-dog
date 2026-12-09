@@ -850,7 +850,7 @@ import { createPersonAround, personAwayMs } from "./laterdog/person-around.ts";
 import { createHomeActivityRoute } from "./routes/home-activity.ts";
 import { createDeskPrompts, createDeskVerifier, deskDogs, deskReplyFrom } from "./laterdog/desk-brain.ts";
 import { createDeskBrainRoute, recordDeskExchange } from "./laterdog/desk-exchange.ts";
-import { createTurnTiming } from "./laterdog/turn-timing.ts";
+import { replyTiming as turnTiming } from "./laterdog/turn-timing.ts";
 import { createTurnPhases, earlySnapshot, type EarlySnapshot } from "./laterdog/turn-head-start.ts";
 import { createToolFences, FILES_STILL_SAVING } from "./laterdog/tool-fence.ts";
 import { engineWaitEvent } from "./laterdog/engine-waiting.ts";
@@ -1234,7 +1234,6 @@ const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivit
   activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork() }), limitHold.nextAt()),
   present: () => personAround.around(),
 })) : null;
-const turnTiming = createTurnTiming({ log: (line) => console.log(line) });
 const turnPhases = createTurnPhases({ log: (line) => console.log(line) });
 keepSkillsPrompts(join(DATA_DIR, "skills-prompts.json"));
 const startPhases = createTurnPhases({ log: (line) => console.log(line), name: "server start" });
@@ -8650,6 +8649,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         if (event.turnId && reactedTurns.has(tapbackTurnKey(event.threadId, event.turnId)) && onlyTapbackText(text)) break;
         if (replyEmoji && reactFromReply(event.threadId, event.turnId, replyEmoji, bot?.id ?? speaker?.botId)) break;
         pushMessage({ role: "bot", kind: "text", text, turnId: event.turnId });
+        turnTiming.shown(event.threadId);
         lastReply.set(event.threadId, text);
       } else if (event.itemType === "assistant_image") {
         if (lookedAtImage(store.messagesFor(event.threadId), event.itemId)) break;
@@ -16909,6 +16909,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const hookPayload = hookName === "PreToolUse" && body && typeof body === "object" && (body as { payload?: unknown }).payload && typeof (body as { payload?: unknown }).payload === "object" ? (body as { payload: Record<string, unknown> }).payload : null;
         if (hookName === "PreToolUse" && !(await toolFences.hold(internalCapability.threadId))) {
           console.log(`[files] held chat=${internalCapability.threadId} tool=${String(hookPayload?.tool_name ?? "")} until the turn's file snapshot lands`);
+          turnTiming.held(internalCapability.threadId, "files");
           return json(res, 200, { ok: true, hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: FILES_STILL_SAVING } });
         }
         const refused = hookPayload ? await alwaysRefused(hookPayload, hookGuardContext(internalCapability.botId, internalCapability.threadId, typeof hookPayload.cwd === "string" ? hookPayload.cwd : undefined)) : null;
@@ -16920,6 +16921,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           for (let waited = 0; waited < 600 && turnShape.awaitsReply(threadId, body); waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
           const held = turnShape.beforeTool(threadId, body);
           if (held) {
+            turnTiming.held(threadId, held.why);
             console.log(`[turn-shape] held chat=${threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${held.why}`);
             return json(res, 200, { ok: true, hookSpecificOutput: held.output });
           }

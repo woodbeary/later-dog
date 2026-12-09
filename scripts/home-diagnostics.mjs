@@ -131,18 +131,66 @@ function grouped(entries, keyOf) {
   return [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
 
+export const REPLY_STEPS = [
+  ["message → prompt sent", null, "promptSent"],
+  ["prompt sent → model answered", "promptSent", "modelAnswered"],
+  ["model answered → first text", "modelAnswered", "firstWords"],
+  ["first text → first shown", "firstWords", "firstShown"],
+];
+
+const isSeconds = (value) => typeof value === "number" && Number.isFinite(value);
+
+export function replySteps(fields = {}) {
+  return REPLY_STEPS.map(([, from, to]) => {
+    const start = from === null ? 0 : fields[from];
+    return isSeconds(start) && isSeconds(fields[to]) ? Math.round((fields[to] - start) * 10) / 10 : null;
+  });
+}
+
+function replyGroupLines(label, replies) {
+  const fields = replies.map((entry) => entry.fields ?? {});
+  const failed = fields.filter((field) => field.ok === false).length;
+  const steps = fields.map((field) => replySteps(field));
+  const rows = [
+    ["first shown", spread(fields.map((field) => field.firstShown))],
+    ...REPLY_STEPS.map(([name], index) => [`  ${name}`, spread(steps.map((step) => step[index]))]),
+    ["first words", spread(fields.map((field) => field.firstWords))],
+    ["done", spread(fields.map((field) => field.done))],
+  ];
+  const lines = [`  ${label} (${replies.length}${failed ? `, ${failed} failed` : ""})`];
+  for (const [name, stats] of rows) if (stats || name === "first shown") lines.push(`    ${name.padEnd(32)} ${String(stats?.n ?? 0).padStart(5)}  ${spreadText(stats)}`);
+  const held = fields.filter((field) => field.holdsBeforeText > 0);
+  const tooled = fields.filter((field) => field.toolsBeforeText > 0).length;
+  if (held.length || tooled) {
+    const why = grouped(held, (field) => String(field.holdWhy ?? "?")).map(([reason, list]) => `${reason} ${list.length}`).join(", ");
+    lines.push(`    before any text: ${tooled} with tools, ${held.length} held${why ? ` (${why})` : ""}`);
+  }
+  const prompt = spread(fields.map((field) => field.promptTokens));
+  const shares = fields.filter((field) => field.inputTokens > 0 && isSeconds(field.cacheRead)).map((field) => field.cacheRead / field.inputTokens);
+  if (prompt || shares.length) {
+    const share = spread(shares);
+    lines.push(`    prompt ${prompt ? `${Math.round(prompt.p50)} tokens p50` : "not counted"}, cache read ${share ? `${Math.round(share.p50 * 100)}% of input p50, ${Math.round(percentile([...shares].sort((a, b) => a - b), 0.1) * 100)}% at the low end` : "not counted"}`);
+  }
+  return lines;
+}
+
+const engineStart = (fields = {}) => fields.warm === true ? "warm engine" : fields.warm === false ? "cold engine" : "engine start not marked";
+const modelSetting = (fields = {}) => [fields.engine ?? "?", fields.model, fields.effort ? `Thinking ${fields.effort}` : null].filter(Boolean).join(" · ");
+
+export function replyReport(list) {
+  const lines = [`replies (${list.length}): seconds from the message, p50 / p90 / max; each reply's four steps add up to its first shown`];
+  lines.push(...replyGroupLines("all", list));
+  for (const [label, replies] of grouped(list, (entry) => engineStart(entry.fields))) lines.push(...replyGroupLines(label, replies));
+  for (const [label, replies] of grouped(list, (entry) => modelSetting(entry.fields))) lines.push(...replyGroupLines(label, replies));
+  return lines;
+}
+
 export function timingReport(entries) {
   const lines = [];
   for (const [kind, list] of grouped(entries, (entry) => entry.kind)) {
     if (lines.length) lines.push("");
     if (kind === "timing.reply") {
-      lines.push(`replies (${list.length}): seconds from the message, p50 / p90 / max`);
-      for (const [engine, replies] of grouped(list, (entry) => [entry.fields?.engine ?? "?", entry.fields?.model].filter(Boolean).join(" · "))) {
-        const failed = replies.filter((entry) => entry.fields?.ok === false).length;
-        const first = spread(replies.map((entry) => entry.fields?.firstWords));
-        const done = spread(replies.map((entry) => entry.fields?.done));
-        lines.push(`  ${engine.padEnd(32)} ${String(replies.length).padStart(5)}  first words ${spreadText(first)}  done ${spreadText(done)}${failed ? `  failed ${failed}` : ""}`);
-      }
+      lines.push(...replyReport(list));
       continue;
     }
     lines.push(`${kind.replace(/^timing\./, "")} (${list.length}): seconds per step, p50 / p90 / max`);
