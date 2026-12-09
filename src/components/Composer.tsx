@@ -807,7 +807,7 @@ export function Composer({
     const name = pastedTextFileName(attachments);
     const attachment = pasteAttachment(pasted, name);
     if (attachment.size > FILE_MAX_BYTES) {
-      dispatch({ type: "reportError", error: null, pane: errorPane, line: "Pasted text is bigger than 25 MB." });
+      dispatch({ type: "reportError", error: null, pane: errorPane, line: `Pasted text is bigger than ${FILE_MAX_BYTES / 1024 / 1024} MB.` });
       return;
     }
     const start = e.currentTarget.selectionStart;

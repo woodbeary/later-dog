@@ -12,6 +12,7 @@ import {
   messageFileRoots,
   messageImageTargetAt,
   messageReferencesFile,
+  mimeFor,
   listMessageFolder,
   messageFolderEntryName,
   openMessageFile,
@@ -402,5 +403,17 @@ describe("message-linked files", () => {
     expect(messageFileDownloadName("Quarterly report.pdf", "4e8d.pdf")).toBe("Quarterly report.pdf");
     expect(messageFileDownloadName("setup.exe", "4e8d.pdf")).toBe("setup.pdf");
     expect(messageFileDownloadName("preview.jpg", "4e8d.png")).toBe("preview.png");
+  });
+});
+
+describe("mimeFor", () => {
+  it("names archives by their own types, so a shared zip downloads as a zip", () => {
+    expect(mimeFor("/data/attachments/research.zip")).toBe("application/zip");
+    expect(mimeFor("/data/attachments/photos.7z")).toBe("application/x-7z-compressed");
+    expect(mimeFor("/data/attachments/old.rar")).toBe("application/vnd.rar");
+    expect(mimeFor("/data/attachments/site.tar")).toBe("application/x-tar");
+    expect(mimeFor("/data/attachments/site.tar.gz")).toBe("application/gzip");
+    expect(mimeFor("/data/attachments/site.tgz")).toBe("application/gzip");
+    expect(mimeFor("/data/attachments/tool.exe")).toBe("application/octet-stream");
   });
 });

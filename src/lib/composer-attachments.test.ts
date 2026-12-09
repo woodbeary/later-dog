@@ -9,6 +9,7 @@ import {
   clipboardImageFiles,
   composeMessage,
   documentMime,
+  FILE_MAX_BYTES,
   fileAttachment,
   fileAttachmentFromFile,
   handoffAttachmentImagePreview,
@@ -487,7 +488,7 @@ describe("private document intake", () => {
   it("rejects oversized audio before uploading", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
     try {
-      const file = new File([new Uint8Array(25 * 1024 * 1024 + 1)], "large.opus", { type: "audio/opus" });
+      const file = new File([new Uint8Array(FILE_MAX_BYTES + 1)], "large.opus", { type: "audio/opus" });
       await expect(fileAttachmentFromFile(file)).rejects.toMatchObject({ status: 413 });
       expect(fetch).not.toHaveBeenCalled();
     } finally {
@@ -498,7 +499,26 @@ describe("private document intake", () => {
   it("recognises supported documents by declared mime or filename", () => {
     expect(documentMime({ name: "notes.bin", type: "text/markdown; charset=utf-8" })).toBe("text/markdown");
     expect(documentMime({ name: "REPORT.PDF", type: "" })).toBe("application/pdf");
-    expect(documentMime({ name: "archive.zip", type: "application/zip" })).toBeNull();
+    expect(documentMime({ name: "archive.zip", type: "application/zip" })).toBe("application/zip");
+    expect(documentMime({ name: "archive.zip", type: "application/x-zip-compressed" })).toBe("application/zip");
+    expect(documentMime({ name: "archive.zip", type: "" })).toBe("application/zip");
+    expect(documentMime({ name: "backup.tgz", type: "application/x-compressed" })).toBe("application/gzip");
+    expect(documentMime({ name: "photos.7z", type: "" })).toBe("application/x-7z-compressed");
+    expect(documentMime({ name: "program.exe", type: "application/x-msdownload" })).toBeNull();
+  });
+
+  it("uploads a 55 MB zip, which the old 25 MB cap refused", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      path: "/private/attachments/research.zip", name: "Research.zip", bytes: 55 * 1024 * 1024,
+    }), { status: 201, headers: { "content-type": "application/json" } }));
+    try {
+      const file = new File([new Uint8Array(55 * 1024 * 1024)], "Research.zip", { type: "application/x-zip-compressed" });
+      await expect(fileAttachmentFromFile(file)).resolves.toMatchObject({ kind: "file", name: "Research.zip", size: 55 * 1024 * 1024 });
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/files\?name=Research\.zip&/),
+        expect.objectContaining({ method: "POST", body: file, headers: { "content-type": "application/zip" } }));
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   it("uses the server path and safe name returned by the private store", async () => {
