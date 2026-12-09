@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
 import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
-import { GATE_LINE, SETUP_EXITS, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, machineUnits, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict } from "./remote-gate.mjs";
+import { GATE_LINE, PATIENCE_MS, SETUP_EXITS, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, machineUnits, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict, retryAfterMs, waitForTicket } from "./remote-gate.mjs";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -238,6 +238,65 @@ describe("remote merge gate", () => {
     for (let i = 0; i < 100 && !existsSync(join(logs, "00c0ffef.exit")); i++) await new Promise((resolve) => setTimeout(resolve, 50));
     expect(readFileSync(join(logs, "00c0ffef.exit"), "utf8").trim()).toBe("0");
     expect(readFileSync(join(logs, "00c0ffef.log"), "utf8")).toBe("from a heredoc\n");
+  });
+
+  function standInLine(answers: Array<() => Response>) {
+    let clock = 0;
+    const slept: number[] = [];
+    const asked: string[] = [];
+    const fetcher = (async (url: string, init: { method: string }) => {
+      asked.push(`${init.method} ${url.replace("https://computers.invalid/v1", "")}`);
+      const next = answers.shift();
+      if (!next) throw new Error("the stand-in line has no more answers");
+      return next();
+    }) as never;
+    const sleep = async (ms: number) => { slept.push(ms); clock += ms; };
+    const now = () => clock;
+    const said: string[] = [];
+    const call = client({ base: "https://computers.invalid/v1", key: "ldc_test" }, fetcher, { sleep, now });
+    return { call, sleep, now, said, slept, asked, say: (line: string) => said.push(line) };
+  }
+  const json = (status: number, value: unknown, headers: Record<string, string> = {}) => () => new Response(JSON.stringify(value), { status, headers });
+  const busy = (headers: Record<string, string> = {}) => json(429, { error: { code: "rate_limited", message: "Too many requests from this network. Wait a minute, then try again." } }, headers);
+  const queued = json(201, { ticket: { id: "tkt_a", state: "queued", place: 3 } });
+  const admitted = json(200, { ticket: { id: "tkt_a", state: "admitted", machine: { id: "cmp_m" } } });
+
+  it("keeps its place in the line when a poll is refused twice, and goes on to its machine", async () => {
+    const line = standInLine([queued, busy({ "retry-after": "7" }), busy(), admitted]);
+    const part = { part: 2, thread: "gate:r:2" } as { part: number; thread: string; ticket?: string };
+    const ticket = await waitForTicket(part, line);
+    expect(ticket).toEqual({ id: "tkt_a", state: "admitted", machine: { id: "cmp_m" } });
+    expect(part.ticket).toBe("tkt_a");
+    expect(line.asked).toEqual(["POST /task-line/tickets", ...Array(3).fill("GET /task-line/tickets/tkt_a?wait=20")]);
+    expect(line.slept.slice(0, 2)).toEqual([7000, 10_000]);
+    expect(line.said).toContain("[part 2] the task line is busy, asking again in 7 s");
+    expect(line.said).toContain("[part 2] the task line is busy, asking again in 10 s");
+  });
+
+  it("waits out a refused request for a ticket instead of failing the part", async () => {
+    const line = standInLine([busy({ "retry-after": "60" }), busy(), admitted]);
+    const ticket = await waitForTicket({ part: 1, thread: "gate:r:1" }, line);
+    expect(ticket).toMatchObject({ state: "admitted" });
+    expect(line.said[0]).toBe("[part 1] the task line is busy, asking again in 60 s");
+  });
+
+  it("calls a ticket the line no longer has lost, as before", async () => {
+    const line = standInLine([queued, json(404, { error: { code: "not_found" } })]);
+    expect(await waitForTicket({ part: 3, thread: "gate:r:3" }, line)).toEqual({ problem: "its ticket was lost: HTTP 404" });
+  });
+
+  it("gives up on a refused poll only once its patience runs out", async () => {
+    const answers = [queued, ...Array(40).fill(busy())];
+    const line = standInLine(answers);
+    expect(await waitForTicket({ part: 4, thread: "gate:r:4" }, line)).toEqual({ problem: "its ticket was lost: HTTP 429" });
+    expect(line.slept.reduce((sum, ms) => sum + ms, 0)).toBe(PATIENCE_MS);
+  });
+
+  it("reads Retry-After in seconds and otherwise waits a little longer each time", () => {
+    expect(retryAfterMs("12", 1)).toBe(12_000);
+    expect(retryAfterMs(null, 1)).toBe(5_000);
+    expect(retryAfterMs(null, 3)).toBe(15_000);
+    expect(retryAfterMs("soon", 2)).toBe(10_000);
   });
 
   it("gives a part's machine back as soon as the part ends, once", async () => {

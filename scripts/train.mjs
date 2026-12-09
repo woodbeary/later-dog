@@ -13,16 +13,37 @@ export const KEPT_BRANCHES = new Set(["main", ...FOLLOWERS]);
 export const MERGED_WAIT_MS = 120_000;
 export const SERVER_TYPECHECK_HEAP = "--max-old-space-size=4096";
 
-export const USAGE = `usage: pnpm train <pull request numbers>
+export const USAGE = `usage: pnpm train <pull request numbers> [--trailer "Token: value"]...
 
 Builds the pull requests' heads on top of origin/main in a worktree under ${BUILD_DIR_ENV} (default ${DEFAULT_BUILD_DIR}),
 typechecks it, runs pnpm gate --remote on it, and lands it on main, then dev and staging, only on a PASS for that exact head
-with origin/main unmoved.`;
+with origin/main unmoved.
+
+--trailer "Token: value"  adds a git trailer, such as who ran the train, to every merge commit the train makes; repeatable.`;
+
+const TRAILER_LINE = /^[A-Za-z0-9-]+: *[^\s][^\r\n]*$/;
 
 export function parseArgs(argv) {
-  const prs = argv.map((value) => (/^#?\d+$/.test(value) ? Number(value.replace("#", "")) : NaN));
+  const numbers = [];
+  const trailers = [];
+  for (let at = 0; at < argv.length; at += 1) {
+    if (argv[at] !== "--trailer") {
+      numbers.push(argv[at]);
+      continue;
+    }
+    const line = argv[at + 1];
+    if (line === undefined) return `--trailer needs a line\n\n${USAGE}`;
+    if (!TRAILER_LINE.test(line)) return `not a git trailer: ${JSON.stringify(line)} (want one line "Token: value", the token letters, digits and hyphens)\n\n${USAGE}`;
+    trailers.push(line);
+    at += 1;
+  }
+  const prs = numbers.map((value) => (/^#?\d+$/.test(value) ? Number(value.replace("#", "")) : NaN));
   if (!prs.length || prs.some((pr) => !Number.isInteger(pr))) return USAGE;
-  return { prs: [...new Set(prs)] };
+  return { prs: [...new Set(prs)], trailers };
+}
+
+export function withTrailers(message, trailers = []) {
+  return trailers.length ? `${message}\n\n${trailers.join("\n")}` : message;
 }
 
 export function trainBranch(prs, at = new Date()) {
@@ -38,8 +59,8 @@ export function judgeGate(results, { head, main }) {
   return why.length ? { ok: false, why } : { ok: true };
 }
 
-export function mergeMessage(prs, results) {
-  return `Merge ${prs.map((pr) => `#${pr}`).join(", ")} (remote full gate ${results.run} on ${results.branchHead.slice(0, 9)} with main: VERDICT PASS)`;
+export function mergeMessage(prs, results, trailers = []) {
+  return withTrailers(`Merge ${prs.map((pr) => `#${pr}`).join(", ")} (remote full gate ${results.run} on ${results.branchHead.slice(0, 9)} with main: VERDICT PASS)`, trailers);
 }
 
 export function gitIn(cwd) {
@@ -111,7 +132,7 @@ async function mergedOnGitHub(number, { now = Date.now, wait = (ms) => new Promi
   return false;
 }
 
-export async function train({ prs, log }) {
+export async function train({ prs, trailers = [], log }) {
   const git = gitIn(root);
   await git("fetch", "--quiet", "origin", "main");
   const main = await git("rev-parse", "origin/main");
@@ -127,7 +148,7 @@ export async function train({ prs, log }) {
   try {
     for (const pr of pulls) {
       try {
-        await inTrain("-c", "user.name=later.dog train", "-c", "user.email=train@later.dog", "merge", "--no-ff", "--no-edit", "-m", `Merge #${pr.number} ${pr.title}`, pr.headRefOid);
+        await inTrain("-c", "user.name=later.dog train", "-c", "user.email=train@later.dog", "merge", "--no-ff", "--no-edit", "-m", withTrailers(`Merge #${pr.number} ${pr.title}`, trailers), pr.headRefOid);
       } catch {
         await inTrain("merge", "--abort").catch(() => {});
         throw new Error(`not merged: #${pr.number} (${pr.headRefName}) conflicts with main or with the pull requests before it`);
@@ -148,7 +169,7 @@ export async function train({ prs, log }) {
     const now = (await git("ls-remote", "origin", "refs/heads/main")).split(/\s+/)[0];
     const judged = judgeGate(results, { head, main: now });
     if (!judged.ok) throw new Error(`not merged: ${judged.why.join("; ")}`);
-    const { merge } = await land({ git: inTrain, head, main: now, message: mergeMessage(prs, results), log });
+    const { merge } = await land({ git: inTrain, head, main: now, message: mergeMessage(prs, results, trailers), log });
     for (const pr of pulls) {
       if (!await mergedOnGitHub(pr.number)) {
         log(`#${pr.number} does not show as merged yet; its branch ${pr.headRefName} stays`);

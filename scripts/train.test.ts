@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { gitIn, judgeGate, land, mergeMessage, parseArgs, trainBranch } from "./train.mjs";
+import { gitIn, judgeGate, land, mergeMessage, parseArgs, trainBranch, withTrailers } from "./train.mjs";
 
 const head = "1".repeat(40);
 const main = "2".repeat(40);
@@ -39,10 +39,29 @@ describe("judging the gate before a merge", () => {
   });
 
   it("reads pull request numbers and names the train branch by time and numbers", () => {
-    expect(parseArgs(["490", "#491", "490"])).toEqual({ prs: [490, 491] });
+    expect(parseArgs(["490", "#491", "490"])).toEqual({ prs: [490, 491], trailers: [] });
     expect(typeof parseArgs([])).toBe("string");
     expect(typeof parseArgs(["main"])).toBe("string");
     expect(trainBranch([490, 491], new Date("2026-12-08T23:05:00Z"))).toBe("claude/train-20261208-2305-490-491");
+  });
+
+  it("reads repeated trailers in order beside the numbers", () => {
+    expect(parseArgs(["--trailer", "Run-By: dog heloc", "490", "--trailer", "Engine: codex 0.154"])).toEqual({ prs: [490], trailers: ["Run-By: dog heloc", "Engine: codex 0.154"] });
+  });
+
+  it("refuses a line that is not a git trailer and names it", () => {
+    for (const bad of ["Run By: dog", "Run-By:", "Run-By:   ", "no colon", "Run-By: one\ntwo"]) {
+      const refused = parseArgs(["490", "--trailer", bad]);
+      expect(typeof refused).toBe("string");
+      expect(refused).toContain(JSON.stringify(bad));
+    }
+    expect(typeof parseArgs(["490", "--trailer"])).toBe("string");
+  });
+
+  it("leaves messages unchanged without trailers and appends them after one blank line", () => {
+    expect(mergeMessage([490], gateResults("PASS"), [])).toBe(mergeMessage([490], gateResults("PASS")));
+    expect(withTrailers("Merge #490 title")).toBe("Merge #490 title");
+    expect(withTrailers("Merge #490 title", ["A: 1", "B-2: two"])).toBe("Merge #490 title\n\nA: 1\nB-2: two");
   });
 });
 
@@ -97,6 +116,24 @@ describe("landing a gated train", () => {
     expect(landed.moved).toEqual(["dev"]);
     expect(run(origin, "rev-parse", "staging")).toBe(moved);
     expect(lines).toContain(`staging has commits main does not; it stays at ${moved}`);
+  });
+
+  it("lands a merge commit whose message ends with the trailers git reads back", async () => {
+    const { origin, work, first, trainHead, run } = repositories();
+    const trailers = ["Run-By: dog heloc", "Engine: codex 0.154"];
+    const message = mergeMessage([1], gateResults("PASS"), trailers);
+    const { merge } = await land({ git: gitIn(work), head: trainHead, main: first, message, log: () => {} });
+    const landed = run(origin, "log", "-1", "--format=%B", merge);
+    expect(landed).toBe(message);
+    expect(landed.endsWith("\n\nRun-By: dog heloc\nEngine: codex 0.154")).toBe(true);
+    expect(execFileSync("git", ["interpret-trailers", "--parse"], { input: `${landed}\n`, encoding: "utf8" }).trim().split("\n")).toEqual(trailers);
+  });
+
+  it("lands the message unchanged without trailers", async () => {
+    const { origin, work, first, trainHead, run } = repositories();
+    const message = mergeMessage([1], gateResults("PASS"));
+    const { merge } = await land({ git: gitIn(work), head: trainHead, main: first, message, log: () => {} });
+    expect(run(origin, "log", "-1", "--format=%B", merge)).toBe("Merge #1 (remote full gate f99ec0aa on 111111111 with main: VERDICT PASS)");
   });
 
   it("refuses a train that does not hold main", async () => {

@@ -84,6 +84,29 @@ describe("server code pushed to a test home", () => {
     expect(logs).toEqual([`pushed server code ${bad.hash.slice(0, 12)} stopped before it first answered here, so it is not started again; push a fixed bundle`]);
   });
 
+  it("does not start again the code it went back to when the pointer goes back to it", async () => {
+    const good = bundle({ "cloud-home-start.js": "good" });
+    const bad = bundle({ "cloud-home-start.js": "crashes" });
+    let pointer = good.hash;
+    const failed = new Set<string>();
+    const switched: string[] = [];
+    const watcher = devCodeWatcher({
+      store: { devCode: async () => ({ hash: pointer }), devBundle: async (hash: string) => (hash === good.hash ? good : bad).bytes },
+      base: image(), root: mkdtempSync(join(tmpdir(), "w-")), log: () => {},
+      onCode: async (next: { hash: string }) => { switched.push(next.hash); },
+      refuse: (hash: string) => failed.has(hash),
+    });
+    await watcher.first();
+    pointer = bad.hash;
+    expect(await watcher.tick()).toBe(true);
+    failed.add(bad.hash);
+    watcher.running(good.hash);
+    expect(await watcher.tick()).toBe(false);
+    pointer = good.hash;
+    expect(await watcher.tick()).toBe(false);
+    expect(switched).toEqual([bad.hash]);
+  });
+
   function pushedHome(count: number) {
     const pushes = Array.from({ length: count }, (_, i) => bundle({ "cloud-home-start.js": `code ${i + 1}` }));
     const state = { pointer: pushes[0]!.hash as string | null, when: undefined as "away" | undefined, quiet: false, away: true, clock: 1_000, logs: [] as string[], switched: [] as string[], held: [] as string[], accept: true };
