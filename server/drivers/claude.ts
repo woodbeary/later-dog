@@ -1213,6 +1213,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!s || s.helpers.running()) return;
       warmEngines.rest(s, {
         pid: s.child.pid,
+        onHome: !(s.child instanceof EngineProcess),
         idleMs: onPool(threadId) ? POOL_WARM_MS : placedThreads.has(threadId) ? keepWarm.idleMs(threadId, sessionIdlePolicy("CLAUDE").idleMs) : SESSION_IDLE_MS,
         close: (why) => { if (sessions.get(threadId) === s) closeSession(threadId, why); },
       });
@@ -1586,6 +1587,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           appendNative(threadId, { dir: "out", source: "claude.session", msg: turn.sessionReset ? { close: "context reset" } : { changed } });
           const servers = changed.includes("mcpServers") ? toolServerChanges(live.argsParts.mcpServers, argsParts.mcpServers) : "";
           const groups = changed.includes("system") ? promptChanges(live.argsParts.system, argsParts.system) : "";
+          replyTiming.restarted(threadId, turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}`);
           notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} restarts: ${turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}${groups ? ` (instructions: ${groups})` : ""}${servers ? ` (tools: ${servers})` : ""}`}`);
           await warmEngines.retire(ownershipKey(threadId), live);
           checkStart();

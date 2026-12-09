@@ -544,7 +544,8 @@ import { armSyncTripwire, onMountedSyncCall } from "./laterdog/sync-tripwire.ts"
 import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-thread.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { prepareTurnFolders } from "./laterdog/turn-folders.ts";
-import { knownMemory, quickMemorySnapshot } from "./laterdog/memory-prompt-snapshot.ts";
+import { homeAvailableBytes } from "./laterdog/home-memory.ts";
+import { knownMemory, promptMemory } from "./laterdog/memory-prompt-snapshot.ts";
 import { SearchUnavailable } from "./message-search-worker.ts";
 import {
   beginMemoryTurnInBackground,
@@ -999,7 +1000,7 @@ import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logi
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { keeperSaw } from "./laterdog/sign-in-rests.ts";
-import { accountSignedIn } from "./laterdog/account-signed-in.ts";
+import { accountSignedIn, withSignInReading } from "./laterdog/account-signed-in.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
 import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
 import { engineAnswer } from "./laterdog/person-denied.ts";
@@ -1703,8 +1704,8 @@ accountKeeper.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
   keeperSaw(accountBattery, accountKeeper.status().find((status) => status.instanceId === instanceId));
   accountBattery.noteReadings(batteryAccounts());
+  configBroadcasts.soon("config");
 });
-if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
 registerNativeBinDir();
 
@@ -2605,7 +2606,7 @@ function lastKnownMemory(botId: string): ReadonlyMap<string, string> {
 }
 
 async function memoryDocsSoon(botId: string, read: Promise<ReadonlyMap<string, string> | null>): Promise<ReadonlyMap<string, string> | null> {
-  return await quickMemorySnapshot(read, lastKnownMemory(botId)) ?? await memoryDocsWithin(read);
+  return promptMemory(read, lastKnownMemory(botId)) ?? await memoryDocsWithin(read);
 }
 
 function withRecalled(recalled: string, text: string): string {
@@ -10935,7 +10936,7 @@ async function startTurn(
       turnPhases.mark(threadId, "computer and prompt");
       if (memoryHead) {
         const head = memoryHead;
-        memoryDocs = await quickMemorySnapshot(head, lastKnownMemory(bot.id))
+        memoryDocs = promptMemory(head, lastKnownMemory(bot.id))
           ?? (promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, head)
           : await Promise.race([head, new Promise<null>((resolve) => setTimeout(() => resolve(null), MOUNTED_FOLDER_ANSWER_MS).unref())]));
         turnPhases.mark(threadId, "memory snapshot wait");
@@ -15133,7 +15134,9 @@ async function describeInstances() {
   void retryRemovedEngineMove();
   void giveFirstEngine();
   return (await registry.describe()).map((listed) => {
-    const instance = CLOUD_HOME ? withHandedOverEmail(DATA_DIR, listed) : listed;
+    const instance = withSignInReading(CLOUD_HOME ? withHandedOverEmail(DATA_DIR, listed) : listed, {
+      refreshFoundSignedOut: claudeSignInRefresh.signedOut(listed.instanceId), keeperFoundSignedOut: accountKeeper.signedOut(listed.instanceId),
+    });
     const entry = configs[instance.instanceId];
     const described = {
       ...instance,
@@ -24059,7 +24062,7 @@ function cloudStorage() {
   const disk = diskUse(DATA_DIR);
   return {
     disk: disk ? { totalBytes: disk.totalBytes, freeBytes: disk.freeBytes } : null,
-    memory: { totalBytes: totalmem(), availableBytes: process.availableMemory() },
+    memory: { totalBytes: totalmem(), availableBytes: homeAvailableBytes() },
     low: isLowDisk(disk),
     warning: homeUpkeep?.warning() ?? null,
     archive: logArchive?.status() ?? { enabled: false },
@@ -24145,6 +24148,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   companyRuntimeReady();
   void connectedRepositories.refresh();
   console.log(`later.dog server on http://127.0.0.1:${PORT}`);
+  if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
   await reconcileQueueObjects().catch((error) => console.warn(`[object queue] restore failed: ${(error as Error).message}`));
   if (companyShutdown) return;
   const leftoverTurns = inflightTurns.takeLeftovers();

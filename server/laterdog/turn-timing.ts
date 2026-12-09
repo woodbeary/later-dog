@@ -30,6 +30,7 @@ interface Timing {
   toolsBeforeText: number;
   holdsBeforeText: number;
   holdWhy?: string;
+  restart?: string;
   promptTokens?: number;
   usage?: { input: number; cachedInput?: number; cachedWrite?: number };
 }
@@ -50,6 +51,7 @@ function replyFields(timing: Timing, event: Extract<RuntimeEvent, { type: "turn.
     toolsBeforeText: timing.toolsBeforeText,
     holdsBeforeText: timing.holdsBeforeText,
     holdWhy: timing.holdWhy ?? null,
+    restart: timing.restart ?? null,
     started: at(timing.started),
     promptSent: at(timing.promptSent),
     engineReady: at(timing.engineReady),
@@ -98,6 +100,10 @@ export function createTurnTiming(options: { log: (line: string) => void; now?: (
       if (!timing || timing.firstWords !== undefined) return;
       timing.holdsBeforeText += 1;
       timing.holdWhy ??= why;
+    },
+    restarted(threadId: string, why: string): void {
+      const timing = turns.get(threadId);
+      if (timing && timing.promptSent === undefined) timing.restart = why.slice(0, 80);
     },
     shown(threadId: string): void {
       const timing = turns.get(threadId);

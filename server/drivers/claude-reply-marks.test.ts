@@ -99,3 +99,13 @@ it("marks a reply that starts with a tool the same way and counts the tool as be
   expect(fields).toMatchObject({ warm: false, toolsBeforeText: 1, tools: 1, ok: true });
   for (const field of ["promptSent", "engineReady", "modelAnswered", "firstWords"]) expect(typeof fields![field]).toBe("number");
 });
+
+it("names what changed when a reply had to restart its engine, and nothing on a reply that did not", async () => {
+  const first = await reply("t-restart", "one", "high");
+  const restarted = await reply("t-restart", "two", "low");
+  const kept = await reply("t-restart", "three", "low");
+  expect(first).toMatchObject({ restart: null, warm: false });
+  expect(String(restarted!.restart)).toMatch(/^changed /);
+  expect(restarted).toMatchObject({ warm: false });
+  expect(kept).toMatchObject({ restart: null, warm: true });
+});

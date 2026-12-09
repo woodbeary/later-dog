@@ -490,6 +490,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         if (!session) return;
         warmEngines.rest(session, {
           pid: session.child.pid,
+          onHome: true,
           idleMs: SESSION_IDLE_MS,
           close: (why) => { if (sessions.get(threadId) === session) closeSession(threadId, why); },
         });
