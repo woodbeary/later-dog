@@ -3018,7 +3018,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     }
     expect(recorder.events.filter((event) => event.type === "turn.completed" && event.turnId === running.turnId)).toHaveLength(1);
     expect(recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([
-      expect.objectContaining({ message: leftoverProgramsNotice("Claude Code") }),
+      expect.objectContaining({ message: leftoverProgramsNotice("Claude Code"), leftRunning: { engine: "Claude Code", group: expect.any(Number) } }),
     ]);
     expect(recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
 

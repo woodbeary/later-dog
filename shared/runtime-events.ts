@@ -47,6 +47,11 @@ export type CompactionEvent =
       postTokens?: number;
     };
 
+export interface EngineLeftRunning {
+  engine: string;
+  group?: number;
+}
+
 export interface EngineForkPoint {
   session: string;
   at: string;
@@ -141,7 +146,7 @@ export type RuntimeEvent = RuntimeEventBase &
         type: "runtime.error"; message: string; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; cause?: string;
         quota?: { resetsAt?: string; kind?: string; scope?: "model" };
       }
-    | { type: "runtime.notice"; message: string }
+    | { type: "runtime.notice"; message: string; leftRunning?: EngineLeftRunning }
     | { type: "model.changed"; from: string; to: string; cause: "safeguards" | "unavailable"; scope?: string }
     | { type: "helper.updated"; helper: Helper }
     | { type: "native.observed"; observation: NativeObservation }
