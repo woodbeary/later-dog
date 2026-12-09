@@ -175,5 +175,7 @@ describe("the release watch", () => {
     expect(seen.every((call) => call.authorization === "Health hr_key" && call.url.startsWith("https://home.example/api/"))).toBe(true);
     const down = homeReader({ url: "https://home.example", key: "k", fetchImpl: (async () => new Response("no", { status: 502 })) as never });
     expect(await down.health()).toBeNull();
+    const unkeyed = homeReader({ url: "https://home.example", key: "k", fetchImpl: (async () => new Response(JSON.stringify({ app: "laterdog" }))) as never });
+    expect(await unkeyed.health()).toBeNull();
   });
 });

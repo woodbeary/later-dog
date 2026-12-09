@@ -16,7 +16,8 @@ export function homeReader({ url, key, fetchImpl = fetch }) {
   return {
     async health() {
       try {
-        return runningCode(JSON.parse(await readHome(home, "/api/health", new URLSearchParams(), fetchImpl)));
+        const running = runningCode(JSON.parse(await readHome(home, "/api/health", new URLSearchParams(), fetchImpl)));
+        return running.pid === null ? null : running;
       } catch {
         return null;
       }
