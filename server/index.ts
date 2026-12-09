@@ -131,6 +131,7 @@ import { PHONE_NOT_YOURS, PhoneDesk, phoneWants, type PhoneJob, type PhoneOwner 
 import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from "./routes/phone-desk.ts";
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
+import { createHealthReader, createHealthReaderKeyRoutes } from "./laterdog/health-reader.ts";
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning } from "./laterdog/left-running.ts";
 import { noticeRow } from "./laterdog/engine-left-running.ts";
@@ -15823,6 +15824,8 @@ ROUTES.push(createPhonePushRoutes({ push: phonePush }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
 ROUTES.push(createPhoneCrashRoutes({ crashes: new PhoneCrashes(join(DATA_DIR, "phone-crashes.json")), log: (line) => console.log(line) }));
 ROUTES.push(createDiagnosticsRoutes({ dir: () => DATA_DIR, log: (line) => console.log(line) }));
+const healthReader = createHealthReader({ dir: () => (CLOUD_HOME ? DATA_DIR : null), health: async () => ({ pid: process.pid, ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}) }) });
+ROUTES.push(createHealthReaderKeyRoutes({ dir: () => (CLOUD_HOME ? DATA_DIR : null) }));
 ROUTES.push(createPhonePerformanceRoutes(new PhonePerformance(join(DATA_DIR, "phone-perf.json"))));
 INTERNAL_ROUTES.push(createPhoneToolRoute({
   enabled: phoneToolsEnabled,
@@ -16575,6 +16578,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         res.setHeader("set-cookie", serializeSessionCookie(SESSION_COOKIE, presented, { secure, maxAgeSeconds: cookieMaxAgeSeconds(gate.auth.session) }));
       }
     }
+    if (!gate.auth && (await healthReader.serve(req, res, method, path, url, json))) return;
     if (method === "GET" && path === "/api/health" && !gate.auth) {
       return json(res, 200, { app: "laterdog" });
     }

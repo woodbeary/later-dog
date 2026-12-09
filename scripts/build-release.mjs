@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { HOME_BUCKET, holdsLiveCode, packServer, POINTER_KEY, uploadBundle } from "./dev-home.mjs";
-import { describePointer, pointerStore, withRemoteBucket } from "./home-pointer.mjs";
+import { describePointer, pointerStore } from "./home-pointer.mjs";
+import { withRemoteBucket } from "./remote-bucket.mjs";
 import { isRepeat, releaseId, releaseLabel, releasePointer } from "./release.mjs";
 
 const exec = promisify(execFile);
