@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { sessionIdlePolicy } from "../drivers/session-idle.ts";
+import { homeAvailableBytes } from "./home-memory.ts";
 
 export interface MemoryGauge {
   availableBytes(): number;
@@ -9,6 +10,7 @@ export type EnginePriority = (pid: number, resting: boolean) => void;
 
 export interface RestingEngine {
   pid: number | undefined;
+  onHome: boolean;
   idleMs: number | null;
   close: (why: string) => void;
 }
@@ -39,7 +41,7 @@ export const RESERVE_BYTES = 1024 ** 3;
 const CHECK_EVERY_MS = 5_000;
 
 export const linuxMemory: MemoryGauge | null = process.platform === "linux"
-  ? { availableBytes: () => process.availableMemory() }
+  ? { availableBytes: homeAvailableBytes }
   : null;
 
 export const closeRestingFirstOnLinux: EnginePriority = (pid, resting) => {
@@ -88,7 +90,7 @@ export function createWarmEngines({
   const makeRoom = (bytes = 0) => {
     if (!memory || !resting.size) return;
     let short = RESERVE_BYTES + bytes - memory.availableBytes();
-    const longestResting = [...resting.entries()].sort(([, a], [, b]) => a.since - b.since);
+    const longestResting = [...resting.entries()].filter(([, held]) => held.onHome).sort(([, a], [, b]) => a.since - b.since);
     for (const [engine] of longestResting) {
       if (short <= 0) return;
       take(engine)?.close("low memory");
@@ -160,11 +162,11 @@ export function createWarmEngines({
         if (launches.get(key) === request) launches.delete(key);
       }
     },
-    rest(engine, { pid, idleMs, close }) {
+    rest(engine, { pid, onHome, idleMs, close }) {
       take(engine);
       const timer = idleMs === null ? null : setTimeout(() => take(engine)?.close("idle"), idleMs);
       timer?.unref?.();
-      resting.set(engine, { pid, idleMs, close, since: now(), timer });
+      resting.set(engine, { pid, onHome, idleMs, close, since: now(), timer });
       if (pid) priority(pid, true);
       if (memory && !watch) {
         watch = setInterval(() => makeRoom(), checkEveryMs);

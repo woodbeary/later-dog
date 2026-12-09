@@ -1813,6 +1813,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         parked.set(threadId, engine);
         warmEngines.rest(engine, {
           pid: child.pid,
+          onHome: !remote,
           idleMs: remote ? keepWarm.idleMs(threadId, sessionIdlePolicy("CODEX").idleMs) : engineIdleLimit("CODEX"),
           close: (why) => { void engine.close(why); },
         });

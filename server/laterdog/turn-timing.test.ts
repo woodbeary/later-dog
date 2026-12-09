@@ -76,7 +76,7 @@ describe("reply timing", () => {
     timing.event(event({ type: "turn.completed", ok: true, providerInstanceId: "claude-adam" }));
     expect(notes).toEqual([["timing.reply", { threadId: "t1", botId: "heloc", fields: {
       engine: "claudeAgent", model: "claude-opus-5", effort: "medium", warm: false, account: "claude-adam",
-      tools: 1, toolsBeforeText: 0, holdsBeforeText: 0, holdWhy: null,
+      tools: 1, toolsBeforeText: 0, holdsBeforeText: 0, holdWhy: null, restart: null,
       started: 0.2, promptSent: 0.4, engineReady: 2.1, modelAnswered: 3, firstThinking: 3, firstWords: 5.2, firstShown: 6, done: 9, ok: true,
       promptTokens: 24_600, inputTokens: 50_000, cacheRead: 47_000, cacheWrite: 1_200,
     } }]]);
@@ -114,6 +114,16 @@ describe("reply timing", () => {
     timing.mark("t1", "modelAnswered");
     timing.event(event({ type: "turn.completed", ok: false, stopReason: "engine_open_failed" }));
     expect(fields()).toMatchObject({ promptSent: null, engineReady: null, modelAnswered: null, firstShown: null, holdsBeforeText: 0, warm: null, done: 0.7, ok: false, stopReason: "engine_open_failed" });
+  });
+
+  it("keeps why the engine restarted before this prompt, and nothing a restart says after it went out", () => {
+    const { fields, timing } = clocked();
+    timing.asked("t1", "claudeAgent");
+    timing.restarted("t1", "changed system, model");
+    timing.promptSent("t1", { warm: false });
+    timing.restarted("t1", "context reset");
+    timing.event(event({ type: "turn.completed", ok: true }));
+    expect(fields()).toMatchObject({ restart: "changed system, model", warm: false });
   });
 
   it("journals at most the diagnostics journal's 24 fields", () => {

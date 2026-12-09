@@ -8,6 +8,7 @@ import { ensureSections, readSections, changeEmptySection, orderSections } from 
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts";
 import { loosePinRanks, pinnedInOrder, pinRankChange, rankedPins } from "./laterdog/pin-order.ts";
+import { homeAvailableBytes } from "./laterdog/home-memory.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
 import { peerAllowKey, type PeerAction } from "./peer-approval-key.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
@@ -542,7 +543,7 @@ export class Store {
   ) {
     this.roomyCachedThreads = Math.max(1, threadCacheLimits.maxThreads ?? DEFAULT_THREAD_CACHE_MAX_THREADS);
     this.roomyCachedMessages = Math.max(1, threadCacheLimits.maxMessages ?? DEFAULT_THREAD_CACHE_MAX_MESSAGES);
-    this.availableMemory = threadCacheLimits.availableMemory ?? (() => process.availableMemory());
+    this.availableMemory = threadCacheLimits.availableMemory ?? homeAvailableBytes;
     this.defaultSelection = defaultSelection;
     this.completeNewBotSelection = completeNewBotSelection;
     this.driverKindOf = driverKindOf;
