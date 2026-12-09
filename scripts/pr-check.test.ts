@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { GUARD_TESTS, directTests, mentionedPaths, mentioningTests, measuredFrom, withMeasured, duration, importDistances, importedPaths, isRootTest, moduleKeys, parseArgs, planTests, prVerdict, subprojectSteps } from "./pr-check.mjs";
+import { SERVER_CHECK_HEAP } from "./merge-gate.mjs";
+import { GUARD_TESTS, directTests, mentionedPaths, mentioningTests, measuredFrom, withMeasured, duration, importDistances, importedPaths, isRootTest, moduleKeys, parseArgs, planTests, prVerdict, subprojectSteps, typecheckSteps } from "./pr-check.mjs";
 
 const script = fileURLToPath(new URL("./pr-check.mjs", import.meta.url));
 const temporaryDirectories: string[] = [];
@@ -41,6 +42,12 @@ describe("pr-check selection", () => {
     expect(isRootTest("electron/a.node-test.mjs")).toBe(false);
     expect(isRootTest("cloudflare/control-plane/src/a.test.ts")).toBe(false);
     expect(isRootTest("server/a.ts")).toBe(false);
+  });
+
+  it("gives its server typecheck the gate's heap, so a check the gate passes does not run out of memory here", () => {
+    const steps = typecheckSteps([]);
+    expect(steps.find((step) => step.name === "typecheck server")?.env).toEqual({ NODE_OPTIONS: SERVER_CHECK_HEAP });
+    expect(steps.find((step) => step.name === "typecheck app")?.env).toBeUndefined();
   });
 
   it("measures how far each file is from a change through its importers", () => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { RUST_CRATES } from "./native-toolchains.mjs";
-import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, PACKAGE_TYPES, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
+import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, PACKAGE_TYPES, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, runStep, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
 
 const script = fileURLToPath(new URL("./merge-gate.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -83,6 +83,18 @@ describe("merge gate verdict", () => {
     expect(pkg.scripts.lint).toBe("oxlint --deny-warnings .");
     expect(gateSteps()[0].command).toEqual(["sh", "-c", `pnpm exec tsc -b --verbose --force && NODE_OPTIONS=${SERVER_CHECK_HEAP} pnpm exec tsc -p tsconfig.server.json --diagnostics`]);
     expect(gateSteps().find((step) => step.name === "lint")?.command).toEqual(["pnpm", "lint", "--format=json"]);
+  });
+
+  it("hands a step's own environment to its command", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-gate-step-env-"));
+    try {
+      const logFile = join(dir, "step.log");
+      const step = { name: "env", kind: "check", env: { LATERDOG_STEP_PROBE: "carried" }, command: [process.execPath, "-e", "process.stdout.write(process.env.LATERDOG_STEP_PROBE ?? 'missing')"] };
+      expect(await runStep(dir, step, [], logFile, join(dir, "step.json"))).toBe(0);
+      expect(readFileSync(logFile, "utf8")).toBe("carried");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("gives the server check the 4 GB of heap Node gives only machines with 16 GB or more, since it nearly fills the 2.2 GB default", () => {
