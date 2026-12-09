@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gitHub, gitHubToken, judgeStatus } from "./gate-status.mjs";
 import { RESULTS_FILE } from "./remote-gate.mjs";
 import { BUILD_DIR_ENV, DEFAULT_BUILD_DIR, preparePackages, wrapped } from "./release.mjs";
 
@@ -12,12 +13,13 @@ export const FOLLOWERS = ["dev", "staging"];
 export const KEPT_BRANCHES = new Set(["main", ...FOLLOWERS]);
 export const MERGED_WAIT_MS = 120_000;
 export const SERVER_TYPECHECK_HEAP = "--max-old-space-size=4096";
+export const TRAIN_REPOSITORY = "woodbeary/later-dog";
 
 export const USAGE = `usage: pnpm train <pull request numbers> [--trailer "Token: value"]...
 
 Builds the pull requests' heads on top of origin/main in a worktree under ${BUILD_DIR_ENV} (default ${DEFAULT_BUILD_DIR}),
-typechecks it, runs pnpm gate --remote on it, and lands it on main, then dev and staging, only on a PASS for that exact head
-with origin/main unmoved.
+typechecks it, runs pnpm gate --remote on it, and moves main, then dev and staging, to that exact head only when the gate
+passed it with origin/main unmoved and marked it with a gate status on GitHub.
 
 --trailer "Token: value"  adds a git trailer, such as who ran the train, to every merge commit the train makes; repeatable.`;
 
@@ -59,10 +61,6 @@ export function judgeGate(results, { head, main }) {
   return why.length ? { ok: false, why } : { ok: true };
 }
 
-export function mergeMessage(prs, results, trailers = []) {
-  return withTrailers(`Merge ${prs.map((pr) => `#${pr}`).join(", ")} (remote full gate ${results.run} on ${results.branchHead.slice(0, 9)} with main: VERDICT PASS)`, trailers);
-}
-
 export function gitIn(cwd) {
   return async (...args) => (await exec("git", args, { cwd, maxBuffer: 64 << 20 })).stdout.trim();
 }
@@ -76,12 +74,10 @@ async function succeeds(git, ...args) {
   }
 }
 
-export async function land({ git, head, main, message, log }) {
+export async function land({ git, head, main, log }) {
   if (!await succeeds(git, "merge-base", "--is-ancestor", main, head)) throw new Error(`not merged: the train's head ${head} does not hold origin/main ${main}`);
-  const tree = await git("rev-parse", `${head}^{tree}`);
-  const merge = await git("-c", "user.name=later.dog train", "-c", "user.email=train@later.dog", "commit-tree", tree, "-p", main, "-p", head, "-m", message);
-  await git("push", "--no-verify", "origin", `${merge}:refs/heads/main`);
-  log(`main is ${merge}`);
+  await git("push", "--no-verify", "origin", `${head}:refs/heads/main`);
+  log(`main is ${head}, the gated commit itself`);
   const moved = [];
   for (const branch of FOLLOWERS) {
     const tip = (await git("ls-remote", "origin", `refs/heads/${branch}`)).split(/\s+/)[0];
@@ -90,23 +86,19 @@ export async function land({ git, head, main, message, log }) {
       continue;
     }
     await git("fetch", "--quiet", "origin", branch);
-    if (!await succeeds(git, "merge-base", "--is-ancestor", tip, merge)) {
+    if (!await succeeds(git, "merge-base", "--is-ancestor", tip, head)) {
       log(`${branch} has commits main does not; it stays at ${tip}`);
       continue;
     }
-    await git("push", "--no-verify", "origin", `${merge}:refs/heads/${branch}`);
+    await git("push", "--no-verify", "origin", `${head}:refs/heads/${branch}`);
     moved.push(branch);
   }
   if (moved.length) log(`${moved.join(" and ")} fast-forwarded to main`);
-  return { merge, moved };
+  return { merge: head, moved };
 }
 
-async function gh(...args) {
-  return JSON.parse((await exec("gh", args, { cwd: root, maxBuffer: 16 << 20 })).stdout);
-}
-
-async function pullRequest(git, number) {
-  const pr = await gh("pr", "view", String(number), "--json", "number,title,state,baseRefName,headRefName,headRefOid,isCrossRepository");
+async function pullRequest(git, github, number) {
+  const pr = await github.pull(number);
   if (pr.state !== "OPEN") throw new Error(`#${number} is ${pr.state.toLowerCase()}, not open`);
   if (pr.baseRefName !== "main") throw new Error(`#${number} is for ${pr.baseRefName}, not main`);
   await git("fetch", "--quiet", "origin", `pull/${number}/head`);
@@ -123,21 +115,27 @@ function gate(cwd, branch, logs) {
   });
 }
 
-async function mergedOnGitHub(number, { now = Date.now, wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+async function mergedOnGitHub(github, number, { now = Date.now, wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
   const until = now() + MERGED_WAIT_MS;
   while (now() < until) {
-    if ((await gh("pr", "view", String(number), "--json", "state")).state === "MERGED") return true;
+    if ((await github.pull(number)).state === "MERGED") return true;
     await wait(5_000);
   }
   return false;
 }
 
-export async function train({ prs, trailers = [], log }) {
+export function trainGitHub(env = process.env) {
+  const token = gitHubToken(env);
+  if (!token) throw new Error("no GitHub credential: set GH_TOKEN, or sign gh in");
+  return gitHub({ token, repository: TRAIN_REPOSITORY });
+}
+
+export async function train({ prs, trailers = [], log, github = trainGitHub() }) {
   const git = gitIn(root);
   await git("fetch", "--quiet", "origin", "main");
   const main = await git("rev-parse", "origin/main");
   const pulls = [];
-  for (const number of prs) pulls.push(await pullRequest(git, number));
+  for (const number of prs) pulls.push(await pullRequest(git, github, number));
   const branch = trainBranch(prs);
   const base = join(process.env[BUILD_DIR_ENV] ?? DEFAULT_BUILD_DIR, "trains");
   const dir = join(base, branch.replace(/\//g, "-"));
@@ -169,9 +167,11 @@ export async function train({ prs, trailers = [], log }) {
     const now = (await git("ls-remote", "origin", "refs/heads/main")).split(/\s+/)[0];
     const judged = judgeGate(results, { head, main: now });
     if (!judged.ok) throw new Error(`not merged: ${judged.why.join("; ")}`);
-    const { merge } = await land({ git: inTrain, head, main: now, message: mergeMessage(prs, results, trailers), log });
+    const unmarked = judgeStatus(await github.gateStatus(head), head);
+    if (unmarked) throw new Error(`not merged: ${unmarked}; main moves only to a commit the gate marked`);
+    const { merge } = await land({ git: inTrain, head, main: now, log });
     for (const pr of pulls) {
-      if (!await mergedOnGitHub(pr.number)) {
+      if (!await mergedOnGitHub(github, pr.number)) {
         log(`#${pr.number} does not show as merged yet; its branch ${pr.headRefName} stays`);
         continue;
       }

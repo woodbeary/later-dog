@@ -4,6 +4,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, wr
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DETACHED_JOB_PROBE, detachedJobStart, detachedJobState, shellQuote } from "../deploy/laterdog/computers/src/detached-jobs.ts";
+import { gitHub, gitHubToken, recordGate, repositoryFrom } from "./gate-status.mjs";
 import { BASE, SHARDS, exitCode, formatVerdict, gateSteps, verdict } from "./merge-gate.mjs";
 
 export const GATE_LINE = "gate";
@@ -234,6 +235,11 @@ export function resolveCommit(repository, target) {
   return { sha };
 }
 
+export function statusWriter(repositoryUrl, { env = process.env, token = gitHubToken(env), fetcher = fetch } = {}) {
+  const repository = repositoryFrom(repositoryUrl);
+  return repository && token ? gitHub({ token, repository, fetcher }) : null;
+}
+
 export async function runRemote(argv, { log = console.log, now = Date.now } = {}) {
   const parsed = parseRemoteArgs(argv);
   if (parsed.error) return { code: 2, message: `merge gate: ${parsed.error}` };
@@ -285,10 +291,12 @@ export async function runRemote(argv, { log = console.log, now = Date.now } = {}
   const optionsForVerdict = { noBrowser, partial: false, offline: false, unavailable, commits };
   const report = formatVerdict(results, optionsForVerdict);
   const label = verdict(results, optionsForVerdict).label;
-  writeFileSync(join(logs, RESULTS_FILE), `${JSON.stringify({ run, target: options.target, branchHead: head.sha, main: main.sha, commits, plan: parts.map(({ part, names, machineId, seconds, cpuSeconds, problem }) => ({ part, names, machine: machineId, seconds, cpuSeconds, problem })), results, label, cost }, null, 2)}\n`);
+  const saved = { run, target: options.target, branchHead: head.sha, main: main.sha, commits, plan: parts.map(({ part, names, machineId, seconds, cpuSeconds, problem }) => ({ part, names, machine: machineId, seconds, cpuSeconds, problem })), results, label, cost };
+  writeFileSync(join(logs, RESULTS_FILE), `${JSON.stringify(saved, null, 2)}\n`);
   writeFileSync(join(logs, "verdict.txt"), `${report}\n`);
   say(`\nremote: ${parts.length} machines, ${Math.round(machineSeconds / 60)} machine-minutes, about $${cost.toFixed(2)} (${(machineSeconds / 3600).toFixed(2)} h at ${MACHINE_SHAPE.vcpu} vCPU / ${MACHINE_SHAPE.memoryGib} GiB, CPU billed as used)`);
   say(report);
+  await recordGate(saved, { repository: options.repository, github: statusWriter(options.repository), say });
   say(`whole gate ${Math.round((now() - started) / 60_000)} min; logs in ${logs}`);
   await new Promise((done) => transcript.end(done));
   return { code: exitCode(label), label };
