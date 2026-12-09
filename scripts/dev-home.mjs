@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { create as createTar, list as listTar } from "tar";
 import { DEV_CODE_HAND_OVER_MS, DEV_CODE_LAUNCHER } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { RELEASE_FILE } from "../server/laterdog/home-runtime-build.ts";
-import { ABSENT, pointerStore, withRemoteBucket } from "./home-pointer.mjs";
+import { ABSENT, pointerStore } from "./home-pointer.mjs";
+import { withRemoteBucket } from "./remote-bucket.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
