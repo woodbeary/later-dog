@@ -25,3 +25,12 @@ reply links later.dog, Wikipedia and a picture. Ctrl-C closes the fixture.
   so this needs a network. It reads only `https` pages on public addresses: a
   name that resolves to a private or local address is never contacted, and each
   redirect is checked again (`server/laterdog/link-preview.test.ts`).
+- The home owns each answer. It reads a dog's reply's links as the reply lands,
+  keeps what each page shows (or that it shows nothing) in `link-previews.json`
+  in its data folder, and sends every reply with `linkPreviews`: the answer for
+  each link it has read, keyed as the reply writes the link. Open the same chat
+  in a second browser profile, or reload: the cards are drawn from the first
+  frame, a link with no preview takes no room, and no `GET /api/link-preview`
+  goes out for a link the reply already answers
+  (`server/laterdog/link-preview-messages.test.ts`,
+  `src/components/LinkPreviewCard.test.ts`).

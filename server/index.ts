@@ -822,6 +822,8 @@ import { settleOwnerAutoPermission } from "./laterdog/owner-auto-request.ts";
 import { DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY, ownerGuardRequest, ownerWorkspaceRoots, type OwnerGuardContext, type OwnerGuardRefusal } from "./laterdog/owner-guard.ts";
 import { ROUTES, dispatchRoutes } from "./routes/table.ts";
 import { createLinkPreviewRoutes } from "./routes/link-preview.ts";
+import { LinkPreviews } from "./laterdog/link-preview.ts";
+import { warmLinkPreviews, withLinkPreviews } from "./laterdog/link-preview-messages.ts";
 import { createLaterDogRoutes } from "./routes/laterdog.ts";
 import { createDogHelloRoutes } from "./routes/dog-hello.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
@@ -1186,6 +1188,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
 const workspaceMaintenance = new WorkspaceBackupMaintenance();
 const cloudHold = new CloudHold(join(DATA_DIR, "cloud-hold.json"));
 const machineSizes = new MachineSizeBook(join(DATA_DIR, "machine-sizes.json"));
+const linkPreviews = new LinkPreviews({ file: join(DATA_DIR, "link-previews.json") });
 const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR);
 const signInAllowList = cacheUntilConfigChanges((config) => ({
   admins: parseAllowList(config.signIn?.admins?.join(",")),
@@ -6279,10 +6282,15 @@ store.onChange((change) => {
   }
 });
 
+warmLinkPreviews(store, linkPreviews, (threadId, messageId) => {
+  const message = store.messagesTail(threadId, 200).messages.find((candidate) => candidate.id === messageId);
+  if (message) broadcast({ kind: "message.patch", threadId, message: slimMessage(message) as Message });
+});
+
 const DEFAULT_PAGE = 50;
 
 function slimMessage(stored: Message): Message | Record<string, unknown> {
-  const message = rowForApps(exchangeLookup && exchangeIdOf(stored) ? withExchange(stored, exchangeLookup) : stored);
+  const message = withLinkPreviews(rowForApps(exchangeLookup && exchangeIdOf(stored) ? withExchange(stored, exchangeLookup) : stored), linkPreviews);
   if (message.kind !== "screen" || !message.png) return message;
   const { png: _png, ...rest } = message;
   return { ...rest, hasImage: true };
@@ -15527,7 +15535,7 @@ ROUTES.push(createThreadHistoryRoutes({
 }));
 ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), clean: () => runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
 ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null), health: () => (CLOUD_HOME ? join(DATA_DIR, HOME_HEALTH_FILE) : null) }));
-ROUTES.push(createLinkPreviewRoutes());
+ROUTES.push(createLinkPreviewRoutes(linkPreviews));
 ROUTES.push(createBotMemoryRoutes({
   bot: (id) => store.bot(id),
   taskByThread: (botId, threadId) => store.taskByThread(botId, threadId),

@@ -339,6 +339,7 @@ export interface WireMessage {
   comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: string; direction?: "to" | "from" };
   threadRef?: { botId: string; threadId: string; title: string };
   cloudTask?: import("./cloud-task.ts").CloudTaskRef;
+  linkPreviews?: import("./link-previews.ts").LinkPreviewAnswers;
   queued?: boolean;
   queueId?: string;
 }
