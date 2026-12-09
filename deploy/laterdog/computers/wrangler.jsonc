@@ -24,7 +24,7 @@
       "class_name": "PoolHost",
       "scheduling_policy": "durable_object",
       "images": {
-        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:87d7e71c83fca5a317326dc78ba18980b0fd9bf833c716a2847e155271288e4e" }
+        "pool": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-pool@sha256:6da400c640bd7407fd65df0db15ee22b12f889cf406d89ef3541b925f982ffe6" }
       },
       "observability": { "enabled": true }
     },

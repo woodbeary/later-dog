@@ -1,19 +1,22 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
-import type { AgentStatus, EngineView, PoolHost } from "./pool-host";
+import type { AgentStatus, EngineView, HostReport, PoolHost } from "./pool-host";
 import { loadFrom } from "./pool-host";
 import {
   CHECK_MS,
   ENGINES_PER_HOST,
   type EngineSpec,
+  type HostImage,
   type HostLoad,
   type PoolHostRecord,
   type PoolSettings,
   START_PATIENCE_MS,
+  digestOf,
   hourlyCost,
   nearlyFull,
   hostHourlyUsd,
   observe,
+  olderImage,
   place,
   planScale,
   poolSettings,
@@ -41,6 +44,7 @@ type HostRow = {
   high_since: number | null;
   low_since: number | null;
   missed: number;
+  older: number;
 };
 
 export type MachineFace = "waking" | "live" | "parking";
@@ -67,11 +71,12 @@ export function faceOf(state: PoolHostRecord["state"]): MachineFace {
 
 export interface PoolView {
   settings: PoolSettings;
-  hosts: Array<{ id: string; state: string; face: MachineFace; startedAt: string; readyAt?: string; bootMs?: number; load?: HostLoad; hourlyUsd: number }>;
+  hosts: Array<{ id: string; state: string; face: MachineFace; startedAt: string; readyAt?: string; bootMs?: number; load?: HostLoad; older?: boolean; hourlyUsd: number }>;
   chats: number;
   hourlyUsd: number;
   returns: HostReturns;
   agents?: Record<string, AgentStatus | null>;
+  images?: Record<string, HostImage | null>;
 }
 
 function hostFrom(row: HostRow): PoolHostRecord {
@@ -84,6 +89,7 @@ function hostFrom(row: HostRow): PoolHostRecord {
     ...(row.load === null ? {} : { load: JSON.parse(row.load) as HostLoad }),
     ...(row.high_since === null ? {} : { highSince: row.high_since }),
     ...(row.low_since === null ? {} : { lowSince: row.low_since }),
+    ...(row.older ? { older: true } : {}),
   };
 }
 
@@ -139,6 +145,7 @@ export class PoolLine extends DurableObject<Env> {
       low_since INTEGER,
       missed INTEGER NOT NULL DEFAULT 0
     )`);
+    if (!sql.exec<{ name: string }>("PRAGMA table_info(hosts)").toArray().some((column) => column.name === "older")) sql.exec("ALTER TABLE hosts ADD COLUMN older INTEGER NOT NULL DEFAULT 0");
     sql.exec(`CREATE TABLE IF NOT EXISTS chats (chat TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS last_hosts (chat TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS returns (kind TEXT PRIMARY KEY, count INTEGER NOT NULL)`);
@@ -182,8 +189,8 @@ export class PoolLine extends DurableObject<Env> {
 
   private saveHost(host: PoolHostRecord, missed = 0): void {
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO hosts (id, state, started_at, ready_at, checked_at, load, high_since, low_since, missed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      host.id, host.state, host.startedAt, host.readyAt ?? null, host.checkedAt ?? null, host.load ? JSON.stringify(host.load) : null, host.highSince ?? null, host.lowSince ?? null, missed,
+      "INSERT OR REPLACE INTO hosts (id, state, started_at, ready_at, checked_at, load, high_since, low_since, missed, older) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      host.id, host.state, host.startedAt, host.readyAt ?? null, host.checkedAt ?? null, host.load ? JSON.stringify(host.load) : null, host.highSince ?? null, host.lowSince ?? null, missed, host.older ? 1 : 0,
     );
   }
 
@@ -205,19 +212,30 @@ export class PoolLine extends DurableObject<Env> {
   }
 
   private async check(host: PoolHostRecord): Promise<PoolHostRecord | undefined> {
-    const status = await this.stub(host.id).status().catch(() => undefined);
-    if (status) {
-      const next = observe(host, loadFrom(status as AgentStatus), Date.now(), this.settings);
+    const answer = await this.stub(host.id).report().then(
+      (report) => ({ report: report as HostReport | undefined }),
+      (error: unknown) => ({ unreachable: error instanceof Error ? error.message : String(error) }),
+    );
+    if ("unreachable" in answer && host.state !== "starting") {
+      console.warn(`laterdog computers: [pool] ${host.id} could not take its check, so it stays as it was: ${answer.unreachable}`);
+      return host;
+    }
+    const report = "report" in answer ? answer.report : undefined;
+    if (report) {
+      const next = observe(host, loadFrom(report.status), Date.now(), this.settings, olderImage(report.image));
       if (host.state === "starting") console.log(`laterdog computers: [pool] ${host.id} ready after ${next.readyAt! - host.startedAt} ms`);
+      if (next.older && !host.older) console.log(`laterdog computers: [pool] ${host.id} runs image ${digestOf(report.image.running)} and new hosts start ${digestOf(report.image.configured)}; it serves until a host on the new image is ready, then drains`);
       this.saveHost(next);
       return next;
     }
+    const why = "unreachable" in answer ? answer.unreachable : "its agent gave no status";
     const missed = (this.hostRow(host.id)?.missed ?? 0) + 1;
     this.saveHost(host, missed);
     const late = host.state === "starting" ? Date.now() - host.startedAt > START_PATIENCE_MS : missed >= MISSED_CHECKS_BEFORE_RESTART;
+    if (host.state !== "starting") console.warn(`laterdog computers: [pool] ${host.id} missed check ${missed} of ${MISSED_CHECKS_BEFORE_RESTART}: ${why}`);
     if (late) {
-      console.error(`laterdog computers: [pool] ${host.id} did not answer; starting it again`);
-      this.saveHost({ ...host, state: "starting", startedAt: Date.now() }, 0);
+      console.error(`laterdog computers: [pool] ${host.id} did not answer (${why}); starting it again`);
+      this.saveHost({ ...host, state: "starting", startedAt: Date.now(), older: false }, 0);
       this.forgetHost(host.id);
       await this.stub(host.id).ensure({ id: host.id, home: this.home() }).catch(() => undefined);
     }
@@ -230,9 +248,9 @@ export class PoolLine extends DurableObject<Env> {
       const row = this.hostRow(id);
       if (!row) return undefined;
       const host = hostFrom(row);
-      if (host.state === "ready") return host;
+      if (host.state !== "starting") return host.state === "ready" ? host : undefined;
       const checked = await this.check(host);
-      if (checked?.state === "ready") return checked;
+      if (checked) return checked.state === "ready" ? checked : undefined;
       await sleep(WAIT_STEP_MS);
     }
     return undefined;
@@ -352,7 +370,14 @@ export class PoolLine extends DurableObject<Env> {
     this.home(home);
     const hosts = this.hosts();
     const agents: Record<string, AgentStatus | null> = {};
-    if (detail) for (const host of hosts) agents[host.id] = (await this.stub(host.id).status().catch(() => undefined)) ?? null;
+    const images: Record<string, HostImage | null> = {};
+    if (detail) {
+      for (const host of hosts) {
+        const report = (await this.stub(host.id).report().catch(() => undefined)) as HostReport | undefined;
+        agents[host.id] = report?.status ?? null;
+        images[host.id] = report?.image ?? null;
+      }
+    }
     const chats = this.ctx.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM chats").one().count;
     return {
       settings: this.settings,
@@ -363,12 +388,13 @@ export class PoolLine extends DurableObject<Env> {
         startedAt: iso(host.startedAt),
         ...(host.readyAt === undefined ? {} : { readyAt: iso(host.readyAt), bootMs: host.readyAt - host.startedAt }),
         ...(host.load ? { load: host.load } : {}),
+        ...(host.older ? { older: true } : {}),
         hourlyUsd: Math.round(hostHourlyUsd(host.load?.cpuShare ?? 0) * 1000) / 1000,
       })),
       chats,
       hourlyUsd: hourlyCost(hosts),
       returns: this.returns(),
-      ...(detail ? { agents } : {}),
+      ...(detail ? { agents, images } : {}),
     };
   }
 
@@ -396,8 +422,9 @@ export class PoolLine extends DurableObject<Env> {
     const plan = planScale(this.hosts(), Date.now(), this.settings);
     for (let added = 0; added < plan.add; added++) await this.addHost();
     for (const id of plan.drain) {
+      const older = Boolean(this.hostRow(id)?.older);
       this.ctx.storage.sql.exec("UPDATE hosts SET state = 'draining' WHERE id = ?", id);
-      console.log(`laterdog computers: [pool] drain ${id}`);
+      console.log(`laterdog computers: [pool] drain ${id}${older ? ": a host on the new image is ready" : ""}`);
     }
     for (const id of plan.remove) {
       await this.stub(id).remove().catch(() => undefined);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
+import { OWNER_KEY, type World, apiRequest, body, fakeImages, world } from "./fakes";
 import { ENGINES_PER_HOST } from "../src/pool-policy";
 import { AGENT_KEY_HEADER, agentEnv, withAgentKey } from "../src/pool-host";
 
@@ -261,17 +261,111 @@ describe("the warm engine pool", () => {
     expect(view.hosts.length).toBe(1);
   });
 
-  it("restarts a host whose agent stops answering and drops its routes", async () => {
+  it("moves to a new image without cutting a session: a host on the new image starts while the older one serves, then the older one takes no more chats, warm or not, and goes once nothing is attached to it", async () => {
+    const w = await world();
+    let count = 0;
+    const made = agents(w, () => Object.assign(new FakeAgent(), { answering: count++ === 0 }));
+    const configured = fakeImages.pool;
+    try {
+      await open(w, "chat-1");
+      await open(w, "chat-2");
+      const [older] = [...made.keys()];
+      const olderAgent = made.get(older!)!;
+      const home = [...w.poolLines.instances.keys()][0]!.slice("pool-line:".length);
+      const container = (id: string) => w.containers.get(`pool-host:${home}:${id}`)!;
+      const hosts = async () => (await pool(w)).hosts as Array<{ id: string; state: string; older?: boolean }>;
+      olderAgent.engines.get("chat-1")!.attached = true;
+
+      fakeImages.pool = "laterdog-pool:next";
+      await tick(w, 31_000);
+      expect((await hosts()).map((host) => [host.id === older ? "older" : "newer", host.state, Boolean(host.older)])).toEqual([["older", "ready", true], ["newer", "starting", false]]);
+      const newer = (await hosts()).find((host) => host.id !== older)!.id;
+      expect(container(newer).starts[0]).toMatchObject({ image: "laterdog-pool:next" });
+      expect((await open(w, "chat-4")).body).toMatchObject({ host: older, state: "cold" });
+
+      made.get(newer)!.answering = true;
+      await tick(w, 3_000);
+      expect((await hosts()).map((host) => [host.id, host.state])).toEqual([[older, "draining"], [newer, "ready"]]);
+      const moved = await open(w, "chat-2");
+      expect(moved.status).toBe(201);
+      expect(moved.body).toMatchObject({ host: newer, state: "cold", sticky: false });
+      expect((await open(w, "chat-3")).body.host).toBe(newer);
+
+      await w.fetch(apiRequest("GET", "/v1/pool/engines/chat-1/stream", OWNER_KEY, { headers: { upgrade: "websocket" } }));
+      expect(olderAgent.streams).toEqual(["/engines/chat-1/stream"]);
+      await tick(w, 31_000);
+      expect((await hosts()).map((host) => host.id)).toEqual([older, newer]);
+      expect(container(older!).running).toBe(true);
+
+      olderAgent.engines.get("chat-1")!.attached = false;
+      await tick(w, 31_000);
+      expect((await hosts()).map((host) => [host.id, host.state])).toEqual([[newer, "ready"]]);
+      expect(container(older!).running).toBe(false);
+      const detail = (await body(await w.fetch(apiRequest("GET", "/v1/pool?detail=1", OWNER_KEY)))).pool;
+      expect(detail.images[newer]).toEqual({ running: "laterdog-pool:next", configured: "laterdog-pool:next" });
+    } finally {
+      fakeImages.pool = configured;
+    }
+  });
+
+  it("keeps serving every chat from the older host while a host on the new image cannot start", async () => {
+    const w = await world();
+    let count = 0;
+    const made = agents(w, () => Object.assign(new FakeAgent(), { answering: count++ === 0 }));
+    const configured = fakeImages.pool;
+    try {
+      await open(w, "chat-1");
+      const [older] = [...made.keys()];
+      fakeImages.pool = "laterdog-pool:broken";
+      for (let i = 0; i < 6; i++) await tick(w, 31_000);
+      const hosts = (await pool(w)).hosts as Array<{ id: string; state: string; older?: boolean }>;
+      expect(hosts.find((host) => host.id === older)).toMatchObject({ state: "ready", older: true });
+      expect(hosts.filter((host) => host.id !== older).map((host) => host.state)).toEqual(["starting"]);
+      expect((await open(w, "chat-2")).body).toMatchObject({ host: older, state: "cold" });
+      expect((await open(w, "chat-1")).body).toMatchObject({ host: older, state: "warm" });
+    } finally {
+      fakeImages.pool = configured;
+    }
+  });
+
+  it("restarts a host whose agent stops answering and drops its routes, and says why at every missed check", async () => {
     const w = await world();
     const made = agents(w);
     await open(w, "chat-1");
-    const agent = [...made.values()][0]!;
+    const [id] = [...made.keys()];
+    const agent = made.get(id!)!;
     agent.answering = false;
     for (let i = 0; i < 3; i++) await tick(w, 31_000);
     const view = await pool(w);
     expect(view.hosts[0]).toMatchObject({ state: "starting", face: "waking" });
     const stream = await w.fetch(apiRequest("GET", "/v1/pool/engines/chat-1/stream", OWNER_KEY, { headers: { upgrade: "websocket" } }));
     expect(stream.status).toBe(404);
+    const said = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0]));
+    expect(said(w.warnings).filter((line) => line.includes(`[pool] ${id} missed check`))).toEqual([1, 2, 3].map((n) => `laterdog computers: [pool] ${id} missed check ${n} of 3: its agent gave no status`));
+    expect(said(w.errors)).toContain(`laterdog computers: [pool] ${id} did not answer (its agent gave no status); starting it again`);
+  });
+
+  it("keeps a ready host as it was while its object cannot take a check, as in the minutes after a deploy when the object still runs the code before it, and says why", async () => {
+    const w = await world();
+    const made = agents(w);
+    await open(w, "chat-1");
+    const [id] = [...made.keys()];
+    const home = [...w.poolLines.instances.keys()][0]!.slice("pool-line:".length);
+    const object = w.poolHosts.instances.get(`pool-host:${home}:${id}`)!;
+    const before = 'The RPC receiver does not implement the method "report".';
+    Object.assign(object, { report: async () => { throw new TypeError(before); } });
+    for (let i = 0; i < 5; i++) await tick(w, 31_000);
+    expect((await pool(w)).hosts.map((host: { id: string; state: string }) => [host.id, host.state])).toEqual([[id, "ready"]]);
+    expect((await open(w, "chat-1")).body).toMatchObject({ host: id, state: "warm", sticky: true });
+    const said = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0]));
+    const told = said(w.warnings).filter((line) => line.includes(`[pool] ${id}`));
+    expect(told.length).toBeGreaterThan(3);
+    expect(new Set(told)).toEqual(new Set([`laterdog computers: [pool] ${id} could not take its check, so it stays as it was: ${before}`]));
+    expect(said(w.errors).filter((line) => line.includes("did not answer"))).toEqual([]);
+    delete (object as { report?: unknown }).report;
+    await tick(w, 31_000);
+    expect((await pool(w)).hosts.map((host: { id: string; state: string }) => [host.id, host.state])).toEqual([[id, "ready"]]);
+    expect(said(w.warnings).filter((line) => line.includes(`[pool] ${id}`))).toHaveLength(told.length);
   });
 
   it("passes the home's resume number through to the warm engine's stream, and nothing else", async () => {

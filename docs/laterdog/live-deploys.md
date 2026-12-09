@@ -26,11 +26,32 @@ Otherwise it prints each reason and stops before Wrangler runs.
 | No turn is running in any home that is up | Every active instance of `laterdog-home-cloudhomehost` and `-cloudhomehostlarge` (`cf containers applications instances list`), asked through the live Worker's `HomesApi.activity`, which reads each home's own `/api/cloud/activity`. A home that cannot answer counts as busy. |
 | A prepared instance already waits in the region the container will start in | `cf containers applications list`: `health.instances.healthy` of each `default`-policy container, and its live `constraints.regions` against the config's. A deploy that changes the region is refused, because its prepared instances are still in the old one. |
 
-Computers (`DogComputer`, `PoolHost`, `PersonalBox`) run beside their Durable Object, and Cloudflare keeps no prepared
-instances for them. The script says so, and each restarted computer starts cold.
+Computers (`DogComputer`, `PoolHost`, `PersonalBox`) and `CloudHome` run beside their Durable Object (the
+`durable_object` scheduling policy). No rollout restarts them: a deploy gives their objects the new image map, and
+each object starts the new image itself. A pool host keeps serving until a host on the new image is ready beside it,
+then drains (computers README, warm engine pool), and `CloudHome` moves once its person is away. Every container of `laterdog-computers` runs this way, so its deploys skip these checks
+and go ahead at once, and the script says why. A `laterdog-home` deploy is still checked, for its two `default`-policy
+apps.
 
 `--dry-run` and `--containers-rollout=none` skip the checks: Cloudflare leaves the images and running container
-instances as they are. A Worker-only deploy still restarts the Worker's Durable Objects.
+instances as they are. With `none`, Wrangler also keeps the image map of the deployed versions, so a new image needs a
+deploy without it. A Worker-only deploy still restarts the Worker's Durable Objects.
+
+## Objects take new code within five minutes
+
+A deploy reaches an idle Durable Object at its next request. An active one keeps its old code until it rests, for at
+most 5 minutes (Cloudflare defers code updates by default since 2026-10-30), then restarts on the new code and closes
+the WebSockets it holds. The home's pool link reattaches and resumes from the last frame it read
+(`server/laterdog/pool-opener.ts`). Pool hosts, checked every 30 seconds, take the full 5 minutes.
+
+For that long, an object on the new code can call one still on the old code, in either direction. A call between
+objects therefore uses only methods and fields the deployed code already has. A new method ships first with nothing
+calling it, and its callers follow in a later deploy. A new field is optional to whoever reads it.
+
+On 2026-12-09 at 00:08Z, the pool line called a new `report` method that its host's old code did not have. It took
+the errors for a silent agent and kept its only host out of use until the host took the new code at 00:13:16. Now a
+ready host that cannot take a check stays as it was, and the line logs `[pool] <id> could not take its check, so it
+stays as it was: <error>`. A missed check names its reason: `[pool] <id> missed check <n> of 3: <reason>`.
 
 ## A plain `wrangler deploy` of the live home refuses
 

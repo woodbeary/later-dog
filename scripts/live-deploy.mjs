@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, applicationName, deployVerdict, personMessages, rolloutOf } from "./live-deploy-verdict.mjs";
+import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, applicationName, deployVerdict, personMessages, rolledOut, rolloutOf } from "./live-deploy-verdict.mjs";
 import { writeHomeDockerfile } from "./home-builds.mjs";
 
 const run = promisify(execFile);
@@ -83,17 +83,18 @@ async function homeActivity(machineIds) {
 
 async function gather(worker, configPath, asOf) {
   const config = parseConfig(await readFile(configPath, "utf8"));
+  const configured = (config.containers ?? []).map((container) => ({
+    name: applicationName(worker.script, container.class_name),
+    policy: container.scheduling_policy ?? "default",
+    configRegions: container.constraints?.regions ?? [],
+    liveRegions: [],
+    prepared: 0,
+  }));
+  if (rolledOut(configured).length === 0) return { people: [], homes: [], apps: configured };
   const live = await liveApplications(worker.script);
-  const apps = (config.containers ?? []).map((container) => {
-    const name = applicationName(worker.script, container.class_name);
-    const app = live.find((candidate) => candidate.name === name);
-    return {
-      name,
-      policy: container.scheduling_policy ?? "default",
-      configRegions: container.constraints?.regions ?? [],
-      liveRegions: app?.constraints?.regions ?? [],
-      prepared: app?.health?.instances?.healthy ?? 0,
-    };
+  const apps = configured.map((app) => {
+    const found = live.find((candidate) => candidate.name === app.name);
+    return { ...app, liveRegions: found?.constraints?.regions ?? [], prepared: found?.health?.instances?.healthy ?? 0 };
   });
   const homeApps = (await liveApplications(HOME_SCRIPT)).filter((app) => HOME_CLASSES.some((name) => app.name === applicationName(HOME_SCRIPT, name)));
   const machineIds = (await Promise.all(homeApps.map((app) => activeInstances(app.id)))).flat().map((instance) => instance.name).filter(Boolean);

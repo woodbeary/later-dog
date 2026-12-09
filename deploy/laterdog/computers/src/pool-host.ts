@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { AGENT_PORT, type EngineSpec, type HostLoad, POOL_INSTANCE } from "./pool-policy";
+import { AGENT_PORT, type EngineSpec, type HostImage, type HostLoad, POOL_INSTANCE, digestOf } from "./pool-policy";
 import { within } from "./http";
 import { reportPlacement } from "../../../../shared/placement";
 
@@ -58,6 +58,11 @@ export interface AgentStatus {
   agent: { residentBytes: number; uptimeMs: number };
   engines: AgentEngine[];
   evictions: unknown[];
+}
+
+export interface HostReport {
+  status: AgentStatus;
+  image: HostImage;
 }
 
 export function loadFrom(status: AgentStatus): HostLoad {
@@ -132,7 +137,7 @@ export class PoolHost extends DurableObject<Env> {
       () => console.error(`laterdog computers: [pool] ${next.id} generation ${next.generation} stopped after ${Date.now() - started} ms`),
       (error: unknown) => console.error(`laterdog computers: [pool] ${next.id} generation ${next.generation} failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`),
     );
-    console.log(`laterdog computers: [pool] start ${next.id} (generation ${next.generation}, ${POOL_INSTANCE})`);
+    console.log(`laterdog computers: [pool] start ${next.id} (generation ${next.generation}, ${POOL_INSTANCE}, image ${digestOf(image)})`);
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
     return { started: true, generation: next.generation };
   }
@@ -158,6 +163,14 @@ export class PoolHost extends DurableObject<Env> {
     } catch {
       return undefined;
     }
+  }
+
+  async report(): Promise<HostReport | undefined> {
+    const status = await this.status();
+    const container = this.ctx.container;
+    if (!status || !container?.running) return undefined;
+    const running = (await container.inspect().catch(() => null))?.image ?? "";
+    return { status, image: { running, configured: container.images.pool ?? "" } };
   }
 
   async open(spec: EngineSpec): Promise<AgentAnswer | undefined> {
