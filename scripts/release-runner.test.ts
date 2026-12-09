@@ -1,7 +1,7 @@
 import { generateKeyPairSync, createSign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { listPage, runPage } from "../cloudflare/release-runner/src/pages.mjs";
-import { accessEmail, computersCall, keptLog, LOG_KEEP, machinesFrom, newRun, parseStart, proxyDecision, readProgress, runnerScript, startCommand, step, verdictOf } from "../cloudflare/release-runner/src/runs.mjs";
+import { accessEmail, computersCall, keptLog, LOG_KEEP, machinesFrom, newRun, parseStart, proxyDecision, readProgress, receiptOf, runnerScript, secretsFor, startCommand, step, undoLine, verdictOf } from "../cloudflare/release-runner/src/runs.mjs";
 
 const commit = "a".repeat(40);
 const api = "https://release-runner.later.dog/runs/abcdefabcdef/v1";
@@ -39,8 +39,8 @@ function standInComputers({ admitNow = true, bootAfter = 1, jobLog = "train: lan
   return { calls, service };
 }
 
-async function drive(service: { fetch(request: Request): Promise<Response> }, limit = 12) {
-  let run = { ...newRun({ id: "abcdefabcdef", job: "0a1b2c3d", prs: [510, 511], commit, by: "owner@example.com", tokenSha256: "x", now: Date.parse("2026-12-09T17:00:00Z") }) };
+async function drive(service: { fetch(request: Request): Promise<Response> }, limit = 12, over: Record<string, unknown> = {}) {
+  let run = { ...newRun({ id: "abcdefabcdef", job: "0a1b2c3d", prs: [510, 511], commit, by: "owner@example.com", tokenSha256: "x", now: Date.parse("2026-12-09T17:00:00Z"), ...over }) };
   let clock = Date.parse("2026-12-09T17:00:00Z");
   for (let i = 0; i < limit && ["asking", "booting", "running"].includes(run.state); i++) {
     clock += 15_000;
@@ -54,14 +54,53 @@ describe("the release runner", () => {
     expect(parseStart({ prs: "510, #511 510" })).toEqual({ program: "train", prs: [510, 511] });
     expect(parseStart({ prs: "main" }).error).toContain("by number");
     expect(parseStart({ prs: "510; rm -rf /" }).error).toBeTruthy();
-    expect(parseStart({ prs: "510", program: "release" }).error).toContain("runs train");
+    expect(parseStart({ prs: "510", program: "release" }).error).toContain("runs train, phone-train, phone-ota");
+    expect(parseStart({ prs: "341", program: "phone-train" })).toEqual({ program: "phone-train", prs: [341] });
+    expect(parseStart({ program: "phone-ota", message: "  Usage ring fix " })).toEqual({ program: "phone-ota", prs: [], message: "Usage ring fix" });
+    expect(parseStart({ program: "phone-ota", message: "" }).error).toContain("say what");
+    expect(parseStart({ program: "phone-ota", message: "two\nlines" }).error).toContain("one line");
+    expect(parseStart({ program: "phone-ota", message: "x".repeat(201) }).error).toContain("one line");
+  });
+
+  it("gives each program only the credentials it needs, under the one name its job reads", () => {
+    const env = { GH_TOKEN: "dog-rw", PHONE_GH_TOKEN: "phone-rw", PHONE_READ_TOKEN: "phone-read", EXPO_TOKEN: "expo" };
+    expect(secretsFor("train", env)).toEqual({ secrets: { GH_TOKEN: "dog-rw" } });
+    expect(secretsFor("phone-train", env)).toEqual({ secrets: { GH_TOKEN: "phone-rw" } });
+    expect(secretsFor("phone-ota", env)).toEqual({ secrets: { GH_TOKEN: "phone-read", EXPO_TOKEN: "expo" } });
+    expect(secretsFor("phone-ota", { PHONE_READ_TOKEN: "phone-read" })).toEqual({ missing: ["EXPO_TOKEN"] });
+    expect(secretsFor("phone-train", { GH_TOKEN: "dog-rw" })).toEqual({ missing: ["PHONE_GH_TOKEN"] });
+  });
+
+  it("runs the phone's own train and its update publish from a pinned phone main", () => {
+    const train = runnerScript({ run: "abcdefabcdef", job: "0a1b2c3d", commit, prs: [341, 342], api, program: "phone-train" });
+    expect(train).toContain("clone --quiet --filter=blob:none --no-checkout 'https://github.com/woodbeary/later-dog-phone.git' repo");
+    expect(train).toContain("pnpm --silent train 341 342 --trailer 'Run-By: release runner abcdefabcdef'");
+    const ota = runnerScript({ run: "abcdefabcdef", job: "0a1b2c3d", commit, prs: [], api, program: "phone-ota", message: "Usage ring's fix", channel: "gap-proof" });
+    expect(ota).toContain(`pnpm --silent ota 'Usage ring'\\''s fix' ${commit} --remote --channel gap-proof`);
+    expect(ota).toContain('LATERDOG_OTA_RECEIPTS="$work/receipts"');
+    expect(ota).toContain('echo "[receipt]');
+    expect(() => runnerScript({ run: "r", job: "0a1b2c3d", commit, prs: [], api, program: "phone-ota", message: "x", channel: null })).toThrow("channel");
+  });
+
+  it("follows a phone update to its verdict and keeps what it replaced, so the owner can take it back", async () => {
+    const receipt = { kind: "publish", channel: "gap-proof", group: "11111111-2222-3333-4444-555555555555", commit, replaced: { group: "66666666-7777-8888-9999-000000000000", commit: "b".repeat(40) } };
+    const jobLog = `ota: gap-proof serves group 66666666\nota: gap-proof serves group 11111111-2222-3333-4444-555555555555 from aaaaaaaaaaaa (runtime 1.0.1, android and ios, published now); receipt x\n[receipt] ${JSON.stringify(receipt)}\n`;
+    const { service } = standInComputers({ jobLog });
+    const run = await drive(service, 12, { program: "phone-ota", prs: [], message: "fix", channel: "gap-proof" });
+    expect(run.state).toBe("landed");
+    expect(run.verdict).toContain("gap-proof serves group 11111111-2222-3333-4444-555555555555");
+    expect(run.receipt).toEqual({ channel: "gap-proof", group: receipt.group, commit, replaced: receipt.replaced });
+    expect(undoLine(run)).toBe("to take it back: pnpm ota rollback --to 66666666-7777-8888-9999-000000000000 --channel gap-proof, from a checkout of the phone repo");
+    expect(undoLine({ ...run, channel: "beta" })).toContain("--to 66666666-7777-8888-9999-000000000000, from");
+    expect(receiptOf("[receipt] {broken")).toBeNull();
+    expect(verdictOf("ota: 0123 does not contain 4567; not publishing\n", 1, "phone-ota")).toEqual({ ok: false, line: "0123 does not contain 4567; not publishing" });
   });
 
   it("runs the train program of a pinned main commit, never the pull request's own scripts", () => {
     const script = runnerScript({ run: "abcdefabcdef", job: "0a1b2c3d", commit, prs: [510, 511], api });
     expect(script).toContain(`checkout --quiet --detach ${commit}`);
     expect(script).toContain("node scripts/train.mjs 510 511 --trailer 'Run-By: release runner abcdefabcdef'");
-    expect(script).toContain(`LATERDOG_COMPUTERS_API='${api}'`);
+    expect(script).toContain(`LATERDOG_COMPUTERS_API="\${LATERDOG_COMPUTERS_API:-${api}}"`);
     expect(script).not.toContain("fixture-github-token");
     expect(() => runnerScript({ run: "r", job: "0a1b2c3d", commit: "main", prs: [1], api })).toThrow("full commit");
   });
@@ -101,6 +140,8 @@ describe("the release runner", () => {
     expect(proxyDecision({ method: "POST", path: "/computers/cmp_1/exec", machines: ["cmp_1"] })).toEqual({ ok: true });
     expect(proxyDecision({ method: "POST", path: "/computers/cmp_2/exec", machines: ["cmp_1"] })).toEqual({ refuse: 403 });
     expect(proxyDecision({ method: "DELETE", path: "/computers/cmp_1", machines: ["cmp_1"] })).toEqual({ refuse: 405 });
+    expect(proxyDecision({ method: "PUT", path: "/computers/cmp_1/files", machines: ["cmp_1"] })).toEqual({ ok: true });
+    expect(proxyDecision({ method: "PUT", path: "/computers/cmp_2/files", machines: ["cmp_1"] })).toEqual({ refuse: 403 });
     expect(proxyDecision({ method: "PUT", path: "/task-line/settings", machines: [] })).toEqual({ refuse: 404 });
     expect(proxyDecision({ method: "POST", path: "/boxes/x", machines: [] })).toEqual({ refuse: 404 });
     expect(machinesFrom({ ticket: { machine: { id: "cmp_9" } } })).toEqual(["cmp_9"]);
@@ -141,5 +182,7 @@ describe("the release runner", () => {
     expect(runPage(run)).toContain("&lt;script&gt;");
     expect(runPage(run)).toContain('http-equiv="refresh"');
     expect(listPage([run], "at most <12>")).toContain("at most &lt;12&gt;");
+    expect(listPage([{ ...run, program: "phone-ota", prs: [], message: "<b>fix</b>" }])).toContain("Phone update: &lt;b&gt;fix&lt;/b&gt;");
+    expect(listPage([])).toContain('value="phone-ota"');
   });
 });
