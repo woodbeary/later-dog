@@ -1,9 +1,40 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { basename, dirname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export async function homeRuntimeBuild(moduleUrl: string): Promise<{ serverSha256: string; bundlePrefix?: string } | null> {
+export const RELEASE_FILE = "release.json";
+
+export interface BundleRelease {
+  id?: string;
+  label: string;
+  commit: string;
+}
+
+export interface HomeRuntimeBuild {
+  serverSha256: string;
+  bundlePrefix?: string;
+  release?: BundleRelease;
+}
+
+export function bundleRelease(value: unknown): BundleRelease | null {
+  if (!value || typeof value !== "object") return null;
+  const { id, label, commit } = value as Record<string, unknown>;
+  if (typeof label !== "string" || typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return null;
+  if (id !== undefined && (typeof id !== "string" || !/^rel-[0-9a-f]{7,40}$/.test(id))) return null;
+  return { ...(id ? { id } : {}), label, commit };
+}
+
+async function releaseBeside(entry: string): Promise<BundleRelease | null> {
+  try {
+    return bundleRelease(JSON.parse(await readFile(join(dirname(entry), RELEASE_FILE), "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+export async function homeRuntimeBuild(moduleUrl: string): Promise<HomeRuntimeBuild | null> {
   const path = fileURLToPath(moduleUrl);
   if (basename(path) !== "index.js") return null;
   const hash = createHash("sha256");
@@ -13,5 +44,6 @@ export async function homeRuntimeBuild(moduleUrl: string): Promise<{ serverSha25
   const parent = dirname(path);
   const prefix = basename(parent);
   const bundle = basename(dirname(parent)) === "laterdog-dev-server" && /^[a-f0-9]{16}$/.test(prefix);
-  return { serverSha256: hash.digest("hex"), ...(bundle ? { bundlePrefix: prefix } : {}) };
+  const release = bundle ? await releaseBeside(path) : null;
+  return { serverSha256: hash.digest("hex"), ...(bundle ? { bundlePrefix: prefix } : {}), ...(release ? { release } : {}) };
 }
