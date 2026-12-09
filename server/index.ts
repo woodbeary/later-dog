@@ -922,6 +922,7 @@ import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
 import { createNotifier } from "./laterdog/push-decisions.ts";
+import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
@@ -6876,7 +6877,7 @@ bus.subscribe((event: RuntimeEvent) => {
     revokeInternalCapabilityForProviderEvent(event);
     if (event.turnId && store.botByThread(event.threadId) && !automaticallyCarriesOn(event)) {
       const reply = store.messagesFor(event.threadId).findLast(message =>
-        message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
+        message.role === "bot" && message.kind === "text" && message.turnId === event.turnId && !postedOnlyFiles(message));
       const results = observedTurnResults(event.threadId);
       const outcome = { ok: event.ok, text: (reply?.text || event.stopReason || "The bot finished without a text reply").slice(0, 12_000), ...(results ? { results } : {}) };
       const owner = directFollowupTurns.complete(event.threadId, event.turnId, outcome);
@@ -7270,7 +7271,7 @@ bus.subscribe((event: RuntimeEvent) => {
       || isUnattended(bot.id, event.threadId) || routineTurn(event.threadId)) return;
     if (CLOUD_HOME && !cloudOwnerOnlyThread(event.threadId)) return;
     const path = store.activePath(event.threadId);
-    const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
+    const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId && !postedOnlyFiles(message));
     if (replyAt < 0) return;
     const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
     if (!asked || asked.peerAsk) return;
@@ -7289,7 +7290,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (event.type !== "turn.completed" || !event.turnId) return;
   try {
     const messages = store.messagesFor(event.threadId);
-    const reply = messages.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
+    const reply = messages.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId && !postedOnlyFiles(message));
     const bot = store.botByThread(event.threadId) ?? (reply?.from ? store.bot(reply.from.botId) : undefined);
     if (!bot || bot.memoryEnabled === false) return;
     const tools = messages
@@ -9199,13 +9200,14 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         if (!routineReportThread && !quiet) store.patchTask(bot.id, event.threadId, { unread: true });
         const planSteps = carryingOn ? undefined : finishedPlans.take(event.threadId);
         if (!carryingOn && (!routineRun || routineRun.status === "completed") && !quiet && !computerSelectionTurns.get(event.threadId)?.selected) {
+          const output = turnOutput(store.messagesFor(event.threadId), completedTurnId, reply);
           const completionDetail = routineRun
-            ? reply || routineRun.output || routineRun.routineName
-            : reply;
+            ? output || routineRun.output || routineRun.routineName
+            : output;
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || bot;
           notify(planSteps !== undefined && !routineReportThread
             ? planDoneNotice(bot, event.threadId, planSteps)
-            : composeNotification("done", notificationBot, routineReportThread ?? event.threadId, completionDetail, { avatarUrl: notificationBot.avatarUrl }));
+            : composeNotification("done", notificationBot, routineReportThread ?? event.threadId, completionDetail, { avatarUrl: notificationBot.avatarUrl, ...(completedTurnId ? { turnId: completedTurnId } : {}) }));
         } else if (planSteps !== undefined && !quiet) notify(planDoneNotice(bot, event.threadId, planSteps));
         if (screenPollers.has(event.threadId)) {
           const settleLeafId = store.activePath(event.threadId).at(-1)?.id;
@@ -17123,11 +17125,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             stillLive: () => internalCapabilityIsActive({ ...internalCapability, ...(vm ? { localVmTarget: vm } : {}) }) &&
               connectorThread(from.id, threadId) !== null,
             publish: (saved) => {
+              const turnId = liveTurnByThread.get(threadId);
               store.appendMessage(threadId, {
                 role: "bot",
                 kind: "text",
                 text: "",
                 attachments: [saved.attachment],
+                ...(turnId ? { turnId } : {}),
                 ...(source.group ? { from: { botId: from.id, name: from.name, color: from.color } } : {}),
               });
             },
