@@ -22,6 +22,17 @@ person's phone at the nearest edge, a home's container calling `cloud.later.dog`
 cron triggers that run wherever Cloudflare picks, and service bindings that run in the caller's location. Before
 December 4, 2026 none of them gave a hint, so an object's place depended on which of these happened to come first.
 
+## A home reached first from the coast
+
+A Cloud home on `CloudHome` runs its computer beside its Durable Object, so the object's place is the home's place. Its
+stub comes from `placedObjectFrom(namespace, name, callerColo)`, which leaves the hint off when the code creating the
+object runs on the coast (`COAST_COLOS`: LAX, SJC, SFO, SMF, SAN, PDX, SEA) and keeps it for every other caller and
+for one whose place is unknown. The caller's colo is `request.cf.colo` for a request to the home's own address, and
+the colo of the Worker isolate itself for calls through `HomesApi`, read once per isolate from the trace
+(`workerColo()`): a service binding runs where its caller runs, so that is the colo of the sign-in or app request
+behind it. Measured on December 9, 2026 from Los Angeles: 20 of 20 objects created with no hint stayed on the coast
+(LAX 13, SJC 7); with the hint 3 of 40 went to Dallas and 3 to Denver.
+
 ## Seeing where something runs
 
 - Each Durable Object writes one line when it wakes: `laterdog placement: <kind> <object id> colo=<XXX> hint=wnam`,

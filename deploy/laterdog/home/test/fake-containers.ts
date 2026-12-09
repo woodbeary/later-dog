@@ -304,6 +304,7 @@ export class Container<E> {
 export class FakeNamespace<T> {
   readonly objects = new Map<string, T>();
   readonly contexts = new Map<string, Context>();
+  readonly hints = new Map<string, string | null>();
   private build: ((ctx: Context) => T) | null = null;
 
   constructor(readonly name: string) {}
@@ -322,11 +323,12 @@ export class FakeNamespace<T> {
     return id;
   }
 
-  get(id: FakeId): T {
+  get(id: FakeId, options?: { locationHint?: string }): T {
     const key = id.toString();
     const known = this.objects.get(key);
     if (known) return known;
     if (!this.build) throw new Error("namespace is not bound");
+    this.hints.set(key, options?.locationHint ?? null);
     const ctx = fakeContext(id);
     const object = this.build(ctx);
     this.objects.set(key, object);
