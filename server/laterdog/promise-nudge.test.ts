@@ -116,11 +116,20 @@ describe("the turn that ended on a promise", () => {
     ["a cloud task", () => message({ role: "bot", kind: "activity", tool: { name: "Cloud task", ok: true }, cloudTask: {} as WireMessage["cloudTask"] })],
     ["a delegated job", () => step("mcp__laterdog__delegate_cloud_job")],
     ["a scheduled wake-up", () => step("mcp__laterdog__schedule_wakeup")],
+    ["a background helper", () => message({ role: "bot", kind: "activity", tool: { name: "Agent", ok: true, itemId: "tu-1", input: JSON.stringify({ description: "Set up the line", run_in_background: true }) } })],
+    ["a message to a running helper", () => message({ role: "bot", kind: "activity", tool: { name: "SendMessage", ok: true, itemId: "tu-2", input: "{}" } })],
     ["a failed turn", () => message({ role: "bot", kind: "activity", tool: { name: "error: the engine stopped", ok: false } })],
   ])("leaves it alone when the turn has %s", (_why, extra) => {
     const request = ask();
     expect(promiseReply([request, extra(), say("I'll check back on it.")], "turn-1", request.id)).toBeNull();
     expect(promiseReply([request, extra(), say("Checking the Worker now.")], "turn-1", request.id)).toBeNull();
+  });
+
+  it("still counts a helper the dog waited for", () => {
+    const request = ask();
+    const reply = say("Checking the Worker now.");
+    const helper = message({ role: "bot", kind: "activity", tool: { name: "Agent", ok: true, itemId: "tu-3", input: JSON.stringify({ description: "Look", run_in_background: false }) } });
+    expect(promiseReply([request, helper, reply], "turn-1", request.id)).toBe(reply);
   });
 
   it("does not count a notice that only mentions waking", () => {

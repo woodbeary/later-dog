@@ -39,6 +39,10 @@ const QUESTION_TOOLS = /(?:^|__)(?:AskUserQuestion|request_user_input)$/;
 
 const HELPER_TOOLS = new Set(["Agent", "Task"]);
 const HELPER_FOLLOW_UPS = new Set(["SendMessage"]);
+
+export function handsWorkToHelper(name: string, input: unknown): boolean {
+  return (HELPER_TOOLS.has(name) && record(input).run_in_background === true) || HELPER_FOLLOW_UPS.has(name);
+}
 const OPENING_TOOLS = /(?:^|__)(?:react|send_message|attach_file)$/;
 const REPLYING_TOOLS = /(?:^|__)attach_file$/;
 const FREE_TOOLS = /(?:^|__)(?:react|send_message|attach_file|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|check_helpers|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
@@ -126,7 +130,7 @@ export class TurnShape {
     turn.resultSince = true;
     const name = toolName(payload);
     if (REPLYING_TOOLS.test(name)) turn.replied = true;
-    const helperWorking = (HELPER_TOOLS.has(name) && record(payload.tool_input).run_in_background === true) || HELPER_FOLLOW_UPS.has(name);
+    const helperWorking = handsWorkToHelper(name, payload.tool_input);
     if (!helperWorking || !turn.replied) return null;
     return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }

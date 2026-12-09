@@ -105,9 +105,10 @@ posixOnly("a dog that has told the person what it is doing and then starts a bac
       while ((await said()).busy && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
       const dog = await said();
       expect(dog.busy).toBe(false);
-      const texts = dog.messages.filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
+      const texts = dog.messages.filter((message) => message.role === "bot" && message.kind === "text" && message.turnSucceeded !== undefined).map((message) => message.text);
       expect(texts).toEqual(["On it."]);
       expect(texts).not.toContain(RESTATED);
+      expect(output).not.toMatch(/promise nudge: \S+ ended on a promise/);
     } finally {
       await removeTempDir(project);
     }
