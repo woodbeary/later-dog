@@ -2,6 +2,7 @@ import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
 import { helperNoteLine } from "../../shared/helper-note";
+import { stepInputPart, stepOutputPart, type StepPart } from "../../shared/step-parts";
 import { activityOutcome, activityStep, ageWords, foldedSteps, goingWords, hiddenStep, lastMovedWords, stepLabel, stepNow, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
@@ -154,17 +155,18 @@ const INPUT_LABELS: Partial<Record<OutcomeKind, LocaleKey>> = {
   help: "workPanel.input.asked", team: "workPanel.input.asked",
 };
 
-export function stepDetail(activity: NativeActivity): { title: string; inputLabel: string; outputLabel: string; input: string; output: string; shortened: boolean; hidden: boolean } {
+export function stepDetail(activity: NativeActivity): { title: string; inputLabel: string; outputLabel: string; input: StepPart; output: StepPart; shortened: boolean; hidden: boolean } {
   const outcome = outcomeOf(activity);
-  const input = activity.input ?? "";
-  const output = activity.output ?? activity.text ?? "";
+  const stored = { input: activity.input ?? "", output: activity.output ?? activity.text ?? "" };
+  const input = stepInputPart(stored.input);
+  const output = stepOutputPart(stored.output, outcome);
   return {
     title: stepLabel(activityStep(activity)),
     inputLabel: t(INPUT_LABELS[outcome] ?? "workPanel.input.sent"),
     outputLabel: PANEL_WORDS.cameBack,
     input, output,
-    shortened: Boolean(activity.truncated),
-    hidden: /«redacted|\[redacted/i.test(input + output),
+    shortened: Boolean(activity.truncated) || input.shortened || output.shortened,
+    hidden: /«redacted|\[redacted/i.test(stored.input + stored.output),
   };
 }
 

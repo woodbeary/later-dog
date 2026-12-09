@@ -3,6 +3,7 @@ import type { NativeActivity } from "../../shared/native-runs";
 import { copyText } from "@/lib/copy-text";
 import { PANEL_WORDS, stepDetail } from "@/lib/work-panel-model";
 import { stepTime } from "../../shared/step-words";
+import { stepPartCopy, stepPartShown, type StepFact, type StepPart } from "../../shared/step-parts";
 import type { TurnNote } from "@/lib/left-running";
 
 function CopyButton({ text }: { text: string }) {
@@ -18,12 +19,25 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function Part({ label, text }: { label: string; text: string }) {
-  if (!text) return null;
+function Fact({ fact }: { fact: StepFact }) {
+  if (fact.long) {
+    return (
+      <div className="work-panel-fact">
+        <span className="work-panel-fact-name">{fact.name}</span>
+        <pre className="work-panel-box work-panel-fact-box">{fact.value}</pre>
+      </div>
+    );
+  }
+  return <p className="work-panel-fact"><span className="work-panel-fact-name">{fact.name}:</span> {fact.value}</p>;
+}
+
+function Part({ label, part }: { label: string; part: StepPart }) {
+  if (!stepPartShown(part)) return null;
   return (
     <section>
-      <div className="work-panel-detail-label"><span>{label}</span><CopyButton text={text} /></div>
-      <pre className="work-panel-box">{text}</pre>
+      <div className="work-panel-detail-label"><span>{label}</span><CopyButton text={stepPartCopy(part)} /></div>
+      {part.text ? <pre className="work-panel-box">{part.text}</pre> : null}
+      {part.facts.map((fact, index) => <Fact key={`${fact.name}-${index}`} fact={fact} />)}
     </section>
   );
 }
@@ -33,8 +47,8 @@ export function StepPage({ activity }: { activity: NativeActivity | undefined })
   const detail = stepDetail(activity);
   return (
     <div className="work-panel-detail" data-step-page>
-      <Part label={detail.inputLabel} text={detail.input} />
-      <Part label={detail.outputLabel} text={detail.output} />
+      <Part label={detail.inputLabel} part={detail.input} />
+      <Part label={detail.outputLabel} part={detail.output} />
       {detail.shortened && <p className="work-panel-sub mt-2">{PANEL_WORDS.shortened}</p>}
       {detail.hidden && <p className="work-panel-sub mt-2">{PANEL_WORDS.hidden}</p>}
     </div>

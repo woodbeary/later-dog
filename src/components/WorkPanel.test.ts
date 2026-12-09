@@ -102,6 +102,21 @@ it("opens a folded row onto every step it stands for, oldest first, each under i
   expect([...host.querySelectorAll("[data-steps-part] pre")].map(node => node.textContent)).toEqual(["pnpm lint", "ok", "pnpm test", "12 passed", "pnpm build", "built"]);
 });
 
+it("shows what a step ran as a person would type it, and the rest in plain words", async () => {
+  state.activities = [
+    activity("g1", "mcp__github__create_issue", 9, { outcome: "tool", input: JSON.stringify({ owner: "pepper-shop", repo: "order-form", body: "Steps:\n1. Add an item" }, null, 2), output: JSON.stringify([{ type: "text", text: { number: 42, html_url: "https://example.com/42" } }], null, 2) }),
+    activity("g2", "mcp__agents__run_on_computer", 4, { outcome: "command", subject: "Build the app", input: JSON.stringify({ command: "pnpm build", outputs: "remote" }, null, 2), output: JSON.stringify([{ type: "text", text: "built in 4.1s" }], null, 2) }),
+  ];
+  await mount({ kind: "work", threadId: "t1" });
+  await act(async () => (host.querySelector("[data-step-id='g2']") as HTMLButtonElement).click());
+  expect([...host.querySelectorAll("[data-step-page] pre")].map(node => node.textContent)).toEqual(["pnpm build", "built in 4.1s"]);
+  expect(host.querySelector("[data-step-page]")!.textContent).not.toMatch(/[{}"]|outputs|remote/);
+  await act(async () => (host.querySelector(".work-panel-close") as HTMLButtonElement).click());
+  await act(async () => (host.querySelector("[data-step-id='g1']") as HTMLButtonElement).click());
+  expect([...host.querySelectorAll("[data-step-page] .work-panel-fact")].map(node => node.textContent)).toEqual(["Owner: pepper-shop", "Repo: order-form", "BodySteps:\n1. Add an item", "Number: 42", "Link: https://example.com/42"]);
+  expect(host.querySelector("[data-step-page]")!.textContent).not.toMatch(/[{}"]|html_url/);
+});
+
 it("offers Stop only on a coding job, asks first, and says when it could not stop", async () => {
   state.jobs = [job("j1", true), job("j2", false)];
   await mount({ kind: "side-jobs", threadId: "t1" });

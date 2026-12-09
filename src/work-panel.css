@@ -245,6 +245,27 @@
   overflow-wrap: anywhere;
 }
 
+.work-panel-fact {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--color-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-panel-detail-label + .work-panel-fact {
+  margin-top: 0;
+}
+
+.work-panel-fact-name {
+  color: var(--color-ink-secondary);
+}
+
+.work-panel-fact-box {
+  margin-top: 4px;
+}
+
 .work-panel-card {
   display: flex;
   align-items: flex-start;
