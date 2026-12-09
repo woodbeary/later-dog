@@ -1587,6 +1587,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           appendNative(threadId, { dir: "out", source: "claude.session", msg: turn.sessionReset ? { close: "context reset" } : { changed } });
           const servers = changed.includes("mcpServers") ? toolServerChanges(live.argsParts.mcpServers, argsParts.mcpServers) : "";
           const groups = changed.includes("system") ? promptChanges(live.argsParts.system, argsParts.system) : "";
+          replyTiming.restarted(threadId, turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}`);
           notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} restarts: ${turn.sessionReset ? "context reset" : `changed ${changed.join(", ")}${groups ? ` (instructions: ${groups})` : ""}${servers ? ` (tools: ${servers})` : ""}`}`);
           await warmEngines.retire(ownershipKey(threadId), live);
           checkStart();

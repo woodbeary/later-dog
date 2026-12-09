@@ -52,7 +52,7 @@ window (the last day by default). `checkReport(entries, now)` in `scripts/home-c
 | `left running` | a `computer.left-running` is more than a day old; the journal records when processes were left, not when they stopped, so a one-day window can only pass |
 | `nudges` | never: it reports how often the person sent "well?" or "continue" (`nudge`), and says so when there are no entries rather than printing zero |
 | `folders` | a dog's folder answered again only after 10 min or more (`folder.answers`), stopped being rechecked after 10 min out (`folder.unwatched`), or has not answered for 10 min with no answer recorded (`folder.trouble`) |
-| `reply speed` | not checked yet; it reads the reply timing fields when they land |
+| `reply speed` | from `timing.reply`: message to prompt sent is over 0.5 s at the median of 10 or more replies, a reply started a cold engine on a chat whose last reply ended under 10 min before (it says when the home restarted in between), or an engine restarted because its prompt changed (`restart` starts `changed` and names `system`). It reports the model's own time, engine ready to model answered, without judging it, and says "too few replies to judge" under 10 replies with marks |
 
 The freezes line comes from Dec 7 and 8 on a live home: holds of 1 s or more came 11 and 14 times a day with no turn
 starting, and once a day while one started (2.2 s and 4.8 s). Under a second nobody is waiting on anything; a second
@@ -148,7 +148,8 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   setting) and `warm` (true when the chat's engine was already running, false when it had to start); `tools`,
   `toolsBeforeText`, `holdsBeforeText` and the first hold's reason `holdWhy` (`reply-first`, `hand-off`,
   `foreground-helper`, `question` or `files`); `promptTokens` (the first model call's prompt), and the turn's
-  `inputTokens`, `cacheRead` and `cacheWrite`. A mark that never came is `null`.
+  `inputTokens`, `cacheRead` and `cacheWrite`; `restart`, why a Claude engine had to restart before this prompt
+  (`context reset`, or `changed` and what changed, such as `system` or `mcpServers`). A mark that never came is `null`.
 - `timing.turn-start`, `timing.claude-turn-start`, `timing.codex-turn-start`, `timing.server-start`: how long each
   step of starting a reply, a Claude or Codex turn or the home itself took, with the `total`.
 - `timing.loop-held`: the home's server could not answer anything for `held` seconds, with what it was doing

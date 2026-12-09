@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkLines, checkReport, DAY_MS, FREEZES_A_DAY } from "./home-checks.mjs";
+import { checkLines, checkReport, DAY_MS, FREEZES_A_DAY, REPLIES_TO_JUDGE } from "./home-checks.mjs";
 
 const now = Date.parse("2026-12-09T07:00:00.000Z");
 const ago = (ms) => new Date(now - ms).toISOString();
@@ -178,8 +178,56 @@ describe("what is not measured yet", () => {
     expect(check([], "nudges").summary).toContain("not a count of zero");
   });
 
-  it("keeps a place for reply speed", () => {
-    expect(check([], "reply speed")).toMatchObject({ status: "not measured" });
+});
+
+describe("reply speed", () => {
+  const reply = (endedAgo, fields, thread = "57810a5a-16ab") => entry("timing.reply", endedAgo, { engine: "claudeAgent", done: 60, warm: true, promptSent: 0.3, engineReady: 0.4, modelAnswered: 2.4, firstWords: 3, firstShown: 3.1, restart: null, ...fields }, { botId: "13e1e9d2-9beb", threadId: thread });
+  const quick = (count) => Array.from({ length: count }, (_, index) => reply(minutes(60 * (index + 1)), {}, `chat-${index}`));
+
+  it("says plainly when the window holds too few replies to judge, and counts the ones without marks apart", () => {
+    const result = check([...quick(3), entry("timing.reply", minutes(500), { engine: "claudeAgent", done: 9 })], "reply speed");
+    expect(result.status).toBe("not measured");
+    expect(result.summary).toBe(`too few replies to judge: 3 replies, message to prompt sent 0.3 s at the median; the model itself took 2.0 s to answer at the median (reported, not judged); 1 older reply has no reply marks; the median needs ${REPLIES_TO_JUDGE} or more`);
+  });
+
+  it("passes quick replies and reports the model's own time without judging it", () => {
+    const result = check(quick(REPLIES_TO_JUDGE).map((each) => ({ ...each, fields: { ...each.fields, modelAnswered: 40.4 } })), "reply speed");
+    expect(result.status).toBe("pass");
+    expect(result.summary).toContain("the model itself took 40.0 s to answer at the median (reported, not judged)");
+  });
+
+  it("fails when the message takes more than half a second to reach the engine at the median", () => {
+    const result = check(quick(REPLIES_TO_JUDGE).map((each) => ({ ...each, fields: { ...each.fields, promptSent: 1.1 } })), "reply speed");
+    expect(result).toMatchObject({ status: "fail", summary: "message to prompt sent 1.1 s at the median" });
+  });
+
+  it("fails on a cold engine for a chat that replied minutes before, and names a home restart in between", () => {
+    const result = check([
+      ...quick(REPLIES_TO_JUDGE),
+      reply(minutes(30), {}),
+      entry("timing.server-start", minutes(28)),
+      reply(minutes(24), { warm: false, done: 60 }),
+      reply(minutes(16), { warm: false, done: 60 }),
+      reply(minutes(2), { warm: false, done: 30 }, "other-chat"),
+    ], "reply speed");
+    expect(result.status).toBe("fail");
+    expect(result.summary).toBe("2 cold engines on a chat that had just replied");
+    expect(result.evidence.slice(2)).toEqual([
+      "2026-12-09T06:44:00Z  cold engine 7 min after the chat's last reply  dog 13e1e9d2  chat 57810a5a",
+      "2026-12-09T06:36:00Z  cold engine 5 min after the chat's last reply  the home restarted in between  dog 13e1e9d2  chat 57810a5a",
+    ]);
+  });
+
+  it("fails on an engine restarted for a changed prompt, never for a context reset or changed tools", () => {
+    const result = check([
+      ...quick(REPLIES_TO_JUDGE),
+      reply(minutes(5), { warm: false, restart: "changed system, model" }, "a"),
+      reply(minutes(6), { warm: false, restart: "context reset" }, "b"),
+      reply(minutes(7), { warm: false, restart: "changed mcpServers" }, "c"),
+    ], "reply speed");
+    expect(result.status).toBe("fail");
+    expect(result.summary).toBe("1 restart for a changed prompt");
+    expect(result.evidence.at(-1)).toContain("engine restarted: changed system, model");
   });
 });
 

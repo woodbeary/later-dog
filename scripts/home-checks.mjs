@@ -1,5 +1,5 @@
 export const DAY_MS = 24 * 60 * 60_000;
-export const CHECK_KINDS = ["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge", "folder."];
+export const CHECK_KINDS = ["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge", "folder.", "timing.reply", "timing.server-start"];
 export const FOLDER_DOWN_MS = 10 * 60_000;
 export const UNDELIVERED = new Set(["no-device", "failed"]);
 export const FREEZE_SECONDS = 1;
@@ -8,6 +8,9 @@ export const IDLE = "no turn starting";
 export const SIGN_IN_FAILS_IN_A_ROW = 3;
 export const LEFT_RUNNING_MS = DAY_MS;
 export const SHOWN = 5;
+export const PROMPT_SENT_SECONDS = 0.5;
+export const RECENT_CHAT_MS = 10 * 60_000;
+export const REPLIES_TO_JUDGE = 10;
 
 const pass = (name, summary, evidence = []) => ({ name, status: "pass", summary, evidence });
 const fail = (name, summary, evidence) => ({ name, status: "fail", summary, evidence });
@@ -163,8 +166,45 @@ export function foldersCheck(entries, now) {
   return fail("folders", [stuck.length ? `${stuck.length} still not answering` : "", long.length ? `${long.length} out of reach ${FOLDER_DOWN_MS / 60_000} min or more` : ""].filter(Boolean).join(", "), evidence);
 }
 
-export function replySpeedCheck() {
-  return unmeasured("reply speed", "not checked yet: it reads the reply timing fields the timings work adds");
+const median = (values) => {
+  const sorted = values.filter((value) => typeof value === "number" && Number.isFinite(value)).sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null;
+};
+const askedAt = (entry) => time(entry) - Number(entry.fields?.done ?? 0) * 1000;
+const promptRestart = (entry) => /^changed .*\bsystem\b/.test(String(entry.fields?.restart ?? ""));
+
+export function replySpeedCheck(entries) {
+  const replies = oldestFirst(entries.filter((entry) => entry.kind === "timing.reply"));
+  const marked = replies.filter((entry) => typeof entry.fields?.promptSent === "number");
+  const starts = entries.filter((entry) => entry.kind === "timing.server-start").map(time);
+  const rule = `message to prompt sent ${PROMPT_SENT_SECONDS} s or less at the median, no cold engine on a chat that replied in the last ${RECENT_CHAT_MS / 60_000} min, no restart for a changed prompt`;
+  const cold = [];
+  for (const [index, entry] of marked.entries()) {
+    if (entry.fields.warm !== false || !entry.threadId) continue;
+    const asked = askedAt(entry);
+    const before = marked.slice(0, index).filter((other) => other.threadId === entry.threadId && time(other) <= asked).at(-1);
+    if (!before || asked - time(before) >= RECENT_CHAT_MS) continue;
+    const restartedHome = starts.some((at) => at > time(before) && at < asked);
+    cold.push(line(entry, [`cold engine ${Math.round((asked - time(before)) / 60_000)} min after the chat's last reply`, restartedHome ? "the home restarted in between" : ""]));
+  }
+  const restarts = marked.filter(promptRestart).map((entry) => line(entry, [`engine restarted: ${entry.fields.restart}`]));
+  const sent = median(marked.map((entry) => entry.fields.promptSent));
+  const modelOwn = median(marked.map((entry) => {
+    const from = entry.fields.engineReady ?? entry.fields.promptSent;
+    return typeof entry.fields.modelAnswered === "number" && typeof from === "number" ? entry.fields.modelAnswered - from : null;
+  }));
+  const judged = marked.length >= REPLIES_TO_JUDGE;
+  const slow = judged && sent !== null && sent > PROMPT_SENT_SECONDS;
+  const model = modelOwn === null ? "" : `; the model itself took ${modelOwn.toFixed(1)} s to answer at the median (reported, not judged)`;
+  const unmarked = replies.length - marked.length;
+  const older = unmarked ? `; ${unmarked} older ${unmarked === 1 ? "reply has" : "replies have"} no reply marks` : "";
+  const measured = `${marked.length} ${marked.length === 1 ? "reply" : "replies"}, message to prompt sent ${sent === null ? "not measured" : `${sent.toFixed(1)} s`} at the median${model}${older}`;
+  if (slow || cold.length || restarts.length) {
+    const parts = [slow ? `message to prompt sent ${sent.toFixed(1)} s at the median` : "", cold.length ? `${cold.length} cold ${cold.length === 1 ? "engine" : "engines"} on a chat that had just replied` : "", restarts.length ? `${restarts.length} ${restarts.length === 1 ? "restart" : "restarts"} for a changed prompt` : ""].filter(Boolean);
+    return fail("reply speed", parts.join(", "), [`rule: ${rule}`, measured, ...cold.slice(-SHOWN).reverse(), ...restarts.slice(-SHOWN).reverse()]);
+  }
+  if (!judged) return unmeasured("reply speed", `too few replies to judge: ${measured}; the median needs ${REPLIES_TO_JUDGE} or more`);
+  return pass("reply speed", `${measured} (${rule})`);
 }
 
 export function checkReport(entries, now, windowMs) {
@@ -176,7 +216,7 @@ export function checkReport(entries, now, windowMs) {
     leftRunningCheck(entries, now, windowMs),
     nudgesCheck(entries),
     foldersCheck(entries, now),
-    replySpeedCheck(entries, now),
+    replySpeedCheck(entries),
   ];
 }
 
