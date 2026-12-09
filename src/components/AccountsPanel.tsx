@@ -342,7 +342,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
       )}
       <div data-account-row className={ROW}>
         <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-control text-ink">
-          {recharging(usage?.rest) || (usage?.used !== undefined && usage.used >= 100 && !credits) ? <SleepingDog size={25} /> : <AccountMark kind={instance.driverKind} />}
+          {recharging(usage?.rest) || (usage && "used" in usage && usage.used !== undefined && usage.used >= 100 && !credits) ? <SleepingDog size={25} /> : <AccountMark kind={instance.driverKind} />}
         </span>
         {asking ? (
           <div
@@ -385,7 +385,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
                 )}
               </div>
               <p data-account-state className="h-4 truncate text-[12px] leading-4 text-ink-secondary">
-                {instance.enabled === false ? t("accounts.off") : restNeedsSignIn(usage?.rest) ? restSummary(usage.rest, now) : isSignedIn ? [email, plan].filter(Boolean).join(" · ") || t("accounts.signedIn") : t("accounts.signedOut")}
+                {instance.enabled === false ? t("accounts.off") : usage?.rest && restNeedsSignIn(usage.rest) ? restSummary(usage.rest, now) : isSignedIn ? [email, plan].filter(Boolean).join(" · ") || t("accounts.signedIn") : t("accounts.signedOut")}
               </p>
               <p data-account-resets className="mt-0.5 h-4 truncate text-[11px] leading-4 text-ink-secondary">{provider?.ok ?
                 ([[t("planUsage.fiveHour"), provider.fiveHour], [t("planUsage.weekly"), provider.weekly]] as const).flatMap(([label, window]) => {

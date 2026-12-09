@@ -1054,7 +1054,7 @@ describe("the message field's one AI menu", () => {
     expect(closed.nodes.some((node) => node.type === UsageRing)).toBe(false);
     expect(closed.html).toContain("data-sign-in-mark");
     expect(closed.html).not.toContain("data-sleeping-dog");
-    const usage = closed.nodes.find((node) => node.type === ChatUsageButton) as ReactElement<ComponentProps<typeof ChatUsageButton>>;
+    const usage = closed.nodes.find((node): node is Node & ReactElement<ComponentProps<typeof ChatUsageButton>> => node.type === ChatUsageButton)!;
     expect(String(usage.props.title)).toMatch(/Needs signing in · Tries again at \d{1,2}:\d{2}/);
     const asked: unknown[] = [];
     const stop = subscribeAddAccount((request) => asked.push(request));

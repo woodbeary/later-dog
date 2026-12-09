@@ -15,11 +15,11 @@ export interface AccountRest {
   why?: unknown;
 }
 
-export function restNeedsSignIn(rest: AccountRest | undefined): rest is AccountRest {
+export function restNeedsSignIn(rest: AccountRest | undefined): boolean {
   return rest !== undefined && needsSigningIn(rest);
 }
 
-export function recharging(rest: AccountRest | undefined): rest is AccountRest {
+export function recharging(rest: AccountRest | undefined): boolean {
   return rest !== undefined && !needsSigningIn(rest);
 }
 

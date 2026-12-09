@@ -63,7 +63,7 @@ export function AccountChargeColumns({ used, rest, now }: { used?: number; rest?
 }
 
 export function AccountCharge({ used, rest, now, className }: { used?: number; rest?: AccountRest; now: number; className?: string }) {
-  if (restNeedsSignIn(rest)) {
+  if (rest && restNeedsSignIn(rest)) {
     return (
       <span data-account-charge="sign-in" title={restSummary(rest, now)} className={cn("min-w-0 shrink-[1000] truncate text-[12px] text-ink-secondary", className)}>
         {backAt(rest, now)}
