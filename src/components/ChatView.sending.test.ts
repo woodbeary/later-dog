@@ -53,6 +53,48 @@ describe("a message that is not delivered yet", () => {
     expect(markup).not.toContain("data-sending-track");
     expect(markup).not.toContain("data-turn-presence");
     expect(markup).not.toContain("Thinking it over");
+    expect(markup).not.toContain("data-work-line");
+  });
+});
+
+describe("the moment after a send", () => {
+  const phrase = (markup: string) => markup.match(/data-work-line-phrase[^>]*>([^<]*)</)?.[1];
+
+  it("shows the Thinking line at once, before the home says the dog is busy", () => {
+    const markup = renderToStaticMarkup(createElement(ChatView, {
+      bot: bot([message("optimistic-b", "hello", { sendId: "b" })]),
+    }));
+    expect(phrase(markup)).toBe("Thinking");
+    expect(markup.indexOf("data-work-line")).toBeGreaterThan(markup.indexOf("hello"));
+  });
+
+  it("says the same words once the home says the dog is busy", () => {
+    const markup = renderToStaticMarkup(createElement(ChatView, {
+      bot: { ...bot([message("m1", "hello", { sendId: "b" })]), busy: true, activity: "working" },
+    }));
+    expect(phrase(markup)).toBe("Thinking");
+  });
+
+  it("holds the row under the message at the height Sent and Read take, from the first frame", () => {
+    const markup = renderToStaticMarkup(createElement(ChatView, {
+      bot: bot([message("optimistic-b", "hello", { sendId: "b" })]),
+    }));
+    expect(markup).toMatch(/data-send-row="true" class="[^"]*\bh-4\b[^"]*"><div data-sending-track/);
+    const read = renderToStaticMarkup(createElement(ChatView, {
+      bot: { ...bot([message("m1", "hello", { sendId: "b", readAt: 1_700_000_000_500 })]), busy: true },
+    }));
+    expect(read).toMatch(/data-receipt="read"[^>]*class="[^"]*\bh-4\b/);
+  });
+
+  it("draws no line for a message already in the chat when it opens, or while the dog waits on the person", () => {
+    const opened = renderToStaticMarkup(createElement(ChatView, {
+      bot: bot([message("m1", "hello", { sendId: "b" })]),
+    }));
+    const asking = renderToStaticMarkup(createElement(ChatView, {
+      bot: { ...bot([message("optimistic-b", "hello", { sendId: "b" })]), activity: "waiting-on-you" },
+    }));
+    expect(opened).not.toContain("data-work-line");
+    expect(asking).not.toContain("data-work-line");
   });
 });
 

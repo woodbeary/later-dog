@@ -1,8 +1,9 @@
 import { modelFamily, sameModel } from "../../shared/model-family.ts";
+import { SIGN_IN_REST_KIND } from "../../shared/account-rest-why.ts";
 
 export { modelFamily, sameModel };
 
-export const SETUP_STOP = "setup";
+export const SETUP_STOP = SIGN_IN_REST_KIND;
 
 export interface LimitedRest {
   until: string;

@@ -12,11 +12,13 @@ import { dogCloudTasks, refreshCloudTask, stopCloudTask } from "@/lib/cloud-task
 import { backWorkPanel, closeWorkPanel, openWorkPanel, useWorkPanel, workPanelCanGoBack, type WorkPanelPage } from "@/lib/work-panel";
 import { helperRows, helpingWords, panelTitle, PANEL_WORDS, sideJobCards, stepDetail, stepRows, todoRows, type HelpingDog, type HelperRow, type SideJobCard } from "@/lib/work-panel-model";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
+import type { Message } from "@/state/store";
+import { turnNotes, type TurnNote } from "@/lib/left-running";
 import { BotAvatar } from "./Avatar";
 import { WorkTodo } from "./WorkTodo";
 import { WorkHelpers } from "./WorkHelpers";
 import { WorkSteps } from "./WorkSteps";
-import { StepPage } from "./StepPage";
+import { NotePage, StepPage } from "./StepPage";
 import { SideJobs } from "./SideJobs";
 import { SideJobPage } from "./SideJobPage";
 
@@ -30,6 +32,7 @@ export interface WorkPanelData {
   step?: LiveStep | null;
   helpers: readonly HelpingDog[];
   jobs: readonly CloudTaskSummary[];
+  notes?: readonly TurnNote[];
 }
 
 export interface WorkPanelActions {
@@ -93,7 +96,7 @@ function useDogJobs(botId: string, threadId: string, open: boolean): [CloudTaskS
   return [jobs, () => setTick(value => value + 1)];
 }
 
-type StoreDog = { id: string; name: string; threadId?: string; busy?: boolean; turnStartedAt?: number | null; plan?: WirePlan | null; waitingOn?: Array<{ botId: string; name: string; threadId?: string; state?: "queued" | "running" | "needsYou" }>; tasks?: Array<{ threadId: string; busy?: boolean; turnStartedAt?: number | null; plan?: WirePlan | null; waitingOn?: StoreDog["waitingOn"]; step?: LiveStep | null }> } & { step?: LiveStep | null };
+type StoreDog = { id: string; name: string; threadId?: string; messages?: Message[]; busy?: boolean; turnStartedAt?: number | null; plan?: WirePlan | null; waitingOn?: Array<{ botId: string; name: string; threadId?: string; state?: "queued" | "running" | "needsYou" }>; tasks?: Array<{ threadId: string; busy?: boolean; turnStartedAt?: number | null; plan?: WirePlan | null; waitingOn?: StoreDog["waitingOn"]; step?: LiveStep | null }> } & { step?: LiveStep | null };
 
 function usePanelData(page: WorkPanelPage | null, botId: string): { data: WorkPanelData; refreshJobs: () => void } {
   const threadId = page?.threadId ?? null;
@@ -103,24 +106,28 @@ function usePanelData(page: WorkPanelPage | null, botId: string): { data: WorkPa
   const dogs = useStoreSelector(state => state.bots) as unknown as StoreDog[];
   const [jobs, refreshJobs] = useDogJobs(botId, threadId ?? "", Boolean(page));
   const now = useClock(Boolean(page));
+  const own = dogs.find(candidate => candidate.id === botId);
+  const shown = own && own.threadId === threadId ? own.messages : undefined;
+  const notes = useMemo(() => turnNotes(shown ?? [], run?.turnId), [shown, run?.turnId]);
   const data = useMemo<WorkPanelData>(() => {
     const dog = dogs.find(candidate => candidate.id === botId);
     const source = dog?.tasks?.find(task => task.threadId === threadId) ?? dog;
     const helpers = (source?.waitingOn ?? []).map(wait => ({ ...wait, step: dogs.find(candidate => candidate.id === wait.botId)?.step ?? null }));
     const reported = source?.busy && run && !run.endedAt && source.step && ofThisTurn(source.step.startedAt, source.turnStartedAt) ? source.step : null;
-    return { now, working: Boolean(source?.busy), run, activities, plan: source?.plan ?? null, turnStartedAt: source?.turnStartedAt ?? null, step: reported, helpers, jobs };
-  }, [dogs, botId, threadId, now, run, activities, jobs]);
+    return { now, working: Boolean(source?.busy), run, activities, plan: source?.plan ?? null, turnStartedAt: source?.turnStartedAt ?? null, step: reported, helpers, jobs, notes };
+  }, [dogs, botId, threadId, now, run, activities, jobs, notes]);
   return { data, refreshJobs };
 }
 
 export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { page: WorkPanelPage; botName: string; data: WorkPanelData; actions: WorkPanelActions; hoveredStep?: string }) {
-  const steps = stepRows(data.run, data.activities, data.now, data.step ?? null);
+  const steps = stepRows(data.run, data.activities, data.now, data.step ?? null, data.notes);
   const sideJobs = sideJobCards(data.run, data.jobs, data.now);
   const todo = todoRows(data.plan, data.working, data.turnStartedAt ?? null);
   const helpers = helperRows(data.helpers, data.now);
   const activity = page.kind === "step" ? data.activities.find(item => item.id === page.activityId) : undefined;
+  const note = page.kind === "step" ? data.notes?.find(item => item.id === page.activityId) : undefined;
   const job = page.kind === "side-job" ? [...sideJobs.running, ...sideJobs.finished].find(card => card.id === page.jobId) : undefined;
-  const pushedTitle = page.kind === "step" ? (activity ? stepDetail(activity).title : "") : page.kind === "side-job" ? job?.title : undefined;
+  const pushedTitle = page.kind === "step" ? (note ? note.title : activity ? stepDetail(activity).title : "") : page.kind === "side-job" ? job?.title : undefined;
   const title = panelTitle(page, botName, pushedTitle, data.working);
   const back = workPanelCanGoBack();
   const sections = page.kind === "work" ? [todo.length > 0, helpers.length > 0, true].filter(Boolean).length : 0;
@@ -144,7 +151,7 @@ export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { p
           </>
         )}
         {page.kind === "side-jobs" && <SideJobs running={sideJobs.running} finished={sideJobs.finished} onOpen={card => openWorkPanel({ kind: "side-job", threadId: page.threadId, jobId: card.id })} />}
-        {page.kind === "step" && <StepPage activity={activity} />}
+        {page.kind === "step" && (note ? <NotePage note={note} /> : <StepPage activity={activity} />)}
         {page.kind === "side-job" && <SideJobPage key={page.jobId} card={job} botName={botName} now={data.now} onStop={actions.stopJob} />}
       </div>
     </aside>

@@ -127,6 +127,7 @@ const line = (instanceId: string) => row(instanceId)?.querySelector("p")?.textCo
 const rowButtons = (instanceId: string) => [...row(instanceId)!.querySelectorAll("button:not([aria-label])")].map((element) => element.textContent?.trim());
 const removeButton = (name: string) => document.body.querySelector<HTMLButtonElement>(`[data-accounts-panel] button[aria-label="Remove ${name}"]`);
 const usageOf = (instanceId: string) => row(instanceId)?.querySelector<HTMLElement>("[data-account-usage]") ?? null;
+const stateOf = (instanceId: string) => row(instanceId)?.querySelector<HTMLElement>("[data-account-state]")?.textContent ?? null;
 const empty = () => document.body.querySelector<HTMLElement>("[data-accounts-empty]");
 const panelText = () => document.body.querySelector("[data-accounts-panel]")!.textContent ?? "";
 const sheet = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
@@ -470,6 +471,27 @@ describe("Accounts", () => {
     expect(box("claude").querySelector("[data-recharge]")!.getAttribute("data-recharge")).toBe("50");
     expect(box("claude").querySelector('[role="meter"]')).toBeNull();
     expect(usageOf("chatgpt")).toBeNull();
+  });
+
+  it("says a signed-in account whose sign-in stopped working needs signing in, offers Sign in, and never sleeps it", async () => {
+    const until = new Date(Date.now() + 1_800_000).toISOString();
+    await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { since: new Date().toISOString(), until, why: "signInFailed" } } } } }));
+    expect(stateOf("claude")).toMatch(/^Needs signing in · Tries again at \d{1,2}:\d{2}/);
+    expect(usageOf("claude")).toBeNull();
+    expect(box("claude").querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(box("claude").querySelector("[data-recharge]")).toBeNull();
+    await click(button("Sign in", box("claude")));
+    expect(lastSignIn()).toMatchObject({ kind: "claude", props: { instanceId: "claude" } });
+  });
+
+  it("reads a sign-in rest from a home that sends no reason by its kind, and shows no time once the account is signed out", async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { until, kind: "setup" } } } } }));
+    expect(stateOf("claude")).toMatch(/^Needs signing in · Tries again at /);
+    expect(stateOf("claude-work")).not.toMatch(/Needs signing in/);
+    await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { until, why: "signedOut" } } } } }));
+    expect(stateOf("claude")).toBe("Needs signing in");
+    expect(button("Sign in", box("claude"))).not.toBeNull();
   });
 
   it("renames an account inline once and takes the server's list", async () => {

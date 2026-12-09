@@ -36,6 +36,7 @@ export interface SignInStatus {
   renewedAt: number | null;
   failures: number;
   handedOver: boolean;
+  setAside: boolean;
   reason?: string;
 }
 
@@ -44,6 +45,8 @@ export const KEEPER_FIRST_AFTER_MS = 90_000;
 export const KEEPER_RENEW_WHEN_LEFT_MS = 2 * 60 * 60_000;
 export const KEEPER_RENEW_AFTER_AGE_MS = 7 * 24 * 60 * 60_000;
 export const KEEPER_RETRY_MS = 30 * 60_000;
+export const KEEPER_SET_ASIDE_AFTER = 3;
+export const KEEPER_SET_ASIDE_RETRY_MS = 6 * 60 * 60_000;
 const FILE_LIMIT = 1024 * 1024;
 
 const REASON: Record<SignInState, string | undefined> = {
@@ -124,7 +127,9 @@ export interface AccountKeeperOptions {
   leftMs?: number;
   ageMs?: number;
   retryMs?: number;
+  setAsideRetryMs?: number;
   renewing?: () => boolean;
+  setAside?: (instanceId: string) => boolean;
 }
 
 export interface AccountKeeper {
@@ -143,7 +148,9 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
   const leftMs = options.leftMs ?? KEEPER_RENEW_WHEN_LEFT_MS;
   const ageMs = options.ageMs ?? KEEPER_RENEW_AFTER_AGE_MS;
   const retryMs = options.retryMs ?? KEEPER_RETRY_MS;
+  const setAsideRetryMs = options.setAsideRetryMs ?? KEEPER_SET_ASIDE_RETRY_MS;
   const renewing = options.renewing ?? (() => true);
+  const setAside = options.setAside ?? (() => false);
   const statuses = new Map<string, SignInStatus>();
   const triedAt = new Map<string, number>();
   const listeners = new Set<(instanceId: string) => void>();
@@ -151,10 +158,10 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
 
   const publish = (next: SignInStatus, ran = false) => {
     const before = statuses.get(next.instanceId);
-    const changed = before?.state !== next.state;
+    const changed = before?.state !== next.state || before.setAside !== next.setAside;
     if (ran || changed) {
       noteAccount("sign-in-checked", next.instanceId, {
-        by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures,
+        by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures, setAside: next.setAside,
         expiresInMinutes: next.expiresAt === null ? null : Math.round((next.expiresAt - next.checkedAt) / 60_000),
       });
     }
@@ -170,7 +177,8 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
       : expired ? (!account.renew || !saved.refreshable || failures >= 2 ? "signed-out" : "failing")
       : failures ? "failing" : renewedAt !== null ? "renewed" : "fresh";
     const reason = [REASON[state], state !== "fresh" && state !== "renewed" && account.handedOver ? HANDED_OVER : undefined].filter(Boolean).join(" ") || undefined;
-    return { instanceId: account.instanceId, kind: account.kind, state, expiresAt: saved?.expiresAt ?? null, checkedAt: at, renewedAt, failures, handedOver: account.handedOver, ...(reason ? { reason } : {}) };
+    const asideNow = state === "signed-out" && failures >= KEEPER_SET_ASIDE_AFTER;
+    return { instanceId: account.instanceId, kind: account.kind, state, expiresAt: saved?.expiresAt ?? null, checkedAt: at, renewedAt, failures, handedOver: account.handedOver, setAside: asideNow, ...(reason ? { reason } : {}) };
   };
 
   const expiredAt = (saved: SavedSignIn | null) => saved?.expiresAt !== undefined && saved.expiresAt !== null && saved.expiresAt <= now();
@@ -184,12 +192,17 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
       return publish(judge(account, saved, renewedAt, expiredAt(saved) ? failed : 0));
     }
     const last = triedAt.get(account.instanceId);
+    if (!force && setAside(account.instanceId)) {
+      if (last === undefined) triedAt.set(account.instanceId, now());
+      if (last === undefined || now() - last < setAsideRetryMs) return publish(judge(account, saved, renewedAt, Math.max(failed, KEEPER_SET_ASIDE_AFTER)));
+    }
     if (!force && failed && last !== undefined && now() - last < retryMs) return publish(judge(account, saved, renewedAt, failed));
     triedAt.set(account.instanceId, now());
     try { await account.renew(leftMs); } catch {}
     const after = account.read();
     const improved = Boolean(after && !expiredAt(after) && (after.expiresAt !== saved.expiresAt || (after.renewedAt ?? null) !== (saved.renewedAt ?? null)));
-    const counted = improved ? 0 : account.renewsEarly || expiredAt(after) ? failed + 1 : failed;
+    const before = setAside(account.instanceId) ? Math.max(failed, KEEPER_SET_ASIDE_AFTER) : failed;
+    const counted = improved ? 0 : account.renewsEarly || expiredAt(after) ? before + 1 : before;
     return publish(judge(account, after, improved ? now() : renewedAt, counted), true);
   };
 

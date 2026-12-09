@@ -203,6 +203,21 @@ describe("the limit message", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("says the account needs signing in, with Sign in and no recharge, once its sign-in stopped working", async () => {
+    publish({ config: { accountBattery: battery({ claude: { until: inHours(0.5), why: "signInFailed" } }) } });
+    await render(limit({ kind: "session", resetsAt: inHours(2) }));
+    expect(words()).toContain("Needs signing in");
+    expect(words()).not.toContain("Recharging");
+    expect(words()).not.toContain("Resets");
+    expect(card()!.querySelector("[data-sleeping-dog]")).toBeNull();
+    expect(card()!.querySelector("[data-recharge]")).toBeNull();
+    expect(buttons()).not.toContain("Retry");
+    await click(card()!.querySelector<HTMLButtonElement>("[data-limit-sign-in]"));
+    const open = vi.fn();
+    subscribeAddAccount(open)();
+    expect(open).toHaveBeenCalledWith({ instanceId: "claude" });
+  });
+
   it("treats an account the battery no longer rests as ready again", async () => {
     publish({ config: { accountBattery: battery({}) } });
     await render(limit({ kind: "session", resetsAt: inHours(2) }));

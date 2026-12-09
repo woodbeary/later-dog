@@ -1044,6 +1044,32 @@ describe("the message field's one AI menu", () => {
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
+  it("marks the chip with a key, not a recharging ring, when the account in use needs signing in, and signs in from the card and the menu", async () => {
+    const { subscribeAddAccount } = await import("@/lib/add-account-request");
+    const { ChatUsageButton } = await import("./ChatUsageButton");
+    fixture.instances = [claude(), work()];
+    fixture.planUsage = { fetchedAt: new Date(NOW).toISOString(), providers: [usageFor("claude", 80, 30)] };
+    fixture.battery = { enabled: true, order: {}, resting: { claude: { since: new Date(NOW - 60_000).toISOString(), until: new Date(NOW + 1_800_000).toISOString(), why: "signInFailed" } } };
+    const closed = renderPart(bot());
+    expect(closed.nodes.some((node) => node.type === UsageRing)).toBe(false);
+    expect(closed.html).toContain("data-sign-in-mark");
+    expect(closed.html).not.toContain("data-sleeping-dog");
+    const usage = closed.nodes.find((node): node is Node & ReactElement<ComponentProps<typeof ChatUsageButton>> => node.type === ChatUsageButton)!;
+    expect(String(usage.props.title)).toMatch(/Needs signing in · Tries again at \d{1,2}:\d{2}/);
+    const asked: unknown[] = [];
+    const stop = subscribeAddAccount((request) => asked.push(request));
+    usage.props.onSignIn!();
+    const opened = openPart(bot());
+    const row = accountMenu(opened)!.props.rows.find((candidate) => candidate.instance.instanceId === "claude")!;
+    expect(row.signIn).toBe(true);
+    accountMenu(opened)!.props.onPick(row.instance);
+    stop();
+    expect(asked).toEqual([{ instanceId: "claude" }, { instanceId: "claude" }]);
+    expect(fixture.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "setModel" }));
+    fixture.battery = undefined;
+    fixture.planUsage = null;
+  });
+
   it("keeps the account in use even when it is signed out, instead of moving to a ready one", () => {
     fixture.instances = [claude(false), work()];
     const opened = openPart(bot());

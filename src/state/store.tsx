@@ -194,7 +194,7 @@ export interface Message {
   secret?: SecretRequestCardData;
   secureForm?: SecureFormCardData;
   routineRun?: RoutineRunCardData;
-  tool?: { name: string; ok?: boolean; spoken?: string; detail?: string; setup?: boolean; claudeUpdate?: boolean; pickup?: "restart" | "watch" | "computer"; place?: PlaceRow; quota?: FailedTurnQuota; carry?: { from: string; to: string }; resume?: { handoffId: string }; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; statusLine?: "live" | "folded"; startFresh?: { requestMessageId?: string }; repeats?: { count: number; since: number; kind: string; instanceId: string }; wentAhead?: WentAheadEntry[] };
+  tool?: { name: string; ok?: boolean; spoken?: string; detail?: string; setup?: boolean; claudeUpdate?: boolean; pickup?: "restart" | "watch" | "computer"; place?: PlaceRow; quota?: FailedTurnQuota; carry?: { from: string; to: string }; resume?: { handoffId: string }; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; statusLine?: "live" | "folded"; startFresh?: { requestMessageId?: string }; repeats?: { count: number; since: number; kind: string; instanceId: string }; wentAhead?: WentAheadEntry[]; leftRunning?: { engine: string } };
   fyi?: { text: string; to?: string; read?: number };
   steered?: boolean;
   readAt?: number;
@@ -528,7 +528,7 @@ export interface ConfigStatus {
     sequence?: string[];
     order: Record<string, string[]>;
     googleKeys?: Record<string, "free" | "paid">;
-    resting?: Record<string, { until: string; since?: string; kind?: string; estimated?: boolean; sharedWith?: string }>;
+    resting?: Record<string, { until: string; since?: string; kind?: string; estimated?: boolean; sharedWith?: string; why?: string }>;
     modelResting?: Record<string, Array<{ model: string; label: string; until: string; since?: string; kind?: string; estimated?: boolean; sharedWith?: string }>>;
     waiting?: Record<string, string>;
     routed?: Record<string, WireAccountRoute>;

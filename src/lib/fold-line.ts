@@ -3,6 +3,7 @@ import type { NativeRun } from "../../shared/native-runs";
 import { failedTurnCause } from "../../shared/failed-turn";
 import { foldSentence, outcomeKindOfTool, type OutcomeKind } from "../../shared/step-words";
 import { isStatusActivity } from "./activity-runs";
+import { isLeftRunning } from "./left-running";
 
 export interface TurnFold {
   turnId: string;
@@ -13,7 +14,7 @@ export interface TurnFold {
 
 function counted(message: Message): OutcomeKind | null {
   const name = message.kind === "activity" ? message.tool?.name : undefined;
-  if (!name || message.comm || message.threadRef || message.cloudTask || isStatusActivity(message)) return null;
+  if (!name || message.comm || message.threadRef || message.cloudTask || isStatusActivity(message) || isLeftRunning(message)) return null;
   if (failedTurnCause(name) !== null) return null;
   const kind = outcomeKindOfTool(name);
   return kind === "plan" ? null : kind;

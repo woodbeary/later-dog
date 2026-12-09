@@ -27,7 +27,7 @@ import { t } from "@/lib/i18n";
 import { modelName } from "../../shared/model-names";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
 import { subscriptionAccounts, useCarryOn } from "./AccountsPanel";
-import { SleepingDog } from "./AccountCharge";
+import { restNeedsSignIn, SignInMark, SleepingDog } from "./AccountCharge";
 import { AccountSwitcher, accountUsageLines, activeRest, shownAccounts, UsageRing, usageRingFor } from "./AccountSwitcher";
 import { restingFor } from "@/lib/account-rests";
 import { usePlanUsage, useRefreshAfterTurn, warmPlanUsage } from "./PlanUsage";
@@ -708,7 +708,13 @@ export function ModelPicker({
     selectRail(instance);
     lookForLocalIn(instance);
   };
+  const lostSignIn = (instance: InstanceInfo) => restNeedsSignIn(activeRest(restsForModel, instance.instanceId, usage.now));
   const switchAccount = (account: InstanceInfo) => {
+    if (lostSignIn(account)) {
+      setOpen(false);
+      requestAccountSignIn(account.instanceId);
+      return;
+    }
     browseSimple(account);
     if (account.instanceId === selection.instanceId || needsCli(account) || needsSignIn(account)) return;
     const model = [selection.model, account.models.default].find((id) => account.models.options.some((option) => option.id === id))
@@ -716,7 +722,7 @@ export function ModelPicker({
     if (model) pick(account, model, true);
   };
   const signedInNow = (instance: InstanceInfo) => !instance.policy && !needsCli(instance) && !needsSignIn(instance);
-  const signsInFromPicker = (instance: InstanceInfo) => Boolean(instance.authentication) && !instance.policy && !signedInNow(instance);
+  const signsInFromPicker = (instance: InstanceInfo) => Boolean(instance.authentication) && !instance.policy && (!signedInNow(instance) || lostSignIn(instance));
   const familyMembers = (provider: (typeof simpleProviders)[number]) => {
     const family = signInFamily(provider.instance);
     return family === "claude" ? claudeAccounts : family === "openai" ? openaiAccounts : [provider.target];
@@ -801,7 +807,7 @@ export function ModelPicker({
   const activeRestNow = inUse ? activeRest(restsForModel, inUse.instanceId, usage.now) : undefined;
   const ring = inUse && switcherAccounts.some((account) => account.instanceId === inUse.instanceId)
     ? usageRingFor(activeProvider, activeRestNow, usage.now) : null;
-  const activeUsage = ring ? accountUsageLines(activeProvider, activeRestNow, usage.now) : [];
+  const activeUsage = ring || restNeedsSignIn(activeRestNow) ? accountUsageLines(activeProvider, activeRestNow, usage.now) : [];
   const chatTask = profile.tasks?.find((candidate) => candidate.threadId === (threadId ?? bot.threadId));
   const contextReading = part === "chat"
     ? chatContextReading(chatTask?.usage?.context, active?.models.options.find((option) => option.id === selection.model)?.contextWindow)
@@ -841,7 +847,8 @@ export function ModelPicker({
       <InstanceProviderMark instance={inUse ?? active} size={14} />
     </UsageRing>
   ) : null;
-  const usageMark = ring ? triggerMark : contextMark ?? (background.going > 0 ? triggerMark : null);
+  const signInNow = inUse && restNeedsSignIn(activeRestNow) ? inUse : null;
+  const usageMark = ring ? triggerMark : signInNow ? <SignInMark size={20} /> : contextMark ?? (background.going > 0 ? triggerMark : null);
 
   const chatTrigger = (
     <button data-tour="model"
@@ -889,6 +896,7 @@ export function ModelPicker({
         warmPlanUsage();
       }}
       onSeeAll={() => dispatch({ type: "toggleAppSettings", open: true, section: "usage" })}
+      onSignIn={signInNow ? () => requestAccountSignIn(signInNow.instanceId) : undefined}
     />
   ) : null;
 

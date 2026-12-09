@@ -14,7 +14,7 @@ import { EngineSetup } from "./EngineSetup";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { IncludedAiAccount } from "./IncludedAiAccount";
 import { creditsLine, usageLines, usageReading, usePlanUsage, type PlanProvider, resetDistance } from "./PlanUsage";
-import { backAt, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
+import { backAt, recharging, restNeedsSignIn, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
 import { AccountCharge } from "./AccountBattery";
 import { useAccountDrag, type AccountDrag } from "./account-drag";
 import { pill } from "./account-pill";
@@ -342,7 +342,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
       )}
       <div data-account-row className={ROW}>
         <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-control text-ink">
-          {usage?.rest || (usage?.used !== undefined && usage.used >= 100 && !credits) ? <SleepingDog size={25} /> : <AccountMark kind={instance.driverKind} />}
+          {recharging(usage?.rest) || (usage && "used" in usage && usage.used !== undefined && usage.used >= 100 && !credits) ? <SleepingDog size={25} /> : <AccountMark kind={instance.driverKind} />}
         </span>
         {asking ? (
           <div
@@ -384,8 +384,8 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
                   />
                 )}
               </div>
-              <p className="h-4 truncate text-[12px] leading-4 text-ink-secondary">
-                {instance.enabled === false ? t("accounts.off") : isSignedIn ? [email, plan].filter(Boolean).join(" · ") || t("accounts.signedIn") : t("accounts.signedOut")}
+              <p data-account-state className="h-4 truncate text-[12px] leading-4 text-ink-secondary">
+                {instance.enabled === false ? t("accounts.off") : usage?.rest && restNeedsSignIn(usage.rest) ? restSummary(usage.rest, now) : isSignedIn ? [email, plan].filter(Boolean).join(" · ") || t("accounts.signedIn") : t("accounts.signedOut")}
               </p>
               <p data-account-resets className="mt-0.5 h-4 truncate text-[11px] leading-4 text-ink-secondary">{provider?.ok ?
                 ([[t("planUsage.fiveHour"), provider.fiveHour], [t("planUsage.weekly"), provider.weekly]] as const).flatMap(([label, window]) => {
@@ -394,7 +394,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
                 }).join(" · ") : ""
               }</p>
             </div>
-            {usage && (
+            {usage && !restNeedsSignIn(usage.rest) && (
               <span data-account-usage title={usage.detail} className="shrink-0">
                 {credits && !usage.rest
                   ? <span data-credit-balance className="text-[12px] tabular-nums text-ink-secondary">{credits}</span>
@@ -418,7 +418,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
             {isSignedIn && instance.enabled !== undefined && (
               <Switch checked={instance.enabled} disabled={busy !== null} aria-label={t("accounts.use", { name })} onClick={() => void switchAccount()} />
             )}
-            {!isSignedIn && (
+            {(!isSignedIn || restNeedsSignIn(usage?.rest)) && (
               <button type="button" disabled={busy !== null} onClick={onSignIn} className={pill}>{t("accounts.signIn")}</button>
             )}
             {canRemove && (

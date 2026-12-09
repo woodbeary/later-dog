@@ -67,6 +67,7 @@ import { liveActivity } from "@/lib/live-activity";
 import type { LiveStep } from "../../shared/step-words";
 import { peerLine, type PeerLine } from "@/lib/peer-message";
 import { useWorkingDots } from "@/lib/working-dots";
+import { useJustSent } from "@/lib/just-sent";
 import { StatusDot } from "./StatusDot";
 import { OPTIMISTIC_PREFIX } from "@/lib/dog-status";
 import { ReadReceipt, SendingTrack } from "./SendingTrack";
@@ -287,6 +288,7 @@ const Bubble = memo(function Bubble({
   replyTarget,
   onReply,
   receipt = false,
+  justSent = false,
   joinAbove = false,
   joinBelow = false,
 }: {
@@ -301,6 +303,7 @@ const Bubble = memo(function Bubble({
   replyTarget?: Message;
   onReply: (message: Message) => void;
   receipt?: boolean;
+  justSent?: boolean;
   joinAbove?: boolean;
   joinBelow?: boolean;
 }) {
@@ -584,8 +587,8 @@ const Bubble = memo(function Bubble({
       </div>
       {!user && showRan && <TurnReceiptLine receipt={message.ran} />}
       {!user && showRan && <TurnResultsBlock results={message.results} />}
-      {user && message.id.startsWith(OPTIMISTIC_PREFIX) && <SendingTrack at={message.at} held={message.held} />}
-      {user && receipt && !message.id.startsWith(OPTIMISTIC_PREFIX) && <ReadReceipt readAt={message.readAt} working={busy} name={botName} />}
+      {user && message.id.startsWith(OPTIMISTIC_PREFIX) && <SendingTrack at={message.at} held={message.held} holdsRow={receipt} />}
+      {user && receipt && !message.id.startsWith(OPTIMISTIC_PREFIX) && <ReadReceipt readAt={message.readAt} working={busy || justSent} name={botName} />}
       {forks.length > 1 && (
         <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
           <button
@@ -734,6 +737,7 @@ const MessagesList = memo(function MessagesList({
   onSubmitEdit,
   onRetry,
   onReply,
+  justSent = false,
 }: {
   messages: Message[];
   filledWindow: Message[];
@@ -753,6 +757,7 @@ const MessagesList = memo(function MessagesList({
   onRetry: () => void;
   onReply: (message: Message) => void;
   unreadSince: number | null;
+  justSent?: boolean;
 }) {
   const { botId, threadId, botName, bots, focus, locale } = useChatRows();
   const nativeRuns = useNativeRuns(threadId, filledWindow[0]?.at);
@@ -892,6 +897,7 @@ const MessagesList = memo(function MessagesList({
                   replyTarget={lookups.replyTarget(m)}
                   onReply={onReply}
                   receipt={m.id === receiptId}
+                  justSent={justSent && m.id === receiptId}
                   joinAbove={bubbleSide(items[i - 1]) === bubbleSide(item)}
                   joinBelow={bubbleSide(items[i + 1]) === bubbleSide(item)}
                 />
@@ -1069,6 +1075,8 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
   const lastMessage = shownMessages.at(-1);
   const working = useWorkingDots(bot.busy, lastMessage, bot.turnStartedAt);
   const waiting = Boolean(bot.busy && bot.activity !== "waiting-on-you" && working);
+  const justSent = useJustSent(lastMessage, Boolean(bot.busy));
+  const sentWaiting = justSent && bot.activity !== "waiting-on-you";
   const wasWaiting = useRef(false);
   const [popping, setPopping] = useState<string | null>(null);
   const poppingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1102,12 +1110,12 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
   useEffect(() => { if (workPanel) dispatch({ type: "toggleSettings", open: false }); }, [workPanel, dispatch]);
   const openDog = useCallback((id: string) => dispatch({ type: "select", id }), [dispatch]);
   const fallbackStep = useMemo((): LiveStep | null => {
-    if (!bot.busy) return null;
+    if (!bot.busy && !sentWaiting) return null;
     const kind = liveActivity(lastMessage).kind;
     const anchor = lastMessage && lastMessage.role !== "user" ? lastMessage : undefined;
-    const startedAt = Math.max(anchor?.at ?? 0, bot.turnStartedAt ?? 0) || (lastMessage?.at ?? 0);
+    const startedAt = bot.busy ? Math.max(anchor?.at ?? 0, bot.turnStartedAt ?? 0) || (lastMessage?.at ?? 0) : (lastMessage?.at ?? 0);
     return { id: `${bot.threadId}:${anchor?.id ?? startedAt}:${kind}`, kind, startedAt, lastActivityAt: startedAt };
-  }, [bot.busy, bot.threadId, bot.turnStartedAt, lastMessage]);
+  }, [bot.busy, sentWaiting, bot.threadId, bot.turnStartedAt, lastMessage]);
   const announcement = useMemo((): TranscriptSnapshot => {
     const approval = pendingApprovals(messages)[0];
     const question = openQuestion(messages);
@@ -1239,6 +1247,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
                   onSubmitEdit={submitEdit}
                   onRetry={regenerate}
                   onReply={selectReply}
+                  justSent={justSent}
                 />
               </DraftContext.Provider>
             </ChatRowsContext.Provider>
@@ -1253,7 +1262,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
               </button>
             </div>
           )}
-          <ChatWorkLine bot={bot} working={waiting && popping === null} onOpenDog={openDog} fallback={fallbackStep} face={turnState(messages)} />
+          <ChatWorkLine bot={bot} working={waiting && popping === null} sent={sentWaiting} onOpenDog={openDog} fallback={fallbackStep} face={turnState(messages)} />
         </div>
       </div>
 

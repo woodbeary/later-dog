@@ -147,7 +147,7 @@ function useMinuteClock(since: number | null): number {
   return now;
 }
 
-export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: mood = "working" }: { bot: Bot; working: boolean; onOpenDog: (botId: string) => void; fallback?: LiveStep | null; face?: DogState }) {
+export function ChatWorkLine({ bot, working, sent = false, onOpenDog, fallback = null, face: mood = "working" }: { bot: Bot; working: boolean; sent?: boolean; onOpenDog: (botId: string) => void; fallback?: LiveStep | null; face?: DogState }) {
   const runs = useNativeRuns(bot.threadId);
   const ownRuns = runs.filter(candidate => candidate.botId === bot.id);
   const run = ownRuns.find(candidate => candidate.observation === "live" && !candidate.endedAt && ofThisTurn(candidate.startedAt, bot.turnStartedAt));
@@ -156,7 +156,7 @@ export function ChatWorkLine({ bot, working, onOpenDog, fallback = null, face: m
   const step = stepNow(run, homeStep);
   const turnStartedAt = bot.turnStartedAt ?? null;
   const now = useMinuteClock(working ? step?.startedAt ?? turnStartedAt : null);
-  const line = workLine({ working, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), helperNote: helperNoteNow(ownRuns), turnStartedAt, now });
+  const line = workLine({ working, sent, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), helperNote: helperNoteNow(ownRuns), turnStartedAt, now });
   if (!line) return null;
   const threadId = bot.threadId;
   const look = workLineFace(line, bot.work, mood, step);

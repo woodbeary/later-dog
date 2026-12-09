@@ -141,8 +141,8 @@ describe("the account journal", () => {
     await keeper.check();
     const checked = await entries(dir, "account.sign-in-checked");
     expect(checked.map((entry) => entry.fields)).toEqual([
-      { account: "adam", by: "account-keeper", engine: "claude", ok: true, found: "fresh", ran: false, failures: 0, expiresInMinutes: 180 },
-      { account: "adam", by: "account-keeper", engine: "claude", ok: false, found: "signed-out", ran: false, failures: 0, expiresInMinutes: -1 },
+      { account: "adam", by: "account-keeper", engine: "claude", ok: true, found: "fresh", ran: false, failures: 0, setAside: false, expiresInMinutes: 180 },
+      { account: "adam", by: "account-keeper", engine: "claude", ok: false, found: "signed-out", ran: false, failures: 0, setAside: false, expiresInMinutes: -1 },
     ]);
   });
 
