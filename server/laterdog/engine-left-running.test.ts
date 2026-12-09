@@ -39,6 +39,13 @@ describe("programs an engine left running", () => {
     expect(entry).toMatchObject({ source: "home", kind: "engine.left-running", threadId: "t1", botId: "bot-1", fields: { engine: "Claude Code", turnId: "turn-1", group: 4242 } });
   });
 
+  it("cuts a plain notice at 240 characters and keeps it as a row the person sees", () => {
+    const message = `${"a".repeat(239)}bc`;
+    expect(noticeRow({ ...base, type: "runtime.notice", message } as never)).toEqual({
+      role: "bot", kind: "activity", tool: { name: `notice: ${"a".repeat(239)}b`, ok: true },
+    });
+  });
+
   it("keeps every other engine notice in the chat, unjournaled", async () => {
     const dir = bound();
     const row = noticeRow({ ...base, type: "runtime.notice", message: "The earlier engine session for this chat was not found." } as never);
