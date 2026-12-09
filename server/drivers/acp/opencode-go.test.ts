@@ -28,8 +28,9 @@ import { cloudHomeConfigured } from "../../cloud-home.ts";
 import { OPENCODE_PROVIDER_ENV } from "../../config.ts";
 import { hostedWorkspaceConfigured } from "../../enterprise.ts";
 import { TASK_WORKSPACES_DIR, workspaceDir } from "../../workspace.ts";
-import type { ModelCatalog, ProviderInstance, SendTurnInput } from "../../contracts.ts";
+import type { ModelCatalog, ProviderInstance, RuntimeEvent, SendTurnInput } from "../../contracts.ts";
 import { readJsonLines } from "../../testing/json-lines.ts";
+import { noticeRow } from "../../laterdog/engine-left-running.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
 
@@ -1034,10 +1035,14 @@ describe("OpenCode session variants", () => {
     },
   );
 
-  it("is stored as a status row the person always sees", () => {
-    const source = readFileSync(new URL("../../index.ts", import.meta.url), "utf8");
-    const handler = source.slice(source.indexOf('case "runtime.notice":'), source.indexOf('case "runtime.error":'));
-    expect(handler).toContain("name: `notice: ${event.message.slice(0, 240)}`");
+  it("is stored as a status row the person always sees", async () => {
+    const f = await fixture({ [model]: variantConfig(["low", "high"]) });
+    const { events } = await f.run({ model: "opencode/x-preview-f-free", variant: "high" });
+    const notice = events.find((event): event is Extract<RuntimeEvent, { type: "runtime.notice" }> => event.type === "runtime.notice");
+    expect(notice).toBeDefined();
+    expect(noticeRow(notice!)).toEqual({
+      role: "bot", kind: "activity", tool: { name: `notice: ${notice!.message.slice(0, 240)}`, ok: true },
+    });
   });
 
   it("still switches to a model the session offers", async () => {

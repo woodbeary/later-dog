@@ -305,6 +305,7 @@ export interface WireMessage {
     startFresh?: { requestMessageId?: string };
     repeats?: { count: number; since: number; kind: string; instanceId: string };
     wentAhead?: WentAheadEntry[];
+    leftRunning?: { engine: string };
   };
   fyi?: { text: string; to?: string; read?: number };
   webhookPost?: boolean;
