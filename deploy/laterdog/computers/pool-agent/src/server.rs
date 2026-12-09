@@ -283,6 +283,7 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
                 };
                 match engines::write_input(&attached.stdin, seq, body) {
                     Wrote::Written(through) | Wrote::Duplicate(through) => {
+                        engines::rest(&shared, &chat, attached.id, false);
                         if numbered {
                             alive = text(&mut socket, json!({ "channel": "ack", "input": through }));
                         }
@@ -300,6 +301,8 @@ fn stream_engine(shared: Shared, mut stream: TcpStream, chat: String, request: &
                 let value = serde_json::from_str::<Value>(&frame).ok();
                 match value.as_ref().and_then(|value| value.get("channel")).and_then(Value::as_str) {
                     Some("detach") => alive = false,
+                    Some("rest") => engines::rest(&shared, &chat, attached.id, true),
+                    Some("wake") => engines::rest(&shared, &chat, attached.id, false),
                     Some("ack") => {
                         if let Some(through) = value.as_ref().and_then(|value| value.get("output")).and_then(Value::as_u64) {
                             engines::confirm(&shared, &chat, attached.id, through);
@@ -465,6 +468,40 @@ mod tests {
             libc::setsockopt(socket.get_ref().as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, &linger as *const libc::linger as *const libc::c_void, std::mem::size_of::<libc::linger>() as libc::socklen_t);
         }
         drop(socket);
+    }
+
+    fn resting(shared: &Shared, want: bool) -> bool {
+        for _ in 0..100 {
+            let status = shared.lock().unwrap().status();
+            let engine = status["engines"].as_array().unwrap().iter().find(|engine| engine["chat"] == "c1").cloned();
+            if engine.as_ref().map(|engine| engine["resting"] == want).unwrap_or(false) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[test]
+    fn an_engine_rests_while_the_home_holds_it_and_wakes_on_input_a_wake_or_a_detach() {
+        let (shared, port, root) = agent();
+        let (mut socket, _) = attach(port, Some(0));
+        assert!(resting(&shared, false));
+        socket.send(Message::Text(json!({ "channel": "rest" }).to_string())).unwrap();
+        assert!(resting(&shared, true));
+        input(&mut socket, 1, "gamma\n");
+        assert!(resting(&shared, false));
+        let mut reader = Reader { last: 0, out: Vec::new(), duplicates: 0 };
+        reader.take(&mut socket, |reader| reader.lines().len() >= 300);
+        socket.send(Message::Text(json!({ "channel": "rest" }).to_string())).unwrap();
+        assert!(resting(&shared, true));
+        socket.send(Message::Text(json!({ "channel": "wake" }).to_string())).unwrap();
+        assert!(resting(&shared, false));
+        socket.send(Message::Text(json!({ "channel": "rest" }).to_string())).unwrap();
+        assert!(resting(&shared, true));
+        drop_hard(socket);
+        assert!(resting(&shared, false));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
