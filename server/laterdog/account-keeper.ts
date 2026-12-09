@@ -44,17 +44,17 @@ export const KEEPER_EVERY_MS = 10 * 60_000;
 export const KEEPER_FIRST_AFTER_MS = 90_000;
 export const KEEPER_RENEW_WHEN_LEFT_MS = 2 * 60 * 60_000;
 export const KEEPER_RENEW_AFTER_AGE_MS = 7 * 24 * 60 * 60_000;
-export const KEEPER_RETRY_MS = 30 * 60_000;
-export const KEEPER_SET_ASIDE_AFTER = 3;
-export const KEEPER_SET_ASIDE_RETRY_MS = 6 * 60 * 60_000;
+export const KEEPER_RETRY_MIN_MS = 10 * 60_000;
+export const KEEPER_RETRY_MAX_MS = 6 * 60 * 60_000;
+export const KEEPER_RETRY_SHARE = 6;
 const FILE_LIMIT = 1024 * 1024;
 
 const REASON: Record<SignInState, string | undefined> = {
   fresh: undefined,
   renewed: undefined,
   missing: "No sign-in is saved for this account on My Cloud.",
-  failing: "Renewing this sign-in failed once. later.dog tries again before it counts it as signed out.",
-  "signed-out": "This sign-in could not be renewed twice in a row. Sign in to this account again.",
+  failing: "Renewing this sign-in failed. later.dog tries again soon, and less often the longer it stays out.",
+  "signed-out": "This sign-in expired and could not be renewed. Sign in to this account again.",
 };
 const HANDED_OVER = "This sign-in came from a Mac. If that Mac still uses the same account, each side renewing it can sign the other out; sign in here directly instead.";
 
@@ -114,6 +114,26 @@ export function renewCodex(cli: string, env: Record<string, string | undefined>)
   return oneAtATime(`codex:${home}`, async () => Boolean(await codexAccountEmail(cli, env, 30_000, true)));
 }
 
+export interface FailedRenewal { expiresAt: number | null; failedSince: number; triedAt: number; failures: number }
+
+export function retryEvery(outFor: number): number {
+  return Math.min(KEEPER_RETRY_MAX_MS, Math.max(KEEPER_RETRY_MIN_MS, outFor / KEEPER_RETRY_SHARE));
+}
+
+const instant = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+
+function readFailedRenewals(file: string | undefined): Map<string, FailedRenewal> {
+  const out = new Map<string, FailedRenewal>();
+  for (const [instanceId, value] of Object.entries(file ? readJson(file) ?? {} : {})) {
+    const entry = record(value);
+    const failedSince = instant(entry.failedSince);
+    const triedAt = instant(entry.triedAt);
+    if (failedSince === null || triedAt === null) continue;
+    out.set(instanceId, { expiresAt: instant(entry.expiresAt), failedSince, triedAt, failures: typeof entry.failures === "number" && entry.failures > 0 ? Math.floor(entry.failures) : 1 });
+  }
+  return out;
+}
+
 export function due(saved: SavedSignIn, now: number, leftMs = KEEPER_RENEW_WHEN_LEFT_MS, ageMs = KEEPER_RENEW_AFTER_AGE_MS): boolean {
   if (saved.expiresAt !== null && saved.expiresAt - now <= leftMs) return true;
   return saved.renewedAt !== undefined && saved.renewedAt !== null && now - saved.renewedAt >= ageMs;
@@ -126,10 +146,8 @@ export interface AccountKeeperOptions {
   firstAfterMs?: number;
   leftMs?: number;
   ageMs?: number;
-  retryMs?: number;
-  setAsideRetryMs?: number;
   renewing?: () => boolean;
-  setAside?: (instanceId: string) => boolean;
+  failuresFile?: string;
 }
 
 export interface AccountKeeper {
@@ -147,18 +165,27 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
   const firstAfterMs = options.firstAfterMs ?? KEEPER_FIRST_AFTER_MS;
   const leftMs = options.leftMs ?? KEEPER_RENEW_WHEN_LEFT_MS;
   const ageMs = options.ageMs ?? KEEPER_RENEW_AFTER_AGE_MS;
-  const retryMs = options.retryMs ?? KEEPER_RETRY_MS;
-  const setAsideRetryMs = options.setAsideRetryMs ?? KEEPER_SET_ASIDE_RETRY_MS;
   const renewing = options.renewing ?? (() => true);
-  const setAside = options.setAside ?? (() => false);
   const statuses = new Map<string, SignInStatus>();
-  const triedAt = new Map<string, number>();
+  const failed = readFailedRenewals(options.failuresFile);
+  const keepFailures = () => {
+    if (!options.failuresFile) return;
+    try { writeFileAtomic(options.failuresFile, JSON.stringify(Object.fromEntries(failed)), { mode: 0o600, durable: false }); } catch {}
+  };
+  const failureOf = (instanceId: string, saved: SavedSignIn | null): FailedRenewal | undefined => {
+    const entry = failed.get(instanceId);
+    if (!entry || !saved || entry.expiresAt === (saved.expiresAt ?? null)) return entry;
+    failed.delete(instanceId);
+    keepFailures();
+    return undefined;
+  };
   const listeners = new Set<(instanceId: string) => void>();
   let checking: Promise<void> | null = null;
 
   const publish = (next: SignInStatus, ran = false) => {
     const before = statuses.get(next.instanceId);
     const changed = before?.state !== next.state || before.setAside !== next.setAside;
+    if (changed && next.setAside) noteAccount("benched", next.instanceId, { cause: "sign-in-checks-failed", failures: next.failures, restMinutes: null, errorClass: null });
     if (ran || changed) {
       noteAccount("sign-in-checked", next.instanceId, {
         by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures, setAside: next.setAside,
@@ -170,40 +197,39 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
     return next;
   };
 
-  const judge = (account: KeptAccount, saved: SavedSignIn | null, renewedAt: number | null, failures: number): SignInStatus => {
+  const judge = (account: KeptAccount, saved: SavedSignIn | null, renewedAt: number | null): SignInStatus => {
     const at = now();
+    const failure = failureOf(account.instanceId, saved);
     const expired = saved?.expiresAt !== undefined && saved.expiresAt !== null && saved.expiresAt <= at;
     const state: SignInState = !saved ? "missing"
-      : expired ? (!account.renew || !saved.refreshable || failures >= 2 ? "signed-out" : "failing")
-      : failures ? "failing" : renewedAt !== null ? "renewed" : "fresh";
+      : expired ? (!account.renew || !saved.refreshable || failure ? "signed-out" : "failing")
+      : failure ? "failing" : renewedAt !== null ? "renewed" : "fresh";
     const reason = [REASON[state], state !== "fresh" && state !== "renewed" && account.handedOver ? HANDED_OVER : undefined].filter(Boolean).join(" ") || undefined;
-    const asideNow = state === "signed-out" && failures >= KEEPER_SET_ASIDE_AFTER;
-    return { instanceId: account.instanceId, kind: account.kind, state, expiresAt: saved?.expiresAt ?? null, checkedAt: at, renewedAt, failures, handedOver: account.handedOver, setAside: asideNow, ...(reason ? { reason } : {}) };
+    return { instanceId: account.instanceId, kind: account.kind, state, expiresAt: saved?.expiresAt ?? null, checkedAt: at, renewedAt, failures: failure?.failures ?? 0, handedOver: account.handedOver, setAside: state === "signed-out" && failure !== undefined, ...(reason ? { reason } : {}) };
   };
 
   const expiredAt = (saved: SavedSignIn | null) => saved?.expiresAt !== undefined && saved.expiresAt !== null && saved.expiresAt <= now();
 
+  const outFor = (saved: SavedSignIn, failure: FailedRenewal) =>
+    now() - (saved.expiresAt !== null && saved.expiresAt <= now() ? saved.expiresAt : failure.failedSince);
+
   const keep = async (account: KeptAccount, force: boolean): Promise<SignInStatus> => {
-    const previous = statuses.get(account.instanceId);
-    const failed = previous?.failures ?? 0;
-    const renewedAt = previous?.renewedAt ?? null;
+    const renewedAt = statuses.get(account.instanceId)?.renewedAt ?? null;
     const saved = account.read();
     if (!saved || !account.renew || !saved.refreshable || !renewing() || !(force || due(saved, now(), leftMs, ageMs))) {
-      return publish(judge(account, saved, renewedAt, expiredAt(saved) ? failed : 0));
+      return publish(judge(account, saved, renewedAt));
     }
-    const last = triedAt.get(account.instanceId);
-    if (!force && setAside(account.instanceId)) {
-      if (last === undefined) triedAt.set(account.instanceId, now());
-      if (last === undefined || now() - last < setAsideRetryMs) return publish(judge(account, saved, renewedAt, Math.max(failed, KEEPER_SET_ASIDE_AFTER)));
-    }
-    if (!force && failed && last !== undefined && now() - last < retryMs) return publish(judge(account, saved, renewedAt, failed));
-    triedAt.set(account.instanceId, now());
+    const failure = failureOf(account.instanceId, saved);
+    if (!force && failure && now() - failure.triedAt < retryEvery(outFor(saved, failure))) return publish(judge(account, saved, renewedAt));
+    const triedAt = now();
     try { await account.renew(leftMs); } catch {}
     const after = account.read();
     const improved = Boolean(after && !expiredAt(after) && (after.expiresAt !== saved.expiresAt || (after.renewedAt ?? null) !== (saved.renewedAt ?? null)));
-    const before = setAside(account.instanceId) ? Math.max(failed, KEEPER_SET_ASIDE_AFTER) : failed;
-    const counted = improved ? 0 : account.renewsEarly || expiredAt(after) ? before + 1 : before;
-    return publish(judge(account, after, improved ? now() : renewedAt, counted), true);
+    if (improved ? failed.delete(account.instanceId) : account.renewsEarly || expiredAt(after)) {
+      if (!improved) failed.set(account.instanceId, { expiresAt: after?.expiresAt ?? null, failedSince: failure?.failedSince ?? triedAt, triedAt, failures: (failure?.failures ?? 0) + 1 });
+      keepFailures();
+    }
+    return publish(judge(account, after, improved ? now() : renewedAt), true);
   };
 
   const check = () => checking ??= (async () => {
@@ -218,6 +244,7 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
 
   return {
     start() {
+      try { for (const account of options.accounts()) publish(judge(account, account.read(), null)); } catch {}
       const first = setTimeout(() => { void check(); }, firstAfterMs);
       const timer = setInterval(() => { void check(); }, everyMs);
       first.unref?.();

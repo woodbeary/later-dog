@@ -253,6 +253,65 @@ describe("createOpenAIChatRuntime tool approvals", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   }, 20_000);
 
+  it("finishes the reply when a later step got past a failed one, and still ends it when a failure is the last step", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-chat-recovered-")); mcpDir.push(dir);
+    const script = join(dir, "fake-recover-mcp.mjs");
+    writeFileSync(script, `#!/usr/bin/env node
+      const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+      let buffer = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let nl;
+        while ((nl = buffer.indexOf("\\n")) !== -1) {
+          const line = buffer.slice(0, nl); buffer = buffer.slice(nl + 1);
+          const m = JSON.parse(line);
+          const tool = (name) => ({name,description:"Fixture " + name,inputSchema:{type:"object",properties:{},additionalProperties:false}});
+          if (m.method === "initialize") send({jsonrpc:"2.0",id:m.id,result:{protocolVersion:"2024-11-05",capabilities:{tools:{}}}});
+          else if (m.method === "tools/list") send({jsonrpc:"2.0",id:m.id,result:{tools:[tool("refused"),tool("run")]}});
+          else if (m.method === "tools/call") send({jsonrpc:"2.0",id:m.id,result:m.params.name === "refused"
+            ? {isError:true,content:[{type:"text",text:"does not run checks that wait first"}]}
+            : {content:[{type:"text",text:"slept"}]}});
+        }
+      });
+    `);
+    chmodSync(script, 0o755);
+    const call = (id: string, name: string) => `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"${id}","type":"function","function":{"name":"fx_${name}","arguments":"{}"}}]}}]}\n\n`
+      + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n';
+    const answer = 'data: {"choices":[{"index":0,"delta":{"content":"It printed slept."}}]}\n\n'
+      + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n';
+    const run = async (threadId: string, replies: string[]) => {
+      let served = 0;
+      vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+        if (!String(input).endsWith("/chat/completions")) return new Response(JSON.stringify({ data: [] }));
+        return new Response(replies[served++] ?? answer, { headers: { "content-type": "text/event-stream" } });
+      }));
+      const instance = await OpenAICompatDriver.create({
+        instanceId: threadId, displayName: "Synthetic", enabled: true,
+        config: OpenAICompatDriver.decodeConfig({ url: "https://api.example.test/v1", apiKeyEnv: "K", model: "fixture" }),
+        environment: { K: "synthetic" },
+      });
+      const events: RuntimeEvent[] = [];
+      instance.adapter.onEvent((event) => events.push(event));
+      try {
+        await instance.adapter.sendTurn({
+          threadId, text: "Run the command, then answer.", approvalMode: "full",
+          integrations: { custom: { fx: { command: script, args: [], env: {} } } },
+        });
+        await vi.waitFor(() => expect(events.some((event) => event.type === "turn.completed")).toBe(true), { timeout: 10_000 });
+        return events;
+      } finally {
+        await instance.dispose();
+      }
+    };
+    const recovered = await run("recovered", [call("c1", "refused"), call("c2", "run"), answer]);
+    expect(recovered.find((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(recovered.some((event) => event.type === "runtime.error")).toBe(false);
+    expect(recovered.filter((event) => event.type === "item.completed" && (event as any).itemType === "tool").map((event: any) => event.ok)).toEqual([false, true]);
+    const notPast = await run("not-past", [call("c1", "run"), call("c2", "refused"), answer]);
+    expect(notPast.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "tool_error" });
+  }, 20_000);
+
   it("ends the turn on a failed tool call, never asks the model to run it again, and does not continue it by itself", async () => {
     const dir = mkdtempSync(join(tmpdir(), "laterdog-chat-toolerr-")); mcpDir.push(dir);
     const script = join(dir, "fake-fail-mcp.mjs");

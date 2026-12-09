@@ -1080,47 +1080,31 @@ describe("repeated account failures", () => {
 });
 
 describe("why an account rests", () => {
-  it("says a used-up plan, a failed sign-in and a set-aside account apart in the status", () => {
+  it("says a used-up plan, a failed sign-in and a signed-out account apart in the status", () => {
     const battery = new AccountBattery({ config: () => ON, now: () => NOW });
     battery.markExhausted("claude", { resetsAt: at(2 * HOUR), kind: "session" });
     battery.needsSetup("claude-b", { cause: "token-revoked" });
-    battery.setAside("claude-c", 3);
-    const { resting } = battery.status(ACCOUNTS);
+    const { resting } = battery.status([account("claude"), account("claude-b"), account("claude-c", { signedIn: false })]);
     expect(resting.claude).toMatchObject({ kind: "session", why: "usage" });
     expect(resting["claude-b"]).toMatchObject({ kind: "setup", why: "signInFailed", until: at(30 * 60_000) });
     expect(resting["claude-c"]).toMatchObject({ kind: "setup", why: "signedOut" });
     expect(Date.parse(resting["claude-c"].until) - NOW).toBeGreaterThan(29 * 24 * HOUR);
   });
 
-  it("keeps a set-aside account set aside through a failed turn, and a sign-in clears it at once", () => {
-    let now = NOW;
-    const battery = new AccountBattery({ config: () => ON, now: () => now });
-    const first = battery.setAside("claude", 3);
-    now += HOUR;
-    expect(battery.setAside("claude", 4)).toBe(first);
-    expect(battery.needsSetup("claude")).toBe(first);
-    expect(battery.setAsideNow("claude")).toBe(true);
-    expect(battery.restOf(account("claude"), ACCOUNTS)?.why).toBe("signedOut");
-    expect(battery.signedInAgain("claude", "sign-in")).toBe(true);
-    expect(battery.setAsideNow("claude")).toBe(false);
-    expect(battery.status(ACCOUNTS).resting).not.toHaveProperty("claude");
-  });
-
-  it("keeps the cause across a restart and loads rests stored before it", () => {
+  it("keeps the cause across a restart, loads rests stored before it, and leaves signed out to the live reading", () => {
     const file = join(scratch(), "battery.json");
     writeFileSync(file, JSON.stringify({ version: 1, resting: {
       claude: { until: at(HOUR), kind: "setup", since: at(0) },
       "claude-b": { until: at(HOUR), kind: "weekly", since: at(0) },
       "claude-c": { until: at(HOUR), kind: "setup", since: at(0), why: "somethingNewer" },
+      grok: { until: at(30 * 24 * HOUR), kind: "setup", since: at(0), why: "signedOut" },
     } }));
     const before = new AccountBattery({ config: () => ON, now: () => NOW, file });
-    const { resting } = before.status(ACCOUNTS);
+    const { resting } = before.status([...ACCOUNTS, account("grok")]);
     expect(resting.claude.why).toBe("signInFailed");
     expect(resting["claude-b"].why).toBe("usage");
     expect(resting["claude-c"].why).toBe("signInFailed");
-    before.setAside("claude-b", 3);
-    const after = new AccountBattery({ config: () => ON, now: () => NOW, file });
-    expect(after.status(ACCOUNTS).resting["claude-b"].why).toBe("signedOut");
-    expect(after.setAsideNow("claude-b")).toBe(true);
+    expect(resting).not.toHaveProperty("grok");
+    expect(before.status([account("grok", { signedIn: false })]).resting.grok.why).toBe("signedOut");
   });
 });
