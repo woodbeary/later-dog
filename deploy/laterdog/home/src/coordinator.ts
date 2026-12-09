@@ -14,7 +14,7 @@ import { ADMISSION_DOG, ADMISSION_PATH, ADMIT_PATH, homeAdmission, validConfig, 
 export { serveHistory };
 import { SESSION_READ_BYTES, SESSION_READ_GENERATION, validSessionName, type SessionTailPort } from "./session-tail.ts";
 import { ChatQueue, dogSlots, validQueueRow, validSlot, QUEUE_ROW_STATUSES, type ChatHistoryPort, type ChatQueuePort, type DogSlot, type DogSlotsPort, type QueueRowStatus } from "./chat-queue.ts";
-import { placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { judgePlace, PLACE_HEADER, placedBeside, placeFrom, reportPlacement, workerColo } from "../../../../shared/placement.ts";
 
 export { ChatQueue, DogIndex, PersonIndex };
 
@@ -73,6 +73,10 @@ export class Dog extends DurableObject<CoordinatorEnv> implements DogTurns, DogS
   constructor(ctx: DurableObjectState, env: CoordinatorEnv) {
     super(ctx, env);
     reportPlacement(ctx, "dog");
+  }
+
+  claimPlace(place: string | null, last: boolean): Promise<boolean> {
+    return judgePlace(this.ctx.storage, place, last, workerColo);
   }
 
   private readonly turns = dogTurns(this.ctx.storage);
@@ -341,21 +345,23 @@ function r2Blobs(bucket: R2Bucket): HistoryBlobs {
 
 export class CoordinatorApi extends WorkerEntrypoint<CoordinatorEnv> {
   override fetch(request: Request): Promise<Response> {
+    const place = placeFrom(request.headers.get(PLACE_HEADER));
+    const dogs = (home: string, dog: string) => placedBeside(this.env.DOGS, `${home}/${dog}`, place, workerColo);
     return coordinate(
       request,
-      (home, dog) => placedObject(this.env.DOGS, `${home}/${dog}`),
+      dogs,
       (home) => ({
-        person: () => placedObject(this.env.PERSON_INDEX, home) as unknown as IndexPort,
-        dog: (dog) => placedObject(this.env.DOG_INDEX, `${home}/${dog}`) as unknown as IndexPort,
+        person: () => placedBeside(this.env.PERSON_INDEX, home, place, workerColo) as unknown as IndexPort,
+        dog: (dog) => placedBeside(this.env.DOG_INDEX, `${home}/${dog}`, place, workerColo) as unknown as IndexPort,
       }),
       {
-        dog: (home, dog) => placedObject(this.env.DOGS, `${home}/${dog}`),
-        chat: (home, chat) => placedObject(this.env.CHATS, `${home}/${chat}`),
+        dog: dogs,
+        chat: (home, chat) => placedBeside(this.env.CHATS, `${home}/${chat}`, place, workerColo),
         ...(this.env.HISTORY_BLOBS ? { blobs: r2Blobs(this.env.HISTORY_BLOBS) } : {}),
       },
-      (home, dog) => placedObject(this.env.DOGS, `${home}/${dog}`) as unknown as DogObjectPort,
+      (home, dog) => dogs(home, dog) as unknown as DogObjectPort,
       (home) => {
-        const stub = placedObject(this.env.DOGS, `${home}/${ADMISSION_DOG}`);
+        const stub = dogs(home, ADMISSION_DOG);
         return {
           configure: (config) => stub.configureAdmission(config),
           admit: (input) => stub.admit(input),

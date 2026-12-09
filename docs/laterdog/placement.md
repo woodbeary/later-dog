@@ -33,6 +33,33 @@ the colo of the Worker isolate itself for calls through `HomesApi`, read once pe
 behind it. Measured on December 9, 2026 from Los Angeles: 20 of 20 objects created with no hint stayed on the coast
 (LAX 13, SJC 7); with the hint 3 of 40 went to Dallas and 3 to Denver.
 
+## A new home's pieces in its own city
+
+A home calls its box, its pool, and its coordinator objects (each dog's queue, each chat, the search indexes) many times
+per folder open and command, so they must sit in the home's city: Los Angeles to San Jose alone is 14 ms a round trip,
+and Dallas 38 ms. Hints cannot do that. Measured on December 9, 2026 from objects in each city creating 20 new objects:
+with no hint, an object in Dallas or Denver kept 20 of 20 in its city, one in Los Angeles 8 (the rest in San Jose), one
+in San Jose 10, one in Seattle none; with the hint every city scattered (Los Angeles 9 of 20, 2 to Dallas).
+
+So a new home names its city and keeps only pieces that report it (`shared/placed-beside.ts`):
+
+- When a `CloudHome` record is created and the home has no former object and no saved files, the record takes the
+  object's own colo as its `place`. The computer gets it as `LATERDOG_HOME_PLACE` and sends it as `x-laterdog-place`
+  on every call to the box and the pool; the home's address adds it to every coordinator call (`home-place.ts`,
+  asked of the home once per isolate).
+- `placedBeside(namespace, name, place)` creates the object under `name` without the hint when the caller is in that
+  city. The object answers `claimPlace` once: it keeps itself if its own colo is the place, and refuses for good
+  otherwise. The caller then tries `name~1`, `name~2`, up to 16; the sixteenth is kept wherever it is. A refusal is
+  stored, so a retry, a second creator or a caller without a place walks to the same object.
+- A pool line places its engine hosts beside itself the same way.
+- Homes that exist have no `place`: their pieces answer to their own names as before, after one `claimPlace` call per
+  name per isolate.
+
+Rehearsed on throwaway objects on December 9, 2026: of new homes made from the coast (Los Angeles, San Jose, Seattle),
+120 of 120 had home, box, pool and coordinator object in one city; from Dallas and Denver callers 106 of 110. Before,
+1 of 20 from Los Angeles and 6 of 20 from Dallas. The ones apart sat in Seattle: a caller away from the coast creates
+the home with the hint, which can land in Seattle, and no new object created from Seattle stays there.
+
 ## Seeing where something runs
 
 - Each Durable Object writes one line when it wakes: `laterdog placement: <kind> <object id> colo=<XXX> hint=wnam`,

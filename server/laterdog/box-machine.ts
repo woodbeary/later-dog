@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import { computersConnection, computersKey, type ComputersConnection } from "./cloud-computers.ts";
 import type { RunBox } from "./computer-runs.ts";
 import type { EngineBox } from "./engine-computer.ts";
+import { homePlaceHeaders } from "./home-place-header.ts";
 
 const DOG = /^[\w-]{1,64}$/;
 const FILE_LIMIT = 16 * 1024 * 1024;
@@ -38,7 +39,7 @@ export function boxMachine(dog: string, signal?: AbortSignal, send: typeof fetch
   if (!DOG.test(dog)) throw new BoxMachineError("invalid dog id");
   const base = () => {
     const { connection, key } = connected();
-    return { url: `${connection.api}/box/desktops/${encodeURIComponent(dog)}`, headers: { authorization: `Bearer ${key}` } };
+    return { url: `${connection.api}/box/desktops/${encodeURIComponent(dog)}`, headers: { authorization: `Bearer ${key}`, ...homePlaceHeaders() } };
   };
   const timed = (ms: number) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
   const box: BoxMachine["box"] = {

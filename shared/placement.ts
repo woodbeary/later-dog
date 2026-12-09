@@ -70,3 +70,116 @@ export function reportPlacement(ctx: { waitUntil?(promise: Promise<unknown>): vo
   if (!inWorkersRuntime() || !ctx.waitUntil || !ctx.id) return;
   ctx.waitUntil(placementLine(kind, ctx.id.toString()).then((line) => console.log(line)));
 }
+
+export const PLACE_HEADER = "x-laterdog-place";
+export const MOST_PLACE_TRIES = 16;
+export const PLACE_VERDICT_KEY = "laterdog:place";
+
+export interface PlaceVerdict {
+  place: string;
+  colo: string | null;
+  accepted: boolean;
+}
+
+export interface PlaceClaimant {
+  claimPlace(place: string | null, last: boolean): Promise<boolean>;
+}
+
+export interface VerdictStorage {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+}
+
+export function kvVerdicts(kv: { get<T>(key: string): T | undefined; put<T>(key: string, value: T): void }): VerdictStorage {
+  return {
+    get: async <T>(key: string) => kv.get<T>(key),
+    put: async <T>(key: string, value: T) => kv.put(key, value),
+  };
+}
+
+export function placeFrom(value: string | null | undefined): string | null {
+  const place = value?.trim().toUpperCase() ?? "";
+  return /^[A-Z]{3}$/.test(place) ? place : null;
+}
+
+export async function judgePlace(storage: VerdictStorage, place: string | null, last: boolean, ownColo: () => Promise<string | null>): Promise<boolean> {
+  const colo = place === null ? null : await ownColo();
+  const known = await storage.get<PlaceVerdict>(PLACE_VERDICT_KEY);
+  if (known) return known.accepted;
+  if (place === null) return true;
+  const accepted = last || colo === place;
+  await storage.put<PlaceVerdict>(PLACE_VERDICT_KEY, { place, colo, accepted });
+  return accepted;
+}
+
+export async function placeOfPiece(storage: VerdictStorage): Promise<string | null> {
+  const known = await storage.get<PlaceVerdict>(PLACE_VERDICT_KEY);
+  return known?.accepted ? known.place : null;
+}
+
+export function candidateName(name: string, attempt: number): string {
+  return attempt === 0 ? name : `${name}~${attempt}`;
+}
+
+const resolvedAttempts = new WeakMap<object, Map<string, number>>();
+
+function attempts(namespace: object): Map<string, number> {
+  let known = resolvedAttempts.get(namespace);
+  if (!known) {
+    known = new Map();
+    resolvedAttempts.set(namespace, known);
+  }
+  return known;
+}
+
+function candidate<Id, Stub>(namespace: PlacedNamespace<Id, Stub>, name: string, place: string | null, callerColo: string | null): Stub {
+  const id = namespace.idFromName(name);
+  return place !== null && callerColo === place ? namespace.get(id) : namespace.get(id, { locationHint: DURABLE_OBJECT_REGION });
+}
+
+export async function resolvePlaced<Id, Stub extends PlaceClaimant>(
+  namespace: PlacedNamespace<Id, Stub>,
+  name: string,
+  place: string | null,
+  callerColo: string | null,
+): Promise<{ stub: Stub; attempt: number }> {
+  const known = attempts(namespace);
+  const cached = known.get(name);
+  if (cached !== undefined) return { stub: candidate(namespace, candidateName(name, cached), place, callerColo), attempt: cached };
+  for (let attempt = 0; attempt < MOST_PLACE_TRIES; attempt += 1) {
+    const stub = candidate(namespace, candidateName(name, attempt), place, callerColo);
+    if (await stub.claimPlace(place, attempt === MOST_PLACE_TRIES - 1)) {
+      known.set(name, attempt);
+      return { stub, attempt };
+    }
+  }
+  throw new Error(`no object for ${name} accepted ${place ?? "any place"}`);
+}
+
+export type PlaceInput = string | null | Promise<string | null>;
+
+export function placedBeside<Id, Stub extends PlaceClaimant>(
+  namespace: PlacedNamespace<Id, Stub>,
+  name: string,
+  place: PlaceInput,
+  callerColo: () => Promise<string | null>,
+): Stub {
+  let resolving: Promise<Stub> | null = null;
+  const resolved = (): Promise<Stub> => {
+    resolving ??= Promise.all([place, callerColo()])
+      .then(([at, colo]) => resolvePlaced(namespace, name, at, colo))
+      .then(({ stub }) => stub)
+      .catch((error: unknown) => {
+        resolving = null;
+        throw error;
+      });
+    return resolving;
+  };
+  return new Proxy({} as Stub, {
+    get(_, property) {
+      if (property === "then") return undefined;
+      return (...args: unknown[]) =>
+        resolved().then((stub) => (stub as unknown as Record<PropertyKey, (...inner: unknown[]) => unknown>)[property]!(...args));
+    },
+  });
+}

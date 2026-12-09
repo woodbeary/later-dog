@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { AGENT_PORT, type EngineSpec, type HostImage, type HostLoad, POOL_INSTANCE, digestOf } from "./pool-policy";
 import { within } from "./http";
-import { reportPlacement } from "../../../../shared/placement";
+import { judgePlace, kvVerdicts, reportPlacement, workerColo } from "../../../../shared/placement";
 
 const RECORD = "pool-host";
 const AGENT = "/usr/local/bin/laterdog-pool-agent";
@@ -88,6 +88,10 @@ export function agentEnv(env: Env): Record<string, string> {
 }
 
 export class PoolHost extends DurableObject<Env> {
+  claimPlace(place: string | null, last: boolean): Promise<boolean> {
+    return judgePlace(kvVerdicts(this.ctx.storage.kv), place, last, workerColo);
+  }
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     reportPlacement(ctx, "pool-host");

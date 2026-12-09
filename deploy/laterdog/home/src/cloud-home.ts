@@ -10,7 +10,9 @@ import { machineFromHost, type HomeIdentity } from "./identity.ts";
 import { within } from "./hang-watch.ts";
 import type { HomeStanding } from "./handover.ts";
 import { cloudHomeListed } from "./home-routing.ts";
-import { placedObject } from "../../../../shared/placement.ts";
+import { placedObject, workerColo } from "../../../../shared/placement.ts";
+import { newHomePlace } from "./home-place.ts";
+import { homePrefix } from "./state.ts";
 
 export const HOME_IMAGE = "home";
 export const FORWARD_MEMORY_MS = 15_000;
@@ -64,6 +66,14 @@ export class CloudHome extends homeHost(MachineHost) {
     if (!record) return;
     if (fresh) await this.carryReadiness(record);
     if (!this.handover.holds() && alwaysOn(this.env.ALWAYS_ON_ACCOUNTS, record.accountId)) await this.armKeepUp();
+  }
+
+  protected override async newHomePlace(identity: HomeIdentity): Promise<string | undefined> {
+    return newHomePlace({
+      formerIdentities: Promise.all(this.formerHomes(identity.machineId).map((home) => home.identity().catch(() => null))),
+      savedFiles: async () => (await this.env.STATE.list({ prefix: homePrefix(this.stateHome(identity.machineId)), limit: 1 })).objects.length > 0,
+      colo: workerColo,
+    });
   }
 
   override async fetch(request: Request): Promise<Response> {

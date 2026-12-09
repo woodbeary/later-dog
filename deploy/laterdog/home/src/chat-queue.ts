@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { chatHistory, type ChatHistoryPort } from "./chat-history.ts";
 import { sessionTail, type SessionAppend, type SessionTailPort } from "./session-tail.ts";
 import type { HistoryChange, HistoryLeaf, HistoryRow } from "../../../../shared/history-object.ts";
-import { reportPlacement } from "../../../../shared/placement.ts";
+import { judgePlace, reportPlacement, workerColo } from "../../../../shared/placement.ts";
 
 export { chatHistory, validHistoryRow, MAX_HISTORY_MESSAGE_BYTES, type ChatHistoryPort, type HistoryRow } from "./chat-history.ts";
 
@@ -112,6 +112,10 @@ export class ChatQueue extends DurableObject implements ChatQueuePort, ChatHisto
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     reportPlacement(ctx, "chat");
+  }
+
+  claimPlace(place: string | null, last: boolean): Promise<boolean> {
+    return judgePlace(this.ctx.storage, place, last, workerColo);
   }
 
   private readonly queue = chatQueue(this.ctx.storage.sql);
