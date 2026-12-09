@@ -42,3 +42,14 @@ it("reaps the MCP process even if it ignores graceful shutdown", () => withMcp(`
   const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
   expect(() => process.kill(pid, 0)).toThrow();
 }));
+
+it("counts its own turns while another dog's turn is still writing its line to the shared record", () => withMcp(`
+  require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+    const request = JSON.parse(line);
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+  });
+`, async (run, dir) => {
+  writeFileSync(join(dir, "plan.json"), JSON.stringify({ fixture: { turns: [{ reply: "First turn" }, { reply: "Second turn" }] } }));
+  writeFileSync(join(dir, "plan.json.evidence.jsonl"), `${JSON.stringify({ botId: "fixture", turnIndex: 0 })}\n{"botId":"chief","turnIndex":2,"system":"still being writ`);
+  await expect(run()).resolves.toBe("Second turn");
+}));
