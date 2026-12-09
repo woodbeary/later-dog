@@ -998,7 +998,7 @@ import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logi
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
 import { keeperSaw } from "./laterdog/sign-in-rests.ts";
-import { accountSignedIn } from "./laterdog/account-signed-in.ts";
+import { accountSignedIn, withSignInReading } from "./laterdog/account-signed-in.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
 import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
 import { engineAnswer } from "./laterdog/person-denied.ts";
@@ -1702,8 +1702,8 @@ accountKeeper.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
   keeperSaw(accountBattery, accountKeeper.status().find((status) => status.instanceId === instanceId));
   accountBattery.noteReadings(batteryAccounts());
+  configBroadcasts.soon("config");
 });
-if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
 registerNativeBinDir();
 
@@ -15132,7 +15132,9 @@ async function describeInstances() {
   void retryRemovedEngineMove();
   void giveFirstEngine();
   return (await registry.describe()).map((listed) => {
-    const instance = CLOUD_HOME ? withHandedOverEmail(DATA_DIR, listed) : listed;
+    const instance = withSignInReading(CLOUD_HOME ? withHandedOverEmail(DATA_DIR, listed) : listed, {
+      refreshFoundSignedOut: claudeSignInRefresh.signedOut(listed.instanceId), keeperFoundSignedOut: accountKeeper.signedOut(listed.instanceId),
+    });
     const entry = configs[instance.instanceId];
     const described = {
       ...instance,
@@ -24141,6 +24143,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   companyRuntimeReady();
   void connectedRepositories.refresh();
   console.log(`later.dog server on http://127.0.0.1:${PORT}`);
+  if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
   await reconcileQueueObjects().catch((error) => console.warn(`[object queue] restore failed: ${(error as Error).message}`));
   if (companyShutdown) return;
   const leftoverTurns = inflightTurns.takeLeftovers();

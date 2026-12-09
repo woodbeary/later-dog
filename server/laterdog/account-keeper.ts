@@ -244,7 +244,11 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
 
   return {
     start() {
-      try { for (const account of options.accounts()) publish(judge(account, account.read(), null)); } catch {}
+      let accounts: KeptAccount[] = [];
+      try { accounts = options.accounts(); } catch {}
+      for (const account of accounts) {
+        try { publish(judge(account, account.read(), null)); } catch {}
+      }
       const first = setTimeout(() => { void check(); }, firstAfterMs);
       const timer = setInterval(() => { void check(); }, everyMs);
       first.unref?.();

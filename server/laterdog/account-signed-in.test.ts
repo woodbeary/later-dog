@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AccountBattery, type AccountBatteryConfig, type BatteryAccount } from "./account-battery.ts";
-import { accountSignedIn } from "./account-signed-in.ts";
+import { accountSignedIn, withSignInReading } from "./account-signed-in.ts";
 import { createClaudeSignInRefresh, type ClaudeAccountRenewal } from "./claude-sign-in-refresh.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
 
@@ -70,5 +70,19 @@ describe("an account that needs signing in", () => {
     battery.markExhausted("anthony", { resetsAt: new Date(Date.now() + 2 * HOUR).toISOString(), kind: "session" });
     expect(battery.status([batteryAccount("anthony", { signedIn: false })]).resting.anthony).toMatchObject({ kind: "setup", why: "signedOut" });
     expect(battery.status([batteryAccount("anthony", { signedIn: true })]).resting.anthony).toMatchObject({ kind: "session", why: "usage" });
+  });
+});
+
+describe("an engine outside the battery", () => {
+  const grok = { instanceId: "grok", driverKind: "grokAgent", snapshot: SIGNED_IN };
+
+  it("lists the engine signed out when the keeper found its sign-in expired, though the engine still reports a saved one", () => {
+    expect(withSignInReading(grok, { refreshFoundSignedOut: false, keeperFoundSignedOut: true }).snapshot).toEqual({ state: "available", authenticated: false });
+  });
+
+  it("leaves the engine's own reading alone when nothing found it signed out", () => {
+    expect(withSignInReading(grok, { refreshFoundSignedOut: false, keeperFoundSignedOut: false })).toBe(grok);
+    const noKey = { instanceId: "xaiApi", driverKind: "grok", snapshot: { state: "unavailable" as const, reason: "No xAI API key" } };
+    expect(withSignInReading(noKey, { refreshFoundSignedOut: false, keeperFoundSignedOut: false })).toBe(noKey);
   });
 });
