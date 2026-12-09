@@ -907,7 +907,8 @@ import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards
 import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
 import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
-import { FILE_LINK_PATH, FileLinks, openLinkedFile, sendMessageFile } from "./laterdog/file-links.ts";
+import { FileLinks, sendMessageFile } from "./laterdog/file-links.ts";
+import { createFileLinkRoutes } from "./routes/file-links.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -16349,6 +16350,7 @@ ROUTES.push(createLiveRoutes({
 startPhases.mark("boot", "computer runs and calls");
 const toolResults = new ToolResults();
 const fileLinks = new FileLinks();
+ROUTES.push(createFileLinkRoutes({ links: fileLinks }));
 const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   let url: URL;
   try {
@@ -18783,12 +18785,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         });
       }
       return sendMessageFile(res, file, streamsMessageImage ? { preview: true } : { preview: false, downloadName });
-    }
-
-    if (method === "GET" && path.startsWith(FILE_LINK_PATH)) {
-      const target = fileLinks.target(path);
-      if (!target) return json(res, 404, { error: "that download link has ended" });
-      return sendMessageFile(res, await openLinkedFile(target), { preview: false, downloadName: target.downloadName });
     }
 
     if (method === "POST" && path === "/api/attachments") {
