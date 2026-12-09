@@ -9,7 +9,7 @@ that stops before it first answers is not started again, and the home goes back 
 Three commands do this from the repository:
 
 ```sh
-pnpm train 490 491            # gate the pull requests together and land them on main, dev and staging
+pnpm train 490 491            # gate the pull requests together and move main, dev and staging to the gated commit
 pnpm release when-quiet       # build origin/main and let the home take it once its person is away
 pnpm release now              # the same, switching once the turns already running finish
 pnpm release status           # which release the pointer names and which one the home runs
@@ -92,19 +92,83 @@ To find it, list `homes/` in `laterdog-homes-test` and pick the one whose `manif
    the heads in order; a conflict stops it and names the pull request.
 3. Typechecks there (`tsc -b`, then the server with a 4 GB heap), pushes the branch and runs `pnpm gate --remote` on
    it, keeping the gate's logs beside the worktree.
-4. Merges only when the gate's `results.json` says `PASS`, its `branchHead` is the train's head, and its `main` is the
-   current `origin/main`; otherwise it names which of the three failed. `PASS WITH GAPS` and `PARTIAL` never merge
-   here. The gate records full commit ids, so the head is proved exactly.
-5. Puts one merge commit on main whose tree is the gated head's, then fast-forwards `dev` and `staging` to it; a branch
-   with commits main does not have stays where it is and is named.
+4. Merges only when the gate's `results.json` says `PASS`, its `branchHead` is the train's head, its `main` is the
+   current `origin/main`, and the head carries a `gate` status of `success` on GitHub; otherwise it names which check
+   failed. `PASS WITH GAPS` and `PARTIAL` never merge here. The gate records full commit ids, so the head is proved
+   exactly.
+5. Moves main to the gated commit itself (a fast-forward: the train is built on main, so its head holds main), then
+   fast-forwards `dev` and `staging` to it; a branch with commits main does not have stays where it is and is named.
 6. Deletes the merged pull requests' branches once GitHub shows them merged, deletes the train branch, removes the
    worktree.
 
-`--trailer "Token: value"`, repeatable, adds a git trailer to the end of every merge commit the train makes, so whoever
+It reads pull requests and statuses through GitHub's API with `GH_TOKEN`, or with the token of the signed-in `gh`.
+
+`--trailer "Token: value"`, repeatable, adds a git trailer to the end of every pull request merge the train makes, so whoever
 ran it (a person, or a dog on any engine) is named in them, for example `--trailer "Run-By: dog heloc"`. A line that is
 not a valid trailer stops the train before anything is fetched.
 
-A train lands code on main; it does not release it. Release with `pnpm release when-quiet` afterwards.
+A train lands code on main. Once the Cloudflare build releases on a merge (below), that is also the release;
+until then, release with `pnpm release when-quiet` afterwards.
+
+## The gate's verdict on the commit
+
+`pnpm gate --remote` writes a commit status named `gate` on the head it ran, once it ends: `success` for `PASS`,
+`failure` for anything else, with the run id and the `main` it ran with in the description. It writes it only when
+the gate tested that head itself, that is when the head already held `main`; a head gated as a merge with a newer
+`main` gets no status, because that merge is what was tested, and lands through a train built on `main`. It writes
+with `GH_TOKEN`, or the token of the signed-in `gh`, and says so in its log when it has neither. The machines that run
+the gate's steps hold no GitHub credential; only the process that joins them does.
+
+`main` can then require the status, so neither a person nor an agent can put a commit on `main` that the gate did not
+pass, from any machine (with `enforce_admins`, the repository's admin is held to it too):
+
+```sh
+gh api -X PUT repos/woodbeary/later-dog/branches/main/protection --input - <<'JSON'
+{"required_status_checks":{"strict":false,"contexts":["gate"]},"enforce_admins":true,"required_pull_request_reviews":null,"restrictions":null}
+JSON
+```
+
+Undo: `gh api -X DELETE repos/woodbeary/later-dog/branches/main/protection`. Protection also refuses force pushes to
+and deletion of `main`. Any credential that may write statuses can write a `gate` status, so the requirement stops
+mistakes and agents working around the gate, not a person who means to.
+
+## A merge is a release
+
+Workers Builds deploys the home Worker on every push to `main` (`docs/laterdog/home-images.md`). After that deploy
+succeeds, its deploy command (`scripts/home-builds.mjs`) runs `scripts/build-release.mjs`, which packs the server
+bundle of the built commit and writes a `when: "away"` pointer, with the build's own Cloudflare token and the same
+conditional pointer store as `pnpm release`. It changes nothing until the trigger's build variable
+`LATERDOG_RELEASE_ON_MERGE` is `1`. Like `pnpm release`, it refuses over code saved from later.dog Dev (release that
+from the Mac with `pnpm release when-quiet --over-local`) and over a release its commit does not contain, and leaves
+alone a pointer that already names the commit; a refusal fails the build, which shows in the dashboard. A home takes
+the release once its person has been away a while and no dog is working, and goes back by itself to the code it ran
+before if the bundle stops before it first answers. `pnpm release status` and `pnpm release rollback` work on these
+releases as on any other.
+
+`LATERDOG_RELEASE_BUCKET`, `LATERDOG_RELEASE_POINTER` and `LATERDOG_RELEASE_BRANCH` point a test build at a test home's
+own pointer from a scratch branch; `laterdog-homes` takes releases only from `main` on `dev-code/current.json`.
+
+## Starting a train from a phone
+
+`laterdog-release` (`cloudflare/release-runner/`) serves `https://release.later.dog` behind Cloudflare Access: an
+owner opens it, types pull request numbers and taps Start. One train goes at a time. Its Durable Object takes a
+`large` machine on the computers service's `gate` line through the service binding, starts there the train program of
+the `main` commit it read when the train was started, with the Worker's `GH_TOKEN` for that run only, follows its log
+on the page, gives the machine back, and emails the owner the verdict through the control plane. The runner's own
+`pnpm gate --remote` reaches the computers service through `https://release-runner.later.dog/runs/<id>/v1` with a
+credential that lasts one run and opens only the task line and the machines its own tickets gave it; the machines
+that run the gate's steps on the pull requests' code hold no key. The pages are for the people who maintain later.dog,
+not a tool a home's dogs carry: a dog can hand its person the link, and cannot start a train.
+
+Its keys: `GH_TOKEN`, a fine-grained GitHub token for `woodbeary/later-dog` with Contents read and write, Commit
+statuses read and write, Pull requests read and Metadata read; and `OWNER_EMAILS`, the addresses Access lets start a
+train. `ACCESS_TEAM` and `ACCESS_AUD` name the Access application; until they are set every page refuses.
+
+## What stays on a Mac
+
+- Building and signing the desktop app: the signing identity and notarization live in the Mac's keychain.
+- Building a new iPhone binary.
+- Releasing over code saved from later.dog Dev (`--over-local`), which only that Mac's checkout can judge.
 
 ## What needs a new image
 
