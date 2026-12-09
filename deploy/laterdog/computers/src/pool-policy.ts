@@ -39,6 +39,7 @@ export interface PoolHostRecord {
   load?: HostLoad;
   highSince?: number;
   lowSince?: number;
+  older?: boolean;
 }
 
 export interface PoolSettings {
@@ -93,11 +94,13 @@ function hasRoom(host: PoolHostRecord, engines: number): boolean {
 }
 
 export function place(hosts: PoolHostRecord[], chat: string, stickyHost: string | undefined, skip: ReadonlySet<string> = new Set()): Placement {
-  const sticky = stickyHost ? hosts.find((host) => host.id === stickyHost && host.state !== "starting" && !skip.has(host.id)) : undefined;
-  if (sticky && sticky.load?.warm.includes(chat)) return { host: sticky.id, sticky: true, scaleOut: false, warm: true };
-  if (sticky?.state === "ready" && hasRoom(sticky, ENGINES_PER_HOST)) return { host: sticky.id, sticky: true, scaleOut: false };
-  if (sticky?.state === "ready" && hasRoom(sticky, PACKED_ENGINES_PER_HOST) && (sticky.load!.cpuShare ?? 1) < PACKED_CPU_SHARE) return { host: sticky.id, sticky: true, scaleOut: true };
-  const ready = hosts.filter((host) => host.state === "ready" && !skip.has(host.id) && host.load).sort(byRoom);
+  const open = hosts.filter((host) => host.state === "ready" && !skip.has(host.id));
+  const usable = open.some((host) => !host.older) ? open.filter((host) => !host.older) : open;
+  const sticky = stickyHost ? usable.find((host) => host.id === stickyHost) : undefined;
+  if (sticky?.load?.warm.includes(chat)) return { host: sticky.id, sticky: true, scaleOut: false, warm: true };
+  if (sticky && hasRoom(sticky, ENGINES_PER_HOST)) return { host: sticky.id, sticky: true, scaleOut: false };
+  if (sticky && hasRoom(sticky, PACKED_ENGINES_PER_HOST) && (sticky.load!.cpuShare ?? 1) < PACKED_CPU_SHARE) return { host: sticky.id, sticky: true, scaleOut: true };
+  const ready = usable.filter((host) => host.load).sort(byRoom);
   const fits = ready.find((host) => hasRoom(host, ENGINES_PER_HOST));
   if (fits) return { host: fits.id, sticky: false, scaleOut: false };
   const packed = ready.find((host) => hasRoom(host, PACKED_ENGINES_PER_HOST) && (host.load!.cpuShare ?? 1) < PACKED_CPU_SHARE);
@@ -107,13 +110,28 @@ export function place(hosts: PoolHostRecord[], chat: string, stickyHost: string 
   return { sticky: false, scaleOut: true };
 }
 
-export function observe(host: PoolHostRecord, load: HostLoad, now: number, settings: PoolSettings): PoolHostRecord {
+export interface HostImage {
+  running: string;
+  configured: string;
+}
+
+export function olderImage(image: HostImage): boolean {
+  return image.running !== "" && image.configured !== "" && image.running !== image.configured;
+}
+
+export function digestOf(image: string): string {
+  return image.match(/@sha256:([a-f0-9]{12})/)?.[1] ?? image;
+}
+
+export function observe(host: PoolHostRecord, load: HostLoad, now: number, settings: PoolSettings, older = false): PoolHostRecord {
   const percent = usedPercent(load);
   const next: PoolHostRecord = { ...host, load, checkedAt: now };
   if (host.state === "starting") {
     next.state = "ready";
     next.readyAt = now;
   }
+  if (older) next.older = true;
+  else delete next.older;
   if (percent > settings.scaleOutPercent) next.highSince = host.highSince ?? now;
   else delete next.highSince;
   if (percent < settings.scaleInPercent) next.lowSince = host.lowSince ?? now;
@@ -128,15 +146,17 @@ export function nearlyFull(ready: PoolHostRecord[]): boolean {
 export function planScale(hosts: PoolHostRecord[], now: number, settings: PoolSettings): ScalePlan {
   const plan: ScalePlan = { add: 0, drain: [], remove: [] };
   const live = hosts.filter((host) => host.state !== "draining");
-  const ready = live.filter((host) => host.state === "ready");
-  const starting = live.filter((host) => host.state === "starting");
-  if (live.length < settings.minHosts) plan.add = settings.minHosts - live.length;
+  const current = live.filter((host) => !host.older);
+  const ready = current.filter((host) => host.state === "ready");
+  const starting = current.filter((host) => host.state === "starting");
+  if (ready.length > 0) plan.drain = live.filter((host) => host.older).map((host) => host.id);
+  if (current.length < settings.minHosts) plan.add = settings.minHosts - current.length;
   const allHigh = ready.length > 0 && ready.every((host) => host.highSince !== undefined && now - host.highSince >= settings.scaleOutAfterMs);
-  if ((allHigh || nearlyFull(ready)) && starting.length === 0 && live.length + plan.add < settings.maxHosts) plan.add += 1;
+  if ((allHigh || nearlyFull(ready)) && starting.length === 0 && current.length + plan.add < settings.maxHosts) plan.add += 1;
   for (const host of hosts) {
     if (host.state === "draining" && (host.load?.busy ?? 0) === 0) plan.remove.push(host.id);
   }
-  if (plan.add === 0 && starting.length === 0) {
+  if (plan.add === 0 && starting.length === 0 && plan.drain.length === 0) {
     const low = ready
       .filter((host) => host.lowSince !== undefined && now - host.lowSince >= settings.scaleInAfterMs)
       .sort((a, b) => (a.load?.engines ?? 0) - (b.load?.engines ?? 0) || b.startedAt - a.startedAt);

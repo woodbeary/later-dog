@@ -73,6 +73,11 @@ export class FakeContainer {
     this.running = false;
   }
 
+  async inspect(): Promise<{ image: string; labels: Record<string, string> } | null> {
+    const started = this.starts.at(-1) as { image?: string; labels?: Record<string, string> } | undefined;
+    return this.running && started ? { image: started.image ?? "", labels: started.labels ?? {} } : null;
+  }
+
   async setInactivityTimeout(): Promise<void> {
     await Promise.resolve();
   }
@@ -188,6 +193,7 @@ export async function world(vars: Record<string, string> = {}) {
   vi.spyOn(Date, "now").mockImplementation(() => clock.now);
   const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const alarms: Slot[] = [];
   const containers = new Map<string, FakeContainer>();
   const env: Record<string, unknown> = { ...VARS, COMPUTERS_KEY_SHA256: await sha256Hex(OWNER_KEY), ...vars };
@@ -228,6 +234,7 @@ export async function world(vars: Record<string, string> = {}) {
     clock,
     logs,
     errors,
+    warnings,
     containers,
     computers,
     registries,

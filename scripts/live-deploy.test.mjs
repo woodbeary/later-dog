@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "./live-deploy.mjs";
 import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, deployVerdict, personMessages, rolloutOf } from "./live-deploy-verdict.mjs";
@@ -35,10 +37,18 @@ describe("a deploy that restarts homes or computers", () => {
       .toEqual(["laterdog-home-cloudhomehostlarge: its prepared instances are in any region but this deploy moves it to WNAM, where none are prepared yet"]);
   });
 
-  it("goes ahead when everyone is quiet, nothing runs and instances wait, and says that computers start cold", () => {
+  it("goes ahead when everyone is quiet, nothing runs and instances wait, and says that computers beside their Durable Objects are not restarted", () => {
     const verdict = deployVerdict({ ...quiet, apps: [readyHome, { name: "laterdog-computers-dogcomputer", policy: "durable_object", configRegions: [], liveRegions: [], prepared: 0 }] });
     expect(verdict.allowed).toBe(true);
-    expect(verdict.lines).toContain("laterdog-computers-dogcomputer: runs beside its Durable Object; Cloudflare keeps no prepared instances for it, so each restarted computer starts cold");
+    expect(verdict.lines).toContain("laterdog-computers-dogcomputer: runs beside its Durable Object, which starts new images itself; this deploy restarts none of its computers");
+  });
+
+  it("lets a new image through while the person writes and a turn runs when every container app runs beside its Durable Object, since no rollout restarts those", () => {
+    const computers = ["dogcomputer", "poolhost", "personalbox"].map((name) => ({ name: `laterdog-computers-${name}`, policy: "durable_object", configRegions: [], liveRegions: [], prepared: 0 }));
+    const verdict = deployVerdict({ ...quiet, people: [{ host: HOST, at: AT }], homes: [{ machineId: "h1", running: true, busy: true }], apps: computers });
+    expect(verdict).toMatchObject({ allowed: true, refusals: [] });
+    expect(verdict.lines).toContain("no container app here takes part in a rollout, so this deploy restarts no home or computer");
+    expect(deployVerdict({ ...quiet, people: [{ host: HOST, at: AT }], apps: [...computers, readyHome] }).allowed).toBe(false);
   });
 
   it("lets a dry run and a Worker-only deploy through without asking anything", () => {
@@ -60,6 +70,27 @@ describe("a deploy that restarts homes or computers", () => {
       { at: at(58), method: "GET", url: `https://other-home.later.dog/api/bots/REDACTED/messages`, organization: "Comcast" },
       { at: at(58), method: "POST", url: `https://other-home.later.dog/api/shared-computers/REDACTED/poll`, organization: "Comcast" },
     ])).toEqual([{ host: HOST, at: at(59) }]);
+  });
+});
+
+describe("checking a computers deploy", () => {
+  it("asks Cloudflare nothing, since every container there runs beside its Durable Object, and says it could deploy", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "live-deploy-cf-"));
+    const path = process.env.PATH;
+    const write = process.stdout.write;
+    const said = [];
+    try {
+      writeFileSync(join(bin, "cf"), "#!/bin/sh\necho cf was asked >&2\nexit 1\n", { mode: 0o755 });
+      process.env.PATH = `${bin}:${path}`;
+      process.stdout.write = (chunk) => said.push(String(chunk)) > 0;
+      expect(await main(["computers", "--check-only"])).toBe(0);
+    } finally {
+      process.stdout.write = write;
+      process.env.PATH = path;
+      rmSync(bin, { recursive: true, force: true });
+    }
+    expect(said.join("")).toContain("laterdog-computers-poolhost: runs beside its Durable Object, which starts new images itself; this deploy restarts none of its computers");
+    expect(said.join("")).toContain("laterdog-computers could deploy now");
   });
 });
 
