@@ -21133,7 +21133,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const sender = messageSender(auth);
       if (auth.kind === "session") personAround.heard();
       const deskReply = deskVerify && !guarded && !expanded ? deskReplyFrom({ verify: deskVerify, headers: req.headers, path, sendId, reply: body.deskReply }) : null;
-      if (deskReply && sendId) return json(res, 202, recordDeskExchange(store, { threadId, text, sendId, replyToId: replyTo?.id, sender, reply: deskReply }));
+      if (deskReply && sendId) return json(res, 202, recordDeskExchange(store, { threadId, text, sendId, replyToId: replyTo?.id, sender, reply: deskReply }, (before) => { if (auth.kind === "session" && !fromLocalTools(auth)) noteNudge({ botId: bot.id, threadId, text, messages: before, turnRunning: threadBusy(bot.id, threadId), helpersRunning: helpersWorkingIn(threadId) }); }));
       const deliver = z.enum(SEND_DELIVERIES).optional().safeParse(body.deliver);
       if (!deliver.success) return json(res, 400, { error: "deliver must be steer, queue or stop" });
       const guardedStart = guarded
