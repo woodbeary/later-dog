@@ -32,17 +32,21 @@ export function turnFileCheckpoints(folders: FolderAccess | null) {
     async snapshot(botId: string, cwd: string, label: string, signal?: AbortSignal, opts?: { pin?: string }): Promise<string | null> {
       const scope = folders.resolve(botId, cwd);
       if (!scope || !opts?.pin) return null;
+      const began = Date.now();
+      let step = "starting the dog's computer";
       try {
         const machine = await engineComputer(botId, signal);
         const box = { ...machine.box, stream: machine.stream };
         if (!box.computerId) return null;
+        step = "bringing the folder to the computer";
         await folders.sync(box, botId, scope, "hydrate");
+        step = "listing the files";
         const hash = await call(box, { op: "take", botId, cwd: folders.path(botId, cwd), root: scope.path, value: opts.pin, label });
         if (typeof hash !== "string" || !gitHash.test(hash)) return null;
         active.set(pinKey(botId, opts.pin), box.computerId);
         return box.computerId + "." + hash;
-      } catch {
-        console.warn("The assigned computer could not capture the turn's initial file list");
+      } catch (error) {
+        console.warn(`The assigned computer could not capture the turn's initial file list: ${step} failed after ${((Date.now() - began) / 1000).toFixed(1)} s (${error instanceof Error ? error.message : String(error)})`);
         return null;
       }
     },
