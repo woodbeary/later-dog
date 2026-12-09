@@ -1,29 +1,43 @@
 import { useEffect, useState } from "react";
 import { openExternalLink } from "@/lib/app-links";
-import { fetchLinkPreview, linkHost, previewLinks, type LinkPreview } from "@/lib/link-previews";
+import { askLinkPreview, linkHost, previewLinks, previewSlot, type PreviewSlot } from "@/lib/link-previews";
+import { Collapsible } from "./Collapsible";
+
+const BLANK = " ";
 
 function LinkPreviewCard({ url }: { url: string }) {
-  const [preview, setPreview] = useState<LinkPreview | null>(null);
+  const [slot, setSlot] = useState<PreviewSlot>(() => previewSlot(url));
+  const [noneAtOpen] = useState(slot.kind === "none");
   const [pictured, setPictured] = useState(true);
+  const [pictureShown, setPictureShown] = useState(false);
+  const loading = slot.kind === "loading";
   useEffect(() => {
+    if (!loading) return;
     let cancelled = false;
-    void fetchLinkPreview(url).then((found) => { if (!cancelled) setPreview(found); });
+    void askLinkPreview(url).then((next) => { if (!cancelled) setSlot(next); });
     return () => { cancelled = true; };
-  }, [url]);
-  if (!preview) return null;
+  }, [url, loading]);
+  if (noneAtOpen) return null;
+  const preview = slot.kind === "found" ? slot.preview : null;
   return (
-    <button type="button" onClick={() => void openExternalLink(url)} data-link-preview={url} title={url}
-      className="mt-2 flex w-full max-w-[460px] items-stretch gap-3 overflow-hidden rounded-card bg-card p-2.5 text-left ring-[0.5px] ring-ink/10 transition-colors hover:bg-raised">
-      {preview.image && pictured && (
-        <img src={preview.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setPictured(false)}
-          className="size-16 shrink-0 rounded-lg bg-inset object-cover" />
-      )}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12px] text-ink-secondary">{preview.site ?? linkHost(url)}</span>
-        <span className="line-clamp-2 text-[13.5px] font-medium leading-snug text-ink">{preview.title}</span>
-        {preview.description && <span className="mt-0.5 line-clamp-2 text-[12.5px] leading-snug text-ink-secondary">{preview.description}</span>}
-      </span>
-    </button>
+    <Collapsible open={slot.kind !== "none"} className="pt-2">
+      <button type="button" onClick={() => void openExternalLink(url)} data-link-preview={url} data-preview-slot={slot.kind} title={url}
+        className="flex h-[76px] w-full max-w-[460px] items-center gap-3 overflow-hidden rounded-card bg-card px-3 text-left ring-[0.5px] ring-ink/10 transition-colors hover:bg-raised">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[12px] leading-4 text-ink-secondary">{preview?.site ?? linkHost(url)}</span>
+          <span className="link-preview-fill flex flex-col gap-0.5" data-filled={Boolean(preview)}>
+            <span className="truncate text-[13.5px] font-medium leading-[18px] text-ink">{preview?.title || BLANK}</span>
+            <span className="truncate text-[12.5px] leading-[18px] text-ink-secondary">{preview?.description || BLANK}</span>
+          </span>
+        </span>
+        {preview?.image && pictured && (
+          <img src={preview.image} alt="" loading="lazy" referrerPolicy="no-referrer" data-filled={pictureShown}
+            ref={(node) => { if (node?.complete && node.naturalWidth > 0) setPictureShown(true); }}
+            onLoad={() => setPictureShown(true)} onError={() => setPictured(false)}
+            className="link-preview-fill size-14 shrink-0 rounded-lg bg-inset object-cover" />
+        )}
+      </button>
+    </Collapsible>
   );
 }
 

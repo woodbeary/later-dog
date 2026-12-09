@@ -53,6 +53,24 @@
   transition: none;
 }
 
+.link-preview-fill {
+  transition: opacity var(--dur-200) var(--ease-calm);
+}
+
+.link-preview-fill[data-filled="false"] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-preview-fill {
+    transition: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .link-preview-fill {
+  transition: none;
+}
+
 .thinking-phrase {
   animation-name: shimmer, phrase-in;
   animation-duration: 2.2s, var(--dur-150);
