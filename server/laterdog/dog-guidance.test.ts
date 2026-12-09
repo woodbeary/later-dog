@@ -105,10 +105,9 @@ describe("the guidance every dog gets", () => {
     expect(EVIDENCE_FIRST).toMatch(/ask the person last/);
     expect(EVIDENCE_FIRST).toMatch(/When a connected app needs signing in, ask for that sign-in; never use the browser or your computer to reach the same account around it\.$/);
     expect(CHECK_WORK).toMatch(/look at visual work yourself at its real size before you show it/);
-    expect(CHECK_WORK).toMatch(/say plainly what you verified and what you assumed/);
     expect(CHECK_WORK).toMatch(/^Check your work before calling it done/);
     expect(FINISH_WORK).toMatch(/ordinary obstacles/);
-    for (const line of [ANSWER_FIRST, FINISH_WORK, PLAN_PROMPT, CHECK_WORK, DECIDE_DONT_ASK, EVIDENCE_FIRST, ACTING, needsPerson("claude"), SENDING, STAY_FREE, HELPER_BRIEF, STOP_ALL_FIRST, BETWEEN_DOGS, ROUTINE_OFFER, PRECEDENCE, KEEP_WORKINGS_PRIVATE]) expect(text).toContain(line);
+    for (const line of [ANSWER_FIRST, FINISH_WORK, PLAN_PROMPT, CHECKED_NOT_GUESSED, DECIDE_DONT_ASK, EVIDENCE_FIRST, ACTING, needsPerson("claude"), SENDING, STAY_FREE, HELPER_BRIEF, STOP_ALL_FIRST, BETWEEN_DOGS, ROUTINE_OFFER, PRECEDENCE, KEEP_WORKINGS_PRIVATE]) expect(text).toContain(line);
     const background = dogGuidance({ engine: "claude", agents: true, background: true, model: "claude-opus-5-5" });
     expect(background).toContain(HAND_OFF + HAND_OFF_HELD);
     expect(background).not.toContain(STAY_FREE);
@@ -434,7 +433,10 @@ describe("the guidance every dog gets", () => {
     expect(dogGuidance({ engine: "claude", model: "claude-opus-5-5" })).not.toContain("<model_notes>");
     expect(dogGuidance({ engine: "claude", model: "claude-sonnet-5-5" })).toMatch(/run a real check that exercises the change/);
     expect(dogGuidance({ engine: "claude", model: "claude-haiku-5-5" })).toMatch(/hold for the whole conversation/);
-    expect(dogGuidance({ engine: "claude", model: "claude-opus-5" })).not.toContain(CHECK_WORK);
+    expect(modelNotes("opus-5")).toEqual([]);
+    for (const model of ["claude-opus-5", "claude-opus-5-5", "claude-opus-5-5[1m]"]) expect(dogGuidance({ engine: "claude", model })).not.toContain(CHECK_WORK);
+    for (const model of ["claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8"]) expect(dogGuidance({ engine: "claude", model })).toContain(CHECK_WORK);
+    expect(dogGuidance({ engine: "codex", model: "gpt-5.6" })).toContain(CHECK_WORK);
     const gpt = dogGuidance({ engine: "codex", model: "gpt-5.6" });
     expect(gpt).toMatch(/Treat "can you…", "I want…" and "help me…" as a request to do the work/);
     expect(gpt).toMatch(/Messages you send to other dogs may be read by a person/);

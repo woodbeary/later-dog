@@ -94,6 +94,25 @@ proven about them.
    `task-workspaces`, so neither engine finds them there. The on-it note stays
    on every person's message: it was added because a dog with the rule only in
    its instructions kept copying how it behaved earlier in a long chat.
+8. **Opus 5 and Opus 5.5 are not told to check their work.** Both check their
+   own work without being told, so the check-work line (`CHECK_WORK`, left out
+   for the families in `CHECKS_OWN_WORK` in `server/laterdog/dog-guidance.ts`)
+   only adds a second round of checking there. Every other model keeps it.
+   Every dog still gets the line to say what it checked and what it assumed
+   (`CHECKED_NOT_GUESSED`), now the only copy of that rule, and the reply
+   style's "lead with the answer and stop when it is said" is no longer
+   repeated as an Opus 5 note.
+9. **Reply first and hand long work off, held on Claude dogs.** In a turn the
+   person started, a Claude dog's tools wait until the person has had a line
+   from it, a helper it starts must run in the background, and its third round
+   of tool calls waits until a helper has the work
+   (`server/laterdog/turn-shape.ts`). This keeps the chat free: a dog working
+   in its own turn answers a new message only between tool calls, while a dog
+   whose helper has the work answers it in a fresh turn at once, and the long
+   work's tool results stay out of the chat. The owner chose this on
+   2026-11-26. The home's log names each hold (`[turn-shape] held … why=`
+   `question`, `reply-first`, `foreground-helper` or `hand-off`), so each one
+   can be counted on its own.
 
 Flags and settings were read from the installed tools on 2026-11-13: Claude
 Code 2.1.316 (`claude --help`: `--autocompact <auto|tokens>`; the bundled
@@ -310,6 +329,23 @@ on 15 November 2026, every one of the 32 rare tools:
   Recipients for `email_me` and who may use `dog_queue` and `dog_accounts` are
   enforced by the home, not by words.
 
+## How often the turn rules held a tool, 2026-12-02 to 2026-12-09
+
+Read from the person's home with
+`node scripts/home-diagnostics.mjs log --since 7d --contains '[turn-shape]'`,
+counted by UTC day. Before 2026-12-08 the log gave one label, `hand-off`, to
+both the third-round hold and the hold on a helper started in the foreground.
+
+| What happened | 12-02 | 12-03 | 12-04 | 12-05 | 12-06 | 12-07 | 12-08 | All |
+|---|---|---|---|---|---|---|---|---|
+| Third round, or a helper started in the foreground, held for a hand-off | 0 | 1 | 4 | 11 | 17 | 20 | 6 | 59 |
+| Held until the person had a line | 1 | 0 | 1 | 0 | 1 | 3 | 0 | 6 |
+| Told to end the turn once a background helper had the work | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 19 |
+| Question card held outside dog setup | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+The end-your-turn note was added on 2026-12-07 (commit 4ee985312) and first
+shows in the log on 2026-12-08; one more came early on 2026-12-09.
+
 ## Not proven
 
 - Compaction at the engine's own default window, on a large model or on a real
@@ -322,3 +358,10 @@ on 15 November 2026, every one of the 32 rare tools:
   check below passes for that model.
 - Every claim in the dogs' instructions checked against a real home, such as
   what the kit line says a dog already has.
+- What a hand-off costs and saves: the tokens a helper spends reading again
+  what the dog had already read, and how long the person waits for an answer
+  to a message sent while a dog works in its own turn, against one sent while
+  its helper works.
+- That Opus 5.5 dogs without the check-work line still run the tests or the
+  real command before calling work done, and still look at visual work before
+  showing it.

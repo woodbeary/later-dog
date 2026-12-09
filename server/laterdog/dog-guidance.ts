@@ -139,7 +139,8 @@ export const ANSWER_IN_FIRST_SENTENCE =
   "In your final answer, lead with the result in the first sentence: no filler opener such as \"Here are the results\" or \"Here's the rundown\", and no table or list unless the content needs one or the person asked. This is about the final answer only; the one line you send before your first tool call still comes first.";
 
 export const CHECK_WORK =
-  "Check your work before calling it done: run the tests or the real command, and look at visual work yourself at its real size before you show it. In reports, say plainly what you verified and what you assumed.";
+  "Check your work before calling it done: run the tests or the real command, and look at visual work yourself at its real size before you show it.";
+const CHECKS_OWN_WORK: ReadonlySet<ModelFamily> = new Set<ModelFamily>(["opus-5", "opus-5-5"]);
 export const DECIDE_DONT_ASK =
   "Make engineering choices yourself with current best practice and say what you chose. Ask the person only for what only they can give: a secret, a tap on their device, money, or a preference that changes what they get.";
 export const EVIDENCE_FIRST =
@@ -267,7 +268,6 @@ const MODEL_NOTES: Readonly<Partial<Record<ModelFamily, readonly string[]>>> = {
     "Write reports for a reader who has not seen your tool calls or files: key points first, one idea per sentence, the same word for the same thing.",
   ],
   "fable-5-1": ["Write a short note for the person between groups of tool calls, so a long turn does not look silent."],
-  "opus-5": ["Keep replies short: lead with the answer and stop when it is said."],
   "sonnet-5-5": [CARRY_THROUGH, VERIFY_CODE, SEARCH_CURRENT],
   "haiku-5-5": [
     CARRY_THROUGH,
@@ -318,7 +318,7 @@ export function dogGuidance(input: GuidanceInput): string {
     FINISH_WORK,
     input.agents ? USAGE_NEVER_STOPS_WORK + (input.engine === "other" ? "" : LIMIT_MOVES_ACCOUNT) : "",
     input.engine !== "other" && input.agents ? PLAN_PROMPT : CHECKLIST_IN_REPLY,
-    family === "opus-5" ? "" : CHECK_WORK,
+    CHECKS_OWN_WORK.has(family) ? "" : CHECK_WORK,
     DECIDE_DONT_ASK,
     EVIDENCE_FIRST,
     input.engine === "claude" ? "" : input.replaysTranscript ? SAVE_STATE_REPLAYED : SAVE_STATE,
