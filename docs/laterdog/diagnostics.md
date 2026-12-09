@@ -24,7 +24,9 @@ Every account check, bench, switch and recovery of the last three days.
 pnpm diagnostics timings --since 7d
 ```
 
-Where reply time goes: first words and finish per engine and model, and each step of starting a reply.
+Where reply time goes: first shown (when the apps got the reply) and its four steps, message to prompt sent, prompt
+sent to model answered, model answered to first text and first text to first shown, for all replies, for warm and
+cold engines and per model and Thinking setting; then each step of starting a reply.
 
 ```bash
 pnpm diagnostics pushes --since 3d
@@ -32,6 +34,29 @@ pnpm diagnostics pushes --since 3d
 
 Every phone ping the home decided on: counts by outcome and reason, the push service's receipt problems, and the
 latest decisions.
+
+```bash
+pnpm diagnostics checks --since 24h
+```
+
+Whether the home is healthy, one line a check with the entries behind it, and exit code 1 when any check fails.
+Run it after every release and before saying something works. `--json` prints the checks, `--since` widens the
+window (the last day by default). `checkReport(entries, now)` in `scripts/home-checks.mjs` is the whole rule set.
+
+| Check | Fails when |
+| --- | --- |
+| `pings` | any `push.decision` is `no-device` or `failed`, or the phone's latest `phone.pings` says it gets no pings and no `push.device` confirmed the later.dog app after it |
+| `turns` | any `turn.failed` |
+| `freezes` | a `timing.loop-held` of 1 s or more while a turn starts, or 20 or more of 1 s or more in one day |
+| `sign-ins` | an account fails its `account.sign-in-checked` three times in a row (it still names one that recovered) |
+| `left running` | a `computer.left-running` is more than a day old; the journal records when processes were left, not when they stopped, so a one-day window can only pass |
+| `nudges` | never: it reports how often the person sent "well?" or "continue" (`nudge`), and says so when there are no entries rather than printing zero |
+| `reply speed` | not checked yet; it reads the reply timing fields when they land |
+
+The freezes line comes from Dec 7 and 8 on a live home: holds of 1 s or more came 11 and 14 times a day with no turn
+starting, and once a day while one started (2.2 s and 4.8 s). Under a second nobody is waiting on anything; a second
+or more while a turn starts is a reply that visibly stalls, and 20 a day sits above the ordinary days so the check
+catches a change rather than the usual.
 
 ```bash
 pnpm diagnostics --since 30d --count cause
@@ -61,7 +86,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The person keeps asking "well?" or "continue" | `--kind nudge --since 7d --count botId`, then `--kind nudge --thread <id>` for how long each dog was quiet |
-| A dog finished but no ping reached the phone | `pushes`, then `--kind push. --thread <id>` |
+| A dog finished but no ping reached the phone | `checks`, then `pushes`, then `--kind push. --thread <id>` |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
 | A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |
@@ -83,7 +108,14 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   dog's), `not-worthy` (`why` is `full-access-approval` or `helper-dog`; the ping still shows in the app) or
   `built-null` (`why` is `notifications-off` or `nothing-to-say`). `push.receipt`: the push service's later answer for
   a sent ticket when it was a refusal, or `lookup-failed` when the receipts could not be read; a phone the service says
-  no longer has the app is dropped. `push.device`: a phone registering, unregistering or being forgotten.
+  no longer has the app is dropped. `push.device`: a phone registering, unregistering or being forgotten. A repeat
+  registration that changes nothing writes no entry; a registration the request turned away has `kept=false`,
+  `why` and `got`, the shape of what was sent (length and prefix, never the token). Every sent ping carries `ping`,
+  a short id, in its `push.decision` and in the ping's own data, so the phone's report of that ping matches it.
+- `phone.pings` (from the phone): its ping state when it changes, with the iOS `permission`, `switchedOff`, the
+  `status` words it shows, the `reason`, its `phone` (token tail) and what the home answered (`homeApp`,
+  `getsPings`). `push.arrived` and `push.opened` (from the phone): a ping that woke the app or was tapped, with its
+  `ping` id and `pushKind`. iOS does not always wake the app, so a missing `push.arrived` is not proof of a lost ping.
 - `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
   and how long it ran.
 - `computer.left-running`: a command on a dog's cloud computer returned and left processes running. `via` is `exec`
@@ -103,10 +135,16 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   the home's log line for the chat (`log --contains <first 8 of the thread id>`) has the engine's last words.
 - `chat.send-landing`: only from app versions before December 9, 2026, which held a sent message under the header:
   how far off it ended or that its row never appeared, with the trace of the hold.
-- `timing.reply`: one reply, in seconds from the person's message: `started`, `firstWords`, `done`, with `engine`,
-  `model`, `ok` and the dog.
-- `timing.turn-start`, `timing.claude-turn-start`, `timing.server-start`: how long each step of starting a reply, a
-  Claude turn or the home itself took, with the `total`.
+- `timing.reply`: one reply, in seconds from the person's message. `promptSent` is when the engine took the prompt,
+  `engineReady` when it began the turn, `modelAnswered` when the model's first output arrived, `firstThinking` and
+  `firstWords` its first thinking and first text, and `firstShown` when the apps got the reply's first finished block:
+  the wait the person sees. Also `started`, `done`, `ok` and `stopReason`; `engine`, `model`, `effort` (the Thinking
+  setting) and `warm` (true when the chat's engine was already running, false when it had to start); `tools`,
+  `toolsBeforeText`, `holdsBeforeText` and the first hold's reason `holdWhy` (`reply-first`, `hand-off`,
+  `foreground-helper`, `question` or `files`); `promptTokens` (the first model call's prompt), and the turn's
+  `inputTokens`, `cacheRead` and `cacheWrite`. A mark that never came is `null`.
+- `timing.turn-start`, `timing.claude-turn-start`, `timing.codex-turn-start`, `timing.server-start`: how long each
+  step of starting a reply, a Claude or Codex turn or the home itself took, with the `total`.
 - `timing.loop-held`: the home's server could not answer anything for `held` seconds, with what it was doing
   (`during`). The home log has the matching profile of what ran.
 - `desktop.error`: an error the desktop app threw or a part of its screen caught: the error, `where` in the app's own
