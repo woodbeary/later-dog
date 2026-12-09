@@ -255,8 +255,14 @@ port 7171 and keeps one engine per chat warm:
   reach port 7171 at all. `/status` reports both counts under `guard`.
 - **Memory.** An engine's memory is the proportional set size of every process its user runs, sampled every 3 s. The
   host's use is its cgroup working set. Engines are closed least recently used first while the host is above 75% of its
-  memory, and before a new engine starts when it would not fit; an engine attached to a stream is never closed. When
-  every engine is in a turn, `open` answers 503 `host_full` and the line places the chat elsewhere.
+  memory, and before a new engine starts when it would not fit: engines nobody is attached to go first, then engines
+  the home holds at rest; an engine in a turn is never closed. When every engine is in a turn, `open` answers 503
+  `host_full` and the line places the chat elsewhere.
+- **Resting.** The home sends `{ "channel": "rest" }` on an engine's stream when the chat's turn ends and keeps it
+  warm by its working-day rule (`server/laterdog/keep-warm.ts`); `{ "channel": "wake" }`, any input, a new attach or a
+  detach ends the rest. `/status` marks each engine `resting`. The line counts resting engines as room, not load, so an
+  engine at rest never makes the pool add a host: under pressure it is closed instead (`memory`), and the home opens
+  the chat's engine again on its next message.
 - **Idle.** An engine nobody is attached to closes after 10 minutes (`POOL_IDLE_SECONDS`).
 - **Limits on an engine's own tools.** Files up to 512 MB each and a scratch folder up to 512 MB
   (`LATERDOG_POOL_SCRATCH_MB`). Every 5 s the agent measures each scratch folder outside its lock. When a folder is over

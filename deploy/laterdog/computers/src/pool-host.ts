@@ -50,6 +50,7 @@ export interface AgentAnswer {
 export interface AgentEngine {
   chat: string;
   attached: boolean;
+  resting?: boolean;
   memoryBytes: number;
 }
 
@@ -66,13 +67,15 @@ export interface HostReport {
 }
 
 export function loadFrom(status: AgentStatus): HostLoad {
+  const held = status.engines.filter((engine) => engine.resting !== true);
+  const restingBytes = status.engines.filter((engine) => engine.resting === true).reduce((sum, engine) => sum + engine.memoryBytes, 0);
   return {
     limitBytes: status.host.limitBytes,
-    usedBytes: status.host.usedBytes,
+    usedBytes: Math.max(0, status.host.usedBytes - restingBytes),
     budgetBytes: status.host.budgetBytes,
     estimateBytes: status.host.estimateBytes,
-    engines: status.engines.length,
-    busy: status.engines.filter((engine) => engine.attached).length,
+    engines: held.length,
+    busy: held.filter((engine) => engine.attached).length,
     warm: status.engines.map((engine) => engine.chat),
     ...(status.host.cpuShare === undefined ? {} : { cpuShare: status.host.cpuShare }),
   };
