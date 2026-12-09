@@ -2840,7 +2840,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(instance.adapter.hasSession("t-uncertain-stop")).toBe(false);
       expect(recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
       expect(recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([
-        expect.objectContaining({ message: leftoverProgramsNotice("Codex") }),
+        expect.objectContaining({ message: leftoverProgramsNotice("Codex"), leftRunning: { engine: "Codex", group: expect.any(Number) } }),
       ]);
       expect(recorder.events.filter((event) => event.type === "runtime.error" && event.message.includes("did not shut down"))).toHaveLength(closeFirst ? 0 : 1);
     } finally {
@@ -2877,7 +2877,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     }
     expect(recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
     expect(recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([
-      expect.objectContaining({ message: leftoverProgramsNotice("Codex") }),
+      expect.objectContaining({ message: leftoverProgramsNotice("Codex"), leftRunning: { engine: "Codex", group: expect.any(Number) } }),
     ]);
     expect(recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
   });
