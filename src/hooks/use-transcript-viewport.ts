@@ -13,20 +13,7 @@ import {
 import { flushSync } from "react-dom";
 import { BOTTOM_FOLLOW_THRESHOLD, shouldResumeBottomFollow, useBottomFollowResize } from "@/lib/bottom-follow";
 import { useFocusMessage } from "@/lib/focus-message";
-import {
-  layoutTopOf,
-  newestRowOf,
-  nextFollowStep,
-  passedSendTop,
-  roomBelowSend,
-  rowWithId,
-  sendBringsToLatest,
-  sendOutgrown,
-  sendScrollTop,
-  topInsetOf,
-  type NewestRowSeen,
-  type SendPlace,
-} from "@/lib/follow-latest";
+import { newestRowOf, nextFollowStep, sendBringsToLatest, topInsetOf, type NewestRowSeen } from "@/lib/follow-latest";
 import {
   TRANSCRIPT_WINDOW_SIZE,
   countedBefore,
@@ -42,7 +29,6 @@ import {
   type CountsInWindow,
 } from "@/lib/transcript-window";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
-import { LANDING_CHECK_MS, landingReport, landingTrouble, sendLandingReport, ViewportTrace } from "@/lib/viewport-trace";
 
 export function scrollBehavior(): ScrollBehavior {
   if (typeof document !== "undefined" && document.documentElement.dataset.reducedMotion === "true") return "auto";
@@ -62,15 +48,6 @@ export function endKeyScrolls(event: Pick<KeyboardEvent, "key" | "metaKey" | "ct
 export const TYPING_PAUSE_MS = 300;
 
 const LEAVE_BOTTOM_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
-
-export const SEND_PLACE_TRIES = 3;
-
-interface SendPin {
-  id: string;
-  sendId: string | null;
-  held: boolean;
-  top: number | null;
-}
 
 export function scrollKeyLeavesBottom(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "defaultPrevented">,
@@ -107,13 +84,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   const olderPending = useStoreSelector((state) => Boolean(state.loadingOlder[threadId]));
   const scrollRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
-  const sendRoomRef = useRef<HTMLDivElement>(null);
-  const sendPin = useRef<SendPin | null>(null);
-  const sendRoomNow = useRef(0);
-  const sendPlaceFrame = useRef<number | null>(null);
-  const [sendHeld, setSendHeld] = useState(false);
-  const [trace] = useState(() => new ViewportTrace());
-  const landingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [follow, setFollow] = useState(true);
   const followRef = useRef(true);
@@ -133,7 +103,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   const stagingOver = staged !== null && (stagedAt <= tailStart || messages[0]?.id !== staged.oldestId);
   const nextStart = reopened
     ? reopening.start
-    : !staged && follow && !sendHeld && transcriptWindow.end === null
+    : !staged && follow && transcriptWindow.end === null
       ? followWindowStart(messages, transcriptWindow.start, counts)
       : transcriptWindow.start;
   if (reopened) {
@@ -171,117 +141,10 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
     followRef.current = next;
     setFollow(next);
   }, []);
-  const setSendRoom = (room: number) => {
-    if (room === sendRoomNow.current) return;
-    if (sendPin.current) trace.note("send.room", { room, was: sendRoomNow.current });
-    sendRoomNow.current = room;
-    const spacer = sendRoomRef.current;
-    if (spacer) spacer.style.height = room > 0 ? `${room}px` : "";
-  };
-  const dropSendPin = (reason: string) => {
-    if (sendPin.current) trace.note("send.drop", { reason });
-    if (sendPlaceFrame.current !== null) cancelAnimationFrame(sendPlaceFrame.current);
-    sendPlaceFrame.current = null;
-    sendPin.current = null;
-    setSendRoom(0);
-    setSendHeld(false);
-  };
-  const releaseSend = (reason = "other") => {
-    const pin = sendPin.current;
-    if (!pin?.held) return;
-    trace.note("send.release", { reason, scrollTop: scrollRef.current?.scrollTop ?? null });
-    sendPin.current = { ...pin, held: false };
-    setSendHeld(false);
-  };
-  const releaseSendRef = useRef(releaseSend);
-  releaseSendRef.current = releaseSend;
-  const sendPlaceOf = (el: HTMLElement, pin: SendPin): SendPlace | null => {
-    const transcript = transcriptRef.current;
-    if (!transcript) return null;
-    const sent = pin.sendId ? latest.current.messages.findLast((message) => message.sendId === pin.sendId) : undefined;
-    const row = rowWithId(transcript, sent?.id ?? pin.id);
-    const rowTop = row ? layoutTopOf(row) : null;
-    if (rowTop === null) return null;
-    const scrollerTop = el.getBoundingClientRect().top;
-    return {
-      sentTop: rowTop - scrollerTop + el.scrollTop,
-      contentBottom: transcript.getBoundingClientRect().bottom - scrollerTop + el.scrollTop,
-      viewport: el.clientHeight,
-      inset: topInsetOf(el),
-    };
-  };
-  const keepSendRoom = (el: HTMLElement): SendPlace | null => {
-    const pin = sendPin.current;
-    if (!pin) return null;
-    const place = sendPlaceOf(el, pin);
-    if (!place) {
-      dropSendPin("row-gone");
-      return null;
-    }
-    const room = roomBelowSend(place);
-    setSendRoom(room);
-    if (room === 0 && !pin.held) sendPin.current = null;
-    return place;
-  };
-  const placeSend = (tries: number) => {
-    sendPlaceFrame.current = null;
-    const el = scrollRef.current;
-    const pin = sendPin.current;
-    if (!el || !pin?.held) return;
-    const place = sendPlaceOf(el, pin);
-    if (!place) {
-      if (tries < SEND_PLACE_TRIES) {
-        trace.note("send.wait", { tries });
-        sendPlaceFrame.current = requestAnimationFrame(() => placeSendRef.current(tries + 1));
-        return;
-      }
-      dropSendPin("row-missing");
-      void sendLandingReport(landingReport("row-missing", threadId, { tries, scrollTop: el.scrollTop, viewport: el.clientHeight }, trace.recent()));
-      followBottomRef.current();
-      return;
-    }
-    if (sendOutgrown(place)) {
-      dropSendPin("outgrown");
-      followBottomRef.current();
-      return;
-    }
-    setSendRoom(roomBelowSend(place));
-    const top = sendScrollTop(place);
-    sendPin.current = { ...pin, top };
-    const behavior = scrollBehavior();
-    trace.note("send.place", { tries, sentTop: place.sentTop, contentBottom: place.contentBottom, viewport: place.viewport, inset: place.inset, room: sendRoomNow.current, top, scrollTop: el.scrollTop, smooth: behavior === "smooth" });
-    if (behavior === "smooth" && top - el.scrollTop > 2 * el.clientHeight) el.scrollTop = top - el.clientHeight;
-    el.scrollTo({ top, behavior });
-    previousScrollTop.current = el.scrollTop;
-    if (landingTimer.current) clearTimeout(landingTimer.current);
-    landingTimer.current = setTimeout(() => checkLandingRef.current(), LANDING_CHECK_MS);
-  };
-  const checkLanding = () => {
-    landingTimer.current = null;
-    const el = scrollRef.current;
-    const pin = sendPin.current;
-    if (!el || !pin) return;
-    const place = sendPlaceOf(el, pin);
-    const expectedTop = place ? sendScrollTop(place) : null;
-    const off = landingTrouble({ held: pin.held, scrollTop: el.scrollTop, expectedTop });
-    trace.note("send.check", { held: pin.held, scrollTop: el.scrollTop, expectedTop, off });
-    if (off === null) return;
-    void sendLandingReport(landingReport("off-place", threadId, { off, scrollTop: el.scrollTop, expectedTop, room: sendRoomNow.current, viewport: el.clientHeight, inset: place?.inset ?? null, following: followRef.current }, trace.recent()));
-  };
-  const checkLandingRef = useRef(checkLanding);
-  checkLandingRef.current = checkLanding;
-  const placeSendRef = useRef(placeSend);
-  placeSendRef.current = placeSend;
   const newestSeen = useRef<NewestRowSeen | null>(null);
   const followBottom = () => {
     const el = scrollRef.current;
-    if (!el) return;
-    const place = keepSendRoom(el);
-    if (sendPin.current?.held) {
-      if (place && followRef.current && sendOutgrown(place)) setBottomFollow(false);
-      return;
-    }
-    if (!followRef.current) return;
+    if (!el || !followRef.current) return;
     const step = nextFollowStep({
       key: transcriptKey,
       bottom: el.scrollHeight - el.clientHeight,
@@ -303,17 +166,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   followBottomRef.current = followBottom;
   const followGrowth = useCallback(() => followBottomRef.current(), []);
   useBottomFollowResize(transcriptRef, followGrowth, transcriptShown ? transcriptKey : null, scrollRef);
-  useLayoutEffect(() => () => {
-    if (sendPlaceFrame.current !== null) cancelAnimationFrame(sendPlaceFrame.current);
-    sendPlaceFrame.current = null;
-    if (landingTimer.current) clearTimeout(landingTimer.current);
-    landingTimer.current = null;
-    sendPin.current = null;
-    sendRoomNow.current = 0;
-    if (sendRoomRef.current) sendRoomRef.current.style.height = "";
-    setSendHeld(false);
-  }, [transcriptKey]);
-
   useEffect(() => setBottomFollow(true), [ownerId, setBottomFollow]);
 
   const appliedFocus = useRef<number | null>(null);
@@ -324,7 +176,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
     if (targetIndex < 0) return;
     appliedFocus.current = focus.nonce;
     const range = focusWindowRange(messages.length, targetIndex);
-    releaseSendRef.current("focus");
     setBottomFollow(false);
     setTranscriptWindow({ key: transcriptKey, start: range.start, end: range.end, staged: null, empty: false, ownerId });
   }, [threadId, messages, setBottomFollow, focusMessage, transcriptKey, ownerId]);
@@ -336,7 +187,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   }, [ownerId, messages.length, ...pinOn]);
 
   const newestId = messages.at(-1)?.id ?? null;
-  const newestSendId = messages.at(-1)?.sendId ?? null;
   const newestShown = useRef(newestId);
   useLayoutEffect(() => {
     const previous = newestShown.current;
@@ -348,18 +198,11 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
         ? current
         : { key: transcriptKey, start: tailStart, end: null, staged: null, empty: false, ownerId },
     );
-    if (sendPlaceFrame.current !== null) cancelAnimationFrame(sendPlaceFrame.current);
-    trace.start();
-    trace.note("send.start", { scrollTop: scrollRef.current?.scrollTop ?? null, scrollHeight: scrollRef.current?.scrollHeight ?? null, viewport: scrollRef.current?.clientHeight ?? null, following: followRef.current });
-    sendPin.current = { id: newestId, sendId: newestSendId, held: true, top: null };
-    setSendHeld(true);
-    placeSendRef.current(0);
-  }, [newestId, newestSendId, setBottomFollow, transcriptKey, tailStart, ownerId]);
+  }, [newestId, setBottomFollow, transcriptKey, tailStart, ownerId]);
 
   const preExpandHeight = useRef<{ key: string; height: number } | null>(null);
   const holdRowForPrepend = () => {
     preExpandHeight.current = scrollRef.current ? { key: transcriptKey, height: scrollRef.current.scrollHeight } : null;
-    releaseSend("earlier");
     setBottomFollow(false);
   };
   const oldestId = messages[0]?.id;
@@ -400,7 +243,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
     setTranscriptWindow((w) => filledWindow(w, start));
   };
   const showLater = () => {
-    releaseSend("later");
     setBottomFollow(false);
     const nextEnd = windowEndAfter(messages, endIndex, TRANSCRIPT_WINDOW_SIZE, counts);
     setTranscriptWindow((w) => ({ ...w, end: nextEnd >= messages.length ? null : nextEnd }));
@@ -414,10 +256,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       lastKeyAt.current = performance.now();
-      if (scrollKeyLeavesBottom(e, e.target, scrollRef.current)) {
-        releaseSendRef.current("key");
-        setBottomFollow(false);
-      }
+      if (scrollKeyLeavesBottom(e, e.target, scrollRef.current)) setBottomFollow(false);
       if (endKeyScrolls(e, e.target, scrollRef.current) && !document.querySelector('[role="dialog"][aria-modal="true"]')) {
         e.preventDefault();
         jumpRef.current();
@@ -432,7 +271,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
     return !el || el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_FOLLOW_THRESHOLD;
   };
   const jumpToLatest = () => {
-    releaseSend("jump");
     setBottomFollow(true);
     setTranscriptWindow({ key: transcriptKey, start: tailStart, end: null, staged: null, empty: false, ownerId });
     requestAnimationFrame(() => {
@@ -450,34 +288,24 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   const scrollHandlers = {
     onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
       const el = scrollRef.current;
-      if (el && e.target === el && e.nativeEvent.offsetX >= el.clientWidth) {
-        releaseSend("scrollbar");
-        setBottomFollow(false);
-      }
+      if (el && e.target === el && e.nativeEvent.offsetX >= el.clientWidth) setBottomFollow(false);
     },
     onWheel: (e: WheelEvent<HTMLDivElement>) => {
-      if (e.deltaY < 0) {
-        releaseSend("wheel");
-        setBottomFollow(false);
-      } else if (atEnd()) setBottomFollow(true);
+      if (e.deltaY < 0) setBottomFollow(false);
+      else if (atEnd()) setBottomFollow(true);
     },
     onTouchStart: (e: TouchEvent<HTMLDivElement>) => {
       touchY.current = e.touches[0]?.clientY ?? 0;
     },
     onTouchMove: (e: TouchEvent<HTMLDivElement>) => {
       const y = e.touches[0]?.clientY ?? 0;
-      if (y > touchY.current + 4) {
-        releaseSend("touch");
-        setBottomFollow(false);
-      } else if (atEnd()) setBottomFollow(true);
+      if (y > touchY.current + 4) setBottomFollow(false);
+      else if (atEnd()) setBottomFollow(true);
     },
     onScroll: () => {
       const el = scrollRef.current;
       if (!el) return;
       const scrollTop = el.scrollTop;
-      const pin = sendPin.current;
-      if (pin?.held && Math.abs(scrollTop - previousScrollTop.current) > 1) trace.note("send.scroll", { scrollTop, from: previousScrollTop.current });
-      if (pin?.held && scrollTop > previousScrollTop.current && passedSendTop(scrollTop, pin.top)) releaseSend("scrolled-past");
       const resume = shouldResumeBottomFollow({
         following: followRef.current,
         previousScrollTop: previousScrollTop.current,
@@ -492,7 +320,6 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   return {
     scrollRef,
     transcriptRef,
-    sendRoomRef,
     transcriptKey,
     following: follow,
     followingRef: followRef,

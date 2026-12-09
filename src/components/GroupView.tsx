@@ -149,7 +149,6 @@ export function GroupView({ group }: { group: Group }) {
     loadOlder,
     jumpToLatest,
     scrollHandlers,
-    sendRoomRef,
   } = useTranscriptViewport({
     ownerId: group.id,
     threadId: group.threadId,
@@ -361,7 +360,6 @@ export function GroupView({ group }: { group: Group }) {
             />
           )}
         </div>
-        <div ref={sendRoomRef} aria-hidden="true" data-send-room="" />
       </div>
 
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
