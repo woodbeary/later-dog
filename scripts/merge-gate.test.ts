@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { RUST_CRATES } from "./native-toolchains.mjs";
-import { NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, PACKAGE_TYPES, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, runStep, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
+import { baseCheck, NATIVE_STEP, NEEDS_BROWSER, NOT_THIS_RUN, PACKAGE_TYPES, SERVER_CHECK_HEAP, browserSkips, readReport, failingFiles, formatVerdict, gateSteps, judgeStep, notRunBefore, runStep, savedResults, selectSteps, unavailableFrom, verdict, vitestCounts, wrapperFrom } from "./merge-gate.mjs";
 
 const script = fileURLToPath(new URL("./merge-gate.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -393,5 +393,23 @@ console.log(words.includes("vitest") ? ${JSON.stringify(passing)} : words.includ
 
   it("prints the head and origin/main commits on the verdict line", () => {
     expect(gate([]).stdout).toMatch(/VERDICT: PASS {2}head [0-9a-f]{7,}, origin\/main [0-9a-f]{7,}\n/);
+  });
+});
+
+describe("merge gate commits", () => {
+  it("records the full commit ids of the head and origin/main, so a merge can prove the exact head", () => {
+    const root = mkdtempSync(join(tmpdir(), "laterdog-gate-ids-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+      git("init", "-q", "-b", "main");
+      git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const checked = baseCheck(root, { offline: true });
+      expect(checked.code).toBe(0);
+      expect(checked.commits.head).toBe(git("rev-parse", "HEAD"));
+      expect(checked.commits.base).toMatch(/^[0-9a-f]{40}$/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
