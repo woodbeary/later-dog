@@ -421,7 +421,7 @@ describe("AccountBattery", () => {
     const onChange = vi.fn();
     const { instance } = battery({ file, onChange });
     const resting = instance.markExhausted("claude-b", { resetsAt: at(2 * HOUR), kind: "session" });
-    expect(resting).toEqual({ until: at(2 * HOUR), kind: "session", since: at(0) });
+    expect(resting).toEqual({ until: at(2 * HOUR), kind: "session", since: at(0), why: "usage" });
     expect(onChange).toHaveBeenCalledOnce();
     expect(instance.route(SELECTION, ACCOUNTS).instanceId).toBe("claude");
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -433,8 +433,8 @@ describe("AccountBattery", () => {
   it("estimates five hours when nothing says, and asks the provider only while the battery is on", async () => {
     const planReset = vi.fn(async () => at(3 * HOUR));
     const { instance } = battery({ planReset });
-    expect(instance.markExhausted("claude-b")).toEqual({ until: at(DEFAULT_REST_MS), estimated: true, since: at(0) });
-    await vi.waitFor(() => expect(instance.status(ACCOUNTS).resting["claude-b"]).toEqual({ until: at(3 * HOUR), since: at(0) }));
+    expect(instance.markExhausted("claude-b")).toEqual({ until: at(DEFAULT_REST_MS), estimated: true, since: at(0), why: "usage" });
+    await vi.waitFor(() => expect(instance.status(ACCOUNTS).resting["claude-b"]).toEqual({ until: at(3 * HOUR), since: at(0), why: "usage" }));
     expect(planReset).toHaveBeenCalledWith("claude-b", undefined);
     const off = new AccountBattery({ config: () => ({ ...ON, enabled: false }), now: () => NOW, planReset });
     off.markExhausted("claude", { kind: "weekly" });
@@ -473,7 +473,7 @@ describe("AccountBattery", () => {
       auto: false,
       sequence: ["claude-b", "claude", "claude-c"],
       order: { claudeAgent: ["claude-b", "claude", "claude-c"], codex: [] },
-      resting: { claude: { until: at(HOUR), since: at(0) }, "claude-c": { until: at(HOUR), since: at(0), sharedWith: "claude" } },
+      resting: { claude: { until: at(HOUR), since: at(0), why: "usage" }, "claude-c": { until: at(HOUR), since: at(0), sharedWith: "claude", why: "usage" } },
       modelResting: {},
       routed: {},
       fromNextMessage: {},
@@ -1076,5 +1076,51 @@ describe("repeated account failures", () => {
     const worked = { id: "ok", role: "bot", kind: "text", at: 105, turnSucceeded: true };
     expect(earlierTrouble([path[0]!, limit, worked, path[2]!], "jacob", "usage_limit")).toBeUndefined();
     expect(foldedTroubleTool(limit.tool)).toEqual({ name: "jacob hit its weekly limit", ok: true, statusLine: "folded" });
+  });
+});
+
+describe("why an account rests", () => {
+  it("says a used-up plan, a failed sign-in and a set-aside account apart in the status", () => {
+    const battery = new AccountBattery({ config: () => ON, now: () => NOW });
+    battery.markExhausted("claude", { resetsAt: at(2 * HOUR), kind: "session" });
+    battery.needsSetup("claude-b", { cause: "token-revoked" });
+    battery.setAside("claude-c", 3);
+    const { resting } = battery.status(ACCOUNTS);
+    expect(resting.claude).toMatchObject({ kind: "session", why: "usage" });
+    expect(resting["claude-b"]).toMatchObject({ kind: "setup", why: "signInFailed", until: at(30 * 60_000) });
+    expect(resting["claude-c"]).toMatchObject({ kind: "setup", why: "signedOut" });
+    expect(Date.parse(resting["claude-c"].until) - NOW).toBeGreaterThan(29 * 24 * HOUR);
+  });
+
+  it("keeps a set-aside account set aside through a failed turn, and a sign-in clears it at once", () => {
+    let now = NOW;
+    const battery = new AccountBattery({ config: () => ON, now: () => now });
+    const first = battery.setAside("claude", 3);
+    now += HOUR;
+    expect(battery.setAside("claude", 4)).toBe(first);
+    expect(battery.needsSetup("claude")).toBe(first);
+    expect(battery.setAsideNow("claude")).toBe(true);
+    expect(battery.restOf(account("claude"), ACCOUNTS)?.why).toBe("signedOut");
+    expect(battery.signedInAgain("claude", "sign-in")).toBe(true);
+    expect(battery.setAsideNow("claude")).toBe(false);
+    expect(battery.status(ACCOUNTS).resting).not.toHaveProperty("claude");
+  });
+
+  it("keeps the cause across a restart and loads rests stored before it", () => {
+    const file = join(scratch(), "battery.json");
+    writeFileSync(file, JSON.stringify({ version: 1, resting: {
+      claude: { until: at(HOUR), kind: "setup", since: at(0) },
+      "claude-b": { until: at(HOUR), kind: "weekly", since: at(0) },
+      "claude-c": { until: at(HOUR), kind: "setup", since: at(0), why: "somethingNewer" },
+    } }));
+    const before = new AccountBattery({ config: () => ON, now: () => NOW, file });
+    const { resting } = before.status(ACCOUNTS);
+    expect(resting.claude.why).toBe("signInFailed");
+    expect(resting["claude-b"].why).toBe("usage");
+    expect(resting["claude-c"].why).toBe("signInFailed");
+    before.setAside("claude-b", 3);
+    const after = new AccountBattery({ config: () => ON, now: () => NOW, file });
+    expect(after.status(ACCOUNTS).resting["claude-b"].why).toBe("signedOut");
+    expect(after.setAsideNow("claude-b")).toBe(true);
   });
 });

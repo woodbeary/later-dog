@@ -994,6 +994,7 @@ import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
 import { createAccountKeeper, createSignInRoutes, keeperRenewing, keptAccounts } from "./laterdog/account-keeper.ts";
+import { keeperSaw } from "./laterdog/sign-in-rests.ts";
 import { createHomeAccountRoutes, withHandedOverEmail } from "./laterdog/home-accounts.ts";
 import { createMacAccountRoutes } from "./laterdog/mac-accounts.ts";
 import { engineAnswer } from "./laterdog/person-denied.ts";
@@ -1690,12 +1691,12 @@ useBoxScreens(CLOUD_HOME ? BOX_SCREENS_FILE : undefined);
 const ACCOUNT_KEEPER_FILE = join(DATA_DIR, "providers", "account-keeper.json");
 const accountKeeper = createAccountKeeper({
   renewing: () => keeperRenewing(ACCOUNT_KEEPER_FILE),
+  setAside: (instanceId) => accountBattery.setAsideNow(instanceId),
   accounts: () => hostedModels ? [] : keptAccounts(instanceConfigs(cfg), (instanceId) => Boolean(heldAccountReason(HELD_ACCOUNTS_FILE, instanceId)), DATA_DIR),
 });
 accountKeeper.onChange((instanceId) => {
   registry.forgetSnapshot(instanceId);
-  const state = accountKeeper.status().find((status) => status.instanceId === instanceId)?.state;
-  if (state === "fresh" || state === "renewed") accountBattery.signedInAgain(instanceId, "account-keeper");
+  keeperSaw(accountBattery, accountKeeper.status().find((status) => status.instanceId === instanceId));
 });
 if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
 registerEnginesBinDir();
@@ -2855,7 +2856,7 @@ function queuedTurnTrigger(item: { trigger?: UsageTrigger; sender?: ResolvedSend
   if (item.peerAsk) return undefined;
   return item.sender ? { kind: "user", label: item.sender.name } : { kind: "owner" };
 }
-const providerAuthSessions = new ProviderAuthSessions();
+const providerAuthSessions = new ProviderAuthSessions((instanceId) => accountBattery.signedInAgain(instanceId, "sign-in"));
 const mcpOAuth = new McpOAuthManager({
   file: join(DATA_DIR, "mcp-oauth.json"),
   isOwnerLive: (owner) => owner === "loopback" || sessions.isLive(owner),
@@ -8079,6 +8080,7 @@ function signInFailover(error: unknown, threadId: string, generation: string, re
   const turn = accountBattery.keptTurn(threadId, generation);
   if (!needed || !turn?.rerun || !accountBattery.enabled || reruns >= 3 || directRequestOwners.get(threadId)?.stopped) return undefined;
   if (!setupFallbackFor(threadId, needed.instanceId, { cause: "sign-in-missing", errorClass: "auth", threadId, botId: store.botByThread(threadId)?.id })) return undefined;
+  accountBattery.noteTrouble(needed.instanceId, "sign_in", threadId, needed.message);
   console.info(`token battery: ${threadId} ${needed.instanceId} needs signing in again; starting on the next account`);
   return accountBattery.takeTurn(threadId, generation);
 }

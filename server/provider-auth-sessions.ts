@@ -15,6 +15,16 @@ const failure = (message: string, status: number) => Object.assign(new Error(mes
 
 export class ProviderAuthSessions {
   private readonly flows = new Map<string, Flow>();
+  private readonly signedIn: (instanceId: string) => void;
+
+  constructor(signedIn: (instanceId: string) => void = () => {}) {
+    this.signedIn = signedIn;
+  }
+
+  private settled<T extends { phase: string }>(instanceId: string, status: T): T {
+    if (status.phase === "succeeded") this.signedIn(instanceId);
+    return status;
+  }
 
   get active(): boolean {
     return [...this.flows.values()].some((flow) => flow.busy || (!flow.revoked && flow.expiresAt > Date.now()));
@@ -41,7 +51,7 @@ export class ProviderAuthSessions {
       const expiry = Date.parse(result.expiresAt ?? "");
       if (Number.isFinite(expiry)) flow.expiresAt = expiry;
       if (result.phase === "succeeded") this.flows.delete(instance.instanceId);
-      return result;
+      return this.settled(instance.instanceId, result);
     } catch (error) {
       if ((!resuming || flow.revoked) && this.flows.get(instance.instanceId) === flow) this.flows.delete(instance.instanceId);
       throw error;
@@ -66,7 +76,7 @@ export class ProviderAuthSessions {
     const status = await flow.instance.getAuthentication(flowId);
     if (flow.revoked) throw failure("This sign-in session ended.", 404);
     if (status.phase !== "waiting") flow.expiresAt = 0;
-    return status;
+    return this.settled(instanceId, status);
   }
 
   async complete(instanceId: string, owner: string, flowId: string, callbackUrl: string): Promise<ProviderAuthenticationStatus> {
@@ -77,7 +87,8 @@ export class ProviderAuthSessions {
       await flow.instance.completeAuthentication(flowId, callbackUrl);
       const status = flow.instance.getAuthentication ? await flow.instance.getAuthentication(flowId) : null;
       if (this.flows.get(instanceId) === flow) this.flows.delete(instanceId);
-      return status ?? { phase: "succeeded", flowId, authorizationUrl: null, expiresAt: null };
+      const done: ProviderAuthenticationStatus = status ?? { phase: "succeeded", flowId, authorizationUrl: null, expiresAt: null };
+      return this.settled(instanceId, done);
     } finally { flow.busy = false; }
   }
 

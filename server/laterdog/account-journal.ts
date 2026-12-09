@@ -2,7 +2,7 @@ import { classifyError } from "../drivers/retry.ts";
 import { claudeRefreshLockWords } from "./claude-refresh-lock.ts";
 import { noteDiagnostic, type DiagnosticFields } from "./diagnostics-journal.ts";
 
-export const ACCOUNT_CAUSES = ["usage-limit", "refresh-lock-busy", "token-revoked", "sign-in-rejected", "sign-in-missing"] as const;
+export const ACCOUNT_CAUSES = ["usage-limit", "refresh-lock-busy", "token-revoked", "sign-in-rejected", "sign-in-missing", "sign-in-checks-failed"] as const;
 export type AccountCause = typeof ACCOUNT_CAUSES[number];
 export type SignInCause = Exclude<AccountCause, "usage-limit">;
 

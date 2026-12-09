@@ -224,3 +224,50 @@ it("renews Grok with the account's own command, without its profile flags", () =
   expect(grokRenewalCommand('"/opt/x y/grok" --agent-profile=work')).toBe('"/opt/x y/grok"');
   expect(grokRenewalCommand("node /data/grok.js")).toBe('"node" "/data/grok.js"');
 });
+
+it("sets an account aside on the third failed renewal in a row and stops renewing it until a sign-in is saved again", async () => {
+  let now = 1_000_000_000_000;
+  const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, () => {}, { kind: "grok" });
+  const aside = new Set<string>();
+  const changes: string[] = [];
+  const keeper = createAccountKeeper({ accounts: () => [account], now: () => now, retryMs: 1000, setAside: id => aside.has(id) });
+  keeper.onChange(id => {
+    const seen = keeper.status()[0]!;
+    changes.push(`${id}:${seen.state}:${seen.setAside}`);
+    if (seen.setAside) aside.add(id);
+    else if (seen.state === "fresh") aside.delete(id);
+  });
+  for (let run = 0; run < 3; run += 1) {
+    await keeper.check();
+    now += 1001;
+  }
+  expect(box.calls).toBe(3);
+  expect(keeper.status()[0]).toMatchObject({ state: "signed-out", failures: 3, setAside: true });
+  for (let run = 0; run < 3; run += 1) {
+    await keeper.check();
+    now += 1001;
+  }
+  expect(box.calls).toBe(3);
+  box.saved = { expiresAt: now + 10 * HOUR, refreshable: true };
+  await keeper.check();
+  expect(keeper.status()[0]).toMatchObject({ state: "fresh", failures: 0, setAside: false });
+  expect(changes).toEqual(["a:failing:false", "a:signed-out:false", "a:signed-out:true", "a:fresh:false"]);
+  expect(aside.size).toBe(0);
+});
+
+it("keeps a set-aside account set aside after a restart without renewing it", async () => {
+  const now = 1_000_000_000_000;
+  const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, () => {}, { kind: "grok" });
+  const keeper = createAccountKeeper({ accounts: () => [account], now: () => now, setAside: () => true });
+  await keeper.check();
+  expect(box.calls).toBe(0);
+  expect(keeper.status()[0]).toMatchObject({ state: "signed-out", setAside: true });
+});
+
+it("still renews a set-aside account when the person asks", async () => {
+  const now = 1_000_000_000_000;
+  const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, b => { b.saved = { expiresAt: now + 10 * HOUR, refreshable: true }; }, { kind: "grok" });
+  const keeper = createAccountKeeper({ accounts: () => [account], now: () => now, setAside: () => true });
+  expect(await keeper.renew("a")).toMatchObject({ state: "renewed", setAside: false });
+  expect(box.calls).toBe(1);
+});
