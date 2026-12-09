@@ -1226,7 +1226,7 @@ const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootst
 const personAround = createPersonAround({ awayMs: personAwayMs(process.env.LATERDOG_PERSON_AWAY_MS) });
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
-  activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id))), limitHold.nextAt()),
+  activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork() }), limitHold.nextAt()),
   present: () => personAround.around(),
 })) : null;
 const turnTiming = createTurnTiming({ log: (line) => console.log(line) });
@@ -15798,7 +15798,7 @@ INTERNAL_ROUTES.push(createPhoneToolRoute({
   request: (job, capability, sender) => usePhone(job, capability as InternalCapability, sender),
 }));
 const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line),
-  resume: (botId, parentThreadId, text, line, settled) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); markInternalTurn(parentThreadId); return startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled }); } });
+  resume: (botId, parentThreadId, text, line, settled) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); return startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled }); } });
 INTERNAL_ROUTES.push(createDogTaskRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),

@@ -38,9 +38,14 @@ describe("a home telling its host whether it may sleep", () => {
   });
 
   it("is busy while any dog works or a routine runs, and names the next routine otherwise", () => {
-    expect(homeActivityFrom({ hold: false }, true)).toEqual({ busy: true, nextAt: null });
-    expect(homeActivityFrom({ hold: true, reason: "running" }, false)).toEqual({ busy: true, nextAt: null });
-    expect(homeActivityFrom({ hold: true, reason: "due", at: NOW + 5 }, false)).toEqual({ busy: false, nextAt: NOW + 5 });
-    expect(homeActivityFrom({ hold: false }, false)).toEqual({ busy: false, nextAt: null });
+    const idle = { turns: false, computerJobs: false };
+    expect(homeActivityFrom({ hold: false }, { ...idle, turns: true })).toEqual({ busy: true, nextAt: null });
+    expect(homeActivityFrom({ hold: true, reason: "running" }, idle)).toEqual({ busy: true, nextAt: null });
+    expect(homeActivityFrom({ hold: true, reason: "due", at: NOW + 5 }, idle)).toEqual({ busy: false, nextAt: NOW + 5 });
+    expect(homeActivityFrom({ hold: false }, idle)).toEqual({ busy: false, nextAt: null });
+  });
+
+  it("stays awake while a computer job runs, even with no turn and the next routine far off", () => {
+    expect(homeActivityFrom({ hold: true, reason: "due", at: NOW + 5 }, { turns: false, computerJobs: true })).toEqual({ busy: true, nextAt: NOW + 5 });
   });
 });
