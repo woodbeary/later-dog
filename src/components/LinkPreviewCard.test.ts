@@ -40,6 +40,8 @@ const fold = (url: string) => slot(url)?.closest<HTMLElement>(".collapsible") ??
 beforeEach(() => {
   localStorage.clear();
   forgetLinkPreviews();
+  network.asked.length = 0;
+  network.waiting.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
   document.body.append(host);

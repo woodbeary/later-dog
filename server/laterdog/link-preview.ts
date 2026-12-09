@@ -32,7 +32,7 @@ interface Answer {
 }
 
 interface Kept extends Answer {
-  at: number;
+  staleAt: number;
   used: number;
 }
 
@@ -126,6 +126,10 @@ function fetchPinned(url: URL, address: LookupAddress, signal: AbortSignal): Pro
   });
 }
 
+function freshFor(answer: Answer): number {
+  return !answer.sure ? FAILED_FRESH_MS : answer.preview ? FOUND_FRESH_MS : MISSED_FRESH_MS;
+}
+
 function keptPreview(value: unknown): LinkPreview | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object" || !value) return undefined;
@@ -148,7 +152,7 @@ function keptList(raw: unknown): Array<[string, Kept]> | undefined {
     if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || typeof entry[2] !== "number") continue;
     const preview = keptPreview(entry[3]);
     if (preview === undefined || !previewTarget(entry[0])) continue;
-    kept.push([entry[0], { at: entry[1], used: entry[2], preview, sure: true }]);
+    kept.push([entry[0], { staleAt: entry[1], used: entry[2], preview, sure: true }]);
   }
   return kept;
 }
@@ -200,8 +204,7 @@ export class LinkPreviews {
   }
 
   private fresh(kept: Kept): boolean {
-    const life = !kept.sure ? FAILED_FRESH_MS : kept.preview ? FOUND_FRESH_MS : MISSED_FRESH_MS;
-    return this.now() - kept.at < life;
+    return this.now() < kept.staleAt;
   }
 
   private answer(target: URL): Promise<Answer> {
@@ -226,11 +229,11 @@ export class LinkPreviews {
     const store = this.store();
     const at = this.now();
     if (!answer.sure && before?.sure) {
-      store.set(key, { ...before, at: at - (before.preview ? FOUND_FRESH_MS : MISSED_FRESH_MS) + FAILED_FRESH_MS, used: at });
+      store.set(key, { ...before, staleAt: at + FAILED_FRESH_MS, used: at });
       return before;
     }
     store.delete(key);
-    store.set(key, { ...answer, at, used: at });
+    store.set(key, { ...answer, staleAt: at + freshFor(answer), used: at });
     while (store.size > KEPT_MAX) {
       let oldest: string | null = null;
       let oldestUse = Infinity;
@@ -259,7 +262,7 @@ export class LinkPreviews {
 
   private save(): void {
     if (!this.file || !this.kept) return;
-    const answers = [...this.kept].filter(([, kept]) => kept.sure).map(([key, kept]) => [key, kept.at, kept.used, kept.preview]);
+    const answers = [...this.kept].filter(([, kept]) => kept.sure).map(([key, kept]) => [key, kept.staleAt, kept.used, kept.preview]);
     try {
       writeFileAtomic(this.file, `${JSON.stringify({ version: 1, answers })}\n`, { mode: 0o600 });
     } catch (error) {

@@ -6282,10 +6282,7 @@ store.onChange((change) => {
   }
 });
 
-warmLinkPreviews(store, linkPreviews, (threadId, messageId) => {
-  const message = store.messagesTail(threadId, 200).messages.find((candidate) => candidate.id === messageId);
-  if (message) broadcast({ kind: "message.patch", threadId, message: slimMessage(message) as Message });
-});
+warmLinkPreviews(store, linkPreviews, (threadId, messageId, answers) => broadcast({ kind: "link.previews", threadId, messageId, linkPreviews: answers }));
 
 const DEFAULT_PAGE = 50;
 

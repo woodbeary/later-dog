@@ -185,6 +185,7 @@ describe("live frames for a member", () => {
     const hidden: Array<Record<string, unknown>> = [
       { kind: "message", threadId: "t-hr", message: { id: "x" } },
       { kind: "message.patch", threadId: "t-room-mixed", message: { id: "x" } },
+      { kind: "link.previews", threadId: "t-hr", messageId: "x", linkPreviews: { "https://hr.example/pay": { url: "https://hr.example/pay", title: "Pay bands" } } },
       { kind: "thread", threadId: "t-hr", activeLeafId: "x" },
       { kind: "bot", bot: { id: "hr" } },
       { kind: "group", group: { id: "room-mixed" } },
@@ -209,6 +210,8 @@ describe("live frames for a member", () => {
     const ctx = context(bob);
     const message = { kind: "message", threadId: "t-pub-2", message: { id: "x" } };
     expect(frameForMember(message, ctx, seen())).toBe(message);
+    const previews = { kind: "link.previews", threadId: "t-pub-2", messageId: "x", linkPreviews: { "https://pub.example/": null } };
+    expect(frameForMember(previews, ctx, seen())).toBe(previews);
     const hook = { kind: "webhook.attempt", attempt: { webhookId: "hook-pub" } };
     expect(frameForMember(hook, ctx, seen())).toBe(hook);
     expect(frameForMember({ kind: "sections", sections: ["Ops", "People"] }, ctx, seen())).toEqual({ kind: "sections", sections: ["Ops"] });

@@ -1,3 +1,4 @@
+import type { LinkPreviewAnswers } from "../../shared/link-previews.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import type { StoreChange } from "../store.ts";
 import type { LinkPreviews } from "./link-preview.ts";
@@ -10,19 +11,23 @@ export function withLinkPreviews<M extends Row>(message: M, previews: Pick<LinkP
   return linkPreviews ? { ...message, linkPreviews } : message;
 }
 
-export function warmsPreviews(message: Row): boolean {
-  return message.kind === "text" && Boolean(message.text) && (message.role === "bot" || Boolean(message.peerAsk));
+export function previewedText(message: Row): string | null {
+  return message.kind === "text" && message.text && (message.role === "bot" || message.peerAsk) ? message.text : null;
 }
 
 export function warmLinkPreviews(
   store: { onChange(listener: (change: StoreChange) => void): () => void },
-  previews: Pick<LinkPreviews, "warm">,
-  resend: (threadId: string, messageId: string) => void,
+  previews: Pick<LinkPreviews, "warm" | "answers">,
+  learned: (threadId: string, messageId: string, linkPreviews: LinkPreviewAnswers) => void,
 ): () => void {
   return store.onChange((change) => {
     if (change.type !== "message" && change.type !== "message.patch") return;
     const { threadId, message } = change;
-    if (!warmsPreviews(message)) return;
-    void previews.warm(message.text!).then((landed) => { if (landed) resend(threadId, message.id); }, () => undefined);
+    const text = previewedText(message);
+    if (!text) return;
+    void previews.warm(text).then((landed) => {
+      const linkPreviews = landed ? previews.answers(text) : undefined;
+      if (linkPreviews) learned(threadId, message.id, linkPreviews);
+    }, () => undefined);
   });
 }
