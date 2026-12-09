@@ -2,7 +2,8 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isIP, type LookupFunction } from "node:net";
+import type { LookupFunction } from "node:net";
+import { previewTarget } from "../../shared/link-preview-target.ts";
 import { isPublicDomainAddress } from "../custom-domain.ts";
 
 export interface LinkPreview {
@@ -32,16 +33,6 @@ const MAX_REDIRECTS = 3;
 const KEPT_MS = 60 * 60 * 1000;
 const KEPT_MAX = 500;
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", "#39": "'", "#x27": "'", "#x2F": "/", "#47": "/" };
-
-export function previewTarget(raw: string): URL | null {
-  let url: URL;
-  try { url = new URL(raw.trim()); } catch { return null; }
-  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return null;
-  const host = url.hostname.toLowerCase().replace(/\.$/, "");
-  if (!host.includes(".") || isIP(host.replace(/^\[|\]$/g, "")) || /(?:^|\.)(?:localhost|local|internal|invalid|test|home|lan|corp)$/.test(host)) return null;
-  url.hash = "";
-  return url;
-}
 
 function decode(text: string): string {
   return text
