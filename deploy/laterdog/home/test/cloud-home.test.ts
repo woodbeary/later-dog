@@ -527,6 +527,16 @@ describe("moving a home to a new object near its person", () => {
     expect(setup.machineOfGeneration(1).running).toBe(false);
   });
 
+  it("routes a caller that is not on the coast to the generation the home is leaving, so only the coast creates the new one", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    expect((await setup.visitFrom("DFW")).status).toBe(200);
+    await setup.api.summary(OWNER);
+    await setup.settle();
+    expect(setup.CLOUD_HOMES.hints.has(setup.CLOUD_HOMES.idFromName(cloudHomeName(setup.owner, 1)).toString())).toBe(false);
+    expect(setup.machineOfGeneration(0).running).toBe(true);
+  });
+
   it("takes the home over once its person is away, after the former object saved and stopped, and only one computer ever runs", async () => {
     const setup = await onCloudHome();
     setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
@@ -602,4 +612,29 @@ describe("moving a home to a new object near its person", () => {
     expect(setup.machineOfGeneration(0).running).toBe(true);
     expect(world.overlaps).toEqual([]);
   });
+
+  it("stops the moved home wherever it went before an old class starts, when the account leaves CloudHome", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    await setup.visitFrom("LAX");
+    person({ present: false });
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    setup.machineOfGeneration(0).exit?.();
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).running).toBe(true);
+
+    setup.env.CLOUD_HOME_ACCOUNTS = "";
+    await setup.visitFrom("LAX");
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).signals).toBe(1);
+    expect(setup.HOMES_LARGE.machine(setup.owner).running).toBe(false);
+    setup.machineOfGeneration(1).exit?.();
+    await setup.visitFrom("LAX");
+    await setup.settle();
+    expect(setup.HOMES_LARGE.machine(setup.owner).running).toBe(true);
+    expect(world.overlaps).toEqual([]);
+  });
 });
+

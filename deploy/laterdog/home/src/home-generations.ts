@@ -1,12 +1,19 @@
 import { cloudHomeAccounts } from "./home-routing.ts";
+import { onTheCoast } from "../../../../shared/placement.ts";
 
 export const FIRST_GENERATION = 0;
-const MOST_GENERATIONS = 8;
+export const MOST_GENERATIONS = 8;
 const HIGHEST_GENERATION = 999;
 
 export interface GenerationSettings {
   HOME_GENERATIONS?: string;
   CLOUD_HOME_ACCOUNTS?: string;
+}
+
+export interface GenerationMemory {
+  accountId: string;
+  generation?: number;
+  handedTo?: number;
 }
 
 const parsedSettings = new Map<string, ReadonlyMap<string, readonly number[]>>();
@@ -47,19 +54,18 @@ export function frontGeneration(env: GenerationSettings, accountId: string): num
   return homeGenerations(env, accountId).at(-1) ?? FIRST_GENERATION;
 }
 
-export interface GenerationMemory {
-  accountId: string;
-  generation?: number;
-  handedTo?: number[];
+export function routedGeneration(env: GenerationSettings, accountId: string, callerColo: string | null | undefined): number {
+  const generations = homeGenerations(env, accountId);
+  return (onTheCoast(callerColo) ? generations.at(-1) : generations[0]) ?? FIRST_GENERATION;
 }
 
-export function knownGenerations(env: GenerationSettings, record: GenerationMemory): number[] {
-  return [...new Set([...homeGenerations(env, record.accountId), ...(record.handedTo ?? [])])];
-}
-
-export function otherGenerations(env: GenerationSettings, record: GenerationMemory): number[] {
+export function formerGenerations(env: GenerationSettings, record: GenerationMemory): number[] {
   const own = record.generation ?? FIRST_GENERATION;
-  return knownGenerations(env, record).filter((generation) => generation !== own);
+  const listed = homeGenerations(env, record.accountId);
+  const at = listed.indexOf(own);
+  const earlier = at > 0 ? listed.slice(0, at) : [];
+  const successor = record.handedTo === undefined ? [] : [record.handedTo];
+  return [...new Set([...earlier, ...successor])].filter((generation) => generation !== own);
 }
 
 export function cloudHomeName(machineId: string, generation: number): string {

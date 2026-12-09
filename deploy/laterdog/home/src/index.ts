@@ -14,7 +14,7 @@ import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
 import { replayable } from "./connect-retry.ts";
 import { wakeResponse } from "./waking.ts";
 import { placedObject, placedObjectFrom, workerColo } from "../../../../shared/placement.ts";
-import { cloudHomeName, FIRST_GENERATION, frontGeneration, homeGenerations } from "./home-generations.ts";
+import { cloudHomeName, FIRST_GENERATION, homeGenerations, routedGeneration } from "./home-generations.ts";
 import type { HomeIdentity } from "./identity.ts";
 
 export { CloudHome, CloudHomeHost, CloudHomeHostLarge, ContainerProxy, HomeOutbound };
@@ -32,7 +32,7 @@ function cloudHomeFor(env: Env, machineId: string, callerColo: string | null | u
 }
 
 async function adoptCloudHome(env: Env, identity: HomeIdentity, callerColo: string | null | undefined) {
-  const generation = frontGeneration(env, identity.accountId);
+  const generation = routedGeneration(env, identity.accountId, callerColo);
   const stub = cloudHomeFor(env, identity.machineId, callerColo, generation);
   await stub.adopt(identity, generation);
   return stub;
@@ -42,8 +42,8 @@ async function homeFor(env: Env, accountId: string) {
   const identity = await homeIdentity(env.HOME_SECRET, accountId, env.HOME_HOST_SUFFIX);
   const size: HomeSize = (await largeHomes(env)).has(identity.machineId) ? "large" : "standard";
   const cloud = cloudHomeListed(env, accountId);
-  const generation = frontGeneration(env, accountId);
   const colo = cloud ? await workerColo() : null;
+  const generation = routedGeneration(env, accountId, colo);
   const stub = cloud ? cloudHomeFor(env, identity.machineId, colo, generation) : hostFor(env, size, identity.machineId);
   const adopt = () => (cloud ? cloudHomeFor(env, identity.machineId, colo, generation).adopt(identity, generation) : stub.adopt(identity));
   return { identity, size, cloud, stub, adopt };

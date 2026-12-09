@@ -11,7 +11,7 @@ import { within } from "./hang-watch.ts";
 import type { HomeStanding } from "./handover.ts";
 import { cloudHomeListed } from "./home-routing.ts";
 import { placedObject } from "../../../../shared/placement.ts";
-import { cloudHomeName, FIRST_GENERATION, frontGeneration, otherGenerations } from "./home-generations.ts";
+import { cloudHomeName, FIRST_GENERATION, formerGenerations, frontGeneration } from "./home-generations.ts";
 
 export const HOME_IMAGE = "home";
 export const FORWARD_MEMORY_MS = 15_000;
@@ -153,7 +153,7 @@ export class CloudHome extends homeHost(MachineHost) {
 
   private formerHomes(machineId: string): FormerHome[] {
     const record = this.record;
-    const generations = record ? otherGenerations(this.env, record) : [];
+    const generations = record ? formerGenerations(this.env, record) : [];
     return [
       placedObject(this.env.HOMES, machineId),
       placedObject(this.env.HOMES_LARGE, machineId),
