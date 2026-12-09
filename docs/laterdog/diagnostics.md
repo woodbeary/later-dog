@@ -51,6 +51,7 @@ window (the last day by default). `checkReport(entries, now)` in `scripts/home-c
 | `sign-ins` | an account fails its `account.sign-in-checked` three times in a row (it still names one that recovered) |
 | `left running` | a `computer.left-running` is more than a day old; the journal records when processes were left, not when they stopped, so a one-day window can only pass |
 | `nudges` | never: it reports how often the person sent "well?" or "continue" (`nudge`), and says so when there are no entries rather than printing zero |
+| `folders` | a dog's folder answered again only after 10 min or more (`folder.answers`), stopped being rechecked after 10 min out (`folder.unwatched`), or has not answered for 10 min with no answer recorded (`folder.trouble`) |
 | `reply speed` | not checked yet; it reads the reply timing fields when they land |
 
 The freezes line comes from Dec 7 and 8 on a live home: holds of 1 s or more came 11 and 14 times a day with no turn
@@ -99,6 +100,11 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   short class of the error that led there. The account keeper notes a sign-in check when it finds an account in a
   new state (and once for each account after the home starts) and each time it runs a renewal; checks that find
   nothing new are left out.
+- `folder.trouble`, `folder.answers`, `folder.unwatched`: the mount guard's view of a dog's folder. `trouble` when it
+  first stops answering (`trouble` is down, busy or waking, `detail` the call that failed), `answers` when it answers
+  again (`downSeconds`, `tries`), `unwatched` when the guard stops rechecking because the dog's computer is asleep or
+  gone (`downSeconds` so far, `computer`). On Dec 7 Interpreter's folder was out of reach this way and nothing in the
+  journal said so.
 - `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it (`holderProgram`,
   `holderPid`, `holderAction`, `holderSince`, `heldMinutes`). `folder.held-long`: the same, noted once per holder when
   the lock has been held for more than ten minutes while others wait.

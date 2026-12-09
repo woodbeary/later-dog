@@ -1,5 +1,6 @@
 export const DAY_MS = 24 * 60 * 60_000;
-export const CHECK_KINDS = ["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge"];
+export const CHECK_KINDS = ["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge", "folder."];
+export const FOLDER_DOWN_MS = 10 * 60_000;
 export const UNDELIVERED = new Set(["no-device", "failed"]);
 export const FREEZE_SECONDS = 1;
 export const FREEZES_A_DAY = 20;
@@ -141,6 +142,27 @@ export function nudgesCheck(entries) {
   return reported("nudges", `${nudges.length} ${nudges.length === 1 ? "nudge" : "nudges"}, ${unasked} when the dog had not asked a question;${middle}`, evidence);
 }
 
+export function foldersCheck(entries, now) {
+  const changes = oldestFirst(entries.filter((entry) => ["folder.trouble", "folder.answers", "folder.unwatched"].includes(entry.kind)));
+  const rule = `no dog's folder out of reach ${FOLDER_DOWN_MS / 60_000} min or more`;
+  if (!changes.length) return pass("folders", "no folder stopped answering in this window");
+  const open = new Map();
+  const long = [];
+  for (const entry of changes) {
+    const folder = String(entry.fields?.folder ?? "?");
+    if (entry.kind === "folder.trouble") { if (!open.has(folder)) open.set(folder, entry); continue; }
+    const downMs = Number(entry.fields?.downSeconds) * 1000;
+    if (entry.kind === "folder.answers") open.delete(folder);
+    if (downMs >= FOLDER_DOWN_MS) long.push(line(entry, [folder, entry.kind === "folder.answers" ? `answered again after ${Math.round(downMs / 60_000)} min` : `out of reach ${Math.round(downMs / 60_000)} min, then no longer rechecked: its computer is ${entry.fields?.computer ?? "?"}`, entry.fields?.trouble]));
+  }
+  const stuck = [...open].filter(([, entry]) => now - time(entry) >= FOLDER_DOWN_MS)
+    .map(([folder, entry]) => line(entry, [folder, `not answering since then (${entry.fields?.trouble ?? "?"}: ${entry.fields?.detail ?? "?"}), with no answer recorded`]));
+  const troubles = changes.filter((entry) => entry.kind === "folder.trouble").length;
+  if (!long.length && !stuck.length) return pass("folders", `${troubles} ${troubles === 1 ? "time" : "times"} a folder stopped answering, each back within ${FOLDER_DOWN_MS / 60_000} min (${rule})`);
+  const evidence = [`rule: ${rule}`, ...stuck, ...long.reverse()].slice(0, SHOWN + 1);
+  return fail("folders", [stuck.length ? `${stuck.length} still not answering` : "", long.length ? `${long.length} out of reach ${FOLDER_DOWN_MS / 60_000} min or more` : ""].filter(Boolean).join(", "), evidence);
+}
+
 export function replySpeedCheck() {
   return unmeasured("reply speed", "not checked yet: it reads the reply timing fields the timings work adds");
 }
@@ -153,6 +175,7 @@ export function checkReport(entries, now, windowMs) {
     signInsCheck(entries),
     leftRunningCheck(entries, now, windowMs),
     nudgesCheck(entries),
+    foldersCheck(entries, now),
     replySpeedCheck(entries, now),
   ];
 }
