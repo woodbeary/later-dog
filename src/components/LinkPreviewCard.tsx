@@ -22,7 +22,7 @@ function LinkPreviewCard({ url }: { url: string }) {
   return (
     <Collapsible open={slot.kind !== "none"} className="pt-2">
       <button type="button" onClick={() => void openExternalLink(url)} data-link-preview={url} data-preview-slot={slot.kind} title={url}
-        className="flex h-[76px] w-full max-w-[460px] items-center gap-3 overflow-hidden rounded-card bg-card px-3 text-left ring-[0.5px] ring-ink/10 transition-colors hover:bg-raised">
+        className="flex h-[76px] w-[460px] max-w-full items-center gap-3 overflow-hidden rounded-card bg-card px-3 text-left ring-[0.5px] ring-ink/10 transition-colors hover:bg-raised">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-[12px] leading-4 text-ink-secondary">{preview?.site ?? linkHost(url)}</span>
           <span className="link-preview-fill flex flex-col gap-0.5" data-filled={Boolean(preview)}>

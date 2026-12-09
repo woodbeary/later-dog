@@ -52,12 +52,12 @@ afterEach(async () => {
 });
 
 describe("a link preview holds its place", () => {
-  it("holds a slot of fixed height, named by the link's host, while the home looks the page up", async () => {
+  it("holds a slot of the filled card's height and width, named by the link's host, while the home looks the page up", async () => {
     const url = "https://www.tartine.com/menu";
     await show(`Lunch is at ${url} today.`);
     const card = slot(url)!;
     expect(card.dataset.previewSlot).toBe("loading");
-    expect(card.className).toContain("h-[76px]");
+    expect(card.className.split(" ")).toEqual(expect.arrayContaining(["h-[76px]", "w-[460px]", "max-w-full"]));
     expect(card.textContent).toContain("tartine.com");
     expect(fold(url)!.dataset.open).toBe("true");
     expect(network.asked.at(-1)).toEqual({ url, init: { timeoutMs: LINK_PREVIEW_WAIT_MS } });
