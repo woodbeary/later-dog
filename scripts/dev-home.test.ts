@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { list } from "tar";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
-import { bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
+import { archiveProblems, packServer, bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
 
 describe("pushing server code to test homes", () => {
   it("writes only to the test bucket, under the keys test homes read", () => {
@@ -165,5 +169,62 @@ describe("pushing server code from later.dog Dev to the person's own home", () =
     release();
     await tick();
     expect(pushes).toBe(2);
+  });
+});
+
+describe("packing the server bundle a home unpacks and starts as its service user", () => {
+  function builtServer(files: string[]) {
+    const root = mkdtempSync(join(tmpdir(), "laterdog-pack-"));
+    const dist = join(root, "dist-server");
+    mkdirSync(join(dist, "laterdog"), { recursive: true });
+    for (const file of files) {
+      writeFileSync(join(dist, file), "export {};\n");
+      chmodSync(join(dist, file), 0o700);
+    }
+    chmodSync(join(dist, "laterdog"), 0o700);
+    chmodSync(dist, 0o700);
+    return { root, dist };
+  }
+
+  async function modes(archive: string) {
+    const seen: Record<string, number> = {};
+    await list({ file: archive, onReadEntry: (entry) => { seen[entry.path] = entry.mode & 0o7777; } });
+    return seen;
+  }
+
+  it("ships folders and files the service user can read, whatever modes the build folder reports", async () => {
+    const { root } = builtServer(["cloud-home-start.js", "index.js", "laterdog/main.js", "._index.js"]);
+    try {
+      const packed = await packServer(root, { id: "rel-test", label: "test", commit: "a".repeat(40) });
+      const seen = await modes(packed.archive);
+      expect(seen["./"]).toBe(0o755);
+      expect(seen["./laterdog/"]).toBe(0o755);
+      expect(seen["./index.js"]).toBe(0o755);
+      expect(seen["./release.json"]).toBe(0o644);
+      expect(Object.keys(seen)).not.toContain("./._index.js");
+      expect(await archiveProblems(packed.archive)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names an archive whose folder the service user cannot enter", async () => {
+    const { root, dist } = builtServer(["cloud-home-start.js", "index.js"]);
+    try {
+      const archive = join(root, "owner-only.tgz");
+      execFileSync("tar", ["-czf", archive, "-C", dist, "."]);
+      expect((await archiveProblems(archive)).join("; ")).toContain("cannot enter");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a bundle without the launcher's server entry before anything is uploaded", async () => {
+    const { root } = builtServer(["cloud-home-start.js"]);
+    try {
+      await expect(packServer(root, undefined)).rejects.toThrow("index.js is missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

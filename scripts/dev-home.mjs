@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
+import { create as createTar, list as listTar } from "tar";
+import { DEV_CODE_HAND_OVER_MS, DEV_CODE_LAUNCHER } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { RELEASE_FILE } from "../server/laterdog/home-runtime-build.ts";
 import { ABSENT, pointerStore, withRemoteBucket } from "./home-pointer.mjs";
 
@@ -126,9 +127,32 @@ export async function packServer(root, release) {
   if (release) writeFileSync(releaseFile, JSON.stringify(release));
   else rmSync(releaseFile, { force: true });
   const archive = join(await mkdtemp(join(tmpdir(), "laterdog-dev-code-")), "server.tgz");
-  await run("tar", ["-czf", archive, "-C", join(root, "dist-server"), "."]);
+  await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._"), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory"); } }, ["."]);
+  const problems = await archiveProblems(archive);
+  if (problems.length > 0) throw new Error(`the server bundle would not start on a home: ${problems.join("; ")}`);
   const bytes = await readFile(archive);
   return { archive, bytes, hash: createHash("sha256").update(bytes).digest("hex") };
+}
+
+export const SERVER_ENTRIES = [DEV_CODE_LAUNCHER, "index.js"];
+
+export function shippedMode(mode, directory) {
+  const kind = mode & ~0o7777;
+  return kind | (directory || mode & 0o100 ? 0o755 : 0o644);
+}
+
+export async function archiveProblems(archive) {
+  const problems = [];
+  const names = new Set();
+  await listTar({ file: archive, onReadEntry: (entry) => {
+    const name = entry.path.replace(/^\.\//, "").replace(/\/$/, "") || ".";
+    names.add(name);
+    const needed = entry.type === "Directory" ? 0o005 : 0o004;
+    if ((entry.mode & needed) !== needed) problems.push(`${name} has mode ${entry.mode.toString(8)}, which the home's server user cannot ${entry.type === "Directory" ? "enter" : "read"}`);
+    if (entry.mode & 0o022) problems.push(`${name} has mode ${entry.mode.toString(8)}, which others than root can change`);
+  } });
+  for (const entry of SERVER_ENTRIES) if (!names.has(entry)) problems.push(`${entry} is missing`);
+  return problems;
 }
 
 export async function uploadBundle(bucket, { bytes, hash }) {
