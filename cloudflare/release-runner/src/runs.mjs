@@ -24,7 +24,7 @@ export function parseStart(form) {
   if (program === "phone-ota") {
     const message = String(form.message ?? "").trim();
     if (!message) return { error: "say what the phone update changes" };
-    if (message.length > MESSAGE_LIMIT || /[\u0000-\u001f\u007f]/.test(message)) return { error: `one line of at most ${MESSAGE_LIMIT} characters` };
+    if (message.length > MESSAGE_LIMIT || [...message].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return { error: `one line of at most ${MESSAGE_LIMIT} characters` };
     return { program, prs: [], message };
   }
   const numbers = String(form.prs ?? "").split(/[\s,]+/).filter(Boolean);

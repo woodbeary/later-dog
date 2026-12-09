@@ -84,7 +84,7 @@ export class ReleaseRuns extends DurableObject {
     for (const [id, run] of Object.entries(runs)) {
       if (!ACTIVE.has(run.state)) continue;
       const held = secretsFor(run.program ?? "train", this.env);
-      const secrets = { ...(held.secrets ?? {}), RUNNER_KEY: run.token };
+      const secrets = { ...held.secrets, RUNNER_KEY: run.token };
       const next = await step(run, { call: computersCall(this.env.COMPUTERS), secrets, api: `${this.env.RUNNER_ORIGIN}/runs/${id}/v1` }).catch((error) => ({ ...run, log: `${run.log}[${new Date().toISOString()}] ${error.message}\n` }));
       runs[id] = ACTIVE.has(next.state) ? next : { ...next, token: undefined };
       if (!ACTIVE.has(next.state)) this.ctx.waitUntil(this.tell(next));
