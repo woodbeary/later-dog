@@ -332,19 +332,19 @@ on 15 November 2026, every one of the 32 rare tools:
 ## How often the turn rules held a tool, 2026-12-02 to 2026-12-09
 
 Read from the person's home with
-`node scripts/home-diagnostics.mjs log --since 7d --contains '[turn-shape]'`.
-Before 2026-12-08 the log gave one label, `hand-off`, to both the third-round
-hold and the hold on a helper started in the foreground.
+`node scripts/home-diagnostics.mjs log --since 7d --contains '[turn-shape]'`,
+counted by UTC day. Before 2026-12-08 the log gave one label, `hand-off`, to
+both the third-round hold and the hold on a helper started in the foreground.
 
-| What happened | Times in 7 days |
-|---|---|
-| Third round, or a helper started in the foreground, held for a hand-off | 59 |
-| Told to end the turn once a background helper had the work | 20 |
-| Held until the person had a line | 6 |
-| Question card held outside dog setup | 0 |
+| What happened | 12-02 | 12-03 | 12-04 | 12-05 | 12-06 | 12-07 | 12-08 | All |
+|---|---|---|---|---|---|---|---|---|
+| Third round, or a helper started in the foreground, held for a hand-off | 0 | 1 | 4 | 11 | 17 | 20 | 6 | 59 |
+| Held until the person had a line | 1 | 0 | 1 | 0 | 1 | 3 | 0 | 6 |
+| Told to end the turn once a background helper had the work | 0 | 0 | 0 | 0 | 0 | 0 | 19 | 19 |
+| Question card held outside dog setup | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-By day (UTC) the holds and notes together rose with use: 1, 1, 5, 11, 18, 23
-and 25 from 2026-12-02 to 2026-12-08.
+The end-your-turn note was added on 2026-12-07 (commit 4ee985312) and first
+shows in the log on 2026-12-08; one more came early on 2026-12-09.
 
 ## Not proven
 
