@@ -278,6 +278,30 @@ describe("what a Claude step is about", () => {
     expect(f.activities().at(-1)).toMatchObject({ label: "Bash", state: "done", subject: "Run the order form tests" });
   });
 
+  it("says what kind of step each call is from its whole input, and when it ran on the person's Mac", () => {
+    const f = fixture();
+    f.native.receive(assistant("kinds", [
+      { type: "tool_use", id: "bash", name: "Bash", input: { command: "pnpm test" } },
+      { type: "tool_use", id: "folder", name: "mcp__agents__folder", input: { action: "edit", path: "menus/spring-menu.md", old_text: "a", new_text: "b" } },
+      { type: "tool_use", id: "list", name: "mcp__agents__folder", input: { action: "list", path: "menus" } },
+      { type: "tool_use", id: "mac-read", name: "mcp__agents__shared_computer", input: { action: "read_file", path: "/Users/me/Desktop/order-form.txt" } },
+      { type: "tool_use", id: "mac-screen", name: "mcp__agents__shared_computer", input: { action: "computer_call", tool: "screenshot" } },
+      { type: "tool_use", id: "mac-run", name: "mcp__agents__run_on_computer", input: { computer: "mac", command: "ls" } },
+      { type: "tool_use", id: "cloud-run", name: "mcp__agents__run_on_computer", input: { command: "ls" } },
+      { type: "tool_use", id: "github", name: "mcp__claude_ai_GitHub__get_issue", input: { number: 4 } },
+    ]));
+    expect(f.activities().map(activity => [activity.outcome, activity.onMac ?? false, activity.subject])).toEqual([
+      ["command", false, undefined],
+      ["edit", false, "spring menu"],
+      ["list", false, "menus"],
+      ["read", true, "order form"],
+      ["computer", true, undefined],
+      ["command", true, undefined],
+      ["cloud", false, undefined],
+      ["tool", false, undefined],
+    ]);
+  });
+
   it("gives no subject to a description holding a secret-looking token and cuts a long one to 120 characters", () => {
     const f = fixture();
     const description = "Run the order form tests again ".repeat(10).slice(0, 300);

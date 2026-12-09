@@ -1,35 +1,40 @@
-import type { NativeRun } from "./native-runs.ts";
+import type { NativeActivity, NativeRun, NativeStepOutcome } from "./native-runs.ts";
 
 export type ActivityKind = "thinking" | "reading" | "writing" | "editing" | "running" | "searching" | "web" | "page" | "screen" | "computer" | "team" | "working" | "replying";
-export type OutcomeKind = "edit" | "command" | "check" | "cloud" | "read" | "wrote" | "search" | "chats" | "web" | "page" | "open" | "screen" | "computer" | "team" | "phone" | "delete" | "dog" | "note" | "help" | "plan" | "tool";
+export type OutcomeKind = NativeStepOutcome;
+export interface StepFacts { outcome: OutcomeKind; state: "done" | "failed"; subject?: string; helperName?: string; tool?: string; onMac?: boolean }
 export interface LiveStep { id: string; kind: ActivityKind; startedAt: number; lastActivityAt: number }
 
 const OUTCOMES: Array<[RegExp, OutcomeKind]> = [
-  [/^(?:run_on_computer|computer_exec|vm_exec)$/, "cloud"],
-  [/^(?:bash|shell|terminal|run_command|execute|exec_command|exec|local_shell|mac_run_command|killshell|kill_shell|killbash|kill_bash|command_stop)$/, "command"],
-  [/^(?:bashoutput|bash_output|write_stdin|command_output|command_input)$/, "check"],
+  [/^(?:run_on_computer|computer_exec|vm_exec|exec)$/, "cloud"],
+  [/^(?:bash|shell|terminal|run_command|execute|exec_command|local_shell|mac_run_command|killshell|kill_shell|killbash|kill_bash|command_stop)$/, "command"],
+  [/^(?:\/bin\/)?(?:ba|z)?sh -[a-z]*c\b/, "command"],
+  [/^(?:bashoutput|bash_output|write_stdin|command_output|command_input|monitor|taskoutput|task_output|terminal input)$/, "check"],
   [/^(?:read|read_file|view|notebookread|open_file|tool_result_read|mac_read_file)$/, "read"],
   [/^(?:write|create_file|write_file|mac_write_file)$/, "wrote"],
-  [/^(?:edit|multiedit|apply_patch|str_replace|str_replace_editor|str_replace_based_edit_tool|notebookedit|edit_file)$/, "edit"],
+  [/^(?:edit|multiedit|apply_patch|str_replace|str_replace_editor|str_replace_based_edit_tool|notebookedit|edit_file|file changes|changes)$/, "edit"],
   [/^delete_file$/, "delete"],
-  [/^(?:grep|glob|find|search|ls|list_files|search_files|mac_list_files)$/, "search"],
-  [/^(?:web_?search|search_web)$/, "web"],
+  [/^folder$/, "files"],
+  [/^(?:ls|list_files|mac_list_files)$/, "list"],
+  [/^(?:grep|glob|find|search|search_files)$/, "search"],
+  [/^(?:web_?search|search_web|search_service\.web_run)$/, "web"],
   [/^(?:web_?fetch|fetch|fetch_url|read_page)$/, "page"],
-  [/^(?:open_url|navigate|browser_navigate)$/, "open"],
-  [/^(?:screenshot|screen_capture|computer_screenshot|browser_screenshot)$/, "screen"],
-  [/^(?:click|double_click|right_click|type_text|press_key|key|key_press|hotkey|scroll|drag|move|move_cursor|computer|computer_batch|computer_use|computer_tools|computer_call|mac_computer_call|fill_secure_field|shared_computer|select_computer|browser_.+)$/, "computer"],
+  [/^(?:open_url|navigate|browser_navigate|page_open)$/, "open"],
+  [/^(?:screenshot|screen_capture|computer_screenshot|browser_screenshot|zoom)$/, "screen"],
+  [/^(?:click|double_click|right_click|type_text|press_key|key|key_press|hotkey|scroll|drag|move|move_cursor|computer|computer_batch|computer_use|computer_tools|computer_call|mac_computer_call|fill_secure_field|shared_computer|select_computer|list_shared_computers|get_screen_size|run_actions|page_back|page_click|page_fill|page_press|page_select|browser_.+)$/, "computer"],
   [/^(?:read_phone|add_to_phone|change_on_phone)$/, "phone"],
   [/^create_bot$/, "dog"],
-  [/^(?:coordinate_bots|list_bots|list_agents|listagents|start_tasks|ask_bot|send_message|post_to_room|delegate_bot|list_rooms|create_room|manage_room)$/, "team"],
+  [/^(?:coordinate_bots|list_bots|list_agents|listagents|ask_bot|post_to_room|delegate_bot|list_rooms|create_room|manage_room|dog_queue)$/, "team"],
   [/^(?:memory_update|memory_log)$/, "note"],
   [/^(?:session_search|session_read)$/, "chats"],
   [/^(?:todowrite|todo_write|update_plan|set_plan)$/, "plan"],
-  [/^(?:task|agent|spawn_agent)$/, "help"],
+  [/^(?:task|agent|spawn_agent|sendmessage)$/, "help"],
+  [/^(?:toolsearch|tool_search|enterplanmode|native sleep)$/, "quiet"],
 ];
 
 const ACTIVITIES: Partial<Record<OutcomeKind, ActivityKind>> = {
-  command: "running", check: "running", cloud: "running", read: "reading", wrote: "writing", edit: "editing", delete: "editing",
-  search: "searching", chats: "searching", web: "web", page: "page", open: "page", screen: "screen", computer: "computer", team: "team",
+  command: "running", check: "running", cloud: "running", read: "reading", list: "searching", files: "reading", wrote: "writing", edit: "editing", delete: "editing",
+  search: "searching", chats: "searching", web: "web", page: "page", open: "page", screen: "screen", computer: "computer", team: "team", quiet: "thinking",
 };
 
 const LOOKING_UP = ["Looking it up", "Reading up on it"];
@@ -51,26 +56,132 @@ const PHRASES: Record<ActivityKind, string[]> = {
 };
 
 interface Told { single: string; many: string }
-interface Fold { kinds: OutcomeKind[]; one: string; told: Told; quiet?: true }
+interface Fold { kinds: OutcomeKind[]; told: Told; quiet?: true }
 const FOLDS: Fold[] = [
-  { kinds: ["edit"], one: "made a change", told: { single: "made 1 change", many: "made # changes" } },
-  { kinds: ["wrote"], one: "wrote one thing", told: { single: "wrote 1 new thing", many: "wrote # new things" } },
-  { kinds: ["delete"], one: "removed something", told: { single: "removed 1 thing", many: "removed # things" } },
-  { kinds: ["command", "cloud"], one: "tried something", told: { single: "tried 1 thing", many: "tried # things" } },
-  { kinds: ["read"], one: "looked through one thing", told: { single: "looked at 1 thing", many: "looked at # things" } },
-  { kinds: ["page", "open"], one: "looked something up", told: { single: "visited 1 page", many: "visited # pages" } },
-  { kinds: ["web"], one: "looked something up", told: { single: "searched the web once", many: "searched the web # times" } },
-  { kinds: ["search"], one: "searched once", told: { single: "searched once", many: "searched # times" } },
-  { kinds: ["chats"], one: "searched once", told: { single: "looked through past chats once", many: "looked through past chats # times" } },
-  { kinds: ["screen", "computer"], one: "looked at the screen", told: { single: "used the computer once", many: "used the computer # times" } },
-  { kinds: ["team"], one: "asked a dog", told: { single: "checked in with other dogs once", many: "checked in with other dogs # times" } },
-  { kinds: ["phone"], one: "used your iPhone", told: { single: "used your iPhone once", many: "used your iPhone # times" } },
-  { kinds: ["dog"], one: "made a new dog", told: { single: "made 1 new dog", many: "made # new dogs" } },
-  { kinds: ["note"], one: "made a note", told: { single: "made 1 note", many: "made # notes" } },
-  { kinds: ["help"], one: "got some help", told: { single: "got help once", many: "got help # times" } },
-  { kinds: ["check"], one: "tried something", told: { single: "checked a result once", many: "checked results # times" }, quiet: true },
-  { kinds: ["tool"], one: "did something", told: { single: "used 1 tool", many: "used # tools" }, quiet: true },
+  { kinds: ["edit"], told: { single: "made 1 change", many: "made # changes" } },
+  { kinds: ["wrote"], told: { single: "wrote 1 new thing", many: "wrote # new things" } },
+  { kinds: ["delete"], told: { single: "removed 1 thing", many: "removed # things" } },
+  { kinds: ["command", "cloud"], told: { single: "tried 1 thing", many: "tried # things" } },
+  { kinds: ["read", "list"], told: { single: "looked at 1 thing", many: "looked at # things" } },
+  { kinds: ["files"], told: { single: "worked in its folder once", many: "worked in its folder # times" } },
+  { kinds: ["page", "open"], told: { single: "visited 1 page", many: "visited # pages" } },
+  { kinds: ["web"], told: { single: "searched the web once", many: "searched the web # times" } },
+  { kinds: ["search"], told: { single: "searched once", many: "searched # times" } },
+  { kinds: ["chats"], told: { single: "looked through past chats once", many: "looked through past chats # times" } },
+  { kinds: ["screen", "computer"], told: { single: "used the computer once", many: "used the computer # times" } },
+  { kinds: ["team"], told: { single: "checked in with other dogs once", many: "checked in with other dogs # times" } },
+  { kinds: ["phone"], told: { single: "used your iPhone once", many: "used your iPhone # times" } },
+  { kinds: ["dog"], told: { single: "made 1 new dog", many: "made # new dogs" } },
+  { kinds: ["note"], told: { single: "made 1 note", many: "made # notes" } },
+  { kinds: ["help"], told: { single: "got help once", many: "got help # times" } },
+  { kinds: ["check"], told: { single: "checked a result once", many: "checked results # times" }, quiet: true },
+  { kinds: ["tool"], told: { single: "used 1 tool", many: "used # tools" }, quiet: true },
 ];
+
+interface Words { one: string; several: string }
+const ROW_WORDS: Readonly<Record<OutcomeKind, Words>> = {
+  edit: { one: "changed a file", several: "changed # files" },
+  wrote: { one: "wrote a file", several: "wrote # files" },
+  delete: { one: "removed a file", several: "removed # files" },
+  command: { one: "ran a command", several: "ran # commands" },
+  cloud: { one: "ran a command on its computer", several: "ran # commands on its computer" },
+  check: { one: "checked on a command", several: "checked on commands # times" },
+  read: { one: "read a file", several: "read # files" },
+  list: { one: "looked in a folder", several: "looked in # folders" },
+  files: { one: "worked in its folder", several: "worked in its folder # times" },
+  search: { one: "searched the files", several: "searched the files # times" },
+  chats: { one: "looked back through chats", several: "looked back through chats # times" },
+  web: { one: "searched the web", several: "searched the web # times" },
+  page: { one: "opened a page", several: "opened # pages" },
+  open: { one: "opened a page", several: "opened # pages" },
+  screen: { one: "looked at the screen", several: "looked at the screen # times" },
+  computer: { one: "used the computer", several: "used the computer # times" },
+  team: { one: "checked in with another dog", several: "checked in with other dogs # times" },
+  phone: { one: "used your iPhone", several: "used your iPhone # times" },
+  dog: { one: "made a new dog", several: "made # new dogs" },
+  note: { one: "made a note", several: "made # notes" },
+  help: { one: "got some help", several: "got help # times" },
+  plan: { one: "updated the plan", several: "updated the plan # times" },
+  quiet: { one: "got ready", several: "got ready # times" },
+  tool: { one: "used a tool", several: "used # tools" },
+};
+
+const TOOL_WORDS: ReadonlyMap<string, Words> = new Map(Object.entries({
+  account_usage: { one: "checked usage", several: "checked usage # times" },
+  add_mcp_server: { one: "added an app", several: "added # apps" },
+  ask_user: { one: "asked you a question", several: "asked you # questions" },
+  askuserquestion: { one: "asked you a question", several: "asked you # questions" },
+  attach_file: { one: "attached a file", several: "attached # files" },
+  box_share: { one: "set up its computer", several: "set up its computer # times" },
+  cancel_cloud_job: { one: "stopped a cloud task", several: "stopped # cloud tasks" },
+  check_helpers: { one: "checked on its helpers", several: "checked on its helpers # times" },
+  collect_cloud_diff: { one: "read a cloud task's changes", several: "read cloud tasks' changes # times" },
+  configure_verification_recipe: { one: "set up how work gets checked", several: "set up how work gets checked # times" },
+  connect_google: { one: "connected Google", several: "connected Google # times" },
+  correct_cloud_job: { one: "sent a fix to a cloud task", several: "sent # fixes to cloud tasks" },
+  create_options_card: { one: "gave you some choices", several: "gave you choices # times" },
+  delegate_cloud_job: { one: "started a cloud task", several: "started # cloud tasks" },
+  delete_bot: { one: "removed a dog", several: "removed # dogs" },
+  dog_accounts: { one: "checked the dogs' accounts", several: "checked the dogs' accounts # times" },
+  email_me: { one: "emailed you", several: "emailed you # times" },
+  execution_advice: { one: "looked back at past work", several: "looked back at past work # times" },
+  exitplanmode: { one: "shared its plan", several: "shared its plan # times" },
+  gmail_code_to_vault: { one: "saved a sign-in code to your vault", several: "saved # sign-in codes to your vault" },
+  gmail_read: { one: "read an email", several: "read # emails" },
+  gmail_search: { one: "searched your email", several: "searched your email # times" },
+  inspect_cloud_job: { one: "checked on a cloud task", several: "checked on cloud tasks # times" },
+  inspect_provider_access: { one: "checked its cloud accounts", several: "checked its cloud accounts # times" },
+  laterdog_workspace: { one: "looked at its workspace", several: "looked at its workspace # times" },
+  list_provider_tasks: { one: "looked at its cloud tasks", several: "looked at its cloud tasks # times" },
+  list_routines: { one: "looked at its routines", several: "looked at its routines # times" },
+  merge_cloud_job: { one: "merged a cloud task's work", several: "merged # cloud tasks' work" },
+  "native imagegeneration": { one: "made a picture", several: "made # pictures" },
+  "native imageview": { one: "looked at a picture", several: "looked at # pictures" },
+  nearby_places: { one: "looked up places nearby", several: "looked up places nearby # times" },
+  page_read: { one: "read a page", several: "read # pages" },
+  page_text: { one: "read a page", several: "read # pages" },
+  propose_model: { one: "suggested a model", several: "suggested # models" },
+  propose_profile: { one: "suggested a change to itself", several: "suggested # changes to itself" },
+  propose_routine: { one: "suggested a routine", several: "suggested # routines" },
+  propose_routine_action: { one: "suggested a routine", several: "suggested # routines" },
+  publish_cloud_job: { one: "published a cloud task's work", several: "published # cloud tasks' work" },
+  react: { one: "reacted to a message", several: "reacted to # messages" },
+  read_texts: { one: "read your texts", several: "read your texts # times" },
+  reconcile_cloud_task: { one: "matched up a cloud task", several: "matched up # cloud tasks" },
+  record_job_observation: { one: "noted how a cloud task went", several: "noted how cloud tasks went # times" },
+  request_credential: { one: "asked you for a key", several: "asked you for # keys" },
+  request_device_approval: { one: "asked to use a device", several: "asked to use a device # times" },
+  request_secure_form: { one: "asked you to fill in a form", several: "asked you to fill in # forms" },
+  request_takeover: { one: "asked you to take over", several: "asked you to take over # times" },
+  restore_bot: { one: "brought a dog back", several: "brought # dogs back" },
+  review_cloud_job: { one: "asked for a review of a cloud task", several: "asked for # reviews of cloud tasks" },
+  schedulewakeup: { one: "planned to check back", several: "planned to check back # times" },
+  secure_form_result: { one: "checked a form you filled in", several: "checked # forms you filled in" },
+  send_email: { one: "sent an email", several: "sent # emails" },
+  send_message: { one: "sent you a message", several: "sent you # messages" },
+  send_text: { one: "sent a text", several: "sent # texts" },
+  send_voice_note: { one: "sent a voice note", several: "sent # voice notes" },
+  skill: { one: "used a trick", several: "used # tricks" },
+  skill_manage: { one: "changed a trick", several: "changed # tricks" },
+  skills_list: { one: "looked at its tricks", several: "looked at its tricks # times" },
+  start_swarm: { one: "split the job across machines", several: "split jobs across machines # times" },
+  start_tasks: { one: "started some tasks", several: "started tasks # times" },
+  stop_all: { one: "stopped everything it started", several: "stopped everything it started # times" },
+  switch_account: { one: "switched accounts", several: "switched accounts # times" },
+  taskstop: { one: "stopped a side job", several: "stopped # side jobs" },
+  vault_secret: { one: "used your vault", several: "used your vault # times" },
+  verify_cloud_job: { one: "checked a cloud task's work", several: "checked cloud tasks' work # times" },
+}));
+
+const MAC_WORDS: Partial<Record<OutcomeKind, Words>> = {
+  screen: { one: "looked at your Mac's screen", several: "looked at your Mac's screen # times" },
+  computer: { one: "used your Mac", several: "used your Mac # times" },
+};
+const ON_THE_MAC: ReadonlySet<OutcomeKind> = new Set(["command", "check", "read", "wrote", "edit", "delete", "list", "search"]);
+
+const FOLD_AS: Partial<Record<OutcomeKind, OutcomeKind>> = { screen: "computer", open: "page" };
+
+const SERVICE_NAMES = new Map([["github", "GitHub"], ["googlecalendar", "Google Calendar"], ["googledrive", "Google Drive"], ["googledocs", "Google Docs"], ["googlesheets", "Google Sheets"]]);
 
 const PAST = new Map([
   ["run", "Ran"], ["check", "Checked"], ["test", "Tested"], ["build", "Built"], ["install", "Installed"], ["start", "Started"],
@@ -135,8 +246,44 @@ export function outcomeKindOfTool(toolName: string): OutcomeKind {
   return OUTCOMES.find(([pattern]) => pattern.test(bare))?.[1] ?? "tool";
 }
 
+export function activityOutcome(activity: Pick<NativeActivity, "kind" | "label" | "outcome">): OutcomeKind {
+  if (activity.outcome) return activity.outcome;
+  const named = outcomeKindOfTool(activity.label);
+  if (activity.kind !== "search" || named !== "tool") return named;
+  return /^https?:\/\//i.test(activity.label.trim()) ? "page" : "web";
+}
+
+export function macTool(toolName: string): boolean {
+  const bare = bareToolName(toolName);
+  return bare === "shared_computer" || bare.startsWith("mac_");
+}
+
+export function activityStep(activity: Pick<NativeActivity, "kind" | "label" | "outcome" | "subject" | "state" | "onMac">): StepFacts {
+  return { outcome: activityOutcome(activity), state: activity.state === "failed" ? "failed" : "done", subject: activity.subject, tool: activity.label, onMac: activity.onMac === true || macTool(activity.label) };
+}
+
 export function activityKindOfTool(toolName: string): ActivityKind {
   return ACTIVITIES[outcomeKindOfTool(toolName)] ?? "working";
+}
+
+const OWN_SERVERS = new Set(["agents", "computer", "laterdog", "browser", "dog", "shell", "team-notes", "memory"]);
+
+function serviceWords(raw: string): string | null {
+  const words = raw.replace(/[-_]+/g, " ").trim();
+  if (!words) return null;
+  return SERVICE_NAMES.get(words.replace(/ /g, "").toLowerCase()) ?? words.split(" ").map(word => (word === word.toUpperCase() ? word[0]! + word.slice(1).toLowerCase() : word[0]!.toUpperCase() + word.slice(1))).join(" ");
+}
+
+export function serviceOfTool(toolName: string): string | null {
+  const name = toolName.trim();
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (mcp) {
+    const [, server, tool] = mcp;
+    if (OWN_SERVERS.has(server!)) return null;
+    return serviceWords(server === "composio" ? tool!.split("_", 1)[0]! : server!.replace(/^claude_ai_/, ""));
+  }
+  const connector = /^([a-z][a-z0-9_]*)\.[a-z][a-z0-9_]*$/.exec(name);
+  return connector && connector[1] !== "native" ? serviceWords(connector[1]!) : null;
 }
 
 export function stepPhrase(kind: ActivityKind, stepId: string): string {
@@ -160,10 +307,13 @@ export function goingWords(ms: number): string {
   return age ? `Going ${age}` : "Just started";
 }
 
+function counted(words: string, count: number): string {
+  if (count === 2 && words.endsWith("# times")) return words.replace("# times", "twice");
+  return words.replace("#", String(count));
+}
+
 function toldCount(told: Told, count: number): string {
-  if (count === 1) return told.single;
-  if (count === 2 && told.many.endsWith("# times")) return told.many.replace("# times", "twice");
-  return told.many.replace("#", String(count));
+  return count === 1 ? told.single : counted(told.many, count);
 }
 
 export function foldSentence(counts: Partial<Record<OutcomeKind, number>>): string | null {
@@ -176,16 +326,62 @@ export function foldSentence(counts: Partial<Record<OutcomeKind, number>>): stri
   return capitalised(shown.map(({ fold, count }) => toldCount(fold.told, count)).join(" and "));
 }
 
-export function stepLabel(step: { outcome: OutcomeKind; state: "done" | "failed"; subject?: string; helperName?: string }): string {
+export function hiddenStep(outcome: OutcomeKind): boolean {
+  return outcome === "plan" || outcome === "quiet";
+}
+
+const onYourMac = (words: string): string => words.endsWith(" # times") ? `${words.slice(0, -" # times".length)} on your Mac # times` : `${words} on your Mac`;
+
+function wordsOf(step: Pick<StepFacts, "outcome" | "tool" | "onMac">): Words {
+  if (step.onMac) {
+    const mac = MAC_WORDS[step.outcome];
+    if (mac) return mac;
+    if (ON_THE_MAC.has(step.outcome)) return { one: onYourMac(ROW_WORDS[step.outcome].one), several: onYourMac(ROW_WORDS[step.outcome].several) };
+  }
+  if (step.outcome !== "tool" || !step.tool) return ROW_WORDS[step.outcome];
+  const known = TOOL_WORDS.get(bareToolName(step.tool));
+  if (known) return known;
+  const service = serviceOfTool(step.tool);
+  return service ? { one: `used ${service}`, several: `used ${service} # times` } : ROW_WORDS.tool;
+}
+
+const folding = (step: StepFacts): StepFacts => ({ ...step, outcome: FOLD_AS[step.outcome] ?? step.outcome });
+
+function foldKey(step: StepFacts): string | null {
+  if (step.state !== "done" || step.subject?.trim() || hiddenStep(step.outcome)) return null;
+  return wordsOf(folding(step)).one;
+}
+
+export function foldedSteps<T>(steps: readonly T[], facts: (step: T) => StepFacts): Array<{ steps: T[]; label: string }> {
+  const groups: Array<{ steps: T[]; key: string | null; first: StepFacts }> = [];
+  for (const step of steps) {
+    const fact = facts(step);
+    const key = foldKey(fact);
+    const last = groups.at(-1);
+    if (key !== null && last?.key === key) last.steps.push(step);
+    else groups.push({ steps: [step], key, first: fact });
+  }
+  return groups.map(({ steps: members, first }) => ({
+    steps: members,
+    label: members.length > 1 ? capitalised(counted(wordsOf(folding(first)).several, members.length)) : stepLabel(first),
+  }));
+}
+
+export function stepLabel(step: StepFacts): string {
   const subject = step.subject?.trim();
-  const plain = capitalised(FOLDS.find(fold => fold.kinds.includes(step.outcome))?.one ?? "updated the plan");
-  if (step.outcome === "screen" || step.outcome === "computer") return "Looked at the screen";
-  if (!subject) return plain;
+  const plain = capitalised(wordsOf(step).one);
+  if (!subject || step.outcome === "screen" || step.outcome === "computer") return plain;
+  const label = subjectLabel(step, subject, plain);
+  return step.onMac && ON_THE_MAC.has(step.outcome) ? `${label} on your Mac` : label;
+}
+
+function subjectLabel(step: StepFacts, subject: string, plain: string): string {
   switch (step.outcome) {
     case "edit": return `Changed the ${subject}`;
     case "read": return `Read the ${subject}`;
     case "wrote": return `Wrote the ${subject}`;
     case "delete": return `Removed the ${subject}`;
+    case "list": return `Looked in the ${subject} folder`;
     case "command": case "check": case "cloud": return pastTense(subject);
     case "help": return `Asked a puppy to ${lowerFirst(subject)}`;
     case "team": return step.helperName?.trim() ? `Asked ${step.helperName.trim()} to ${lowerFirst(subject)}` : plain;
@@ -234,7 +430,7 @@ export function liveStep(run: NativeRun | undefined): LiveStep | null {
     const startedAt = run.lastActivityAt ?? run.startedAt;
     return { id: `${run.id}:thinking:${run.activityCount}`, kind: "thinking", startedAt, lastActivityAt: run.lastActivityAt ?? startedAt };
   }
-  const kind: ActivityKind = current.kind === "reasoning" ? "thinking" : current.kind === "search" ? "searching" : current.kind === "tool" ? activityKindOfTool(current.label) : "working";
+  const kind: ActivityKind = current.kind === "reasoning" ? "thinking" : current.kind === "search" ? "searching" : current.kind === "tool" ? ACTIVITIES[activityOutcome(current)] ?? "working" : "working";
   const startedAt = current.startedAt ?? run.lastActivityAt ?? run.startedAt;
   return { id: current.id, kind, startedAt, lastActivityAt: run.lastActivityAt ?? startedAt };
 }

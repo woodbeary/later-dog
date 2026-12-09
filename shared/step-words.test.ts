@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { NativeRun } from "./native-runs.ts";
+import type { NativeActivity, NativeRun } from "./native-runs.ts";
 import {
-  activityKindOfTool, ageWords, foldSentence, goingWords, helpersLine, lastMovedWords, liveStep, outcomeKindOfTool,
-  sideJobsStillGoing, sideJobsWords, stepLabel, stepNow, stepPhrase, stepTime, type ActivityKind, type LiveStep, type OutcomeKind,
+  activityKindOfTool, activityOutcome, activityStep, ageWords, foldedSteps, foldSentence, goingWords, helpersLine, lastMovedWords, liveStep, macTool, outcomeKindOfTool,
+  serviceOfTool, sideJobsStillGoing, sideJobsWords, stepLabel, stepNow, stepPhrase, stepTime, type ActivityKind, type LiveStep, type OutcomeKind, type StepFacts,
 } from "./step-words.ts";
+
+const EVERY_OUTCOME: Record<OutcomeKind, true> = {
+  edit: true, command: true, check: true, cloud: true, read: true, wrote: true, list: true, files: true, search: true, chats: true, web: true, page: true,
+  open: true, screen: true, computer: true, team: true, phone: true, delete: true, dog: true, note: true, help: true, plan: true, quiet: true, tool: true,
+};
+const OUTCOMES = Object.keys(EVERY_OUTCOME) as OutcomeKind[];
 
 describe("tool names", () => {
   const tools: Array<[string, OutcomeKind, ActivityKind]> = [
@@ -38,7 +44,18 @@ describe("tool names", () => {
     ["Task", "help", "working"],
     ["Agent", "help", "working"],
     ["send_email", "tool", "working"],
-    ["ToolSearch", "tool", "working"],
+    ["ToolSearch", "quiet", "thinking"],
+    ["EnterPlanMode", "quiet", "thinking"],
+    ["Native sleep", "quiet", "thinking"],
+    ["LS", "list", "searching"],
+    ["mcp__agents__folder", "files", "reading"],
+    ["mcp__computer__exec", "cloud", "running"],
+    ["Terminal input", "check", "running"],
+    ["/bin/bash -lc 'pnpm test'", "command", "running"],
+    ["File changes", "edit", "editing"],
+    ["mcp__agents__start_tasks", "tool", "working"],
+    ["mcp__agents__send_message", "tool", "working"],
+    ["github.fetch_file", "tool", "working"],
   ];
 
   it.each(tools)("sorts %s into what it did and what it is doing", (name, outcome, activity) => {
@@ -140,13 +157,16 @@ describe("the folded sentence", () => {
     [{ check: 3 }, "Checked results 3 times"],
     [{ read: 9 }, "Looked at 9 things"],
     [{ edit: 3, command: 12 }, "Made 3 changes and tried 12 things"],
+    [{ read: 2, list: 3 }, "Looked at 5 things"],
+    [{ files: 2 }, "Worked in its folder twice"],
+    [{ quiet: 3 }, null],
+    [{ quiet: 3, command: 1 }, "Tried 1 thing"],
   ] as Array<[Partial<Record<OutcomeKind, number>>, string | null]>)("folds %j into one sentence", (counts, sentence) => {
     expect(foldSentence(counts)).toBe(sentence);
   });
 
   it("never names files or commands, whatever the dog did", () => {
-    const kinds: OutcomeKind[] = ["edit", "command", "check", "cloud", "read", "wrote", "search", "chats", "web", "page", "open", "screen", "computer", "team", "phone", "delete", "dog", "note", "help", "plan", "tool"];
-    for (const kind of kinds) for (const count of [1, 2, 7]) expect(foldSentence({ [kind]: count }) ?? "").not.toMatch(/\b(?:files?|commands?)\b/i);
+    for (const kind of OUTCOMES) for (const count of [1, 2, 7]) expect(foldSentence({ [kind]: count }) ?? "").not.toMatch(/\b(?:files?|commands?)\b/i);
   });
 });
 
@@ -165,24 +185,35 @@ describe("step labels", () => {
     [{ outcome: "help", subject: "Check the spring menu" }, "Asked a puppy to check the spring menu"],
     [{ outcome: "help", subject: "API review of the order form" }, "Asked a puppy to API review of the order form"],
     [{ outcome: "team", subject: "Check the order form", helperName: "Otis" }, "Asked Otis to check the order form"],
-    [{ outcome: "team", subject: "Check the order form" }, "Asked a dog"],
+    [{ outcome: "team", subject: "Check the order form" }, "Checked in with another dog"],
     [{ outcome: "search", subject: "pickup" }, "Searched for “pickup”"],
     [{ outcome: "chats", subject: "spring menu" }, "Searched for “spring menu”"],
     [{ outcome: "web", subject: "stripe.com" }, "Looked up stripe.com"],
     [{ outcome: "page", subject: "stripe.com" }, "Looked up stripe.com"],
     [{ outcome: "open", subject: "stripe.com" }, "Looked up stripe.com"],
     [{ outcome: "screen" }, "Looked at the screen"],
-    [{ outcome: "computer", subject: "stripe.com" }, "Looked at the screen"],
-    [{ outcome: "command" }, "Tried something"],
-    [{ outcome: "edit", subject: "  " }, "Made a change"],
-    [{ outcome: "read" }, "Looked through one thing"],
-    [{ outcome: "web" }, "Looked something up"],
-    [{ outcome: "team", helperName: "Otis" }, "Asked a dog"],
+    [{ outcome: "computer", subject: "stripe.com" }, "Used the computer"],
+    [{ outcome: "command" }, "Ran a command"],
+    [{ outcome: "cloud" }, "Ran a command on its computer"],
+    [{ outcome: "check" }, "Checked on a command"],
+    [{ outcome: "edit", subject: "  " }, "Changed a file"],
+    [{ outcome: "read" }, "Read a file"],
+    [{ outcome: "wrote" }, "Wrote a file"],
+    [{ outcome: "delete" }, "Removed a file"],
+    [{ outcome: "list" }, "Looked in a folder"],
+    [{ outcome: "list", subject: "components" }, "Looked in the components folder"],
+    [{ outcome: "files" }, "Worked in its folder"],
+    [{ outcome: "search" }, "Searched the files"],
+    [{ outcome: "chats" }, "Looked back through chats"],
+    [{ outcome: "web" }, "Searched the web"],
+    [{ outcome: "page" }, "Opened a page"],
+    [{ outcome: "open" }, "Opened a page"],
+    [{ outcome: "team", helperName: "Otis" }, "Checked in with another dog"],
     [{ outcome: "phone" }, "Used your iPhone"],
     [{ outcome: "dog" }, "Made a new dog"],
     [{ outcome: "note" }, "Made a note"],
     [{ outcome: "help" }, "Got some help"],
-    [{ outcome: "tool" }, "Did something"],
+    [{ outcome: "tool" }, "Used a tool"],
     [{ outcome: "plan" }, "Updated the plan"],
   ] as Array<[{ outcome: OutcomeKind; subject?: string; helperName?: string }, string]>)("labels %j", (step, label) => {
     expect(stepLabel({ state: "done", ...step })).toBe(label);
@@ -197,6 +228,124 @@ describe("step labels", () => {
 
   it("words a failed step the same way", () => {
     expect(stepLabel({ outcome: "command", state: "failed", subject: "Run the tests" })).toBe("Ran the tests");
+  });
+});
+
+describe("no row is a shrug", () => {
+  it("says what the dog did for every kind of step, with or without a subject", () => {
+    for (const outcome of OUTCOMES) for (const subject of [undefined, "order form"]) for (const onMac of [false, true]) {
+      const label = stepLabel({ outcome, state: "done", subject, onMac });
+      expect(label).not.toMatch(/\b(?:something|tried|one thing)\b/i);
+      expect(label).toMatch(/^[A-Z]/);
+    }
+  });
+
+  it.each([
+    ["mcp__agents__send_email", "Sent an email"],
+    ["mcp__agents__send_message", "Sent you a message"],
+    ["mcp__agents__start_tasks", "Started some tasks"],
+    ["mcp__laterdog__delegate_cloud_job", "Started a cloud task"],
+    ["vault_secret:list", "Used your vault"],
+    ["Native imageView", "Looked at a picture"],
+    ["ScheduleWakeup", "Planned to check back"],
+    ["github.fetch_file", "Used GitHub"],
+    ["gmail.get_profile", "Used Gmail"],
+    ["mcp__claude_ai_Linear__list_issues", "Used Linear"],
+    ["mcp__composio__GOOGLECALENDAR_LIST_EVENTS", "Used Google Calendar"],
+    ["mcp__cloudflare__workers_list", "Used Cloudflare"],
+    ["mcp__agents__made_up_tool", "Used a tool"],
+  ])("words the %s tool as %s", (tool, label) => {
+    expect(stepLabel({ outcome: outcomeKindOfTool(tool), state: "done", tool })).toBe(label);
+  });
+
+  it("reads a tool name only as a tool, never a command or a search that happens to share it", () => {
+    expect(stepLabel({ outcome: "command", state: "done", tool: "react" })).toBe("Ran a command");
+    expect(stepLabel({ outcome: "web", state: "done", tool: "send_email" })).toBe("Searched the web");
+  });
+
+  it("says when a step ran on the person's Mac", () => {
+    expect(stepLabel({ outcome: "computer", state: "done", onMac: true })).toBe("Used your Mac");
+    expect(stepLabel({ outcome: "screen", state: "done", onMac: true })).toBe("Looked at your Mac's screen");
+    expect(stepLabel({ outcome: "command", state: "done", onMac: true })).toBe("Ran a command on your Mac");
+    expect(stepLabel({ outcome: "command", state: "done", onMac: true, subject: "Run the tests" })).toBe("Ran the tests on your Mac");
+    expect(stepLabel({ outcome: "read", state: "done", onMac: true, subject: "order form" })).toBe("Read the order form on your Mac");
+    expect(stepLabel({ outcome: "list", state: "done", onMac: true })).toBe("Looked in a folder on your Mac");
+    expect(stepLabel({ outcome: "help", state: "done", onMac: true, subject: "Check the menu" })).toBe("Asked a puppy to check the menu");
+  });
+});
+
+describe("what the home says about a step", () => {
+  const step = (over: Partial<NativeActivity>): NativeActivity => ({ id: "s1", actorId: "parent", kind: "tool", label: "Bash", state: "done", startedAt: 1, ...over });
+
+  it("takes the home's kind over the tool name, and falls back to the name for steps recorded before the home said", () => {
+    expect(activityOutcome(step({ label: "mcp__agents__folder", outcome: "edit" }))).toBe("edit");
+    expect(activityOutcome(step({ label: "mcp__agents__folder" }))).toBe("files");
+    expect(activityOutcome(step({ label: "Bash" }))).toBe("command");
+  });
+
+  it("reads a search by what it was for when the home did not say", () => {
+    expect(activityOutcome(step({ kind: "search", label: "pickup times" }))).toBe("web");
+    expect(activityOutcome(step({ kind: "search", label: "https://example.test/docs" }))).toBe("page");
+    expect(activityOutcome(step({ kind: "search", label: "WebFetch: https://example.test/docs" }))).toBe("page");
+    expect(activityOutcome(step({ kind: "search", label: "WebSearch: pickup" }))).toBe("web");
+  });
+
+  it("knows the Mac from the tool's name, and from the home for a command sent to the Mac", () => {
+    expect(macTool("mcp__agents__shared_computer")).toBe(true);
+    expect(macTool("mac_read_file")).toBe(true);
+    expect(macTool("mcp__agents__run_on_computer")).toBe(false);
+    expect(stepLabel(activityStep(step({ label: "mcp__agents__shared_computer", outcome: "read", subject: "menu" })))).toBe("Read the menu on your Mac");
+    expect(stepLabel(activityStep(step({ label: "mcp__agents__run_on_computer", outcome: "command", onMac: true })))).toBe("Ran a command on your Mac");
+    expect(stepLabel(activityStep(step({ label: "mcp__agents__run_on_computer" })))).toBe("Ran a command on its computer");
+  });
+
+  it("names the service behind an app's tool, and none for later.dog's own", () => {
+    expect(serviceOfTool("mcp__claude_ai_Gmail__search_threads")).toBe("Gmail");
+    expect(serviceOfTool("mcp__composio__GITHUB_GET_ISSUE")).toBe("GitHub");
+    expect(serviceOfTool("github.fetch_pr")).toBe("GitHub");
+    expect(serviceOfTool("mcp__agents__send_email")).toBeNull();
+    expect(serviceOfTool("mcp__laterdog__delegate_cloud_job")).toBeNull();
+    expect(serviceOfTool("Native imageView")).toBeNull();
+    expect(serviceOfTool("Bash")).toBeNull();
+  });
+});
+
+describe("folding like steps together", () => {
+  const facts = (outcome: OutcomeKind, over: Partial<StepFacts> = {}): StepFacts => ({ outcome, state: "done", ...over });
+  const fold = (steps: StepFacts[]) => foldedSteps(steps, step => step).map(group => [group.label, group.steps.length]);
+
+  it("folds neighbours that would say the same words into one counted row", () => {
+    expect(fold([facts("command"), facts("command"), facts("command")])).toEqual([["Ran 3 commands", 3]]);
+    expect(fold([facts("check"), facts("check")])).toEqual([["Checked on commands twice", 2]]);
+    expect(fold([facts("read"), facts("read"), facts("edit")])).toEqual([["Read 2 files", 2], ["Changed a file", 1]]);
+  });
+
+  it("keeps a step with a subject, and a failed step, on a row of its own", () => {
+    expect(fold([facts("command"), facts("command", { subject: "Run the tests" }), facts("command")])).toEqual([["Ran a command", 1], ["Ran the tests", 1], ["Ran a command", 1]]);
+    expect(fold([facts("command"), facts("command", { state: "failed" }), facts("command")])).toEqual([["Ran a command", 1], ["Ran a command", 1], ["Ran a command", 1]]);
+  });
+
+  it("folds looking at the screen into using the computer, and opening a page into pages", () => {
+    expect(fold([facts("screen"), facts("computer"), facts("computer"), facts("screen")])).toEqual([["Used the computer 4 times", 4]]);
+    expect(fold([facts("page"), facts("open")])).toEqual([["Opened 2 pages", 2]]);
+    expect(fold([facts("screen")])).toEqual([["Looked at the screen", 1]]);
+  });
+
+  it("folds tools by their words, never two different things", () => {
+    expect(fold([facts("tool", { tool: "propose_routine" }), facts("tool", { tool: "propose_routine_action" })])).toEqual([["Suggested 2 routines", 2]]);
+    expect(fold([facts("tool", { tool: "send_email" }), facts("tool", { tool: "send_text" })])).toEqual([["Sent an email", 1], ["Sent a text", 1]]);
+    expect(fold([facts("tool", { tool: "github.fetch_file" }), facts("tool", { tool: "github.fetch_pr" })])).toEqual([["Used GitHub twice", 2]]);
+  });
+
+  it("never folds the Mac in with the dog's own work", () => {
+    expect(fold([facts("command", { onMac: true }), facts("command", { onMac: true }), facts("command")])).toEqual([["Ran 2 commands on your Mac", 2], ["Ran a command", 1]]);
+    expect(fold([facts("check", { onMac: true }), facts("check", { onMac: true }), facts("check", { onMac: true })])).toEqual([["Checked on commands on your Mac 3 times", 3]]);
+    expect(fold([facts("computer", { onMac: true }), facts("screen", { onMac: true })])).toEqual([["Used your Mac twice", 2]]);
+  });
+
+  it("keeps every step, in order, under the row it folded into", () => {
+    const steps = ["a", "b", "c", "d"].map(id => ({ id, fact: facts(id === "c" ? "edit" : "command") }));
+    expect(foldedSteps(steps, step => step.fact).map(group => group.steps.map(step => step.id))).toEqual([["a", "b"], ["c"], ["d"]]);
   });
 });
 
@@ -261,6 +410,13 @@ describe("the live step", () => {
     ["notice", "Retrying", "working"],
   ] as Array<[NonNullable<NativeRun["currentActivity"]>["kind"], string, ActivityKind]>)("reads a %s step labelled %s as %s", (kind, label, expected) => {
     expect(liveStep(run({ currentActivity: current(kind, label, 5_000) }))?.kind).toBe(expected);
+  });
+
+  it("reads the live step by the home's kind when it gave one", () => {
+    const folder = { id: "claude-tool-a1", actorId: "parent", kind: "tool" as const, label: "mcp__agents__folder", state: "running" as const, startedAt: 5_000 };
+    expect(liveStep(run({ currentActivity: folder }))?.kind).toBe("reading");
+    expect(liveStep(run({ currentActivity: { ...folder, outcome: "edit" } }))?.kind).toBe("editing");
+    expect(liveStep(run({ currentActivity: { ...folder, label: "ToolSearch" } }))?.kind).toBe("thinking");
   });
 
   it("thinks between steps under one id until a new step arrives", () => {

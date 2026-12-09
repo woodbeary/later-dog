@@ -18,7 +18,7 @@ import { BotAvatar } from "./Avatar";
 import { WorkTodo } from "./WorkTodo";
 import { WorkHelpers } from "./WorkHelpers";
 import { WorkSteps } from "./WorkSteps";
-import { NotePage, StepPage } from "./StepPage";
+import { NotePage, StepPage, StepsPage } from "./StepPage";
 import { SideJobs } from "./SideJobs";
 import { SideJobPage } from "./SideJobPage";
 
@@ -126,8 +126,10 @@ export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { p
   const helpers = helperRows(data.helpers, data.now);
   const activity = page.kind === "step" ? data.activities.find(item => item.id === page.activityId) : undefined;
   const note = page.kind === "step" ? data.notes?.find(item => item.id === page.activityId) : undefined;
+  const fold = page.kind === "step" ? steps.rows.find(row => row.id === page.activityId && row.stepIds.length > 1) : undefined;
+  const folded = fold ? data.activities.filter(item => fold.stepIds.includes(item.id)) : [];
   const job = page.kind === "side-job" ? [...sideJobs.running, ...sideJobs.finished].find(card => card.id === page.jobId) : undefined;
-  const pushedTitle = page.kind === "step" ? (note ? note.title : activity ? stepDetail(activity).title : "") : page.kind === "side-job" ? job?.title : undefined;
+  const pushedTitle = page.kind === "step" ? (note ? note.title : fold ? fold.label : activity ? stepDetail(activity).title : "") : page.kind === "side-job" ? job?.title : undefined;
   const title = panelTitle(page, botName, pushedTitle, data.working);
   const back = workPanelCanGoBack();
   const sections = page.kind === "work" ? [todo.length > 0, helpers.length > 0, true].filter(Boolean).length : 0;
@@ -151,7 +153,7 @@ export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { p
           </>
         )}
         {page.kind === "side-jobs" && <SideJobs running={sideJobs.running} finished={sideJobs.finished} onOpen={card => openWorkPanel({ kind: "side-job", threadId: page.threadId, jobId: card.id })} />}
-        {page.kind === "step" && (note ? <NotePage note={note} /> : <StepPage activity={activity} />)}
+        {page.kind === "step" && (note ? <NotePage note={note} /> : fold ? <StepsPage activities={folded} now={data.now} /> : <StepPage activity={activity} />)}
         {page.kind === "side-job" && <SideJobPage key={page.jobId} card={job} botName={botName} now={data.now} onStop={actions.stopJob} />}
       </div>
     </aside>

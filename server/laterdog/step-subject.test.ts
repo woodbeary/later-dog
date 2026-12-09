@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stepSubject } from "./step-subject.ts";
+import { stepOnMac, stepOutcome, stepSubject } from "./step-subject.ts";
 
 describe("what a step is about", () => {
   it.each([
@@ -92,7 +92,7 @@ describe("what a step is about", () => {
   it("has no subject for anything else or for input it cannot read", () => {
     expect(stepSubject("TodoWrite", { todos: [] })).toBeUndefined();
     expect(stepSubject("coordinate_bots", { message: "Check the menu", description: "Ask Otis" })).toBeUndefined();
-    expect(stepSubject("mcp__agents__shared_computer", { action: "read_file", path: "notes.md" })).toBeUndefined();
+    expect(stepSubject("mcp__agents__shared_computer", { action: "computer_call", path: "notes.md" })).toBeUndefined();
     expect(stepSubject("WebFetch", { url: "not a link" })).toBeUndefined();
     expect(stepSubject("Read", { file_path: "/srv/shop/" })).toBeUndefined();
     expect(stepSubject("Read", undefined)).toBeUndefined();
@@ -110,5 +110,47 @@ describe("what a step is about", () => {
     const description = "Run the order form tests again ".repeat(10).slice(0, 300);
     expect(description).toHaveLength(300);
     expect(stepSubject("Bash", { description })).toBe(description.slice(0, 120));
+  });
+});
+
+describe("what kind of step a call is", () => {
+  it.each([
+    ["mcp__agents__folder", { action: "list", path: "menus" }, "list"],
+    ["mcp__agents__folder", { action: "read", path: "menus/spring.md" }, "read"],
+    ["mcp__agents__folder", { action: "search", pattern: "pickup" }, "search"],
+    ["mcp__agents__folder", { action: "write", path: "menus/spring.md" }, "wrote"],
+    ["mcp__agents__folder", { action: "edit", path: "menus/spring.md" }, "edit"],
+    ["mcp__agents__folder", { action: "delete", path: "menus/old.md" }, "delete"],
+    ["mcp__agents__folder", {}, "files"],
+    ["mcp__agents__shared_computer", { action: "run_command", command: "ls" }, "command"],
+    ["mcp__agents__shared_computer", { action: "command_output", command_id: "c1" }, "check"],
+    ["mcp__agents__shared_computer", { action: "read_file", path: "notes.txt" }, "read"],
+    ["mcp__agents__shared_computer", { action: "list_files", path: "Desktop" }, "list"],
+    ["mcp__agents__shared_computer", { action: "computer_call", tool: "screenshot" }, "computer"],
+    ["mcp__agents__shared_computer", { action: "toString" }, "computer"],
+    ["mcp__agents__run_on_computer", { command: "ls", computer: "mac" }, "command"],
+    ["mcp__agents__run_on_computer", { command: "ls" }, "cloud"],
+    ["Bash", { command: "ls" }, "command"],
+  ])("reads %s with %j as %s", (tool, input, outcome) => {
+    expect(stepOutcome(tool, input)).toBe(outcome);
+  });
+
+  it("knows a step ran on the person's Mac from the tool, or from a command sent to the Mac", () => {
+    expect(stepOnMac("mcp__agents__shared_computer", { action: "read_file" })).toBe(true);
+    expect(stepOnMac("mac_read_file", {})).toBe(true);
+    expect(stepOnMac("mcp__agents__run_on_computer", { computer: "mac", command: "ls" })).toBe(true);
+    expect(stepOnMac("mcp__agents__run_on_computer", { computer: "cloud", command: "ls" })).toBe(false);
+    expect(stepOnMac("Bash", { command: "ls" })).toBe(false);
+  });
+
+  it("names the file a step on the Mac works on, by its action", () => {
+    expect(stepSubject("mcp__agents__shared_computer", { action: "read_file", path: "notes.md" })).toBe("notes");
+    expect(stepSubject("mcp__agents__shared_computer", { action: "edit_file", path: "~/shop/OrderForm.tsx" })).toBe("order form");
+  });
+
+  it("names the folder a step looked in", () => {
+    expect(stepSubject("mcp__agents__folder", { action: "list", path: "menus/spring" }, "list")).toBe("spring");
+    expect(stepSubject("LS", { path: "/srv/shop/src/components/" })).toBeUndefined();
+    expect(stepSubject("LS", { path: "/srv/shop/src/components" })).toBe("components");
   });
 });

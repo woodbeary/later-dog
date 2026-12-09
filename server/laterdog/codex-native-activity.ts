@@ -1,7 +1,7 @@
-import type { NativeActor, NativeActorState, NativeActivity, NativeActivityKind, NativeObservation } from "../../shared/native-runs.ts";
+import type { NativeActor, NativeActorState, NativeActivity, NativeActivityKind, NativeObservation, NativeStepOutcome } from "../../shared/native-runs.ts";
 import type { PlanItem } from "../../shared/dog-plan.ts";
 import { codexPlanSteps } from "./dog-plan.ts";
-import { changedFileSubject, stepSubject } from "./step-subject.ts";
+import { changedFileSubject, stepOnMac, stepOutcome, stepSubject } from "./step-subject.ts";
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {};
@@ -17,6 +17,8 @@ const lines = (value: unknown) => Array.isArray(value) ? value.filter((part): pa
 
 interface OwnedThread { actor: NativeActor; retiredTurns: Set<string>; generation: number }
 export type CodexActorTarget = Pick<NativeActor, "id" | "nativeThreadId" | "nativeTurnId" | "generation">;
+
+const ITEM_OUTCOMES: ReadonlyMap<string, NativeStepOutcome> = new Map([["commandExecution", "command"], ["fileChange", "edit"], ["collabAgentToolCall", "help"], ["collabToolCall", "help"], ["sleep", "quiet"]]);
 
 export class CodexNativeActivity {
   private rootThread?: string;
@@ -200,7 +202,7 @@ export class CodexNativeActivity {
       return;
     }
     if (method === "item/commandExecution/terminalInteraction" && itemId) {
-      this.activity(actor, `${itemId}:stdin:${++this.sequence}`, "tool", "Terminal input", "done", { input: text(p.stdin) });
+      this.activity(actor, `${itemId}:stdin:${++this.sequence}`, "tool", "Terminal input", "done", { outcome: "check", input: text(p.stdin) });
       return;
     }
     if (method === "hook/started" || method === "hook/completed") {
@@ -270,9 +272,12 @@ export class CodexNativeActivity {
       return [{ title: text(result.title) ?? url, url: url.slice(0, 4000) }];
     }).slice(0, 50);
     const label = type === "commandExecution" ? text(item.command) ?? "Command" : type === "webSearch" ? text(item.query) ?? "Web search" : text(item.tool) ?? ({ agentMessage: "Message", reasoning: "Reasoning", plan: "Plan", contextCompaction: "Context compaction", fileChange: "File changes", hookPrompt: "Hook context" } as Record<string, string>)[type] ?? `Native ${type}`;
-    const subject = type === "fileChange" ? changedFileSubject(item.changes) : type === "webSearch" ? stepSubject("web_search", { query: item.query })
-      : type === "mcpToolCall" || type === "dynamicToolCall" ? stepSubject(string(item.tool) ?? "", item.arguments) : undefined;
-    const detail: Partial<NativeActivity> = { subject, input: type === "webSearch" ? printable(item.action) : type === "commandExecution" ? text(item.command) : printable(item.arguments ?? item.prompt),
+    const called = type === "mcpToolCall" || type === "dynamicToolCall" ? string(item.tool) ?? "" : null;
+    const openedPage = type === "webSearch" && typeof action.url === "string";
+    const outcome = called !== null ? stepOutcome(called, item.arguments) : type === "webSearch" ? (openedPage ? "page" : "web") : ITEM_OUTCOMES.get(type);
+    const subject = type === "fileChange" ? changedFileSubject(item.changes) : type === "webSearch" ? (openedPage ? stepSubject("web_fetch", { url: action.url }) : stepSubject("web_search", { query: item.query }))
+      : called !== null ? stepSubject(called, item.arguments, outcome) : undefined;
+    const detail: Partial<NativeActivity> = { outcome, ...(called !== null && stepOnMac(called, item.arguments) ? { onMac: true } : {}), subject, input: type === "webSearch" ? printable(item.action) : type === "commandExecution" ? text(item.command) : printable(item.arguments ?? item.prompt),
       output: type === "commandExecution" ? text(item.aggregatedOutput) : type === "webSearch" ? printable(item.results ?? item.action) : type === "imageGeneration" ? printable(item.failure ?? item.savedPath ?? item.revisedPrompt) : printable(item.error ?? item.result ?? item.contentItems ?? item.output ?? item.changes),
       text: text(item.text) ?? text(lines(item.summary) || lines(item.content)) ?? (type === "hookPrompt" && Array.isArray(item.fragments) ? text(item.fragments.map(value => text(record(value).text)).filter(Boolean).join("\n")) : undefined), ...(links.length ? { links } : {}) };
     this.activity(actor, id, kind, label, state, detail);

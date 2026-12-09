@@ -1,5 +1,6 @@
 export type NativeActorState = "running" | "waiting" | "paused" | "done" | "failed" | "stopped";
 export type NativeActivityKind = "tool" | "search" | "reasoning" | "message" | "plan" | "hook" | "compaction" | "request" | "notice";
+export type NativeStepOutcome = "edit" | "command" | "check" | "cloud" | "read" | "wrote" | "list" | "files" | "search" | "chats" | "web" | "page" | "open" | "screen" | "computer" | "team" | "phone" | "delete" | "dog" | "note" | "help" | "plan" | "quiet" | "tool";
 
 export interface NativeHelperNote {
   text: string;
@@ -35,6 +36,8 @@ export interface NativeActivity {
   actorId: string;
   kind: NativeActivityKind;
   label: string;
+  outcome?: NativeStepOutcome;
+  onMac?: boolean;
   subject?: string;
   state: NativeActorState;
   startedAt: number;
@@ -74,7 +77,7 @@ export interface NativeRun {
   truncated?: boolean;
   nativeActivity?: boolean;
   nativeParentActivity?: boolean;
-  currentActivity?: Pick<NativeActivity, "id" | "actorId" | "kind" | "label" | "state"> & Partial<Pick<NativeActivity, "startedAt">>;
+  currentActivity?: Pick<NativeActivity, "id" | "actorId" | "kind" | "label" | "state"> & Partial<Pick<NativeActivity, "startedAt" | "outcome">>;
 }
 
 export interface NativeRunDetail {

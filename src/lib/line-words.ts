@@ -1,5 +1,5 @@
 import type { NativeActivity, NativeRun } from "../../shared/native-runs";
-import { outcomeKindOfTool, type ActivityKind, type LiveStep, type OutcomeKind } from "../../shared/step-words";
+import { activityOutcome, outcomeKindOfTool, type ActivityKind, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 
 export type LineKind = ActivityKind | "chats" | "phone" | "dog" | "note" | "helping" | "planning" | "compacting";
 
@@ -28,9 +28,9 @@ export const LINE_WORDS: Readonly<Record<LineKind, string>> = {
 
 const TOOL_KINDS: Readonly<Record<OutcomeKind, LineKind>> = {
   edit: "editing", delete: "editing", wrote: "writing", command: "running", check: "running", cloud: "running",
-  read: "reading", search: "searching", chats: "chats", web: "web", page: "page", open: "page",
+  read: "reading", list: "searching", files: "reading", search: "searching", chats: "chats", web: "web", page: "page", open: "page",
   screen: "screen", computer: "computer", team: "team", phone: "phone", dog: "dog", note: "note",
-  help: "helping", plan: "planning", tool: "working",
+  help: "helping", plan: "planning", quiet: "thinking", tool: "working",
 };
 
 export const BUSY_WORDS = {
@@ -42,12 +42,12 @@ export function toolLineKind(toolName: string): LineKind {
   return TOOL_KINDS[outcomeKindOfTool(toolName)];
 }
 
-export function activityLineKind(activity: Pick<NativeActivity, "kind" | "label">): LineKind {
+export function activityLineKind(activity: Pick<NativeActivity, "kind" | "label" | "outcome">): LineKind {
   switch (activity.kind) {
     case "reasoning": return "thinking";
     case "message": return "replying";
-    case "tool": return toolLineKind(activity.label);
-    case "search": return outcomeKindOfTool(activity.label) === "page" ? "page" : "web";
+    case "tool": return TOOL_KINDS[activityOutcome(activity)];
+    case "search": return activityOutcome(activity) === "page" ? "page" : "web";
     case "plan": return "planning";
     case "compaction": return "compacting";
     default: return "working";
