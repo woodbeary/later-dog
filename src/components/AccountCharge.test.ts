@@ -2,7 +2,7 @@
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { backAt, rechargeProgress, RechargeLine, recharging, RestCharge, restNeedsSignIn, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
+import { backAt, rechargeProgress, RechargeLine, recharging, RestCharge, restNeedsSignIn, restSummary, SignInMark, SleepingDog, usageLeft } from "./AccountCharge";
 import { AccountCharge, AccountChargeColumns } from "./AccountBattery";
 
 const NOW = Date.UTC(2026, 9, 9, 12);
@@ -92,6 +92,18 @@ describe("the sleeping dog", () => {
     expect(dog.className).toContain("dog-snooze");
     expect(dog.style.width).toBe("20px");
     expect(dog.textContent).toBe("");
+  });
+});
+
+describe("the sign-in key", () => {
+  it("draws the key at the size its place asks for, in the tone it is given, and grey and small by default", () => {
+    const composer = mount(createElement(SignInMark, { size: 20, glyph: 18, className: "text-ink" })).firstElementChild!;
+    expect(composer.querySelector("svg")!.getAttribute("width")).toBe("18");
+    expect(composer.getAttribute("class")).toMatch(/(^|\s)text-ink(\s|$)/);
+    expect(composer.getAttribute("class")).not.toContain("text-ink-secondary");
+    const quiet = mount(createElement(SignInMark, { size: 20 })).firstElementChild!;
+    expect(quiet.querySelector("svg")!.getAttribute("width")).toBe("14");
+    expect(quiet.getAttribute("class")).toContain("text-ink-secondary");
   });
 });
 

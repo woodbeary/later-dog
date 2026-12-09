@@ -88,10 +88,12 @@ export function RechargeLine({ progress, className }: { progress: number | null;
   );
 }
 
-export function SignInMark({ size = 16, className }: { size?: number; className?: string }) {
+export const COMPOSER_KEY = { size: 20, glyph: 18 } as const;
+
+export function SignInMark({ size = 16, glyph = Math.round(size * 0.72), className }: { size?: number; glyph?: number; className?: string }) {
   return (
     <span data-sign-in-mark="" aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center text-ink-secondary", className)} style={{ width: size, height: size }}>
-      <KeyRound size={Math.round(size * 0.72)} strokeWidth={2} />
+      <KeyRound size={glyph} strokeWidth={2} />
     </span>
   );
 }
