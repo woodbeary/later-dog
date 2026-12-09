@@ -289,6 +289,7 @@ import {
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
+import { ControlNotes } from "./laterdog/control-note.ts";
 import { augmentedPath, findCliCandidates, resetPathCache } from "./env-path.ts";
 import { registerEnginesBinDir } from "./engine-install.ts";
 import { registerNativeBinDir } from "./laterdog/native-install.ts";
@@ -3970,7 +3971,8 @@ const deviceApprovals = new DeviceApprovalWatcher({
   alive: approvalPlace.alive,
   settle: (wait, endedBy) => endDeviceApproval(wait.botId, wait.threadId, wait.messageId, endedBy),
 });
-const computerControl = new ComputerControl((key, snapshot) => {
+const controlNotes = new ControlNotes();
+const computerControl = new ComputerControl((key, snapshot, ended) => {
   if (!key.startsWith(teamComputerOwner(""))) {
     const botId = key;
     computerControlRevision.set(botId, (computerControlRevision.get(botId) ?? 0) + 1);
@@ -3979,7 +3981,9 @@ const computerControl = new ComputerControl((key, snapshot) => {
     }
     broadcast({ kind: "computer-control", botId, held: snapshot.held, helpReason: snapshot.helpReason });
   }
+  const carded = new Set(takeoverWaits.waiting(key).map((wait) => wait.threadId));
   settleTakeoverWaits(key, snapshot);
+  if (ended) for (const note of controlNotes.ended(key, ended, (threadId) => carded.has(threadId))) queueMicrotask(() => dispatchTakeoverResume(note));
 });
 const controlLeaseIdSchema = z.string().min(16).max(120).regex(/^[A-Za-z0-9_-]+$/);
 const routineRequestSourceSchema = {
@@ -7621,6 +7625,7 @@ const localVmIdles = new Map<string, LocalVmIdleTimer>();
 async function computerCallGate(internalCapability: InternalCapability) {
   const botId = internalCapability.botId;
   const snapshot = botComputerControlSnapshot(botId, internalCapability.teamComputerId);
+  if (snapshot.held) controlNotes.refused(computerControl.snapshot(botId).held || !internalCapability.teamComputerId ? botId : teamComputerOwner(internalCapability.teamComputerId), snapshot.heldSinceMs, botId, internalCapability.threadId);
   const slot = autoVmClaims.get(internalCapability.threadId);
   const lazyClaim = slot && slot.owner.generation === internalCapability.generation ? slot : undefined;
   const waitMs = snapshot.held ? null : lazyClaimWaitMs(lazyClaim, LAZY_VM_CLAIM_GRACE_MS);
@@ -14616,6 +14621,7 @@ function settleTakeoverWaits(key: string, snapshot: { held: boolean; helpReason:
 }
 
 function endTakeover(wait: TakeoverWait, outcome: "done" | "skipped" | "replied", controlKey: string): TakeoverRequestCardData | null {
+  controlNotes.drop(wait.threadId);
   const card = takeoverCards.read(wait);
   const next = card && finishTakeover(card, outcome, { leased: computerControl.leased(controlKey) });
   if (!card || !next) return null;

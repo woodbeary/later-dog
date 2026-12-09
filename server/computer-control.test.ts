@@ -214,3 +214,20 @@ describe("computer control", () => {
     expect(control.ownsLease("bot", "lease-aaaaaaaaaaaaaa")).toBe(false);
   });
 });
+
+describe("when the person lets go of the screen", () => {
+  it("hands on how long they held it, for a plain release and a lease", () => {
+    let clock = 1_000;
+    const ended: unknown[] = [];
+    const control = new ComputerControl((_botId, _snapshot, span) => { if (span) ended.push(span); }, () => clock);
+    control.take("b1");
+    clock = 61_000;
+    control.release("b1");
+    control.acquireLease("b2", "5b6bbbd2-b88b-4c50-a748-ec87f332662f");
+    clock = 90_000;
+    control.releaseLease("b2", "5b6bbbd2-b88b-4c50-a748-ec87f332662f");
+    control.requestHelp("b3", "sign in");
+    control.release("b3");
+    expect(ended).toEqual([{ fromMs: 1_000, toMs: 61_000 }, { fromMs: 61_000, toMs: 90_000 }]);
+  });
+});
