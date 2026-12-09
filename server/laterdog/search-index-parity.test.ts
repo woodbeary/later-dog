@@ -65,11 +65,23 @@ const client = {
   stats: () => up(() => index.stats()),
 };
 const ROOM = "room-ab";
+const reads = { slow: false, now: 0, most: 0 };
+const readSlowly: typeof readForIndex = async (queries) => {
+  if (!reads.slow) return readForIndex(queries);
+  reads.now += 1;
+  reads.most = Math.max(reads.most, reads.now);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return await readForIndex(queries);
+  } finally {
+    reads.now -= 1;
+  }
+};
 const owners = (chat: string) => (chat === ROOM ? ["dog-a", "dog-b"] : [chat.replace(/-(main|task)$/, "")]);
 const wiring = new SearchIndexWiring({
   client,
   outbox: indexOutbox,
-  read: readForIndex,
+  read: readSlowly,
   coverage: {
     read: () => indexCoverageTable.read("h-test"),
     add: (chat, targets) => indexCoverageTable.add("h-test", chat, targets),
@@ -132,6 +144,7 @@ describe("the feed and backfill", () => {
 
 describe("shadow reads", () => {
   it("find no difference in data between the home's database and the dog shards, only rank order", async () => {
+    reads.slow = true;
     for (const query of queries) {
       for (const dog of DOGS) {
         const chats = [`${dog}-main`, `${dog}-task`, ...(dog === "dog-c" ? [] : [ROOM])];
@@ -144,6 +157,8 @@ describe("shadow reads", () => {
     }
     await wiring.recent({ dog: "dog-a", chats: ["dog-a-main", ROOM], limit: 12, range: {} }, async () => recentMessages(["dog-a-main", ROOM], {}, 12));
     await wiring.settled();
+    reads.slow = false;
+    expect(reads.most).toBe(1);
     const { shadow } = wiring.status();
     expect(shadow.samples).toEqual([]);
     expect(shadow.mismatch).toBe(0);

@@ -135,6 +135,7 @@ export class SearchIndexWiring {
   private seq = 0;
   private unindexable = 0;
   private readonly checks = new Set<Promise<void>>();
+  private shadowLane: Promise<void> = Promise.resolve();
   private readonly deps: SearchIndexWiringDeps;
 
   constructor(deps: SearchIndexWiringDeps) {
@@ -505,7 +506,7 @@ export class SearchIndexWiring {
     }
     const window = this.window(chats);
     const answer = await local();
-    if (this.modeNow === "shadow") this.check(this.compareMemory(ask, target, chats, answer, remote, window));
+    if (this.modeNow === "shadow") this.check(() => this.compareMemory(ask, target, chats, answer, remote, window));
     return answer;
   }
 
@@ -520,7 +521,7 @@ export class SearchIndexWiring {
     }
     const window = this.window(chats);
     const answer = await local();
-    if (this.modeNow === "shadow") this.check(this.compareMessages(op, target, chats, answer, remote, limit, window));
+    if (this.modeNow === "shadow") this.check(() => this.compareMessages(op, target, chats, answer, remote, limit, window));
     return answer;
   }
 
@@ -629,9 +630,13 @@ export class SearchIndexWiring {
     this.deps.log(`search-index: shadow prompt for ${dog} read ${parts.join(" and ")} from the dog's folder on the main thread`);
   }
 
-  private check(work: Promise<void>): void {
-    this.checks.add(work);
-    void work.finally(() => this.checks.delete(work));
+  private check(work: () => Promise<void>): void {
+    const run = this.shadowLane.then(work).catch((error: unknown) => {
+      this.deps.log(`search-index: shadow check failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    this.shadowLane = run;
+    this.checks.add(run);
+    void run.finally(() => this.checks.delete(run));
   }
 
   async settled(): Promise<void> {
