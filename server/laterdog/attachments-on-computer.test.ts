@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -99,10 +100,99 @@ describe("an attachment read from the computer side", () => {
 
     const again = JSON.parse((await exec(`wc -c < ~/attachments/${NAME}`)).content[0]!.text);
     expect(again.stdout.trim()).toBe("16");
-    expect(computer.writes).toEqual([`attachments/${NAME}`]);
+    expect(computer.writes).toEqual([`attachments/.parts/${NAME}.0000`]);
+    expect(readdirSync(join(remote, "attachments", ".parts"))).toEqual([]);
 
     await exec(`cat ${join(attachments, OTHER)}`);
-    expect(computer.writes).toEqual([`attachments/${NAME}`]);
+    expect(computer.writes).toEqual([`attachments/.parts/${NAME}.0000`]);
     expect(existsSync(join(remote, "attachments", OTHER))).toBe(false);
+  });
+
+  it.each([
+    ["one byte over a part", 4 * 1024 + 1],
+    ["exactly three parts", 3 * 4 * 1024],
+    ["many parts", 10 * 4 * 1024 + 7],
+  ])("carries an attachment bigger than one write in parts and joins it on the computer (%s)", async (_case, size) => {
+    const name = `${randomUUID()}.zip`;
+    const source = join(attachments, name);
+    const bytes = randomBytes(size);
+    writeFileSync(source, bytes);
+    const writeLimit = 5 * 1024;
+    const capped: AttachmentComputer & { writes: Array<{ path: string; bytes: number }> } = {
+      computerId: `cmp_capped_${size}`,
+      writes: [],
+      exec: (command) => bash(command),
+      write: async (path, written) => {
+        if (written.byteLength > writeLimit) throw new Error(`Files are limited to ${writeLimit} bytes.`);
+        capped.writes.push({ path, bytes: written.byteLength });
+        mkdirSync(dirname(join(remote, path)), { recursive: true });
+        writeFileSync(join(remote, path), written);
+      },
+    };
+    const carry = createAttachmentCarrier({ partBytes: 4 * 1024 });
+    const messages = [{ role: "user", text: `<attached-file path="${source}" name="Research.zip" />`, attachments: [{ path: source }] }];
+    const chat = { owned: (asked: string) => chatAttachmentPath(join(attachments, asked), attachments, messages), computer: async () => capped };
+
+    const command = await carry(`unzip -l ${source}`, chat);
+
+    expect(command).toBe(`unzip -l ${join(remote, "attachments", name)}`);
+    expect(readFileSync(join(remote, "attachments", name)).equals(bytes)).toBe(true);
+    expect(capped.writes.length).toBe(Math.ceil(size / (4 * 1024)));
+    expect(capped.writes.every((write) => write.bytes <= 4 * 1024)).toBe(true);
+    expect(readdirSync(join(remote, "attachments")).filter((entry) => entry !== name && entry.startsWith(name.slice(0, 8)))).toEqual([]);
+    expect(existsSync(join(remote, "attachments", ".parts")) ? readdirSync(join(remote, "attachments", ".parts")) : []).toEqual([]);
+
+    await carry(`unzip -l ${source}`, chat);
+    expect(capped.writes.length).toBe(Math.ceil(size / (4 * 1024)));
+  });
+
+  it("copies an attachment once when two commands name it at the same time", async () => {
+    const name = `${randomUUID()}.zip`;
+    const source = join(attachments, name);
+    const bytes = randomBytes(9 * 1024);
+    writeFileSync(source, bytes);
+    const slow: AttachmentComputer & { writes: string[] } = {
+      computerId: "cmp_slow",
+      writes: [],
+      exec: (command) => bash(command),
+      write: async (path, written) => {
+        slow.writes.push(path);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        mkdirSync(dirname(join(remote, path)), { recursive: true });
+        writeFileSync(join(remote, path), written);
+      },
+    };
+    const carry = createAttachmentCarrier({ partBytes: 4 * 1024 });
+    const messages = [{ role: "user", text: `<attached-file path="${source}" name="Research.zip" />`, attachments: [{ path: source }] }];
+    const chat = { owned: (asked: string) => chatAttachmentPath(join(attachments, asked), attachments, messages), computer: async () => slow };
+
+    const both = await Promise.all([carry(`unzip -l ${source}`, chat), carry(`du -b ${source}`, chat)]);
+
+    expect(both).toEqual([`unzip -l ${join(remote, "attachments", name)}`, `du -b ${join(remote, "attachments", name)}`]);
+    expect(slow.writes.length).toBe(3);
+    expect(readFileSync(join(remote, "attachments", name)).equals(bytes)).toBe(true);
+  });
+
+  it("refuses a carried attachment that did not arrive whole, and leaves no copy behind", async () => {
+    const name = `${randomUUID()}.zip`;
+    const source = join(attachments, name);
+    writeFileSync(source, randomBytes(9 * 1024));
+    let dropped = false;
+    const lossy: AttachmentComputer = {
+      computerId: "cmp_lossy",
+      exec: (command) => bash(command),
+      write: async (path, written) => {
+        mkdirSync(dirname(join(remote, path)), { recursive: true });
+        writeFileSync(join(remote, path), dropped ? written : written.subarray(1));
+        dropped = true;
+      },
+    };
+    const carry = createAttachmentCarrier({ partBytes: 4 * 1024 });
+    const messages = [{ role: "user", text: `<attached-file path="${source}" name="Research.zip" />`, attachments: [{ path: source }] }];
+    const chat = { owned: (asked: string) => chatAttachmentPath(join(attachments, asked), attachments, messages), computer: async () => lossy };
+
+    await expect(carry(`unzip -l ${source}`, chat)).rejects.toThrow("The attached file did not arrive whole on the cloud computer, so nothing was run");
+    expect(existsSync(join(remote, "attachments", name))).toBe(false);
+    expect(existsSync(join(remote, "attachments", ".parts")) ? readdirSync(join(remote, "attachments", ".parts")).filter((entry) => entry.startsWith(name)) : []).toEqual([]);
   });
 });
