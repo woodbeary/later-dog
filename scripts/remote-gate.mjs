@@ -13,7 +13,13 @@ export const MACHINE_SHAPE = { vcpu: 4, memoryGib: 12, diskGb: 20 };
 export const PRICES = { vcpuSecond: 0.00002, memoryGibSecond: 0.0000025, diskGbSecond: 0.00000007 };
 export const PUBLIC_REPOSITORY = "https://github.com/woodbeary/later-dog.git";
 export const MERGE_IDENTITY = { name: "later.dog gate", email: "gate@later.dog" };
-export const POLL_MS = 15_000;
+export const POLL_MS = 30_000;
+export const BOOT_POLL_MS = 10_000;
+export const QUEUE_POLL_MIN_MS = 10_000;
+export const LEASE_RENEW_MS = 45_000;
+export const PATIENCE_MS = 50_000;
+export const TICKET_REQUEST_PATIENCE_MS = 5 * 60_000;
+export const RETRY_STEP_MS = 5_000;
 export const BOOT_TIMEOUT_MS = 10 * 60_000;
 export const PART_TIMEOUT_MS = 3 * 60 * 60_000;
 export const RESULTS_FILE = "results.json";
@@ -166,26 +172,52 @@ export function apiFrom(home = homedir(), env = process.env) {
   return { base: base.replace(/\/+$/, ""), key: readFileSync(keyFile, "utf8").trim() };
 }
 
-export function client(api, fetcher = fetch) {
-  return async function call(method, path, { body, wait = 60_000, raw = false } = {}) {
+export function retryAfterMs(header, attempt) {
+  const seconds = Number(header);
+  if (header !== null && header !== undefined && header !== "" && Number.isFinite(seconds) && seconds >= 0) return Math.max(1_000, seconds * 1000);
+  return RETRY_STEP_MS * attempt;
+}
+
+export function client(api, fetcher = fetch, { sleep = pause, now = Date.now, onWait = () => {} } = {}) {
+  return async function call(method, path, { body, wait = 60_000, raw = false, patient = false, patience = PATIENCE_MS, waiting = onWait } = {}) {
     const headers = { authorization: `Bearer ${api.key}`, "laterdog-line": GATE_LINE };
     if (body !== undefined) headers["content-type"] = "application/json";
+    const until = now() + patience;
+    const holdOn = async (attempt, delay, why) => {
+      const wait = Math.min(delay, Math.max(0, until - now()));
+      waiting(`${why}, asking again in ${Math.round(wait / 1000)} s`);
+      await sleep(wait);
+    };
     for (let attempt = 1; ; attempt++) {
+      let response;
       try {
-        const response = await fetcher(`${api.base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(wait) });
-        if (raw) return { status: response.status, value: response.ok ? Buffer.from(await response.arrayBuffer()) : null };
-        const text = await response.text();
-        let value = null;
-        try { value = text ? JSON.parse(text) : null; } catch { value = { raw: text }; }
-        if (response.status >= 500 && attempt < 4) throw new Error(`${response.status} ${value?.error?.message ?? text.slice(0, 200)}`);
-        return { status: response.status, value };
+        response = await fetcher(`${api.base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(wait) });
       } catch (error) {
-        if (attempt >= 4) throw error;
-        await new Promise((done) => setTimeout(done, 2000 * attempt));
+        if (patient ? now() >= until : attempt >= 4) throw error;
+        await holdOn(attempt, patient ? RETRY_STEP_MS * attempt : 2000 * attempt, `the computers service did not answer (${error.message})`);
+        continue;
       }
+      const busy = response.status === 429;
+      const broken = response.status >= 500;
+      if ((busy || (broken && patient)) && now() < until) {
+        await response.body?.cancel();
+        await holdOn(attempt, retryAfterMs(response.headers.get("retry-after"), attempt), busy ? "the task line is busy" : `the computers service answered ${response.status}`);
+        continue;
+      }
+      if (raw) return { status: response.status, value: response.ok ? Buffer.from(await response.arrayBuffer()) : null };
+      const text = await response.text();
+      let value = null;
+      try { value = text ? JSON.parse(text) : null; } catch { value = { raw: text }; }
+      if (broken && !patient && attempt < 4) {
+        await holdOn(attempt, 2000 * attempt, `the computers service answered ${response.status}`);
+        continue;
+      }
+      return { status: response.status, value };
     }
   };
 }
+
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function git(...args) {
   const out = spawnSync("git", args, { encoding: "utf8" });
@@ -202,15 +234,12 @@ export function resolveCommit(repository, target) {
   return { sha };
 }
 
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-
 export async function runRemote(argv, { log = console.log, now = Date.now } = {}) {
   const parsed = parseRemoteArgs(argv);
   if (parsed.error) return { code: 2, message: `merge gate: ${parsed.error}` };
   const { options } = parsed;
   const api = apiFrom();
   if (api.error) return { code: 2, message: `merge gate: ${api.error}` };
-  const call = client(api);
   const head = resolveCommit(options.repository, options.target);
   if (head.error) return { code: 2, message: `merge gate: ${head.error}` };
   const main = resolveCommit(options.repository, "main");
@@ -224,6 +253,7 @@ export async function runRemote(argv, { log = console.log, now = Date.now } = {}
     log(line);
     transcript.write(`${line}\n`);
   };
+  const call = client(api, fetch, { onWait: say });
   const noBrowser = process.env.LATERDOG_GATE_NO_BROWSER === "1";
   const unavailable = (process.env.LATERDOG_GATE_UNAVAILABLE ?? "").split(",").map((name) => name.trim()).filter(Boolean);
   const plan = planParts(gateSteps(), options.machines);
@@ -273,6 +303,35 @@ export async function releasePart(part, call) {
   if (machine) await call("POST", `/computers/${machine}/sleep`, { wait: 120_000 }).catch(() => undefined);
 }
 
+export async function waitForTicket(part, { call, say, now = Date.now, sleep = pause }) {
+  const tag = `[part ${part.part}]`;
+  const waiting = (line) => say(`${tag} ${line}`);
+  const taken = await call("POST", "/task-line/tickets", { body: { key: part.thread, thread: part.thread, size: MACHINE_SIZE, class: "task" }, patient: true, patience: TICKET_REQUEST_PATIENCE_MS, waiting });
+  if (taken.status >= 300 || !taken.value?.ticket) return { problem: `could not get a machine: ${taken.value?.error?.message ?? `HTTP ${taken.status}`}` };
+  let ticket = taken.value.ticket;
+  part.ticket = ticket.id;
+  while (ticket.state === "queued") {
+    say(`${tag} waiting for a machine, place ${ticket.place}`);
+    const askedAt = now();
+    const polled = await call("GET", `/task-line/tickets/${ticket.id}?wait=20`, { patient: true, waiting });
+    if (!polled.value?.ticket) return { problem: `its ticket was lost: HTTP ${polled.status}` };
+    ticket = polled.value.ticket;
+    const early = QUEUE_POLL_MIN_MS - (now() - askedAt);
+    if (ticket.state === "queued" && early > 0) await sleep(early);
+  }
+  if (ticket.state !== "admitted") return { problem: `its ticket ended ${ticket.state}` };
+  return ticket;
+}
+
+function leaseRenewer(part, call, now) {
+  let renewedAt = now();
+  return async () => {
+    if (now() - renewedAt < LEASE_RENEW_MS) return;
+    renewedAt = now();
+    await call("GET", `/task-line/tickets/${part.ticket}`).catch(() => undefined);
+  };
+}
+
 async function drivePart(part, { call, say, script, logs, now }) {
   const download = async (machine, path) => (await call("GET", `/computers/${machine}/files?path=${encodeURIComponent(path)}`, { raw: true, wait: 300_000 }).catch(() => ({ value: null }))).value;
   const tag = `[part ${part.part}]`;
@@ -282,33 +341,25 @@ async function drivePart(part, { call, say, script, logs, now }) {
     part.done = true;
     say(`${tag} ${problem}`);
   };
-  const taken = await call("POST", "/task-line/tickets", { body: { key: part.thread, thread: part.thread, size: MACHINE_SIZE, class: "task" } });
-  if (taken.status >= 300 || !taken.value?.ticket) return fail(`could not get a machine: ${taken.value?.error?.message ?? `HTTP ${taken.status}`}`);
-  let ticket = taken.value.ticket;
-  part.ticket = ticket.id;
-  while (ticket.state === "queued") {
-    say(`${tag} waiting for a machine, place ${ticket.place}`);
-    const polled = await call("GET", `/task-line/tickets/${ticket.id}?wait=20`);
-    if (!polled.value?.ticket) return fail(`its ticket was lost: HTTP ${polled.status}`);
-    ticket = polled.value.ticket;
-  }
-  if (ticket.state !== "admitted") return fail(`its ticket ended ${ticket.state}`);
+  const ticket = await waitForTicket(part, { call, say, now });
+  if (ticket.problem) return fail(ticket.problem);
   part.machine = ticket.machine.id;
   part.machineId = part.machine;
   const askedAt = now();
   part.askedAt = askedAt;
+  const renew = leaseRenewer(part, call, now);
   for (;;) {
-    const seen = await call("GET", `/computers/${part.machine}`);
+    const seen = await call("GET", `/computers/${part.machine}`, { waiting: (line) => say(`${tag} ${line}`) });
     const state = seen.value?.computer?.state;
     if (state === "running") break;
     if (state === "error") return fail(`machine ${part.machine} failed to start: ${seen.value.computer.error ?? "error"}`);
     if (now() - askedAt > BOOT_TIMEOUT_MS) return fail(`machine ${part.machine} did not start within ${BOOT_TIMEOUT_MS / 60_000} min (${state ?? `HTTP ${seen.status}`})`);
-    await call("GET", `/task-line/tickets/${ticket.id}`);
-    await pause(3000);
+    await renew();
+    await pause(BOOT_POLL_MS);
   }
   const bootedAt = now();
   say(`${tag} machine ${part.machine} running after ${Math.round((bootedAt - askedAt) / 1000)}s`);
-  const exec = (command, timeoutMs = 60_000) => call("POST", `/computers/${part.machine}/exec`, { body: { command, timeoutMs }, wait: timeoutMs + 30_000 });
+  const exec = (command, timeoutMs = 60_000) => call("POST", `/computers/${part.machine}/exec`, { body: { command, timeoutMs }, wait: timeoutMs + 30_000, waiting: (line) => say(`${tag} ${line}`) });
   const written = await exec(`cat > gate-${part.job}.sh <<'LATERDOG_GATE_PART'\n${script}\nLATERDOG_GATE_PART\n${detachedJobStart(part.job, `bash "$HOME/gate-${part.job}.sh"`)}`);
   if (written.value?.exitCode !== 0 || !/started/.test(written.value?.stdout ?? "")) return fail(`could not start the gate on ${part.machine}: ${written.value?.stderr || written.value?.error?.message || `HTTP ${written.status}`}`);
   const probe = await exec(`python3 -c ${shellQuote(DETACHED_JOB_PROBE)}`, 20_000);
@@ -318,8 +369,9 @@ async function drivePart(part, { call, say, script, logs, now }) {
   while (exit === null) {
     if (now() - bootedAt > PART_TIMEOUT_MS) return fail(`no result after ${PART_TIMEOUT_MS / 3_600_000} h`);
     await pause(POLL_MS);
-    await call("GET", `/task-line/tickets/${ticket.id}`).catch(() => undefined);
+    await renew();
     const read = await exec(`${detachedJobState(part.job)}; echo '<<<'; tail -c +${part.offset + 1} "$HOME/runs/.logs/${part.job}.log" 2>/dev/null | head -c 200000`).catch((error) => ({ value: { error: { message: String(error) } } }));
+    await renew();
     const out = read.value?.stdout;
     if (typeof out !== "string") {
       say(`${tag} could not read progress: ${read.value?.error?.message ?? `HTTP ${read.status}`}`);
