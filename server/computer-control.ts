@@ -16,6 +16,11 @@ export interface ControlLeaseReleaseResult {
   released: boolean;
 }
 
+export interface HeldSpan {
+  fromMs: number;
+  toMs: number;
+}
+
 const NO_CONTROL: ControlSnapshot = { held: false, helpReason: null, heldSinceMs: null };
 const MAX_REASON_CHARS = 280;
 
@@ -28,12 +33,12 @@ interface Entry {
 
 export class ComputerControl {
   private entries = new Map<string, Entry>();
-  private onChange: (botId: string, snapshot: ControlSnapshot) => void;
+  private onChange: (botId: string, snapshot: ControlSnapshot, ended?: HeldSpan) => void;
   private now: () => number;
   private requestSequence = 0;
 
   constructor(
-    onChange: (botId: string, snapshot: ControlSnapshot) => void = () => {},
+    onChange: (botId: string, snapshot: ControlSnapshot, ended?: HeldSpan) => void = () => {},
     now: () => number = Date.now,
   ) {
     this.onChange = onChange;
@@ -91,9 +96,10 @@ export class ComputerControl {
   }
 
   release(botId: string): ControlSnapshot {
-    if (!this.entries.has(botId)) return NO_CONTROL;
+    const entry = this.entries.get(botId);
+    if (!entry) return NO_CONTROL;
     this.entries.delete(botId);
-    return this.changed(botId);
+    return this.changed(botId, this.span(entry));
   }
 
   releaseLease(botId: string, controlLeaseId: string): ControlLeaseReleaseResult {
@@ -102,7 +108,7 @@ export class ComputerControl {
       return { snapshot: this.snapshot(botId), released: false };
     }
     this.entries.delete(botId);
-    return { snapshot: this.changed(botId), released: true };
+    return { snapshot: this.changed(botId, this.span(entry)), released: true };
   }
 
   requestHelp(botId: string, reason: unknown): ControlSnapshot {
@@ -156,9 +162,14 @@ export class ComputerControl {
     if (this.entries.delete(botId)) this.onChange(botId, NO_CONTROL);
   }
 
-  private changed(botId: string): ControlSnapshot {
+  private span(entry: Entry): HeldSpan | undefined {
+    return entry.heldSinceMs === null ? undefined : { fromMs: entry.heldSinceMs, toMs: this.now() };
+  }
+
+  private changed(botId: string, ended?: HeldSpan): ControlSnapshot {
     const snapshot = this.snapshot(botId);
-    this.onChange(botId, snapshot);
+    if (ended) this.onChange(botId, snapshot, ended);
+    else this.onChange(botId, snapshot);
     return snapshot;
   }
 }
