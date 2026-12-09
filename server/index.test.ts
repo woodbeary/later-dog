@@ -12068,6 +12068,26 @@ describe("message pages", () => {
     )).status).toBe(403);
   });
 
+  it("hands out a short download link for an attachment that streams it under its shown name", async () => {
+    const threadId = "test-linked-file-room-thread";
+    const shared = join(home, ".laterdog", "attachments", "shared-notes.pdf");
+    const asked = await api("POST", `/api/threads/${threadId}/messages/user-attached-file-message/file`, { path: shared, link: true });
+    expect(asked.status).toBe(200);
+    expect(asked.body).toMatchObject({ name: "Trip notes.pdf", bytes: Buffer.byteLength("%PDF shared from the phone\n"), mime: "application/pdf" });
+    expect(asked.body.link).toMatch(/^\/api\/files\/links\/[A-Za-z0-9_-]{32}$/);
+
+    const response = await fetch(`${BASE}${asked.body.link}`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("%PDF shared from the phone\n");
+    expect(response.headers.get("content-type")).toBe("application/pdf");
+    expect(response.headers.get("content-disposition")).toContain("Trip%20notes.pdf");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+
+    expect((await fetch(`${BASE}/api/files/links/${"a".repeat(32)}`)).status).toBe(404);
+    expect((await api("POST", `/api/threads/${threadId}/messages/prose-file-message/file`, { path: shared, link: true })).status).toBe(403);
+  });
+
   it("404s an image on a conversation that does not exist, without inventing one", async () => {
     const before = (await api("GET", "/api/bots")).body.bots.length;
     const res = await fetch(`${BASE}/api/threads/not-a-thread/messages/not-a-message/image`);

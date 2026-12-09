@@ -103,7 +103,6 @@ import {
   validateAttachmentUploadId,
 } from "./attachments.ts";
 import {
-  messageFileDisposition,
   messageFileDownloadName,
   messageAttachmentName,
   messageFileRoots,
@@ -908,6 +907,7 @@ import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards
 import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
 import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
+import { FILE_LINK_PATH, FileLinks, openLinkedFile, sendMessageFile } from "./laterdog/file-links.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -16348,6 +16348,7 @@ ROUTES.push(createLiveRoutes({
 
 startPhases.mark("boot", "computer runs and calls");
 const toolResults = new ToolResults();
+const fileLinks = new FileLinks();
 const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   let url: URL;
   try {
@@ -18771,35 +18772,23 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         await file.handle.close();
         return json(res, 415, { error: "only images can be previewed here" });
       }
-      res.writeHead(200, {
-        "content-type": file.mime,
-        "content-length": String(file.bytes),
-        ...(streamsMessageImage
-          ? { "content-disposition": "inline" }
-          : { "content-disposition": messageFileDisposition(messageFileDownloadName(downloadName, file.name)) }),
-        "cache-control": streamsMessageImage ? "private, max-age=3600" : "private, no-store",
-        "cdn-cache-control": "no-store",
-        "cloudflare-cdn-cache-control": "no-store",
-        pragma: "no-cache",
-        vary: "Authorization",
-        "x-content-type-options": "nosniff",
-        ...(streamsMessageImage
-          ? {
-              "cross-origin-resource-policy": "same-origin",
-              "referrer-policy": "no-referrer",
-            }
-          : {}),
-      });
-      if (file.bytes === 0) {
+      if (method === "POST" && body.link === true) {
         await file.handle.close();
-        return res.end();
+        res.setHeader("cache-control", "private, no-store");
+        return json(res, 200, {
+          link: fileLinks.issue({ href, roots, ...(folderEntry ? { entry: folderEntry } : {}), ...(downloadName !== undefined ? { downloadName } : {}) }),
+          name: messageFileDownloadName(downloadName, file.name),
+          bytes: file.bytes,
+          mime: file.mime,
+        });
       }
-      const stream = file.handle.createReadStream({ start: 0, end: file.bytes - 1, autoClose: true });
-      stream.on("error", () => res.destroy());
-      res.on("error", () => stream.destroy());
-      res.on("close", () => stream.destroy());
-      stream.pipe(res);
-      return;
+      return sendMessageFile(res, file, streamsMessageImage ? { preview: true } : { preview: false, downloadName });
+    }
+
+    if (method === "GET" && path.startsWith(FILE_LINK_PATH)) {
+      const target = fileLinks.target(path);
+      if (!target) return json(res, 404, { error: "that download link has ended" });
+      return sendMessageFile(res, await openLinkedFile(target), { preview: false, downloadName: target.downloadName });
     }
 
     if (method === "POST" && path === "/api/attachments") {
