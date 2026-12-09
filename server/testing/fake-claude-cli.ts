@@ -845,6 +845,7 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   const stream = streamPlan();
   if (scriptedToolCalls) {
     const asksFirst = process.env.FAKE_CLAUDE_ASK_BEFORE_TOOLS === "1";
+    const answersHolds = process.env.FAKE_CLAUDE_ANSWER_HOLDS === "1";
     if (asksFirst) out({ type: "assistant", message: { content: [{ type: "text", text: "On it." }], usage } });
     await pause(pace.thinkMs);
     for (const call of scriptedToolCalls) {
@@ -852,12 +853,13 @@ const playTurn = async (prompt: JsonValue, late = false) => {
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
       if (call.pending) continue;
       await pause(pace.toolMs);
-      if (asksFirst) {
+      if (asksFirst || answersHolds) {
         let denied = 0;
         for (;;) {
           const answer = runHooks("PreToolUse", { tool_name: call.name, tool_input: call.input, tool_use_id: id });
           if (!answer.includes('"permissionDecision":"deny"')) break;
           denied += 1;
+          if (answersHolds && denied === 1) out({ type: "assistant", message: { content: [{ type: "text", text: "On it." }], usage } });
           if (process.env.FAKE_CLAUDE_DENIALS) appendFileSync(process.env.FAKE_CLAUDE_DENIALS, `${JSON.stringify({ tool: call.name, at: Date.now() })}\n`);
           if (denied >= 40) break;
           await new Promise((resolve) => setTimeout(resolve, 300));
