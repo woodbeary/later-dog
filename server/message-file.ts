@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 import { windowsPathDestinations } from "../shared/markdown-windows-paths.ts";
+import { FILE_MAX_BYTES } from "./attachments.ts";
 
-export const MESSAGE_FILE_MAX_BYTES = 25 * 1024 * 1024;
 
 export interface OpenedMessageFile {
   handle: FileHandle;
@@ -314,6 +314,12 @@ export function mimeFor(path: string): string {
     case ".odt": return "application/vnd.oasis.opendocument.text";
     case ".ods": return "application/vnd.oasis.opendocument.spreadsheet";
     case ".odp": return "application/vnd.oasis.opendocument.presentation";
+    case ".zip": return "application/zip";
+    case ".7z": return "application/x-7z-compressed";
+    case ".rar": return "application/vnd.rar";
+    case ".tar": return "application/x-tar";
+    case ".gz":
+    case ".tgz": return "application/gzip";
     default: return "application/octet-stream";
   }
 }
@@ -355,8 +361,8 @@ export async function openMessageFile(href: string, roots: readonly string[]): P
       const opened = await handle.stat();
       if (opened.isDirectory()) throw statusError(400, "the link points to a folder, not a file", "directory");
       if (!opened.isFile()) throw statusError(400, "the link does not point to a regular file");
-      if (opened.size > MESSAGE_FILE_MAX_BYTES) {
-        throw statusError(413, `file exceeds ${MESSAGE_FILE_MAX_BYTES} bytes`);
+      if (opened.size > FILE_MAX_BYTES) {
+        throw statusError(413, `file exceeds ${FILE_MAX_BYTES} bytes`);
       }
 
       const canonicalAfter = await realpath(candidate);

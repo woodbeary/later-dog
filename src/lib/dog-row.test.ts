@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dogRowFacts } from "./dog-row";
-import { helpersLine, stepPhrase } from "../../shared/step-words";
+import { helpersLine } from "../../shared/step-words";
 import type { Bot, Message } from "@/state/store";
 
 const proxy = (status: "waiting" | "answered" | "dismissed"): Message => ({
@@ -60,18 +60,18 @@ describe("the row's one dot and its step words", () => {
 
   it("says the same step phrase as the chat line while the dog works", () => {
     const facts = dogRowFacts({ ...quiet, busy: true, activity: "working", step } as Bot, {});
-    expect(facts.step).toBe(stepPhrase(step.kind, step.id));
+    expect(facts.step).toBe("Running a command");
     expect(facts.dot).toBe("working");
   });
 
   it("follows the open task's step, not the dog's main chat", () => {
     const taskStep = { ...step, id: "task-run:read-1", kind: "reading" as const };
     const tasked = { ...quiet, threadId: "task", step, tasks: [{ threadId: "task", title: "Task", createdAt: 1, busy: true, step: taskStep }] } as unknown as Bot;
-    expect(dogRowFacts(tasked, {}).step).toBe(stepPhrase("reading", taskStep.id));
+    expect(dogRowFacts(tasked, {}).step).toBe("Reading files");
   });
 
-  it("says Working on it while the home has not sent a step yet", () => {
-    expect(dogRowFacts({ ...quiet, busy: true }, {}).step).toBe("Working on it");
+  it("says Working while the home has not sent a step yet", () => {
+    expect(dogRowFacts({ ...quiet, busy: true }, {}).step).toBe("Working");
   });
 
   it("has no step words when the dog is still", () => {

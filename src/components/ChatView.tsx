@@ -1002,7 +1002,6 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     jumpToLatest,
     scrollToUnread,
     scrollHandlers,
-    sendRoomRef,
   } = useTranscriptViewport({
     ownerId: bot.id,
     threadId: bot.threadId,
@@ -1256,7 +1255,6 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
           )}
           <ChatWorkLine bot={bot} working={waiting && popping === null} onOpenDog={openDog} fallback={fallbackStep} face={turnState(messages)} />
         </div>
-        <div ref={sendRoomRef} aria-hidden="true" data-send-room="" />
       </div>
 
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />

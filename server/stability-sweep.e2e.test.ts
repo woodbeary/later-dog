@@ -263,8 +263,8 @@ describe("error messages", () => {
       outgoing.on("error", reject);
       outgoing.write("x");
     });
-    expect(await upload("/api/files?name=big.bin", 30 * 1024 * 1024, "application/octet-stream")).toEqual({
-      status: 413, error: "That file is bigger than 25 MB, which is the most later.dog takes. Try a smaller one.",
+    expect(await upload("/api/files?name=big.zip", 101 * 1024 * 1024, "application/zip")).toEqual({
+      status: 413, error: "That file is bigger than 100 MB, which is the most later.dog takes. Try a smaller one.",
     });
     expect(await upload("/api/attachments", 12 * 1024 * 1024, "image/png")).toEqual({
       status: 413, error: "That picture is bigger than 10 MB, which is the most later.dog takes. Try a smaller one.",

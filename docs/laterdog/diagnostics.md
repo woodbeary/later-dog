@@ -21,16 +21,17 @@ pnpm diagnostics --kind account. --since 3d
 Every account check, bench, switch and recovery of the last three days.
 
 ```bash
-pnpm diagnostics --kind chat.send-landing --events
-```
-
-Sent messages that did not land where they should, with the trace of every scroll and measurement around them.
-
-```bash
 pnpm diagnostics timings --since 7d
 ```
 
 Where reply time goes: first words and finish per engine and model, and each step of starting a reply.
+
+```bash
+pnpm diagnostics pushes --since 3d
+```
+
+Every phone ping the home decided on: counts by outcome and reason, the push service's receipt problems, and the
+latest decisions.
 
 ```bash
 pnpm diagnostics --since 30d --count cause
@@ -53,7 +54,6 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | --- | --- |
 | A dog switched accounts, or says an account needs signing in | `--kind account.` |
 | A command failed because the working folder was busy | `--kind folder.`, then `--kind job.` for what held it |
-| A sent message ended in the wrong place | `--kind chat.send-landing --events` |
 | Replies feel slow | `timings`, then `--kind timing. --thread <id>` for one chat |
 | The home stopped answering for a moment | `timings --kind timing.loop-held --count during` |
 | Something on the desktop broke or went blank | `--kind desktop.error` |
@@ -61,6 +61,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The person keeps asking "well?" or "continue" | `--kind nudge --since 7d --count botId`, then `--kind nudge --thread <id>` for how long each dog was quiet |
+| A dog finished but no ping reached the phone | `pushes`, then `--kind push. --thread <id>` |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
 | A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |
@@ -76,6 +77,13 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 - `folder.busy`: a command gave up waiting for a working folder's checkout lock, with who held it (`holderProgram`,
   `holderPid`, `holderAction`, `holderSince`, `heldMinutes`). `folder.held-long`: the same, noted once per holder when
   the lock has been held for more than ten minutes while others wait.
+- `push.decision`: what happened to one ping, with its `pushKind`, `turnId` when a turn sent it, and `outcome`:
+  `sent` or `partly-sent` (with the push service's `tickets`), `failed` (with its `error`), `no-device` (no phone has
+  registered the later.dog app), `held` (the same approval was pushed recently, or the ping was folded into another
+  dog's), `not-worthy` (`why` is `full-access-approval` or `helper-dog`; the ping still shows in the app) or
+  `built-null` (`why` is `notifications-off` or `nothing-to-say`). `push.receipt`: the push service's later answer for
+  a sent ticket when it was a refusal, or `lookup-failed` when the receipts could not be read; a phone the service says
+  no longer has the app is dropped. `push.device`: a phone registering, unregistering or being forgotten.
 - `job.started`, `job.finished`: a background job on a dog's computer, with its program, `how` it ended, `exitCode`
   and how long it ran.
 - `computer.left-running`: a command on a dog's cloud computer returned and left processes running. `via` is `exec`
@@ -93,8 +101,8 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   the engine stopped before its result and its output named nothing known, `errorClass` is `exit_<code>`: `exit_null`
   means something outside ended it (a signal, a lost engine machine), `exit_137` that it was killed, often for memory;
   the home's log line for the chat (`log --contains <first 8 of the thread id>`) has the engine's last words.
-- `chat.send-landing`: the phone or the desktop held a sent message under the header and it ended somewhere else, or
-  its row never appeared. `fields` say how far off it was; `events` are the trace of the hold, timed from the send.
+- `chat.send-landing`: only from app versions before December 9, 2026, which held a sent message under the header:
+  how far off it ended or that its row never appeared, with the trace of the hold.
 - `timing.reply`: one reply, in seconds from the person's message: `started`, `firstWords`, `done`, with `engine`,
   `model`, `ok` and the dog.
 - `timing.turn-start`, `timing.claude-turn-start`, `timing.server-start`: how long each step of starting a reply, a
@@ -111,7 +119,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   Timings stop at two thirds of that, so there is always room for what went wrong.
 - Secrets are masked before anything is written.
 - The phone and the desktop post to `/api/diagnostics/client`: plain values only, 64 KB at most, 60 reports an hour
-  for the whole home, and each device sends at most ten landing reports a day.
+  for the whole home.
 - `GET /api/diagnostics` answers only the owner's own sessions, never a dog's own tools. It takes `since` (`30m`,
   `2h`, `3d` or a date), `until`, `kind` and `skip` (a name or its start), `source`, `thread` and `limit` (up to 500).
 

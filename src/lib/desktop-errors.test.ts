@@ -70,6 +70,15 @@ describe("sending desktop errors", () => {
     expect(posted).toHaveLength(DESKTOP_ERRORS_PER_DAY);
   });
 
+  it("starts counting again the next day", () => {
+    let now = Date.parse("2026-12-07T20:00:00.000Z");
+    const { report, posted } = reporter(() => now);
+    for (let index = 0; index < DESKTOP_ERRORS_PER_DAY + 5; index += 1) report(failure(`boom ${index}`), "error", "/");
+    now += 24 * 60 * 60_000;
+    expect(report(failure("next day"), "error", "/")).toBe(true);
+    expect(posted).toHaveLength(DESKTOP_ERRORS_PER_DAY + 1);
+  });
+
   it("stays quiet when the home cannot take it", async () => {
     const post = vi.fn(async () => { throw new Error("offline"); });
     const report = createDesktopErrorReporter({ storage: null, post });

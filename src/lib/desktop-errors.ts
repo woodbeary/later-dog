@@ -1,10 +1,10 @@
 import { api } from "@/lib/api";
 import { appVersion } from "@/lib/app-links";
-import { countedReport, DIAGNOSTICS_REPORT_PATH, mayReport } from "@/lib/viewport-trace";
 
 export const DESKTOP_ERROR_KIND = "desktop.error";
 export const DESKTOP_ERRORS_PER_DAY = 20;
 const REPORTS_KEY = "laterdog.desktop-errors.reports";
+export const DIAGNOSTICS_REPORT_PATH = "/api/diagnostics/client";
 const HARMLESS = [/ResizeObserver loop/i, /^Script error\.?$/i];
 const QUIET_NAMES = new Set(["AbortError"]);
 
@@ -54,6 +54,20 @@ export function errorReport(error: unknown, way: DesktopErrorWay, place: string,
     note: `${name}: ${message}`.slice(0, 240),
     fields: { way, name: name.slice(0, 160), where: firstFrame(stack), place: place.slice(0, 160) },
   };
+}
+
+function dayOf(at: number): string {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+function mayReport(stored: string | null, now: number, perDay: number): boolean {
+  const [day, count] = (stored ?? "").split(":");
+  return day !== dayOf(now) || Number(count) < perDay;
+}
+
+function countedReport(stored: string | null, now: number): string {
+  const [day, count] = (stored ?? "").split(":");
+  return `${dayOf(now)}:${day === dayOf(now) ? Number(count) + 1 : 1}`;
 }
 
 export function createDesktopErrorReporter({ storage, post, now = Date.now }: { storage: ReportStorage | null; post: (report: DesktopErrorReport) => Promise<unknown>; now?: () => number }) {

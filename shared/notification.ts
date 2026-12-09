@@ -24,6 +24,7 @@ export interface Notification {
   requestId?: string;
   promptKey?: string;
   mustAsk?: boolean;
+  turnId?: string;
 }
 
 

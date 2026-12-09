@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { NativeActivity, NativeRun, NativeRunDetail, NativeRunList } from "../../shared/native-runs.ts";
 import { closeOpenSteps, keepSteps, STEPS_GAP_ID, stepsGap, type StoredStep } from "./native-run-steps.ts";
+import { BY_THREAD_OBSERVATION, ensureObservationColumn, KEPT_RECEIPT, LIVE_RUN } from "./native-run-observation.ts";
 
 export interface NativeRunDatabase {
   read<T>(read: (database: DatabaseSync) => T): T;
@@ -30,6 +31,7 @@ export function ensureNativeRuns(database: DatabaseSync): void {
   const columns = database.prepare("PRAGMA table_info(native_runs)").all() as Array<{ name: string }>;
   if (!columns.some(column => column.name === "event_sequence")) database.exec("ALTER TABLE native_runs ADD COLUMN event_sequence INTEGER NOT NULL DEFAULT 0");
   if (!columns.some(column => column.name === "sealed")) database.exec("ALTER TABLE native_runs ADD COLUMN sealed INTEGER NOT NULL DEFAULT 0");
+  ensureObservationColumn(database);
   database.prepare("UPDATE native_run_events SET json = 'null' WHERE json != 'null'").run();
 }
 
@@ -50,7 +52,7 @@ const liveRunsOf = (database: DatabaseSync): LiveRuns => {
   }
   return known;
 };
-const LIVE = "json_extract(json, '$.observation') = 'live'";
+const LIVE = LIVE_RUN;
 
 export function deleteNativeRuns(database: DatabaseSync, threadId: string): void {
   liveRunsOf(database).delete(threadId);
@@ -195,7 +197,7 @@ export class NativeRunStore {
   }
 
   private capReceipts(database: DatabaseSync, threadId: string): void {
-    const expired = database.prepare("SELECT id FROM native_runs WHERE thread_id = ? AND json_extract(json, '$.observation') != 'live' ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?").all(threadId, nativeRunLimits.receipts) as Array<{ id: string }>;
+    const expired = database.prepare(`SELECT id FROM native_runs ${BY_THREAD_OBSERVATION} WHERE thread_id = ? AND ${KEPT_RECEIPT} ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?`).all(threadId, nativeRunLimits.receipts) as Array<{ id: string }>;
     if (!expired.length) return;
     database.prepare("INSERT OR IGNORE INTO native_run_retention(thread_id) VALUES (?)").run(threadId);
     for (const { id } of expired) {

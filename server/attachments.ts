@@ -17,9 +17,9 @@ export const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
 
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
-export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const FILE_MAX_BYTES = 100 * 1024 * 1024;
 
-export const ATTACHMENTS_MAX_BYTES = 512 * 1024 * 1024;
+export const ATTACHMENTS_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 export const ATTACHMENT_PARTIAL_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -78,6 +78,14 @@ const FILE_MIMES: Readonly<Record<string, string>> = {
   "application/vnd.oasis.opendocument.text": ".odt",
   "application/vnd.oasis.opendocument.spreadsheet": ".ods",
   "application/vnd.oasis.opendocument.presentation": ".odp",
+  "application/zip": ".zip",
+  "application/x-zip-compressed": ".zip",
+  "application/x-7z-compressed": ".7z",
+  "application/vnd.rar": ".rar",
+  "application/x-rar-compressed": ".rar",
+  "application/x-tar": ".tar",
+  "application/gzip": ".gz",
+  "application/x-gzip": ".gz",
 };
 
 export function extensionForMime(mime: string | undefined): string | null {

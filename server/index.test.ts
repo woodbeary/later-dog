@@ -4392,10 +4392,10 @@ describe("harness HTTP API", () => {
       expect(statSync(result.path).mode & 0o777).toBe(0o600);
     }
 
-    const unsupported = await fetch(`${BASE}/api/files?name=payload.zip`, {
+    const unsupported = await fetch(`${BASE}/api/files?name=payload.exe`, {
       method: "POST",
-      headers: { "content-type": "application/zip" },
-      body: Buffer.from("archive"),
+      headers: { "content-type": "application/x-msdownload" },
+      body: Buffer.from("MZ program"),
     });
     expect(unsupported.status).toBe(400);
 
@@ -12066,6 +12066,26 @@ describe("message pages", () => {
       `/api/threads/${threadId}/messages/user-outside-file-message/file`,
       { path: join(home, ".laterdog", "workspaces", "test-bot-a", "phone report.md") },
     )).status).toBe(403);
+  });
+
+  it("hands out a short download link for an attachment that streams it under its shown name", async () => {
+    const threadId = "test-linked-file-room-thread";
+    const shared = join(home, ".laterdog", "attachments", "shared-notes.pdf");
+    const asked = await api("POST", `/api/threads/${threadId}/messages/user-attached-file-message/file`, { path: shared, link: true });
+    expect(asked.status).toBe(200);
+    expect(asked.body).toMatchObject({ name: "Trip notes.pdf", bytes: Buffer.byteLength("%PDF shared from the phone\n"), mime: "application/pdf" });
+    expect(asked.body.link).toMatch(/^\/api\/files\/links\/[A-Za-z0-9_-]{32}$/);
+
+    const response = await fetch(`${BASE}${asked.body.link}`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("%PDF shared from the phone\n");
+    expect(response.headers.get("content-type")).toBe("application/pdf");
+    expect(response.headers.get("content-disposition")).toContain("Trip%20notes.pdf");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+
+    expect((await fetch(`${BASE}/api/files/links/${"a".repeat(32)}`)).status).toBe(404);
+    expect((await api("POST", `/api/threads/${threadId}/messages/prose-file-message/file`, { path: shared, link: true })).status).toBe(403);
   });
 
   it("404s an image on a conversation that does not exist, without inventing one", async () => {

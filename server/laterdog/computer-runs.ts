@@ -132,7 +132,7 @@ export function completedRemoteRun(record: RunRecord, sent = { sentFiles: 0, sen
   return (record.managedFolder || record.outputs === "remote") && record.receipt ? remoteRunOutcome(record, record.receipt, sent) : null;
 }
 
-const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+export const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 export function runKey(folder: string): string {
   return createHash("sha256").update(folder).digest("hex").slice(0, 16);

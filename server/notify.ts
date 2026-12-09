@@ -40,14 +40,39 @@ export function buildSpendNotification(
   return { kind: "spend", botId: bot.id, botName: bot.name, threadId, title: text.title, body: summarize(text.body, 200) };
 }
 
-export function buildNotification(
+export interface UnsentNotification {
+  unsent: "notifications-off" | "nothing-to-say";
+  kind: NotifyKind;
+  botId: string;
+  threadId: string;
+  turnId?: string;
+}
+
+export type NotificationOutcome = Notification | UnsentNotification;
+
+export interface NotificationExtra {
+  avatarUrl?: string;
+  group?: { id: string; name: string };
+  requestId?: string;
+  promptKey?: string;
+  mustAsk?: boolean;
+  turnId?: string;
+}
+
+export function isUnsent(outcome: NotificationOutcome): outcome is UnsentNotification {
+  return "unsent" in outcome;
+}
+
+export function composeNotification(
   kind: NotifyKind,
   bot: NotifyBot,
   threadId: string,
   detail: string,
-  extra?: { avatarUrl?: string; group?: { id: string; name: string }; requestId?: string; promptKey?: string; mustAsk?: boolean },
-): Notification | null {
-  if (bot.notifications === false) return null;
+  extra?: NotificationExtra,
+): NotificationOutcome {
+  const unsent = (why: UnsentNotification["unsent"]): UnsentNotification =>
+    ({ unsent: why, kind, botId: bot.id, threadId, ...(extra?.turnId ? { turnId: extra.turnId } : {}) });
+  if (bot.notifications === false) return unsent("notifications-off");
 
   const action = kind === "approval" ? plainAction(detail) : null;
   const body = action ? "Open later.dog to allow or deny." : summarize(kind === "done" ? markdownPreview(detail) : detail);
@@ -73,7 +98,7 @@ export function buildNotification(
                     ? `${who} finished the plan`
                     : `${who} finished`;
 
-  if (kind === "done" && !body) return null;
+  if (kind === "done" && !body) return unsent("nothing-to-say");
 
   const notification: Notification = { kind, botId: bot.id, botName: bot.name, threadId, title, body };
   if (extra?.avatarUrl) notification.avatarUrl = extra.avatarUrl;
@@ -81,5 +106,6 @@ export function buildNotification(
   if (extra?.requestId) notification.requestId = extra.requestId;
   if (extra?.promptKey) notification.promptKey = extra.promptKey;
   if (extra?.mustAsk) notification.mustAsk = true;
+  if (extra?.turnId) notification.turnId = extra.turnId;
   return notification;
 }

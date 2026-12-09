@@ -5,8 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const DATA_ROOT = mkdtempSync(join(tmpdir(), "laterdog-bot-attachment-"));
 process.env.LATERDOG_HOME = join(DATA_ROOT, "data");
-const { attachForTurn, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
-const { ATTACHMENTS_DIR } = await import("./attachments.ts");
+const { ATTACH_SUPPORTED_TYPES, attachForTurn, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
+const { ATTACHMENTS_DIR, FILE_MAX_BYTES, IMAGE_MAX_BYTES } = await import("./attachments.ts");
+const { availableTools, catalogProfileFromEnv } = await import("./drivers/agents-catalog.ts");
 
 const WORK = join(DATA_ROOT, "work");
 const VM_HOME = join(DATA_ROOT, "vm-home");
@@ -92,13 +93,25 @@ describe("saveBotAttachment", () => {
   });
 
   it("names what is supported when the type is not", async () => {
-    for (const name of ["page.html", "logo.svg", "run.exe", "bundle.zip", "noextension"]) {
+    for (const name of ["page.html", "logo.svg", "run.exe", "noextension"]) {
       writeFileSync(join(WORK, name), "x");
       await expect(saveBotAttachment({ path: name, roots: [WORK] }), name).rejects.toMatchObject({
         status: 415,
         message: expect.stringContaining("Supported:"),
       });
     }
+  });
+
+  it("hands the person a zip the dog made", async () => {
+    writeFileSync(join(WORK, "results.zip"), "PK results");
+    const saved = await saveBotAttachment({ path: "results.zip", roots: [WORK] });
+    expect(saved.attachment).toMatchObject({ kind: "file", name: "results.zip" });
+  });
+
+  it("is described to dogs with the types and sizes it takes", () => {
+    const tool = availableTools(catalogProfileFromEnv({})).find((candidate) => candidate.name === "attach_file");
+    expect(tool?.description).toContain(`Supported: ${ATTACH_SUPPORTED_TYPES}.`);
+    expect(tool?.description).toContain(`Up to ${FILE_MAX_BYTES / 1024 / 1024} MB (images ${IMAGE_MAX_BYTES / 1024 / 1024} MB).`);
   });
 
   it("rejects a missing path and an empty request", async () => {

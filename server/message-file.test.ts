@@ -3,15 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { FILE_MAX_BYTES } from "./attachments.ts";
 
 import {
-  MESSAGE_FILE_MAX_BYTES,
   messageFileDisposition,
   messageFileDownloadName,
   messageAttachmentName,
   messageFileRoots,
   messageImageTargetAt,
   messageReferencesFile,
+  mimeFor,
   listMessageFolder,
   messageFolderEntryName,
   openMessageFile,
@@ -314,7 +315,7 @@ describe("message-linked files", () => {
     }
     const large = join(workspace, "large.mp4");
     writeFileSync(large, "x");
-    truncateSync(large, MESSAGE_FILE_MAX_BYTES + 1);
+    truncateSync(large, FILE_MAX_BYTES + 1);
     await expect(openMessageFile(large, [workspace])).rejects.toMatchObject({ status: 413 });
   });
 
@@ -329,13 +330,28 @@ describe("message-linked files", () => {
     await expect(openMessageFile("escape.md", [workspace])).rejects.toMatchObject(refusal);
   });
 
-  it("accepts only regular files no larger than the phone download ceiling", async () => {
+  it("hands back a shared file as big as the home takes, so a 55 MB zip downloads", async () => {
+    const zip = join(workspace, "Research.zip");
+    writeFileSync(zip, "x");
+    truncateSync(zip, 55 * 1024 * 1024);
+    const file = await openMessageFile("Research.zip", [workspace]);
+    expect(file.bytes).toBe(55 * 1024 * 1024);
+    expect(file.mime).toBe("application/zip");
+    await file.handle.close();
+
+    truncateSync(zip, FILE_MAX_BYTES);
+    const largest = await openMessageFile("Research.zip", [workspace]);
+    expect(largest.bytes).toBe(FILE_MAX_BYTES);
+    await largest.handle.close();
+  });
+
+  it("accepts only regular files no larger than a shared file can be", async () => {
     await expect(openMessageFile(".", [workspace]))
       .rejects.toMatchObject({ status: 400 });
 
     const large = join(workspace, "large.pdf");
     writeFileSync(large, "x");
-    truncateSync(large, MESSAGE_FILE_MAX_BYTES + 1);
+    truncateSync(large, FILE_MAX_BYTES + 1);
     await expect(openMessageFile("large.pdf", [workspace]))
       .rejects.toMatchObject({ status: 413 });
   });
@@ -402,5 +418,17 @@ describe("message-linked files", () => {
     expect(messageFileDownloadName("Quarterly report.pdf", "4e8d.pdf")).toBe("Quarterly report.pdf");
     expect(messageFileDownloadName("setup.exe", "4e8d.pdf")).toBe("setup.pdf");
     expect(messageFileDownloadName("preview.jpg", "4e8d.png")).toBe("preview.png");
+  });
+});
+
+describe("mimeFor", () => {
+  it("names archives by their own types, so a shared zip downloads as a zip", () => {
+    expect(mimeFor("/data/attachments/research.zip")).toBe("application/zip");
+    expect(mimeFor("/data/attachments/photos.7z")).toBe("application/x-7z-compressed");
+    expect(mimeFor("/data/attachments/old.rar")).toBe("application/vnd.rar");
+    expect(mimeFor("/data/attachments/site.tar")).toBe("application/x-tar");
+    expect(mimeFor("/data/attachments/site.tar.gz")).toBe("application/gzip");
+    expect(mimeFor("/data/attachments/site.tgz")).toBe("application/gzip");
+    expect(mimeFor("/data/attachments/tool.exe")).toBe("application/octet-stream");
   });
 });

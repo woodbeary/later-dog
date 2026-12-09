@@ -1,6 +1,6 @@
 
 import { newId } from "./contracts.ts";
-import { buildNotification, type Notification } from "./notify.ts";
+import { composeNotification, type NotificationOutcome } from "./notify.ts";
 import type { PeerAction } from "./peer-approval-key.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 
@@ -26,7 +26,7 @@ export function peerApprovalFailure(outcome: PeerApprovalFailure): {
 export interface ApprovalBus {
   store: Store;
   broadcast: (payload: Record<string, unknown>) => void;
-  notify?: (notification: Notification | null) => void;
+  notify?: (notification: NotificationOutcome) => void;
   autoApply?: (botId: string, threadId: string) => boolean;
 }
 
@@ -108,7 +108,7 @@ function announceCard(bus: ApprovalBus, from: BotRecord, card: Message, sourceTh
   const group = room && !room.dm ? { id: room.id, name: room.name } : undefined;
   const title = card.card?.title ?? "";
   const detail = card.card?.subtitle ? `${title} — ${card.card.subtitle}` : title;
-  bus.notify?.(buildNotification("approval", from, sourceThreadId, detail, { avatarUrl: from.avatarUrl, group }));
+  bus.notify?.(composeNotification("approval", from, sourceThreadId, detail, { avatarUrl: from.avatarUrl, group }));
 }
 
 export function requestPeerApproval(

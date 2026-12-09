@@ -86,7 +86,6 @@ vi.mock("@/state/store", () => ({ useStore: () => store }));
 vi.mock("@/lib/focus-message", () => ({ useFocusMessage: () => {} }));
 
 import { useTranscriptViewport } from "./use-transcript-viewport";
-import { SEND_TOP_GAP_PX } from "@/lib/follow-latest";
 
 type Row = { id: string; role?: "user" | "bot"; sendId?: string };
 const rows = (count: number, from = 0): Row[] => Array.from({ length: count }, (_, index) => ({ id: `m${from + index}` }));
@@ -112,15 +111,11 @@ class Scroller {
   clientHeight = 400;
   clientWidth = 400;
   calls: ScrollToOptions[] = [];
-  room = { style: { height: "" } };
-  get roomHeight() {
-    return Number.parseFloat(this.room.style.height) || 0;
-  }
   get contentHeight() {
     return this.rows * ROW + this.extra + [...this.tall].reduce((sum, [id, height]) => sum + (this.ids.includes(id) ? height - ROW : 0), 0);
   }
   get scrollHeight() {
-    return this.contentHeight + this.roomHeight;
+    return this.contentHeight;
   }
   getBoundingClientRect() {
     return { top: 0 } as DOMRect;
@@ -167,7 +162,6 @@ function mount(initial: Partial<Props> = {}, { opening = false }: { opening?: bo
   const commit = () => {
     result.scrollRef.current = scroller as unknown as HTMLDivElement;
     result.transcriptRef.current = scroller.transcript as unknown as HTMLDivElement;
-    result.sendRoomRef.current = scroller.room as unknown as HTMLDivElement;
     scroller.rows = result.windowedMessages.length;
     scroller.ids = result.windowedMessages.map((row) => row.id);
     scroller.scrollTop = Math.min(scroller.scrollTop, scroller.bottom);
@@ -913,93 +907,21 @@ describe("transcript viewport", () => {
     expect(scroller.scrollTop).toBe(scroller.bottom);
   });
 
-  describe("a sent message waits just under the header for its reply", () => {
+  it("keeps the chat at the bottom with nothing blank below a send while a short reply lands under it, and shows a long reply from its first line", () => {
+    scroller.inset = 52;
     const ask = { id: "optimistic-s1", role: "user" as const, sendId: "s1" };
-    const sentRowTop = (id: string) => scroller.topOf(id) - scroller.scrollTop;
-    const send = (view: ReturnType<typeof mount>, row: Row = ask, before: Row[] = rows(30)) => {
-      view.rerender({ messages: [...before, row] });
-      return [...before, row];
-    };
-
-    it("moves the sent message to just under the header and leaves blank room below it", () => {
-      scroller.inset = 52;
-      const view = mount({ messages: rows(30) });
-      send(view);
-      expect(sentRowTop(ask.id)).toBe(52 + SEND_TOP_GAP_PX);
-      expect(scroller.roomHeight).toBe(scroller.clientHeight - (52 + SEND_TOP_GAP_PX) - ROW);
-      expect(scroller.scrollTop).toBe(scroller.bottom);
-      expect(view.current.following).toBe(true);
-    });
-
-    it("lands the same way when the person sends while scrolled up", () => {
-      scroller.inset = 52;
-      const view = mount({ messages: rows(30) });
-      view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
-      scroller.scrollTop = 200;
-      send(view);
-      expect(sentRowTop(ask.id)).toBe(52 + SEND_TOP_GAP_PX);
-      expect(view.current.following).toBe(true);
-    });
-
-    it("keeps the sent message still while the reply fills the room, then offers the latest once the reply runs past the bottom", () => {
-      scroller.inset = 52;
-      const view = mount({ messages: rows(30) });
-      const shown = send(view);
-      const confirmed = { ...ask, id: "m-s1" };
-      const thread = [...shown.slice(0, -1), confirmed, { id: "reply", role: "bot" as const }];
-      view.rerender({ messages: thread });
-      for (const height of [60, 140, 220]) {
-        grow(view, "reply", height);
-        expect(sentRowTop(confirmed.id)).toBe(52 + SEND_TOP_GAP_PX);
-        expect(view.current.following).toBe(true);
-      }
-      expect(scroller.roomHeight).toBe(scroller.clientHeight - (52 + SEND_TOP_GAP_PX) - ROW - 220);
-      for (const height of [400, 900]) {
-        grow(view, "reply", height);
-        expect(sentRowTop(confirmed.id)).toBe(52 + SEND_TOP_GAP_PX);
-      }
-      expect(scroller.roomHeight).toBe(0);
-      expect(view.current.following).toBe(false);
-      expect(scroller.bottom - scroller.scrollTop).toBeGreaterThan(0);
-    });
-
-    it("lets the person scroll away, and reads a long reply from its start once they jump back", () => {
-      scroller.inset = 52;
-      const view = mount({ messages: rows(30) });
-      const shown = send(view);
-      view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
-      scroller.scrollTop -= 300;
-      const reading = scroller.scrollTop;
-      view.rerender({ messages: [...shown, { id: "reply", role: "bot" }] });
-      grow(view, "reply", 200);
-      expect(scroller.scrollTop).toBe(reading);
-      expect(view.current.following).toBe(false);
-      view.act(() => view.current.jumpToLatest());
-      frames.splice(0).forEach((frame) => frame(0));
-      expect(view.current.following).toBe(true);
-      expect(scroller.scrollTop).toBe(scroller.bottom);
-      grow(view, "reply", 900);
-      expect(scroller.roomHeight).toBe(0);
-      expect(scroller.topOf("reply") - scroller.scrollTop).toBe(52);
-    });
-
-    it("follows to the end of a sent message taller than the view", () => {
-      scroller.inset = 52;
-      const view = mount({ messages: rows(30) });
-      scroller.tall.set("optimistic-long", 900);
-      send(view, { id: "optimistic-long", role: "user", sendId: "long" });
-      expect(scroller.roomHeight).toBe(0);
-      expect(scroller.scrollTop).toBe(scroller.bottom);
-    });
-
-    it("clears the room when the person opens another chat", () => {
-      scroller.inset = 52;
-      const view = mount({ messages: rows(30) });
-      send(view);
-      expect(scroller.roomHeight).toBeGreaterThan(0);
-      view.rerender({ ownerId: "other-bot", threadId: "other", messages: rows(30, 100) });
-      expect(scroller.roomHeight).toBe(0);
-    });
+    const view = mount({ messages: rows(30) });
+    view.rerender({ messages: [...rows(30), ask] });
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+    const thread = [...rows(30), { ...ask, id: "m-s1" }, { id: "reply", role: "bot" as const }];
+    view.rerender({ messages: thread });
+    grow(view, "reply", 120);
+    expect(view.current.following).toBe(true);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+    grow(view, "reply", 900);
+    expect(view.current.following).toBe(false);
+    expect(scroller.topOf("reply") - scroller.scrollTop).toBe(52);
   });
 
   it("watches the transcript for growth only while it is on screen", () => {

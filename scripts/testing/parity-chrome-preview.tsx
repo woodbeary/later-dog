@@ -8,7 +8,6 @@ import { MessageActions } from "../../src/components/MessageActions";
 import { StoreChannelContext, type StoreChannel } from "../../src/state/store-channel";
 import { initialState, type Bot } from "../../src/state/store";
 import { applySkin, SKIN_IDS, type SkinId } from "../../src/lib/skins";
-import { stepPhrase } from "../../shared/step-words";
 import "../../src/styles.css";
 
 const params = new URLSearchParams(location.search);
@@ -16,7 +15,6 @@ const skin = params.get("skin");
 applySkin(SKIN_IDS.includes(skin as SkinId) ? skin as SkinId : "daylight");
 
 const now = Date.now();
-const tryingId = Array.from({ length: 64 }, (_, index) => `run-${index}:tool-1`).find((id) => stepPhrase("running", id) === "Trying it out")!;
 
 const dog = (id: string, name: string, color: string, patch: Partial<Bot> & { step?: unknown } = {}): Bot => ({
   id,
@@ -35,7 +33,7 @@ const dog = (id: string, name: string, color: string, patch: Partial<Bot> & { st
 const said = (id: string, text: string, minutesAgo: number) => ({ id, role: "bot", text, at: now - minutesAgo * 60_000 });
 
 const dogs: Bot[] = [
-  dog("juniper", "Juniper", "green", { busy: true, activity: "working", step: { id: tryingId, kind: "running", startedAt: now - 40_000, lastActivityAt: now - 2_000 }, messages: [said("j1", "On it.", 1)] as Bot["messages"] }),
+  dog("juniper", "Juniper", "green", { busy: true, activity: "working", step: { id: "run-0:tool-1", kind: "running", startedAt: now - 40_000, lastActivityAt: now - 2_000 }, messages: [said("j1", "On it.", 1)] as Bot["messages"] }),
   dog("mabel", "Mabel", "purple", { waitingForTeammates: true, waitingOn: [{ botId: "otis", name: "Otis", state: "needsYou" }], messages: [said("m1", "Otis is checking the bookings.", 6)] as Bot["messages"] }),
   dog("otis", "Otis", "orange", { busy: true, activity: "waiting-on-you", messages: [{ id: "o1", role: "bot", kind: "options", at: now - 3 * 60_000, card: { title: "A question", subtitle: "", options: [], requestType: "question", questionRequest: { version: 1, questions: [{ question: "Should I move Friday's dinner to Saturday at seven, or keep Friday and ask for a later table?", options: [{ label: "Saturday at seven" }, { label: "Keep Friday" }] }] } } }] as Bot["messages"] }),
   dog("clove", "Clove", "blue", { unread: true, messages: [said("c1", "Your trip notes are ready to read.", 22)] as Bot["messages"] }),

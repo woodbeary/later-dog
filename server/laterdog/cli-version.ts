@@ -1,5 +1,6 @@
 import type { ProviderSnapshot } from "../contracts.ts";
 import { execCli } from "../procs.ts";
+import { versionPrintedBy, type VersionRun } from "./engine-file-version.ts";
 
 export const CLI_VERSION_WAIT_MS = 8000;
 
@@ -28,12 +29,15 @@ export function readCliVersion(
   parse: (stdout: string, stderr: string) => string | null = (stdout) => stdout.trim() || null,
   waitMs = CLI_VERSION_WAIT_MS,
 ): Promise<CliVersion> {
-  return new Promise((resolve) => {
+  const printedNow = () => new Promise<VersionRun>((resolve) => {
     execCli(cli, ["--version"], { timeout: waitMs, env }, (error, stdout, stderr = "") => {
-      if (error) return resolve(unreadVersion(error));
-      const version = parse(stdout, stderr);
-      resolve(version ? { version } : { failed: true });
+      resolve(error ? { error } : { printed: { stdout, stderr } });
     });
+  });
+  return versionPrintedBy(cli, env, printedNow).then((run) => {
+    if ("error" in run) return unreadVersion(run.error);
+    const version = parse(run.printed.stdout, run.printed.stderr);
+    return version ? { version } : { failed: true };
   });
 }
 

@@ -40,6 +40,11 @@ export function createHomeActivity(options: { secret: string; activity: () => Ho
 
 export const HOME_ACTIVITY_HORIZON_MS = 30 * 24 * 60 * 60_000;
 
-export function homeActivityFrom(hold: { hold: boolean; reason?: "running" | "due"; at?: number }, anyDogWorking: boolean): HomeActivity {
-  return { busy: anyDogWorking || hold.reason === "running", nextAt: hold.reason === "due" && typeof hold.at === "number" ? hold.at : null };
+export interface HomeWork {
+  turns: boolean;
+  computerJobs: boolean;
+}
+
+export function homeActivityFrom(hold: { hold: boolean; reason?: "running" | "due"; at?: number }, working: HomeWork): HomeActivity {
+  return { busy: working.turns || working.computerJobs || hold.reason === "running", nextAt: hold.reason === "due" && typeof hold.at === "number" ? hold.at : null };
 }
