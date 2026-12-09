@@ -34,6 +34,29 @@ Every phone ping the home decided on: counts by outcome and reason, the push ser
 latest decisions.
 
 ```bash
+pnpm diagnostics checks --since 24h
+```
+
+Whether the home is healthy, one line a check with the entries behind it, and exit code 1 when any check fails.
+Run it after every release and before saying something works. `--json` prints the checks, `--since` widens the
+window (the last day by default). `checkReport(entries, now)` in `scripts/home-checks.mjs` is the whole rule set.
+
+| Check | Fails when |
+| --- | --- |
+| `pings` | any `push.decision` is `no-device` or `failed`, or the phone's latest `phone.pings` says it gets no pings and no `push.device` confirmed the later.dog app after it |
+| `turns` | any `turn.failed` |
+| `freezes` | a `timing.loop-held` of 1 s or more while a turn starts, or 20 or more of 1 s or more in one day |
+| `sign-ins` | an account fails its `account.sign-in-checked` three times in a row (it still names one that recovered) |
+| `left running` | a `computer.left-running` is more than a day old; the journal records when processes were left, not when they stopped, so a one-day window can only pass |
+| `nudges` | never: it reports how often the person sent "well?" or "continue" (`nudge`), and says so when there are no entries rather than printing zero |
+| `reply speed` | not checked yet; it reads the reply timing fields when they land |
+
+The freezes line comes from Dec 7 and 8 on a live home: holds of 1 s or more came 11 and 14 times a day with no turn
+starting, and once a day while one started (2.2 s and 4.8 s). Under a second nobody is waiting on anything; a second
+or more while a turn starts is a reply that visibly stalls, and 20 a day sits above the ordinary days so the check
+catches a change rather than the usual.
+
+```bash
 pnpm diagnostics --since 30d --count cause
 ```
 
@@ -61,7 +84,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | One turn failed | `--kind turn.failed`, then `/api/threads/<id>/events` and `/api/threads/<id>/runs`, then `log --contains <first 8 of the thread id>` |
 | The home restarted or ran out of room | `health`, then `timings --kind timing.server-start` |
 | The person keeps asking "well?" or "continue" | `--kind nudge --since 7d --count botId`, then `--kind nudge --thread <id>` for how long each dog was quiet |
-| A dog finished but no ping reached the phone | `pushes`, then `--kind push. --thread <id>` |
+| A dog finished but no ping reached the phone | `checks`, then `pushes`, then `--kind push. --thread <id>` |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
 | A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |

@@ -1,23 +1,26 @@
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { readSession } from "./dev-home-proxy.mjs";
+import { CHECK_KINDS, checkLines, checkReport } from "./home-checks.mjs";
 
 export const PAGE_LIMIT = 500;
 export const MAX_PAGES = 40;
 const SPAN = /^(\d+)([mhd])$/;
 const SPAN_MS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
-const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", pushes: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
-const JOURNAL_VIEWS = new Set(["diagnostics", "timings", "pushes"]);
+const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", pushes: "/api/diagnostics", checks: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
+const JOURNAL_VIEWS = new Set(["diagnostics", "timings", "pushes", "checks"]);
+export const CHECKS_WINDOW = "24h";
 export const TIMING_KINDS = "timing.";
 export const PUSH_KINDS = "push.";
 export const LATEST_PUSHES = 10;
 const VALUE_FLAGS = new Set(["since", "kind", "source", "thread", "limit", "contains", "lines", "session", "via", "count"]);
 const SWITCHES = new Set(["events", "json", "all"]);
 
-export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|log|health] [options]
+export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|checks|log|health] [options]
 
   diagnostics   what went wrong: the home's diagnostics journal, timings left out (default)
   timings       where the time goes: replies and each step of starting one, the last week by default
   pushes        every phone ping decision: counts by outcome, receipt errors and the latest few
+  checks        is the home healthy: pings, turns, freezes, sign-ins, left running; exits 1 when one fails
   log           the home's own server log
   health        the home's health log
 
@@ -47,7 +50,7 @@ export function parseArgs(argv, now = Date.now()) {
   const rest = [...argv];
   if (rest[0] && !rest[0].startsWith("--")) {
     const what = rest.shift();
-    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, pushes, log or health`;
+    if (!(what in READS)) return `there is no ${what} to read; choose diagnostics, timings, pushes, checks, log or health`;
     options.what = what;
   }
   while (rest.length) {
@@ -75,6 +78,11 @@ export function parseArgs(argv, now = Date.now()) {
   }
   if (options.what === "pushes") {
     if (!query.has("kind")) query.set("kind", PUSH_KINDS);
+    options.all = true;
+  }
+  if (options.what === "checks") {
+    if (query.has("kind") || options.count) return "checks reads its own kinds; use --since, --json, --via or --session";
+    if (!query.has("since")) query.set("since", CHECKS_WINDOW);
     options.all = true;
   }
   if (options.count || options.all) {
@@ -237,6 +245,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
     out(text.replace(/\n$/, ""));
     return;
   }
+  if (options.what === "checks") return runChecks(home, options, fetchImpl, out, now);
   const { entries, complete } = options.all
     ? await readAll(home, options.query, fetchImpl)
     : { ...JSON.parse(await read(home, READS.diagnostics, options.query, fetchImpl)), complete: true };
@@ -266,11 +275,35 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   }
 }
 
+async function runChecks(home, options, fetchImpl, out, now) {
+  const since = sinceTime(options.query.get("since"), now);
+  if (!since) throw new Error("--since is a span like 30m, 2h or 3d, or a date");
+  const entries = [];
+  let complete = true;
+  for (const kind of CHECK_KINDS) {
+    const query = new URLSearchParams(options.query);
+    query.set("kind", kind);
+    const read = await readAll(home, query, fetchImpl);
+    entries.push(...read.entries);
+    complete &&= read.complete;
+  }
+  const report = checkReport(entries, now, now - Date.parse(since));
+  const failed = report.filter((check) => check.status === "fail").length;
+  if (options.json) out(JSON.stringify({ since, until: new Date(now).toISOString(), complete, checks: report }, null, 2));
+  else {
+    for (const line of checkLines(report, `home checks from ${since.replace(/\.\d{3}Z$/, "Z")} to ${new Date(now).toISOString().replace(/\.\d{3}Z$/, "Z")}, ${entries.length} entries read`)) out(line);
+    if (!complete) out(`some kinds had more than ${MAX_PAGES * PAGE_LIMIT} entries; only the newest were read`);
+  }
+  return { failed };
+}
+
 if (import.meta.main) {
   if (process.argv.includes("--help")) {
     process.stdout.write(`${USAGE}\n`);
   } else {
-    run(process.argv.slice(2)).catch((error) => {
+    run(process.argv.slice(2)).then((result) => {
+      if (result?.failed) process.exitCode = 1;
+    }, (error) => {
       process.stderr.write(`diagnostics: ${error.message}\n`);
       process.exitCode = 1;
     });
