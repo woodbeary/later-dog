@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "./live-deploy.mjs";
 import { CHECKED_ENV, LIVE_WORKERS, PERSON_QUIET_MS, deployVerdict, personMessages, rolloutOf } from "./live-deploy-verdict.mjs";
@@ -68,6 +70,27 @@ describe("a deploy that restarts homes or computers", () => {
       { at: at(58), method: "GET", url: `https://other-home.later.dog/api/bots/REDACTED/messages`, organization: "Comcast" },
       { at: at(58), method: "POST", url: `https://other-home.later.dog/api/shared-computers/REDACTED/poll`, organization: "Comcast" },
     ])).toEqual([{ host: HOST, at: at(59) }]);
+  });
+});
+
+describe("checking a computers deploy", () => {
+  it("asks Cloudflare nothing, since every container there runs beside its Durable Object, and says it could deploy", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "live-deploy-cf-"));
+    const path = process.env.PATH;
+    const write = process.stdout.write;
+    const said = [];
+    try {
+      writeFileSync(join(bin, "cf"), "#!/bin/sh\necho cf was asked >&2\nexit 1\n", { mode: 0o755 });
+      process.env.PATH = `${bin}:${path}`;
+      process.stdout.write = (chunk) => said.push(String(chunk)) > 0;
+      expect(await main(["computers", "--check-only"])).toBe(0);
+    } finally {
+      process.stdout.write = write;
+      process.env.PATH = path;
+      rmSync(bin, { recursive: true, force: true });
+    }
+    expect(said.join("")).toContain("laterdog-computers-poolhost: runs beside its Durable Object, which starts new images itself; this deploy restarts none of its computers");
+    expect(said.join("")).toContain("laterdog-computers could deploy now");
   });
 });
 
