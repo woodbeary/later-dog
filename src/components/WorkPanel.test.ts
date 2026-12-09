@@ -175,3 +175,23 @@ it("gives focus back to the composer when it closes after a click inside it", as
   expect(document.activeElement).toBe(composer);
   composer.remove();
 });
+
+it("lists what an engine left running among its turn's steps and opens its sentence one tap down, without asking the home", async () => {
+  const sentence = "Claude Code has stopped, but some programs it started could not be confirmed closed and may still be running.";
+  state.runs = [{ ...run, state: "done", observation: "ended", endedAt: NOW - 60_000 }];
+  state.bots = [{ id: "b1", name: "Juniper", color: "green", threadId: "t1", busy: false, messages: [
+    { id: "x1", role: "bot", kind: "activity", turnId: "u1", at: NOW - 2 * 60_000, tool: { name: "Left programs running", ok: true, detail: sentence, leftRunning: { engine: "Claude Code" } } },
+    { id: "x2", role: "bot", kind: "activity", turnId: "u0", at: NOW - 30 * 60_000, tool: { name: "Left programs running", ok: true, detail: "An older turn.", leftRunning: { engine: "Claude Code" } } },
+  ] }];
+  await mount({ kind: "work", threadId: "t1", runId: "r1" });
+  const steps = [...host.querySelectorAll("[data-step-id]")].map((step) => step.querySelector(".work-panel-step-text > span")!.textContent);
+  expect(steps).toContain("Left programs running");
+  expect(host.querySelector("[data-step-id='x2']")).toBeNull();
+  const asked = state.requests.length;
+  await act(async () => (host.querySelector("[data-step-id='x1']") as HTMLButtonElement).click());
+  await settle();
+  expect(host.querySelector(".work-panel-title")!.textContent).toBe("Left programs running");
+  expect(host.querySelector("[data-step-note]")!.textContent).toBe(sentence);
+  expect(host.querySelector(".work-panel-box")).toBeNull();
+  expect(state.requests.slice(asked).some((path) => path.includes("x1"))).toBe(false);
+});

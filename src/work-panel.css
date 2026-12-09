@@ -201,6 +201,14 @@
   padding: 4px 20px 0;
 }
 
+.work-panel-said {
+  margin: 12px 0 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
 .work-panel-detail-label {
   display: flex;
   align-items: center;

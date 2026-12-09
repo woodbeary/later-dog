@@ -7,6 +7,7 @@ import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
 import { BUSY_WORDS, stepLinePhrase } from "./line-words";
 import { ofThisTurn } from "./work-line";
+import type { TurnNote } from "./left-running";
 import type { LocaleKey } from "@/locales";
 
 export const PANEL_WORDS = {
@@ -65,7 +66,7 @@ function ownActors(run: NativeRun): Set<string> | null {
   return roots.length ? new Set(roots) : null;
 }
 
-export function stepRows(run: NativeRun | undefined, activities: readonly NativeActivity[], now: number, reported: LiveStep | null = null): { rows: StepRow[]; trimmed: boolean } {
+export function stepRows(run: NativeRun | undefined, activities: readonly NativeActivity[], now: number, reported: LiveStep | null = null, notes: readonly TurnNote[] = []): { rows: StepRow[]; trimmed: boolean } {
   if (!run) return { rows: [], trimmed: false };
   const own = ownActors(run);
   const step = stepNow(run, reported);
@@ -78,11 +79,15 @@ export function stepRows(run: NativeRun | undefined, activities: readonly Native
     .filter(activity => STEP_KINDS.has(activity.kind) && FINISHED.has(activity.state) && activity.id !== step?.id && (!own || own.has(activity.actorId)))
     .filter(activity => outcomeOf(activity) !== "plan")
     .sort((a, b) => b.startedAt - a.startedAt);
-  for (const activity of finished) {
-    const outcome = outcomeOf(activity);
-    const failed = activity.state === "failed";
-    rows.push({ id: activity.id, runId: run.id, label: stepLabel({ outcome, state: failed ? "failed" : "done", subject: activity.subject }), time: stepTime(activity.startedAt, now), glyph: activity.label.endsWith("cloud_job") ? "cloud" : glyphOf(outcome), live: false, failed });
-  }
+  const done = [
+    ...finished.map(activity => {
+      const outcome = outcomeOf(activity);
+      const failed = activity.state === "failed";
+      return { at: activity.startedAt, row: { id: activity.id, runId: run.id, label: stepLabel({ outcome, state: failed ? "failed" : "done", subject: activity.subject }), time: stepTime(activity.startedAt, now), glyph: activity.label.endsWith("cloud_job") ? "cloud" as const : glyphOf(outcome), live: false, failed } };
+    }),
+    ...notes.map(note => ({ at: note.at, row: { id: note.id, runId: run.id, label: note.title, time: stepTime(note.at, now), glyph: "play" as const, live: false, failed: false } })),
+  ];
+  for (const { row } of done.sort((a, b) => b.at - a.at)) rows.push(row);
   return { rows, trimmed: Boolean(run.truncated) };
 }
 
