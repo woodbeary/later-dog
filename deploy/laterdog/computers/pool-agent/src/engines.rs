@@ -91,6 +91,7 @@ struct Engine {
     start_took_ms: u64,
     last_used_ms: u64,
     attached: Option<(u64, Sender<Frame>)>,
+    resting: bool,
     replay: Replay,
     handed: u64,
     memory: u64,
@@ -214,7 +215,7 @@ impl Pool {
     fn loads(&self) -> Vec<EngineLoad> {
         self.engines
             .iter()
-            .map(|(chat, engine)| EngineLoad { chat: chat.clone(), attached: engine.attached.is_some(), last_used_ms: engine.last_used_ms, memory: engine.memory })
+            .map(|(chat, engine)| EngineLoad { chat: chat.clone(), attached: engine.attached.is_some(), resting: engine.resting, last_used_ms: engine.last_used_ms, memory: engine.memory })
             .collect()
     }
 
@@ -378,6 +379,7 @@ impl Pool {
                 start_took_ms: began.elapsed().as_millis() as u64,
                 last_used_ms: now,
                 attached: None,
+                resting: false,
                 replay: Replay::new(self.config.buffer_bytes),
                 handed: 0,
                 memory: 0,
@@ -437,6 +439,7 @@ impl Pool {
                     "pid": engine.pid,
                     "slot": engine.slot,
                     "attached": engine.attached.is_some(),
+                    "resting": engine.resting,
                     "startedAt": engine.started_ms,
                     "startMs": engine.start_took_ms,
                     "lastUsedAt": engine.last_used_ms,
@@ -553,6 +556,7 @@ fn read_into(shared: Shared, chat: String, pid: u32, channel: u8, mut source: im
             if delivered {
                 engine.handed = seq;
             } else if engine.attached.take().is_some() {
+                engine.resting = false;
                 engine.last_used_ms = now_ms();
             }
         }
@@ -615,6 +619,7 @@ pub fn attach(shared: &Shared, chat: &str, from: Option<u64>) -> Option<Attached
     if let Some((_, previous)) = engine.attached.replace((id, sink)) {
         let _ = previous.send(Frame::Closed("replaced".into()));
     }
+    engine.resting = false;
     engine.last_used_ms = now_ms();
     let since = engine.replay.since(from.unwrap_or(engine.handed));
     if from.is_some() {
@@ -657,8 +662,19 @@ pub fn detach(shared: &Shared, chat: &str, id: u64) {
     if let Some(engine) = pool.engines.get_mut(chat) {
         if engine.attached.as_ref().is_some_and(|(current, _)| *current == id) {
             engine.attached = None;
+            engine.resting = false;
             engine.last_used_ms = now_ms();
         }
+    }
+}
+
+pub fn rest(shared: &Shared, chat: &str, id: u64, resting: bool) {
+    let mut pool = shared.lock().unwrap();
+    if let Some(engine) = pool.engines.get_mut(chat).filter(|engine| engine.attached.as_ref().is_some_and(|(current, _)| *current == id)) {
+        if resting && !engine.resting {
+            engine.last_used_ms = now_ms();
+        }
+        engine.resting = resting;
     }
 }
 

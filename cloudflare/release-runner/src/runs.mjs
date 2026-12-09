@@ -2,7 +2,6 @@ import { detachedJobStart, detachedJobState, shellQuote } from "../../../deploy/
 
 export const RUNNER_LINE = "gate";
 export const RUNNER_SIZE = "large";
-export const REPOSITORY = "https://github.com/woodbeary/later-dog.git";
 export const COMPUTERS = "https://computers.internal/v1";
 export const START_EVERY_MS = 15_000;
 export const WATCH_EVERY_MS = 30_000;
@@ -12,9 +11,22 @@ export const LOG_KEEP = 200_000;
 export const UNREAD_LIMIT = 20;
 export const MAX_PRS = 12;
 
+export const PROGRAMS = {
+  train: { repository: "https://github.com/woodbeary/later-dog.git", github: "woodbeary/later-dog", token: "GH_TOKEN", also: [], says: "train", words: "later.dog train" },
+  "phone-train": { repository: "https://github.com/woodbeary/later-dog-phone.git", github: "woodbeary/later-dog-phone", token: "PHONE_GH_TOKEN", also: [], says: "train", words: "phone train" },
+  "phone-ota": { repository: "https://github.com/woodbeary/later-dog-phone.git", github: "woodbeary/later-dog-phone", token: "PHONE_READ_TOKEN", also: ["EXPO_TOKEN"], says: "ota", words: "phone update" },
+};
+export const MESSAGE_LIMIT = 200;
+
 export function parseStart(form) {
   const program = String(form.program ?? "train");
-  if (program !== "train") return { error: `${program} is not a program the runner has; it runs train` };
+  if (!(program in PROGRAMS)) return { error: `${program} is not a program the runner has; it runs ${Object.keys(PROGRAMS).join(", ")}` };
+  if (program === "phone-ota") {
+    const message = String(form.message ?? "").trim();
+    if (!message) return { error: "say what the phone update changes" };
+    if (message.length > MESSAGE_LIMIT || [...message].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return { error: `one line of at most ${MESSAGE_LIMIT} characters` };
+    return { program, prs: [], message };
+  }
   const numbers = String(form.prs ?? "").split(/[\s,]+/).filter(Boolean);
   const prs = numbers.map((value) => (/^#?\d{1,6}$/.test(value) ? Number(value.replace("#", "")) : NaN));
   if (!prs.length || prs.some((pr) => !Number.isInteger(pr) || pr < 1)) return { error: "name the pull requests by number, for example 510 511" };
@@ -22,24 +34,47 @@ export function parseStart(form) {
   return { program, prs: [...new Set(prs)] };
 }
 
-export function runnerScript({ run, job, commit, prs, api, repository = REPOSITORY }) {
+export function secretsFor(program, env) {
+  const spec = PROGRAMS[program];
+  const missing = [spec.token, ...spec.also].filter((name) => !env[name]);
+  if (missing.length) return { missing };
+  return { secrets: { GH_TOKEN: env[spec.token], ...Object.fromEntries(spec.also.map((name) => [name, env[name]])) } };
+}
+
+function programCommand({ program, run, prs, message, commit, channel }) {
+  const trailer = shellQuote(`Run-By: release runner ${run}`);
+  if (program === "train") return `node scripts/train.mjs ${prs.join(" ")} --trailer ${trailer}`;
+  if (program === "phone-train") return `pnpm --silent train ${prs.join(" ")} --trailer ${trailer}`;
+  if (!/^[a-z0-9-]+$/.test(channel ?? "")) throw new Error("a phone update needs a channel name");
+  return [
+    `LATERDOG_OTA_RECEIPTS="$work/receipts" pnpm --silent ota ${shellQuote(message)} ${commit} --remote --channel ${channel}`,
+    `code=$?`,
+    `for receipt in "$work"/receipts/*/*.json; do [ -f "$receipt" ] && echo "[receipt] $(tr -d '\\n' < "$receipt")"; done`,
+    `exit $code`,
+  ].join("\n");
+}
+
+export function runnerScript({ run, job, commit, prs, api, program = "train", message = "", channel = null }) {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("the runner starts only from a full commit of main");
-  const work = `$HOME/release/${run}`;
+  const spec = PROGRAMS[program];
+  if (!spec) throw new Error(`no program ${program}`);
+  const work = `"\${LATERDOG_RUNNER_WORK:-$HOME/release}/${run}"`;
   return [
     `set -u`,
     `export PATH="$HOME/.local/bin:$PATH" CI=1`,
     `say() { echo "[runner] $*"; }`,
     `secrets="$HOME/release-${job}.env"`,
-    `set -a; . "$secrets"; set +a; rm -f "$secrets"`,
+    `if [ -f "$secrets" ]; then set -a; . "$secrets"; set +a; rm -f "$secrets"; fi`,
     `work=${work} && rm -rf "$work" && mkdir -p "$work" && cd "$work" || exit 20`,
     `command -v pnpm > /dev/null || npm install -g --prefix "$HOME/.local" pnpm@10 > /dev/null 2>&1 || exit 21`,
-    `git clone --quiet --filter=blob:none --no-checkout ${shellQuote(repository)} repo && cd repo || exit 23`,
+    `git -c credential.helper= -c 'credential.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' clone --quiet --filter=blob:none --no-checkout ${shellQuote(spec.repository)} repo && cd repo || exit 23`,
     `git -c advice.detachedHead=false checkout --quiet --detach ${commit} || exit 24`,
     `git config credential.helper '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'`,
-    `say "running the train program of main ${commit.slice(0, 12)}"`,
+    `say "running the ${spec.words} program of main ${commit.slice(0, 12)}"`,
     `pnpm install --frozen-lockfile > "$work/install.log" 2>&1 || { tail -20 "$work/install.log"; exit 22; }`,
-    `printf '%s' "$RUNNER_KEY" > "$work/computers-key" && chmod 600 "$work/computers-key" && unset RUNNER_KEY`,
-    `LATERDOG_COMPUTERS_API=${shellQuote(api)} LATERDOG_COMPUTERS_KEY_FILE="$work/computers-key" LATERDOG_BUILD_DIR="$work/builds" node scripts/train.mjs ${prs.join(" ")} --trailer ${shellQuote(`Run-By: release runner ${run}`)}`,
+    `if [ -n "\${RUNNER_KEY:-}" ]; then printf '%s' "$RUNNER_KEY" > "$work/computers-key" && chmod 600 "$work/computers-key"; fi; unset RUNNER_KEY`,
+    `export LATERDOG_COMPUTERS_API="\${LATERDOG_COMPUTERS_API:-${api}}" LATERDOG_COMPUTERS_KEY_FILE="\${LATERDOG_COMPUTERS_KEY_FILE:-$work/computers-key}" LATERDOG_BUILD_DIR="$work/builds"`,
+    programCommand({ program, run, prs, message, commit, channel }),
   ].join("\n");
 }
 
@@ -64,13 +99,36 @@ export function keptLog(log, chunk) {
   return joined.length > LOG_KEEP ? joined.slice(joined.length - LOG_KEEP) : joined;
 }
 
-export function verdictOf(log, exit) {
+export function verdictOf(log, exit, program = "train") {
+  const says = PROGRAMS[program]?.says ?? "train";
+  const lines = [...log.matchAll(new RegExp(`^${says}: (.*)$`, "gm"))].map((match) => match[1]);
   if (exit === 0) {
-    const landed = /^train: landed (.*)$/m.exec(log);
-    return { ok: true, line: landed ? `landed ${landed[1]}` : "finished" };
+    if (says === "train") {
+      const landed = lines.findLast((line) => line.startsWith("landed "));
+      return { ok: true, line: landed ?? "finished" };
+    }
+    return { ok: true, line: lines.findLast((line) => / serves group /.test(line)) ?? lines.at(-1) ?? "finished" };
   }
-  const refused = [...log.matchAll(/^train: (.*)$/gm)].at(-1)?.[1];
-  return { ok: false, line: refused ?? `the runner stopped with exit ${exit}` };
+  return { ok: false, line: lines.at(-1) ?? `the runner stopped with exit ${exit}` };
+}
+
+export function receiptOf(log) {
+  const line = [...log.matchAll(/^\[receipt\] (\{.*\})$/gm)].at(-1)?.[1];
+  if (!line) return null;
+  try {
+    const receipt = JSON.parse(line);
+    return { channel: receipt.channel, group: receipt.group, commit: receipt.commit, replaced: receipt.replaced ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export function undoLine(run) {
+  if (run.program === "phone-ota") {
+    const replaced = run.receipt?.replaced?.group;
+    return replaced ? `to take it back: pnpm ota rollback --to ${replaced}${run.channel === "beta" ? "" : ` --channel ${run.channel}`}, from a checkout of the phone repo` : "nothing was replaced, or no receipt came back; read the channel with pnpm ota status";
+  }
+  return run.state === "landed" ? "main moved; the merge releases itself when release on merge is on" : "main did not move";
 }
 
 export function computersCall(computers) {
@@ -116,7 +174,7 @@ export async function step(run, { call, secrets, now = Date.now(), api }) {
     const state = seen.value?.computer?.state;
     if (state === "error") return finish(note(`machine ${run.machine} failed to start`), { ok: false, line: "the machine failed to start" });
     if (state !== "running") return now - Date.parse(run.admittedAt) > BOOT_LIMIT_MS ? finish(note("the machine did not start within 15 min"), { ok: false, line: "the machine did not start" }) : run;
-    const script = runnerScript({ run: run.id, job: run.job, commit: run.commit, prs: run.prs, api });
+    const script = runnerScript({ run: run.id, job: run.job, commit: run.commit, prs: run.prs, api, program: run.program ?? "train", message: run.message ?? "", channel: run.channel ?? null });
     const started = await call("POST", `/computers/${run.machine}/exec`, { command: startCommand({ job: run.job, script, secrets }), timeoutMs: 60_000 });
     if (started.value?.exitCode !== 0 || !/started/.test(started.value?.stdout ?? "")) return finish(note(`could not start the runner: HTTP ${started.status}`), { ok: false, line: "the runner could not start" });
     return { ...note(`runner started on ${run.machine} from main ${run.commit.slice(0, 12)}`), state: "running", startedAt: at, offset: 0, unread: 0 };
@@ -132,13 +190,14 @@ export async function step(run, { call, secrets, now = Date.now(), api }) {
     }
     const next = { ...run, unread: 0, offset: run.offset + new TextEncoder().encode(progress.chunk).length, log: keptLog(run.log, progress.chunk) };
     if (progress.exit === null) return next;
-    return finish(next, verdictOf(next.log, progress.exit));
+    const done = await finish(next, verdictOf(next.log, progress.exit, run.program ?? "train"));
+    return run.program === "phone-ota" ? { ...done, receipt: receiptOf(next.log) } : done;
   }
   return run;
 }
 
-export function newRun({ id, job, prs, commit, by, now = Date.now(), tokenSha256 }) {
-  return { id, job, program: "train", prs, commit, by, state: "asking", createdAt: new Date(now).toISOString(), ticket: null, machine: null, log: "", tokenSha256, machines: [] };
+export function newRun({ id, job, prs, commit, by, now = Date.now(), tokenSha256, program = "train", message = "", channel = null }) {
+  return { id, job, program, prs, message, channel, commit, by, state: "asking", createdAt: new Date(now).toISOString(), ticket: null, machine: null, log: "", tokenSha256, machines: [] };
 }
 
 const PROXIED = [
@@ -146,7 +205,7 @@ const PROXIED = [
   [/^\/task-line\/tickets\/tkt_[a-z2-7]{16}$/, ["GET", "DELETE"]],
   [/^\/computers\/([A-Za-z0-9_-]{1,64})$/, ["GET"]],
   [/^\/computers\/([A-Za-z0-9_-]{1,64})\/(exec|sleep)$/, ["POST"]],
-  [/^\/computers\/([A-Za-z0-9_-]{1,64})\/files$/, ["GET"]],
+  [/^\/computers\/([A-Za-z0-9_-]{1,64})\/files$/, ["GET", "PUT"]],
 ];
 
 export function proxyDecision({ method, path, machines }) {

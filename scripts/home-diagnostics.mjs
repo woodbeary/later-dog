@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { readSession } from "./dev-home-proxy.mjs";
-import { CHECK_KINDS, checkLines, checkReport } from "./home-checks.mjs";
+import { checkLines } from "./home-checks.mjs";
+import { gatherChecks, healthKeyHeaders, MAX_PAGES, PAGE_LIMIT, readAll, readHome } from "./home-journal.mjs";
 
-export const PAGE_LIMIT = 500;
-export const MAX_PAGES = 40;
+export { MAX_PAGES, PAGE_LIMIT, readAll };
+
 const SPAN = /^(\d+)([mhd])$/;
 const SPAN_MS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
 const READS = { diagnostics: "/api/diagnostics", timings: "/api/diagnostics", pushes: "/api/diagnostics", checks: "/api/diagnostics", log: "/api/home-log", health: "/api/home-log/health" };
@@ -12,7 +14,7 @@ export const CHECKS_WINDOW = "24h";
 export const TIMING_KINDS = "timing.";
 export const PUSH_KINDS = "push.";
 export const LATEST_PUSHES = 10;
-const VALUE_FLAGS = new Set(["since", "kind", "source", "thread", "limit", "contains", "lines", "session", "via", "count"]);
+const VALUE_FLAGS = new Set(["since", "kind", "source", "thread", "limit", "contains", "lines", "session", "via", "count", "health-key-file", "home"]);
 const SWITCHES = new Set(["events", "json", "all"]);
 
 export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|checks|log|health] [options]
@@ -36,7 +38,9 @@ export const USAGE = `usage: pnpm diagnostics [diagnostics|timings|pushes|checks
   --contains <text>      log lines that contain this text
   --lines 200            log lines to show
   --session <file>       a home session (default ${MY_HOME_SESSION})
-  --via <url>            a running home proxy instead of a session`;
+  --via <url>            a running home proxy instead of a session
+  --home <url> --health-key-file <file>
+                         read health and diagnostics with the home's health reader key, not a session`;
 
 export function sinceTime(text, now = Date.now()) {
   const span = SPAN.exec(text);
@@ -64,12 +68,15 @@ export function parseArgs(argv, now = Date.now()) {
     const value = rest.shift();
     if (value === undefined || value.startsWith("--")) return `${flag} needs a value`;
     if (name === "session" || name === "via" || name === "count") options[name] = value;
+    else if (name === "health-key-file") options.healthKeyFile = value;
+    else if (name === "home") options.home = value;
     else if (name === "since" && options.what === "log") {
       const at = sinceTime(value, now);
       if (!at) return "--since is a span like 30m, 2h or 3d, or a date";
       query.set("since", at);
     } else query.set(name, value);
   }
+  if (Boolean(options.healthKeyFile) !== Boolean(options.home)) return "--health-key-file and --home go together";
   if (options.what === "diagnostics" && !query.has("kind")) query.set("skip", TIMING_KINDS);
   if (options.what === "timings") {
     if (!query.has("kind")) query.set("kind", TIMING_KINDS);
@@ -241,47 +248,10 @@ export function tally(entries, by) {
 }
 
 function target(options) {
+  if (options.healthKeyFile) return { origin: new URL(options.home).origin, headers: healthKeyHeaders(readFileSync(options.healthKeyFile, "utf8").trim()) };
   if (options.via) return { origin: new URL(options.via).origin, headers: {} };
   const home = readSession(options.session);
   return { origin: home.url.origin, headers: { authorization: `Bearer ${home.token}` } };
-}
-
-function errorText(text) {
-  try {
-    return JSON.parse(text).error ?? text.slice(0, 300);
-  } catch {
-    return text.slice(0, 300);
-  }
-}
-
-async function read(home, path, query, fetchImpl) {
-  const response = await fetchImpl(`${home.origin}${path}${query.size ? `?${query}` : ""}`, { headers: { ...home.headers, accept: "application/json, text/plain" } });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new Error(response.status === 404 && path === READS.diagnostics ? "this home keeps no diagnostics yet (it is older than the journal)" : `the home answered ${response.status}: ${errorText(text)}`);
-  }
-  return text;
-}
-
-export async function readAll(home, query, fetchImpl) {
-  const kept = [];
-  const seen = new Set();
-  let page = new URLSearchParams(query);
-  for (let pages = 0; pages < MAX_PAGES; pages += 1) {
-    const { entries } = JSON.parse(await read(home, READS.diagnostics, page, fetchImpl));
-    let added = 0;
-    for (const entry of entries) {
-      const key = JSON.stringify(entry);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      kept.push(entry);
-      added += 1;
-    }
-    if (entries.length < Number(page.get("limit") ?? PAGE_LIMIT) || added === 0) return { entries: kept, complete: true };
-    page = new URLSearchParams(page);
-    page.set("until", entries.at(-1).at);
-  }
-  return { entries: kept, complete: false };
 }
 
 export async function run(argv, { out = (line) => process.stdout.write(`${line}\n`), fetchImpl = fetch, now = Date.now() } = {}) {
@@ -289,14 +259,14 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   if (typeof options === "string") throw new Error(`${options}\n\n${USAGE}`);
   const home = target(options);
   if (!JOURNAL_VIEWS.has(options.what)) {
-    const text = await read(home, READS[options.what], options.query, fetchImpl);
+    const text = await readHome(home, READS[options.what], options.query, fetchImpl);
     out(text.replace(/\n$/, ""));
     return;
   }
   if (options.what === "checks") return runChecks(home, options, fetchImpl, out, now);
   const { entries, complete } = options.all
     ? await readAll(home, options.query, fetchImpl)
-    : { ...JSON.parse(await read(home, READS.diagnostics, options.query, fetchImpl)), complete: true };
+    : { ...JSON.parse(await readHome(home, READS.diagnostics, options.query, fetchImpl)), complete: true };
   if (options.json) {
     out(JSON.stringify({ entries }, null, 2));
     return;
@@ -326,16 +296,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
 async function runChecks(home, options, fetchImpl, out, now) {
   const since = sinceTime(options.query.get("since"), now);
   if (!since) throw new Error("--since is a span like 30m, 2h or 3d, or a date");
-  const entries = [];
-  let complete = true;
-  for (const kind of CHECK_KINDS) {
-    const query = new URLSearchParams(options.query);
-    query.set("kind", kind);
-    const read = await readAll(home, query, fetchImpl);
-    entries.push(...read.entries);
-    complete &&= read.complete;
-  }
-  const report = checkReport(entries, now, now - Date.parse(since));
+  const { entries, complete, report } = await gatherChecks(home, { since, now, query: options.query, fetchImpl });
   const failed = report.filter((check) => check.status === "fail").length;
   if (options.json) out(JSON.stringify({ since, until: new Date(now).toISOString(), complete, checks: report }, null, 2));
   else {
