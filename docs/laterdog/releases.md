@@ -48,7 +48,7 @@ Each takes `--session <file>` (default `~/.laterdog-dev-tools/my-home.session.js
    prints what it says, or "checks not available" when this checkout's diagnostics has no checks view.
 8. If the home started the bundle and went back to the code it ran before (its server pid changed while health still
    shows the old bundle), or a `now` release did not run within its limit, the command puts the previous pointer back
-   and exits 1 saying which.
+   and exits 1 saying which. Putting it back restarts the home's server once more, on the code the pointer names again.
 
 ## Rollback
 
