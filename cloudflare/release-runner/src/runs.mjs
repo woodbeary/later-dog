@@ -58,7 +58,7 @@ export function runnerScript({ run, job, commit, prs, api, program = "train", me
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("the runner starts only from a full commit of main");
   const spec = PROGRAMS[program];
   if (!spec) throw new Error(`no program ${program}`);
-  const work = `$HOME/release/${run}`;
+  const work = `"\${LATERDOG_RUNNER_WORK:-$HOME/release}/${run}"`;
   return [
     `set -u`,
     `export PATH="$HOME/.local/bin:$PATH" CI=1`,
