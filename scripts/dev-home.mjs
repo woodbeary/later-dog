@@ -1,16 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, watch, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
+import { RELEASE_FILE } from "../server/laterdog/home-runtime-build.ts";
+import { ABSENT, pointerStore, withRemoteBucket } from "./home-pointer.mjs";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
-const homeWorker = join(root, "deploy", "laterdog", "home");
 export const DEV_BUCKET = "laterdog-homes-test";
 export const HOME_BUCKET = "laterdog-homes";
 export const POINTER_KEY = "dev-code/current.json";
@@ -56,14 +57,10 @@ function say(line) {
   process.stdout.write(`dev home: ${line}\n`);
 }
 
-function readSessionFile(file) {
+export function readSessionFile(file) {
   const saved = JSON.parse(readFileSync(file, "utf8"));
   if (typeof saved?.url !== "string" || typeof saved?.token !== "string") throw new Error(`${file} is not a later.dog home session`);
   return { url: saved.url.replace(/\/+$/, ""), token: saved.token };
-}
-
-async function wrangler(args) {
-  await run(process.execPath, [join(homeWorker, "node_modules", "wrangler", "bin", "wrangler.js"), ...args], { cwd: homeWorker, maxBuffer: 16 * 1024 * 1024 });
 }
 
 async function headCommit() {
@@ -77,16 +74,6 @@ async function checkoutContains(commit) {
     return true;
   } catch {
     return false;
-  }
-}
-
-async function livePointer(bucket) {
-  try {
-    const { stdout } = await run(process.execPath, [join(homeWorker, "node_modules", "wrangler", "bin", "wrangler.js"), "r2", "object", "get", `${bucket}/${POINTER_KEY}`, "--pipe", "--remote"], { cwd: homeWorker, maxBuffer: 1024 * 1024 });
-    return JSON.parse(stdout);
-  } catch (error) {
-    if (/not found|does not exist|NoSuchKey|404/i.test(`${error.stderr ?? ""} ${error.message}`)) return null;
-    throw new Error(`could not read which code the home runs: ${error.message}`);
   }
 }
 
@@ -134,28 +121,44 @@ export async function waitForNewServer({ read, before, since, timeoutMs = READY_
   return null;
 }
 
-export async function publish({ account, note, sessionFile } = {}) {
-  const started = Date.now();
-  const home = sessionFile ? readSessionFile(sessionFile) : account ? session(account) : null;
-  const bucket = sessionFile ? bucketFor(home.url) : DEV_BUCKET;
-  if (bucket === HOME_BUCKET) {
-    const live = await holdsLiveCode(await livePointer(bucket), checkoutContains);
-    if (!live.ok) throw new Error(`not pushed: ${live.why}; merge that code in first so the home does not lose it`);
-  }
-  await run(process.execPath, [join(root, "scripts", "bundle-server.mjs")], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
+export async function packServer(root, release) {
+  const releaseFile = join(root, "dist-server", RELEASE_FILE);
+  if (release) writeFileSync(releaseFile, JSON.stringify(release));
+  else rmSync(releaseFile, { force: true });
   const archive = join(await mkdtemp(join(tmpdir(), "laterdog-dev-code-")), "server.tgz");
   await run("tar", ["-czf", archive, "-C", join(root, "dist-server"), "."]);
   const bytes = await readFile(archive);
-  const hash = createHash("sha256").update(bytes).digest("hex");
-  await wrangler(["r2", "object", "put", `${bucket}/${bundleKey(hash)}`, "--file", archive, "--remote"]);
-  const pointerFile = join(tmpdir(), `laterdog-dev-pointer-${hash.slice(0, 12)}.json`);
-  const name = note ?? (await label());
-  writeFileSync(pointerFile, JSON.stringify(pointerFor(hash, name, new Date(), await headCommit())));
-  const before = home ? await serverPid(home) : null;
-  await wrangler(["r2", "object", "put", `${bucket}/${POINTER_KEY}`, "--file", pointerFile, "--content-type", "application/json", "--remote"]);
-  const published = Date.now();
-  say(`pushed ${hash.slice(0, 12)} (${name}, ${Math.round(bytes.length / 1024)} KB) in ${Math.round((published - started) / 1000)} s`);
-  return { hash, home, before, published, who: account ?? (home ? new URL(home.url).hostname : null) };
+  return { archive, bytes, hash: createHash("sha256").update(bytes).digest("hex") };
+}
+
+export async function uploadBundle(bucket, { bytes, hash }) {
+  if (!await bucket.head(bundleKey(hash))) await bucket.put(bundleKey(hash), bytes, { onlyIf: ABSENT, sha256: hash });
+  const kept = await bucket.head(bundleKey(hash));
+  if (!kept || kept.size !== bytes.length) throw new Error(`the bundle ${hash.slice(0, 12)} did not arrive whole`);
+}
+
+export async function publish({ account, note, sessionFile } = {}) {
+  const started = Date.now();
+  const home = sessionFile ? readSessionFile(sessionFile) : account ? session(account) : null;
+  const bucketName = sessionFile ? bucketFor(home.url) : DEV_BUCKET;
+  return withRemoteBucket(bucketName, async (bucket) => {
+    const pointers = pointerStore(bucket, POINTER_KEY);
+    const seen = await pointers.read();
+    if (bucketName === HOME_BUCKET) {
+      const live = await holdsLiveCode(seen.pointer, checkoutContains);
+      if (!live.ok) throw new Error(`not pushed: ${live.why}; merge that code in first so the home does not lose it`);
+    }
+    await run(process.execPath, [join(root, "scripts", "bundle-server.mjs")], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
+    const name = note ?? (await label());
+    const commit = await headCommit();
+    const packed = await packServer(root, { label: name, commit });
+    await uploadBundle(bucket, packed);
+    const before = home ? await serverPid(home) : null;
+    await pointers.write(pointerFor(packed.hash, name, new Date(), commit), seen);
+    const published = Date.now();
+    say(`pushed ${packed.hash.slice(0, 12)} (${name}, ${Math.round(packed.bytes.length / 1024)} KB) in ${Math.round((published - started) / 1000)} s`);
+    return { hash: packed.hash, home, before, published, who: account ?? (home ? new URL(home.url).hostname : null) };
+  });
 }
 
 export async function confirmSwitch({ hash, home, before, published, who }, { signal, read = () => serverPid(home), log = say, ...timing } = {}) {
@@ -177,9 +180,12 @@ export async function push(options = {}) {
 }
 
 export async function off({ sessionFile } = {}) {
-  const bucket = sessionFile ? bucketFor(readSessionFile(sessionFile).url) : DEV_BUCKET;
-  await wrangler(["r2", "object", "delete", `${bucket}/${POINTER_KEY}`, "--remote"]);
-  say(`${bucket === DEV_BUCKET ? "test homes stop" : "the home stops"} picking up pushed code; one already running it keeps it until it restarts`);
+  const bucketName = sessionFile ? bucketFor(readSessionFile(sessionFile).url) : DEV_BUCKET;
+  await withRemoteBucket(bucketName, async (bucket) => {
+    const pointers = pointerStore(bucket, POINTER_KEY);
+    await pointers.remove(await pointers.read());
+  });
+  say(`${bucketName === DEV_BUCKET ? "test homes stop" : "the home stops"} picking up pushed code; one already running it keeps it until it restarts`);
 }
 
 export function pushOnSave(pushNow, { settleMs = SETTLE_MS, log = say } = {}) {
