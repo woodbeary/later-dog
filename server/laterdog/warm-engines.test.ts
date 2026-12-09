@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createWarmEngines, ENGINE_BYTES, engineIdleLimit, RESERVE_BYTES, type MemoryGauge } from "./warm-engines.ts";
+import { CGROUP_MEMORY_STAT, containerAvailableBytes, createWarmEngines, ENGINE_BYTES, engineIdleLimit, RESERVE_BYTES, type MemoryGauge } from "./warm-engines.ts";
+import { CGROUP_MEMORY_CURRENT, CGROUP_MEMORY_MAX } from "./home-health-log.ts";
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -11,7 +12,7 @@ function gauge(availableBytes: number) {
 }
 
 function engine(name: string, closed: string[]) {
-  return { pid: undefined, idleMs: null, close: (why: string) => closed.push(`${name}: ${why}`) };
+  return { pid: undefined, onHome: true, idleMs: null, close: (why: string) => closed.push(`${name}: ${why}`) };
 }
 
 beforeEach(() => {
@@ -131,14 +132,44 @@ describe("warm engines where memory can't be seen", () => {
   });
 });
 
+describe("what counts against the home's own memory", () => {
+  it("never closes an engine that runs on a computer or the pool to make room on the home", () => {
+    const closed: string[] = [];
+    let clock = 0;
+    const { memory, read } = gauge(3 * GIB);
+    const warm = createWarmEngines({ memory: read, now: () => clock });
+    clock += 1_000;
+    warm.rest({}, { ...engine("Pooled", closed), onHome: false });
+    clock += 1_000;
+    warm.rest({}, engine("Local", closed));
+    memory.available = 100 * MIB;
+    vi.advanceTimersByTime(5_000);
+    warm.rest({}, { ...engine("Started ahead on the pool", closed), onHome: false });
+    expect(closed).toEqual(["Local: low memory"]);
+  });
+
+  it("reads a container's free memory with the file cache the kernel can drop counted as free", () => {
+    const files: Record<string, string> = {
+      [CGROUP_MEMORY_MAX]: `${12 * GIB}\n`,
+      [CGROUP_MEMORY_CURRENT]: `${Math.round(11.3 * GIB)}\n`,
+      [CGROUP_MEMORY_STAT]: `anon ${800 * MIB}\nfile ${Math.round(10.4 * GIB)}\nactive_file ${GIB}\ninactive_file ${Math.round(9.4 * GIB)}\n`,
+    };
+    const available = containerAvailableBytes((path) => files[path] ?? null)!;
+    expect(Math.round(available / MIB)).toBe(Math.round((12 * GIB - (Math.round(11.3 * GIB) - Math.round(9.4 * GIB))) / MIB));
+    expect(available).toBeGreaterThan(RESERVE_BYTES + ENGINE_BYTES);
+    expect(containerAvailableBytes((path) => path === CGROUP_MEMORY_MAX ? "max\n" : files[path] ?? null)).toBeNull();
+    expect(containerAvailableBytes((path) => path === CGROUP_MEMORY_STAT ? null : files[path] ?? null)).toBe(12 * GIB - Math.round(11.3 * GIB));
+  });
+});
+
 describe("which engine the system stops first when memory runs out", () => {
   it("marks a resting engine to go first and a working one as ordinary again", () => {
     const marks: [number, boolean][] = [];
     const warm = createWarmEngines({ memory: null, priority: (pid, resting) => marks.push([pid, resting]) });
     const clover = {};
-    warm.rest(clover, { pid: 4242, idleMs: 60_000, close: () => {} });
+    warm.rest(clover, { pid: 4242, onHome: true, idleMs: 60_000, close: () => {} });
     warm.wake(clover);
-    warm.rest(clover, { pid: 4242, idleMs: 60_000, close: () => {} });
+    warm.rest(clover, { pid: 4242, onHome: true, idleMs: 60_000, close: () => {} });
     warm.forget(clover);
     expect(marks).toEqual([[4242, true], [4242, false], [4242, true]]);
   });
