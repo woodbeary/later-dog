@@ -37,6 +37,22 @@ apps.
 instances as they are. With `none`, Wrangler also keeps the image map of the deployed versions, so a new image needs a
 deploy without it. A Worker-only deploy still restarts the Worker's Durable Objects.
 
+## Objects take new code within five minutes
+
+A deploy reaches an idle Durable Object at its next request. An active one keeps its old code until it rests, for at
+most 5 minutes (Cloudflare defers code updates by default since 2026-10-30), then restarts on the new code and closes
+the WebSockets it holds. The home's pool link reattaches and resumes from the last frame it read
+(`server/laterdog/pool-opener.ts`). Pool hosts, checked every 30 seconds, take the full 5 minutes.
+
+For that long, an object on the new code can call one still on the old code, in either direction. A call between
+objects therefore uses only methods and fields the deployed code already has. A new method ships first with nothing
+calling it, and its callers follow in a later deploy. A new field is optional to whoever reads it.
+
+On 2026-12-09 at 00:08Z, the pool line called a new `report` method that its host's old code did not have. It took
+the errors for a silent agent and kept its only host out of use until the host took the new code at 00:13:16. Now a
+ready host that cannot take a check stays as it was, and the line logs `[pool] <id> could not take its check, so it
+stays as it was: <error>`. A missed check names its reason: `[pool] <id> missed check <n> of 3: <reason>`.
+
 ## A plain `wrangler deploy` of the live home refuses
 
 `wrangler.production.json` and `wrangler.bootstrap.json` have a build step,

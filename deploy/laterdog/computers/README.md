@@ -820,7 +820,9 @@ For Worker-only changes, `pnpm run deploy:worker` (`--containers-rollout=none`) 
 It keeps the image the last deploy prepared. It took 7 seconds. To ship a new image digest from `wrangler.jsonc`, run
 `node scripts/live-deploy.mjs computers` from the repository root, without `none`. It uploads the new image map, and
 restarts no running computer: each starts the new image when its own object starts it again. Pool hosts are replaced
-by hosts on the new image, then drained (warm engine pool, above).
+by hosts on the new image, then drained (warm engine pool, above). An active object keeps its old code for up to 5
+minutes after any deploy, so calls between objects use only methods and fields the deployed code already has
+([live deploys](../../../docs/laterdog/live-deploys.md#objects-take-new-code-within-five-minutes)).
 
 ### Turning on free trials
 

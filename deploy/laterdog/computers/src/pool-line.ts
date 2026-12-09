@@ -212,7 +212,15 @@ export class PoolLine extends DurableObject<Env> {
   }
 
   private async check(host: PoolHostRecord): Promise<PoolHostRecord | undefined> {
-    const report = (await this.stub(host.id).report().catch(() => undefined)) as HostReport | undefined;
+    const answer = await this.stub(host.id).report().then(
+      (report) => ({ report: report as HostReport | undefined }),
+      (error: unknown) => ({ unreachable: error instanceof Error ? error.message : String(error) }),
+    );
+    if ("unreachable" in answer && host.state !== "starting") {
+      console.warn(`laterdog computers: [pool] ${host.id} could not take its check, so it stays as it was: ${answer.unreachable}`);
+      return host;
+    }
+    const report = "report" in answer ? answer.report : undefined;
     if (report) {
       const next = observe(host, loadFrom(report.status), Date.now(), this.settings, olderImage(report.image));
       if (host.state === "starting") console.log(`laterdog computers: [pool] ${host.id} ready after ${next.readyAt! - host.startedAt} ms`);
@@ -220,11 +228,13 @@ export class PoolLine extends DurableObject<Env> {
       this.saveHost(next);
       return next;
     }
+    const why = "unreachable" in answer ? answer.unreachable : "its agent gave no status";
     const missed = (this.hostRow(host.id)?.missed ?? 0) + 1;
     this.saveHost(host, missed);
     const late = host.state === "starting" ? Date.now() - host.startedAt > START_PATIENCE_MS : missed >= MISSED_CHECKS_BEFORE_RESTART;
+    if (host.state !== "starting") console.warn(`laterdog computers: [pool] ${host.id} missed check ${missed} of ${MISSED_CHECKS_BEFORE_RESTART}: ${why}`);
     if (late) {
-      console.error(`laterdog computers: [pool] ${host.id} did not answer; starting it again`);
+      console.error(`laterdog computers: [pool] ${host.id} did not answer (${why}); starting it again`);
       this.saveHost({ ...host, state: "starting", startedAt: Date.now(), older: false }, 0);
       this.forgetHost(host.id);
       await this.stub(host.id).ensure({ id: host.id, home: this.home() }).catch(() => undefined);

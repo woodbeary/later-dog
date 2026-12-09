@@ -328,17 +328,44 @@ describe("the warm engine pool", () => {
     }
   });
 
-  it("restarts a host whose agent stops answering and drops its routes", async () => {
+  it("restarts a host whose agent stops answering and drops its routes, and says why at every missed check", async () => {
     const w = await world();
     const made = agents(w);
     await open(w, "chat-1");
-    const agent = [...made.values()][0]!;
+    const [id] = [...made.keys()];
+    const agent = made.get(id!)!;
     agent.answering = false;
     for (let i = 0; i < 3; i++) await tick(w, 31_000);
     const view = await pool(w);
     expect(view.hosts[0]).toMatchObject({ state: "starting", face: "waking" });
     const stream = await w.fetch(apiRequest("GET", "/v1/pool/engines/chat-1/stream", OWNER_KEY, { headers: { upgrade: "websocket" } }));
     expect(stream.status).toBe(404);
+    const said = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0]));
+    expect(said(w.warnings).filter((line) => line.includes(`[pool] ${id} missed check`))).toEqual([1, 2, 3].map((n) => `laterdog computers: [pool] ${id} missed check ${n} of 3: its agent gave no status`));
+    expect(said(w.errors)).toContain(`laterdog computers: [pool] ${id} did not answer (its agent gave no status); starting it again`);
+  });
+
+  it("keeps a ready host as it was while its object cannot take a check, as in the minutes after a deploy when the object still runs the code before it, and says why", async () => {
+    const w = await world();
+    const made = agents(w);
+    await open(w, "chat-1");
+    const [id] = [...made.keys()];
+    const home = [...w.poolLines.instances.keys()][0]!.slice("pool-line:".length);
+    const object = w.poolHosts.instances.get(`pool-host:${home}:${id}`)!;
+    const before = 'The RPC receiver does not implement the method "report".';
+    Object.assign(object, { report: async () => { throw new TypeError(before); } });
+    for (let i = 0; i < 5; i++) await tick(w, 31_000);
+    expect((await pool(w)).hosts.map((host: { id: string; state: string }) => [host.id, host.state])).toEqual([[id, "ready"]]);
+    expect((await open(w, "chat-1")).body).toMatchObject({ host: id, state: "warm", sticky: true });
+    const said = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0]));
+    const told = said(w.warnings).filter((line) => line.includes(`[pool] ${id}`));
+    expect(told.length).toBeGreaterThan(3);
+    expect(new Set(told)).toEqual(new Set([`laterdog computers: [pool] ${id} could not take its check, so it stays as it was: ${before}`]));
+    expect(said(w.errors).filter((line) => line.includes("did not answer"))).toEqual([]);
+    delete (object as { report?: unknown }).report;
+    await tick(w, 31_000);
+    expect((await pool(w)).hosts.map((host: { id: string; state: string }) => [host.id, host.state])).toEqual([[id, "ready"]]);
+    expect(said(w.warnings).filter((line) => line.includes(`[pool] ${id}`))).toHaveLength(told.length);
   });
 
   it("passes the home's resume number through to the warm engine's stream, and nothing else", async () => {

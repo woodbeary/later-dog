@@ -193,6 +193,7 @@ export async function world(vars: Record<string, string> = {}) {
   vi.spyOn(Date, "now").mockImplementation(() => clock.now);
   const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const alarms: Slot[] = [];
   const containers = new Map<string, FakeContainer>();
   const env: Record<string, unknown> = { ...VARS, COMPUTERS_KEY_SHA256: await sha256Hex(OWNER_KEY), ...vars };
@@ -233,6 +234,7 @@ export async function world(vars: Record<string, string> = {}) {
     clock,
     logs,
     errors,
+    warnings,
     containers,
     computers,
     registries,
