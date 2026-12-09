@@ -65,6 +65,7 @@ const { InstanceProviderMark } = await import("./ProviderIcons");
 const { AccountMenu } = await import("./AccountMenu");
 const { ModelMenu } = await import("./ModelMenu");
 const { EffortPanel } = await import("./EffortPanel");
+const { SignInMark } = await import("./AccountCharge");
 
 afterAll(() => vi.unstubAllGlobals());
 
@@ -1056,6 +1057,9 @@ describe("the message field's one AI menu", () => {
     expect(closed.html).not.toContain("data-sleeping-dog");
     const usage = closed.nodes.find((node): node is Node & ReactElement<ComponentProps<typeof ChatUsageButton>> => node.type === ChatUsageButton)!;
     expect(String(usage.props.title)).toMatch(/Needs signing in · Tries again at \d{1,2}:\d{2}/);
+    const key = usage.props.mark as ReactElement<ComponentProps<typeof SignInMark>>;
+    expect(key.type).toBe(SignInMark);
+    expect(key.props).toMatchObject({ size: 20, glyph: 18, className: "text-ink" });
     const asked: unknown[] = [];
     const stop = subscribeAddAccount((request) => asked.push(request));
     usage.props.onSignIn!();
