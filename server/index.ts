@@ -908,6 +908,7 @@ import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards
 import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
 import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
+import { ChatsAtHand } from "./laterdog/chats-at-hand.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -1413,6 +1414,10 @@ async function installWhileRestoring(threadId: string): Promise<void> {
     console.warn(`[home-state] ${threadId} could not be read from its chat object while messages.db comes back: ${(error as Error).message}`);
   }
 }
+const chatsAtHand = new ChatsAtHand({
+  atHand: (threadId) => !historyWriter || messagesMirrorReady() || store.hasCachedThread(threadId),
+  bring: (threadId) => installWhileRestoring(threadId),
+});
 const EDGE_REPLAY_HEADER = "x-laterdog-edge-replay";
 const EDGE_REPLAY_SECRET = randomBytes(24).toString("hex");
 function edgeReplaySession(req: IncomingMessage): SessionRecord | null {
@@ -5900,7 +5905,9 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   },
 }, Date.now, roomHandoffLimits(cfg));
 function syncDelegatedNeedsYou(node: RoomHandoff): boolean {
-  return forwardNeedsYou(node, roomHandoffs.path(node), {
+  const path = roomHandoffs.path(node);
+  if (node.status === "needs-you" && !chatsAtHand.ready([node.threadId, ...path.map((step) => step.threadId)])) return true;
+  return forwardNeedsYou(node, path, {
     messages: (threadId) => store.messagesFor(threadId),
     name: (botId) => store.bot(botId)?.name ?? "Teammate",
     allowed: (child, parent) => !roomHandoffProblem(child, parent),
@@ -9793,6 +9800,7 @@ async function acceptDirectSend(
     sendId ? `bot:${botId}:${threadId}:${sendId}` : undefined,
     sendFingerprint(text, requestedReplyToId),
     async (): Promise<DirectSendReceipt> => {
+      await readChatHistory(threadId);
       const landed = landedDirectSend(botId, threadId, sendId, text, requestedReplyToId);
       if (landed) return landed;
       const capped = spendCapRefusal();
@@ -19596,6 +19604,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
         sendFingerprint(text, replyToId),
         async () => {
+          await readChatHistory(threadId);
           const landed = landedSend({
             messages: () => store.messagesFor(threadId),
             queued: (id) => queuedChannelMessage(group.id, threadId, id),
