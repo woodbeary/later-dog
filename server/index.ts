@@ -1695,7 +1695,7 @@ useBoxScreens(CLOUD_HOME ? BOX_SCREENS_FILE : undefined);
 const ACCOUNT_KEEPER_FILE = join(DATA_DIR, "providers", "account-keeper.json");
 const accountKeeper = createAccountKeeper({
   renewing: () => keeperRenewing(ACCOUNT_KEEPER_FILE),
-  setAside: (instanceId) => accountBattery.setAsideNow(instanceId),
+  failuresFile: join(DATA_DIR, "providers", "account-keeper-failures.json"),
   accounts: () => hostedModels ? [] : keptAccounts(instanceConfigs(cfg), (instanceId) => Boolean(heldAccountReason(HELD_ACCOUNTS_FILE, instanceId)), DATA_DIR),
 });
 accountKeeper.onChange((instanceId) => {

@@ -296,10 +296,15 @@ function readState(file: string | undefined): BatteryState {
   if (!file || !existsSync(file)) return emptyState();
   try {
     const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    return parsed.success ? withModelRestsApart(parsed.data) : emptyState();
+    return parsed.success ? withoutSignedOutRests(withModelRestsApart(parsed.data)) : emptyState();
   } catch {
     return emptyState();
   }
+}
+
+function withoutSignedOutRests(state: BatteryState): BatteryState {
+  for (const [key, rest] of Object.entries(state.resting)) if (rest.why === "signedOut") delete state.resting[key];
+  return state;
 }
 
 function withModelRestsApart(state: BatteryState): BatteryState {
@@ -1134,22 +1139,6 @@ export class AccountBattery {
     this.save();
     noteAccount("benched", instanceId, { cause: cause ?? null, restMinutes: restMinutes(rest, now), errorClass: errorClass ?? null }, about);
     return rest;
-  }
-
-  setAside(instanceId: string, failures: number): Rest {
-    if (this.setAsideNow(instanceId)) return this.state.resting[instanceId]!;
-    const now = this.now();
-    const rest: Rest = { until: new Date(now + SIGNED_OUT_REST_MS).toISOString(), kind: SETUP_STOP, since: new Date(now).toISOString(), why: "signedOut" };
-    this.state.resting[instanceId] = rest;
-    this.save();
-    noteAccount("benched", instanceId, { cause: "sign-in-checks-failed", failures, restMinutes: null, errorClass: null });
-    this.options.onChange?.();
-    return rest;
-  }
-
-  setAsideNow(instanceId: string): boolean {
-    const rest = this.state.resting[instanceId];
-    return rest?.why === "signedOut" && Date.parse(rest.until) > this.now();
   }
 
   ranOut(account: BatteryAccount, accounts: readonly BatteryAccount[], model: string, about: AccountAbout = {}): void {
