@@ -543,6 +543,7 @@ import { armSyncTripwire, onMountedSyncCall } from "./laterdog/sync-tripwire.ts"
 import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-thread.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { prepareTurnFolders } from "./laterdog/turn-folders.ts";
+import { homeAvailableBytes } from "./laterdog/home-memory.ts";
 import { knownMemory, quickMemorySnapshot } from "./laterdog/memory-prompt-snapshot.ts";
 import { SearchUnavailable } from "./message-search-worker.ts";
 import {
@@ -24055,7 +24056,7 @@ function cloudStorage() {
   const disk = diskUse(DATA_DIR);
   return {
     disk: disk ? { totalBytes: disk.totalBytes, freeBytes: disk.freeBytes } : null,
-    memory: { totalBytes: totalmem(), availableBytes: process.availableMemory() },
+    memory: { totalBytes: totalmem(), availableBytes: homeAvailableBytes() },
     low: isLowDisk(disk),
     warning: homeUpkeep?.warning() ?? null,
     archive: logArchive?.status() ?? { enabled: false },

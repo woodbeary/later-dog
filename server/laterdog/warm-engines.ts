@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { sessionIdlePolicy } from "../drivers/session-idle.ts";
-import { CGROUP_MEMORY_CURRENT, CGROUP_MEMORY_MAX, cgroupBytes, readSystemFile } from "./home-health-log.ts";
+import { homeAvailableBytes } from "./home-memory.ts";
 
 export interface MemoryGauge {
   availableBytes(): number;
@@ -40,18 +40,8 @@ export const ENGINE_BYTES = 256 * 1024 ** 2;
 export const RESERVE_BYTES = 1024 ** 3;
 const CHECK_EVERY_MS = 5_000;
 
-export const CGROUP_MEMORY_STAT = "/sys/fs/cgroup/memory.stat";
-
-export function containerAvailableBytes(read: (path: string) => string | null = readSystemFile): number | null {
-  const limit = cgroupBytes(read(CGROUP_MEMORY_MAX));
-  const current = cgroupBytes(read(CGROUP_MEMORY_CURRENT));
-  if (limit === null || current === null) return null;
-  const droppable = Number(/^inactive_file (\d+)$/m.exec(read(CGROUP_MEMORY_STAT) ?? "")?.[1] ?? 0);
-  return Math.max(0, limit - Math.max(0, current - droppable));
-}
-
 export const linuxMemory: MemoryGauge | null = process.platform === "linux"
-  ? { availableBytes: () => containerAvailableBytes() ?? process.availableMemory() }
+  ? { availableBytes: homeAvailableBytes }
   : null;
 
 export const closeRestingFirstOnLinux: EnginePriority = (pid, resting) => {

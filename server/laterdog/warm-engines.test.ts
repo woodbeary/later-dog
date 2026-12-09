@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CGROUP_MEMORY_STAT, containerAvailableBytes, createWarmEngines, ENGINE_BYTES, engineIdleLimit, RESERVE_BYTES, type MemoryGauge } from "./warm-engines.ts";
+import { createWarmEngines, ENGINE_BYTES, engineIdleLimit, RESERVE_BYTES, type MemoryGauge } from "./warm-engines.ts";
 import { CGROUP_MEMORY_CURRENT, CGROUP_MEMORY_MAX } from "./home-health-log.ts";
+import { CGROUP_MEMORY_STAT, containerAvailableBytes } from "./home-memory.ts";
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -152,10 +153,10 @@ describe("what counts against the home's own memory", () => {
     const files: Record<string, string> = {
       [CGROUP_MEMORY_MAX]: `${12 * GIB}\n`,
       [CGROUP_MEMORY_CURRENT]: `${Math.round(11.3 * GIB)}\n`,
-      [CGROUP_MEMORY_STAT]: `anon ${800 * MIB}\nfile ${Math.round(10.4 * GIB)}\nactive_file ${GIB}\ninactive_file ${Math.round(9.4 * GIB)}\n`,
+      [CGROUP_MEMORY_STAT]: `anon ${800 * MIB}\nfile ${Math.round(10.4 * GIB)}\nshmem ${100 * MIB}\nfile_mapped ${50 * MIB}\nactive_file ${GIB}\ninactive_file ${Math.round(9.4 * GIB)}\n`,
     };
     const available = containerAvailableBytes((path) => files[path] ?? null)!;
-    expect(Math.round(available / MIB)).toBe(Math.round((12 * GIB - (Math.round(11.3 * GIB) - Math.round(9.4 * GIB))) / MIB));
+    expect(available).toBe(12 * GIB - (Math.round(11.3 * GIB) - (Math.round(10.4 * GIB) - 100 * MIB)));
     expect(available).toBeGreaterThan(RESERVE_BYTES + ENGINE_BYTES);
     expect(containerAvailableBytes((path) => path === CGROUP_MEMORY_MAX ? "max\n" : files[path] ?? null)).toBeNull();
     expect(containerAvailableBytes((path) => path === CGROUP_MEMORY_STAT ? null : files[path] ?? null)).toBe(12 * GIB - Math.round(11.3 * GIB));
