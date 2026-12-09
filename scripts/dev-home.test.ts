@@ -173,16 +173,17 @@ describe("pushing server code from later.dog Dev to the person's own home", () =
 });
 
 describe("packing the server bundle a home unpacks and starts as its service user", () => {
-  function builtServer(files: string[]) {
+  function builtServer(files: string[], { file: fileMode = 0o700, folder: folderMode = 0o700, script: scriptMode = 0o700 } = {}) {
     const root = mkdtempSync(join(tmpdir(), "laterdog-pack-"));
     const dist = join(root, "dist-server");
     mkdirSync(join(dist, "laterdog"), { recursive: true });
     for (const file of files) {
-      writeFileSync(join(dist, file), "export {};\n");
-      chmodSync(join(dist, file), 0o700);
+      const script = file === "mcp-server.js";
+      writeFileSync(join(dist, file), script ? "#!/usr/bin/env node\nexport {};\n" : "export {};\n");
+      chmodSync(join(dist, file), script ? scriptMode : fileMode);
     }
-    chmodSync(join(dist, "laterdog"), 0o700);
-    chmodSync(dist, 0o700);
+    chmodSync(join(dist, "laterdog"), folderMode);
+    chmodSync(dist, folderMode);
     return { root, dist };
   }
 
@@ -199,12 +200,29 @@ describe("packing the server bundle a home unpacks and starts as its service use
       const seen = await modes(packed.archive);
       expect(seen["./"]).toBe(0o755);
       expect(seen["./laterdog/"]).toBe(0o755);
-      expect(seen["./index.js"]).toBe(0o755);
+      expect(seen["./index.js"]).toBe(0o644);
       expect(seen["./release.json"]).toBe(0o644);
       expect(Object.keys(seen)).not.toContain("./._index.js");
       expect(await archiveProblems(packed.archive)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("gives each entry the same mode from the same tree, whatever modes the build folder reports", async () => {
+    const files = ["cloud-home-start.js", "index.js", "laterdog/main.js", "mcp-server.js"];
+    const owned = builtServer(files);
+    const usual = builtServer(files, { file: 0o644, folder: 0o755, script: 0o755 });
+    try {
+      const fromOwned = await modes((await packServer(owned.root, undefined)).archive);
+      const fromUsual = await modes((await packServer(usual.root, undefined)).archive);
+      expect(fromOwned).toEqual(fromUsual);
+      expect(fromOwned["./mcp-server.js"]).toBe(0o755);
+      expect(fromOwned["./laterdog/main.js"]).toBe(0o644);
+      expect(fromOwned["./laterdog/"]).toBe(0o755);
+    } finally {
+      rmSync(owned.root, { recursive: true, force: true });
+      rmSync(usual.root, { recursive: true, force: true });
     }
   });
 

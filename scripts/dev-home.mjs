@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, rmSync, watch, writeFileSync } from "node:fs";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -127,7 +127,7 @@ export async function packServer(root, release) {
   if (release) writeFileSync(releaseFile, JSON.stringify(release));
   else rmSync(releaseFile, { force: true });
   const archive = join(await mkdtemp(join(tmpdir(), "laterdog-dev-code-")), "server.tgz");
-  await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._"), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory"); } }, ["."]);
+  await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._"), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory", entry.type === "File" && startsWithShebang(entry.absolute)); } }, ["."]);
   const problems = await archiveProblems(archive);
   if (problems.length > 0) throw new Error(`the server bundle would not start on a home: ${problems.join("; ")}`);
   const bytes = await readFile(archive);
@@ -136,9 +136,18 @@ export async function packServer(root, release) {
 
 export const SERVER_ENTRIES = [DEV_CODE_LAUNCHER, "index.js"];
 
-export function shippedMode(mode, directory) {
-  const kind = mode & ~0o7777;
-  return kind | (directory || mode & 0o100 ? 0o755 : 0o644);
+export function shippedMode(mode, directory, shebang = false) {
+  return (mode & ~0o7777) | (directory || shebang ? 0o755 : 0o644);
+}
+
+export function startsWithShebang(path) {
+  const head = Buffer.alloc(2);
+  const handle = openSync(path, "r");
+  try {
+    return readSync(handle, head, 0, 2, 0) === 2 && head.toString("latin1") === "#!";
+  } finally {
+    closeSync(handle);
+  }
 }
 
 export async function archiveProblems(archive) {
