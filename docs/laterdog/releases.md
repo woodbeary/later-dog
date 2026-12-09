@@ -189,6 +189,10 @@ that stopped before it first answered, after which the home went on with the ser
   just before the release. A check that fails after and passed before puts the release back; a check that failed
   before too is named in the email and left alone.
 - A release the home has not taken after 48 hours (1 hour for `pnpm release now`) is reported and left alone.
+- A home that is asleep answers nothing, and the key does not wake it: the watch waits, so the checks run when the
+  home is next awake 30 minutes after it took the release.
+- A refused bundle shows only through the server the home falls back to, its image's own; an image built before the
+  health reader answers the key as if it were absent, and the watch then reports the release as not taken.
 - Each release is put back at most once, and the release the Worker put back is not watched again. A pointer someone
   else moved in the meantime is left as it is.
 
