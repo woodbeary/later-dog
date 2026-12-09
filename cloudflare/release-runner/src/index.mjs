@@ -58,7 +58,7 @@ export class ReleaseRuns extends DurableObject {
     if (!run || !ACTIVE.has(run.state) || (await sha256Hex(presented)) !== run.tokenSha256) return { status: 401, body: '{"error":{"code":"unauthorized"}}' };
     const decision = proxyDecision({ method, path, machines: run.machines });
     if (!decision.ok) return { status: decision.refuse, body: '{"error":{"code":"not_for_the_runner"}}' };
-    const response = await this.env.COMPUTERS.fetch(new Request(`https://computers.internal/v1${path}${search}`, { method, headers: { "laterdog-line": line ?? "gate", ...(body ? { "content-type": "application/json" } : {}) }, body: body || undefined }));
+    const response = await this.env.COMPUTERS.fetch(new Request(`https://computers.internal/v1${path}${search}`, { method, headers: { "laterdog-line": line ?? "gate", ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body } : {}) }));
     const text = await response.text();
     if (path.startsWith("/task-line/tickets")) {
       let value = null;

@@ -78,7 +78,7 @@ export function computersCall(computers) {
     const response = await computers.fetch(new Request(`${COMPUTERS}${path}`, {
       method,
       headers: { "laterdog-line": RUNNER_LINE, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }));
     const text = await response.text();
     let value = null;
