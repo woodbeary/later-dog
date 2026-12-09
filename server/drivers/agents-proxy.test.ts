@@ -686,11 +686,11 @@ describe("agents-proxy MCP surface", () => {
   });
 
   it("attach_file hands a refusal to the model so it can fix the file and retry", async () => {
-    attachStatus = 415;
-    attachResponse = { error: "logo.svg is not a supported attachment type. Supported: images (png, jpg, gif, webp)." };
-    const res = await callTool("attach_file", { path: "logo.svg" });
+    attachStatus = 413;
+    attachResponse = { error: "file exceeds 104857600 bytes" };
+    const res = await callTool("attach_file", { path: "render.mov" });
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain("Supported: images");
+    expect(res.result.content[0].text).toContain("file exceeds 104857600 bytes");
     attachStatus = 200;
     attachResponse = { ok: true, name: "report.pdf", bytes: 48639 };
   });

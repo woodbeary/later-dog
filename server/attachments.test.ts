@@ -47,15 +47,14 @@ const {
   __resetAttachmentAccountingForTests,
   cleanupStaleAttachmentPartials,
   deleteAttachment,
-  extensionForFileMime,
   extensionForMime,
   parseAudioRange,
   readAttachment,
-  sanitizeSharedFileName,
   saveAudio,
   saveFile,
   saveImage,
   saveImageUpload,
+  sharedFileName,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
 
@@ -244,7 +243,7 @@ describe("aggregate attachment storage", () => {
 
     const first = saveFile((async function* () {
       yield Buffer.from("four");
-    })(), "first.txt", "text/plain", { expectedBytes: 4 });
+    })(), "first.txt", { expectedBytes: 4 });
 
     expect(() => saveImage(Buffer.from("xx"), "image/png")).toThrow(/storage is full/);
     await expect(first).resolves.toMatchObject({ bytes: 4 });
@@ -257,7 +256,7 @@ describe("aggregate attachment storage", () => {
 
     const saved = await saveFile((async function* () {
       yield Buffer.from("a");
-    })(), "last-byte.txt", "text/plain");
+    })(), "last-byte.txt");
     expect(saved.bytes).toBe(1);
     expect(() => saveImage(Buffer.from("b"), "image/png")).not.toThrow();
   });
@@ -267,7 +266,7 @@ describe("aggregate attachment storage", () => {
     truncateSync(existing.path, ATTACHMENTS_MAX_BYTES - 3);
     __resetAttachmentAccountingForTests();
 
-    await expect(saveFile((async function* () {})(), "empty.txt", "text/plain", { expectedBytes: 3 }))
+    await expect(saveFile((async function* () {})(), "empty.txt", { expectedBytes: 3 }))
       .rejects.toThrow(/empty file/);
     expect(() => saveImage(Buffer.from("123"), "image/png")).not.toThrow();
     expect(readdirSync(ATTACHMENTS_DIR).every((name) => !name.endsWith(".partial"))).toBe(true);
@@ -316,7 +315,7 @@ describe("aggregate attachment storage", () => {
 
     const saved = await saveFile((async function* () {
       yield Buffer.from("new");
-    })(), "retry.txt", "text/plain", { uploadId: UPLOAD_A, expectedBytes: 3 });
+    })(), "retry.txt", { uploadId: UPLOAD_A, expectedBytes: 3 });
     expect(saved.path.endsWith(`${UPLOAD_A}.txt`)).toBe(true);
     expect(existsSync(orphan)).toBe(false);
   });
@@ -344,12 +343,12 @@ describe("aggregate attachment storage", () => {
     }
     const chunks = async function* () { yield Buffer.from("xx"); };
 
-    await expect(saveFile(chunks(), "retry.txt", "text/plain", { uploadId: UPLOAD_A }))
+    await expect(saveFile(chunks(), "retry.txt", { uploadId: UPLOAD_A }))
       .rejects.toThrow("partial file is locked");
     expect(readFileSync(join(ATTACHMENTS_DIR, `${UPLOAD_A}.txt`), "utf8")).toBe("xx");
     expect(readdirSync(ATTACHMENTS_DIR).filter((name) => name.endsWith(".partial"))).toHaveLength(failures - 1);
 
-    await expect(saveFile(chunks(), "retry.txt", "text/plain", { uploadId: UPLOAD_A }))
+    await expect(saveFile(chunks(), "retry.txt", { uploadId: UPLOAD_A }))
       .resolves.toMatchObject({ bytes: 2 });
     expect(readdirSync(ATTACHMENTS_DIR).some((name) => name.endsWith(".partial"))).toBe(false);
     expect(() => saveImage(Buffer.from("y"), "image/png")).not.toThrow();
@@ -388,7 +387,7 @@ describe("aggregate attachment storage", () => {
       markLinked();
       await finishing;
     });
-    const pending = saveFile((async function* () { yield Buffer.from("xx"); })(), "pending.txt", "text/plain", {
+    const pending = saveFile((async function* () { yield Buffer.from("xx"); })(), "pending.txt", {
       uploadId: UPLOAD_A, expectedBytes: 2,
     });
     try {
@@ -486,27 +485,87 @@ describe("shared files", () => {
     resetDir();
   });
 
-  it("allows useful documents and archives but not executables or active markup", () => {
-    expect(extensionForFileMime("text/plain; charset=utf-8")).toBe(".txt");
-    expect(extensionForFileMime("application/pdf")).toBe(".pdf");
-    expect(extensionForFileMime("application/vnd.openxmlformats-officedocument.wordprocessingml.document")).toBe(".docx");
-    expect(extensionForFileMime("application/zip")).toBe(".zip");
-    expect(extensionForFileMime("application/x-zip-compressed")).toBe(".zip");
-    expect(extensionForFileMime("application/x-msdownload")).toBeNull();
-    expect(extensionForFileMime("application/octet-stream")).toBeNull();
-    expect(extensionForFileMime("text/html")).toBeNull();
-    expect(extensionForFileMime("image/svg+xml")).toBeNull();
+  it("names a shared file by its own name and keeps a plain extension, lowercased", () => {
+    expect(sharedFileName("  Quarterly: report.exe  ")).toEqual({ name: "Quarterly_ report.exe", extension: "exe" });
+    expect(sharedFileName("Clip.MOV")).toEqual({ name: "Clip.mov", extension: "mov" });
+    expect(sharedFileName("site.tar.gz")).toEqual({ name: "site.tar.gz", extension: "gz" });
+    expect(sharedFileName("Makefile")).toEqual({ name: "Makefile", extension: null });
+    expect(sharedFileName(".env")).toEqual({ name: "env", extension: null });
+    expect(sharedFileName("notes.final draft")).toEqual({ name: "notes.final draft", extension: null });
+    expect(sharedFileName("dump.abcdefghijklmnopq")).toEqual({ name: "dump.abcdefghijklmnopq", extension: null });
+    expect(sharedFileName("summary.txt", "/work/out/report.py")).toEqual({ name: "summary.py", extension: "py" });
+    expect(sharedFileName("summary", "/work/out/Makefile")).toEqual({ name: "summary", extension: null });
+    expect(() => sharedFileName("../../secret.txt")).toThrow(/filename, not a path/);
+    expect(() => sharedFileName("..\\..\\secret.txt")).toThrow(/filename, not a path/);
+    expect(() => sharedFileName("..%2F..%2Fsecret.txt")).toThrow(/filename, not a path/);
+    expect(() => sharedFileName("  ")).toThrow(/name is required/);
+    expect(() => sharedFileName("...")).toThrow(/visible characters/);
   });
 
-  it("sanitizes the display name and derives its extension from the mime", () => {
-    expect(sanitizeSharedFileName("  Quarterly: report.exe  ", "application/pdf")).toBe("Quarterly_ report.pdf");
-    expect(sanitizeSharedFileName("notes", "text/markdown")).toBe("notes.md");
-    expect(() => sanitizeSharedFileName("../../secret.txt", "text/plain")).toThrow(/filename, not a path/);
-    expect(() => sanitizeSharedFileName("..\\..\\secret.txt", "text/plain")).toThrow(/filename, not a path/);
-    expect(() => sanitizeSharedFileName("..%2F..%2Fsecret.txt", "text/plain")).toThrow(/filename, not a path/);
-    expect(sanitizeSharedFileName("Research notes.zip", "application/zip")).toBe("Research notes.zip");
-    expect(sanitizeSharedFileName("site.tar.gz", "application/gzip")).toBe("site.tar.gz");
-    expect(() => sanitizeSharedFileName("tool.exe", "application/x-msdownload")).toThrow(/supported document/);
+  it.each([
+    ["model.stl", ".stl", "application/octet-stream"],
+    ["notes.sqlite", ".sqlite", "application/octet-stream"],
+    ["Trip.MOV", ".mov", "video/quicktime"],
+    ["build.py", ".py", "application/octet-stream"],
+    ["book.epub", ".epub", "application/octet-stream"],
+    ["Deck.key", ".key", "application/vnd.apple.keynote"],
+  ])("stores %s under its own name, typed by that name", async (name, suffix, mime) => {
+    const saved = await saveFile((async function* () { yield Buffer.from("file bytes"); })(), name, { uploadId: UPLOAD_A });
+    expect(saved).toMatchObject({ name: `${name.slice(0, -suffix.length)}${suffix}`, mime, bytes: 10 });
+    expect(saved.path).toBe(join(ATTACHMENTS_DIR, `${UPLOAD_A}${suffix}`));
+    expect(readFileSync(saved.path, "utf8")).toBe("file bytes");
+  });
+
+  it.each(["page.html", "logo.svg", "app.js"])("stores %s as a plain download, never as a page", async (name) => {
+    const saved = await saveFile((async function* () { yield Buffer.from("<script>alert(1)</script>"); })(), name);
+    expect(saved.name).toBe(name);
+    expect(saved.mime).toBe("application/octet-stream");
+  });
+
+  it("stores a name with no extension bare and finds it again by upload ID", async () => {
+    const chunks = async function* () { yield Buffer.from("all: build"); };
+    const first = await saveFile(chunks(), "Makefile", { uploadId: UPLOAD_A });
+    expect(first).toMatchObject({ name: "Makefile", mime: "application/octet-stream", bytes: 10 });
+    expect(first.path).toBe(join(ATTACHMENTS_DIR, UPLOAD_A));
+    await expect(saveFile(chunks(), "Makefile", { uploadId: UPLOAD_A })).resolves.toMatchObject({ path: first.path });
+    await expect(saveFile((async function* () { yield Buffer.from("other"); })(), "Makefile", { uploadId: UPLOAD_A }))
+      .rejects.toMatchObject({ status: 409, message: "uploadId was already used for different file bytes" });
+    await expect(saveFile(chunks(), "Makefile.txt", { uploadId: UPLOAD_A }))
+      .rejects.toMatchObject({ status: 409, message: "uploadId was already used for another content type" });
+    expect(readdirSync(ATTACHMENTS_DIR)).toEqual([UPLOAD_A]);
+  });
+
+  it("retries an upload of an unknown type by its ID, and refuses other bytes or another type", async () => {
+    const chunks = async function* () { yield Buffer.from("solid model"); };
+    const first = await saveFile(chunks(), "model.stl", { uploadId: UPLOAD_A, expectedBytes: 11 });
+    const again = await saveFile(chunks(), "model.stl", { uploadId: UPLOAD_A, expectedBytes: 11 });
+    expect(again.path).toBe(first.path);
+    await expect(saveFile((async function* () { yield Buffer.from("other model"); })(), "model.stl", { uploadId: UPLOAD_A }))
+      .rejects.toMatchObject({ status: 409, message: "uploadId was already used for different file bytes" });
+    await expect(saveFile(chunks(), "model.obj", { uploadId: UPLOAD_A }))
+      .rejects.toMatchObject({ status: 409, message: "uploadId was already used for another content type" });
+    await expect(saveFile(chunks(), "model", { uploadId: UPLOAD_A }))
+      .rejects.toMatchObject({ status: 409, message: "uploadId was already used for another content type" });
+    expect(() => saveImage(Buffer.from("png"), "image/png", UPLOAD_A)).toThrow("uploadId was already used for another content type");
+    expect(readdirSync(ATTACHMENTS_DIR)).toEqual([`${UPLOAD_A}.stl`]);
+    expect(readFileSync(first.path, "utf8")).toBe("solid model");
+  });
+
+  it("does not take another file for this upload when its name only starts with the upload ID", async () => {
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+    writeFileSync(join(ATTACHMENTS_DIR, `${UPLOAD_B}-copy.stl`), "not an upload");
+    const saved = await saveFile((async function* () { yield Buffer.from("second"); })(), "notes", { uploadId: UPLOAD_B });
+    expect(saved.path).toBe(join(ATTACHMENTS_DIR, UPLOAD_B));
+  });
+
+  it("still refuses a path for a name and an empty file, whatever the type", async () => {
+    await expect(saveFile((async function* () { yield Buffer.from("x"); })(), "../../secret.py"))
+      .rejects.toMatchObject({ status: 400, message: "name must be a filename, not a path" });
+    await expect(saveFile((async function* () { yield Buffer.from("x"); })(), "..%2Fsecret.stl"))
+      .rejects.toMatchObject({ status: 400, message: "name must be a filename, not a path" });
+    await expect(saveFile((async function* () {})(), "data.sqlite", { uploadId: UPLOAD_A }))
+      .rejects.toMatchObject({ status: 400, message: "empty file" });
+    expect(readdirSync(ATTACHMENTS_DIR)).toEqual([]);
   });
 
   it("streams a file under a generated name with private permissions", async () => {
@@ -514,7 +573,7 @@ describe("shared files", () => {
       yield Buffer.from("first ");
       yield Buffer.from("second");
     }
-    const saved = await saveFile(chunks(), "Meeting notes.md", "Text/Markdown; charset=utf-8");
+    const saved = await saveFile(chunks(), "Meeting notes.md");
     expect(saved.name).toBe("Meeting notes.md");
     expect(saved.mime).toBe("text/markdown");
     expect(saved.bytes).toBe(12);
@@ -528,16 +587,16 @@ describe("shared files", () => {
   });
 
   it.each([
-    ["application/zip", "Research.zip", ".zip"],
-    ["application/x-zip-compressed", "Research.zip", ".zip"],
-    ["application/x-7z-compressed", "Research.7z", ".7z"],
-    ["application/vnd.rar", "Research.rar", ".rar"],
-    ["application/x-tar", "Research.tar", ".tar"],
-    ["application/gzip", "Research.tar.gz", ".gz"],
-    ["application/x-gzip", "Research.tar.gz", ".gz"],
-  ])("stores an archive declared as %s under its own name", async (mime, name, extension) => {
-    const saved = await saveFile((async function* () { yield Buffer.from("PK archive bytes"); })(), name, mime);
+    ["Research.zip", ".zip", "application/zip"],
+    ["Research.7z", ".7z", "application/x-7z-compressed"],
+    ["Research.rar", ".rar", "application/vnd.rar"],
+    ["Research.tar", ".tar", "application/x-tar"],
+    ["Research.tar.gz", ".gz", "application/gzip"],
+    ["Research.tgz", ".tgz", "application/gzip"],
+  ])("stores the archive %s under its own name", async (name, extension, mime) => {
+    const saved = await saveFile((async function* () { yield Buffer.from("PK archive bytes"); })(), name);
     expect(saved.name).toBe(name);
+    expect(saved.mime).toBe(mime);
     expect(saved.path.endsWith(extension)).toBe(true);
     expect(readFileSync(saved.path, "utf8")).toBe("PK archive bytes");
   });
@@ -548,38 +607,39 @@ describe("shared files", () => {
     async function* chunks() {
       for (let sent = 0; sent < size; sent += 5 * 1024 * 1024) yield Buffer.alloc(5 * 1024 * 1024, 1);
     }
-    const saved = await saveFile(chunks(), "Research.zip", "application/zip", { expectedBytes: size });
+    const saved = await saveFile(chunks(), "Research.zip", { expectedBytes: size });
     expect(saved.bytes).toBe(size);
     expect(statSync(saved.path).size).toBe(size);
   });
 
   it.each([
-    ["audio/opus", ".opus"], ["audio/ogg; codecs=opus", ".ogg"],
-    ["audio/mpeg", ".mp3"], ["audio/mp4", ".m4a"],
-    ["audio/x-wav", ".wav"], ["audio/aac", ".aac"],
-    ["audio/flac", ".flac"], ["audio/webm", ".webm"],
-  ])("stores %s audio privately and retries without duplicating it", async (mime, extension) => {
+    [".opus", "audio/opus"], [".ogg", "audio/ogg"],
+    [".mp3", "audio/mpeg"], [".m4a", "audio/mp4"],
+    [".wav", "audio/wav"], [".aac", "audio/aac"],
+    [".flac", "audio/flac"], [".oga", "audio/ogg"],
+  ])("stores %s audio privately and retries without duplicating it", async (extension, mime) => {
     const bytes = Buffer.from([0, 255, 1, 128, 79, 103, 103, 83]);
     const chunks = async function* () { yield bytes.subarray(0, 3); yield bytes.subarray(3); };
-    const first = await saveFile(chunks(), "Voice note.opus", mime, { uploadId: UPLOAD_A });
-    const again = await saveFile(chunks(), "Voice note.opus", mime, { uploadId: UPLOAD_A });
+    const first = await saveFile(chunks(), `Voice note${extension}`, { uploadId: UPLOAD_A });
+    const again = await saveFile(chunks(), `Voice note${extension}`, { uploadId: UPLOAD_A });
     expect(again.path).toBe(first.path);
     expect(first.path).toBe(join(ATTACHMENTS_DIR, `${UPLOAD_A}${extension}`));
     expect(first.name).toBe(`Voice note${extension}`);
+    expect(first.mime).toBe(mime);
     expect(readFileSync(first.path)).toEqual(bytes);
     if (process.platform !== "win32") expect(statSync(first.path).mode & 0o777).toBe(0o600);
     expect(readdirSync(ATTACHMENTS_DIR)).toEqual([`${UPLOAD_A}${extension}`]);
   });
 
   it("rejects empty and oversized streams without leaving partial files", async () => {
-    await expect(saveFile((async function* () {})(), "empty.txt", "text/plain")).rejects.toThrow(/empty file/);
+    await expect(saveFile((async function* () {})(), "empty.txt")).rejects.toThrow(/empty file/);
     expect(readdirSync(ATTACHMENTS_DIR)).toEqual([]);
 
     async function* tooLarge() {
       yield Buffer.from("partial");
       yield Buffer.alloc(FILE_MAX_BYTES);
     }
-    await expect(saveFile(tooLarge(), "large.pdf", "application/pdf")).rejects.toMatchObject({ status: 413 });
+    await expect(saveFile(tooLarge(), "large.pdf")).rejects.toMatchObject({ status: 413 });
     expect(readdirSync(ATTACHMENTS_DIR)).toEqual([]);
   });
 
@@ -590,8 +650,8 @@ describe("shared files", () => {
       yield Buffer.from("document");
     };
     const [first, concurrentRetry] = await Promise.all([
-      saveFile(makeChunks(), "Report.pdf", "application/pdf", { uploadId: UPLOAD_A, expectedBytes: 13 }),
-      saveFile(makeChunks(), "Report.pdf", "application/pdf", { uploadId: UPLOAD_A, expectedBytes: 13 }),
+      saveFile(makeChunks(), "Report.pdf", { uploadId: UPLOAD_A, expectedBytes: 13 }),
+      saveFile(makeChunks(), "Report.pdf", { uploadId: UPLOAD_A, expectedBytes: 13 }),
     ]);
     expect(concurrentRetry.path).toBe(first.path);
     expect(readFileSync(first.path, "utf8")).toBe("same document");
@@ -599,7 +659,7 @@ describe("shared files", () => {
 
     await expect(saveFile((async function* () {
       yield Buffer.from("other bytes");
-    })(), "Report.pdf", "application/pdf", { uploadId: UPLOAD_A }))
+    })(), "Report.pdf", { uploadId: UPLOAD_A }))
       .rejects.toMatchObject({ status: 409 });
     expect(readFileSync(first.path, "utf8")).toBe("same document");
   });
@@ -614,7 +674,7 @@ describe("shared files", () => {
       started();
       await mayFinish;
       yield Buffer.from("second");
-    })(), "race.pdf", "application/pdf", { uploadId: UPLOAD_A, expectedBytes: 11 });
+    })(), "race.pdf", { uploadId: UPLOAD_A, expectedBytes: 11 });
 
     await didStart;
     const image = saveImageUpload(Buffer.from("image"), "image/png", UPLOAD_A);

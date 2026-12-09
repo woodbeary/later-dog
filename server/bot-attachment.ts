@@ -1,20 +1,16 @@
-import { basename, join, posix } from "node:path";
+import { join, posix } from "node:path";
+import { fileType } from "../shared/file-types.ts";
 import {
-  extensionForFileMime,
   extensionForMime,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
   saveFile,
   saveImage,
 } from "./attachments.ts";
-import { mimeFor, openMessageFile } from "./message-file.ts";
+import { openMessageFile } from "./message-file.ts";
 import type { Message } from "./store.ts";
 
 export type BotAttachment = NonNullable<Message["attachments"]>[number];
-
-export const ATTACH_SUPPORTED_TYPES =
-  "images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), " +
-  "pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, and zip, 7z, rar, tar and gz archives";
 
 function statusError(status: number, message: string): Error & { status: number } {
   return Object.assign(new Error(message), { status });
@@ -61,19 +57,16 @@ export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<
   const roots = input.guest ? [input.guest.host, ...input.roots] : input.roots;
   const file = await openMessageFile(guestHost ?? requested, roots);
   try {
-    const mime = mimeFor(file.name);
-    const name = displayNameFor(input.name, file.name);
-    if (extensionForMime(mime)) {
+    const type = fileType(file.name);
+    if (extensionForMime(type)) {
       if (file.bytes > IMAGE_MAX_BYTES) throw statusError(413, `image exceeds ${IMAGE_MAX_BYTES} bytes`);
-      const saved = saveImage(await file.handle.readFile(), mime);
+      const saved = saveImage(await file.handle.readFile(), type);
       return { attachment: { kind: "image", path: saved.path, mime: saved.mime }, bytes: saved.bytes };
     }
-    if (!extensionForFileMime(mime)) {
-      throw statusError(415, `${file.name} is not a supported attachment type. Supported: ${ATTACH_SUPPORTED_TYPES}.`);
-    }
     if (file.bytes > FILE_MAX_BYTES) throw statusError(413, `file exceeds ${FILE_MAX_BYTES} bytes`);
-    const saved = await saveFile(file.handle.createReadStream({ start: 0, autoClose: false }), name || basename(file.name), mime, {
+    const saved = await saveFile(file.handle.createReadStream({ start: 0, autoClose: false }), displayNameFor(input.name, file.name), {
       expectedBytes: file.bytes,
+      typeFrom: file.name,
     });
     return { attachment: { kind: "file", path: saved.path, mime: saved.mime, name: saved.name }, bytes: saved.bytes };
   } finally {
