@@ -1,4 +1,4 @@
-import { outcomeKindOfTool } from "../../shared/step-words.ts";
+import { macTool, outcomeKindOfTool, type OutcomeKind } from "../../shared/step-words.ts";
 import { redactSecrets } from "../redact.ts";
 
 type Fields = Record<string, unknown>;
@@ -33,15 +33,37 @@ function clean(value: string | undefined): string | undefined {
   return text ? Array.from(text).slice(0, LIMIT).join("") : undefined;
 }
 
-export function stepSubject(toolName: string, input: unknown): string | undefined {
+const ACTIONS = new Map<string, ReadonlyMap<string, OutcomeKind>>([
+  ["folder", new Map([["list", "list"], ["read", "read"], ["search", "search"], ["write", "wrote"], ["edit", "edit"], ["delete", "delete"]])],
+  ["shared_computer", new Map([
+    ["list_files", "list"], ["read_file", "read"], ["write_file", "wrote"], ["edit_file", "edit"], ["delete_file", "delete"], ["search_files", "search"],
+    ["run_command", "command"], ["command_output", "check"], ["command_input", "check"], ["command_stop", "command"], ["computer_tools", "computer"], ["computer_call", "computer"],
+  ])],
+]);
+
+const toolOf = (toolName: string): string => toolName.trim().toLowerCase().split("__").at(-1)!.split(":", 1)[0]!.trim();
+
+const onTheMac = (toolName: string, input: unknown): boolean => toolOf(toolName) === "run_on_computer" && fields(input).computer === "mac";
+
+export function stepOutcome(toolName: string, input: unknown): OutcomeKind {
+  if (onTheMac(toolName, input)) return "command";
+  const action = words(fields(input).action);
+  return (action && ACTIONS.get(toolOf(toolName))?.get(action)) || outcomeKindOfTool(toolName);
+}
+
+export function stepOnMac(toolName: string, input: unknown): boolean {
+  return macTool(toolName) || onTheMac(toolName, input);
+}
+
+export function stepSubject(toolName: string, input: unknown, outcome: OutcomeKind = stepOutcome(toolName, input)): string | undefined {
   const given = fields(input);
-  switch (outcomeKindOfTool(toolName)) {
+  switch (outcome) {
     case "command": case "check": case "cloud": case "help":
       return clean(plain(words(given.description)));
-    case "read": case "wrote": case "edit": case "delete":
+    case "read": case "wrote": case "edit": case "delete": case "list":
       return clean(fileWords(unredacted(words(given.file_path) ?? words(given.notebook_path) ?? words(given.path))));
     case "search": case "chats": case "web":
-      return toolName.trim().toLowerCase().split("__").at(-1) === "glob" ? undefined : clean(plain(words(given.query) ?? words(given.pattern)));
+      return toolOf(toolName) === "glob" ? undefined : clean(plain(words(given.query) ?? words(given.pattern)));
     case "page": case "open":
       return clean(host(unredacted(words(given.url))));
     default:

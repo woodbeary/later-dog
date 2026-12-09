@@ -13,7 +13,7 @@ export function WorkSteps({ rows, trimmed, onOpen, hovered }: { rows: readonly S
           data-step-id={row.id}
           data-live={row.live ? "" : undefined}
           data-failed={row.failed ? "" : undefined}
-          data-hovered={hovered === row.id ? "" : undefined}
+          data-hovered={hovered !== undefined && row.stepIds.includes(hovered) ? "" : undefined}
           onClick={() => onOpen(row)}
         >
           <span className="work-panel-mark"><StepGlyph kind={row.glyph} /></span>

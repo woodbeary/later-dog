@@ -173,6 +173,31 @@ describe("what a Codex step is about", () => {
   });
 });
 
+describe("what kind of step a Codex item is", () => {
+  it("says it from the item's type, or from a tool's name and whole input", () => {
+    const f = fixture();
+    f.send("item/started", { item: { id: "cmd", type: "commandExecution", command: "/bin/bash -lc 'pnpm test'", status: "inProgress" } });
+    f.send("item/commandExecution/terminalInteraction", { itemId: "cmd", stdin: "y" });
+    f.send("item/started", { item: { id: "patch", type: "fileChange", status: "inProgress", changes: [{ path: "a.ts" }, { path: "b.ts" }] } });
+    f.send("item/completed", { item: { id: "web", type: "webSearch", query: "pickup times", status: "completed" } });
+    f.send("item/completed", { item: { id: "page", type: "webSearch", query: "", action: { type: "openPage", url: "https://www.stripe.com/docs" }, status: "completed" } });
+    f.send("item/started", { item: { id: "sleep", type: "sleep", status: "inProgress" } });
+    f.send("item/started", { item: { id: "folder", type: "mcpToolCall", server: "agents", tool: "folder", arguments: { action: "write", path: "menus/spring-menu.md" }, status: "inProgress" } });
+    f.send("item/started", { item: { id: "mac", type: "mcpToolCall", server: "agents", tool: "shared_computer", arguments: { action: "run_command", command: "ls" }, status: "inProgress" } });
+    f.send("item/started", { item: { id: "github", type: "dynamicToolCall", tool: "github.fetch_file", arguments: { path: "README.md" }, status: "inProgress" } });
+    const seen = (id: string) => { const step = f.latestActivity(id); return [step?.outcome, step?.onMac ?? false, step?.subject]; };
+    expect(seen("cmd")).toEqual(["command", false, undefined]);
+    expect(f.activities().find(step => step.label === "Terminal input")).toMatchObject({ outcome: "check" });
+    expect(seen("patch")).toEqual(["edit", false, undefined]);
+    expect(seen("web")).toEqual(["web", false, "pickup times"]);
+    expect(seen("page")).toEqual(["page", false, "stripe.com"]);
+    expect(seen("sleep")).toEqual(["quiet", false, undefined]);
+    expect(seen("folder")).toEqual(["wrote", false, "spring menu"]);
+    expect(seen("mac")).toEqual(["command", true, undefined]);
+    expect(seen("github")).toEqual(["tool", false, undefined]);
+  });
+});
+
 describe("when a Codex helper last moved", () => {
   it("moves when the parent hears what a helper is doing", () => {
     let clock = 100;

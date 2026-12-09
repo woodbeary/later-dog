@@ -2,7 +2,7 @@ import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
 import { helperNoteLine } from "../../shared/helper-note";
-import { ageWords, goingWords, lastMovedWords, outcomeKindOfTool, stepLabel, stepNow, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
+import { activityOutcome, activityStep, ageWords, foldedSteps, goingWords, hiddenStep, lastMovedWords, stepLabel, stepNow, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
 import { BUSY_WORDS, stepLinePhrase } from "./line-words";
@@ -43,7 +43,7 @@ export const lastMovedLine = (ms: number) => t("workPanel.lastMoved", { time: la
 
 export type StepGlyphKind = "spinner" | "play" | "pencil" | "page" | "magnifier" | "screen" | "paw" | "cloud";
 
-export interface StepRow { id: string; runId: string; label: string; time: string; glyph: StepGlyphKind; live: boolean; failed: boolean }
+export interface StepRow { id: string; runId: string; label: string; time: string; glyph: StepGlyphKind; live: boolean; failed: boolean; stepIds: string[] }
 export interface TodoRow { text: string; mark: "done" | "working" | "current" | "next" }
 export interface HelperRow { botId: string; name: string; threadId?: string; phrase: string; needsYou: boolean }
 export interface SideJobCard { id: string; title: string; meta: string; glyph: StepGlyphKind; canStop: boolean; startedAt: number; lastActivityAt: number; doing?: string; finished: boolean }
@@ -51,13 +51,13 @@ export interface HelpingDog { botId: string; name: string; threadId?: string; st
 
 const GLYPHS: Partial<Record<OutcomeKind, StepGlyphKind>> = {
   command: "play", check: "play", cloud: "play", tool: "play", edit: "pencil", note: "pencil",
-  read: "page", wrote: "page", delete: "page", search: "magnifier", chats: "magnifier", web: "magnifier", page: "magnifier", open: "magnifier",
+  read: "page", wrote: "page", delete: "page", list: "page", files: "page", search: "magnifier", chats: "magnifier", web: "magnifier", page: "magnifier", open: "magnifier",
   screen: "screen", computer: "screen", phone: "screen", help: "paw", team: "paw", dog: "paw",
 };
 const STEP_KINDS = new Set(["tool", "search"]);
 const FINISHED = new Set(["done", "failed", "stopped"]);
 
-export const outcomeOf = (activity: Pick<NativeActivity, "label">): OutcomeKind => outcomeKindOfTool(activity.label);
+export const outcomeOf = (activity: Pick<NativeActivity, "kind" | "label" | "outcome">): OutcomeKind => activityOutcome(activity);
 export const glyphOf = (outcome: OutcomeKind): StepGlyphKind => GLYPHS[outcome] ?? "play";
 
 function ownActors(run: NativeRun): Set<string> | null {
@@ -73,21 +73,30 @@ export function stepRows(run: NativeRun | undefined, activities: readonly Native
   const rows: StepRow[] = [];
   if (step) {
     const age = ageWords(now - step.startedAt);
-    rows.push({ id: step.id, runId: run.id, label: stepLinePhrase(step, run), time: age ?? "now", glyph: "spinner", live: true, failed: false });
+    rows.push({ id: step.id, runId: run.id, label: stepLinePhrase(step, run), time: age ?? "now", glyph: "spinner", live: true, failed: false, stepIds: [step.id] });
   }
   const finished = activities
     .filter(activity => STEP_KINDS.has(activity.kind) && FINISHED.has(activity.state) && activity.id !== step?.id && (!own || own.has(activity.actorId)))
-    .filter(activity => outcomeOf(activity) !== "plan")
-    .sort((a, b) => b.startedAt - a.startedAt);
-  const done = [
-    ...finished.map(activity => {
-      const outcome = outcomeOf(activity);
-      const failed = activity.state === "failed";
-      return { at: activity.startedAt, row: { id: activity.id, runId: run.id, label: stepLabel({ outcome, state: failed ? "failed" : "done", subject: activity.subject }), time: stepTime(activity.startedAt, now), glyph: activity.label.endsWith("cloud_job") ? "cloud" as const : glyphOf(outcome), live: false, failed } };
-    }),
-    ...notes.map(note => ({ at: note.at, row: { id: note.id, runId: run.id, label: note.title, time: stepTime(note.at, now), glyph: "play" as const, live: false, failed: false } })),
-  ];
-  for (const { row } of done.sort((a, b) => b.at - a.at)) rows.push(row);
+    .filter(activity => !hiddenStep(outcomeOf(activity)));
+  const entries: Array<{ at: number; activity?: NativeActivity; note?: TurnNote }> = [
+    ...finished.map(activity => ({ at: activity.startedAt, activity })),
+    ...notes.map(note => ({ at: note.at, note })),
+  ].sort((a, b) => b.at - a.at);
+  let together: NativeActivity[] = [];
+  const settle = () => {
+    for (const group of foldedSteps(together, activityStep)) {
+      const first = group.steps.at(-1)!;
+      const failed = first.state === "failed";
+      rows.push({ id: first.id, runId: run.id, label: group.label, time: stepTime(first.startedAt, now), glyph: first.label.endsWith("cloud_job") ? "cloud" : glyphOf(outcomeOf(first)), live: false, failed, stepIds: group.steps.map(member => member.id) });
+    }
+    together = [];
+  };
+  for (const entry of entries) {
+    if (entry.activity) { together.push(entry.activity); continue; }
+    settle();
+    if (entry.note) rows.push({ id: entry.note.id, runId: run.id, label: entry.note.title, time: stepTime(entry.note.at, now), glyph: "play", live: false, failed: false, stepIds: [entry.note.id] });
+  }
+  settle();
   return { rows, trimmed: Boolean(run.truncated) };
 }
 
@@ -140,7 +149,7 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
 
 const INPUT_LABELS: Partial<Record<OutcomeKind, LocaleKey>> = {
   command: "workPanel.input.ran", check: "workPanel.input.ran", cloud: "workPanel.input.ran",
-  read: "workPanel.input.read", edit: "workPanel.input.changed", delete: "workPanel.input.changed", wrote: "workPanel.input.wrote",
+  read: "workPanel.input.read", list: "workPanel.input.read", edit: "workPanel.input.changed", delete: "workPanel.input.changed", wrote: "workPanel.input.wrote",
   search: "workPanel.input.lookedFor", chats: "workPanel.input.lookedFor", web: "workPanel.input.lookedFor", page: "workPanel.input.lookedFor", open: "workPanel.input.lookedFor",
   help: "workPanel.input.asked", team: "workPanel.input.asked",
 };
@@ -150,7 +159,7 @@ export function stepDetail(activity: NativeActivity): { title: string; inputLabe
   const input = activity.input ?? "";
   const output = activity.output ?? activity.text ?? "";
   return {
-    title: stepLabel({ outcome, state: activity.state === "failed" ? "failed" : "done", subject: activity.subject }),
+    title: stepLabel(activityStep(activity)),
     inputLabel: t(INPUT_LABELS[outcome] ?? "workPanel.input.sent"),
     outputLabel: PANEL_WORDS.cameBack,
     input, output,

@@ -90,6 +90,18 @@ it("opens a finished step's page with what went in and what came back, and goes 
   expect(host.querySelector(".work-panel-title")!.textContent).toBe("What Juniper is doing");
 });
 
+it("opens a folded row onto every step it stands for, oldest first, each under its time", async () => {
+  state.activities = [activity("f1", "Bash", 9, { input: "pnpm lint", output: "ok" }), activity("f2", "Bash", 8, { input: "pnpm test", output: "12 passed" }), activity("f3", "Bash", 7, { input: "pnpm build", output: "built" })];
+  await mount({ kind: "work", threadId: "t1" });
+  const row = host.querySelector("[data-step-id='f1']") as HTMLButtonElement;
+  expect(row.textContent).toContain("Ran 3 commands");
+  expect(host.querySelectorAll("[data-step-id]").length).toBe(2);
+  await act(async () => row.click());
+  expect(host.querySelector(".work-panel-title")!.textContent).toBe("Ran 3 commands");
+  expect([...host.querySelectorAll("[data-steps-part] .work-panel-section")].map(node => node.textContent)).toEqual(["9:32", "9:33", "9:34"]);
+  expect([...host.querySelectorAll("[data-steps-part] pre")].map(node => node.textContent)).toEqual(["pnpm lint", "ok", "pnpm test", "12 passed", "pnpm build", "built"]);
+});
+
 it("offers Stop only on a coding job, asks first, and says when it could not stop", async () => {
   state.jobs = [job("j1", true), job("j2", false)];
   await mount({ kind: "side-jobs", threadId: "t1" });
