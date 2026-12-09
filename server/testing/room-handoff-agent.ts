@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { waitForExit } from "./cleanup.ts";
+import { readJsonLines } from "./json-lines.ts";
 
 type AgentsIntegration = { command: string; args: string[]; env: Record<string, string> };
 
@@ -37,7 +38,7 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const turnContext = `${system}\n${JSON.stringify(prompt)}`;
   const resumed = /your downstream room requests have settled\./i.test(turnContext);
   const basePlan = JSON.parse(readFileSync(planPath, "utf8"))[botId] ?? {};
-  const previous = existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  const previous = existsSync(`${planPath}.evidence.jsonl`) ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const turnIndex = previous.filter(p => p.botId === botId).length;
   const content = (prompt as any)?.message?.content;
   const asked = (typeof content === "string" ? content : JSON.stringify(content ?? "")).split("[end of recalled passages — the message follows]").pop() ?? "";
