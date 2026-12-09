@@ -24,7 +24,9 @@ Every account check, bench, switch and recovery of the last three days.
 pnpm diagnostics timings --since 7d
 ```
 
-Where reply time goes: first words and finish per engine and model, and each step of starting a reply.
+Where reply time goes: first shown (when the apps got the reply) and its four steps, message to prompt sent, prompt
+sent to model answered, model answered to first text and first text to first shown, for all replies, for warm and
+cold engines and per model and Thinking setting; then each step of starting a reply.
 
 ```bash
 pnpm diagnostics pushes --since 3d
@@ -133,10 +135,16 @@ saved session, and `pnpm diagnostics --help` lists the rest.
   the home's log line for the chat (`log --contains <first 8 of the thread id>`) has the engine's last words.
 - `chat.send-landing`: only from app versions before December 9, 2026, which held a sent message under the header:
   how far off it ended or that its row never appeared, with the trace of the hold.
-- `timing.reply`: one reply, in seconds from the person's message: `started`, `firstWords`, `done`, with `engine`,
-  `model`, `ok` and the dog.
-- `timing.turn-start`, `timing.claude-turn-start`, `timing.server-start`: how long each step of starting a reply, a
-  Claude turn or the home itself took, with the `total`.
+- `timing.reply`: one reply, in seconds from the person's message. `promptSent` is when the engine took the prompt,
+  `engineReady` when it began the turn, `modelAnswered` when the model's first output arrived, `firstThinking` and
+  `firstWords` its first thinking and first text, and `firstShown` when the apps got the reply's first finished block:
+  the wait the person sees. Also `started`, `done`, `ok` and `stopReason`; `engine`, `model`, `effort` (the Thinking
+  setting) and `warm` (true when the chat's engine was already running, false when it had to start); `tools`,
+  `toolsBeforeText`, `holdsBeforeText` and the first hold's reason `holdWhy` (`reply-first`, `hand-off`,
+  `foreground-helper`, `question` or `files`); `promptTokens` (the first model call's prompt), and the turn's
+  `inputTokens`, `cacheRead` and `cacheWrite`. A mark that never came is `null`.
+- `timing.turn-start`, `timing.claude-turn-start`, `timing.codex-turn-start`, `timing.server-start`: how long each
+  step of starting a reply, a Claude or Codex turn or the home itself took, with the `total`.
 - `timing.loop-held`: the home's server could not answer anything for `held` seconds, with what it was doing
   (`during`). The home log has the matching profile of what ran.
 - `desktop.error`: an error the desktop app threw or a part of its screen caught: the error, `where` in the app's own
