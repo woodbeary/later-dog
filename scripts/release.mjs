@@ -289,6 +289,7 @@ export async function rollbackPointer({ open, read, name, personal, limitMs, log
 export async function status({ target, log }) {
   const seen = await openPointer(target)((pointers) => pointers.read());
   for (const line of statusLines({ name: target.name, pointer: seen.pointer, seen: await readHealth(target.home) })) log(line);
+  if (!seen.pointer && target.key !== POINTER_KEY) log(`${target.name} has no pointer of its own, so it takes the code every test home shares`);
 }
 
 async function main() {

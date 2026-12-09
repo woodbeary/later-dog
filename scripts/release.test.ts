@@ -145,7 +145,7 @@ describe("switching and taking it back", () => {
     const key = `dev-code/test/${"c".repeat(64)}/current.json`;
     const bucket = fakeBucket();
     const idle = healthSequence({ pid: 7, bundlePrefix: null });
-    await expect(switchPointer({ open: opener(bucket, key), read: idle, next: A, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: () => {}, ...quick() })).rejects.toThrow("did not run rel-aaaaaaaaaaaa within 1 min");
+    await expect(switchPointer({ open: opener(bucket, key), read: idle, next: A, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: () => {}, ...quick() })).rejects.toThrow(/did not run rel-aaaaaaaaaaaa .* within 1 min .*the pointer is back on no pushed code/);
     expect(stored(bucket, key)).toBeNull();
     const quiet = { ...B, when: "away" };
     const waiting = await switchPointer({ open: opener(bucket, key), read: idle, next: quiet, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: () => {}, ...quick() });
