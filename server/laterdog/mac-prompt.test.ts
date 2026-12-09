@@ -23,6 +23,6 @@ describe("a macOS permission window waiting on the Mac", () => {
   it("the home posts a needs-you line and an urgent phone notification for it, and still returns the Mac's answer to the dog", () => {
     const index = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
     expect(index).toContain("return flagMacPrompt(capability, await macWaits.run(capability.threadId, operation, send));");
-    expect(index).toContain('notify(buildNotification("takeover", bot, capability.threadId,');
+    expect(index).toContain('notify(composeNotification("takeover", bot, capability.threadId,');
   });
 });

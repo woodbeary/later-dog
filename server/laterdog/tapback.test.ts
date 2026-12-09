@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WireMessage } from "../../shared/wire.ts";
-import { buildNotification } from "../notify.ts";
+import { composeNotification } from "../notify.ts";
 import { onlyTapbackText, reactedText, replyTapback, replyTapbackStreamChunk, STEER_TAPBACK_NOTE, TAPBACK_NOTE, TAPBACK_PROMPT, tapbackEmoji, tapbackTarget, tapbackStreamChunk, withTapback } from "./tapback.ts";
 import { ON_IT_NOTE, SHORT_ON_IT_NOTE, STEER_NOTE, withOnItNote, workUpdatesPrompt } from "./work-updates.ts";
 
@@ -121,7 +121,7 @@ describe("a dog's tapback", () => {
   });
 
   it("sends no notification for a turn that only reacted", () => {
-    expect(buildNotification("done", { id: "clover", name: "Clover" } as never, "thread", "")).toBeNull();
+    expect(composeNotification("done", { id: "clover", name: "Clover" } as never, "thread", "")).toMatchObject({ unsent: "nothing-to-say" });
   });
 });
 

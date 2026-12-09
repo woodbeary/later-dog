@@ -1,73 +1,79 @@
 import { describe, expect, it } from "vitest";
 
-import { blockedTarget, buildNotification, buildSpendNotification, summarize } from "./notify.ts";
+import { blockedTarget, buildSpendNotification, composeNotification, isUnsent, summarize, type Notification } from "./notify.ts";
 
 const bot = { id: "bot-1", name: "Scout", threadId: "thread-1" };
 
-describe("buildNotification", () => {
+function sent(...args: Parameters<typeof composeNotification>): Notification {
+  const outcome = composeNotification(...args);
+  if (isUnsent(outcome)) throw new Error(`not sent: ${outcome.unsent}`);
+  return outcome;
+}
+
+describe("composeNotification", () => {
   it("names the bot and carries the detail, per kind", () => {
-    expect(buildNotification("approval", bot, "thread-1", "rm -rf ./build")).toMatchObject({
+    expect(sent("approval", bot, "thread-1", "rm -rf ./build")).toMatchObject({
       kind: "approval",
       botId: "bot-1",
       threadId: "thread-1",
       title: "Scout wants to delete files or a scratch folder",
       body: "Open later.dog to allow or deny.",
     });
-    expect(buildNotification("question", bot, "thread-1", "which branch?")?.title).toBe("Scout has a question");
-    expect(buildNotification("done", bot, "thread-1", "pushed the branch")?.title).toBe("Scout finished");
-    expect(buildNotification("plan-done", bot, "thread-1", "All 6 steps done")).toMatchObject({ kind: "plan-done", title: "Scout finished the plan", body: "All 6 steps done" });
-    expect(buildNotification("routine-failed", bot, "thread-1", "boom")?.title).toBe("Scout's routine failed");
-    expect(buildNotification("routine-deferred", bot, "thread-1", "target busy for 30 minutes")?.title)
+    expect(sent("question", bot, "thread-1", "which branch?").title).toBe("Scout has a question");
+    expect(sent("done", bot, "thread-1", "pushed the branch").title).toBe("Scout finished");
+    expect(sent("plan-done", bot, "thread-1", "All 6 steps done")).toMatchObject({ kind: "plan-done", title: "Scout finished the plan", body: "All 6 steps done" });
+    expect(sent("routine-failed", bot, "thread-1", "boom").title).toBe("Scout's routine failed");
+    expect(sent("routine-deferred", bot, "thread-1", "target busy for 30 minutes").title)
       .toBe("Scout's routine is waiting");
-    expect(buildNotification("incident", bot, "thread-1", "the run stopped: exit_before_result")?.title).toBe("Scout hit a problem");
-    expect(buildNotification("turn-failed", bot, "thread-1", "the Local VM is not ready")?.title)
+    expect(sent("incident", bot, "thread-1", "the run stopped: exit_before_result").title).toBe("Scout hit a problem");
+    expect(sent("turn-failed", bot, "thread-1", "the Local VM is not ready").title)
       .toBe("Scout couldn't start");
   });
 
   it("announces a delegation settle as a resume with results", () => {
-    expect(buildNotification("delegation-settled", bot, "thread-1", "Results in from Atlas")).toMatchObject({
+    expect(sent("delegation-settled", bot, "thread-1", "Results in from Atlas")).toMatchObject({
       kind: "delegation-settled",
       botId: "bot-1",
       threadId: "thread-1",
       title: "Scout resumed with results",
       body: "Results in from Atlas",
     });
-    expect(buildNotification("delegation-settled", { ...bot, notifications: false }, "thread-1", "Results in from Atlas")).toBeNull();
+    expect(composeNotification("delegation-settled", { ...bot, notifications: false }, "thread-1", "Results in from Atlas")).toMatchObject({ unsent: "notifications-off" });
   });
 
   it("stays silent for a bot whose notifications are off", () => {
     const quiet = { ...bot, notifications: false };
     for (const kind of ["approval", "question", "done", "routine-failed", "turn-failed"] as const) {
-      expect(buildNotification(kind, quiet, "thread-1", "anything")).toBeNull();
+      expect(composeNotification(kind, quiet, "thread-1", "anything")).toEqual({ unsent: "notifications-off", kind, botId: "bot-1", threadId: "thread-1" });
     }
-    expect(buildNotification("approval", { ...bot, notifications: undefined }, "thread-1", "x")).not.toBeNull();
-    expect(buildNotification("approval", { ...bot, notifications: true }, "thread-1", "x")).not.toBeNull();
+    expect(isUnsent(composeNotification("approval", { ...bot, notifications: undefined }, "thread-1", "x"))).toBe(false);
+    expect(isUnsent(composeNotification("approval", { ...bot, notifications: true }, "thread-1", "x"))).toBe(false);
   });
 
   it("does not buzz for a finish with nothing to say", () => {
-    expect(buildNotification("done", bot, "thread-1", "   ")).toBeNull();
-    expect(buildNotification("done", bot, "thread-1", "")).toBeNull();
-    expect(buildNotification("approval", bot, "thread-1", "")).not.toBeNull();
-    expect(buildNotification("turn-failed", bot, "thread-1", "")).not.toBeNull();
+    expect(composeNotification("done", bot, "thread-1", "   ")).toMatchObject({ unsent: "nothing-to-say" });
+    expect(composeNotification("done", bot, "thread-1", "", { turnId: "turn-1" })).toEqual({ unsent: "nothing-to-say", kind: "done", botId: "bot-1", threadId: "thread-1", turnId: "turn-1" });
+    expect(isUnsent(composeNotification("approval", bot, "thread-1", ""))).toBe(false);
+    expect(isUnsent(composeNotification("turn-failed", bot, "thread-1", ""))).toBe(false);
   });
 
   it("reads a finished reply as plain words and keeps an approval's command exact", () => {
-    expect(buildNotification("done", bot, "thread-1", "## Tool test complete\n\n- [x] Created `notes.md`")?.body)
+    expect(sent("done", bot, "thread-1", "## Tool test complete\n\n- [x] Created `notes.md`").body)
       .toBe("Tool test complete Created notes.md");
-    expect(buildNotification("approval", bot, "thread-1", "Bash: find . -name *test*")?.title)
+    expect(sent("approval", bot, "thread-1", "Bash: find . -name *test*").title)
       .toBe("Scout wants to run a command on your computer");
   });
 
   it("uses the thread it was raised on, not the bot's current one", () => {
-    expect(buildNotification("done", bot, "other-thread", "done")?.threadId).toBe("other-thread");
+    expect(sent("done", bot, "other-thread", "done").threadId).toBe("other-thread");
   });
 
   it("carries the bot's avatar when one is given", () => {
     const avatarUrl = "/api/attachments/123e4567-e89b-12d3-a456-426614174000.webp";
-    const frame = buildNotification("done", bot, "thread-1", "pushed the branch", { avatarUrl });
+    const frame = sent("done", bot, "thread-1", "pushed the branch", { avatarUrl });
     expect(frame).toMatchObject({ botId: "bot-1", body: "pushed the branch", avatarUrl });
 
-    expect(buildNotification("done", bot, "thread-1", "pushed")?.avatarUrl).toBeUndefined();
+    expect(sent("done", bot, "thread-1", "pushed").avatarUrl).toBeUndefined();
   });
 });
 
@@ -90,7 +96,7 @@ describe("blockedTarget", () => {
 
   it("names the room in the title and carries its id for grouping", () => {
     const target = blockedTarget(bot, room);
-    expect(buildNotification("takeover", bot, target.threadId, "the login page wants a code", {
+    expect(sent("takeover", bot, target.threadId, "the login page wants a code", {
       group: target.group,
     })).toMatchObject({
       kind: "takeover",
@@ -98,9 +104,9 @@ describe("blockedTarget", () => {
       groupId: "room-1",
       title: "Scout in Launch needs your hands",
     });
-    const direct = buildNotification("takeover", bot, bot.threadId, "the login page wants a code");
-    expect(direct?.title).toBe("Scout needs your hands");
-    expect(direct?.groupId).toBeUndefined();
+    const direct = sent("takeover", bot, bot.threadId, "the login page wants a code");
+    expect(direct.title).toBe("Scout needs your hands");
+    expect(direct.groupId).toBeUndefined();
   });
 });
 

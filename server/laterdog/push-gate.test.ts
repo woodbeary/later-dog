@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Notification } from "../../shared/notification.ts";
 import { plainAction } from "./plain-action.ts";
 import { whyNotPushed } from "./push-gate.ts";
-import { buildNotification } from "../notify.ts";
+import { composeNotification } from "../notify.ts";
 
 const bot = { id: "b1", name: "Leash", threadId: "t1" };
 const note = (kind: Notification["kind"], extra: Partial<Notification> = {}): Notification => ({ kind, botId: "b1", botName: "Leash", threadId: "t1", title: "x", body: "y", ...extra });
@@ -41,8 +41,9 @@ describe("plain words for a command", () => {
   });
 
   it("puts the words in the title and keeps the raw command out of the notification", () => {
-    const built = buildNotification("approval", bot, "t1", "rm -rf ~/laterdog-wt/tmp/scratch")!;
-    expect(built.title).toBe("Leash wants to delete files or a scratch folder");
-    expect(built.body).not.toContain("rm");
+    expect(composeNotification("approval", bot, "t1", "rm -rf ~/laterdog-wt/tmp/scratch")).toMatchObject({
+      title: "Leash wants to delete files or a scratch folder",
+      body: "Open later.dog to allow or deny.",
+    });
   });
 });
