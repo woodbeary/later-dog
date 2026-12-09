@@ -42,6 +42,8 @@
     "typecheck": "tsc -b && NODE_OPTIONS=--max-old-space-size=4096 tsc -p tsconfig.server.json",
     "gate": "node scripts/merge-gate.mjs",
     "pr-check": "node scripts/pr-check.mjs",
+    "release": "node scripts/release.mjs",
+    "train": "node scripts/train.mjs",
     "test": "vitest run && pnpm broker:test && pnpm test:electron && pnpm test:packaged-server",
     "test:electron": "node --test --test-timeout=60000 --test-force-exit \"electron/*.node-test.mjs\"",
     "bench:observation": "node --experimental-strip-types scripts/bench-observation.ts",
