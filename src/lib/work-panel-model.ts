@@ -2,9 +2,10 @@ import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
 import { helperNoteLine } from "../../shared/helper-note";
-import { ageWords, goingWords, lastMovedWords, outcomeKindOfTool, stepLabel, stepNow, stepPhrase, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
+import { ageWords, goingWords, lastMovedWords, outcomeKindOfTool, stepLabel, stepNow, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
+import { BUSY_WORDS, stepLinePhrase } from "./line-words";
 import { ofThisTurn } from "./work-line";
 import type { LocaleKey } from "@/locales";
 
@@ -71,7 +72,7 @@ export function stepRows(run: NativeRun | undefined, activities: readonly Native
   const rows: StepRow[] = [];
   if (step) {
     const age = ageWords(now - step.startedAt);
-    rows.push({ id: step.id, runId: run.id, label: stepPhrase(step.kind, step.id), time: age ?? "now", glyph: "spinner", live: true, failed: false });
+    rows.push({ id: step.id, runId: run.id, label: stepLinePhrase(step, run), time: age ?? "now", glyph: "spinner", live: true, failed: false });
   }
   const finished = activities
     .filter(activity => STEP_KINDS.has(activity.kind) && FINISHED.has(activity.state) && activity.id !== step?.id && (!own || own.has(activity.actorId)))
@@ -95,7 +96,7 @@ export function helperRows(dogs: readonly HelpingDog[], now: number): HelperRow[
   return dogs.map(dog => {
     if (dog.state === "needsYou") return { botId: dog.botId, name: dog.name, threadId: dog.threadId, phrase: PANEL_WORDS.needsAnswer, needsYou: true };
     const step = dog.step;
-    const phrase = step ? stepPhrase(step.kind, step.id) : stepPhrase("working", dog.botId);
+    const phrase = step ? stepLinePhrase(step) : BUSY_WORDS.working;
     const age = step ? ageWords(now - step.startedAt) : null;
     return { botId: dog.botId, name: dog.name, threadId: dog.threadId, phrase: age ? `${phrase} · ${age}` : phrase, needsYou: false };
   });

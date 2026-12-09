@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 import type { NativeRun } from "../../shared/native-runs";
-import { liveStep, stepPhrase, type LiveStep } from "../../shared/step-words";
+import type { LiveStep } from "../../shared/step-words";
 import { ChatWorkLine } from "./TurnPresence";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { forgetNativeRuns, receiveNativeRun } from "@/lib/native-runs-state";
@@ -45,9 +45,8 @@ it("says the live step's phrase, the same words the panel's live row and the sid
   const live = run();
   receiveNativeRun(live);
   draw();
-  const step = liveStep(live)!;
-  expect(host.querySelector("[data-work-line-phrase]")?.textContent).toBe(stepPhrase(step.kind, step.id));
-  expect(host.querySelector("[data-work-line]")?.textContent).toBe(stepPhrase(step.kind, step.id));
+  expect(host.querySelector("[data-work-line-phrase]")?.textContent).toBe("Running a command");
+  expect(host.querySelector("[data-work-line]")?.textContent).toBe("Running a command");
 });
 
 it("keeps the phrase while the step id stays and adds the age at one minute", () => {
@@ -106,20 +105,36 @@ it("acts out the turn with the dog's face: the step it is on, waiting while anot
   expect(face()?.getAttribute("data-mood")).toBe("ask");
 });
 
-it("lets a drawn face that is thinking say so on its own: the words stay for screen readers, and the age follows the face", () => {
+it("says Thinking beside a drawn face that is thinking, in plain sight, with the age after it", () => {
   const face = () => host.querySelector("[data-work-line] svg");
   receiveNativeRun(run({ currentActivity: undefined }));
   draw({ face: "thinking" });
   const phrase = host.querySelector("[data-work-line-phrase]")!;
   expect(face()?.getAttribute("data-mood")).toBe("think");
-  expect(phrase.className).toBe("sr-only");
-  expect(phrase.textContent).not.toBe("");
+  expect(phrase.textContent).toBe("Thinking");
+  expect(phrase.className).not.toContain("sr-only");
+  expect(phrase.className).toContain("thinking-shimmer");
+  expect(host.querySelector("[data-work-line] .sr-only")).toBeNull();
   act(() => { vi.advanceTimersByTime(60_000); });
   draw({ face: "thinking" });
-  const age = host.querySelector("[data-work-line-age]")!;
-  expect(age.lastChild?.textContent).toBe("for 1 min");
-  expect(age.querySelector(".sr-only")?.textContent).toBe(" · ");
-  expect(host.querySelector("[data-work-line]")?.textContent).toBe(`${phrase.textContent} · for 1 min`);
+  expect(host.querySelector("[data-work-line-age]")?.textContent).toBe(" · for 1 min");
+  expect(host.querySelector("[data-work-line]")?.textContent).toBe("Thinking · for 1 min");
+});
+
+it("says Working, with the turn's age, while the dog is busy with no step to name", () => {
+  vi.setSystemTime(90_000);
+  draw({ bot: { ...bot, turnStartedAt: 0 } as Bot });
+  expect(host.querySelector("[data-work-line]")?.textContent).toBe("Working · for 1 min");
+});
+
+it("says the running helper's note while the dog is busy with no step of its own", () => {
+  vi.setSystemTime(10_000);
+  receiveNativeRun(run({ currentActivity: undefined, endedAt: 5_000, actors: [
+    { id: "parent", kind: "parent", label: "Juniper", state: "waiting", startedAt: 0 },
+    { id: "bg1", parentId: "parent", kind: "task", label: "Check", state: "running", startedAt: 0, background: true, note: { text: "Reading the deploy logs", at: 4_000 } },
+  ] }));
+  draw();
+  expect(host.querySelector("[data-work-line]")?.textContent).toBe("Helper: Reading the deploy logs");
 });
 
 it("types its reply with its face and says so as soon as the home reports it writing back, and thinks again once it stops", () => {
@@ -128,7 +143,7 @@ it("types its reply with its face and says so as soon as the home reports it wri
   const replying: LiveStep = { id: "reply:jt:5", kind: "replying", startedAt: 5, lastActivityAt: 5 };
   draw({ face: "thinking", bot: { ...bot, step: replying } as unknown as Bot });
   expect(face()?.getAttribute("data-mood")).toBe("reply");
-  expect(host.querySelector("[data-work-line-phrase]")?.textContent).toBe(stepPhrase("replying", replying.id));
+  expect(host.querySelector("[data-work-line-phrase]")?.textContent).toBe("Typing");
   expect(host.querySelector("[data-work-line-phrase]")?.className).not.toBe("sr-only");
   draw({ face: "thinking", bot: { ...bot, step: null } as unknown as Bot });
   expect(face()?.getAttribute("data-mood")).toBe("think");
@@ -158,12 +173,11 @@ it("starts a fresh ask at its own time, not at a run or step an earlier turn lef
   const sent = { ...bot, turnStartedAt: later, step: { id: "act-3", kind: "tool", startedAt: 0, lastActivityAt: 0 } } as unknown as Bot;
   draw({ bot: sent, fallback: fresh });
   const line = () => host.querySelector("[data-work-line]")?.textContent;
-  expect(line()).toBe(stepPhrase("thinking", fresh.id));
+  expect(line()).toBe("Thinking");
   act(() => { vi.advanceTimersByTime(60_000); });
-  expect(line()).toBe(`${stepPhrase("thinking", fresh.id)} · for 1 min`);
+  expect(line()).toBe("Thinking · for 1 min");
   const current = run({ id: "run-2", turnId: "turn-2", startedAt: later + 1_000, currentActivity: { id: "act-9", actorId: "parent", kind: "tool", label: "Bash", state: "running", startedAt: later + 61_000 } });
   receiveNativeRun(current);
   draw({ bot: sent, fallback: fresh });
-  const step = liveStep(current)!;
-  expect(line()).toBe(stepPhrase(step.kind, step.id));
+  expect(line()).toBe("Running a command");
 });

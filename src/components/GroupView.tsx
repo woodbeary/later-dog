@@ -6,7 +6,7 @@ import type {
   Message,
 } from "@/state/store";
 import { dogIn, sameItems, useStoreSelector } from "@/state/store-selectors";
-import { BotAvatar, drawsFace } from "./Avatar";
+import { BotAvatar } from "./Avatar";
 import { WorkStatusLine } from "./WorkStatusLine";
 import { PlaceIcon } from "./PlaceIcon";
 import { effectivePlace, placeLabelKey } from "@/lib/place";
@@ -355,7 +355,6 @@ export function GroupView({ group }: { group: Group }) {
               visible={presenceVisible}
               label={groupActivity.spoken ?? undefined}
               kind={groupActivity.kind}
-              faceSays={drawsFace(presenceSpeaker ?? { color: "yellow" })}
               answering={popping !== null}
               since={speaker ? group.turnStartedAt ?? null : null}
             />

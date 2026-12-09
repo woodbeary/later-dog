@@ -1,13 +1,14 @@
 import type { NativeRun } from "../../shared/native-runs";
 import type { WorkState } from "../../shared/work-state";
-import { ageWords, helpersLine, sideJobsWords, stepNow, stepPhrase, type LiveStep } from "../../shared/step-words";
+import { ageWords, helpersLine, sideJobsWords, stepNow, type LiveStep } from "../../shared/step-words";
+import { BUSY_WORDS, stepLinePhrase } from "./line-words";
 import { t } from "./i18n";
 import type { LocaleKey } from "@/locales";
 import type { DogState } from "./mascot";
 import type { DogDoing } from "@/components/dog-motion";
 
 export type WorkLine =
-  | { kind: "step"; stepId: string; phrase: string; age: string | null; sideJobs: string | null }
+  | { kind: "step"; stepId: string | null; phrase: string; age: string | null; sideJobs: string | null }
   | { kind: "helpers"; text: string; needsYou: boolean; open?: string }
   | { kind: "waiting"; text: string };
 
@@ -17,6 +18,8 @@ export interface WorkLineInput {
   step?: LiveStep | null;
   work?: WorkState;
   sideJobs: number;
+  helperNote?: string | null;
+  turnStartedAt?: number | null;
   now: number;
 }
 
@@ -38,12 +41,42 @@ export function sideJobCount(run: NativeRun | undefined, work: WorkState | undef
   return actors + (work?.kind === "running" ? work.computerBackground ?? 0 : 0);
 }
 
+export function helperNoteNow(runs: readonly NativeRun[]): string | null {
+  let newest: { text: string; at: number } | null = null;
+  for (const run of runs) {
+    if (run.observation !== "live") continue;
+    for (const actor of run.actors) {
+      const text = actor.note?.text.trim();
+      if (actor.kind === "parent" || !actor.background || actor.state !== "running" || !text || !Number.isFinite(actor.note!.at)) continue;
+      if (!newest || actor.note!.at > newest.at) newest = { text, at: actor.note!.at };
+    }
+  }
+  return newest?.text ?? null;
+}
+
+function sideJobsLine(helperNote: string | null | undefined, sideJobs: number): WorkLine | null {
+  const note = helperNote?.trim();
+  if (note) return { kind: "waiting", text: BUSY_WORDS.helper(note) };
+  return sideJobs > 0 ? { kind: "waiting", text: t("workLine.sideJobs", { sideJobs: sideJobsWords(sideJobs) }) } : null;
+}
+
+function busyLine({ helperNote, sideJobs, turnStartedAt, now }: WorkLineInput): WorkLine {
+  return sideJobsLine(helperNote, sideJobs) ?? {
+    kind: "step",
+    stepId: null,
+    phrase: BUSY_WORDS.working,
+    age: turnStartedAt == null ? null : ageWords(now - turnStartedAt),
+    sideJobs: null,
+  };
+}
+
 function heldBySideJobs(run: NativeRun | undefined, sideJobs: number): boolean {
   if (!run || sideJobs <= 0 || run.currentActivity) return false;
   return run.actors.find(actor => actor.kind === "parent")?.state === "waiting";
 }
 
-export function workLine({ working, run, step, work, sideJobs, now }: WorkLineInput): WorkLine | null {
+export function workLine(input: WorkLineInput): WorkLine | null {
+  const { working, run, step, work, sideJobs, now } = input;
   if (work?.kind === "waiting-on-dog") {
     const helpers = helpersLine(work.dogs.map(dog => ({ name: dog.name, state: dog.ask ? "needsYou" as const : "running" as const })));
     if (!helpers) return null;
@@ -53,13 +86,13 @@ export function workLine({ working, run, step, work, sideJobs, now }: WorkLineIn
   const waiting = work ? WAITING[work.kind] : undefined;
   if (waiting) return { kind: "waiting", text: t(waiting) };
   if (!working || (work && work.kind !== "running")) return null;
-  if (heldBySideJobs(run, sideJobs)) return { kind: "waiting", text: t("workLine.sideJobs", { sideJobs: sideJobsWords(sideJobs) }) };
+  if (heldBySideJobs(run, sideJobs)) return sideJobsLine(input.helperNote, sideJobs);
   const current = stepNow(run, step);
-  if (!current) return null;
+  if (!current) return busyLine(input);
   return {
     kind: "step",
     stepId: current.id,
-    phrase: stepPhrase(current.kind, current.id),
+    phrase: stepLinePhrase(current, run),
     age: ageWords(now - current.startedAt),
     sideJobs: sideJobs > 0 ? sideJobsWords(sideJobs) : null,
   };
@@ -77,8 +110,4 @@ export function workLineFace(line: WorkLine, work: WorkState | undefined, busy: 
     return { state: work?.kind === "waiting-for-usage" ? "drowsy" : "waiting", doing: null };
   }
   return { state: busy, doing: step?.kind ?? null };
-}
-
-export function faceSaysIt(line: WorkLine, face: WorkLineFace, drawn: boolean): boolean {
-  return line.kind === "step" && face.doing === "thinking" && drawn;
 }
