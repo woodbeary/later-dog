@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { gitIn, judgeGate, land, mergeMessage, parseArgs, trainBranch, withTrailers } from "./train.mjs";
+import { gitIn, judgeGate, land, parseArgs, trainBranch, withTrailers } from "./train.mjs";
 
 const head = "1".repeat(40);
 const main = "2".repeat(40);
@@ -34,10 +34,6 @@ describe("judging the gate before a merge", () => {
     expect(judgeGate(null, { head, main }).why).toHaveLength(3);
   });
 
-  it("says in the merge which gate run passed which head", () => {
-    expect(mergeMessage([490, 491], gateResults("PASS"))).toBe("Merge #490, #491 (remote full gate f99ec0aa on 111111111 with main: VERDICT PASS)");
-  });
-
   it("reads pull request numbers and names the train branch by time and numbers", () => {
     expect(parseArgs(["490", "#491", "490"])).toEqual({ prs: [490, 491], trailers: [] });
     expect(typeof parseArgs([])).toBe("string");
@@ -59,7 +55,6 @@ describe("judging the gate before a merge", () => {
   });
 
   it("leaves messages unchanged without trailers and appends them after one blank line", () => {
-    expect(mergeMessage([490], gateResults("PASS"), [])).toBe(mergeMessage([490], gateResults("PASS")));
     expect(withTrailers("Merge #490 title")).toBe("Merge #490 title");
     expect(withTrailers("Merge #490 title", ["A: 1", "B-2: two"])).toBe("Merge #490 title\n\nA: 1\nB-2: two");
   });
@@ -91,16 +86,16 @@ describe("landing a gated train", () => {
     return { origin, work, first, trainHead: run(work, "rev-parse", "HEAD"), run, commit };
   }
 
-  it("puts one merge commit with the gated tree on main and fast-forwards dev and staging to it", async () => {
+  it("moves main to the gated commit itself and fast-forwards dev and staging to it", async () => {
     const { origin, work, first, trainHead, run } = repositories();
     const lines: string[] = [];
-    const { merge, moved } = await land({ git: gitIn(work), head: trainHead, main: first, message: "Merge #1", log: (line: string) => lines.push(line) });
-    expect(run(origin, "rev-parse", "main")).toBe(merge);
-    expect(run(origin, "rev-parse", `${merge}^1`, `${merge}^2`).split("\n")).toEqual([first, trainHead]);
-    expect(run(origin, "rev-parse", `${merge}^{tree}`)).toBe(run(origin, "rev-parse", `${trainHead}^{tree}`));
+    const { merge, moved } = await land({ git: gitIn(work), head: trainHead, main: first, log: (line: string) => lines.push(line) });
+    expect(merge).toBe(trainHead);
+    expect(run(origin, "rev-parse", "main")).toBe(trainHead);
     expect(moved).toEqual(["dev", "staging"]);
-    expect(run(origin, "rev-parse", "dev")).toBe(merge);
-    expect(run(origin, "rev-parse", "staging")).toBe(merge);
+    expect(run(origin, "rev-parse", "dev")).toBe(trainHead);
+    expect(run(origin, "rev-parse", "staging")).toBe(trainHead);
+    expect(lines).toContain(`main is ${trainHead}, the gated commit itself`);
   });
 
   it("refuses when main moved after the gate, and leaves a branch with its own commits where it is", async () => {
@@ -108,32 +103,23 @@ describe("landing a gated train", () => {
     run(work, "checkout", "-q", "-b", "elsewhere", first);
     const moved = commit("three");
     run(work, "push", "-q", "origin", `${moved}:refs/heads/main`);
-    await expect(land({ git: gitIn(work), head: trainHead, main: first, message: "Merge #1", log: () => {} })).rejects.toThrow();
+    await expect(land({ git: gitIn(work), head: trainHead, main: first, log: () => {} })).rejects.toThrow();
     expect(run(origin, "rev-parse", "main")).toBe(moved);
     run(work, "push", "-q", "-f", "origin", `${first}:refs/heads/main`, `${moved}:refs/heads/staging`);
     const lines: string[] = [];
-    const landed = await land({ git: gitIn(work), head: trainHead, main: first, message: "Merge #1", log: (line: string) => lines.push(line) });
+    const landed = await land({ git: gitIn(work), head: trainHead, main: first, log: (line: string) => lines.push(line) });
     expect(landed.moved).toEqual(["dev"]);
     expect(run(origin, "rev-parse", "staging")).toBe(moved);
     expect(lines).toContain(`staging has commits main does not; it stays at ${moved}`);
   });
 
-  it("lands a merge commit whose message ends with the trailers git reads back", async () => {
-    const { origin, work, first, trainHead, run } = repositories();
-    const trailers = ["Run-By: dog heloc", "Engine: codex 0.154"];
-    const message = mergeMessage([1], gateResults("PASS"), trailers);
-    const { merge } = await land({ git: gitIn(work), head: trainHead, main: first, message, log: () => {} });
-    const landed = run(origin, "log", "-1", "--format=%B", merge);
-    expect(landed).toBe(message);
-    expect(landed.endsWith("\n\nRun-By: dog heloc\nEngine: codex 0.154")).toBe(true);
-    expect(execFileSync("git", ["interpret-trailers", "--parse"], { input: `${landed}\n`, encoding: "utf8" }).trim().split("\n")).toEqual(trailers);
-  });
-
-  it("lands the message unchanged without trailers", async () => {
-    const { origin, work, first, trainHead, run } = repositories();
-    const message = mergeMessage([1], gateResults("PASS"));
-    const { merge } = await land({ git: gitIn(work), head: trainHead, main: first, message, log: () => {} });
-    expect(run(origin, "log", "-1", "--format=%B", merge)).toBe("Merge #1 (remote full gate f99ec0aa on 111111111 with main: VERDICT PASS)");
+  it("keeps the trailers of the train's own merges on main", async () => {
+    const { origin, work, first, run } = repositories();
+    run(work, "checkout", "-q", "-b", "trailed", first);
+    run(work, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", withTrailers("Merge #1 feature", ["Run-By: dog heloc"]), "feature");
+    const head = run(work, "rev-parse", "HEAD");
+    await land({ git: gitIn(work), head, main: first, log: () => {} });
+    expect(run(origin, "log", "-1", "--format=%(trailers:only,unfold)", "main")).toBe("Run-By: dog heloc");
   });
 
   it("refuses a train that does not hold main", async () => {
@@ -141,6 +127,6 @@ describe("landing a gated train", () => {
     run(work, "checkout", "-q", "-b", "stale", first);
     const other = commit("four");
     run(work, "checkout", "-q", "-b", "older", `${first}`);
-    await expect(land({ git: gitIn(work), head: first, main: other, message: "Merge #1", log: () => {} })).rejects.toThrow("does not hold origin/main");
+    await expect(land({ git: gitIn(work), head: first, main: other, log: () => {} })).rejects.toThrow("does not hold origin/main");
   });
 });

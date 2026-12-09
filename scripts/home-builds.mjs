@@ -145,7 +145,10 @@ export async function main(env = process.env) {
     stdio: "inherit",
     env: { ...env, [CHECKED_ENV]: HOME.script },
   });
-  return new Promise((resolve) => child.on("exit", (code) => resolve(code ?? 1)));
+  const deployed = await new Promise((resolve) => child.on("exit", (code) => resolve(code ?? 1)));
+  if (deployed !== 0) return deployed;
+  const { main: releaseOnMerge } = await import("./build-release.mjs");
+  return releaseOnMerge(env);
 }
 
 if (import.meta.main) {
