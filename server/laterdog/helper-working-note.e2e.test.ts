@@ -7,20 +7,20 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import { leasePortBlock } from "../testing/ports.ts";
-import { HELPER_WORKING_AFTER_REPLY } from "./turn-shape.ts";
+import { HELPER_WORKING_AFTER_REPLY, HELPER_WORKING_STOP } from "./turn-shape.ts";
 
 const SERVER_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
 const posixOnly = describe.skipIf(process.platform === "win32");
+const RESTATED = "I've started setting up your phone line.";
 
 type Answered = { tool: string; hook: string };
 
 const lines = (path: string) => existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean) : [];
 
-function noteFor(answers: readonly Answered[], tool: string): string | null {
+function answerFor(answers: readonly Answered[], tool: string): { continue?: boolean; stopReason?: string; hookSpecificOutput?: { additionalContext?: string } } | null {
   const hook = answers.find((answer) => answer.tool === tool)?.hook;
-  if (!hook) return null;
-  return (JSON.parse(hook) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext ?? null;
+  return hook ? JSON.parse(hook) : null;
 }
 
 posixOnly("a dog that has told the person what it is doing and then starts a background helper", () => {
@@ -56,6 +56,7 @@ posixOnly("a dog that has told the person what it is doing and then starts a bac
             FAKE_CLAUDE_HOOKS: "1",
             FAKE_CLAUDE_ASK_BEFORE_TOOLS: "1",
             FAKE_CLAUDE_POST_TOOL_OUTPUT: at("post-tool.ndjson"),
+            FAKE_CLAUDE_REPLIES: JSON.stringify([RESTATED]),
             FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([
               { name: "Read", input: { file_path: "README.md" }, ok: true, output: "hello" },
               { name: "Agent", input: { description: "Set up the phone line", prompt: "Set up a phone line the person can call, then report back.", run_in_background: true }, ok: true, output: "Async agent launched successfully." },
@@ -83,7 +84,7 @@ posixOnly("a dog that has told the person what it is doing and then starts a bac
     await removeTempDir(home);
   });
 
-  it("is told to end its turn without another line once the helper has the work, and only then", async () => {
+  it("has its turn ended once the helper has the work, so it never restates what it said", async () => {
     const project = mkdtempSync(join(tmpdir(), "laterdog-helper-note-project-"));
     writeFileSync(join(project, "README.md"), "hello");
     try {
@@ -93,9 +94,20 @@ posixOnly("a dog that has told the person what it is doing and then starts a bac
       await waitFor(() => lines(at("post-tool.ndjson")).length >= 2, "both tools' post-tool answers");
       const answers = lines(at("post-tool.ndjson")).map((line) => JSON.parse(line) as Answered);
       expect(answers.map((answer) => answer.tool)).toEqual(["Read", "Agent"]);
-      expect(noteFor(answers, "Read")).toBeNull();
-      expect(noteFor(answers, "Agent")).toBe(HELPER_WORKING_AFTER_REPLY);
-      expect(output).toMatch(/\[turn-shape\] noted chat=\S+ tool=Agent why=helper-working/);
+      expect(answerFor(answers, "Read")).toBeNull();
+      expect(answerFor(answers, "Agent")).toEqual({ continue: false, stopReason: HELPER_WORKING_STOP, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY } });
+      expect(output).toMatch(/\[turn-shape\] ended chat=\S+ tool=Agent why=helper-working/);
+      const said = async () => {
+        const { bots } = (await api("GET", "/api/bots?messages=50")).body as { bots: Array<{ id: string; busy: boolean; messages: Array<{ role: string; kind: string; text?: string; turnSucceeded?: boolean }> }> };
+        return bots.find((bot) => bot.id === created.id)!;
+      };
+      const deadline = Date.now() + 30_000;
+      while ((await said()).busy && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+      const dog = await said();
+      expect(dog.busy).toBe(false);
+      const texts = dog.messages.filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
+      expect(texts).toEqual(["On it."]);
+      expect(texts).not.toContain(RESTATED);
     } finally {
       await removeTempDir(project);
     }

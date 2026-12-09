@@ -40,4 +40,14 @@ describe("in-process later.dog hook", () => {
     expect(await answerHook({ ...base, payload: "not an object", requireReply: true })).toEqual({ stdout: "", code: 2 });
     expect(await answerHook({ ...base, tokenFile: "/nonexistent", payload: pre })).toEqual({ stdout: "", code: 0 });
   });
+
+  it("passes on an end of the turn only after a tool has run", async () => {
+    const reply = { continue: false, stopReason: "helper has it", hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "end now" } };
+    const fetchReply = (async () => Response.json(reply)) as unknown as typeof fetch;
+    const base = { url: "http://127.0.0.1:8799", tokenFile, fetch: fetchReply };
+    expect(JSON.parse((await answerHook({ ...base, payload: { hook_event_name: "PostToolUse", tool_name: "Agent" } })).stdout))
+      .toEqual({ continue: false, stopReason: "helper has it", hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "end now" } });
+    expect(JSON.parse((await answerHook({ ...base, payload: { hook_event_name: "PreToolUse", tool_name: "Agent" } })).stdout))
+      .toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "end now" } });
+  });
 });

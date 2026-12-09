@@ -65,9 +65,10 @@ export async function answerHook(options: HookAnswerOptions): Promise<HookAnswer
       signal: AbortSignal.timeout(Math.max(200, budgetMs - 300)),
     });
     if (!response.ok) return unavailable;
-    const body = (await response.json().catch(() => null)) as { ok?: unknown; hookSpecificOutput?: unknown; context?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as { ok?: unknown; hookSpecificOutput?: unknown; context?: unknown; continue?: unknown; stopReason?: unknown } | null;
     if (body && typeof body === "object" && body.hookSpecificOutput && typeof body.hookSpecificOutput === "object") {
-      return { stdout: JSON.stringify({ hookSpecificOutput: body.hookSpecificOutput }), code: 0 };
+      const stop = event === "PostToolUse" && body.continue === false ? { continue: false, ...(typeof body.stopReason === "string" ? { stopReason: body.stopReason } : {}) } : {};
+      return { stdout: JSON.stringify({ ...stop, hookSpecificOutput: body.hookSpecificOutput }), code: 0 };
     }
     if (body && typeof body === "object" && typeof body.context === "string" && body.context && CONTEXT_EVENTS.has(event)) {
       return { stdout: body.context, code: 0 };
