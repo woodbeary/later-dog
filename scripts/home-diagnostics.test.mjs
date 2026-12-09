@@ -186,3 +186,38 @@ describe("asking the home", () => {
     await expect(printed(["--via", home.origin])).rejects.toThrow("this home keeps no diagnostics yet");
   });
 });
+
+describe("checks against a stand-in home", () => {
+  it("reads each kind it checks over the last day, prints the checks and reports a failure", async () => {
+    const journal = [
+      { at: "2026-12-07T11:30:00.000Z", source: "home", kind: "push.decision", botId: "13e1e9d2-9beb", fields: { pushKind: "done", outcome: "no-device", why: "2 saved token(s) never said they are the later.dog app" } },
+      { at: "2026-12-07T11:00:00.000Z", source: "home", kind: "timing.loop-held", fields: { held: 0.4, during: "no turn starting" } },
+    ];
+    const home = await fakeHome((url) => [200, { entries: journal.filter((entry) => entry.kind.startsWith(url.searchParams.get("kind"))) }]);
+    const lines = [];
+    const result = await run(["checks", "--via", home.origin], { out: (line) => lines.push(line), now });
+    expect(result).toEqual({ failed: 1 });
+    expect(home.seen.map((request) => new URL(request.url, home.origin).searchParams.get("kind"))).toEqual(["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge"]);
+    expect(home.seen.every((request) => new URL(request.url, home.origin).searchParams.get("since") === "24h")).toBe(true);
+    expect(lines[0]).toBe("home checks from 2026-12-06T12:00:00Z to 2026-12-07T12:00:00Z, 2 entries read");
+    expect(lines).toContain("FAIL  pings         1 of 1 pings reached no phone");
+    expect(lines).toContain("PASS  freezes       no hold of 1 s or more");
+    expect(lines.at(-1)).toBe("1 of 7 checks failed: pings");
+  });
+
+  it("prints the checks as JSON and passes a healthy home", async () => {
+    const home = await fakeHome(() => [200, { entries: [] }]);
+    const lines = [];
+    expect(await run(["checks", "--via", home.origin, "--since", "3d", "--json"], { out: (line) => lines.push(line), now })).toEqual({ failed: 0 });
+    const printed = JSON.parse(lines.join("\n"));
+    expect(printed).toMatchObject({ since: "2026-12-04T12:00:00.000Z", complete: true });
+    expect(printed.checks.map((check) => [check.name, check.status])).toEqual([
+      ["pings", "pass"], ["turns", "pass"], ["freezes", "pass"], ["sign-ins", "pass"], ["left running", "pass"], ["nudges", "not measured"], ["reply speed", "not measured"],
+    ]);
+  });
+
+  it("turns away options that do not fit the checks", () => {
+    expect(parseArgs(["checks", "--kind", "push."], now)).toBe("checks reads its own kinds; use --since, --json, --via or --session");
+    expect(String(parseArgs(["checks"], now).query)).toBe("since=24h&limit=500");
+  });
+});
