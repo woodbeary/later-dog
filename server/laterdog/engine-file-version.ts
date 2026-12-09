@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { resolveCliSpawn } from "../env-path.ts";
 import { executablePath } from "./warm-executable.ts";
@@ -16,10 +17,16 @@ export function engineFileIdentity(cli: string, env: NodeJS.ProcessEnv): string 
   if (!path) return null;
   try {
     const file = statSync(path);
-    return `${path}\0${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}:${file.mode}`;
+    return `${path}\0${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}:${file.mode}\0${environmentHash(env)}`;
   } catch {
     return null;
   }
+}
+
+function environmentHash(env: NodeJS.ProcessEnv): string {
+  const hash = createHash("sha256");
+  for (const key of Object.keys(env).sort()) hash.update(`${key}\0${env[key] ?? ""}\0`);
+  return hash.digest("hex");
 }
 
 export function versionPrintedBy(

@@ -26,12 +26,14 @@ function engine(version: string): { file: string; runs: () => number; replace: (
 }
 
 describe("an engine's version comes from its file, not a new process on every check", () => {
-  it("starts the engine once for any number of checks while its file is unchanged", async () => {
+  it("starts the engine once for any number of checks while its file and the account's environment are unchanged", async () => {
     const one = engine("2.1.301");
     for (let check = 0; check < 5; check += 1) {
-      await expect(readCliVersion(one.file, { ...process.env, HOME: `/home-${check}` })).resolves.toEqual({ version: "2.1.301" });
+      await expect(readCliVersion(one.file, { ...process.env, HOME: "/home-a" })).resolves.toEqual({ version: "2.1.301" });
     }
     expect(one.runs()).toBe(1);
+    await expect(readCliVersion(one.file, { ...process.env, HOME: "/home-b" })).resolves.toEqual({ version: "2.1.301" });
+    expect(one.runs()).toBe(2);
   });
 
   it("starts the engine once for checks made at the same moment", async () => {

@@ -2146,14 +2146,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.indexOf(compaction.at(-1)!)).toBeLessThan(completed);
   });
 
-  it("reads --help once for snapshots that overlap", async () => {
+  it("reads --version and --help once for snapshots that overlap", async () => {
     const probes = join(scratch, "probes.log");
     const release = join(scratch, "release-help");
     await create(undefined, { FAKE_CLAUDE_PROBE_LOG: probes, FAKE_CLAUDE_HOLD_HELP: release });
     const both = Promise.all([instance.snapshot(), instance.snapshot()]);
     await vi.waitFor(() => {
       const log = readFileSync(probes, "utf8");
-      expect(log.match(/^version /gm)).toHaveLength(2);
+      expect(log.match(/^version /gm)).toHaveLength(1);
       expect(log).toMatch(/^help /m);
     }, { timeout: 10_000 });
     await new Promise((resolve) => setTimeout(resolve, 300));
