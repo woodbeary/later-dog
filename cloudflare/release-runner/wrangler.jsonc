@@ -1,0 +1,27 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "laterdog-release",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "release.later.dog", "custom_domain": true },
+    { "pattern": "release-runner.later.dog", "custom_domain": true }
+  ],
+  "observability": { "enabled": true, "logs": { "enabled": true, "head_sampling_rate": 1 } },
+  "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "ReleaseRuns" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReleaseRuns"] }],
+  "services": [
+    { "binding": "COMPUTERS", "service": "laterdog-computers", "entrypoint": "ComputersApi" },
+    { "binding": "ACCOUNTS", "service": "laterdog-control-plane", "entrypoint": "AccountsApi" }
+  ],
+  "vars": {
+    "PAGE_ORIGIN": "https://release.later.dog",
+    "RUNNER_ORIGIN": "https://release-runner.later.dog",
+    "OWNER_ACCOUNT": "7eaec07f-4e74-4682-81c2-d3bf10549606",
+    "ACCESS_TEAM": "",
+    "ACCESS_AUD": ""
+  },
+  "secrets": { "required": ["GH_TOKEN", "OWNER_EMAILS"] }
+}

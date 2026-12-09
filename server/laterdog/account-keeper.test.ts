@@ -338,3 +338,14 @@ it("still renews a signed-out account at once when the person asks", async () =>
   expect(await keeper.renew("a")).toMatchObject({ state: "renewed", setAside: false });
   expect(box.calls).toBe(2);
 });
+
+it("reads every saved sign-in the moment it starts, even when a listener fails on one", () => {
+  const now = 1_000_000_000_000;
+  const first = fake({ expiresAt: now - 80 * HOUR, refreshable: true }, () => {}, { instanceId: "grok", kind: "grok" });
+  const second = fake(null, undefined, { instanceId: "codex" });
+  const keeper = createAccountKeeper({ accounts: () => [first.account, second.account], now: () => now, firstAfterMs: HOUR, everyMs: HOUR });
+  keeper.onChange((instanceId) => { if (instanceId === "grok") throw new Error("listener not ready"); });
+  const stop = keeper.start();
+  stop();
+  expect(Object.fromEntries(keeper.status().map(status => [status.instanceId, status.state]))).toEqual({ grok: "failing", codex: "missing" });
+});
