@@ -63,17 +63,6 @@ export function isUnsent(outcome: NotificationOutcome): outcome is UnsentNotific
   return "unsent" in outcome;
 }
 
-export function buildNotification(
-  kind: NotifyKind,
-  bot: NotifyBot,
-  threadId: string,
-  detail: string,
-  extra?: NotificationExtra,
-): Notification | null {
-  const outcome = composeNotification(kind, bot, threadId, detail, extra);
-  return isUnsent(outcome) ? null : outcome;
-}
-
 export function composeNotification(
   kind: NotifyKind,
   bot: NotifyBot,
