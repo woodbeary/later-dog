@@ -8,7 +8,7 @@ import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { writeFileAtomic, writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath } from "../env-path.ts";
 import { brokerSocketPath, describeSpawnFailure, execCli, killCliTree, resolveCli, spawnCli } from "../procs.ts";
-import { onPool, POOL_LOST_REASON, POOL_WARM_MS, poolChosen, poolLossCause, takePoolLoss, whenPoolLost } from "../laterdog/pool-opener.ts";
+import { onPool, POOL_LOST_REASON, poolChosen, restOnPool, poolLossCause, takePoolLoss, whenPoolLost } from "../laterdog/pool-opener.ts";
 import { acceptedEnginePlacement, botFolderPresent, engineOpener, lendableClaudeSignIn, notePlacement, recordEngineTurn, planClaudeRemote, remoteEngineChoice, spawnPlacedEngine } from "../laterdog/engine-placement.ts";
 import { claudeSignInRefresh, plainEnvironment } from "../laterdog/claude-sign-in-refresh.ts";
 import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
@@ -1094,6 +1094,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
     interface Session {
       child: ReturnType<typeof spawnCli>;
+      restedAt?: number;
       broker?: Awaited<ReturnType<typeof createPermissionBroker>>;
       mcpConfigPath: string | null;
       systemPromptPath: string | null;
@@ -1210,15 +1211,30 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }, 5_000);
       kill.unref?.();
     };
-    const armIdle = (threadId: string) => {
+    const armIdle = (threadId: string, restedAt = Date.now(), others = true) => {
       const s = sessions.get(threadId);
       if (!s || s.helpers.running()) return;
+      const pooled = onPool(threadId);
+      const kept = pooled || placedThreads.has(threadId) ? keepWarm.idleMs(threadId, sessionIdlePolicy("CLAUDE").idleMs, Date.now(), restedAt) : null;
+      s.restedAt = restedAt;
       warmEngines.rest(s, {
         pid: s.child.pid,
         onHome: !(s.child instanceof EngineProcess),
-        idleMs: onPool(threadId) ? POOL_WARM_MS : placedThreads.has(threadId) ? keepWarm.idleMs(threadId, sessionIdlePolicy("CLAUDE").idleMs) : SESSION_IDLE_MS,
+        idleMs: kept ?? SESSION_IDLE_MS,
         close: (why) => { if (sessions.get(threadId) === s) closeSession(threadId, why); },
       });
+      if (!pooled || kept === null) return;
+      restOnPool(threadId, true);
+      notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} rests on the pool until ${new Date(Date.now() + kept).toISOString()}`);
+      if (!others) return;
+      for (const [other, o] of sessions) {
+        if (other !== threadId && o.restedAt !== undefined && !o.turn && !o.idleCompaction && !o.closing && onPool(other)) armIdle(other, o.restedAt, false);
+      }
+    };
+    const wakeEngine = (threadId: string, s: Session) => {
+      s.restedAt = undefined;
+      warmEngines.wake(s);
+      restOnPool(threadId, false);
     };
     const writeUser = (s: Session, threadId: string, promptMsg: ClaudeUserMessage): Promise<boolean> => {
       if (!s.child.stdin.writable || s.child.stdin.destroyed) return Promise.resolve(false);
@@ -1553,7 +1569,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             return { turnId };
           }
           rememberTurn(threadId, turn, live.sessionId);
-          warmEngines.wake(live);
+          wakeEngine(threadId, live);
           live.helpers.beginTurn();
           live.helperTurnId = turnId;
           live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Map(), deferred: null, continuationGrace: null, continuationSilence: null, ...retriedTurn };
@@ -1908,7 +1924,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         switch (o.type) {
           case "system":
             if (session.helpers.receive(o)) {
-              if (session.helpers.running()) warmEngines.wake(session);
+              if (session.helpers.running()) wakeEngine(threadId, session);
               if (session.helpers.running() && !session.helperTimer) {
                 const helperMaxMs = Math.min(2_147_483_647, Math.max(1_000, Number(input.environment.LATERDOG_HELPERS_MAX_MS ?? process.env.LATERDOG_HELPERS_MAX_MS) || 4 * 60 * 60_000));
                 session.helperTimer = setTimeout(() => {
@@ -2760,7 +2776,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             return { kind: "skipped", why: "the engine is busy" };
           }
           signal.throwIfAborted();
-          warmEngines.wake(live);
+          wakeEngine(threadId, live);
           live.helperTurnId = newId();
           const finished = new Promise<IdleCompaction>((resolve) => { live.idleCompaction = { resolve }; });
           const stop = () => {

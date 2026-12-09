@@ -73,9 +73,9 @@ export function withOlderTaskMessages(view: TaskView, messages: readonly Message
   return { ...view, messages: [...messages.filter((message) => !held.has(message.id)), ...view.messages], hasMore };
 }
 
-type FollowedAction = Extract<Action, { type: "messageAdded" | "messagePatched" | "threadActive" | "olderMessages" | "select" | "showRoutines" }>;
+type FollowedAction = Extract<Action, { type: "messageAdded" | "messagePatched" | "linkPreviewsLearned" | "threadActive" | "olderMessages" | "select" | "showRoutines" }>;
 
-const FOLLOWED: ReadonlySet<Action["type"]> = new Set(["messageAdded", "messagePatched", "threadActive", "olderMessages", "select", "showRoutines"]);
+const FOLLOWED: ReadonlySet<Action["type"]> = new Set(["messageAdded", "messagePatched", "linkPreviewsLearned", "threadActive", "olderMessages", "select", "showRoutines"]);
 
 export function followsTaskView(action: Action): action is FollowedAction {
   return FOLLOWED.has(action.type);
@@ -92,6 +92,10 @@ export function followTaskView<S extends TaskViewState>(state: S, action: Follow
       return { ...state, taskView: withTaskMessage(view, action.message) };
     case "messagePatched":
       return { ...state, taskView: withPatchedTaskMessage(view, action.message) };
+    case "linkPreviewsLearned": {
+      const held = view.messages.find((message) => message.id === action.messageId);
+      return held ? { ...state, taskView: withPatchedTaskMessage(view, { ...held, linkPreviews: action.linkPreviews }) } : state;
+    }
     case "threadActive":
       return { ...state, taskView: { ...view, activeLeafId: action.activeLeafId ?? null } };
     case "olderMessages":

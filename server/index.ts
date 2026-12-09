@@ -131,6 +131,7 @@ import { PHONE_NOT_YOURS, PhoneDesk, phoneWants, type PhoneJob, type PhoneOwner 
 import { createPhoneDeviceRoutes, createPhoneToolRoute, isPhoneDevicePath } from "./routes/phone-desk.ts";
 import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
+import { createHealthReader, createHealthReaderKeyRoutes } from "./laterdog/health-reader.ts";
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning } from "./laterdog/left-running.ts";
 import { noticeRow } from "./laterdog/engine-left-running.ts";
@@ -824,6 +825,8 @@ import { settleOwnerAutoPermission } from "./laterdog/owner-auto-request.ts";
 import { DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY, ownerGuardRequest, ownerWorkspaceRoots, type OwnerGuardContext, type OwnerGuardRefusal } from "./laterdog/owner-guard.ts";
 import { ROUTES, dispatchRoutes } from "./routes/table.ts";
 import { createLinkPreviewRoutes } from "./routes/link-preview.ts";
+import { LinkPreviews } from "./laterdog/link-preview.ts";
+import { warmLinkPreviews, withLinkPreviews } from "./laterdog/link-preview-messages.ts";
 import { createLaterDogRoutes } from "./routes/laterdog.ts";
 import { createDogHelloRoutes } from "./routes/dog-hello.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
@@ -1188,6 +1191,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
 const workspaceMaintenance = new WorkspaceBackupMaintenance();
 const cloudHold = new CloudHold(join(DATA_DIR, "cloud-hold.json"));
 const machineSizes = new MachineSizeBook(join(DATA_DIR, "machine-sizes.json"));
+const linkPreviews = new LinkPreviews({ file: join(DATA_DIR, "link-previews.json") });
 const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR);
 const signInAllowList = cacheUntilConfigChanges((config) => ({
   admins: parseAllowList(config.signIn?.admins?.join(",")),
@@ -6283,10 +6287,12 @@ store.onChange((change) => {
   }
 });
 
+warmLinkPreviews(store, linkPreviews, (threadId, messageId, answers) => broadcast({ kind: "link.previews", threadId, messageId, linkPreviews: answers }));
+
 const DEFAULT_PAGE = 50;
 
 function slimMessage(stored: Message): Message | Record<string, unknown> {
-  const message = rowForApps(exchangeLookup && exchangeIdOf(stored) ? withExchange(stored, exchangeLookup) : stored);
+  const message = withLinkPreviews(rowForApps(exchangeLookup && exchangeIdOf(stored) ? withExchange(stored, exchangeLookup) : stored), linkPreviews);
   if (message.kind !== "screen" || !message.png) return message;
   const { png: _png, ...rest } = message;
   return { ...rest, hasImage: true };
@@ -15533,7 +15539,7 @@ ROUTES.push(createThreadHistoryRoutes({
 }));
 ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), clean: () => runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
 ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null), health: () => (CLOUD_HOME ? join(DATA_DIR, HOME_HEALTH_FILE) : null) }));
-ROUTES.push(createLinkPreviewRoutes());
+ROUTES.push(createLinkPreviewRoutes(linkPreviews));
 ROUTES.push(createBotMemoryRoutes({
   bot: (id) => store.bot(id),
   taskByThread: (botId, threadId) => store.taskByThread(botId, threadId),
@@ -15829,6 +15835,8 @@ ROUTES.push(createPhonePushRoutes({ push: phonePush }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
 ROUTES.push(createPhoneCrashRoutes({ crashes: new PhoneCrashes(join(DATA_DIR, "phone-crashes.json")), log: (line) => console.log(line) }));
 ROUTES.push(createDiagnosticsRoutes({ dir: () => DATA_DIR, log: (line) => console.log(line) }));
+const healthReader = createHealthReader({ dir: () => (CLOUD_HOME ? DATA_DIR : null), health: async () => ({ pid: process.pid, ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}) }) });
+ROUTES.push(createHealthReaderKeyRoutes({ dir: () => (CLOUD_HOME ? DATA_DIR : null) }));
 ROUTES.push(createPhonePerformanceRoutes(new PhonePerformance(join(DATA_DIR, "phone-perf.json"))));
 INTERNAL_ROUTES.push(createPhoneToolRoute({
   enabled: phoneToolsEnabled,
@@ -16581,6 +16589,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         res.setHeader("set-cookie", serializeSessionCookie(SESSION_COOKIE, presented, { secure, maxAgeSeconds: cookieMaxAgeSeconds(gate.auth.session) }));
       }
     }
+    if (!gate.auth && (await healthReader.serve(req, res, method, path, url, json))) return;
     if (method === "GET" && path === "/api/health" && !gate.auth) {
       return json(res, 200, { app: "laterdog" });
     }

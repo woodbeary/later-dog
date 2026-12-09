@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COLLAPSE_MS } from "@/lib/collapse-phase";
-import { forgetLinkPreviews, KEPT_FOUND_MS, KEPT_MISSED_MS, KEPT_PREVIEWS_KEY, LINK_PREVIEW_WAIT_MS } from "@/lib/link-previews";
+import { forgetLinkPreviews, LINK_PREVIEW_WAIT_MS, type LinkPreviewAnswers } from "@/lib/link-previews";
 
 type Answer = { resolve: (value: unknown) => void; reject: (error: unknown) => void };
 
@@ -26,8 +26,8 @@ const { LinkPreviews } = await import("./LinkPreviewCard");
 let host: HTMLDivElement;
 let root: Root;
 
-async function show(text: string) {
-  await act(async () => root.render(createElement(LinkPreviews, { text })));
+async function show(text: string, answers?: LinkPreviewAnswers) {
+  await act(async () => root.render(createElement(LinkPreviews, { text, answers })));
 }
 
 async function answer(url: string, preview: unknown) {
@@ -40,6 +40,8 @@ const fold = (url: string) => slot(url)?.closest<HTMLElement>(".collapsible") ??
 beforeEach(() => {
   localStorage.clear();
   forgetLinkPreviews();
+  network.asked.length = 0;
+  network.waiting.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
   document.body.append(host);
@@ -124,51 +126,55 @@ describe("a link preview holds its place", () => {
   });
 });
 
-describe("what a link preview learned lasts past a restart", () => {
-  async function learn(found: string, missed: string) {
-    await show(`${found} and ${missed}`);
-    await answer(found, { url: found, title: "Kept page", site: "Kept" });
-    await answer(missed, null);
-    await act(async () => { vi.advanceTimersByTime(COLLAPSE_MS + 20); });
-    await act(async () => root.render(createElement("div")));
-  }
-
-  it("draws a reply final from its first frame after a restart, without asking again", async () => {
-    vi.useFakeTimers();
-    const found = "https://kept.example/found";
-    const missed = "https://kept.example/missed";
-    await learn(found, missed);
-    forgetLinkPreviews();
-    const asks = network.asked.length;
-    await show(`Again: ${found} and ${missed}`);
-    expect(network.asked.length).toBe(asks);
+describe("the home's answer rides on the reply", () => {
+  it("draws the home's answer from the first frame without asking: a preview filled in place, a miss not at all", async () => {
+    const found = "https://told.example/found";
+    const missed = "https://told.example/missed";
+    await show(`Both: ${found} and ${missed}`, { [found]: { url: found, title: "Told page", site: "Told" }, [missed]: null });
+    expect(network.asked).toEqual([]);
     expect(slot(found)!.dataset.previewSlot).toBe("found");
-    expect(slot(found)!.textContent).toContain("Kept page");
+    expect(slot(found)!.textContent).toContain("Told page");
+    expect(slot(found)!.querySelector(".link-preview-fill")!.getAttribute("data-filled")).toBe("true");
+    expect(slot(missed)).toBeNull();
+    expect(host.querySelectorAll(".collapsible")).toHaveLength(1);
+  });
+
+  it("asks the home only for the links the reply carries no answer for", async () => {
+    const told = "https://told.example/page";
+    const untold = "https://untold.example/page";
+    await show(`${told} and ${untold}`, { [told]: { url: told, title: "Told page" } });
+    expect(network.asked.map((ask) => ask.url)).toEqual([untold]);
+    expect(slot(untold)!.dataset.previewSlot).toBe("loading");
+  });
+
+  it("takes the answer the home sends with the reply while the slot waits, in the same slot", async () => {
+    vi.useFakeTimers();
+    const found = "https://late.example/found";
+    const missed = "https://late.example/missed";
+    await show(`${found} and ${missed}`);
+    const held = slot(found)!;
+    await show(`${found} and ${missed}`, { [found]: { url: found, title: "Late page" }, [missed]: null });
+    expect(slot(found)).toBe(held);
+    expect(held.dataset.previewSlot).toBe("found");
+    expect(held.textContent).toContain("Late page");
+    expect(fold(missed)!.dataset.open).toBe("false");
+    await act(async () => { vi.advanceTimersByTime(COLLAPSE_MS + 20); });
     expect(slot(missed)).toBeNull();
   });
 
-  it("asks again once an answer is old: a miss after a day, a preview after a week", async () => {
-    vi.useFakeTimers();
-    const found = "https://aging.example/found";
-    const missed = "https://aging.example/missed";
-    await learn(found, missed);
-    vi.setSystemTime(Date.now() + KEPT_MISSED_MS + 1_000);
-    forgetLinkPreviews();
-    await show(`${found} and ${missed}`);
-    expect(slot(found)!.dataset.previewSlot).toBe("found");
-    expect(slot(missed)!.dataset.previewSlot).toBe("loading");
-    await act(async () => root.render(createElement("div")));
-    vi.setSystemTime(Date.now() + KEPT_FOUND_MS);
-    forgetLinkPreviews();
-    await show(`${found} and ${missed}`);
-    expect(slot(found)!.dataset.previewSlot).toBe("loading");
-  });
-
-  it("starts over from a kept list it cannot read", async () => {
-    localStorage.setItem(KEPT_PREVIEWS_KEY, "{not json");
-    forgetLinkPreviews();
-    const url = "https://unread.example/page";
+  it("keeps nothing on the device: after a restart it asks the home again unless the reply carries the answer", async () => {
+    const url = "https://restart.example/page";
     await show(`See ${url}`);
+    await answer(url, { url, title: "Restart page" });
+    expect(localStorage.length).toBe(0);
+    await act(async () => root.render(createElement("div")));
+    forgetLinkPreviews();
+    const asks = network.asked.length;
+    await show(`See ${url}`);
+    expect(network.asked.length).toBe(asks + 1);
     expect(slot(url)!.dataset.previewSlot).toBe("loading");
+    await act(async () => root.render(createElement("div")));
+    await show(`See ${url}`, { [url]: { url, title: "Restart page" } });
+    expect(slot(url)!.dataset.previewSlot).toBe("found");
   });
 });

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { NativeActivity, NativeActor, NativeActorState, NativeObservation } from "../../shared/native-runs.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
-import { stepSubject } from "./step-subject.ts";
+import { stepOnMac, stepOutcome, stepSubject } from "./step-subject.ts";
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => value && typeof value === "object" && !Array.isArray(value) ? value as Fields : {};
@@ -286,8 +286,9 @@ export class ClaudeNativeActivity {
         const tool = string(block.name) ?? "Tool";
         const input = fields(block.input);
         const search = tool === "WebSearch" || tool === "WebFetch";
-        const subject = stepSubject(tool, block.input);
-        const activity: NativeActivity = { id: `claude-tool-${id(this.sessionId, toolId)}`, actorId, kind: search ? "search" : "tool", label: search ? `${tool}: ${text(input.query ?? input.url, 300) ?? ""}`.trim() : tool, ...(subject ? { subject } : {}), state: "running", startedAt: this.now(), input: toolDetailPreview(block.input), ...(search ? { links: claudeSearchLinks(block.input) } : {}) };
+        const outcome = stepOutcome(tool, block.input);
+        const subject = stepSubject(tool, block.input, outcome);
+        const activity: NativeActivity = { id: `claude-tool-${id(this.sessionId, toolId)}`, actorId, kind: search ? "search" : "tool", label: search ? `${tool}: ${text(input.query ?? input.url, 300) ?? ""}`.trim() : tool, outcome, ...(stepOnMac(tool, block.input) ? { onMac: true } : {}), ...(subject ? { subject } : {}), state: "running", startedAt: this.now(), input: toolDetailPreview(block.input), ...(search ? { links: claudeSearchLinks(block.input) } : {}) };
         this.tools.set(toolId, { actorId, activity });
         if (this.tools.size > 2_048) this.tools.delete(this.tools.keys().next().value!);
         this.activity(activity);

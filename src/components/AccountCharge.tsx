@@ -44,10 +44,14 @@ export function backAt(rest: AccountRest, now: number): string {
   return rest.estimated ? t("accounts.recharging") : t("accounts.backAt", { time: resetClock(rest.until, now) });
 }
 
-export function restSummary(rest: AccountRest, now: number): string {
-  if (needsSigningIn(rest)) return [backAt(rest, now), signInRetry(rest, now)].filter(Boolean).join(" · ");
+export function restParts(rest: AccountRest, now: number): string[] {
+  if (needsSigningIn(rest)) return [backAt(rest, now), signInRetry(rest, now)].filter((part): part is string => Boolean(part));
   const when = rest.estimated ? null : resetDistance(rest.until, now);
-  return [backAt(rest, now), when ? t("accounts.inWhen", { when }) : null].filter(Boolean).join(" · ");
+  return [backAt(rest, now), when ? t("accounts.inWhen", { when }) : null].filter((part): part is string => Boolean(part));
+}
+
+export function restSummary(rest: AccountRest, now: number): string {
+  return restParts(rest, now).join(" · ");
 }
 
 export function SleepingDog({ size = 16, color = DEFAULT_DOG_COLOR, bodyId, className }: {
@@ -84,10 +88,12 @@ export function RechargeLine({ progress, className }: { progress: number | null;
   );
 }
 
-export function SignInMark({ size = 16, className }: { size?: number; className?: string }) {
+export const COMPOSER_KEY = { size: 20, glyph: 18 } as const;
+
+export function SignInMark({ size = 16, glyph = Math.round(size * 0.72), className }: { size?: number; glyph?: number; className?: string }) {
   return (
     <span data-sign-in-mark="" aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center text-ink-secondary", className)} style={{ width: size, height: size }}>
-      <KeyRound size={Math.round(size * 0.72)} strokeWidth={2} />
+      <KeyRound size={glyph} strokeWidth={2} />
     </span>
   );
 }
@@ -105,15 +111,21 @@ export function RestCharge({ rest, now }: { rest: AccountRest; now: number }) {
       </div>
     );
   }
+  const [back, distance] = rest.estimated ? [] : restParts(rest, now);
   return (
     <div data-rest-charge="" className="flex items-center gap-3">
       <SleepingDog size={26} className="mt-1" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <p className="flex min-w-0 items-baseline justify-between gap-3 text-[12px]">
-          <span className="shrink-0 font-medium text-ink">{t("accounts.recharging")}</span>
-          <span className="truncate tabular-nums text-ink-secondary">{restSummary(rest, now)}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-[12px]">
+        <p className="flex items-center gap-2">
+          <span className="font-medium text-ink">{t("accounts.recharging")}</span>
+          <RechargeLine progress={rechargeProgress(rest, now)} />
         </p>
-        <RechargeLine progress={rechargeProgress(rest, now)}  />
+        {back && (
+          <p data-rest-until="" className="tabular-nums text-ink-secondary">
+            <span className="inline-block">{back}</span>
+            {distance && <> <span className="inline-block">· {distance}</span></>}
+          </p>
+        )}
       </div>
     </div>
   );

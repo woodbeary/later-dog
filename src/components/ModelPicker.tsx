@@ -27,7 +27,7 @@ import { t } from "@/lib/i18n";
 import { modelName } from "../../shared/model-names";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
 import { subscriptionAccounts, useCarryOn } from "./AccountsPanel";
-import { restNeedsSignIn, SignInMark, SleepingDog } from "./AccountCharge";
+import { COMPOSER_KEY, restNeedsSignIn, SignInMark, SleepingDog } from "./AccountCharge";
 import { AccountSwitcher, accountUsageLines, activeRest, shownAccounts, UsageRing, usageRingFor } from "./AccountSwitcher";
 import { restingFor } from "@/lib/account-rests";
 import { usePlanUsage, useRefreshAfterTurn, warmPlanUsage } from "./PlanUsage";
@@ -848,7 +848,7 @@ export function ModelPicker({
     </UsageRing>
   ) : null;
   const signInNow = inUse && restNeedsSignIn(activeRestNow) ? inUse : null;
-  const usageMark = ring ? triggerMark : signInNow ? <SignInMark size={20} /> : contextMark ?? (background.going > 0 ? triggerMark : null);
+  const usageMark = ring ? triggerMark : signInNow ? <SignInMark {...COMPOSER_KEY} className="text-ink" /> : contextMark ?? (background.going > 0 ? triggerMark : null);
 
   const chatTrigger = (
     <button data-tour="model"

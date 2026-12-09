@@ -148,7 +148,7 @@ releases as on any other.
 `LATERDOG_RELEASE_BUCKET`, `LATERDOG_RELEASE_POINTER` and `LATERDOG_RELEASE_BRANCH` point a test build at a test home's
 own pointer from a scratch branch; `laterdog-homes` takes releases only from `main` on `dev-code/current.json`.
 
-## Starting a train from a phone
+## Starting a train or a phone update from a phone
 
 `laterdog-release` (`cloudflare/release-runner/`) serves `https://release.later.dog` behind Cloudflare Access: an
 owner opens it, types pull request numbers and taps Start. One train goes at a time. Its Durable Object takes a
@@ -163,6 +163,48 @@ not a tool a home's dogs carry: a dog can hand its person the link, and cannot s
 Its keys: `GH_TOKEN`, a fine-grained GitHub token for `woodbeary/later-dog` with Contents read and write, Commit
 statuses read and write, Pull requests read and Metadata read; and `OWNER_EMAILS`, the addresses Access lets start a
 train. `ACCESS_TEAM` and `ACCESS_AUD` name the Access application; until they are set every page refuses.
+
+The same page starts the phone repo's own `pnpm train <numbers>` and a phone update, `pnpm ota "<what changed>"
+<phone main commit> --remote --channel <OTA_CHANNEL>` (`OTA_CHANNEL` is `beta`), each from the phone repo's `main`
+commit read when it was started, on its own machine, one of each program at a time. Each program gets only its own
+keys: the later.dog train `GH_TOKEN`; the phone train `PHONE_GH_TOKEN`, a fine-grained token for
+`woodbeary/later-dog-phone` with Contents read and write, Pull requests read and Metadata read; the phone update
+`PHONE_READ_TOKEN`, the same repository with Contents read and Metadata read, and `EXPO_TOKEN`, an Expo access token.
+A program whose keys are not stored refuses to start and names them. A phone update's receipt comes back to the page
+and the email with the group it replaced, and they name the command that takes it back:
+`pnpm ota rollback --to <that group>` from a checkout of the phone repo.
+
+## Watching a release with no Mac
+
+Every 10 minutes the same Worker reads the pointer and, while a release written after the watch began is open, what
+the home runs, with the home's health reader key (`HOME_HEALTH_KEY`). That key is made on the home by its owner,
+kept there only as a hash, and reads only `GET /api/health` and `GET /api/diagnostics` of that one home; it is not a
+person's session and changes nothing. `/api/health` read with it also names the bundles the home refused: a server
+that stopped before it first answered, after which the home went on with the server it ran before.
+
+- The home refused the bundle, or stopped running it after it started: the Worker puts back the release it replaced,
+  with the same conditional write as `pnpm release rollback`, and emails the owner why.
+- 30 minutes after the home took it: the Worker runs `pnpm diagnostics checks`' rule set
+  (`scripts/home-checks.mjs`, read through `scripts/home-journal.mjs`) over the time since, and over as long a time
+  just before the release. A check that fails after and passed before puts the release back; a check that failed
+  before too is named in the email and left alone.
+- A release the home has not taken after 48 hours (1 hour for `pnpm release now`) is reported and left alone.
+- A home that is asleep answers nothing, and the key does not wake it: the watch waits, so the checks run when the
+  home is next awake 30 minutes after it took the release.
+- A refused bundle shows only through the server the home falls back to, its image's own; an image built before the
+  health reader answers the key as if it were absent, and the watch then reports the release as not taken.
+- Each release is put back at most once, and the release the Worker put back is not watched again. A pointer someone
+  else moved in the meantime is left as it is.
+
+Turn it on with `HOME_URL` (the home's address), `POINTER_KEY` and the key:
+
+```bash
+node scripts/health-reader.mjs mint | pnpm exec wrangler secret put HOME_HEALTH_KEY --config cloudflare/release-runner/wrangler.jsonc
+```
+
+`mint` writes the key only into a pipe and replaces any earlier key; `node scripts/health-reader.mjs revoke` ends it.
+`pnpm diagnostics checks --home <url> --health-key-file <file>` reads with a key kept in a file. The Worker's `HOMES`
+binding reaches the whole `laterdog-homes` bucket: it writes only the pointer, through `scripts/home-pointer.mjs`.
 
 ## What stays on a Mac
 

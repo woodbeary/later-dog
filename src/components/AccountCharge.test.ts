@@ -2,7 +2,7 @@
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { backAt, rechargeProgress, RechargeLine, recharging, RestCharge, restNeedsSignIn, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
+import { backAt, rechargeProgress, RechargeLine, recharging, RestCharge, restNeedsSignIn, restSummary, SignInMark, SleepingDog, usageLeft } from "./AccountCharge";
 import { AccountCharge, AccountChargeColumns } from "./AccountBattery";
 
 const NOW = Date.UTC(2026, 9, 9, 12);
@@ -95,12 +95,42 @@ describe("the sleeping dog", () => {
   });
 });
 
+describe("the sign-in key", () => {
+  it("draws the key at the size its place asks for, in the tone it is given, and grey and small by default", () => {
+    const composer = mount(createElement(SignInMark, { size: 20, glyph: 18, className: "text-ink" })).firstElementChild!;
+    expect(composer.querySelector("svg")!.getAttribute("width")).toBe("18");
+    expect(composer.getAttribute("class")).toMatch(/(^|\s)text-ink(\s|$)/);
+    expect(composer.getAttribute("class")).not.toContain("text-ink-secondary");
+    const quiet = mount(createElement(SignInMark, { size: 20 })).firstElementChild!;
+    expect(quiet.querySelector("svg")!.getAttribute("width")).toBe("14");
+    expect(quiet.getAttribute("class")).toContain("text-ink-secondary");
+  });
+});
+
 describe("a resting account", () => {
   it("sleeps beside a line that recharges until it is back", () => {
     const host = mount(createElement(RestCharge, { rest: { since: at(-HOUR), until: at(HOUR) }, now: NOW }));
     expect(host.querySelector("[data-sleeping-dog]")).not.toBeNull();
     expect(host.querySelector("[data-recharge]")!.getAttribute("data-recharge")).toBe("50");
     expect(host.textContent).toMatch(/^RechargingBack at [^·]+ · in 1h$/);
+  });
+
+  it("gives the time it is back a line of its own that wraps between whole parts and never cuts them off", () => {
+    const host = mount(createElement(RestCharge, { rest: { since: at(-HOUR), until: at(HOUR + 2 * 60_000) }, now: NOW }));
+    const until = host.querySelector("[data-rest-until]")!;
+    expect(until.textContent).toMatch(/^Back at [^·]+ · in 1h 2m$/);
+    expect([...until.children].map(part => [part.getAttribute("class"), part.textContent])).toEqual([["inline-block", expect.stringMatching(/^Back at /)], ["inline-block", "· in 1h 2m"]]);
+    const title = host.querySelector("[data-recharge]")!.parentElement!;
+    expect(title.textContent).toBe("Recharging");
+    for (const node of [until, ...until.querySelectorAll("*"), title, title.firstElementChild!]) {
+      expect(node.getAttribute("class") ?? "").not.toMatch(/\b(truncate|whitespace-nowrap|overflow-hidden|text-ellipsis|line-clamp-\d)\b/);
+    }
+  });
+
+  it("names no time when the reset is only an estimate", () => {
+    const host = mount(createElement(RestCharge, { rest: { since: at(-HOUR), until: at(HOUR), estimated: true }, now: NOW }));
+    expect(host.querySelector("[data-rest-until]")).toBeNull();
+    expect(host.textContent).toBe("Recharging");
   });
 });
 

@@ -2,6 +2,7 @@
 pub struct EngineLoad {
     pub chat: String,
     pub attached: bool,
+    pub resting: bool,
     pub last_used_ms: u64,
     pub memory: u64,
 }
@@ -32,8 +33,8 @@ pub fn idle_out(engines: &[EngineLoad], now_ms: u64, limits: Limits) -> Vec<Stri
 }
 
 fn least_recent_first(engines: &[EngineLoad]) -> Vec<&EngineLoad> {
-    let mut idle: Vec<&EngineLoad> = engines.iter().filter(|engine| !engine.attached).collect();
-    idle.sort_by(|a, b| a.last_used_ms.cmp(&b.last_used_ms).then_with(|| a.chat.cmp(&b.chat)));
+    let mut idle: Vec<&EngineLoad> = engines.iter().filter(|engine| !engine.attached || engine.resting).collect();
+    idle.sort_by(|a, b| a.attached.cmp(&b.attached).then_with(|| a.last_used_ms.cmp(&b.last_used_ms)).then_with(|| a.chat.cmp(&b.chat)));
     idle
 }
 
@@ -84,7 +85,20 @@ mod tests {
     const LIMITS: Limits = Limits { budget_percent: 75, idle_ms: 600_000, estimate_floor: 300 * MIB };
 
     fn engine(chat: &str, attached: bool, last_used_ms: u64, memory_mib: u64) -> EngineLoad {
-        EngineLoad { chat: chat.into(), attached, last_used_ms, memory: memory_mib * MIB }
+        EngineLoad { chat: chat.into(), attached, resting: false, last_used_ms, memory: memory_mib * MIB }
+    }
+
+    fn resting(chat: &str, last_used_ms: u64, memory_mib: u64) -> EngineLoad {
+        EngineLoad { resting: true, ..engine(chat, true, last_used_ms, memory_mib) }
+    }
+
+    #[test]
+    fn an_engine_the_home_holds_at_rest_yields_room_after_detached_ones_but_never_idles_out() {
+        let engines = [resting("rest-old", 1, 500), engine("idle", false, 5, 500), resting("rest-new", 3, 500), engine("busy", true, 0, 2000)];
+        assert_eq!(idle_out(&engines, 10_000_000, LIMITS), vec!["idle".to_string()]);
+        assert_eq!(make_room(&engines, host(4000, 3500), 100 * MIB, LIMITS), Some(vec!["idle".to_string(), "rest-old".to_string()]));
+        assert_eq!(relieve(&engines, host(4000, 3600), LIMITS), vec!["idle".to_string(), "rest-old".to_string()]);
+        assert_eq!(make_room(&engines, host(4000, 3500), 2000 * MIB, LIMITS), None);
     }
 
     fn host(limit_mib: u64, used_mib: u64) -> HostLoad {

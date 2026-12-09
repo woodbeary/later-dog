@@ -189,7 +189,8 @@ describe("what the home says it runs", () => {
   it("reads the release a bundle names from the home's health", () => {
     const release = { id: "rel-aaaaaaaaaaaa", label: "main aaaaaaaaa first", commit: commitA };
     const seen = runningCode({ pid: 12, cloudHomeBuild: { serverSha256: "f".repeat(64), bundlePrefix: hashA.slice(0, 16), release } });
-    expect(seen).toEqual({ pid: 12, bundlePrefix: hashA.slice(0, 16), release });
+    expect(seen).toEqual({ refused: [], pid: 12, bundlePrefix: hashA.slice(0, 16), release });
+    expect(runningCode({ pid: 12, refusedBundles: [hashB.slice(0, 16)] }).refused).toEqual([hashB.slice(0, 16)]);
     expect(statusLines({ name: "test-desk4", pointer: { ...A, replaces: null }, seen })).toEqual([
       `pointer: rel-aaaaaaaaaaaa (111111111111), commit ${commitA}, written 2026-12-08T10:00:00.000Z`,
       "  replaced: no pushed code",

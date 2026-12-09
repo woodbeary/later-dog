@@ -1,3 +1,4 @@
+import { serviceOfTool } from "../../shared/step-words.ts";
 import type { Store } from "../store.ts";
 import { teammateEndLabel, type HandoffEnd } from "./handoff-budget.ts";
 
@@ -152,16 +153,6 @@ function record(input: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-const OWN_SERVERS = new Set(["agents", "computer", "laterdog", "browser", "dog", "shell", "team-notes", "memory"]);
-
-function serviceName(server: string, tool: string): string | null {
-  if (OWN_SERVERS.has(server)) return null;
-  const raw = server === "composio" ? tool.split("_", 1)[0]! : server.replace(/^claude_ai_/, "");
-  const words = raw.replace(/[-_]+/g, " ").trim();
-  if (!words) return null;
-  return words.split(" ").map((word) => (word === word.toUpperCase() ? word[0]! + word.slice(1).toLowerCase() : word[0]!.toUpperCase() + word.slice(1))).join(" ");
-}
-
 export function dogActivityWords(toolName: string, input: unknown, nameOf: NameOf, command = false): string | null {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName.trim());
   const name = (mcp ? mcp[2]! : toolName).split(":", 1)[0]!.trim();
@@ -169,7 +160,7 @@ export function dogActivityWords(toolName: string, input: unknown, nameOf: NameO
   const bare = name.toLowerCase();
   const team = TEAM_TOOLS[bare];
   if (team) return team(record(input), nameOf);
-  const service = mcp ? serviceName(mcp[1]!, name) : null;
+  const service = mcp ? serviceOfTool(toolName) : null;
   if (service) return `working in ${service}`;
   if (SHELL_TOOL.test(bare)) return describedCommand(input) ?? "running a few commands";
   for (const [pattern, phrase] of PHRASES) if (pattern.test(bare)) return phrase;

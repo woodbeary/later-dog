@@ -96,7 +96,7 @@ describe("Account usage presentation", () => {
     const rest = { since: new Date(now - HOUR).toISOString(), until: new Date(now + HOUR).toISOString() };
     const resting = renderToStaticMarkup(createElement(AccountUsage, { provider: provider(), now, resting: rest }));
     expect(resting).toContain("Recharging");
-    expect(resting).toMatch(/Back at [^<]*\d{1,2}:\d{2}[^<]* · in 1h</);
+    expect(resting.replace(/<[^>]*>/g, "")).toMatch(/Back at [^·]*\d{1,2}:\d{2}[^·]* · in 1h$/);
     expect(resting).toContain('data-sleeping-dog=""');
     expect(resting).toContain('data-recharge="50"');
     expect(resting).toContain('aria-valuetext="50% recharged"');

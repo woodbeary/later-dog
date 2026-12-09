@@ -8,7 +8,11 @@ import { promisify } from "node:util";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { bucketFor, HOME_BUCKET, holdsLiveCode, packServer, POINTER_KEY, READY_TIMEOUT_MS, readSessionFile, uploadBundle } from "./dev-home.mjs";
-import { describePointer, pointerStore, withRemoteBucket } from "./home-pointer.mjs";
+import { describePointer, pointerStore } from "./home-pointer.mjs";
+import { withRemoteBucket } from "./remote-bucket.mjs";
+import { rollbackPlan, runningCode } from "./release-rules.mjs";
+
+export { rollbackPlan, runningCode };
 import { wrapperFrom } from "./merge-gate.mjs";
 
 const exec = promisify(execFile);
@@ -79,10 +83,6 @@ export function targetFrom({ session, home, state }) {
   return { file, home: saved, bucket: bucketFor(saved.url), key: pointerKeyFor(saved.url, state), name: home ?? new URL(saved.url).hostname.split(".")[0] };
 }
 
-export function runningCode(body) {
-  const build = body?.cloudHomeBuild ?? null;
-  return { pid: typeof body?.pid === "number" ? body.pid : null, bundlePrefix: build?.bundlePrefix ?? null, release: build?.release ?? null };
-}
 
 async function readHealth(home) {
   try {
@@ -127,11 +127,6 @@ export function statusLines({ name, pointer, seen }) {
   return lines;
 }
 
-export function rollbackPlan(pointer) {
-  if (!pointer) throw new Error("there is no pointer, so nothing to roll back");
-  if (!("replaces" in pointer)) throw new Error(`${describePointer(pointer)} was written before pointers recorded what they replaced; release the commit you want instead`);
-  return pointer.replaces === null ? { remove: true } : { restore: pointer.replaces };
-}
 
 export function checksOutcome({ code, stdout, stderr }) {
   if (code === 0) return { ok: true, text: stdout.trim() };

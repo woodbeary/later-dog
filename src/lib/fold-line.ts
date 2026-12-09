@@ -1,7 +1,7 @@
 import type { Message } from "@/state/store";
 import type { NativeRun } from "../../shared/native-runs";
 import { failedTurnCause } from "../../shared/failed-turn";
-import { foldSentence, outcomeKindOfTool, type OutcomeKind } from "../../shared/step-words";
+import { foldSentence, hiddenStep, outcomeKindOfTool, type OutcomeKind } from "../../shared/step-words";
 import { isStatusActivity } from "./activity-runs";
 import { isLeftRunning } from "./left-running";
 
@@ -17,7 +17,7 @@ function counted(message: Message): OutcomeKind | null {
   if (!name || message.comm || message.threadRef || message.cloudTask || isStatusActivity(message) || isLeftRunning(message)) return null;
   if (failedTurnCause(name) !== null) return null;
   const kind = outcomeKindOfTool(name);
-  return kind === "plan" ? null : kind;
+  return hiddenStep(kind) ? null : kind;
 }
 
 export function turnFolds(messages: readonly Message[], runs: readonly NativeRun[]): Map<string, TurnFold> {

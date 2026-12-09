@@ -49,8 +49,33 @@ describe("steps", () => {
 
   it("falls back to the kind's own words when a step has no subject, and never shows a tool name, count or path", () => {
     const { rows } = stepRows(run({ observation: "complete", state: "done" }), [act("b1", "Bash", 9, 30), act("b2", "mcp__agents__run_on_computer", 9, 31), act("b3", "Edit", 9, 32)], NOW);
-    expect(rows.map(row => row.label)).toEqual(["Made a change", "Tried something", "Tried something"]);
+    expect(rows.map(row => row.label)).toEqual(["Changed a file", "Ran a command on its computer", "Ran a command"]);
     for (const row of rows) expect(row.label).not.toMatch(/Bash|Edit|mcp__|run_on_computer|\d+ (?:steps|tokens)|\//);
+  });
+
+  it("folds neighbouring steps that say the same thing into one row that holds the oldest one's place and time", () => {
+    const steps = [act("c1", "Bash", 9, 30), act("c2", "Bash", 9, 31), act("c3", "Bash", 9, 32), act("c4", "Edit", 9, 33, { subject: "menu" }), act("c5", "mcp__computer__screenshot", 9, 34), act("c6", "mcp__computer__click", 9, 35)];
+    const { rows } = stepRows(run({ observation: "complete", state: "done" }), steps, NOW);
+    expect(rows.map(row => [row.id, row.label, row.time, row.stepIds])).toEqual([
+      ["c5", "Used the computer twice", "9:34", ["c6", "c5"]],
+      ["c4", "Changed the menu", "9:33", ["c4"]],
+      ["c1", "Ran 3 commands", "9:30", ["c3", "c2", "c1"]],
+    ]);
+    const more = stepRows(run({ observation: "complete", state: "done" }), [...steps.slice(0, 3), act("c0", "Bash", 9, 29)], NOW).rows;
+    expect(more.map(row => [row.id, row.label])).toEqual([["c0", "Ran 4 commands"]]);
+  });
+
+  it("folds across steps the details leave out, and keeps steps apart around a note", () => {
+    const steps = [act("d1", "Bash", 9, 30), act("d2", "ToolSearch", 9, 31), act("d3", "TodoWrite", 9, 31), act("d4", "Bash", 9, 32), act("d5", "Bash", 9, 34)];
+    const note = { id: "n1", title: "Left the dev server running", text: "It is still running.", at: at(9, 33) };
+    const { rows } = stepRows(run({ observation: "complete", state: "done" }), steps, NOW, null, [note]);
+    expect(rows.map(row => [row.id, row.label])).toEqual([["d5", "Ran a command"], ["n1", "Left the dev server running"], ["d1", "Ran 2 commands"]]);
+  });
+
+  it("says when a step ran on the person's Mac, and never folds it in with the dog's own", () => {
+    const steps = [act("m1", "mcp__agents__shared_computer", 9, 30, { outcome: "computer" }), act("m2", "mcp__agents__shared_computer", 9, 31, { outcome: "computer" }), act("m3", "mcp__agents__run_on_computer", 9, 32, { outcome: "command", onMac: true }), act("m4", "Bash", 9, 33)];
+    const { rows } = stepRows(run({ observation: "complete", state: "done" }), steps, NOW);
+    expect(rows.map(row => row.label)).toEqual(["Ran a command", "Ran a command on your Mac", "Used your Mac twice"]);
   });
 
   it("says earlier steps aren't kept when the run was trimmed", () => {

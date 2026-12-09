@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { openExternalLink } from "@/lib/app-links";
-import { askLinkPreview, linkHost, previewLinks, previewSlot, type PreviewSlot } from "@/lib/link-previews";
+import { askLinkPreview, linkHost, previewLinks, previewSlot, type LinkPreview, type LinkPreviewAnswers, type PreviewSlot } from "@/lib/link-previews";
 import { Collapsible } from "./Collapsible";
 
 const BLANK = " ";
 
-function LinkPreviewCard({ url }: { url: string }) {
-  const [slot, setSlot] = useState<PreviewSlot>(() => previewSlot(url));
+function LinkPreviewCard({ url, told }: { url: string; told: LinkPreview | null | undefined }) {
+  const [heard, setHeard] = useState<PreviewSlot | null>(null);
+  const slot = told !== undefined ? previewSlot(url, told) : heard ?? previewSlot(url);
   const [noneAtOpen] = useState(slot.kind === "none");
   const [pictured, setPictured] = useState(true);
   const [pictureShown, setPictureShown] = useState(false);
@@ -14,7 +15,7 @@ function LinkPreviewCard({ url }: { url: string }) {
   useEffect(() => {
     if (!loading) return;
     let cancelled = false;
-    void askLinkPreview(url).then((next) => { if (!cancelled) setSlot(next); });
+    void askLinkPreview(url).then((next) => { if (!cancelled) setHeard(next); });
     return () => { cancelled = true; };
   }, [url, loading]);
   if (noneAtOpen) return null;
@@ -43,8 +44,8 @@ function LinkPreviewCard({ url }: { url: string }) {
   );
 }
 
-export function LinkPreviews({ text }: { text: string }) {
+export function LinkPreviews({ text, answers }: { text: string; answers?: LinkPreviewAnswers }) {
   const links = previewLinks(text);
   if (!links.length) return null;
-  return <div data-link-previews>{links.map((url) => <LinkPreviewCard key={url} url={url} />)}</div>;
+  return <div data-link-previews>{links.map((url) => <LinkPreviewCard key={url} url={url} told={answers?.[url]} />)}</div>;
 }
