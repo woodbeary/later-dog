@@ -21,7 +21,7 @@ import {
   planScale,
   poolSettings,
 } from "./pool-policy";
-import { placedObject, reportPlacement } from "../../../../shared/placement";
+import { judgePlace, kvVerdicts, placedBeside, placeOfPiece, reportPlacement, workerColo } from "../../../../shared/placement";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const WAIT_STEP_MS = 500;
@@ -104,6 +104,10 @@ const iso = (at: number) => new Date(at).toISOString();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class PoolLine extends DurableObject<Env> {
+  claimPlace(place: string | null, last: boolean): Promise<boolean> {
+    return judgePlace(kvVerdicts(this.ctx.storage.kv), place, last, workerColo);
+  }
+
   private readonly settings = poolSettings(this.env);
   private readonly heading = new Map<string, number>();
   private readonly opened = new Map<string, Set<string>>();
@@ -195,7 +199,7 @@ export class PoolLine extends DurableObject<Env> {
   }
 
   private stub(id: string): DurableObjectStub<PoolHost> {
-    return placedObject(this.env.POOL_HOST, `pool-host:${this.home()}:${id}`);
+    return placedBeside(this.env.POOL_HOST, `pool-host:${this.home()}:${id}`, placeOfPiece(kvVerdicts(this.ctx.storage.kv)), workerColo);
   }
 
   private sticky(chat: string): string | undefined {

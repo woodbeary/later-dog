@@ -2,6 +2,7 @@ import type { InternalRouteHandler } from "../routes/internal.ts";
 import { PASS } from "../routes/table.ts";
 import type { BotRecord } from "../store.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
+import { homePlaceHeaders } from "./home-place-header.ts";
 
 export const SHARE_LOGIN_PATH = "/api/internal/share-login";
 export const BOX_TOOLS_PATH = "/api/internal/box-tools";
@@ -40,7 +41,7 @@ export const boxCall: BoxCall = async (path, body, timeoutMs) => {
   if (!connection) return { status: 503, body: { error: { message: "later.dog's own cloud computers are not set up on this installation" } } };
   const response = await fetch(`${connection.api}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${computersKey(connection)}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${computersKey(connection)}`, ...homePlaceHeaders() },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });

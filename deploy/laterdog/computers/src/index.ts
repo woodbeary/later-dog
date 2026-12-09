@@ -49,7 +49,7 @@ import { type MessagesRequest, anthropicBudget, anthropicFirst, anthropicGateway
 import { type Audio, SpeechCache, type SpeechKey, edgeSpeechStore } from "./speech-cache";
 import { type ChatSource, PROVIDERS, type Provider, type Spend, callSpend, chatSpend, dictationSpend, voiceSpend } from "./usage-cost";
 import type { Tier } from "./gateway";
-import { placedObject } from "../../../../shared/placement";
+import { PLACE_HEADER, placedBeside, placedObject, placeFrom, workerColo } from "../../../../shared/placement";
 
 export { DogComputer } from "./computer";
 export { ComputerRegistry } from "./registry";
@@ -235,14 +235,14 @@ async function taskLineRequest(op: TaskLineOp, id: string | undefined, request: 
 const NO_POOL: Refusal = { status: 403, code: "pool_not_in_trial", message: "Warm engines come with later.dog Cloud, not the free trial." };
 const NOT_WARM: Refusal = { status: 404, code: "not_warm", message: "No warm engine for that chat; open it first." };
 
-function poolLine(env: Env, home: string): DurableObjectStub<PoolLine> {
-  return placedObject(env.POOL_LINE, `pool-line:${home}`);
+function poolLine(env: Env, home: string, place: string | null): DurableObjectStub<PoolLine> {
+  return placedBeside(env.POOL_LINE, `pool-line:${home}`, place, workerColo);
 }
 
 async function poolRequest(op: PoolOp, chat: string | undefined, request: Request, env: Env, caller: Caller): Promise<Response> {
   if (trialLimited(caller)) return apiError(NO_POOL);
   const home = registryName(caller);
-  const line = poolLine(env, home);
+  const line = poolLine(env, home, placeFrom(request.headers.get(PLACE_HEADER)));
   switch (op) {
     case "view":
       return json({ pool: await line.view(home, new URL(request.url).searchParams.get("detail") === "1") });
@@ -269,7 +269,7 @@ async function poolRequest(op: PoolOp, chat: string | undefined, request: Reques
       url.searchParams.set("chat", chat!);
       const from = new URL(request.url).searchParams.get("from");
       if (from !== null && /^\d{1,20}$/.test(from)) url.searchParams.set("from", from);
-      return placedObject(env.POOL_HOST, found.name).fetch(new Request(url, { headers: request.headers }));
+      return placedBeside(env.POOL_HOST, found.name, null, workerColo).fetch(new Request(url, { headers: request.headers }));
     }
   }
 }
@@ -1182,7 +1182,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       const identified = await identify(request, env, via);
       if (!identified.ok) return identified.response;
       const owner = identified.caller;
-      return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX }, {
+      return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX, beside: placeFrom(request.headers.get(PLACE_HEADER)) }, {
         person: registryName(owner), trial: trialLimited(owner) && !owner.home,
         computers: async () => await owner.registry.list(), computer: (id) => computer(env, id),
       });

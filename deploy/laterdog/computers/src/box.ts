@@ -3,7 +3,7 @@ import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
-import { reportPlacement } from "../../../../shared/placement";
+import { judgePlace, kvVerdicts, reportPlacement, workerColo } from "../../../../shared/placement";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
@@ -67,6 +67,10 @@ export interface BoxAnswer {
 const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } };
 
 export class PersonalBox extends DurableObject<Env> {
+  claimPlace(place: string | null, last: boolean): Promise<boolean> {
+    return judgePlace(kvVerdicts(this.ctx.storage.kv), place, last, workerColo);
+  }
+
   private homes = new Map<string, Promise<boolean>>();
   private sharedReplay: Promise<void> | undefined;
   private streams = 0;

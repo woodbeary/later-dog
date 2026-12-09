@@ -9,7 +9,7 @@ import type {
   IndexSearchRequest,
 } from "../../../../shared/search-index-protocol.ts";
 import { searchIndex, type SearchIndex, type SqlPort, type SqlValue } from "./person-index-store.ts";
-import { reportPlacement } from "../../../../shared/placement.ts";
+import { judgePlace, reportPlacement, workerColo } from "../../../../shared/placement.ts";
 
 export function durableSql(storage: DurableObjectStorage): SqlPort {
   return {
@@ -24,6 +24,10 @@ abstract class IndexObject extends DurableObject {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     reportPlacement(ctx, "index");
+  }
+
+  claimPlace(place: string | null, last: boolean): Promise<boolean> {
+    return judgePlace(this.ctx.storage, place, last, workerColo);
   }
 
   protected abstract readonly index: SearchIndex;

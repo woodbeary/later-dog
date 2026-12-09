@@ -50,6 +50,7 @@ import {
   type Wakers,
 } from "./wake-guard.ts";
 import { objectIdFor, placedObject, reportPlacement } from "../../../../shared/placement.ts";
+import { HOME_PLACE_ENV } from "./home-place.ts";
 
 export const HOME_PORT = 8080;
 const RECORD_KEY = "home";
@@ -110,6 +111,7 @@ export interface HomeRecord extends HomeIdentity {
   includedAt?: number;
   includedHome?: true;
   readyAt?: number;
+  place?: string;
 }
 
 export type PairOutcome =
@@ -401,6 +403,7 @@ abstract class HomeHost extends base {
       ...(largeHomeAccounts(this.env.CODEX_ARCHIVE_ACCOUNTS).includes(record.accountId) ? { LATERDOG_ARCHIVE_CODEX_SESSIONS: "1" } : {}),
       ...(devCodeOn(this.env.DEV_CODE, record.accountId) ? { LATERDOG_DEV_CODE: "1" } : {}),
       ...(personAwayMs ? { LATERDOG_PERSON_AWAY_MS: personAwayMs } : {}),
+      ...(record.place ? { [HOME_PLACE_ENV]: record.place } : {}),
       ...composioEnvironment(
         await composioRoute(this.env.HOME_SECRET, record.accountId, this.env.COMPOSIO_BROKER_URL),
         await this.ctx.storage.get<string>(COMPOSIO_ROUTE_KEY),
@@ -426,7 +429,8 @@ abstract class HomeHost extends base {
       if (this.record.machineId !== identity.machineId || this.record.accountId !== identity.accountId) throw new Error("This home belongs to another account.");
       return;
     }
-    const record: HomeRecord = { ...identity, createdAt: Date.now(), stateToken: randomToken(32), emailToken: randomToken(32), googleToken: randomToken(32) };
+    const place = await this.newHomePlace(identity);
+    const record: HomeRecord = { ...identity, createdAt: Date.now(), stateToken: randomToken(32), emailToken: randomToken(32), googleToken: randomToken(32), ...(place ? { place } : {}) };
     await this.routeState(record, { always: true });
     await this.setOutboundByHost(EMAIL_HOST, "email", { token: record.emailToken, accountId: record.accountId });
     await this.routeGoogle(record);
@@ -1228,6 +1232,14 @@ abstract class HomeHost extends base {
     const record = this.record;
     if (!record || this.removed) return null;
     return { machineId: record.machineId, accountId: record.accountId, host: record.host, origin: record.origin };
+  }
+
+  async place(): Promise<string | null> {
+    return this.removed ? null : this.record?.place ?? null;
+  }
+
+  protected async newHomePlace(_identity: HomeIdentity): Promise<string | undefined> {
+    return undefined;
   }
 
   async readySince(): Promise<number | null> {

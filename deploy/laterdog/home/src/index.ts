@@ -8,6 +8,7 @@ import { CloudHome } from "./cloud-home.ts";
 import { HomeOutbound } from "./machine-host.ts";
 import { cloudHomeListed, cloudHomeOwner, EVERY_HOME } from "./home-routing.ts";
 import { CAPABILITY_CLAIMS_HEADER, edgeDeps, routeAtEdge, type EdgeEnv } from "./edge-routes.ts";
+import { homePlace, placedFetcher } from "./home-place.ts";
 import { admitAtEdge } from "./edge-admission.ts";
 import { MACHINE_LABEL, homeIdentity, machineFromHost } from "./identity.ts";
 import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
@@ -40,6 +41,10 @@ async function adoptedHomeFor(env: Env, accountId: string) {
   const home = await homeFor(env, accountId);
   if (home.size === "large" || home.cloud) await home.stub.adopt(home.identity);
   return home;
+}
+
+async function placeOfHome(env: Env, machineId: string): Promise<string | null> {
+  return homePlace(machineId, async () => ((await cloudHomeOwner(env, machineId)) ? cloudHomeFor(env, machineId, await workerColo()).place() : null));
 }
 
 async function hostForMachine(env: Env, machineId: string, callerColo: string | null | undefined) {
@@ -132,9 +137,10 @@ export default {
     const machineId = machineFromHost(url.hostname, env.HOME_HOST_SUFFIX);
     if (!machineId) return new Response("Not found", { status: 404 });
     const edge = env as unknown as EdgeEnv;
-    const admitted = await admitAtEdge(request, { enabled: edge.EDGE_ADMISSION === "on", home: machineId, coordinator: edge.COORDINATOR, claimsHeader: CAPABILITY_CLAIMS_HEADER });
+    const coordinator = edge.COORDINATOR ? placedFetcher(edge.COORDINATOR, () => placeOfHome(env, machineId)) : undefined;
+    const admitted = await admitAtEdge(request, { enabled: edge.EDGE_ADMISSION === "on", home: machineId, coordinator, claimsHeader: CAPABILITY_CLAIMS_HEADER });
     if (admitted) return admitted;
-    const routed = await routeAtEdge(request, edgeDeps(env, machineId));
+    const routed = await routeAtEdge(request, { ...edgeDeps(env, machineId), coordinator });
     if (routed) return routed;
     const headers = new Headers(request.headers);
     headers.set(CLIENT_IP_HEADER, request.headers.get("cf-connecting-ip") ?? "");

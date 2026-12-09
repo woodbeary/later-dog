@@ -12,6 +12,7 @@ import { noteDiagnostic } from "./diagnostics-journal.ts";
 import { notePlacement, REMOTE_ENGINE_BASE, REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
 import { sessionTail } from "./session-tail.ts";
+import { homePlaceHeaders } from "./home-place-header.ts";
 
 export const POOL_RELAY = `${REMOTE_ENGINE_BASE}/cli/pool-relay`;
 export const POOL_ROOT = "/pool";
@@ -140,7 +141,7 @@ export function poolService(): PoolService | null {
   if (!connection || (connection.source === "trial" && !savedTrial()?.included)) return null;
   const key = computersKey(connection);
   const base = `${connection.api.replace(/\/v1$/, "")}/v1/pool/engines`;
-  const headers = { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json" };
+  const headers = { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json", ...homePlaceHeaders() };
   return {
     async open(chat, env, signal) {
       const timeout = AbortSignal.timeout(OPEN_TIMEOUT_MS);

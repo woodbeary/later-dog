@@ -5,6 +5,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
 import type { RemoteExec } from "./page-tools.ts";
+import { homePlaceHeaders } from "./home-place-header.ts";
 
 const DOG = /^[\w-]{1,64}$/;
 const FILE_LIMIT = 256 * 1024;
@@ -89,7 +90,7 @@ export function boxScreenExec(dog: string, send: typeof fetch = fetch): RemoteEx
     try {
       response = await send(`${connection.api}/box/desktops/${encodeURIComponent(dog)}/run`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${computersKey(connection)}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${computersKey(connection)}`, ...homePlaceHeaders() },
         body: JSON.stringify({ command, timeoutMs: 300_000 }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(RUN_TIMEOUT_MS)]),
       });

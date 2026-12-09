@@ -5,7 +5,7 @@ import type { MachineAnswer } from "./box-machine";
 import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
 import { inventoryRow, moveProfile, moveRecords, retirementCheck, storedPackages, type MovableComputer } from "./box-migrate";
-import { placedObject } from "../../../../shared/placement";
+import { placedBeside, workerColo } from "../../../../shared/placement";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -99,8 +99,12 @@ export function keptOpenJson(answer: Promise<unknown>, everyMs = KEEP_OPEN_MS): 
   return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
 
-export function personalBox(namespace: DurableObjectNamespace<PersonalBox>, person: string): DurableObjectStub<PersonalBox> {
-  return placedObject(namespace, `box:${person}`);
+export function personalBox(namespace: DurableObjectNamespace<PersonalBox>, person: string, beside: string | null = null): DurableObjectStub<PersonalBox> {
+  return placedBeside(namespace, `box:${person}`, beside, workerColo);
+}
+
+function boxShard(place: BoxPlace, person: string, shard: number): DurableObjectStub<PersonalBox> {
+  return shard === 0 ? personalBox(place.boxes, person, place.beside ?? null) : placedBeside(place.boxes, shardName(person, shard), place.beside ?? null, workerColo);
 }
 
 export interface BoxOwner {
@@ -114,19 +118,19 @@ export interface BoxPlace {
   boxes: DurableObjectNamespace<PersonalBox>;
   state: R2Bucket;
   perBox?: number;
+  beside?: string | null;
 }
 
 export async function boxFor(place: BoxPlace, person: string, dog: string): Promise<DurableObjectStub<PersonalBox>> {
-  const directory = personalBox(place.boxes, person);
-  const shard = await directory.place(dog, place.perBox ?? BOX_DOGS_PER_BOX);
-  return shard === 0 ? directory : placedObject(place.boxes, shardName(person, shard));
+  const shard = await boxShard(place, person, 0).place(dog, place.perBox ?? BOX_DOGS_PER_BOX);
+  return boxShard(place, person, shard);
 }
 
 async function shards(place: BoxPlace, person: string): Promise<Array<{ shard: number; box: DurableObjectStub<PersonalBox>; dogs: number }>> {
-  const placement = await personalBox(place.boxes, person).placements();
+  const placement = await boxShard(place, person, 0).placements();
   const counts = new Map<number, number>([[0, 0]]);
   for (const shard of Object.values(placement.dogs)) counts.set(shard, (counts.get(shard) ?? 0) + 1);
-  return [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: shard === 0 ? personalBox(place.boxes, person) : placedObject(place.boxes, shardName(person, shard)) }));
+  return [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: boxShard(place, person, shard) }));
 }
 
 const machineAnswer = (answer: MachineAnswer): Response => answer.bytes
@@ -135,11 +139,10 @@ const machineAnswer = (answer: MachineAnswer): Response => answer.bytes
 
 export async function boxRequest(route: BoxRoute, request: Request, place: BoxPlace, owner: BoxOwner): Promise<Response> {
   const { person } = owner;
-  const namespace = place.boxes;
   if (owner.trial) return apiError(NO_BOX);
   if (route.op === "method_not_allowed") return json({ error: { code: "method_not_allowed", message: "Method not allowed." } }, 405, { allow: route.allow.join(", ") });
   if ("dog" in route && !validDog(route.dog)) return apiError(BAD_DOG);
-  const box = "dog" in route && route.op !== "move" ? await boxFor(place, person, route.dog) : personalBox(namespace, person);
+  const box = "dog" in route && route.op !== "move" ? await boxFor(place, person, route.dog) : boxShard(place, person, 0);
   switch (route.op) {
     case "view": {
       const all = await shards(place, person);

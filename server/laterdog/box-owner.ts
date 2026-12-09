@@ -1,6 +1,7 @@
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
+import { homePlaceHeaders } from "./home-place-header.ts";
 
 const DOG = "[\\w-]{1,64}";
 const COMPUTER = "[A-Za-z0-9_-]{1,64}";
@@ -49,7 +50,7 @@ export function createBoxOwnerRoutes(deps: { allowed(auth: RequestAuth): boolean
     try {
       response = await send(`${connection.api}${call.path}`, {
         method: call.method,
-        headers: { authorization: `Bearer ${computersKey(connection)}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { authorization: `Bearer ${computersKey(connection)}`, ...homePlaceHeaders(), accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(call.timeoutMs),
       });
