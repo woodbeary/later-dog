@@ -8,6 +8,8 @@ export type TurnHold = { why: HoldReason; output: PreToolDenial };
 
 export type PostToolNote = { hookEventName: "PostToolUse"; additionalContext: string };
 
+export type PostToolStop = { why: "helper-working"; output: PostToolNote; stopReason: string };
+
 export const REPLY_FIRST_HELD =
   "Not run yet: the person has not heard from you in this turn. Send them one short line now, the answer or what you are doing, then call this tool again.";
 
@@ -26,6 +28,8 @@ export const HELPER_IN_BACKGROUND_AFTER_REPLY =
 export const HELPER_WORKING_AFTER_REPLY =
   "Your helper is working on it in the background. End your turn now without another message: the person already knows what you are doing.";
 
+export const HELPER_WORKING_STOP = "Your helper has the work; this turn ended so the person hears from you once.";
+
 export const DECIDE_YOURSELF =
   "Not asked: decide this yourself, do it, and tell the person in one line what you chose. A question card is only for setting up a new dog.";
 
@@ -35,6 +39,10 @@ const QUESTION_TOOLS = /(?:^|__)(?:AskUserQuestion|request_user_input)$/;
 
 const HELPER_TOOLS = new Set(["Agent", "Task"]);
 const HELPER_FOLLOW_UPS = new Set(["SendMessage"]);
+
+export function handsWorkToHelper(name: string, input: unknown): boolean {
+  return (HELPER_TOOLS.has(name) && record(input).run_in_background === true) || HELPER_FOLLOW_UPS.has(name);
+}
 const OPENING_TOOLS = /(?:^|__)(?:react|send_message|attach_file)$/;
 const REPLYING_TOOLS = /(?:^|__)attach_file$/;
 const FREE_TOOLS = /(?:^|__)(?:react|send_message|attach_file|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|check_helpers|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
@@ -114,7 +122,7 @@ export class TurnShape {
     return hold(turn, "hand-off", turn.replied ? HAND_OFF_NOW_AFTER_REPLY : HAND_OFF_NOW);
   }
 
-  afterTool(threadId: string, body: unknown): PostToolNote | null {
+  afterTool(threadId: string, body: unknown): PostToolStop | null {
     const turn = this.#turns.get(threadId);
     if (!turn) return null;
     const payload = record(record(body).payload ?? body);
@@ -122,7 +130,8 @@ export class TurnShape {
     turn.resultSince = true;
     const name = toolName(payload);
     if (REPLYING_TOOLS.test(name)) turn.replied = true;
-    const helperWorking = (HELPER_TOOLS.has(name) && record(payload.tool_input).run_in_background === true) || HELPER_FOLLOW_UPS.has(name);
-    return helperWorking && turn.replied ? { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY } : null;
+    const helperWorking = handsWorkToHelper(name, payload.tool_input);
+    if (!helperWorking || !turn.replied) return null;
+    return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }
 }

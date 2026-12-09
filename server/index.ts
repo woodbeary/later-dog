@@ -16929,10 +16929,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return json(res, 200, { ok: true, hookSpecificOutput: held.output });
           }
         }
-        const note = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
-        if (note) console.log(`[turn-shape] noted chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=helper-working`);
+        const stop = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
+        if (stop) console.log(`[turn-shape] ended chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
         const answer = guarded ?? ingestEngineHook(internalCapability, body);
-        return json(res, 200, note ? { ...answer, hookSpecificOutput: note } : answer);
+        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, continue: false, stopReason: stop.stopReason } : answer);
       }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
