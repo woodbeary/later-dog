@@ -19,10 +19,9 @@
   "vars": {
     "PAGE_ORIGIN": "https://release.later.dog",
     "RUNNER_ORIGIN": "https://release-runner.later.dog",
-    "OWNER_EMAILS": "lopez731@gmail.com",
     "OWNER_ACCOUNT": "7eaec07f-4e74-4682-81c2-d3bf10549606",
     "ACCESS_TEAM": "",
     "ACCESS_AUD": ""
   },
-  "secrets": { "required": ["GH_TOKEN"] }
+  "secrets": { "required": ["GH_TOKEN", "OWNER_EMAILS"] }
 }
