@@ -418,4 +418,12 @@ it("records a reply its Worker signed while it slept as the dog's answer, withou
   const again = await api("POST", path, { body: { text: "hello?", sendId, threadId, deskReply: reply }, headers: deskHeaders(["POST", path, sendId, sha256Hex(reply.text)]) });
   expect(again.body.message.id).toBe(sent.body.message.id);
   expect((await lines()).filter((message) => message.text === reply.text)).toHaveLength(1);
+
+  const nudgeId = `desk-${randomBytes(8).toString("hex")}`;
+  const nudgeReply = { text: "Still here, nothing new yet.", model: "kimi-k2.6" };
+  expect((await api("POST", path, { body: { text: "well?", sendId: nudgeId, threadId, deskReply: nudgeReply }, headers: deskHeaders(["POST", path, nudgeId, sha256Hex(nudgeReply.text)]) })).status).toBe(202);
+  expect((await api("POST", path, { body: { text: "well?", sendId: nudgeId, threadId, deskReply: nudgeReply }, headers: deskHeaders(["POST", path, nudgeId, sha256Hex(nudgeReply.text)]) })).status).toBe(202);
+  const nudges = async () => ((await api("GET", "/api/diagnostics?kind=nudge&since=1h")).body.entries as Array<{ botId?: string; fields?: Record<string, unknown> }>).filter((entry) => entry.botId === botId);
+  await expect.poll(async () => (await nudges()).map((entry) => entry.fields?.words).sort(), { timeout: 10_000 }).toEqual(["hello?", "well?"]);
+  expect((await nudges()).find((entry) => entry.fields?.words === "well?")).toMatchObject({ botId, fields: { ask: "status", words: "well?" } });
 });

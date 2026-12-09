@@ -37,9 +37,12 @@ export function recordDeskExchange(
     sender?: Message["sender"];
     reply: DeskReply;
   },
+  heard?: (before: readonly Message[]) => void,
 ): { ok: true; threadId: string; message: Message } {
-  const earlier = store.messagesFor(input.threadId).find((message) => message.role === "user" && message.sendId === input.sendId);
+  const before = store.messagesFor(input.threadId);
+  const earlier = before.find((message) => message.role === "user" && message.sendId === input.sendId);
   if (earlier) return { ok: true, threadId: input.threadId, message: earlier };
+  heard?.(before);
   const message = store.appendMessage(input.threadId, {
     role: "user",
     kind: "text",

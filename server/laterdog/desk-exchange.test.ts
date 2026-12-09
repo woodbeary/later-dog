@@ -29,4 +29,14 @@ describe("a reply the desk wrote while the home slept", () => {
     expect(recordDeskExchange(store, input).message.id).toBe(receipt.message.id);
     expect(store.messagesFor("t-rex")).toHaveLength(2);
   });
+
+  it("tells its caller once, with the chat as it was before, so a nudge the desk answered is still counted", () => {
+    const store = memoryStore();
+    const heard: number[] = [];
+    store.appendMessage("t-rex", { role: "user", kind: "text", text: "run the checks" } as Omit<Message, "id" | "at">);
+    const input = { threadId: "t-rex", text: "well?", sendId: "send-0000000000002", reply: { text: "Still on it.", model: "kimi-k2.6" } };
+    recordDeskExchange(store, input, (before) => heard.push(before.length));
+    recordDeskExchange(store, input, (before) => heard.push(before.length));
+    expect(heard).toEqual([1]);
+  });
 });
