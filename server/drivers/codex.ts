@@ -1122,7 +1122,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (!completeStoppedTurn || (!stopped && !rootExited())) return;
         if (!stopped && !leftoversNoted) {
           leftoversNoted = true;
-          emit({ ...base(threadId, turnId), type: "runtime.notice", message: leftoverProgramsNotice("Codex") });
+          emit({ ...base(threadId, turnId), type: "runtime.notice", message: leftoverProgramsNotice("Codex"), leftRunning: { engine: "Codex", group: child.pid } });
         }
         const complete = completeStoppedTurn;
         completeStoppedTurn = undefined;

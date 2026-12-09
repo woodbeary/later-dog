@@ -1,4 +1,5 @@
 import type { WireMessage } from "../../shared/wire.ts";
+import { handsWorkToHelper } from "./turn-shape.ts";
 
 type Message = WireMessage;
 
@@ -93,6 +94,11 @@ export function endsOnPromise(text: string | undefined | null): boolean {
 
 const WAITS_ON_OTHERS = /(?:delegate|cloud_job|cloud_task|schedule|wake|remind|routine|coordinate_bots|request_credential|request_takeover|request_secure_form|propose_)/i;
 
+function toolInput(input: unknown): unknown {
+  if (typeof input !== "string") return input;
+  try { return JSON.parse(input); } catch { return null; }
+}
+
 function asksOrHandsOff(message: Message): boolean {
   if (message.comm || message.threadRef || message.cloudTask || message.connector || message.secret || message.secureForm) return true;
   const card = message.card;
@@ -101,6 +107,7 @@ function asksOrHandsOff(message: Message): boolean {
   const tool = message.tool;
   if (!tool || tool.statusLine) return false;
   if (tool.ok === false && tool.name.startsWith("error:")) return true;
+  if (message.kind === "activity" && tool.ok !== false && handsWorkToHelper(tool.name, toolInput(tool.input))) return true;
   return message.kind === "activity" && Boolean(tool.itemId) && WAITS_ON_OTHERS.test(tool.name);
 }
 

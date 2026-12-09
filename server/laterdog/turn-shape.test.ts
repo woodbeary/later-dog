@@ -7,6 +7,7 @@ import {
   HELPER_IN_BACKGROUND,
   HELPER_IN_BACKGROUND_AFTER_REPLY,
   HELPER_WORKING_AFTER_REPLY,
+  HELPER_WORKING_STOP,
   REPLY_FIRST_HELD,
   TurnShape,
 } from "./turn-shape.ts";
@@ -78,10 +79,10 @@ describe("the shape of a turn the person started", () => {
     }
   });
 
-  it("tells a dog the person has heard from to end its turn quietly once a helper has the work", () => {
+  it("ends the turn of a dog the person has heard from once a helper has the work", () => {
     const shape = new TurnShape();
     shape.begin("t", { replyFirst: true, handOff: true });
-    const quiet = { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY };
+    const quiet = { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
     const started = post({ tool_name: "Agent", tool_input: { prompt: "set up the phone line", run_in_background: true } });
     const followUp = post({ tool_name: "SendMessage", tool_input: { to: "helper-1", message: "use the new voice" } });
     expect(shape.afterTool("t", started)).toBeNull();

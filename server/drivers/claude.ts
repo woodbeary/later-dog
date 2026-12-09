@@ -2267,7 +2267,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (closeFinalized) return;
         closeFinalized = true;
         if (confirmed) warmEngines.release(ownershipKey(threadId), session);
-        if (!confirmed) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: leftoverProgramsNotice("Claude Code") });
+        if (!confirmed) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: leftoverProgramsNotice("Claude Code"), leftRunning: { engine: "Claude Code", group: child.pid } });
         if (session.helperTimer) clearTimeout(session.helperTimer);
         session.helperTimer = null;
         const lostWhy = botId ? poolLossCause(botId, threadId) : null;

@@ -68,3 +68,35 @@ it("tells a listener straight away when the folder is not in trouble", async () 
   await Promise.resolve();
   expect(listener).toHaveBeenCalledOnce();
 });
+
+it("tells its owner when a folder stops answering, when it answers again and how long it was out, and when it stops rechecking", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const changes: unknown[] = [];
+  let failures = 3;
+  let state: ComputerState = "running";
+  const guard = createMountGuard({
+    roots: () => [ROOT], timeoutMs: 1_000, coolMs: 5_000, coolMaxMs: 60_000, now: () => Date.now(), log: () => {},
+    probe: () => failures-- > 0 ? ioError() : Promise.resolve(),
+    computerState: async () => state,
+    onChange: (change) => changes.push(change),
+  });
+  await expect(guard.run(`${FOLDER}/MEMORY.md`, ioError)).rejects.toBeInstanceOf(MountDown);
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(changes).toEqual([
+    { change: "trouble", folder: FOLDER, trouble: "down", detail: expect.stringContaining("ETIMEDOUT") },
+    { change: "answers", folder: FOLDER, trouble: "down", downMs: expect.any(Number), tries: 4 },
+  ]);
+  expect((changes[1] as { downMs: number }).downMs).toBeGreaterThanOrEqual(60_000);
+
+  changes.length = 0;
+  failures = 100;
+  await expect(guard.run(`${FOLDER}/MEMORY.md`, ioError)).rejects.toBeInstanceOf(MountDown);
+  state = "asleep";
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(changes).toEqual([
+    { change: "trouble", folder: FOLDER, trouble: "down", detail: expect.any(String) },
+    { change: "unwatched", folder: FOLDER, trouble: "down", downMs: expect.any(Number), computer: "asleep" },
+  ]);
+  guard.close();
+});

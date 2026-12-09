@@ -124,6 +124,10 @@ const settingsHooks: Record<string, Array<{ hooks?: Array<{ type?: string; comma
     return {};
   }
 })();
+function hookEndsTurn(answered: string): boolean {
+  try { return (JSON.parse(answered.trim() || "{}") as { continue?: unknown }).continue === false; } catch { return false; }
+}
+
 function runHooks(event: string, payload: Record<string, unknown>): string {
   let stdout = "";
   for (const entry of settingsHooks[event] ?? []) {
@@ -848,6 +852,7 @@ const playTurn = async (prompt: JsonValue, late = false) => {
     const answersHolds = process.env.FAKE_CLAUDE_ANSWER_HOLDS === "1";
     if (asksFirst) out({ type: "assistant", message: { content: [{ type: "text", text: "On it." }], usage } });
     await pause(pace.thinkMs);
+    let endedByHook = false;
     for (const call of scriptedToolCalls) {
       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
@@ -872,8 +877,9 @@ const playTurn = async (prompt: JsonValue, late = false) => {
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !call.ok, content: call.output }] } });
       const answered = runHooks("PostToolUse", { tool_name: call.name, tool_input: call.input, tool_response: call.output, tool_use_id: id });
       if (process.env.FAKE_CLAUDE_POST_TOOL_OUTPUT) appendFileSync(process.env.FAKE_CLAUDE_POST_TOOL_OUTPUT, `${JSON.stringify({ tool: call.name, hook: answered.trim() })}\n`);
+      if (hookEndsTurn(answered)) { endedByHook = true; break; }
     }
-    if (!scriptedToolCalls.some((call) => call.pending)) for (const text of replyParts) {
+    if (!endedByHook && !scriptedToolCalls.some((call) => call.pending)) for (const text of replyParts) {
       if (stream) await streamInPieces(text, stream);
       out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });
     }

@@ -133,6 +133,7 @@ import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning } from "./laterdog/left-running.ts";
+import { noticeRow } from "./laterdog/engine-left-running.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
 import { TurnRecords } from "./laterdog/turn-record.ts";
@@ -8987,7 +8988,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       });
       break;
     case "runtime.notice":
-      pushMessage({ role: "bot", kind: "activity", tool: { name: `notice: ${event.message.slice(0, 240)}`, ok: true } });
+      pushMessage(noticeRow(event, bot?.id));
       break;
     case "runtime.error": {
       const tool = failedTurnTool(event.message, { ...event, who: bot?.name ?? speaker?.name, quota: event.quota && { ...event.quota, instanceId: event.providerInstanceId } });
@@ -16928,10 +16929,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return json(res, 200, { ok: true, hookSpecificOutput: held.output });
           }
         }
-        const note = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
-        if (note) console.log(`[turn-shape] noted chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=helper-working`);
+        const stop = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
+        if (stop) console.log(`[turn-shape] ended chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
         const answer = guarded ?? ingestEngineHook(internalCapability, body);
-        return json(res, 200, note ? { ...answer, hookSpecificOutput: note } : answer);
+        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, continue: false, stopReason: stop.stopReason } : answer);
       }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
@@ -21132,7 +21133,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const sender = messageSender(auth);
       if (auth.kind === "session") personAround.heard();
       const deskReply = deskVerify && !guarded && !expanded ? deskReplyFrom({ verify: deskVerify, headers: req.headers, path, sendId, reply: body.deskReply }) : null;
-      if (deskReply && sendId) return json(res, 202, recordDeskExchange(store, { threadId, text, sendId, replyToId: replyTo?.id, sender, reply: deskReply }));
+      if (deskReply && sendId) return json(res, 202, recordDeskExchange(store, { threadId, text, sendId, replyToId: replyTo?.id, sender, reply: deskReply }, (before) => { if (auth.kind === "session" && !fromLocalTools(auth)) noteNudge({ botId: bot.id, threadId, text, messages: before, turnRunning: threadBusy(bot.id, threadId), helpersRunning: helpersWorkingIn(threadId) }); }));
       const deliver = z.enum(SEND_DELIVERIES).optional().safeParse(body.deliver);
       if (!deliver.success) return json(res, 400, { error: "deliver must be steer, queue or stop" });
       const guardedStart = guarded

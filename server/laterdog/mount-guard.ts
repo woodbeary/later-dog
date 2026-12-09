@@ -40,6 +40,11 @@ const TRIPPING = new Set(["EIO", "ETIMEDOUT", "ENOTCONN", "EHOSTDOWN", "ECONNABO
 
 export type ComputerState = "asleep" | "starting" | "running" | "gone" | "unknown";
 
+export type FolderTroubleChange =
+  | { change: "trouble"; folder: string; trouble: FolderTrouble; detail: string }
+  | { change: "answers"; folder: string; trouble: FolderTrouble; downMs: number; tries: number }
+  | { change: "unwatched"; folder: string; trouble: FolderTrouble; downMs: number; computer: ComputerState };
+
 export interface MountGuardOptions {
   roots: () => readonly string[];
   timeoutMs?: number;
@@ -62,6 +67,7 @@ export interface MountGuardOptions {
   firstOpenMs?: number;
   refusedSayMs?: number;
   log?: (line: string) => void;
+  onChange?: (change: FolderTroubleChange) => void;
 }
 
 interface FolderState {
@@ -174,6 +180,9 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const wakesInAll = options.wakesInAll ?? MOUNT_WAKES_IN_ALL;
   const slowMs = options.slowMs ?? MOUNT_OP_SLOW_MS;
   const log = options.log ?? ((line: string) => console.error(line));
+  const changed = (change: FolderTroubleChange) => {
+    try { options.onChange?.(change); } catch (error) { log(`mount guard: noting ${change.folder} failed (${error instanceof Error ? error.message : String(error)})`); }
+  };
   let runningInAll = 0;
   let wakesRunning = 0;
   const wakeQueue: Array<() => void> = [];
@@ -246,6 +255,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
     const computer = await askComputer(folder);
     if (computer === "asleep" || computer === "gone") {
       log(`mount guard: ${folder} stops rechecking on its own; its computer is ${computer}`);
+      if (state.trouble !== null) changed({ change: "unwatched", folder, trouble: state.trouble, downMs: now() - state.downSince, computer });
       return;
     }
     state.recheckedAt = now();
@@ -277,6 +287,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
   const trip = (folder: string, state: FolderState, trouble: FolderTrouble, detail: string) => {
     const first = state.trouble === null;
     if (first) state.downSince = now();
+    if (first) changed({ change: "trouble", folder, trouble, detail });
     state.streak = state.trouble === trouble ? state.streak + 1 : 1;
     state.trouble = trouble;
     const cool = coolFor(trouble, state.streak, coolMs, coolMaxMs);
@@ -296,6 +307,7 @@ export function createMountGuard(options: MountGuardOptions): MountGuard {
       return;
     }
     log(`mount guard: ${folder} answers again after ${Math.round((now() - state.downSince) / 1000)} s (${state.trouble}, ${state.streak} tr${state.streak === 1 ? "y" : "ies"})`);
+    changed({ change: "answers", folder, trouble: state.trouble, downMs: now() - state.downSince, tries: state.streak });
     state.trouble = null;
     state.streak = 0;
     state.downUntil = 0;

@@ -3,6 +3,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { DATA_DIR } from "../config.ts";
 import { createMountGuard, mountFiles, type ComputerState } from "./mount-guard.ts";
 import { watchMountedPaths } from "./sync-tripwire.ts";
+import { noteFolderTrouble } from "./folder-trouble-diagnostics.ts";
 
 export const WORKSPACES_DIR = join(DATA_DIR, "workspaces");
 export const TASK_WORKSPACES_DIR = join(DATA_DIR, "task-workspaces");
@@ -44,6 +45,7 @@ export const mountGuard = createMountGuard({
   roots: () => [WORKSPACES_DIR], chatRoots: () => [TASK_WORKSPACES_DIR], folders: () => mountedFolders,
   computerState: (folder) => dogFoldersMounted() ? ownerComputer(folder) : Promise.resolve("unknown"),
   wakeComputer: wakeOwnerComputer,
+  onChange: (change) => noteFolderTrouble(change, folderOwner),
 });
 export const dogFiles = mountFiles(mountGuard);
 

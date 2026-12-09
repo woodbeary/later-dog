@@ -250,12 +250,13 @@ describe("checks against a stand-in home", () => {
     const lines = [];
     const result = await run(["checks", "--via", home.origin], { out: (line) => lines.push(line), now });
     expect(result).toEqual({ failed: 1 });
-    expect(home.seen.map((request) => new URL(request.url, home.origin).searchParams.get("kind"))).toEqual(["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge"]);
+    expect(home.seen.map((request) => new URL(request.url, home.origin).searchParams.get("kind"))).toEqual(["push.", "phone.pings", "turn.failed", "timing.loop-held", "account.sign-in-checked", "computer.left-running", "nudge", "folder."]);
     expect(home.seen.every((request) => new URL(request.url, home.origin).searchParams.get("since") === "24h")).toBe(true);
     expect(lines[0]).toBe("home checks from 2026-12-06T12:00:00Z to 2026-12-07T12:00:00Z, 2 entries read");
     expect(lines).toContain("FAIL  pings         1 of 1 pings reached no phone");
     expect(lines).toContain("PASS  freezes       no hold of 1 s or more");
-    expect(lines.at(-1)).toBe("1 of 7 checks failed: pings");
+    expect(lines).toContain("PASS  folders       no folder stopped answering in this window");
+    expect(lines.at(-1)).toBe("1 of 8 checks failed: pings");
   });
 
   it("prints the checks as JSON and passes a healthy home", async () => {
@@ -264,8 +265,9 @@ describe("checks against a stand-in home", () => {
     expect(await run(["checks", "--via", home.origin, "--since", "3d", "--json"], { out: (line) => lines.push(line), now })).toEqual({ failed: 0 });
     const printed = JSON.parse(lines.join("\n"));
     expect(printed).toMatchObject({ since: "2026-12-04T12:00:00.000Z", complete: true });
+    expect(printed.checks.find((check) => check.name === "folders")).toMatchObject({ status: "pass", summary: "no folder stopped answering in this window" });
     expect(printed.checks.map((check) => [check.name, check.status])).toEqual([
-      ["pings", "pass"], ["turns", "pass"], ["freezes", "pass"], ["sign-ins", "pass"], ["left running", "pass"], ["nudges", "not measured"], ["reply speed", "not measured"],
+      ["pings", "pass"], ["turns", "pass"], ["freezes", "pass"], ["sign-ins", "pass"], ["left running", "pass"], ["nudges", "not measured"], ["folders", "pass"], ["reply speed", "not measured"],
     ]);
   });
 
