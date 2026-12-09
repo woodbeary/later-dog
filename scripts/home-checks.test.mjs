@@ -142,6 +142,36 @@ describe("nudges", () => {
   });
 });
 
+describe("folders", () => {
+  const FOLDER = "/data/.laterdog/workspaces/77440634-d651-4c72-baec-1b01f9136d32";
+  const dog = { botId: "77440634-d651-4c72-baec-1b01f9136d32" };
+  const trouble = (msAgo, detail = "lstat ETIMEDOUT after 10 s") => entry("folder.trouble", msAgo, { folder: FOLDER, trouble: "down", detail }, dog);
+  const answers = (msAgo, downSeconds, tries = 8) => entry("folder.answers", msAgo, { folder: FOLDER, trouble: "down", downSeconds, tries }, dog);
+
+  it("fails on the Dec 7 outage: Interpreter's folder answered again only after 82 min", () => {
+    const result = check([trouble(minutes(90)), answers(minutes(8), 4934)], "folders");
+    expect(result.status).toBe("fail");
+    expect(result.summary).toBe("1 out of reach 10 min or more");
+    expect(result.evidence).toEqual([
+      "rule: no dog's folder out of reach 10 min or more",
+      `2026-12-09T06:52:00Z  ${FOLDER}  answered again after 82 min  down  dog 77440634`,
+    ]);
+  });
+
+  it("fails on a folder still not answering after 10 min, and passes short troubles", () => {
+    expect(check([trouble(minutes(12))], "folders")).toMatchObject({ status: "fail", summary: "1 still not answering" });
+    expect(check([trouble(minutes(5))], "folders").status).toBe("pass");
+    expect(check([trouble(minutes(30)), answers(minutes(29), 60, 2)], "folders")).toMatchObject({ status: "pass", summary: "1 time a folder stopped answering, each back within 10 min (no dog's folder out of reach 10 min or more)" });
+  });
+
+  it("fails when the guard stopped rechecking a folder that had been out of reach 10 min", () => {
+    const unwatched = entry("folder.unwatched", minutes(20), { folder: FOLDER, trouble: "down", downSeconds: 900, computer: "asleep" }, dog);
+    const result = check([trouble(minutes(35)), unwatched], "folders");
+    expect(result.status).toBe("fail");
+    expect(result.evidence).toContain(`2026-12-09T06:40:00Z  ${FOLDER}  out of reach 15 min, then no longer rechecked: its computer is asleep  down  dog 77440634`);
+  });
+});
+
 describe("what is not measured yet", () => {
   it("says no nudge entries is not a count of zero", () => {
     expect(check([], "nudges")).toMatchObject({ status: "not measured" });
@@ -161,6 +191,6 @@ describe("printing the checks", () => {
     expect(lines).toContain("FAIL  turns         1 failed reply");
     expect(lines).toContain("PASS  pings         no pings to send in this window");
     expect(lines.find((line) => line.startsWith("----  nudges"))).toBeTruthy();
-    expect(lines.at(-1)).toBe("1 of 7 checks failed: turns");
+    expect(lines.at(-1)).toBe("1 of 8 checks failed: turns");
   });
 });
