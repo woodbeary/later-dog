@@ -842,6 +842,7 @@ import { ENDED_REQUEST, endedRequestIds } from "./laterdog/request-fences.ts";
 import { createdDogModel } from "./laterdog/created-dog-model.ts";
 import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
+import { pingReach } from "./laterdog/ping-reach.ts";
 import { cloudEmailDelivery } from "./laterdog/email-me.ts";
 import { cloudGoogleConnection } from "./laterdog/google-shared.ts";
 import { CONNECT_MAC, macOffline, withConnectMac } from "./laterdog/connect-mac.ts";
@@ -14996,6 +14997,7 @@ function configStatus() {
       learnedWaiting: listPendingLearned().length,
     },
     managedPolicy: managedPolicy.summary(),
+    ...pingReach(phonePush),
     ...(CLOUD_HOME ? { cloudHome: true } : {}),
     ...damagedDataStatus(),
     language: cfg.language ?? "",
