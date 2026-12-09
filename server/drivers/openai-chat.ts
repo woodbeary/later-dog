@@ -503,7 +503,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let ok = false;
       let stopReason: string | null = null;
       let failure: string | undefined;
-      let toolFailed = false;
+      let failureUnresolved = false;
       const denials: string[] = [];
       const seenCalls = new Set<string>();
       let nudged = false;
@@ -612,7 +612,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               messages.push({ role: "assistant", content: completion.text }, { role: "user", content: NUDGE_ANNOUNCED_ACTION });
               continue;
             }
-            if (toolFailed) {
+            if (failureUnresolved || denials.length) {
               stopReason = "tool_error";
               throw new ChatProtocolError("Some steps didn't work or weren't allowed, so check them before relying on this answer.");
             }
@@ -635,6 +635,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             ...(completion.protocolReasoningDetails.length ? { reasoning_details: completion.protocolReasoningDetails } : {}),
           });
           const screenshotParts: ChatContentPart[] = [];
+          let roundFailed = false;
+          let roundWorked = false;
           for (const call of completion.toolCalls) {
             abort.signal.throwIfAborted();
             let result: ChatToolResult;
@@ -708,12 +710,14 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             const text = safeText(result.text);
             const output = preview({ ok: result.ok, result: text });
             emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });
-            if (!result.ok) toolFailed = true;
+            if (result.ok) roundWorked = true;
+            else roundFailed = true;
             messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: result.ok, result: text }) });
             screenshotParts.push(...chatToolImages(call.id, result.images));
             abort.signal.throwIfAborted();
             if (fatal) throw fatal;
           }
+          failureUnresolved = roundFailed || (failureUnresolved && !roundWorked);
           if (screenshotParts.length) {
             retireScreenshots(messages);
             retainImages = chatImageBudget();

@@ -136,6 +136,10 @@ describe("accounts on CloudHome", () => {
   it.each(["wrangler.jsonc", "wrangler.test.json"])("moves no account in %s until a deploy names one", (name) => {
     expect(config(name).vars.CLOUD_HOME_ACCOUNTS).toBe("");
   });
+
+  it.each(["wrangler.jsonc", "wrangler.test.json", "wrangler.production.json"])("moves no home to a new object in %s until a deploy names it", (name) => {
+    expect(config(name).vars.HOME_GENERATIONS).toBe("");
+  });
 });
 
 describe("CloudHome images", () => {

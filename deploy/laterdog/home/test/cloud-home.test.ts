@@ -9,6 +9,7 @@ const { CloudHomeHost, CloudHomeHostLarge, STOP_GRACE_MS } = await import("../sr
 const { CloudHome } = await import("../src/cloud-home.ts");
 const { default: worker, HomesApi } = await import("../src/index.ts");
 const { homeIdentity } = await import("../src/identity.ts");
+const { cloudHomeName, frontGeneration, homeGenerations } = await import("../src/home-generations.ts");
 
 const OWNER = "owner-account";
 const SECRET = "test-home-secret";
@@ -60,6 +61,7 @@ function cloud({ cloudAccounts = "", largeAccounts = "", alwaysOn = "" } = {}) {
     LARGE_HOME_ACCOUNTS: largeAccounts,
     CLOUD_HOME_ACCOUNTS: cloudAccounts,
     ALWAYS_ON_ACCOUNTS: alwaysOn,
+    HOME_GENERATIONS: "",
     HOMES,
     HOMES_LARGE,
     CLOUD_HOMES,
@@ -482,3 +484,157 @@ describe("handing a home over from its old computer", () => {
     expect((await visit(owner)).status).toBe(404);
   });
 });
+
+describe("moving a home to a new object near its person", () => {
+  const from = (request: Request, colo: string) => Object.defineProperty(request, "cf", { value: { colo } });
+
+  async function onCloudHome() {
+    const setup = cloud({ cloudAccounts: OWNER, largeAccounts: OWNER, alwaysOn: OWNER });
+    const owner = await machineOf(OWNER);
+    await setup.api.open(OWNER);
+    await setup.settle();
+    expect(setup.CLOUD_HOMES.machine(owner).running).toBe(true);
+    const generation = (n: number) => setup.homeOf(setup.CLOUD_HOMES, cloudHomeName(owner, n));
+    const machineOfGeneration = (n: number) => setup.CLOUD_HOMES.machine(cloudHomeName(owner, n));
+    const visitFrom = (colo: string) => worker.fetch(from(new Request(`https://${owner}${SUFFIX}/api/bots`, { headers: OWNER_HEADERS }), colo), setup.env as never);
+    return { ...setup, owner, generation, machineOfGeneration, visitFrom };
+  }
+
+  it("reads each account's generations, and changes nothing for an account the setting does not name", () => {
+    const env = { CLOUD_HOME_ACCOUNTS: "a,b,c,d,e,f,g", HOME_GENERATIONS: JSON.stringify({ a: [0, 1], b: [1, 0], c: [], d: [1, 1], e: [-1], f: "1", g: [0, 2.5] }) };
+    expect(homeGenerations(env, "a")).toEqual([0, 1]);
+    expect(frontGeneration(env, "a")).toBe(1);
+    expect(frontGeneration(env, "b")).toBe(0);
+    for (const account of ["c", "d", "e", "f", "g", "unlisted"]) expect(homeGenerations(env, account)).toEqual([0]);
+    expect(homeGenerations({ CLOUD_HOME_ACCOUNTS: "a", HOME_GENERATIONS: "{not json" }, "a")).toEqual([0]);
+    expect(homeGenerations({ CLOUD_HOME_ACCOUNTS: "a" }, "a")).toEqual([0]);
+    expect(homeGenerations({ CLOUD_HOME_ACCOUNTS: "*", HOME_GENERATIONS: JSON.stringify({ a: [0, 1] }) }, "a")).toEqual([0]);
+    expect(cloudHomeName("m", 0)).toBe("m");
+    expect(cloudHomeName("m", 2)).toBe("m/generation-2");
+  });
+
+  it("creates the new object where its person's request entered, and serves from the former one while the person is here", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    person({ present: true });
+    expect((await setup.visitFrom("LAX")).status).toBe(200);
+    await setup.settle();
+    expect(setup.CLOUD_HOMES.hints.get(setup.CLOUD_HOMES.idFromName(cloudHomeName(setup.owner, 1)).toString())).toBeNull();
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(0).running).toBe(true);
+    expect(setup.machineOfGeneration(0).signals).toBe(0);
+    expect(setup.machineOfGeneration(1).running).toBe(false);
+  });
+
+  it("routes a caller that is not on the coast to the generation the home is leaving, so only the coast creates the new one", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    expect((await setup.visitFrom("DFW")).status).toBe(200);
+    await setup.api.summary(OWNER);
+    await setup.settle();
+    expect(setup.CLOUD_HOMES.hints.has(setup.CLOUD_HOMES.idFromName(cloudHomeName(setup.owner, 1)).toString())).toBe(false);
+    expect(setup.machineOfGeneration(0).running).toBe(true);
+  });
+
+  it("takes the home over once its person is away, after the former object saved and stopped, and only one computer ever runs", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    person({ present: true });
+    await setup.visitFrom("LAX");
+    await setup.settle();
+    person({ present: false });
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(0).signals).toBe(1);
+    expect(setup.machineOfGeneration(1).running).toBe(false);
+    setup.machineOfGeneration(0).exit?.();
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).running).toBe(true);
+    expect(setup.machineOfGeneration(1).started).toMatchObject({ instance: "standard-4" });
+    expect(await setup.generation(0).standing()).toBe("released");
+    expect(await setup.generation(1).standing()).toBe("holding");
+    expect(world.overlaps).toEqual([]);
+  });
+
+  it("goes back to the former object when the setting puts it last again, which keeps the way back", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    await setup.visitFrom("LAX");
+    person({ present: false });
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    setup.machineOfGeneration(0).exit?.();
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).running).toBe(true);
+
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [1, 0] });
+    await setup.generation(1).keepUp();
+    await setup.generation(0).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).signals).toBe(1);
+    setup.machineOfGeneration(1).exit?.();
+    await setup.generation(0).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(0).running).toBe(true);
+    expect(await setup.generation(0).standing()).toBe("holding");
+    expect(await setup.generation(1).standing()).toBe("released");
+    expect(world.overlaps).toEqual([]);
+  });
+
+  it("remembers which object it handed the home to, so taking the setting away never starts a second computer", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    await setup.visitFrom("LAX");
+    person({ present: false });
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    setup.machineOfGeneration(0).exit?.();
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).running).toBe(true);
+
+    setup.env.HOME_GENERATIONS = "";
+    person({ present: true });
+    await setup.generation(0).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(0).running).toBe(false);
+    expect(setup.machineOfGeneration(1).signals).toBe(0);
+    person({ present: false });
+    await setup.generation(0).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).signals).toBe(1);
+    setup.machineOfGeneration(1).exit?.();
+    await setup.generation(0).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(0).running).toBe(true);
+    expect(world.overlaps).toEqual([]);
+  });
+
+  it("stops the moved home wherever it went before an old class starts, when the account leaves CloudHome", async () => {
+    const setup = await onCloudHome();
+    setup.env.HOME_GENERATIONS = JSON.stringify({ [OWNER]: [0, 1] });
+    await setup.visitFrom("LAX");
+    person({ present: false });
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    setup.machineOfGeneration(0).exit?.();
+    await setup.generation(1).keepUp();
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).running).toBe(true);
+
+    setup.env.CLOUD_HOME_ACCOUNTS = "";
+    await setup.visitFrom("LAX");
+    await setup.settle();
+    expect(setup.machineOfGeneration(1).signals).toBe(1);
+    expect(setup.HOMES_LARGE.machine(setup.owner).running).toBe(false);
+    setup.machineOfGeneration(1).exit?.();
+    await setup.visitFrom("LAX");
+    await setup.settle();
+    expect(setup.HOMES_LARGE.machine(setup.owner).running).toBe(true);
+    expect(world.overlaps).toEqual([]);
+  });
+});
+

@@ -31,11 +31,11 @@ describe("reading a JSON lines file another process may still be writing", () =>
     }
   });
 
-  it("is how every server test reads a JSON lines file", () => {
+  it("is how every server test and test fixture reads a JSON lines file", () => {
     const root = join(import.meta.dirname, "..", "..");
     const tests = execFileSync("git", ["ls-files", "--", "server"], { cwd: root, encoding: "utf8" })
       .split("\n")
-      .filter((file) => file.endsWith(".test.ts"));
+      .filter((file) => file.endsWith(".test.ts") || (file.startsWith("server/testing/") && file.endsWith(".ts")));
     expect(tests.length).toBeGreaterThan(100);
     expect(tests.filter((file) => HAND_ROLLED_READ.test(readFileSync(join(root, file), "utf8")))).toEqual([]);
   });
