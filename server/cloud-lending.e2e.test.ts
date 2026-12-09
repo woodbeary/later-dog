@@ -99,6 +99,8 @@ beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "laterdog-cloud-lending-"));
   const dataDir = join(home, ".laterdog");
   mkdirSync(dataDir, { recursive: true });
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "fixture-access-token", refreshToken: "fixture-refresh-token", expiresAt: Date.now() + 365 * 24 * 3_600_000 } }), { mode: 0o600 });
   mkdirSync(spawnsDir(), { recursive: true });
   const cli = join(home, "fixture-claude.mjs");
   writeFileSync(cli, `#!/usr/bin/env node
