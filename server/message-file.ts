@@ -314,6 +314,12 @@ export function mimeFor(path: string): string {
     case ".odt": return "application/vnd.oasis.opendocument.text";
     case ".ods": return "application/vnd.oasis.opendocument.spreadsheet";
     case ".odp": return "application/vnd.oasis.opendocument.presentation";
+    case ".zip": return "application/zip";
+    case ".7z": return "application/x-7z-compressed";
+    case ".rar": return "application/vnd.rar";
+    case ".tar": return "application/x-tar";
+    case ".gz":
+    case ".tgz": return "application/gzip";
     default: return "application/octet-stream";
   }
 }

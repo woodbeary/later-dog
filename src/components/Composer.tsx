@@ -48,7 +48,7 @@ import {
   clipboardImageFiles,
   composeMessage,
   fileAttachmentFromFile,
-  FILE_MAX_BYTES,
+  PASTED_TEXT_MAX_BYTES,
   composerShouldRefocus,
   composerTakesFocusOnOpen,
   imageAttachmentFromFile,
@@ -806,8 +806,8 @@ export function Composer({
     e.preventDefault();
     const name = pastedTextFileName(attachments);
     const attachment = pasteAttachment(pasted, name);
-    if (attachment.size > FILE_MAX_BYTES) {
-      dispatch({ type: "reportError", error: null, pane: errorPane, line: "Pasted text is bigger than 25 MB." });
+    if (attachment.size > PASTED_TEXT_MAX_BYTES) {
+      dispatch({ type: "reportError", error: null, pane: errorPane, line: `Pasted text is bigger than ${PASTED_TEXT_MAX_BYTES / 1024 / 1024} MB.` });
       return;
     }
     const start = e.currentTarget.selectionStart;
