@@ -2795,6 +2795,63 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
   }, 20_000);
 
+  it("a stop ends as interrupted even after an earlier turn error", async () => {
+    process.env.FAKE_CODEX_REVIEW_EVENTS = JSON.stringify([
+      { method: "error", params: { threadId: "codex-thread-1", turnId: "turn-1", willRetry: false, error: { message: "The search tool could not reach its server." } } },
+    ]);
+    await create({ mode: "approval" });
+    await instance.adapter.sendTurn({ threadId: "t-codex-stop-after-error", text: "one" });
+    await recorder.until((e) => e.type === "request.opened");
+    expect(recorder.events.filter((e) => e.type === "runtime.error")).toHaveLength(1);
+
+    await instance.adapter.interruptTurn("t-codex-stop-after-error");
+    await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
+    expect(recorder.events.filter((e) => e.type === "runtime.error")).toHaveLength(1);
+  }, 20_000);
+
+  it("a stop while the turn waits to send its prompt ends as interrupted, without an error", async () => {
+    let openFence = () => {};
+    const toolFence = new Promise<void>((resolve) => { openFence = resolve; });
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-codex-stop-fenced", text: "one", toolFence });
+    await recorder.until((e) => e.type === "session.started");
+
+    const stopping = instance.adapter.interruptTurn("t-codex-stop-fenced");
+    openFence();
+    await stopping;
+    await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ turnId, ok: false, stopReason: "interrupted" });
+    expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+  }, 20_000);
+
+  it("tells of helpers the person's stop ended as a notice, not an error", async () => {
+    process.env.FAKE_CODEX_REVIEW_EVENTS = JSON.stringify([
+      { method: "item/completed", params: { threadId: "codex-thread-1", turnId: "turn-1", item: { id: "spawn", type: "collabAgentToolCall", tool: "spawnAgent", status: "completed", receiverThreadIds: ["helper-a", "helper-b"], agentsStates: { "helper-a": { status: "running" }, "helper-b": { status: "running" } } } } },
+    ]);
+    await create({ mode: "approval" });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-codex-stop-helpers", text: "Delegate then wait" });
+    await recorder.until((e) => e.type === "request.opened");
+    expect(recorder.events.filter((e) => e.type === "helper.updated" && e.helper.state === "running")).toHaveLength(2);
+
+    await instance.adapter.interruptTurn("t-codex-stop-helpers");
+    await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ turnId, ok: false, stopReason: "interrupted" });
+    expect(recorder.events.filter((e) => e.type === "helper.updated" && e.helper.state === "stopped")).toHaveLength(2);
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", turnId, message: "2 helpers stopped when this turn ended." }));
+    expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+  }, 20_000);
+
+  it("keeps helpers a failed turn ended as an error", async () => {
+    process.env.FAKE_CODEX_REVIEW_EVENTS = JSON.stringify([
+      { method: "item/completed", params: { threadId: "codex-thread-1", turnId: "turn-1", item: { id: "spawn", type: "collabAgentToolCall", tool: "spawnAgent", status: "completed", receiverThreadIds: ["helper-a"], agentsStates: { "helper-a": { status: "running" } } } } },
+      { method: "turn/completed", params: { threadId: "codex-thread-1", turn: { id: "turn-1", status: "failed", error: { message: "The model stream ended early." } } } },
+    ]);
+    await create({ mode: "approval" });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-codex-failed-helpers", text: "Delegate then fail" });
+    await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ turnId, ok: false });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", turnId, message: "A helper stopped when this turn ended." }));
+    expect(recorder.events.some((e) => e.type === "runtime.notice" && e.message.includes("helper"))).toBe(false);
+  }, 20_000);
+
   it("escalates to a kill when the server ignores turn/interrupt, still without the signal error", async () => {
     process.env.FAKE_CODEX_DUMP = join(scratch, "codex-interrupt-silent.json");
     process.env.FAKE_CODEX_INTERRUPT_SILENT = "1";

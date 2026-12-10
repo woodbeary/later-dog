@@ -119,7 +119,7 @@ describe("independent bot tasks through the isolated control surface", () => {
       botId: peer.id,
       botName: "Mailbox Peer",
       outcome: "queued",
-      detail: "sent to Mailbox Peer's conversation; it runs after anything still running there",
+      detail: "Mailbox Peer is waiting on the person in its chat; it gets this as soon as that is answered, and its reply comes back to you",
       requestId: expect.any(String),
       threadId: expect.any(String),
     }]);
@@ -161,6 +161,42 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect((await control(["wait", "--bot", peer.id, "--timeout", "15"])).status).toBe("settled");
     await control(["messages", "--bot", peer.id, "--limit", "10"]);
     await control(["messages", "--bot", chief.id, "--limit", "15"]);
+  }, 60_000);
+
+  it("starts coordinated work at once in a peer's idle chat while another of its chats waits on the person", async () => {
+    const chief = (await tool("create_bot", { name: "Mailbox Chief", instance_id: "claude", model: models[0] })).bot;
+    const peer = (await tool("create_bot", { name: "Mailbox Peer", instance_id: "claude", model: models[1] })).bot;
+    expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } })).status).toBe(200);
+    const side = (await api("POST", `/api/bots/${peer.id}/tasks`, { title: "Side question" }, true)).body.task.threadId;
+    await api("PATCH", `/api/bots/${peer.id}/tasks/${side}`, { approvalMode: "ask" });
+    await control(["send", "--bot", peer.id, "--task", side, "--text", "Hold this side check until I approve it."]);
+    const answers = await permission(models[1], "side-approval");
+    const peerTask = async (threadId: string) => (await api("GET", "/api/bots")).body.bots.find((bot: any) => bot.id === peer.id)
+      .tasks.find((task: any) => task.threadId === threadId);
+    await expect.poll(async () => (await peerTask(side))?.activity).toBe("waiting-on-you");
+    expect((await api("POST", `/api/bots/${peer.id}/tasks/${peer.activeTaskId}`, undefined, true)).status).toBe(200);
+    expect((await peerTask(peer.activeTaskId))?.busy).toBe(false);
+    await control(["send", "--bot", chief.id, "--text", "Ask the reviewer to check the release notes, then return the result here."]);
+    const token = agentsToken((await dump(models[0])).mcpConfig.mcpServers.agents);
+    const sent = await internal(token, "POST", "/api/internal/coordinate-bots", {
+      botIds: [peer.id], message: "MAILBOX_REVIEW: check the release notes.",
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.receipts).toEqual([{
+      botId: peer.id,
+      botName: "Mailbox Peer",
+      outcome: "started",
+      detail: "Mailbox Peer started on it now",
+      requestId: expect.any(String),
+      threadId: peer.activeTaskId,
+    }]);
+    const node = JSON.parse(readFileSync(join(session.info.dataDir, "room-handoffs.json"), "utf8"))
+      .find((entry: any) => entry.id === sent.body.receipts[0].requestId);
+    expect(node).toMatchObject({ status: "running", threadId: peer.activeTaskId });
+    expect(node.joined).toBeUndefined();
+    expect((await peerTask(side))?.activity).toBe("waiting-on-you");
+    expect(answers).toEqual([]);
+    evidence.push({ startedWhileAnotherChatWaits: true, side, target: peer.activeTaskId });
   }, 60_000);
 
   it("replaces the final worked thread with blank context but refuses to delete it while running", async () => {

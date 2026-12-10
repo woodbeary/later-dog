@@ -2579,18 +2579,40 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(readFileSync(prompts, "utf8")).not.toContain("Your background helpers have finished");
   });
 
-  it.each(["stop", "cap"])("reports stopped helpers after %s", async (reason) => {
+  it.each([
+    ["the person's stop", "stop", "runtime.notice", []],
+    ["the helper time limit", "cap", "runtime.error", ["Your helpers reached their time limit and are being stopped.", "2 helpers stopped when this turn ended."]],
+  ] as const)("reports helpers stopped by %s", async (_label, reason, kind, errors) => {
     await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), ...(reason === "cap" ? { LATERDOG_HELPERS_MAX_MS: "1000" } : {}) });
     await instance.adapter.sendTurn({ threadId: "t-stop-puppies", text: "Check these notes" });
     await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.text.includes("working now"));
     if (reason === "stop") await instance.adapter.interruptTurn("t-stop-puppies");
-    await recorder.until(e => e.type === "turn.completed");
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
     expect(recorder.events.filter(e => e.type === "helper.updated" && e.helper.state === "stopped")).toHaveLength(2);
-    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when this turn ended." }));
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: kind, message: "2 helpers stopped when this turn ended." }));
+    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual(errors);
     const ended = recorder.events.findIndex(e => e.type === "turn.completed");
     const nativeStates = new Map(recorder.events.slice(0, ended).flatMap(e => e.type === "native.observed" && e.observation.kind === "actor" && e.observation.actor.kind !== "parent" ? [[e.observation.actor.id, e.observation.actor.state] as const] : []));
     expect(nativeStates.size).toBeGreaterThan(1);
     expect([...nativeStates.values()]).toEqual(Array(nativeStates.size).fill("stopped"));
+  });
+
+  it("tells of helpers stopped when the person stops a turn on a warm engine as a notice, and writes no error", async () => {
+    const gate = join(scratch, "warm-stop-helpers-finish");
+    const starts = join(scratch, "warm-stop-starts.txt");
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: gate, FAKE_CLAUDE_PUPPIES_STAGGER_MS: "10", FAKE_CLAUDE_STARTS: starts });
+    const first = await instance.adapter.sendTurn({ threadId: "t-warm-stop-puppies", text: "Check these notes" });
+    await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.text.includes("working now"));
+    writeFileSync(gate, "done");
+    expect(await recorder.until(e => e.type === "turn.completed" && e.turnId === first.turnId)).toMatchObject({ ok: true });
+    rmSync(gate);
+    const second = await instance.adapter.sendTurn({ threadId: "t-warm-stop-puppies", text: "Check them again" });
+    await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.turnId === second.turnId && e.text.includes("working now"));
+    expect(readFileSync(starts, "utf8").trim().split("\n")).toHaveLength(1);
+    await instance.adapter.interruptTurn("t-warm-stop-puppies");
+    expect(await recorder.until(e => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: false, stopReason: "interrupted" });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", turnId: second.turnId, message: "2 helpers stopped when this turn ended." }));
+    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
   });
 
   it("keeps a chat off the pool for a while once its pool engine is closed under it while its helpers work", async () => {

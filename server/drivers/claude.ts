@@ -96,7 +96,7 @@ import { agentsServerLaunch } from "../laterdog/tool-loading.ts";
 import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
-import { helpersStoppedLine } from "../laterdog/helpers-stopped.ts";
+import { helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
 import { claudeApiErrorFrame } from "../laterdog/claude-api-error.ts";
 import { APPROVAL_REVIEW_MODEL } from "../laterdog/dog-writer.ts";
 import { RESUME_REJECTED } from "../../shared/resume-pickup.ts";
@@ -487,6 +487,7 @@ interface Ask {
 }
 type AskBehavior = "allow" | "deny" | "answer";
 type AskResolutionSource = "user" | "timeout" | "system";
+type StopCause = "asked" | "helper limit";
 
 const DENY_TIMEOUT_NOTE =
   "later.dog: nobody answered this permission request in time. Skip this action and finish what you can without it.";
@@ -1089,7 +1090,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (helpRead) await helpRead.done;
     };
     const listeners = new Set<RuntimeEventListener>();
-    const active = new Map<string, { stop: () => void; turnId: string; broker?: Awaited<ReturnType<typeof createPermissionBroker>> }>();
+    const active = new Map<string, { stop: (cause?: StopCause) => void; turnId: string; broker?: Awaited<ReturnType<typeof createPermissionBroker>> }>();
     const workFolders = new Map<string, string>();
 
     interface Session {
@@ -1143,6 +1144,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       helperTimer: ReturnType<typeof setTimeout> | null;
       repliedSinceResult: boolean;
       closing: boolean;
+      stopAsked?: boolean;
       stderr: string;
       costTotal: number | null | undefined;
       finishClose?: () => Promise<void>;
@@ -1573,7 +1575,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           live.helpers.beginTurn();
           live.helperTurnId = turnId;
           live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Map(), deferred: null, continuationGrace: null, continuationSilence: null, ...retriedTurn };
-          active.set(threadId, { stop: () => {
+          active.set(threadId, { stop: (cause: StopCause = "asked") => {
+            if (cause === "asked") live.stopAsked = true;
             if (live.turn) live.turn.stopRequested = true;
             closeSession(threadId, "interrupted");
             retry.cancelled = true;
@@ -1931,7 +1934,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   if (!session.helpers.running()) return;
                   emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: "Your helpers reached their time limit and are being stopped." });
                   const runningTurn = active.get(threadId);
-                  if (runningTurn) runningTurn.stop();
+                  if (runningTurn) runningTurn.stop("helper limit");
                   else { closeSession(threadId, "helper time limit"); stopSession(session); }
                 }, helperMaxMs);
                 session.helperTimer.unref?.();
@@ -2291,9 +2294,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.helperTimer) clearTimeout(session.helperTimer);
         session.helperTimer = null;
         const lostWhy = botId ? poolLossCause(botId, threadId) : null;
-        const stoppedLine = helpersStoppedLine(session.helpers.stopAll(), lostWhy === null ? undefined : whenPoolLost(lostWhy));
+        const helpersStopped = helpersStoppedEvent(session.helpers.stopAll(), session.stopAsked === true && lostWhy === null, lostWhy === null ? undefined : whenPoolLost(lostWhy));
         session.nativeActivity.stopAll();
-        if (stoppedLine) emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: stoppedLine });
+        if (helpersStopped) emit({ ...base(threadId, currentTurnId()), ...helpersStopped });
         if (session.turn?.stopRequested && !session.turn.settled) {
           settle(false, "interrupted");
         } else if (session.turn?.freshSignIn && !session.turn.settled && !(retryState.get(threadId)?.cancelled)) {
@@ -2516,7 +2519,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         armIdle(threadId);
         return { turnId };
       }
-      const stop = () => {
+      const stop = (cause: StopCause = "asked") => {
+        if (cause === "asked") session.stopAsked = true;
         if (session.turn) session.turn.stopRequested = true;
         closeSession(threadId, "interrupted");
         retry.cancelled = true;

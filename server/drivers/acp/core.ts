@@ -1140,7 +1140,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           session.dead = true;
           warmEngines.forget(session);
           const current = session.current;
-          if (current) {
+          if (current?.state.stopped) {
+            settle(threadId, session, true, "cancelled");
+          } else if (current) {
             emit({
               ...base(threadId, current.turnId),
               type: "runtime.error",
@@ -1708,13 +1710,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               }
               const limit = needsAuth || accountError ? null
                 : support.usageLimit?.({ message, code: (e as any)?.code, data: (e as any)?.data }) ?? null;
-              emit({
-                ...base(threadId, turnId),
-                type: "runtime.error",
-                message: accountError ? support.describeAccountError?.(code, cliTurn.model) ?? message : message,
-                ...(needsAuth ? { setup: true } : {}),
-                ...(limit ? { terminal: true, quota: limit } : {}),
-              });
+              if (!state.stopped) {
+                emit({
+                  ...base(threadId, turnId),
+                  type: "runtime.error",
+                  message: accountError ? support.describeAccountError?.(code, cliTurn.model) ?? message : message,
+                  ...(needsAuth ? { setup: true } : {}),
+                  ...(limit ? { terminal: true, quota: limit } : {}),
+                });
+              }
               if (!needsAuth && !accountError && ((e as any)?.acpPromptStall === true || (e as any)?.acpSessionFailure === true
                   || code === "upstream_outage") && session.child.exitCode === null && !session.closing) {
                 closeSession(threadId, (e as any)?.acpPromptStall === true ? "prompt-stall" : "rpc-failure");
@@ -1723,7 +1727,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               } else if (staleProcess && !state.promptSent && session.child.exitCode === null && !session.closing) {
                 closeSession(threadId, "stale-models");
               }
-              settle(threadId, session, false, needsAuth ? "auth_required" : "rpc_error");
+              if (state.stopped) settle(threadId, session, true, "cancelled");
+              else settle(threadId, session, false, needsAuth ? "auth_required" : "rpc_error");
             }
           }
         })();

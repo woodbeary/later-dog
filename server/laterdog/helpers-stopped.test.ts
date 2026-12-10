@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { helpersStoppedLine } from "./helpers-stopped.ts";
+import { helpersStoppedEvent, helpersStoppedLine } from "./helpers-stopped.ts";
 
 describe("what stopped with the turn", () => {
   it.each([
@@ -16,5 +16,24 @@ describe("what stopped with the turn", () => {
 
   it("says what ended them when it was not the turn", () => {
     expect(helpersStoppedLine({ helpers: 1, commands: 1 }, "when its engine stopped")).toBe("A helper and a command running in the background stopped when its engine stopped.");
+  });
+
+  it("tells of helpers a requested stop ended as a notice, not a failure", () => {
+    expect(helpersStoppedEvent({ helpers: 2, commands: 0 }, true)).toEqual({ type: "runtime.notice", message: "2 helpers stopped when this turn ended." });
+  });
+
+  it("keeps helpers ended without a requested stop as an error", () => {
+    expect(helpersStoppedEvent({ helpers: 2, commands: 0 }, false)).toEqual({ type: "runtime.error", message: "2 helpers stopped when this turn ended." });
+  });
+
+  it.each([true, false])("says nothing when nothing was running (stop requested: %s)", (asked) => {
+    expect(helpersStoppedEvent({ helpers: 0, commands: 0 }, asked)).toBeNull();
+  });
+
+  it("passes on what ended them", () => {
+    expect(helpersStoppedEvent({ helpers: 1, commands: 1 }, false, "when its engine stopped")).toEqual({
+      type: "runtime.error",
+      message: "A helper and a command running in the background stopped when its engine stopped.",
+    });
   });
 });
