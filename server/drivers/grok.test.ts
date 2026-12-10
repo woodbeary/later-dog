@@ -9,6 +9,7 @@ import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { GrokDriver } from "./grok.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { newestOfLine } from "../../src/lib/model-lines.ts";
+import { listPriceFor } from "../model-prices.ts";
 
 const SSE_BODY = (text: string) =>
   [
@@ -222,7 +223,6 @@ it("grok offers every current xAI release newest first and keeps the older rows 
       { id: "grok-4.6", label: "Grok 4.6", contextWindow: 500_000 },
       { id: "grok-4.5", label: "Grok 4.5", contextWindow: 500_000 },
       { id: "grok-4.3", label: "Grok 4.3", contextWindow: 1_000_000 },
-      { id: "grok-build-0.1", label: "Grok Build 0.1", contextWindow: 256_000 },
       { id: "grok-4", label: "Grok 4" },
       { id: "grok-4-fast", label: "Grok 4 Fast" },
       { id: "grok-3-mini", label: "Grok 3 Mini" },
@@ -230,7 +230,7 @@ it("grok offers every current xAI release newest first and keeps the older rows 
   });
 });
 
-it("grok offers every model the bundled catalog lists as current for xAI except the March 4.20 releases, each with the catalog's context size", () => {
+it("grok offers every model the bundled catalog lists as current for xAI except the 4.20 releases later ones replace and Build, which xAI no longer lists, each with the catalog's context size", () => {
   const snapshot = JSON.parse(readFileSync(join(import.meta.dirname, "..", "model-catalog", "models-dev.snapshot.json"), "utf8")) as {
     providers: Record<string, { models: Record<string, { limit?: { context?: number } }> }>;
   };
@@ -239,12 +239,16 @@ it("grok offers every model the bundled catalog lists as current for xAI except 
     expect(xai[option.id]?.limit?.context, option.id).toBe(option.contextWindow);
   }
   expect(Object.keys(xai).filter((id) => !GrokDriver.models.options.some((row) => row.id === id)).sort())
-    .toEqual(["grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning"]);
+    .toEqual(["grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning", "grok-build-0.1"]);
 });
 
 it("grok's newest release leads its line in the model menu", () => {
   const newest = newestOfLine(GrokDriver.models.options, (option) => option.label);
-  expect(GrokDriver.models.options.filter(newest).map((option) => option.id)).toEqual(["grok-4.7", "grok-build-0.1"]);
+  expect(GrokDriver.models.options.filter(newest).map((option) => option.id)).toEqual(["grok-4.7"]);
+});
+
+it("grok has a list price for each current xAI release it offers", () => {
+  for (const id of ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3"]) expect(listPriceFor(id), id).not.toBeNull();
 });
 
 it("grok preserves an explicit tools-off connection and rejects ambiguous flags", () => {
