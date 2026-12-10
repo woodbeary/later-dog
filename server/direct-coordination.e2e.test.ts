@@ -363,11 +363,11 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
 it.each<[string, NodeJS.ProcessEnv]>([
   ["a headless server", {}],
   ["the desktop app", { LATERDOG_TEST_DESKTOP_OWNER_TOKEN: randomBytes(32).toString("base64url") }],
-])("on %s, holds a follow-up sent while the teammate still works and runs it next in the same thread", (_where, env) => fixture(async f => {
+])("on %s, gives a follow-up sent while the teammate still works to the turn it is running, in the same thread", (_where, env) => fixture(async f => {
   expect((await f.api("/.well-known/laterdog/environment", undefined, "GET")).capabilities.selfUpdate)
     .toBe(env.LATERDOG_TEST_DESKTOP_OWNER_TOKEN ? "desktop-managed" : "operator");
   const gate = join(f.session.info.dataDir, "first-request.gate");
-  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented" }, { reply: "Header row added" }] };
+  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented with a header row" }] };
   f.plan[f.chief.id] = { turns: [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } }], reply: "Assigned the build" },
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Also add a header row to that export" } }], reply: "Sent the change" },
@@ -384,34 +384,47 @@ it.each<[string, NodeJS.ProcessEnv]>([
   expect(told(chiefTurns()[1])).not.toContain("Assignments you already sent are still outstanding");
   const [running, followUp] = f.nodes().filter((node: any) => node.botId === f.lead.id);
   expect(followUp.threadId).toBe(running.threadId);
-  expect(sendReceipts(f, f.chief.id)[1]).toMatchObject({ outcome: "queued", threadId: running.threadId });
+  expect(sendReceipts(f, f.chief.id)[1]).toMatchObject({ outcome: "injected", threadId: running.threadId,
+    detail: "Engineering lead got this in the turn it is running now; its reply comes back to you" });
   await new Promise(resolve => setTimeout(resolve, 1_500));
-  expect(f.nodes().find((node: any) => node.id === followUp.id).status).toBe("queued");
-  expect(f.nodes().find((node: any) => node.id === running.id).status).toBe("running");
+  expect(f.nodes().find((node: any) => node.id === followUp.id)).toMatchObject({ status: "running", joined: true });
+  expect(f.nodes().find((node: any) => node.id === running.id)).toMatchObject({ status: "running" });
+  expect(f.nodes().find((node: any) => node.id === running.id).joined).toBeUndefined();
+  const asked = (await f.messages(f.lead.activeTaskId)).filter((message: any) => message.roomRequest?.phase === "request");
+  expect(asked.map((message: any) => message.roomRequest.id)).toEqual([running.id, followUp.id]);
+  expect(asked[1].text).toContain("Also add a header row to that export");
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
   await expect.poll(() => f.nodes().filter((node: any) => node.parentId).every((node: any) => node.status === "completed"), { timeout: 15_000 }).toBe(true);
+  expect(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => node.result))
+    .toEqual(["Export implemented with a header row", "Export implemented with a header row"]);
   const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
-  expect(leadTurns.map((turn: any) => [turn.turnIndex, turn.threadId])).toEqual([[0, f.lead.activeTaskId], [1, f.lead.activeTaskId]]);
+  expect(leadTurns.map((turn: any) => [turn.turnIndex, turn.threadId])).toEqual([[0, f.lead.activeTaskId]]);
   expect((await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id).tasks).toHaveLength(1);
   stream.close();
   expect(stream.frames.some(frame => frame.kind === "bot" && frame.bot?.id === f.lead.id && frame.bot.tasks?.some((task: any) => task.closedBy))).toBe(false);
 }, env), 60_000);
 
-it("runs two assignments to one teammate from one turn in its conversation, one after the other", () => fixture(async f => {
-  f.plan[f.lead.id] = { turns: [{ reply: "Export implemented" }, { reply: "Benchmark finished" }] };
+it("gives a second assignment from the same turn to the teammate inside the turn it started for the first, in its one conversation", () => fixture(async f => {
+  const gate = join(f.session.info.dataDir, "first-assignment.gate");
+  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented and benchmarked" }] };
   f.plan[f.chief.id] = { steps: [
     { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } },
     { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture" } },
   ], reply: "Both assignments are out", resumeReply: "Both came back" };
   await f.start();
+  await expect.poll(() => f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => [node.status, node.joined ?? false]), { timeout: 15_000 })
+    .toEqual([["running", false], ["running", true]]);
+  writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
   const tasks = (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id).tasks;
   expect(tasks).toHaveLength(1);
   const main = f.lead.activeTaskId;
-  expect(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => node.threadId)).toEqual([main, main]);
+  expect(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => [node.threadId, node.status]))
+    .toEqual([[main, "completed"], [main, "completed"]]);
   expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).map((turn: any) => [turn.turnIndex, turn.threadId]))
-    .toEqual([[0, main], [1, main]]);
+    .toEqual([[0, main]]);
+  expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.resumed)).toEqual([false, true]);
   const transcript = (await f.messages(main)).map((message: any) => message.text).filter(Boolean).join("\n");
   expect(transcript).toContain("Implement the CSV export");
   expect(transcript).toContain("Benchmark the exporter");
@@ -481,42 +494,134 @@ it.each<[string, Record<string, unknown>, string]>([
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The suite is green")).toBe(true);
 }), 60_000);
 
-it("runs teammate work after the recipient finishes what it is already doing in its conversation", () => fixture(async f => {
+it("gives teammate work to a recipient inside the turn it is already running and resumes the sender with its reply, without another message from the person", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
   const gate = join(f.session.info.dataDir, "unrelated-work.gate");
-  f.plan[f.lead.id] = { turns: [{ gateFile: gate, progress: "Unrelated work started", reply: "Unrelated work completed" }, { reply: "Coordinated work completed" }] };
+  const reply = "LEAD_FINAL the unrelated task and the CSV export are both done";
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, progress: "Unrelated work started", reply };
   f.save();
   await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
   try {
-    await expect.poll(async () => (await f.messages(f.lead.activeTaskId)).some((m: any) => m.text === "Unrelated work started"), { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
     await f.start();
-    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 8_000 }).toBe("queued");
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 15_000 }).toBe("running");
+    const node = f.nodes().find((n: any) => n.parentId);
+    expect(node).toMatchObject({ joined: true, threadId: f.lead.activeTaskId });
+    await expect.poll(() => sendReceipts(f, f.chief.id).length, { timeout: 15_000 }).toBe(1);
+    expect(sendReceipts(f, f.chief.id)[0]).toMatchObject({ outcome: "injected", requestId: node.id, threadId: f.lead.activeTaskId,
+      detail: "Engineering lead got this in the turn it is running now; its reply comes back to you" });
+    const before = await f.messages(f.lead.activeTaskId);
+    expect(before.some((m: any) => m.tool?.name === "Message from Clive" && m.comm?.direction === "from")).toBe(true);
+    const asked = before.find((m: any) => m.roomRequest?.phase === "request");
+    expect(asked).toMatchObject({ roomRequest: { id: node.id }, from: { botId: f.chief.id }, steered: true });
+    expect(asked.text).toContain("Implement and independently verify the CSV export");
+    expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id)).toEqual([]);
+
     writeFileSync(gate, "go");
-    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 15_000 }).toBe("completed");
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 20_000 }).toBe("completed");
+    expect(f.nodes().find((n: any) => n.parentId).result).toBe(reply);
+    expect((await f.wait()).status).toBe("settled");
+    expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id)).toHaveLength(1);
+    expect((await f.messages(f.lead.activeTaskId)).find((m: any) => m.text === reply).roomRequest).toBeUndefined();
+    const chief = await f.messages(f.chief.activeTaskId);
+    expect(chief.find((m: any) => m.tool?.name === "Engineering lead replied")?.tool.output).toBe(reply);
+    expect(chief.some((m: any) => m.text === "The requested CSV export is implemented and verified")).toBe(true);
+    expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.resumed)).toEqual([false, true]);
+    expect(JSON.stringify(f.evidence().filter((turn: any) => turn.botId === f.chief.id)[1].prompt)).toContain("LEAD_FINAL");
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 60_000);
+
+it("ends a request given inside the recipient's running turn when the person stops the sender, and leaves that turn running", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  const own = "LEAD_OWN my own task is finished";
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: own };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
+  try {
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.start();
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.joined, { timeout: 15_000 }).toBe(true);
+    const requestId = f.nodes().find((n: any) => n.parentId).id;
+    const asked = (await f.messages(f.lead.activeTaskId)).find((m: any) => m.roomRequest?.phase === "request");
+    expect(asked).toMatchObject({ roomRequest: { id: requestId }, steered: true });
+    const busy = async (botId: string) => (await f.api("/api/bots?messages=0", undefined, "GET")).bots.find((b: any) => b.id === botId).busy;
+    await expect.poll(() => busy(f.chief.id), { timeout: 15_000 }).toBe(false);
+    await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.chief.activeTaskId });
+    await expect.poll(() => f.nodes().find((n: any) => n.id === requestId)?.status, { timeout: 10_000 }).toBe("cancelled");
+    expect(await busy(f.lead.id)).toBe(true);
+    expect((await f.messages(f.chief.activeTaskId)).some((m: any) => /is still working/.test(String(m.tool?.name ?? "")))).toBe(false);
+    writeFileSync(gate, "go");
+    await expect.poll(async () => (await f.messages(f.lead.activeTaskId)).some((m: any) => m.text === own), { timeout: 20_000 }).toBe(true);
+    await expect.poll(() => f.evidence().filter((turn: any) => turn.botId === f.lead.id).length, { timeout: 10_000 }).toBe(1);
+    expect(f.nodes().find((n: any) => n.id === requestId)?.status).toBe("cancelled");
+    expect((await f.messages(f.chief.activeTaskId)).some((m: any) => m.tool?.output === own)).toBe(false);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 60_000);
+
+it("keeps the person's queued message ahead of a teammate's request to a busy recipient, and says it is busy", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  f.plan[f.lead.id] = { turns: [
+    { readyFile: ready, gateFile: gate, reply: "Unrelated work completed" },
+    { reply: "PERSON_QUEUED backlog noted" },
+    { reply: "Coordinated work completed" },
+  ] };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
+  try {
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.api(`/api/bots/${f.lead.id}/messages`, { text: "After that, check the backlog", threadId: f.lead.activeTaskId, deliver: "queue" });
+    await f.start();
+    await expect.poll(() => sendReceipts(f, f.chief.id).length, { timeout: 15_000 }).toBe(1);
+    expect(sendReceipts(f, f.chief.id)[0]).toMatchObject({ outcome: "queued",
+      detail: "Engineering lead is busy; it gets this as soon as it can, and its reply comes back to you" });
+    expect(f.nodes().find((n: any) => n.parentId)).toMatchObject({ status: "queued" });
+    expect(f.nodes().find((n: any) => n.parentId).joined).toBeUndefined();
+    writeFileSync(gate, "go");
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 30_000 }).toBe("completed");
     expect((await f.wait()).status).toBe("settled");
     const texts = (await f.messages(f.lead.activeTaskId)).map((m: any) => m.text);
-    expect(texts.indexOf("Unrelated work completed")).toBeLessThan(texts.indexOf("Coordinated work completed"));
+    expect(texts.indexOf("Unrelated work completed")).toBeLessThan(texts.indexOf("PERSON_QUEUED backlog noted"));
+    expect(texts.indexOf("PERSON_QUEUED backlog noted")).toBeLessThan(texts.indexOf("Coordinated work completed"));
+    const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
+    expect(leadTurns).toHaveLength(3);
+    expect(told(leadTurns[1])).toContain("After that, check the backlog");
+    expect(told(leadTurns[1])).not.toContain("Implement and independently verify the CSV export");
+    expect(told(leadTurns[2])).toContain("Implement and independently verify the CSV export");
     expect((await f.messages(f.chief.activeTaskId)).some((m: any) => m.text === "The requested CSV export is implemented and verified")).toBe(true);
   } finally {
     writeFileSync(gate, "go");
   }
-}), 45_000);
+}), 60_000);
 
-it("queues a recipient at capacity, preserving its existing task and resuming only the pinned parent", () => fixture(async f => {
+it("queues a request for a recipient at capacity with another chat, saying it is busy, and resumes only the pinned parent", () => fixture(async f => {
   await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
+  const side = (await f.api(`/api/bots/${f.lead.id}/tasks`, { title: "Side work" })).task.threadId;
   f.plan[f.lead.id] = { turns: [{ delayMs: 2500, reply: "Unrelated work completed" }, { reply: "Coordinated work completed" }] };
   f.save();
-  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
+  await f.cli("send", "--bot", f.lead.id, "--task", side, "--text", "My unrelated task");
+  await f.api(`/api/bots/${f.lead.id}/tasks/${f.lead.activeTaskId}`, {});
+  expect((await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id).threadId).toBe(f.lead.activeTaskId);
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.parentId)?.status, { timeout: 10_000 }).toBe("queued");
   await expect.poll(async () => {
     const chief = (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.chief.id);
     return { busy: chief.busy, waitingForTeammates: chief.waitingForTeammates };
   }, { timeout: 15_000 }).toEqual({ busy: false, waitingForTeammates: true });
+  expect(sendReceipts(f, f.chief.id)[0]).toMatchObject({ outcome: "queued", threadId: f.lead.activeTaskId,
+    detail: "Engineering lead is busy; it gets this as soon as it can, and its reply comes back to you" });
   const next = await f.api(`/api/bots/${f.chief.id}/tasks`, { title: "Other conversation" });
   expect((await f.wait()).status).toBe("settled");
   expect(await f.messages(next.task.threadId)).toEqual([]);
-  expect((await f.messages(f.lead.activeTaskId)).some((message: any) => message.text === "Unrelated work completed")).toBe(true);
-  expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).map((turn: any) => turn.threadId)).toEqual([f.lead.activeTaskId, f.nodes().find((node: any) => node.botId === f.lead.id).threadId]);
+  expect((await f.messages(side)).some((message: any) => message.text === "Unrelated work completed")).toBe(true);
+  expect(f.nodes().find((node: any) => node.parentId)).toMatchObject({ status: "completed", threadId: f.lead.activeTaskId });
+  expect(f.nodes().find((node: any) => node.parentId).joined).toBeUndefined();
+  expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).map((turn: any) => turn.threadId)).toEqual([side, f.lead.activeTaskId]);
 }), 45_000);
 
 it("runs a message sent while a teammate works and keeps the assignment", () => fixture(async f => {
@@ -805,24 +910,59 @@ it("keeps the person's answer out of the exchange when the sender asked for no r
   }
 }), 60_000);
 
-it("reads teammates' messages that queued behind the person's turn in one digest turn after it", () => fixture(async f => {
+it("gives teammates' messages to a recipient inside the person's turn it is running, keeping that turn's reply out of their exchanges", () => fixture(async f => {
   const ready = join(f.session.info.dataDir, "lead-ready");
   const gate = join(f.session.info.dataDir, "lead-gate");
-  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_ONE the CSV export shipped", reply: "none" } }], reply: "Told Engineering" };
-  f.plan[f.specialist.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_TWO review lane is done", reply: "none" } }], reply: "Told the lead" };
-  f.plan[f.lead.id] = { turns: [{ readyFile: ready, gateFile: gate, reply: "PERSON_FIRST here is the status" }, { reply: "DIGEST_READ both noted" }] };
+  const answer = "PERSON_FIRST here is the status, and both notes are in";
+  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "JOIN_ONE the CSV export shipped", reply: "none" } }], reply: "Told Engineering" };
+  f.plan[f.specialist.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "JOIN_TWO review lane is done", reply: "none" } }], reply: "Told the lead" };
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: answer };
   f.save();
   try {
     await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "What's the status?");
     await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
     await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Tell Engineering the export shipped.");
     await f.cli("send", "--bot", f.specialist.id, "--task", f.specialist.activeTaskId, "--text", "Tell the lead the review is done.");
+    await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id && n.status === "running" && n.joined).length, { timeout: 20_000 }).toBe(2);
+    const asked = (await f.messages(f.lead.activeTaskId)).filter((m: any) => m.roomRequest?.phase === "request");
+    expect(asked.map((m: any) => m.from?.botId).sort()).toEqual([f.chief.id, f.specialist.id].sort());
+    await expect.poll(() => [...sendReceipts(f, f.chief.id), ...sendReceipts(f, f.specialist.id)].map((receipt: any) => receipt.detail), { timeout: 15_000 })
+      .toEqual(["Engineering lead got this in the turn it is running now", "Engineering lead got this in the turn it is running now"]);
+    writeFileSync(gate, "go");
+    await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id).map((n: any) => n.status).join(), { timeout: 30_000 }).toBe("completed,completed");
+    expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id)).toHaveLength(1);
+    const reply = (await f.messages(f.lead.activeTaskId)).find((m: any) => m.text === answer);
+    expect(reply.roomRequest).toBeUndefined();
+    for (const sender of [f.chief, f.specialist]) {
+      const exchange = (await f.api("/api/bots")).groups.find((g: any) => g.memberIds.includes(sender.id) && g.memberIds.includes(f.lead.id));
+      await expect.poll(async () => (await f.messages(exchange.threadId)).at(-1)?.tool?.name, { timeout: 10_000 }).toBe("Engineering lead done");
+      expect((await f.messages(exchange.threadId)).some((m: any) => String(m.text ?? "").includes("PERSON_FIRST"))).toBe(false);
+    }
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 90_000);
+
+it("reads teammates' messages that wait behind the person's queued message in one digest turn after it", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_ONE the CSV export shipped", reply: "none" } }], reply: "Told Engineering" };
+  f.plan[f.specialist.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "DIGEST_TWO review lane is done", reply: "none" } }], reply: "Told the lead" };
+  f.plan[f.lead.id] = { turns: [{ readyFile: ready, gateFile: gate, reply: "PERSON_FIRST here is the status" }, { reply: "PERSON_QUEUED backlog noted" }, { reply: "DIGEST_READ both noted" }] };
+  f.save();
+  try {
+    await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "What's the status?");
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.api(`/api/bots/${f.lead.id}/messages`, { text: "After that, check the backlog", threadId: f.lead.activeTaskId, deliver: "queue" });
+    await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Tell Engineering the export shipped.");
+    await f.cli("send", "--bot", f.specialist.id, "--task", f.specialist.activeTaskId, "--text", "Tell the lead the review is done.");
     await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id && n.status === "queued").length, { timeout: 20_000 }).toBe(2);
     writeFileSync(gate, "go");
     await expect.poll(() => f.nodes().filter((n: any) => n.botId === f.lead.id).map((n: any) => n.status).join(), { timeout: 30_000 }).toBe("completed,completed");
     const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
-    expect(leadTurns).toHaveLength(2);
-    const digest = told(leadTurns[1]);
+    expect(leadTurns).toHaveLength(3);
+    expect(told(leadTurns[1])).toContain("After that, check the backlog");
+    const digest = told(leadTurns[2]);
     expect(digest).toContain("2 teammate messages");
     expect(digest).toContain("DIGEST_ONE");
     expect(digest).toContain("DIGEST_TWO");
@@ -830,15 +970,17 @@ it("reads teammates' messages that queued behind the person's turn in one digest
     expect(lead.filter((m: any) => m.roomRequest?.phase === "request").map((m: any) => m.from?.botId).sort()).toEqual([f.chief.id, f.specialist.id].sort());
     expect(lead.some((m: any) => /^Read 2 messages together from (Clive, Reviewer|Reviewer, Clive)$/.test(String(m.tool?.name ?? "")))).toBe(true);
     const personReply = lead.findIndex((m: any) => m.text === "PERSON_FIRST here is the status");
+    const queuedReply = lead.findIndex((m: any) => m.text === "PERSON_QUEUED backlog noted");
     const firstRequest = lead.findIndex((m: any) => m.roomRequest?.phase === "request");
     expect(personReply).toBeGreaterThanOrEqual(0);
-    expect(firstRequest).toBeGreaterThan(personReply);
+    expect(queuedReply).toBeGreaterThan(personReply);
+    expect(firstRequest).toBeGreaterThan(queuedReply);
   } finally {
     writeFileSync(gate, "go");
   }
 }), 90_000);
 
-it("answers busy with a reason when a teammate's inbox is full", () => fixture(async f => {
+it("answers busy with a reason when a teammate's inbox is full, counting messages already given inside its running turn", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "lead-gate");
   const ready = join(f.session.info.dataDir, "lead-ready");
   f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: "busy lead" };
@@ -853,6 +995,8 @@ it("answers busy with a reason when a teammate's inbox is full", () => fixture(a
     const refused = steps.at(-1).response.result;
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toMatch(/busy: you already have 20 messages waiting for Engineering lead/);
+    expect(steps.slice(0, 20).map((entry: any) => JSON.parse(entry.response.result.content[0].text).receipts[0].outcome)).toEqual(Array(20).fill("injected"));
+    expect(f.nodes().filter((n: any) => n.botId === f.lead.id && n.status === "running" && n.joined)).toHaveLength(20);
   } finally {
     writeFileSync(gate, "go");
   }

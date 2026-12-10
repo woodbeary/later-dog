@@ -74,7 +74,7 @@ import { engineIdleLimit, warmEngines } from "../laterdog/warm-engines.ts";
 import { sessionIdlePolicy } from "./session-idle.ts";
 import { codexToolTouch } from "../laterdog/tool-touches.ts";
 import { codexCompactionEvent } from "../laterdog/native-compaction.ts";
-import { helpersStoppedLine } from "../laterdog/helpers-stopped.ts";
+import { helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { replyTiming } from "../laterdog/turn-timing.ts";
 
@@ -1153,6 +1153,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const settle = async (ok: boolean, stopReason: string | null) => {
         if (state.settled) return;
         state.settled = true;
+        const stopAsked = stopRequested && stopReason === "interrupted";
         for (const finish of Array.from(asks.values())) finish("deny", "later.dog: the turn ended", "system");
         for (const p of rpcPending.values()) p.reject(new Error("turn settled"));
         rpcPending.clear();
@@ -1176,8 +1177,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
           active.delete(threadId);
           nativeActivity.finish(ok);
-          const stoppedLine = helpersStoppedLine({ helpers: helpers.stop(), commands: 0 });
-          if (stoppedLine) emit({ ...base(threadId, turnId), type: "runtime.error", message: stoppedLine });
+          const helpersStopped = helpersStoppedEvent({ helpers: helpers.stop(), commands: 0 }, stopAsked);
+          if (helpersStopped) emit({ ...base(threadId, turnId), ...helpersStopped });
           const forkPoint = ok && codexThreadId && codexTurnId ? { session: codexThreadId, at: codexTurnId } : undefined;
           emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...(forkPoint ? { forkPoint } : {}) });
         };
@@ -1594,7 +1595,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               turnError({ message: state.retryError });
             }
             if (remote && t.status !== "completed") pendingDispatch?.clear();
-            void settle(t.status === "completed", t.status === "completed" ? null : state.usageLimited ? "usage_limit" :
+            void settle(t.status === "completed", t.status === "completed" ? null : stopRequested ? "interrupted" : state.usageLimited ? "usage_limit" :
               (classifyError({ text: state.lastError }).reason === "provider_safety" ? "provider_safety" : (state.lastError || t.status || "failed")));
             break;
           }
@@ -2122,6 +2123,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         if (!state.settled && !abandoned) {
           if (refused) loginRefused();
+          if (stopRequested) {
+            await settle(false, "interrupted");
+            return;
+          }
           emit({
             ...base(threadId, turnId),
             type: "runtime.error",

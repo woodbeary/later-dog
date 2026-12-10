@@ -1390,6 +1390,56 @@ describe("ACP turns (fake CLI)", () => {
     expect(done).toMatchObject({ type: "turn.completed" });
   });
 
+  it("ends a turn stopped while its engine starts as cancelled, with no error row", async () => {
+    await create(GrokAgentDriver, "hang-initialize");
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-stop-starting", text: "go" });
+    await recorder.until((e) => e.type === "turn.started");
+    await instance.adapter.interruptTurn("t-stop-starting");
+    expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId, ok: true, stopReason: "cancelled" });
+    expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+  });
+
+  it("ends a stop the agent answers with a prompt error as cancelled, with no error row", async () => {
+    const failure = join(scratch, "cancel-answer.json");
+    const gate = join(scratch, "cancel-answer-gate");
+    const methods = join(scratch, "cancel-answer-methods.json");
+    writeFileSync(failure, JSON.stringify({ code: -32603, message: "The request was cancelled" }));
+    process.env.FAKE_ACP_RPC_FAILURE_FILE = failure;
+    process.env.FAKE_ACP_RPC_FAILURE_GATE = gate;
+    process.env.FAKE_ACP_RPC_DUMP = methods;
+    try {
+      await create(GrokAgentDriver);
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-stop-answered-with-error", text: "go" });
+      await vi.waitFor(() => expect(JSON.parse(readFileSync(methods, "utf8"))).toContain("session/prompt"));
+      await instance.adapter.interruptTurn("t-stop-answered-with-error");
+      await vi.waitFor(() => expect(JSON.parse(readFileSync(methods, "utf8"))).toContain("session/cancel"));
+      writeFileSync(gate, "answer");
+      expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId, ok: true, stopReason: "cancelled" });
+      expect(JSON.parse(readFileSync(methods, "utf8"))).toContain("session/prompt.error");
+      expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+    } finally {
+      delete process.env.FAKE_ACP_RPC_FAILURE_GATE;
+    }
+  });
+
+  it("ends a stop the agent answers by exiting as cancelled, with no error row", async () => {
+    const spawn = procs.spawnCli;
+    let child: ReturnType<typeof procs.spawnCli> | undefined;
+    vi.spyOn(procs, "spawnCli").mockImplementation((...args) => child = spawn(...args));
+    process.env.FAKE_ACP_IGNORE_CANCEL = "1";
+    try {
+      await create(GrokAgentDriver, "hang");
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-stop-answered-by-exit", text: "go" });
+      await recorder.until((e) => e.type === "session.started");
+      await instance.adapter.interruptTurn("t-stop-answered-by-exit");
+      child!.kill("SIGKILL");
+      expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId, ok: true, stopReason: "cancelled" });
+      expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+    } finally {
+      delete process.env.FAKE_ACP_IGNORE_CANCEL;
+    }
+  });
+
   it("an exit before result becomes runtime.error + failed turn", async () => {
     await create(GrokAgentDriver, "exit-early");
     await instance.adapter.sendTurn({ threadId: "t-crash", text: "go" });
@@ -2131,7 +2181,8 @@ describe("ACP turns (fake CLI)", () => {
         await stopping;
         await instance.adapter.interruptTurn("qwen-stop");
         release();
-        expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: false });
+        expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: true, stopReason: "cancelled" });
+        expect(recorder.events.some((e) => e.type === "runtime.error" && e.turnId === second.turnId)).toBe(false);
         const calls = readJsonLines(appendFile).map((call) => call.method);
         expect(calls.filter((method) => method === "initialize")).toHaveLength(1);
         expect(calls.filter((method) => method === "session/load")).toHaveLength(0);
@@ -2187,7 +2238,9 @@ describe("ACP turns (fake CLI)", () => {
           await startedStopping;
           if (reason === "Stop") await instance.adapter.interruptTurn("qwen-retry");
           else release();
-          expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: false });
+          expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId))
+            .toMatchObject(reason === "Stop" ? { ok: true, stopReason: "cancelled" } : { ok: false });
+          expect(recorder.events.some((e) => e.type === "runtime.error" && e.turnId === second.turnId)).toBe(reason !== "Stop");
           if (rejectCleanup) {
             expect(recorder.events.find((e) => e.type === "runtime.error" && e.turnId === second.turnId))
               .toMatchObject({ message: expect.stringMatching(/could not close its previous tool session/) });

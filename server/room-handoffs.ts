@@ -43,6 +43,7 @@ const nodeSchema = z.object({
   foldedInto: z.string().optional(),
   results: turnResultsSchema.optional(),
   letGo: z.boolean().optional(),
+  joined: z.boolean().optional(),
 });
 export type RoomHandoff = z.infer<typeof nodeSchema>;
 export type RoomAddress = Pick<RoomHandoff, "groupId" | "threadId" | "botId">;
@@ -385,6 +386,11 @@ export class RoomHandoffs {
       .sort((a, b) => queueOrder(a) - queueOrder(b));
   }
 
+  inbox(botId: string, threadId: string): RoomHandoff[] {
+    return [...this.nodes.values()].filter(n => n.parentId && n.botId === botId && n.threadId === threadId &&
+      (n.status === "queued" || this.joinedRunning(n)));
+  }
+
   queueOf(botId: string): RoomHandoff[] {
     return [...this.nodes.values()].filter(n => n.parentId && n.botId === botId && QUEUE_STATUSES.includes(n.status))
       .sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || queueOrder(a) - queueOrder(b));
@@ -394,16 +400,21 @@ export class RoomHandoffs {
     const node = this.nodes.get(id);
     if (!node || !node.parentId) return "No request with that id.";
     if (this.turnless(node)) { this.endLeftRunning(node, reason, "person"); return node; }
-    if (node.status !== "queued") return node.status === "running" || node.status === "resume"
+    if (node.status !== "queued" && !this.joinedRunning(node)) return node.status === "running" || node.status === "resume"
       ? "That request is already running; stop the dog's turn instead."
       : `That request already ended (${node.status}).`;
     this.cancelTree(node, reason, "cancelled", "person");
     return node;
   }
 
+  joinedRunning(node: RoomHandoff): boolean {
+    return node.status === "running" && node.joined === true;
+  }
+
   replaceQueued(id: string, text: string): RoomHandoff | string {
     const old = this.nodes.get(id);
     if (!old || !old.parentId) return "No request with that id.";
+    if (this.joinedRunning(old)) return "The dog already got that request inside a turn it was running for other work; cancel it and send the new request.";
     if (old.status !== "queued") return old.status === "running" || old.status === "resume"
       ? "That request is already running; stop the dog's turn, then send the new request."
       : `That request already ended (${old.status}).`;
@@ -500,7 +511,7 @@ export class RoomHandoffs {
       if (terminal(node)) continue;
       for (const child of this.children(node.id)) {
         if (terminal(child)) continue;
-        if (child.status === "queued") this.cancelTree(child, endWords(by, this.limits, true), "cancelled", by);
+        if (child.status === "queued" || this.joinedRunning(child)) this.cancelTree(child, endWords(by, this.limits, child.status === "queued"), "cancelled", by);
         else if (this.turnless(child)) this.endLeftRunning(child, endWords(by, this.limits), by);
         else left.push(child);
       }
@@ -631,35 +642,60 @@ export class RoomHandoffs {
         (parent.threadId === n.threadId || (n.groupId && n.groupId === parent.groupId))) continue;
       if (parent && terminal(parent) && n.status === "queued" && awaitsReply(n)) { this.cancelTree(n, endWords("origin", this.limits), "cancelled", "origin"); continue; }
       if (this.hooks.busy(n)) continue;
-      const root = this.root(n);
       const resumed = n.status === "resume";
       const charged = n.restarted === false || (!resumed && !n.restarted);
-      if (charged && root.executions >= this.limits.executions) {
+      if (charged && this.root(n).executions >= this.limits.executions) {
         if (n.restarted === false) this.cancelTree(n, endWords("restart", this.limits), "failed", "restart");
         else this.cancelTree(n, this.limitWords(), "failed", "team-limit");
         continue;
       }
-      const childCount = this.awaited(n.id).length;
-      if (charged) root.executions += 1;
       const riders = resumed ? [] : digestBatch(n, this.nodes.values(), other => this.parentHolds(other));
-      n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1); delete n.foldedInto;
-      const startedAt = n.startedAt;
-      for (const rider of riders) {
-        const riderRoot = this.root(rider);
-        riderRoot.executions += 1;
-        rider.status = "running"; rider.startedAt = startedAt; rider.foldedInto = n.id;
-        this.stampProgress(riderRoot);
-      }
-      if (resumed) giveResults(this.awaited(n.id), startedAt);
-      this.stampProgress(root);
-      this.publish(n, root, ...riders);
-      const controller = new AbortController();
-      this.controllers.set(n.id, controller);
-      const run: RunTurn = { resumed, childCount, startedAt };
-      this.runs.set(n.id, run);
-      void this.hooks.run(n, resumed, controller.signal).then(result => this.ended(n, run, result)).catch(e => this.threw(n, run, e))
-        .finally(() => { if (this.controllers.get(n.id) === controller) this.controllers.delete(n.id); });
+      this.start(n, { resumed, charged, riders, joined: false }, signal => this.hooks.run(n, resumed, signal));
     }
+  }
+
+  joinable(id: string): boolean {
+    const n = this.nodes.get(id);
+    return Boolean(n && this.mayJoin(n) && this.root(n).executions < this.limits.executions);
+  }
+
+  joinRunning(id: string, wait: (signal: AbortSignal) => Promise<HandoffRunResult>): boolean {
+    const n = this.nodes.get(id);
+    if (!n || !this.mayJoin(n)) return false;
+    this.start(n, { resumed: false, charged: true, riders: [], joined: true }, wait);
+    return true;
+  }
+
+  private mayJoin(n: RoomHandoff): boolean {
+    const parent = n.parentId ? this.nodes.get(n.parentId) : undefined;
+    return !this.loadError && Boolean(parent) && !n.groupId && n.status === "queued" && n.startedAt === undefined &&
+      n.restarted === undefined && parent!.threadId !== n.threadId && !(terminal(parent!) && awaitsReply(n));
+  }
+
+  private start(n: RoomHandoff, how: { resumed: boolean; charged: boolean; riders: readonly RoomHandoff[]; joined: boolean },
+    runner: (signal: AbortSignal) => Promise<HandoffRunResult>): void {
+    const { resumed, riders } = how;
+    const root = this.root(n);
+    const childCount = this.awaited(n.id).length;
+    if (how.charged) root.executions += 1;
+    n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1); delete n.foldedInto;
+    if (how.joined) n.joined = true; else delete n.joined;
+    const startedAt = n.startedAt;
+    for (const rider of riders) {
+      const riderRoot = this.root(rider);
+      riderRoot.executions += 1;
+      rider.status = "running"; rider.startedAt = startedAt; rider.foldedInto = n.id;
+      this.stampProgress(riderRoot);
+    }
+    if (resumed) giveResults(this.awaited(n.id), startedAt);
+    this.stampProgress(root);
+    this.publish(n, root, ...riders);
+    const controller = new AbortController();
+    this.controllers.set(n.id, controller);
+    const run: RunTurn = { resumed, childCount, startedAt };
+    this.runs.set(n.id, run);
+    void runner(controller.signal).then(result => this.ended(n, run, result)).catch(e => this.threw(n, run, e))
+      .finally(() => { if (this.controllers.get(n.id) === controller) this.controllers.delete(n.id); });
   }
 
   private directRunning(n: RoomHandoff): boolean {

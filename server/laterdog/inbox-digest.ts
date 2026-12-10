@@ -72,11 +72,11 @@ export function inboxBusy(name: string, waiting: number, fromSender: number, lim
   const senderLimit = Math.max(1, Math.floor(limit / 3));
   if (waiting >= limit) {
     return { why: "inbox_full", waiting, limit, retryAfterSec: 120,
-      text: `busy: ${name} already has ${waiting} messages waiting (the most is ${limit}); they are read together in its next turn. Send again in a couple of minutes, or fold this into your next message.` };
+      text: `busy: ${name} already has ${waiting} messages waiting (the most is ${limit}); it reads them as soon as it can. Send again in a couple of minutes, or fold this into your next message.` };
   }
   if (fromSender >= senderLimit) {
     return { why: "sender_full", waiting: fromSender, limit: senderLimit, retryAfterSec: 60,
-      text: `busy: you already have ${fromSender} messages waiting for ${name} (the most from one dog is ${senderLimit}); they are read together in its next turn. Wait for them to be read, or fold this into one message.` };
+      text: `busy: you already have ${fromSender} messages waiting for ${name} (the most from one dog is ${senderLimit}); it reads them as soon as it can. Wait for them to be read, or fold this into one message.` };
   }
   return null;
 }

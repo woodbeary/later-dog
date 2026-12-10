@@ -28,6 +28,12 @@ export function withSteerNote(text: string): string {
   return `${text}\n\n${STEER_NOTE}`;
 }
 
+export function peerSteerNote(from: string, wantsReply: boolean): string {
+  const name = from.replace(/[[\]\s]+/g, " ").trim() || "A teammate";
+  const back = wantsReply ? ` and make your final reply cover it; that reply goes back to ${name}` : "";
+  return `[later.dog note, not typed by the person: ${name} sent this teammate message while you were working. Fold it into this turn${back}.]`;
+}
+
 export function workUpdatesPrompt({ background = false, react = false }: { background?: boolean; react?: boolean; engine?: GuidanceEngine } = {}): string {
   return QUIET_WORK_PROMPT + MILESTONE_PROMPT + (background ? BACKGROUND_WORK_PROMPT + KEEP_GOING_WITH_BACKGROUND_PROMPT : KEEP_GOING_PROMPT) + (react ? TAPBACK_PROMPT : "");
 }

@@ -102,6 +102,31 @@ describe("stopping a dog for the owner", () => {
     expect(calls).toEqual(["cancel r-run: Clover cancelled this request for the owner after its dog had stopped working on it."]);
   });
 
+  it("stops a request the dog got inside a turn it was running for other work by cancelling only that request", async () => {
+    const { call, calls, nodes } = await serve(CLOVER);
+    nodes.find((n) => n.id === "r-run")!.joined = true;
+    const answer = await call({ requestId: "r-run", action: "stop" });
+    expect(answer.status).toBe(200);
+    expect(answer.body.outcome).toBe("cancelled");
+    expect(answer.body.text).toContain("Stopped request r-run without stopping Patch");
+    expect(calls).toEqual(["cancel r-run: Clover cancelled this request for the owner; Patch had it inside a turn it was running for other work, and that turn goes on."]);
+    await call({ requestId: "r-q1", action: "cancel" });
+    expect(calls.at(-1)).toBe("cancel r-q1: Clover cancelled this request for the owner before it started.");
+  });
+
+  it("never lets a dog stop another dog's turn because its own request rides in it", async () => {
+    const { call, calls, nodes } = await serve(TASK);
+    const joined = nodes.find((n) => n.id === "r-run")! as RoomHandoff & { from: string };
+    joined.joined = true;
+    joined.from = "task";
+    const refused = await call({ dog: "patch", action: "stop" });
+    expect(refused.status).toBe(403);
+    expect(calls).toEqual([]);
+    const own = await call({ requestId: "r-run", action: "stop" });
+    expect(own.status).toBe(200);
+    expect(calls).toEqual(["cancel r-run: task cancelled this request for the owner; Patch had it inside a turn it was running for other work, and that turn goes on."]);
+  });
+
   it("lets another of the owner's dogs stop only work it sent", async () => {
     const { call, calls } = await serve(TASK);
     const refused = await call({ dog: "patch", action: "stop" });

@@ -488,7 +488,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       return `- ${b.name}${role}${about} [id: ${b.id}, model: ${b.model}${team}${state ? `, ${state}` : ""}]`;
     });
     return {
-      text: `Reachable teammates:\n${lines.join("\n")}\n\nUse coordinate_bots for advice or concrete work, then end your turn. Busy teammates queue and results resume you automatically; for handoffs, relays and FYIs you don't need back, set reply "none".${rooms ? `\n\n${rooms}` : ""}`,
+      text: `Reachable teammates:\n${lines.join("\n")}\n\nUse coordinate_bots for advice or concrete work, then end your turn. Busy teammates get it in the turn they are running and results resume you automatically; for handoffs, relays and FYIs you don't need back, set reply "none".${rooms ? `\n\n${rooms}` : ""}`,
     };
   }
   if (name === "check_helpers") {

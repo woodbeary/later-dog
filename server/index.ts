@@ -461,8 +461,9 @@ import { answeredReady, readingReady } from "./laterdog/cli-version.ts";
 import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngineMoveLines, type ComputerEngineMove } from "./computer-engine-removal.ts";
 import { namesRetiredInstance, retiredEngineMoveText, retiredInstanceIds } from "./laterdog/engine-trim.ts";
 import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerCards, peerApprovalFailure, requestPeerApproval, resolvePeerComms, type ApprovalBus } from "./peer-approval.ts";
-import { peerDeliveryReceipt, startedReceipts, type PeerDeliveryReceipt } from "./peer-delivery.ts";
+import { busyDetail, joinedDetail, peerDeliveryReceipt, startedReceipts, waitingOnPersonDetail, type PeerDeliveryReceipt } from "./peer-delivery.ts";
 import { peerProvenanceNote } from "./peer-provenance.ts";
+import { turnLendsNoMore } from "./laterdog/peer-join.ts";
 import {
   isProjectEmoji,
   mentionedBots,
@@ -922,7 +923,7 @@ import { createFileLinkRoutes } from "./routes/file-links.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
-import { withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
+import { peerSteerNote, withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { QueuedStarts } from "./laterdog/queued-starts.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
@@ -3413,6 +3414,7 @@ type DirectTurnOutcome = HandoffRunResult;
 const directFollowupTurns = new ProviderTurnGenerationRegistry<DirectTurnOutcome>();
 const directFollowupSettlers = new Map<string, { threadId: string; sourceGenerations?: string[]; settle?: () => void }>();
 const directCoordinationSettlers = new Map<string, (outcome: DirectTurnOutcome) => void>();
+const joinedPeerSettlers = new Map<string, { threadId: string; settlers: Set<(outcome: DirectTurnOutcome) => void> }>();
 function settleDirectCoordination(generation: string | undefined, outcome: DirectTurnOutcome) {
   if (!generation) return;
   for (const source of [generation, ...(directFollowupSettlers.get(generation)?.sourceGenerations ?? [])]) {
@@ -3421,6 +3423,32 @@ function settleDirectCoordination(generation: string | undefined, outcome: Direc
   const settle = directCoordinationSettlers.get(generation);
   directCoordinationSettlers.delete(generation);
   settle?.(outcome);
+  const joined = joinedPeerSettlers.get(generation);
+  joinedPeerSettlers.delete(generation);
+  for (const settleJoined of joined?.settlers ?? []) settleJoined(outcome);
+}
+function joinPeerSettler(generation: string, threadId: string, settle: (outcome: DirectTurnOutcome) => void): void {
+  const joined = joinedPeerSettlers.get(generation) ?? { threadId, settlers: new Set() };
+  joined.settlers.add(settle);
+  joinedPeerSettlers.set(generation, joined);
+}
+function dropPeerSettler(settle: (outcome: DirectTurnOutcome) => void): void {
+  for (const [generation, joined] of joinedPeerSettlers) {
+    joined.settlers.delete(settle);
+    if (!joined.settlers.size) joinedPeerSettlers.delete(generation);
+  }
+}
+function handOnJoinedPeers(threadId: string, generation: string, sameRequest: boolean): void {
+  for (const [earlier, joined] of joinedPeerSettlers) {
+    if (earlier === generation || joined.threadId !== threadId) continue;
+    joinedPeerSettlers.delete(earlier);
+    if (sameRequest) {
+      for (const settle of joined.settlers) joinPeerSettler(generation, threadId, settle);
+      continue;
+    }
+    const outcome = { ok: false, text: takenOverText(lastWords(store.messagesFor(threadId))) };
+    for (const settle of joined.settlers) settle(outcome);
+  }
 }
 const droppedContinuations = { settle: (generation: string, outcome: DirectTurnOutcome) => settleDirectFollowup(generation, outcome), log: (line: string) => console.info(line) };
 function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }): void {
@@ -3668,10 +3696,6 @@ function parksBehindCoordination(botId: string, threadId: string): boolean {
 function botAtThreadCapacity(botId: string): boolean {
   if (switchDrain.holds(drainQueuedSends)) return true;
   return store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length >= maxConcurrentBotThreads(cfg);
-}
-
-function recipientAwaitingPerson(botId: string, exceptThreadId: string): boolean {
-  return store.tasks(botId).some((task) => task.threadId !== exceptThreadId && task.activity === "waiting-on-you");
 }
 
 function hasDirectDispatch(botId: string): boolean {
@@ -5644,7 +5668,7 @@ function resendExchanges(groupIds: ReadonlySet<string>, directThreadIds: Readonl
 
 function peerRequestRunning(botId: string, threadId: string): string | undefined {
   for (const node of roomHandoffs.nodes.values()) {
-    if (node.parentId && !node.groupId && !node.foldedInto && node.botId === botId && node.threadId === threadId && node.status === "running") return roomHandoffs.sharedRequest(node).id;
+    if (node.parentId && !node.groupId && !node.foldedInto && !node.joined && node.botId === botId && node.threadId === threadId && node.status === "running") return roomHandoffs.sharedRequest(node).id;
   }
   return undefined;
 }
@@ -5654,6 +5678,108 @@ function openPeerExchange(sender: BotRecord, recipient: BotRecord, text: string)
   store.appendMessage(exchange.threadId, { role: "bot", kind: "text", text,
     from: { botId: sender.id, name: sender.name, color: sender.color } });
   return exchange;
+}
+
+function postPeerRequest(letter: RoomHandoff, bot: BotRecord, group: GroupRecord | undefined, steered = false): string | undefined {
+  const letterParent = letter.parentId ? roomHandoffs.nodes.get(letter.parentId) : undefined;
+  const from = letterParent ? store.bot(letterParent.botId) : undefined;
+  const asked = roomHandoffs.sharedRequest(letter);
+  if (store.messagesFor(letter.threadId).some(m => m.roomRequest?.id === asked.id && m.roomRequest.phase === "request")) return undefined;
+  const exchange = !group && from ? store.dmGroup(from.id, bot.id) : undefined;
+  if (exchange && from) store.appendMessage(letter.threadId, { role: "bot", kind: "activity",
+    tool: { name: `Message from ${from.name}`, ok: true },
+    comm: { groupId: exchange.id, threadId: exchange.threadId, withBotId: from.id, withName: from.name, withColor: from.color, direction: "from" },
+  });
+  return store.appendMessage(letter.threadId, { role: "bot", kind: "text",
+    roomRequest: { id: asked.id, phase: "request" },
+    from: from ? { botId: from.id, name: from.name, color: from.color } : undefined,
+    text: `${asked.botIds.map(id => `@${store.bot(id)?.name ?? "Teammate"}`).join(" ")} ${letter.text}`,
+    ...(steered ? { steered: true } : {}),
+  }).id;
+}
+
+type PeerJoin = "join" | "starting" | "on-person" | "busy" | "free";
+const joiningPeers = new Set<string>();
+const peerJoinRetries = new Map<string, string>();
+
+function peerJoinState(node: RoomHandoff): PeerJoin {
+  const parent = node.parentId ? roomHandoffs.nodes.get(node.parentId) : undefined;
+  if (!parent || node.groupId || node.status !== "queued") return "busy";
+  if (!threadBusy(node.botId, node.threadId)) return "free";
+  if (!roomHandoffs.joinable(node.id) || store.groupByThread(node.threadId)) return "busy";
+  if (!ownerWorkThread(parent.threadId) || cloudGuestDriven(node.threadId) || cloudGuestDrivenHandoff(node.id)) return "busy";
+  if (activeGroupTurnForBot(node.botId) || batteryContinuationPending(node.threadId) || limitHold.holds(node.threadId) ||
+    hasQueuedSteeredMessages(node.botId, node.threadId)) return "busy";
+  const generation = directTurnGenerationByThread.get(node.threadId);
+  if (!generation || !directFollowupSettlers.has(generation)) return "busy";
+  if (directTurnDispatchClaims.has(node.threadId)) return "starting";
+  const adapter = runningTurnInstance(botForThread(node.botId, node.threadId), node.threadId)?.adapter;
+  if (!adapter?.capabilities.queueing || !adapter.steer) return "busy";
+  if (node.text.includes("<attached-image") && !adapter.capabilities.steerImages) return "busy";
+  const turn = { botId: node.botId, threadId: node.threadId, generation };
+  if (!turnLendsNoMore({ lender: sharedComputerPrincipal(turn), macLender: sharedComputerPrincipal(turn, true) }, node)) return "busy";
+  if (watchdog.snapshot(node.threadId)?.waitingOnHuman || store.taskByThread(node.botId, node.threadId)?.activity === "waiting-on-you") return "on-person";
+  return "join";
+}
+
+function retryPeerJoinLater(node: RoomHandoff, state: PeerJoin): void {
+  const generation = directTurnGenerationByThread.get(node.threadId);
+  if (generation && (state === "starting" || state === "on-person")) peerJoinRetries.set(node.id, generation);
+}
+
+function retryPeerJoins(): void {
+  for (const [id, generation] of peerJoinRetries) {
+    const node = roomHandoffs.nodes.get(id);
+    if (!node || node.status !== "queued" || directTurnGenerationByThread.get(node.threadId) !== generation) { peerJoinRetries.delete(id); continue; }
+    if (joiningPeers.has(id)) continue;
+    const state = peerJoinState(node);
+    if (state === "starting" || state === "on-person") continue;
+    peerJoinRetries.delete(id);
+    if (state === "join") void joinPeerTurn(node);
+  }
+}
+
+async function joinPeerTurn(node: RoomHandoff): Promise<boolean> {
+  if (joiningPeers.has(node.id) || peerJoinState(node) !== "join") return false;
+  const generation = directTurnGenerationByThread.get(node.threadId)!;
+  const bot = store.bot(node.botId);
+  const sender = store.bot(roomHandoffs.senderOf(node) ?? "");
+  if (!bot || !sender) return false;
+  joiningPeers.add(node.id);
+  const steerTarget = handoffs.current(node.threadId);
+  const steeredOn = runningTurnInstance(bot, node.threadId)?.instanceId;
+  let ended: DirectTurnOutcome | undefined;
+  const waiting = new Set<(outcome: DirectTurnOutcome) => void>();
+  const settle = (outcome: DirectTurnOutcome) => {
+    ended ??= outcome;
+    for (const done of waiting) done(outcome);
+    waiting.clear();
+  };
+  joinPeerSettler(generation, node.threadId, settle);
+  try {
+    const steering = steerNoteIntoTurn(node.botId, node.threadId,
+      `${coordinationTurnText(node, false).text}\n\n${peerSteerNote(sender.name, awaitsReply(node))}`, () => {});
+    const steered = steering ? await steering : "refused";
+    if (steered === "refused" || (steered === "indeterminate" && ended)) { dropPeerSettler(settle); return false; }
+    const row = postPeerRequest(node, bot, undefined, true);
+    if (row) handoffs.steered(node.threadId, steerTarget, steeredOn, row);
+    const joined = roomHandoffs.joinRunning(node.id, signal => new Promise<HandoffRunResult>(resolve => {
+      if (ended) { resolve(ended); return; }
+      const done = (outcome: DirectTurnOutcome) => { signal.removeEventListener("abort", stopped); resolve(outcome); };
+      const stopped = () => { waiting.delete(done); dropPeerSettler(settle); resolve({ ok: false, text: "Coordinated work was stopped" }); };
+      waiting.add(done);
+      signal.addEventListener("abort", stopped, { once: true });
+      if (signal.aborted) stopped();
+    }));
+    if (!joined) dropPeerSettler(settle);
+    return joined;
+  } catch (error) {
+    dropPeerSettler(settle);
+    console.error("joining a teammate request:", error);
+    return false;
+  } finally {
+    joiningPeers.delete(node.id);
+  }
 }
 
 function closePeerExchange(sender: BotRecord, recipient: BotRecord, child: RoomHandoff, problem: string | undefined, forPerson = false): GroupRecord {
@@ -5753,9 +5879,10 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   },
   busy: n => {
     if (n.groupId) return Boolean(store.bot(n.botId)?.busy || (store.group(n.groupId) && groupIsWorking(store.group(n.groupId)!)));
+    if (joiningPeers.has(n.id)) return true;
     const slot = threadBusy(n.botId, n.threadId) || botAtThreadCapacity(n.botId) || Boolean(activeGroupTurnForBot(n.botId)) ||
       batteryContinuationPending(n.threadId) || limitHold.holds(n.threadId);
-    return n.status === "resume" ? slot : slot || recipientAwaitingPerson(n.botId, n.threadId) || (hasQueuedSteeredMessages(n.botId, n.threadId) && !parksBehindCoordination(n.botId, n.threadId));
+    return n.status === "resume" ? slot : slot || (hasQueuedSteeredMessages(n.botId, n.threadId) && !parksBehindCoordination(n.botId, n.threadId));
   },
   changed: (groupIds, directThreadIds) => {
     resendExchanges(groupIds, directThreadIds);
@@ -5776,6 +5903,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   turnRunning: node => threadBusy(node.botId, node.threadId) || directTurnDispatchClaims.has(node.threadId) || pendingComputerResumes.has(node.threadId),
   onAccountWait: node => batteryContinuationPending(node.threadId) || limitHold.holds(node.threadId),
   released: node => {
+    if (node.joined) return;
     if (!batteryContinuationPending(node.threadId) && !limitHold.holds(node.threadId)) return;
     cancelBatteryContinuation(node.threadId, "The request this chat was going to carry on was ended.");
   },
@@ -5788,7 +5916,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
     store.appendMessage(root.threadId, { role: "bot", kind: "activity", tool: continueNoticeTool(root.id, end, roomHandoffLimits(cfg)) });
   },
   report: (child, parent) => {
-    const forPerson = !child.groupId && personAnswers.delete(`${child.threadId}:${roomHandoffs.sharedRequest(child).id}`);
+    const forPerson = !child.groupId && (personAnswers.delete(`${child.threadId}:${roomHandoffs.sharedRequest(child).id}`) || child.joined === true);
     if (child.kind === "assignment" && child.status === "completed") return;
     const group = parent.groupId ? store.group(parent.groupId) : undefined;
     if (parent.groupId ? !group || !store.groupTaskByThread(group.id, parent.threadId) : !store.taskByThread(parent.botId, parent.threadId)) return;
@@ -5844,22 +5972,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
     const systemInstructions = coordinationSystemInstructions(ownerAuthorityFor(node.threadId));
     const request = roomHandoffs.sharedRequest(node);
     const letters = resumed || group ? [] : roomHandoffs.folded(node.id);
-    for (const letter of resumed ? [] : [node, ...letters]) {
-      const letterParent = letter.parentId ? roomHandoffs.nodes.get(letter.parentId) : undefined;
-      const from = letterParent ? store.bot(letterParent.botId) : undefined;
-      const asked = roomHandoffs.sharedRequest(letter);
-      if (store.messagesFor(letter.threadId).some(m => m.roomRequest?.id === asked.id && m.roomRequest.phase === "request")) continue;
-      const exchange = !group && from ? store.dmGroup(from.id, bot.id) : undefined;
-      if (exchange && from) store.appendMessage(letter.threadId, { role: "bot", kind: "activity",
-        tool: { name: `Message from ${from.name}`, ok: true },
-        comm: { groupId: exchange.id, threadId: exchange.threadId, withBotId: from.id, withName: from.name, withColor: from.color, direction: "from" },
-      });
-      store.appendMessage(letter.threadId, { role: "bot", kind: "text",
-        roomRequest: { id: asked.id, phase: "request" },
-        from: from ? { botId: from.id, name: from.name, color: from.color } : undefined,
-        text: `${asked.botIds.map(id => `@${store.bot(id)?.name ?? "Teammate"}`).join(" ")} ${letter.text}`,
-      });
-    }
+    for (const letter of resumed ? [] : [node, ...letters]) postPeerRequest(letter, bot, group);
     if (letters.length) {
       store.appendMessage(node.threadId, { role: "bot", kind: "activity",
         tool: { name: digestLine([node, ...letters].map(letter => store.bot(roomHandoffs.senderOf(letter) ?? "")?.name ?? "A teammate")), ok: true } });
@@ -10364,6 +10477,7 @@ async function startTurn(
   for (const old of takenOver(directFollowupSettlers, directCoordinationSettlers, threadId, opts?.coordination?.settle)) {
     settleDirectCoordination(old, { ok: false, text: takenOverText(lastWords(store.messagesFor(threadId))) });
   }
+  handOnJoinedPeers(threadId, dispatchClaimId, Boolean(opts?.accountBatteryReruns));
   if (opts?.coordination) directCoordinationSettlers.set(dispatchClaimId, opts.coordination.settle);
   directFollowupSettlers.set(dispatchClaimId, { threadId, sourceGenerations: opts?.continuationSourceGenerations, settle: opts?.onTurnSettled });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" });
@@ -12330,6 +12444,7 @@ const roomHandoffTimer = setInterval(() => {
     for (const node of roomHandoffs.nodes.values()) {
       if (node.parentId && node.status === "needs-you") syncDelegatedNeedsYou(node);
     }
+    retryPeerJoins();
     roomHandoffs.tick();
   } catch (error) { console.error("room handoffs:", error); }
 }, 250);
@@ -17696,7 +17811,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           }
           if (parsed.data.fyi && destination) return json(res, 400, { error: FYI_IN_GROUP });
           const full = parsed.data.fyi ? [] : targets.flatMap(target => {
-            const waiting = destination ? [] : roomHandoffs.waitingFor(target.botId, target.threadId);
+            const waiting = destination ? [] : roomHandoffs.inbox(target.botId, target.threadId);
             const busy = inboxBusy(store.bot(target.botId)?.name ?? "That teammate", waiting.length, waiting.filter(node => roomHandoffs.senderOf(node) === internalSender.id).length);
             return busy ? [{ botId: target.botId, ...busy }] : [];
           });
@@ -17733,6 +17848,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const macLender = sharedComputerPrincipal(internalCapability, true);
           const receipts: PeerDeliveryReceipt[] = [];
           const refused: string[] = [];
+          const fresh: { node: RoomHandoff; receipt: number }[] = [];
           for (const target of targets) {
             let createdThread: string | undefined;
             try {
@@ -17763,14 +17879,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 botName: store.bot(node.botId)?.name,
                 outcome: notSent ? "failed" : !duplicate || node.status === "queued" ? "queued" : "injected",
                 detail: notSent ?? (duplicate
-                  ? `already sent: it is ${node.status === "needs-you" ? "Needs you; open the pending card in your delegating chat" : node.status === "queued" ? "queued" : "under way"}${awaitsReply(node) ? " and its result will resume you" : ""}`
+                  ? `already sent: it is ${node.status === "needs-you" ? "Needs you; open the pending card in your delegating chat" : node.status === "queued" ? "waiting to start" : "under way"}${awaitsReply(node) ? " and its result will resume you" : ""}`
                   : recipientName
-                    ? `sent to ${recipientName}'s conversation; it runs after anything still running there`
+                    ? busyDetail(recipientName, awaitsReply(node))
                     : "handed to the coordinator; the teammate's turn has not started yet"),
                 requestId: node.id,
                 ...(destination ? {} : { threadId: node.threadId }),
               }));
               if (!duplicate && !destination) {
+                fresh.push({ node, receipt: receipts.length - 1 });
                 void objectInbox?.sent(target.botId, { clientId: node.id, from: internalSender.id, fromChat: address.threadId, toChat: node.threadId, text: parsed.data.message, replyTo: null });
               }
               if (!duplicate) {
@@ -17794,10 +17911,24 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             }
           }
           const sent = refused.length < receipts.length;
+          const joinStates = new Map<string, PeerJoin>();
+          for (const { node } of fresh) {
+            if (!internalCapabilityIsActive(internalCapability)) break;
+            const state = peerJoinState(node);
+            joinStates.set(node.id, state);
+            if (!(state === "join" && await joinPeerTurn(node))) retryPeerJoinLater(node, state);
+          }
           if (sent) {
             try { roomHandoffs.tick(); } catch (error) { console.error("room handoffs:", error); }
           }
-          const delivered = startedReceipts(receipts, (id) => roomHandoffs.nodes.get(id)?.status === "running");
+          for (const { node, receipt } of fresh) {
+            const name = store.bot(node.botId)?.name ?? "The teammate";
+            const wantsReply = awaitsReply(node);
+            receipts[receipt] = peerDeliveryReceipt({ ...receipts[receipt]!, ...(node.joined
+              ? { outcome: "injected", detail: joinedDetail(name, wantsReply) }
+              : { outcome: "queued", detail: joinStates.get(node.id) === "on-person" ? waitingOnPersonDetail(name, wantsReply) : busyDetail(name, wantsReply) }) });
+          }
+          const delivered = startedReceipts(receipts, (id) => { const node = roomHandoffs.nodes.get(id); return node?.status === "running" && !node.joined; });
           return json(res, sent ? 200 : 409, { receipts: delivered,
             ...(sent ? { message: parsed.data.reply === "none"
               ? "Sent without waiting for a reply: these teammates do the work in their own conversations and their results will not come back to you. Carry on or finish your turn; read their chats later with session_search if you need to."
