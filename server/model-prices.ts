@@ -57,6 +57,7 @@ export const LIST_PRICES: Readonly<Record<string, ListPrice>> = {
   "grok-4.7": price(XAI, 2, 0.5, 6),
   "grok-4.6": price(XAI, 2, 0.5, 6),
   "grok-4.5": price(XAI, 2, 0.3, 6),
+  "grok-4.3": price(XAI, 1.25, 0.2, 2.5, { asOf: "2026-12-10" }),
 
   "gemini-2.5-pro": price(GOOGLE, 1.25, 0.125, 10),
   "gemini-2.5-flash": price(GOOGLE, 0.3, 0.03, 2.5),
@@ -64,6 +65,13 @@ export const LIST_PRICES: Readonly<Record<string, ListPrice>> = {
   "gemini-3.8-flash": price(GOOGLE, 0.75, 0.075, 3.75, {
     changes: [{ from: "2027-01-01", inputPerMillion: 1.5, cachedInputPerMillion: 0.15, outputPerMillion: 7.5 }],
   }),
+  "gemini-3.6-flash": price(GOOGLE, 0.75, 0.075, 3.75, {
+    asOf: "2026-12-10",
+    changes: [{ from: "2027-01-01", inputPerMillion: 1.5, cachedInputPerMillion: 0.15, outputPerMillion: 7.5 }],
+  }),
+  "gemini-3.5-flash-lite": price(GOOGLE, 0.3, 0.03, 2.5, { asOf: "2026-12-10" }),
+  "gemini-3.1-flash-lite": price(GOOGLE, 0.25, 0.025, 1.5, { asOf: "2026-12-10" }),
+  "gemini-2.5-flash-lite": price(GOOGLE, 0.1, 0.01, 0.4, { asOf: "2026-12-10" }),
 
   "minimax-m3": price(MINIMAX, 0.3, 0.06, 1.2),
   "minimax-m2.7": price(MINIMAX, 0.3, 0.06, 1.2),

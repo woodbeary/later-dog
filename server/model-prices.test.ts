@@ -40,6 +40,15 @@ describe("built-in list prices", () => {
     expect(listPriceFor("claude-sonnet-4-6")).toEqual({ inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMillion: 15 });
   });
 
+  it("prices the Gemini Flash and Flash-Lite releases and Grok 4.3 from their pricing pages, with the announced Flash rise", () => {
+    expect(listPriceFor("gemini-3.6-flash", new Date("2026-12-10T00:00:00Z"))).toEqual({ inputPerMillion: 0.75, cachedInputPerMillion: 0.075, outputPerMillion: 3.75 });
+    expect(listPriceFor("gemini-3.6-flash", new Date("2027-01-01T00:00:00Z"))).toEqual({ inputPerMillion: 1.5, cachedInputPerMillion: 0.15, outputPerMillion: 7.5 });
+    expect(listPriceFor("gemini-3.5-flash-lite")).toEqual({ inputPerMillion: 0.3, cachedInputPerMillion: 0.03, outputPerMillion: 2.5 });
+    expect(listPriceFor("gemini-3.1-flash-lite")).toEqual({ inputPerMillion: 0.25, cachedInputPerMillion: 0.025, outputPerMillion: 1.5 });
+    expect(listPriceFor("gemini-2.5-flash-lite")).toEqual({ inputPerMillion: 0.1, cachedInputPerMillion: 0.01, outputPerMillion: 0.4 });
+    expect(listPriceFor("grok-4.3")).toEqual({ inputPerMillion: 1.25, cachedInputPerMillion: 0.2, outputPerMillion: 2.5 });
+  });
+
   it("looks models up case-insensitively, through catalog aliases, and follows announced price changes", () => {
     expect(listPriceFor("MiniMax-M3")).toEqual({ inputPerMillion: 0.3, cachedInputPerMillion: 0.06, outputPerMillion: 1.2 });
     expect(listPriceFor("gpt-5.5")).toEqual({ inputPerMillion: 5, cachedInputPerMillion: 0.5, outputPerMillion: 30 });

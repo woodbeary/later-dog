@@ -39,6 +39,7 @@ import type {
   TextGenerationOptions,
 } from "../contracts.ts";
 import { gateServer, resultBudget } from "../mcp-gate-config.ts";
+import { modelHasFastMode } from "../../shared/fast-mode.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
@@ -1508,7 +1509,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         postCompact: summaryHook,
         target: { url: hooks.url, tokenFile: hookTokenPath } });
       if (turn.guestConfined) settings.permissions = GUEST_CLAUDE_PERMISSIONS;
-      if (turn.fast) settings.fastMode = true;
+      const fast = turn.fast === true && modelHasFastMode(turn.model ?? "");
+      if (fast) settings.fastMode = true;
       if (turn.reviewerGrant && permissionMode === "auto") settings.autoMode = turn.reviewerGrant;
       const authSettingsPath = mcpConfigPath && Object.keys(settings).length
         ? join(dirname(mcpConfigPath), "auth-settings.json") : null;
@@ -1536,7 +1538,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         base: env.ANTHROPIC_BASE_URL ?? null,
         configDir: env.CLAUDE_CONFIG_DIR ?? null,
         hooks: Boolean(hooks),
-        fast: Boolean(turn.fast),
+        fast,
         quiet: Boolean(turn.quietWork),
         helpers: env.CLAUDE_CODE_SUBAGENT_MODEL ?? null,
         reviewerGrant: permissionMode === "auto" ? turn.reviewerGrant ?? null : null,

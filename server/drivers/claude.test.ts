@@ -1955,6 +1955,19 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.parse(readFileSync(dump, "utf8")).settings?.fastMode).toBeUndefined();
   });
 
+  it("runs a fast turn on an Opus 4 release at standard speed, so the engine never moves the chat to another model", async () => {
+    const dump = join(scratch, "fast-opus-4.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump });
+    for (const model of ["claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"]) {
+      const threadId = `t-fast-${model}`;
+      await instance.adapter.sendTurn({ threadId, text: "hi", model, fast: true });
+      await recorder.until((e) => e.type === "turn.completed" && e.threadId === threadId);
+      const launched = JSON.parse(readFileSync(dump, "utf8"));
+      expect(launched.argv[launched.argv.indexOf("--model") + 1]).toBe(model);
+      expect(launched.settings?.fastMode).toBeUndefined();
+    }
+  });
+
   it("stops Claude Code nudging a quiet dog into progress notes, and only for quiet turns, whatever later.dog inherited", async () => {
     const dump = join(scratch, "quiet.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_SILENT_TURN_REMINDER: "0" });

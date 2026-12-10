@@ -1,3 +1,4 @@
+import { modelHasFastMode } from "../shared/fast-mode.ts";
 import { isModelVariant, type EffortLevel, type ModelSelection } from "./contracts.ts";
 
 export function assertModelVariantSupported(
@@ -13,6 +14,10 @@ export function assertModelVariantSupported(
   }
 }
 
+export function selectionRunsFast(selection: Pick<ModelSelection, "model" | "fast">): boolean {
+  return selection.fast === true && modelHasFastMode(selection.model);
+}
+
 export function memberTurnSelection(selection: ModelSelection): {
   model: string;
   effort?: EffortLevel;
@@ -23,6 +28,6 @@ export function memberTurnSelection(selection: ModelSelection): {
     model: selection.model,
     ...(selection.effort ? { effort: selection.effort } : {}),
     ...(selection.variant !== undefined ? { variant: selection.variant } : {}),
-    ...(selection.fast ? { fast: true } : {}),
+    ...(selectionRunsFast(selection) ? { fast: true } : {}),
   };
 }
