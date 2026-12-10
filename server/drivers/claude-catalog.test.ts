@@ -49,6 +49,20 @@ describe("readClaudeModelCatalog", () => {
     expect(ids.indexOf("claude-haiku-5-5")).toBe(ids.indexOf("claude-haiku-4-5") - 1);
   });
 
+  it("offers the Opus 4.8, 4.7 and 4.6 and Sonnet 4.6 rows after their family's newest, with the effort each one takes", () => {
+    const ids = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
+    const row = (id: string) => STATIC_CLAUDE_MODELS.options[ids.indexOf(id)];
+    expect(ids.slice(ids.indexOf("claude-opus-5-5"), ids.indexOf("claude-opus-4-6") + 1))
+      .toEqual(["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"]);
+    expect(ids.slice(ids.indexOf("claude-sonnet-5-5"), ids.indexOf("claude-sonnet-4-6") + 1))
+      .toEqual(["claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"]);
+    expect(row("claude-opus-4-8")).toEqual({ id: "claude-opus-4-8", label: "Claude Opus 4.8", effortLevels: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" });
+    expect(row("claude-opus-4-7")?.effortLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(row("claude-opus-4-6")?.effortLevels).toEqual(["low", "medium", "high", "max"]);
+    expect(row("claude-sonnet-4-6")).toEqual({ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", effortLevels: ["low", "medium", "high", "max"], defaultEffort: "high" });
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("lists ANTHROPIC_MODEL from the instance environment when settings are missing", () => {
     const home = mkdtempSync(join(tmpdir(), "laterdog-claude-missing-home-"));
     scratchDirs.push(home);

@@ -384,6 +384,8 @@ export interface ClaudeConfig {
 }
 
 const CLAUDE_5_EFFORT: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+const CLAUDE_4_7_EFFORT: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
+const CLAUDE_4_6_EFFORT: readonly EffortLevel[] = ["low", "medium", "high", "max"];
 
 export const STATIC_CLAUDE_MODELS: ModelCatalog = {
   default: "claude-opus-5-5",
@@ -393,8 +395,12 @@ export const STATIC_CLAUDE_MODELS: ModelCatalog = {
     { id: "claude-fable-5", label: "Claude Fable 5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-opus-5", label: "Claude Opus 5", effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
+    { id: "claude-opus-4-8", label: "Claude Opus 4.8", effortLevels: CLAUDE_4_7_EFFORT, defaultEffort: "high" },
+    { id: "claude-opus-4-7", label: "Claude Opus 4.7", effortLevels: CLAUDE_4_7_EFFORT, defaultEffort: "high" },
+    { id: "claude-opus-4-6", label: "Claude Opus 4.6", effortLevels: CLAUDE_4_6_EFFORT, defaultEffort: "high" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-sonnet-5", label: "Claude Sonnet 5", effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
+    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", effortLevels: CLAUDE_4_6_EFFORT, defaultEffort: "high" },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", effortLevels: [] },
   ],
