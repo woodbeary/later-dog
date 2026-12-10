@@ -682,7 +682,7 @@ import { askedEntry, connectorEntry, macEntry, neverAskOn, neverAsks, wentAheadR
 import type { WentAheadEntry } from "../shared/went-ahead.ts";
 import { GUARDED_TOOLS } from "../shared/always-asks.ts";
 import { listenWebhookIngress, webhookCredential, type WebhookIngress } from "./webhook-ingress.ts";
-import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
+import { assertModelVariantSupported, memberTurnSelection, selectionRunsFast } from "./member-turn.ts";
 import { WebhookManager } from "./webhooks.ts";
 import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
@@ -10404,7 +10404,7 @@ async function startTurn(
   const model = bot.modelSelection.model;
   const chosenEffort = bot.modelSelection.effort;
   const variant = bot.modelSelection.variant;
-  const fast = bot.modelSelection.fast === true && instance.adapter.capabilities.fastMode === true;
+  const fast = selectionRunsFast(bot.modelSelection) && instance.adapter.capabilities.fastMode === true;
   assertModelVariantSupported({ variant, effort: chosenEffort }, instance.adapter.capabilities);
   if (engineRefusesEffort(instance, chosenEffort)) {
     throw Object.assign(
@@ -11190,7 +11190,7 @@ async function startTurn(
       if (deskPrompts && threadId === bot.threadId && INCLUDED_AI_INSTANCES.includes(instanceId)) deskPrompts.remember(threadId, { instanceId, model, system: prompt.stable || prompt.text });
       const fromPerson = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended;
       const opensWithLine = fromPerson && !fromLocalTool && !opts?.carryingOn;
-      executionEvidence.dispatch(threadId, (store.projectBotForTask(bot.id, threadId) ?? bot).modelSelection, { instanceId, model, effort });
+      executionEvidence.dispatch(threadId, (store.projectBotForTask(bot.id, threadId) ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);

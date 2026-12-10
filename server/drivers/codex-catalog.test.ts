@@ -95,6 +95,25 @@ describe("readCodexModelCatalog", () => {
     ]);
   });
 
+  it("leads the offline fallback with GPT-6.1 Sol and keeps the rows dogs already use", () => {
+    expect(STATIC_CODEX_MODELS.default).toBe("gpt-5.6-sol");
+    expect(STATIC_CODEX_MODELS.options.map((option) => [option.id, option.label])).toEqual([
+      ["gpt-6.1-sol", "GPT-6.1 Sol"],
+      ["gpt-6-astra", "GPT-6 Astra (availability unverified)"],
+      ["gpt-6-sol", "GPT-6 Sol (availability unverified)"],
+      ["gpt-6-luna", "GPT-6 Luna (availability unverified)"],
+      ["gpt-5.6-sol", "GPT-5.6 Sol"],
+      ["gpt-5.6-terra", "GPT-5.6 Terra"],
+      ["gpt-5.6-luna", "GPT-5.6 Luna"],
+      ["gpt-5.5", "GPT-5.5"],
+      ["gpt-5.4", "GPT-5.4"],
+      ["gpt-5.4-mini", "GPT-5.4 Mini"],
+      ["gpt-5.3-codex-spark", "GPT-5.3 Codex Spark"],
+    ]);
+    expect(STATIC_CODEX_MODELS.options[0]).toEqual({ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" });
+    expect(decodeCodexSelection("gpt-6.1-sol")).toEqual({ model: "gpt-6.1-sol", modelProvider: OFFICIAL_CODEX_PROVIDER });
+  });
+
   it("never offers the top level from the offline fallback", () => {
     for (const option of STATIC_CODEX_MODELS.options) expect(option.effortLevels ?? []).not.toContain("ultra");
   });

@@ -15,6 +15,7 @@ const UP_TO_XHIGH: readonly EffortLevel[] = ["low", "medium", "high", "xhigh"];
 export const STATIC_CODEX_MODELS: ModelCatalog = {
   default: "gpt-5.6-sol",
   options: [
+    { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
     { id: "gpt-6-astra", label: "GPT-6 Astra (availability unverified)", effortLevels: UP_TO_MAX, defaultEffort: "medium" },
     { id: "gpt-6-sol", label: "GPT-6 Sol (availability unverified)" },
     { id: "gpt-6-luna", label: "GPT-6 Luna (availability unverified)" },
