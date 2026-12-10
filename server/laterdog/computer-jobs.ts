@@ -1,5 +1,6 @@
 import { readFileSync, renameSync } from "node:fs";
 import { z } from "zod";
+import { redactSecretsInText } from "../../shared/redact.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { MAX_RUN_MS, type RunBox, type RunLiveness, type RunOutcome, type RunStop } from "./computer-runs.ts";
 import { noteJobFinished, noteJobStarted } from "./job-diagnostics.ts";
@@ -16,6 +17,16 @@ export type ComputerJob = z.infer<typeof jobSchema>;
 export type ComputerJobEnd = z.infer<typeof endSchema>;
 export type EndedComputerJob = ComputerJob & { end: ComputerJobEnd };
 export interface ComputerJobFacts { computerJobs?: number; computerSince?: number; computerBackground?: number }
+export interface ComputerCommand { id: string; words: string; startedAt: number }
+
+export const COMMAND_WORDS_MAX = 60;
+const LEADING_SETUP = /^\s*(?:(?:cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&|export\s+[^;&]+(?:;|&&))\s*)+/;
+
+export function commandWords(command: string): string {
+  const first = command.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const words = redactSecretsInText(first.replace(LEADING_SETUP, "").trim() || first).replace(/\s+/g, " ");
+  return words.length > COMMAND_WORDS_MAX ? `${words.slice(0, COMMAND_WORDS_MAX - 1).trimEnd()}…` : words;
+}
 
 export const JOB_CHECK_MS = 30_000;
 export const UNREADABLE_MS = 10 * 60_000;
@@ -98,8 +109,10 @@ export class ComputerJobs implements ComputerJobLedger {
       if (released) return;
       released = true;
       const left = (this.#held.get(id) ?? 1) - 1;
-      if (left > 0) this.#held.set(id, left);
-      else this.#held.delete(id);
+      if (left > 0) { this.#held.set(id, left); return; }
+      this.#held.delete(id);
+      const job = this.#jobs.get(id);
+      if (job && !job.end) this.#changed(job.threadId);
     };
   }
 
@@ -157,6 +170,13 @@ export class ComputerJobs implements ComputerJobLedger {
     const now = this.#now();
     const background = live.filter((job) => now - job.startedAt > MAX_RUN_MS).length;
     return { computerJobs: live.length, computerSince: Math.min(...live.map((job) => job.startedAt)), ...(background ? { computerBackground: background } : {}) };
+  }
+
+  leftRunning(threadId: string): ComputerCommand[] {
+    return this.live(threadId)
+      .filter((job) => !this.#held.has(job.id))
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .map((job) => ({ id: job.id, words: commandWords(job.command), startedAt: job.startedAt }));
   }
 
   unannounced(): EndedComputerJob[] {

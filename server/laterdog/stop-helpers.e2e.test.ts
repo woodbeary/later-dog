@@ -40,6 +40,11 @@ posixOnly("the person stops a dog whose helper is working", () => {
           environment: { FAKE_CLAUDE_MODE: "background-helper" },
           config: { cli: FAKE_CLAUDE, fullAuto: true },
         },
+        puppies: {
+          driver: "claudeAgent",
+          environment: { FAKE_CLAUDE_MODE: "puppies", FAKE_CLAUDE_PUPPIES_GATE: join(home, "never") },
+          config: { cli: FAKE_CLAUDE, fullAuto: true },
+        },
       },
     }));
     const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, LATERDOG_SERVER_PORT: String(port), PATH: process.env.PATH ?? "" };
@@ -77,6 +82,26 @@ posixOnly("the person stops a dog whose helper is working", () => {
       expect((await api("POST", `/api/bots/${created.id}/interrupt`, { threadId })).status).toBe(200);
       await expect.poll(async () => (await task())?.work, { timeout: 30_000, interval: 200 }).toEqual({ kind: "stopped", cause: "you" });
       await expect.poll(async () => (await rows()).some((row) => row.tool?.name === "notice: A helper stopped when this turn ended."), { timeout: 10_000, interval: 200 }).toBe(true);
+      const names = (await rows()).flatMap((row) => row.kind === "activity" && row.tool?.name ? [row.tool.name] : []);
+      expect(names.filter((name) => name.startsWith("error:")), output.slice(-3000)).toEqual([]);
+    } finally {
+      await removeTempDir(project);
+    }
+  }, 90_000);
+
+  it("ends helpers that learn their run id after they started, so the dog reads stopped and not still working", async () => {
+    const project = mkdtempSync(join(tmpdir(), "laterdog-stop-puppies-project-"));
+    try {
+      const created = (await api("POST", "/api/bots")).body.bot;
+      expect((await api("PATCH", `/api/bots/${created.id}`, { cwd: project, modelSelection: { instanceId: "puppies", model: "fake-model" } })).status).toBe(200);
+      const threadId: string = created.threadId;
+      const rows = async () => (await api("GET", `/api/threads/${threadId}/messages`)).body.messages as Row[];
+      const task = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((bot: any) => bot.id === created.id).tasks.find((each: any) => each.threadId === threadId);
+      expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "Check these notes" })).status).toBe(202);
+      await expect.poll(async () => (await rows()).some((row) => row.text?.includes("working now")), { timeout: 40_000, interval: 200 }).toBe(true);
+      expect((await api("POST", `/api/bots/${created.id}/interrupt`, { threadId })).status).toBe(200);
+      await expect.poll(async () => (await task())?.work, { timeout: 30_000, interval: 200 }).toEqual({ kind: "stopped", cause: "you" });
+      await expect.poll(async () => (await rows()).some((row) => row.tool?.name === "notice: 2 helpers stopped when this turn ended."), { timeout: 10_000, interval: 200 }).toBe(true);
       const names = (await rows()).flatMap((row) => row.kind === "activity" && row.tool?.name ? [row.tool.name] : []);
       expect(names.filter((name) => name.startsWith("error:")), output.slice(-3000)).toEqual([]);
     } finally {

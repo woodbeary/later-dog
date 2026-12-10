@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { cloudComputerStartBudgetMs } from "./cloud-start.ts";
-import { ComputerJobs, JOB_CHECK_MS, UNREADABLE_MS, type ComputerJob, type ComputerJobProbe, type JobComputer } from "./computer-jobs.ts";
+import { COMMAND_WORDS_MAX, ComputerJobs, JOB_CHECK_MS, UNREADABLE_MS, commandWords, type ComputerJob, type ComputerJobProbe, type JobComputer } from "./computer-jobs.ts";
 import { whyNotWoken } from "./job-wake.ts";
 import { MAX_RUN_MS, type RunBox } from "./computer-runs.ts";
 
@@ -322,5 +322,52 @@ describe("jobs a dog left running on its computer", () => {
     expect(await jobs.check(probe({ exit: async () => ({ exitCode: 0 }) }))).toEqual([]);
     release();
     expect(await jobs.check(probe({ exit: async () => ({ exitCode: 0 }) }))).toEqual(["abcd1234"]);
+  });
+
+  it("lists the commands a chat left running past their call, by their own words, oldest first, and never the one a call still waits on", () => {
+    const jobs = new ComputerJobs(null, { now: () => 5_000 });
+    jobs.started(job({ id: "later", command: "cd /work/app && pnpm dev --port 3000", startedAt: 3_000 }));
+    jobs.started(job({ id: "first", command: "python3 serve.py\necho done", startedAt: 2_000 }));
+    jobs.started(job({ id: "held", command: "pnpm test", startedAt: 4_000 }));
+    jobs.started(job({ id: "elsewhere", threadId: "t2", command: "make", startedAt: 1_000 }));
+    jobs.hold("held");
+    expect(jobs.leftRunning("t1")).toEqual([
+      { id: "first", words: "python3 serve.py", startedAt: 2_000 },
+      { id: "later", words: "pnpm dev --port 3000", startedAt: 3_000 },
+    ]);
+    jobs.finished("later", { how: "finished", exitCode: 0, at: 5_000 });
+    expect(jobs.leftRunning("t1").map((left) => left.id)).toEqual(["first"]);
+  });
+
+  it("tells the chat the moment a command outlives the call that started it, and not while another hold remains", () => {
+    const told: string[] = [];
+    const jobs = new ComputerJobs(null, { changed: (threadId) => told.push(threadId) });
+    jobs.started(job({ id: "run" }));
+    told.length = 0;
+    const one = jobs.hold("run");
+    const two = jobs.hold("run");
+    one();
+    expect(told).toEqual([]);
+    expect(jobs.leftRunning("t1")).toEqual([]);
+    two();
+    two();
+    expect(told).toEqual(["t1"]);
+    expect(jobs.leftRunning("t1").map((left) => left.id)).toEqual(["run"]);
+    const ended = jobs.hold("run");
+    jobs.ended("run");
+    told.length = 0;
+    ended();
+    expect(told).toEqual([]);
+  });
+
+  it("words a command by its first real line, without the folder change or exported settings before it, secrets hidden and clipped", () => {
+    expect(commandWords("cd '/work/my app' && export NODE_ENV=production; npm run build")).toBe("npm run build");
+    expect(commandWords("export A=1 && export B=2 && ./start.sh")).toBe("./start.sh");
+    expect(commandWords("\n\n  node server.js  \nmore")).toBe("node server.js");
+    expect(commandWords("cd /work")).toBe("cd /work");
+    expect(commandWords("curl -H 'Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' https://x.test")).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    const long = commandWords(`node ${"a".repeat(200)}`);
+    expect(long.length).toBe(COMMAND_WORDS_MAX);
+    expect(long.endsWith("…")).toBe(true);
   });
 });

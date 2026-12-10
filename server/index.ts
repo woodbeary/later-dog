@@ -191,7 +191,7 @@ import * as boat from "./computers.ts";
 import { cloudComputerRpc } from "./cloud-computer-tools.ts";
 import { pageToolsEnabled } from "./laterdog/page-tools.ts";
 import { TeamComputers, teamComputerAssignment, teamComputerCreate, teamComputerOwner, type TeamComputerRecord } from "./team-computers.ts";
-import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SecretRequestCardData, type SteerQueueReason, type WireBot, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
+import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SecretRequestCardData, type SteerQueueReason, type WireBot, type WireComputerCommand, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
 import { waitingOn } from "./laterdog/waiting-on.ts";
 import { personAsk } from "./laterdog/asks-person.ts";
 import { engineRefusesEffort, fittedEffort, offeredEffortLevels } from "./laterdog/effort-levels.ts";
@@ -4750,6 +4750,10 @@ enginePlans.listen((threadId, items) => {
 });
 const replyTyping = new ReplyTyping();
 const liveSteps = liveStepsFrom(nativeRunDatabase, undefined, (threadId) => replyTyping.since(threadId));
+const computerCommandsOf = (threadId: string): { computerCommands?: WireComputerCommand[] } => {
+  const left = computerJobs.leftRunning(threadId);
+  return left.length ? { computerCommands: left } : {};
+};
 const wireTask = (task: TaskRecord, botModel: ModelSelection): WireTask => {
   const { snoozedUntil, ...base } = toWireTask(task, botModel, store.bots);
   const statusLine = liveStatusLine(task.threadId);
@@ -4758,7 +4762,7 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection): WireTask => {
   const handoff = handoffWait(busy, activeCoordinationForThread(task.threadId), sentWorkOpen(task.threadId), () => teammatesAwaited(task.threadId));
   const work = chatWork(task.threadId, busy, activity, handoff.waitingOn, base.modelSelection ?? botModel);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
-  const coordinated = { ...base, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(task.threadId)), ...(statusLine ? { statusLine } : {}), ...planOf(task.threadId), work, step: liveSteps.step(task.threadId) };
+  const coordinated = { ...base, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(task.threadId)), ...(statusLine ? { statusLine } : {}), ...planOf(task.threadId), work, step: liveSteps.step(task.threadId), ...computerCommandsOf(task.threadId) };
   const asleep = snoozedUntil === 0 || (snoozedUntil !== undefined && snoozedUntil > Date.now());
   return asleep ? { ...coordinated, snoozedUntil } : coordinated;
 };
@@ -4774,7 +4778,7 @@ const wireBot = (bot: BotRecord): WireBot => {
   const work = chatWork(bot.threadId, busy, activity, handoff.waitingOn, bot.modelSelection);
   const shown = shownActivity(activity, busy, work.kind === "needs-you");
   return { ...visible, activity: shown, ...olderWorkFields(busy, shown, handoff, helpersWorkingIn(bot.threadId)),
-    work, step: liveSteps.step(bot.threadId), ...planOf(bot.threadId),
+    work, step: liveSteps.step(bot.threadId), ...planOf(bot.threadId), ...computerCommandsOf(bot.threadId),
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map((task) => wireTask(task, bot.modelSelection)) } : {}) };
 };
 

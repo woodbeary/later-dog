@@ -35,7 +35,8 @@ export function mapClaudeTask(previous: ClaudeHelper | undefined, value: unknown
   const usage = fields(event.usage);
   const generation = text(event.run_id);
   if (generation && previous?.generation && generation < previous.generation) return previous;
-  if (generation && previous?.generation !== generation) previous = undefined;
+  const adopts = Boolean(generation && previous && previous.generation === undefined && previous.state === "running");
+  if (generation && previous?.generation !== generation && !adopts) previous = undefined;
   if (previous && !previous.paused && previous.state !== "running" && patch.status === undefined && event.status === undefined) return previous;
   const status = state(patch.status ?? event.status ?? previous?.state);
   if (previous && !previous.paused && previous.state !== "running" && status === "running") return previous;
@@ -46,7 +47,7 @@ export function mapClaudeTask(previous: ClaudeHelper | undefined, value: unknown
     ? [...(previous?.recentActivity ?? []), progress].slice(-RECENT_ACTIVITY_LIMIT)
     : previous?.recentActivity;
   return {
-    ...previous, id: generation ? `${id}:run:${generation}` : previous?.id ?? id, nativeId: id, generation: generation ?? previous?.generation, kind: flow ? "workflow" : "agent",
+    ...previous, id: previous && (adopts || previous.generation === generation) ? previous.id : generation ? `${id}:run:${generation}` : previous?.id ?? id, nativeId: id, generation: generation ?? previous?.generation, kind: flow ? "workflow" : "agent",
     ...(event.task_type === "local_bash" || previous?.command ? { command: true } : {}),
     ...(previous?.toolUseId ?? text(event.tool_use_id) ? { toolUseId: previous?.toolUseId ?? text(event.tool_use_id) } : {}),
     label: previous?.label ?? text(event.description) ?? text(event.workflow_name) ?? text(event.subagent_type) ?? "Helper",

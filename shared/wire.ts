@@ -97,7 +97,14 @@ export interface WireWaitingOn {
   ask?: string;
 }
 
+export interface WireComputerCommand {
+  id: string;
+  words: string;
+  startedAt: number;
+}
+
 export interface WireTask {
+  computerCommands?: WireComputerCommand[];
   waitingForTeammates?: boolean;
   waitingOn?: WireWaitingOn[];
   helpersWorking?: number;
@@ -172,6 +179,7 @@ export const CONNECTOR_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,80}$/;
 export const CONNECTOR_TOOL_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,127}$/;
 
 export interface WireBot {
+  computerCommands?: WireComputerCommand[];
   waitingForTeammates?: boolean;
   waitingOn?: WireWaitingOn[];
   helpersWorking?: number;

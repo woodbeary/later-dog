@@ -14,6 +14,19 @@ describe("Claude helpers", () => {
     expect(tasks.stop()).toBe(0);
   });
 
+  it("keeps one helper when its run id first arrives after it started, so a stop ends the helper the dog shows", () => {
+    const emitted: Helper[] = [];
+    const tasks = new ClaudeTasks(helper => emitted.push(helper), () => 0);
+    tasks.receive(start);
+    tasks.receive({ subtype: "background_tasks_changed", tasks: [{ task_id: "a", task_type: "local_agent", run_id: "01" }] });
+    expect(new Set(emitted.map(helper => helper.id))).toEqual(new Set(["a"]));
+    expect(tasks.stopAll()).toEqual({ helpers: 1, commands: 0 });
+    expect(emitted.at(-1)).toMatchObject({ id: "a", state: "stopped" });
+    expect(tasks.running()).toBe(false);
+    tasks.receive({ ...start, run_id: "02" });
+    expect(emitted.at(-1)).toMatchObject({ id: "a:run:02", state: "running" });
+  });
+
   it("collects each helper's own tool calls under it, newest last, without prompts", () => {
     const emitted: Helper[] = [];
     const tasks = new ClaudeTasks(helper => emitted.push(helper), () => 0);

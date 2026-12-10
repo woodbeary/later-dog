@@ -202,7 +202,13 @@ it("a job that outlives its turn keeps the chat running, then wakes the dog once
   expect(after.tasks[0].helpersWorking).toBeUndefined();
   expect(after.waitingForTeammates).toBe(false);
   expect(ledger()).toHaveLength(1);
+  const left = [{ id: ledger()[0]!.id, words: "sleep 8; echo first > first.txt", startedAt: after.work.computerSince }];
+  expect(after.computerCommands).toEqual(left);
+  expect(after.tasks[0].computerCommands).toEqual(left);
   await wokenOnceAndRead(bot, "first", "Scout");
+  const settled = await botNow(bot.id);
+  expect(settled.computerCommands).toBeUndefined();
+  expect(settled.tasks[0].computerCommands).toBeUndefined();
   expect(existsSync(remoteFile("first"))).toBe(true);
 }, 150_000);
 
