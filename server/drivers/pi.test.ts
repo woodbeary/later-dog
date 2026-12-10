@@ -1009,6 +1009,25 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(done).toMatchObject({ ok: true, stopReason: "cancelled" });
   });
 
+  it("ends a restricted turn stopped while pi starts as cancelled, with no error and no prompt sent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-pi-stop-starting-"));
+    const dump = join(dir, "rpc.jsonl");
+    await create(undefined, { FAKE_PI_DUMP: dump });
+    const stopOnStart = instance.adapter.onEvent((e) => {
+      if (e.type === "turn.started" && e.threadId === "t-stop-starting") void instance.adapter.interruptTurn("t-stop-starting");
+    });
+    try {
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-stop-starting", text: "Must not reach a provider", model: "ollama-cloud/glm-5.2", toolScope: { allow: [] } });
+      expect(recorder.events.filter((e) => e.type === "turn.completed")).toEqual([
+        expect.objectContaining({ turnId, ok: true, stopReason: "cancelled" }),
+      ]);
+      expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(false);
+      expect(readJsonLines(dump).some((row) => row.prompt !== undefined)).toBe(false);
+    } finally {
+      stopOnStart();
+    }
+  });
+
   it("writes models.json and set_model for a host::model inject pick", async () => {
     const home = mkdtempSync(join(tmpdir(), "laterdog-pi-turn-inject-"));
     const dump = join(home, "dump.jsonl");

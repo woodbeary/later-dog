@@ -2121,12 +2121,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
           return;
         }
-        if (!state.settled && !abandoned && stopRequested) {
-          await settle(false, "interrupted");
-          return;
-        }
         if (!state.settled && !abandoned) {
           if (refused) loginRefused();
+          if (stopRequested) {
+            await settle(false, "interrupted");
+            return;
+          }
           emit({
             ...base(threadId, turnId),
             type: "runtime.error",

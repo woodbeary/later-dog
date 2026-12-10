@@ -1305,4 +1305,52 @@ describe("a request given to a teammate inside the turn it is running", () => {
     engine.joinRunning(child.id, held().wait);
     expect(new RoomHandoffs(file, { ...hooks, longWork: () => true }).nodes.get(child.id)?.joined).toBe(true);
   }));
+
+  it("is not given to the recipient once the sender's work has ended, unless no reply was asked for", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    const awaited = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
+    const notice = engine.enqueue(chief, "turn", undefined, lead, "note", "The export shipped", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    engine.nodes.get("turn")!.status = "cancelled";
+    expect(engine.joinable(awaited.id)).toBe(false);
+    expect(engine.joinRunning(awaited.id, held().wait)).toBe(false);
+    expect(awaited.status).toBe("queued");
+    expect(engine.joinable(notice.id)).toBe(true);
+    expect(engine.joinRunning(notice.id, held().wait)).toBe(true);
+    expect(notice).toMatchObject({ status: "running", joined: true });
+  }));
+
+  it("lets the sender cancel or stop it without touching the recipient's turn, and refuses to swap it", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    const cancelled = engine.enqueue(chief, "turn", undefined, lead, "one", "First").node;
+    const replaced = engine.enqueue(chief, "turn", undefined, lead, "two", "Second").node;
+    const first = held(); const second = held();
+    engine.joinRunning(cancelled.id, first.wait);
+    engine.joinRunning(replaced.id, second.wait);
+    expect(engine.replaceQueued(replaced.id, "Something else")).toBe("The dog already got that request inside a turn it was running for other work; cancel it and send the new request.");
+    expect(engine.cancelQueued(cancelled.id, "Clive cancelled this")).toBe(cancelled);
+    expect(first.signal()?.aborted).toBe(true);
+    expect(cancelled).toMatchObject({ status: "cancelled", endedBy: "person", result: "Clive cancelled this" });
+    expect(replaced.status).toBe("running");
+    expect(hooks.run).not.toHaveBeenCalled();
+  }));
+
+  it("ends with the sender's stop instead of being left running in the recipient's turn", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    hooks.turnRunning = () => true;
+    const released = vi.fn();
+    hooks.released = released;
+    hooks.run = vi.fn(() => new Promise<HandoffRunResult>(() => {}));
+    const joined = engine.enqueue(chief, "turn", undefined, lead, "one", "First").node;
+    const running = engine.enqueue(chief, "turn", undefined, { botId: "builder", threadId: "builder-chat" }, "two", "Second").node;
+    const turn = held();
+    engine.joinRunning(joined.id, turn.wait);
+    engine.tick(); await flush();
+    expect(running.status).toBe("running");
+    const left = engine.stopAwaitingDirect("chief-chat", "person");
+    expect(left.map(node => node.id)).toEqual([running.id]);
+    expect(joined).toMatchObject({ status: "cancelled", endedBy: "person", result: "The person stopped this work." });
+    expect(turn.signal()?.aborted).toBe(true);
+    expect(released).not.toHaveBeenCalled();
+    expect(vi.mocked(hooks.run).mock.calls.map(([node]) => node.id)).toEqual([running.id]);
+  }));
 });

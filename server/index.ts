@@ -463,6 +463,7 @@ import { namesRetiredInstance, retiredEngineMoveText, retiredInstanceIds } from 
 import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerCards, peerApprovalFailure, requestPeerApproval, resolvePeerComms, type ApprovalBus } from "./peer-approval.ts";
 import { busyDetail, joinedDetail, peerDeliveryReceipt, startedReceipts, waitingOnPersonDetail, type PeerDeliveryReceipt } from "./peer-delivery.ts";
 import { peerProvenanceNote } from "./peer-provenance.ts";
+import { turnLendsNoMore } from "./laterdog/peer-join.ts";
 import {
   isProjectEmoji,
   mentionedBots,
@@ -5679,21 +5680,22 @@ function openPeerExchange(sender: BotRecord, recipient: BotRecord, text: string)
   return exchange;
 }
 
-function postPeerRequest(letter: RoomHandoff, bot: BotRecord, group: GroupRecord | undefined): void {
+function postPeerRequest(letter: RoomHandoff, bot: BotRecord, group: GroupRecord | undefined, steered = false): string | undefined {
   const letterParent = letter.parentId ? roomHandoffs.nodes.get(letter.parentId) : undefined;
   const from = letterParent ? store.bot(letterParent.botId) : undefined;
   const asked = roomHandoffs.sharedRequest(letter);
-  if (store.messagesFor(letter.threadId).some(m => m.roomRequest?.id === asked.id && m.roomRequest.phase === "request")) return;
+  if (store.messagesFor(letter.threadId).some(m => m.roomRequest?.id === asked.id && m.roomRequest.phase === "request")) return undefined;
   const exchange = !group && from ? store.dmGroup(from.id, bot.id) : undefined;
   if (exchange && from) store.appendMessage(letter.threadId, { role: "bot", kind: "activity",
     tool: { name: `Message from ${from.name}`, ok: true },
     comm: { groupId: exchange.id, threadId: exchange.threadId, withBotId: from.id, withName: from.name, withColor: from.color, direction: "from" },
   });
-  store.appendMessage(letter.threadId, { role: "bot", kind: "text",
+  return store.appendMessage(letter.threadId, { role: "bot", kind: "text",
     roomRequest: { id: asked.id, phase: "request" },
     from: from ? { botId: from.id, name: from.name, color: from.color } : undefined,
     text: `${asked.botIds.map(id => `@${store.bot(id)?.name ?? "Teammate"}`).join(" ")} ${letter.text}`,
-  });
+    ...(steered ? { steered: true } : {}),
+  }).id;
 }
 
 type PeerJoin = "join" | "starting" | "on-person" | "busy" | "free";
@@ -5713,6 +5715,9 @@ function peerJoinState(node: RoomHandoff): PeerJoin {
   if (directTurnDispatchClaims.has(node.threadId)) return "starting";
   const adapter = runningTurnInstance(botForThread(node.botId, node.threadId), node.threadId)?.adapter;
   if (!adapter?.capabilities.queueing || !adapter.steer) return "busy";
+  if (node.text.includes("<attached-image") && !adapter.capabilities.steerImages) return "busy";
+  const turn = { botId: node.botId, threadId: node.threadId, generation };
+  if (!turnLendsNoMore({ lender: sharedComputerPrincipal(turn), macLender: sharedComputerPrincipal(turn, true) }, node)) return "busy";
   if (watchdog.snapshot(node.threadId)?.waitingOnHuman || store.taskByThread(node.botId, node.threadId)?.activity === "waiting-on-you") return "on-person";
   return "join";
 }
@@ -5741,6 +5746,8 @@ async function joinPeerTurn(node: RoomHandoff): Promise<boolean> {
   const sender = store.bot(roomHandoffs.senderOf(node) ?? "");
   if (!bot || !sender) return false;
   joiningPeers.add(node.id);
+  const steerTarget = handoffs.current(node.threadId);
+  const steeredOn = runningTurnInstance(bot, node.threadId)?.instanceId;
   let ended: DirectTurnOutcome | undefined;
   const waiting = new Set<(outcome: DirectTurnOutcome) => void>();
   const settle = (outcome: DirectTurnOutcome) => {
@@ -5754,7 +5761,8 @@ async function joinPeerTurn(node: RoomHandoff): Promise<boolean> {
       `${coordinationTurnText(node, false).text}\n\n${peerSteerNote(sender.name, awaitsReply(node))}`, () => {});
     const steered = steering ? await steering : "refused";
     if (steered === "refused" || (steered === "indeterminate" && ended)) { dropPeerSettler(settle); return false; }
-    postPeerRequest(node, bot, undefined);
+    const row = postPeerRequest(node, bot, undefined, true);
+    if (row) handoffs.steered(node.threadId, steerTarget, steeredOn, row);
     const joined = roomHandoffs.joinRunning(node.id, signal => new Promise<HandoffRunResult>(resolve => {
       if (ended) { resolve(ended); return; }
       const done = (outcome: DirectTurnOutcome) => { signal.removeEventListener("abort", stopped); resolve(outcome); };
@@ -5895,6 +5903,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   turnRunning: node => threadBusy(node.botId, node.threadId) || directTurnDispatchClaims.has(node.threadId) || pendingComputerResumes.has(node.threadId),
   onAccountWait: node => batteryContinuationPending(node.threadId) || limitHold.holds(node.threadId),
   released: node => {
+    if (node.joined) return;
     if (!batteryContinuationPending(node.threadId) && !limitHold.holds(node.threadId)) return;
     cancelBatteryContinuation(node.threadId, "The request this chat was going to carry on was ended.");
   },
@@ -17870,7 +17879,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 botName: store.bot(node.botId)?.name,
                 outcome: notSent ? "failed" : !duplicate || node.status === "queued" ? "queued" : "injected",
                 detail: notSent ?? (duplicate
-                  ? `already sent: it is ${node.status === "needs-you" ? "Needs you; open the pending card in your delegating chat" : node.status === "queued" ? "queued" : "under way"}${awaitsReply(node) ? " and its result will resume you" : ""}`
+                  ? `already sent: it is ${node.status === "needs-you" ? "Needs you; open the pending card in your delegating chat" : node.status === "queued" ? "waiting to start" : "under way"}${awaitsReply(node) ? " and its result will resume you" : ""}`
                   : recipientName
                     ? busyDetail(recipientName, awaitsReply(node))
                     : "handed to the coordinator; the teammate's turn has not started yet"),
@@ -17902,19 +17911,24 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             }
           }
           const sent = refused.length < receipts.length;
-          for (const { node, receipt } of fresh) {
+          const joinStates = new Map<string, PeerJoin>();
+          for (const { node } of fresh) {
+            if (!internalCapabilityIsActive(internalCapability)) break;
             const state = peerJoinState(node);
-            const joined = state === "join" && await joinPeerTurn(node);
-            if (!joined) retryPeerJoinLater(node, state);
-            const name = store.bot(node.botId)?.name ?? "The teammate";
-            const wantsReply = awaitsReply(node);
-            receipts[receipt] = peerDeliveryReceipt({ ...receipts[receipt]!, outcome: joined ? "injected" : "queued",
-              detail: joined ? joinedDetail(name, wantsReply) : state === "on-person" ? waitingOnPersonDetail(name, wantsReply) : busyDetail(name, wantsReply) });
+            joinStates.set(node.id, state);
+            if (!(state === "join" && await joinPeerTurn(node))) retryPeerJoinLater(node, state);
           }
           if (sent) {
             try { roomHandoffs.tick(); } catch (error) { console.error("room handoffs:", error); }
           }
-          const delivered = startedReceipts(receipts, (id) => roomHandoffs.nodes.get(id)?.status === "running");
+          for (const { node, receipt } of fresh) {
+            const name = store.bot(node.botId)?.name ?? "The teammate";
+            const wantsReply = awaitsReply(node);
+            receipts[receipt] = peerDeliveryReceipt({ ...receipts[receipt]!, ...(node.joined
+              ? { outcome: "injected", detail: joinedDetail(name, wantsReply) }
+              : { outcome: "queued", detail: joinStates.get(node.id) === "on-person" ? waitingOnPersonDetail(name, wantsReply) : busyDetail(name, wantsReply) }) });
+          }
+          const delivered = startedReceipts(receipts, (id) => { const node = roomHandoffs.nodes.get(id); return node?.status === "running" && !node.joined; });
           return json(res, sent ? 200 : 409, { receipts: delivered,
             ...(sent ? { message: parsed.data.reply === "none"
               ? "Sent without waiting for a reply: these teammates do the work in their own conversations and their results will not come back to you. Carry on or finish your turn; read their chats later with session_search if you need to."

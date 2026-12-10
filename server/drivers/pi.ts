@@ -567,6 +567,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       const pending = new Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>();
       const askTimers = new Set<ReturnType<typeof setTimeout>>();
       let settled = false;
+      let stopRequested = false;
       let endStopReason: string | undefined;
       let endUsage: { input?: number; output?: number } | undefined;
       let endErrorMessage: string | undefined;
@@ -696,6 +697,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       };
 
       const stop = () => {
+        stopRequested = true;
         try {
           send({ type: "abort" });
         } catch {}
@@ -942,6 +944,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           await levelPromise;
         } catch {}
       }
+
+      if (stopRequested) return { turnId };
 
       if (scopeReadyPath) {
         let ready = false;

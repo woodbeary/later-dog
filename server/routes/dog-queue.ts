@@ -50,6 +50,10 @@ export function queueText(dog: BotRecord, nodes: readonly RoomHandoff[], person:
 
 export type QueueAction = "view" | "stop" | "cancel" | "replace";
 
+export function joinedCancelWords(by: string, dog: string): string {
+  return `${by} cancelled this request for the owner; ${dog} had it inside a turn it was running for other work, and that turn goes on.`;
+}
+
 export function mayManage(input: { action: QueueAction; main: boolean; sender: string; requestSender: string | undefined }): string | null {
   if (input.action === "view" || input.main) return null;
   if (input.requestSender === input.sender) return null;
@@ -87,12 +91,22 @@ export function createDogQueueRoute(deps: DogQueueRouteDeps): InternalRouteHandl
 
     if (action === "view") return json(res, 200, { text: view() });
 
+    const joined = node?.status === "running" && node.joined === true;
+    if (node && joined && action === "stop") {
+      const refusal = mayManage({ action: "cancel", main, sender: sender.id, requestSender: deps.senderOf(node) });
+      if (refusal) return json(res, 403, { error: refusal });
+      const done = deps.cancel(node.id, joinedCancelWords(sender.name, dog.name));
+      if (typeof done === "string") return json(res, 409, { error: done });
+      return json(res, 200, { outcome: "cancelled", text: `Stopped request ${node.id} without stopping ${dog.name}: it got that request inside a turn it was running for other work, so that turn goes on. ${nameOf(deps.senderOf(node))} is told.\n\n${view()}` });
+    }
+
     if (action === "cancel" || action === "replace") {
       if (!node) return json(res, 400, { error: `${action} needs request_id; dog_queue with just dog lists them.` });
       const refusal = mayManage({ action, main, sender: sender.id, requestSender: deps.senderOf(node) });
       if (refusal) return json(res, 403, { error: refusal });
       if (action === "cancel") {
         const done = deps.cancel(node.id, node.status === "queued" ? `${sender.name} cancelled this request for the owner before it started.`
+          : joined ? joinedCancelWords(sender.name, dog.name)
           : `${sender.name} cancelled this request for the owner after its dog had stopped working on it.`);
         if (typeof done === "string") return json(res, 409, { error: done });
         return json(res, 200, { text: `Cancelled request ${node.id} to ${dog.name}; ${nameOf(deps.senderOf(node))} is told. Its other queued work is untouched.\n\n${view()}` });
@@ -104,9 +118,10 @@ export function createDogQueueRoute(deps: DogQueueRouteDeps): InternalRouteHandl
     }
 
     const busy = deps.busyThreads(dog);
-    const target = node ? node.threadId : busy[0] ?? deps.queueOf(dog.id).find((each) => each.status === "running")?.threadId;
+    const ownTurn = (each: RoomHandoff) => each.status === "running" && each.joined !== true;
+    const target = node ? node.threadId : busy[0] ?? deps.queueOf(dog.id).find(ownTurn)?.threadId;
     if (node && node.status !== "running") return json(res, 409, { error: `Request ${node.id} isn't running (it is ${node.status}); cancel it instead.` });
-    const runningHere = node ?? deps.queueOf(dog.id).find((each) => each.status === "running" && each.threadId === target);
+    const runningHere = node ?? deps.queueOf(dog.id).find((each) => ownTurn(each) && each.threadId === target);
     const refusal = mayManage({ action, main, sender: sender.id, requestSender: runningHere ? deps.senderOf(runningHere) : undefined });
     if (refusal) return json(res, 403, { error: refusal });
     if (!target) return json(res, 200, { text: `${dog.name} isn't working, so there is nothing to stop.\n\n${view()}` });

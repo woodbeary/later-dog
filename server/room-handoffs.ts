@@ -388,7 +388,7 @@ export class RoomHandoffs {
 
   inbox(botId: string, threadId: string): RoomHandoff[] {
     return [...this.nodes.values()].filter(n => n.parentId && n.botId === botId && n.threadId === threadId &&
-      (n.status === "queued" || (n.status === "running" && n.joined)));
+      (n.status === "queued" || this.joinedRunning(n)));
   }
 
   queueOf(botId: string): RoomHandoff[] {
@@ -400,16 +400,21 @@ export class RoomHandoffs {
     const node = this.nodes.get(id);
     if (!node || !node.parentId) return "No request with that id.";
     if (this.turnless(node)) { this.endLeftRunning(node, reason, "person"); return node; }
-    if (node.status !== "queued") return node.status === "running" || node.status === "resume"
+    if (node.status !== "queued" && !this.joinedRunning(node)) return node.status === "running" || node.status === "resume"
       ? "That request is already running; stop the dog's turn instead."
       : `That request already ended (${node.status}).`;
     this.cancelTree(node, reason, "cancelled", "person");
     return node;
   }
 
+  joinedRunning(node: RoomHandoff): boolean {
+    return node.status === "running" && node.joined === true;
+  }
+
   replaceQueued(id: string, text: string): RoomHandoff | string {
     const old = this.nodes.get(id);
     if (!old || !old.parentId) return "No request with that id.";
+    if (this.joinedRunning(old)) return "The dog already got that request inside a turn it was running for other work; cancel it and send the new request.";
     if (old.status !== "queued") return old.status === "running" || old.status === "resume"
       ? "That request is already running; stop the dog's turn, then send the new request."
       : `That request already ended (${old.status}).`;
@@ -506,7 +511,7 @@ export class RoomHandoffs {
       if (terminal(node)) continue;
       for (const child of this.children(node.id)) {
         if (terminal(child)) continue;
-        if (child.status === "queued") this.cancelTree(child, endWords(by, this.limits, true), "cancelled", by);
+        if (child.status === "queued" || this.joinedRunning(child)) this.cancelTree(child, endWords(by, this.limits, child.status === "queued"), "cancelled", by);
         else if (this.turnless(child)) this.endLeftRunning(child, endWords(by, this.limits), by);
         else left.push(child);
       }
@@ -664,7 +669,7 @@ export class RoomHandoffs {
   private mayJoin(n: RoomHandoff): boolean {
     const parent = n.parentId ? this.nodes.get(n.parentId) : undefined;
     return !this.loadError && Boolean(parent) && !n.groupId && n.status === "queued" && n.startedAt === undefined &&
-      n.restarted === undefined && parent!.threadId !== n.threadId;
+      n.restarted === undefined && parent!.threadId !== n.threadId && !(terminal(parent!) && awaitsReply(n));
   }
 
   private start(n: RoomHandoff, how: { resumed: boolean; charged: boolean; riders: readonly RoomHandoff[]; joined: boolean },

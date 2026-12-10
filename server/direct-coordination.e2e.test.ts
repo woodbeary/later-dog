@@ -513,7 +513,7 @@ it("gives teammate work to a recipient inside the turn it is already running and
     const before = await f.messages(f.lead.activeTaskId);
     expect(before.some((m: any) => m.tool?.name === "Message from Clive" && m.comm?.direction === "from")).toBe(true);
     const asked = before.find((m: any) => m.roomRequest?.phase === "request");
-    expect(asked).toMatchObject({ roomRequest: { id: node.id }, from: { botId: f.chief.id } });
+    expect(asked).toMatchObject({ roomRequest: { id: node.id }, from: { botId: f.chief.id }, steered: true });
     expect(asked.text).toContain("Implement and independently verify the CSV export");
     expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id)).toEqual([]);
 
@@ -528,6 +528,36 @@ it("gives teammate work to a recipient inside the turn it is already running and
     expect(chief.some((m: any) => m.text === "The requested CSV export is implemented and verified")).toBe(true);
     expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.resumed)).toEqual([false, true]);
     expect(JSON.stringify(f.evidence().filter((turn: any) => turn.botId === f.chief.id)[1].prompt)).toContain("LEAD_FINAL");
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 60_000);
+
+it("ends a request given inside the recipient's running turn when the person stops the sender, and leaves that turn running", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-gate");
+  const own = "LEAD_OWN my own task is finished";
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: own };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
+  try {
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.start();
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.joined, { timeout: 15_000 }).toBe(true);
+    const requestId = f.nodes().find((n: any) => n.parentId).id;
+    const asked = (await f.messages(f.lead.activeTaskId)).find((m: any) => m.roomRequest?.phase === "request");
+    expect(asked).toMatchObject({ roomRequest: { id: requestId }, steered: true });
+    const busy = async (botId: string) => (await f.api("/api/bots?messages=0", undefined, "GET")).bots.find((b: any) => b.id === botId).busy;
+    await expect.poll(() => busy(f.chief.id), { timeout: 15_000 }).toBe(false);
+    await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.chief.activeTaskId });
+    await expect.poll(() => f.nodes().find((n: any) => n.id === requestId)?.status, { timeout: 10_000 }).toBe("cancelled");
+    expect(await busy(f.lead.id)).toBe(true);
+    expect((await f.messages(f.chief.activeTaskId)).some((m: any) => /is still working/.test(String(m.tool?.name ?? "")))).toBe(false);
+    writeFileSync(gate, "go");
+    await expect.poll(async () => (await f.messages(f.lead.activeTaskId)).some((m: any) => m.text === own), { timeout: 20_000 }).toBe(true);
+    await expect.poll(() => f.evidence().filter((turn: any) => turn.botId === f.lead.id).length, { timeout: 10_000 }).toBe(1);
+    expect(f.nodes().find((n: any) => n.id === requestId)?.status).toBe("cancelled");
+    expect((await f.messages(f.chief.activeTaskId)).some((m: any) => m.tool?.output === own)).toBe(false);
   } finally {
     writeFileSync(gate, "go");
   }

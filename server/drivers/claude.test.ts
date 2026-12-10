@@ -2628,6 +2628,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(poolAvoided("bot-pool-helpers", "t-pool-helpers")).toBe(true);
   });
 
+  it("keeps helpers the pool's close ended as an error even when the person also stops the turn", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never") });
+    await instance.adapter.sendTurn({ threadId: "t-pool-stop-helpers", botId: "bot-pool-stop-helpers", text: "Check these notes" });
+    await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.text.includes("working now"));
+    notePoolLoss("bot-pool-stop-helpers", "t-pool-stop-helpers", "pool closed the engine: disk_full");
+    await instance.adapter.interruptTurn("t-pool-stop-helpers");
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest." }));
+    expect(recorder.events.some(e => e.type === "runtime.notice" && e.message.includes("helpers stopped"))).toBe(false);
+  });
+
   it("does not end the current turn or its approvals on a background-task result", async () => {
     const gate = join(scratch, "finish-parent");
     await create("background-result", { FAKE_CLAUDE_FINISH_GATE: gate });

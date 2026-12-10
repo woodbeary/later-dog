@@ -2181,7 +2181,8 @@ describe("ACP turns (fake CLI)", () => {
         await stopping;
         await instance.adapter.interruptTurn("qwen-stop");
         release();
-        expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: false });
+        expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: true, stopReason: "cancelled" });
+        expect(recorder.events.some((e) => e.type === "runtime.error" && e.turnId === second.turnId)).toBe(false);
         const calls = readJsonLines(appendFile).map((call) => call.method);
         expect(calls.filter((method) => method === "initialize")).toHaveLength(1);
         expect(calls.filter((method) => method === "session/load")).toHaveLength(0);
@@ -2237,7 +2238,9 @@ describe("ACP turns (fake CLI)", () => {
           await startedStopping;
           if (reason === "Stop") await instance.adapter.interruptTurn("qwen-retry");
           else release();
-          expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: false });
+          expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId))
+            .toMatchObject(reason === "Stop" ? { ok: true, stopReason: "cancelled" } : { ok: false });
+          expect(recorder.events.some((e) => e.type === "runtime.error" && e.turnId === second.turnId)).toBe(reason !== "Stop");
           if (rejectCleanup) {
             expect(recorder.events.find((e) => e.type === "runtime.error" && e.turnId === second.turnId))
               .toMatchObject({ message: expect.stringMatching(/could not close its previous tool session/) });
