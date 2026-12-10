@@ -77,7 +77,7 @@ export interface NativeRun {
   truncated?: boolean;
   nativeActivity?: boolean;
   nativeParentActivity?: boolean;
-  currentActivity?: Pick<NativeActivity, "id" | "actorId" | "kind" | "label" | "state"> & Partial<Pick<NativeActivity, "startedAt" | "outcome">>;
+  currentActivity?: Pick<NativeActivity, "id" | "actorId" | "kind" | "label" | "state"> & Partial<Pick<NativeActivity, "startedAt" | "outcome" | "subject">>;
 }
 
 export interface NativeRunDetail {

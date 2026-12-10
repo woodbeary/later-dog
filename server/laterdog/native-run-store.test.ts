@@ -42,6 +42,13 @@ describe("when the current step started", () => {
     projector.observe(step(6, "edit", { label: "Edit", state: "done", endedAt: ms(6) }));
     expect(store.get(first.id)!.currentActivity).toMatchObject({ id: "read", startedAt: ms(1) });
   });
+
+  it("carries what the step is about and how it ends, so a phone can say the step in its own words", () => {
+    const { projector } = fixture();
+    projector.observe(event(0, { type: "turn.started" }));
+    const run = projector.observe(step(1, "tests", { label: "Bash", outcome: "command", subject: "Run the phone tests", input: "pnpm test" }))!;
+    expect(run.currentActivity).toEqual({ id: "tests", actorId: "parent", kind: "tool", label: "Bash", state: "running", startedAt: ms(1), outcome: "command", subject: "Run the phone tests" });
+  });
 });
 
 describe("when the run last moved", () => {
