@@ -286,11 +286,12 @@ const stateSchema = z.object({
   })).default({}),
   placed: z.record(z.string(), z.object({ on: z.string(), at: z.string(), from: z.string().optional(), picked: z.string().optional() })).default({}),
   ran: z.record(z.string(), z.object({ on: z.string(), model: z.string(), at: z.string() })).default({}),
+  chose: z.record(z.string(), z.string()).default({}),
   credited: z.record(z.string(), z.object({ on: z.string(), until: z.string() })).default({}),
 });
 type BatteryState = z.output<typeof stateSchema>;
 
-const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, ran: {}, credited: {} });
+const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, ran: {}, chose: {}, credited: {} });
 
 function readState(file: string | undefined): BatteryState {
   if (!file || !existsSync(file)) return emptyState();
@@ -1037,7 +1038,9 @@ export class AccountBattery {
     const fromNextMessage: BatteryStatus["fromNextMessage"] = {};
     const ranModel: BatteryStatus["ranModel"] = {};
     if (selectionOf) {
-      const ran = new Map<string, Ran>(Object.entries(this.state.ran).map(([threadId, last]) => [threadId, { on: last.on, model: last.model }]));
+      const ran = new Map<string, Ran>(Object.entries(this.state.ran)
+        .filter(([threadId, last]) => !this.pickedSince(threadId, last.at))
+        .map(([threadId, last]) => [threadId, { on: last.on, model: last.model }]));
       for (const [threadId, now] of running) ran.set(threadId, now);
       for (const [threadId, last] of ran) {
         const chosen = selectionOf(threadId);
@@ -1263,7 +1266,7 @@ export class AccountBattery {
 
   noteRan(threadId: string, on: string, model: string): void {
     const last = this.state.ran[threadId];
-    if (last?.on === on && last.model === model) return;
+    if (last?.on === on && last.model === model && !this.pickedSince(threadId, last.at)) return;
     this.state.ran[threadId] = { on, model, at: new Date(this.now()).toISOString() };
     const all = Object.entries(this.state.ran);
     if (all.length > MAX_RAN) {
@@ -1283,8 +1286,19 @@ export class AccountBattery {
 
   pin(threadId: string, instanceId: string): void {
     delete this.state.away[threadId];
+    this.state.chose[threadId] = new Date(this.now()).toISOString();
+    const chosen = Object.entries(this.state.chose);
+    if (chosen.length > MAX_RAN) {
+      chosen.sort((a, b) => a[1].localeCompare(b[1]));
+      for (const [oldest] of chosen.slice(0, chosen.length - MAX_RAN)) delete this.state.chose[oldest];
+    }
     this.place(threadId, instanceId, instanceId, this.pastPlanUntil(instanceId));
     this.save();
+  }
+
+  private pickedSince(threadId: string, at: string): boolean {
+    const picked = this.state.chose[threadId];
+    return picked !== undefined && picked >= at;
   }
 
   takeBack(threadId: string, instanceId: string): boolean {

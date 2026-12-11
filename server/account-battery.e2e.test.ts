@@ -769,7 +769,7 @@ it("returns a coordinated result exactly once after the specialist changes accou
 }, 90_000);
 
 
-it("finishes every request to a dog whose first request waits for a usage limit, one after the other", async () => {
+it("finishes every request to a dog whose first request waits for a usage limit, the second joining the turn that waits", async () => {
   await withBatteryFixture({ scripted: true, secondOutOfUsage: true, resetsIn: 20, chiefHappy: true }, async (fixture) => {
     const { api, control, dataDir } = fixture;
     const { bot: chief } = await control("new-bot", "--name", "Waiting chief", "--section", "Leadership");
@@ -796,8 +796,8 @@ it("finishes every request to a dog whose first request waits for a usage limit,
     rmSync(fixture.gate);
     const nodes = () => JSON.parse(readFileSync(join(dataDir, "room-handoffs.json"), "utf8")) as any[];
     const asked = () => nodes().filter((node) => node.botId === specialist.id);
-    await expect.poll(() => asked().map((node) => [node.text, node.status, node.result]), { timeout: 60_000, interval: 500 })
-      .toEqual([["REST_FIRST_REQUEST", "completed", "FIRST_DONE"], ["REST_SECOND_REQUEST", "completed", "SECOND_DONE"]]);
+    await expect.poll(() => asked().map((node) => [node.text, node.status, node.result, node.joined === true]), { timeout: 60_000, interval: 500 })
+      .toEqual([["REST_FIRST_REQUEST", "completed", "FIRST_DONE", false], ["REST_SECOND_REQUEST", "completed", "FIRST_DONE", true]]);
     const rows = async () => (await api("GET", `/api/threads/${chief.activeTaskId}/messages?limit=200`)).messages;
     await expect.poll(async () => (await rows()).filter((row: any) => row.text === "CHIEF_BOTH_DONE").length, { timeout: 30_000 }).toBe(1);
     expect(nodes().every((node) => ["completed", "failed", "cancelled"].includes(node.status))).toBe(true);
