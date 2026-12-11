@@ -25,6 +25,11 @@ export function lendingStatusKey(snapshot: CloudLendingSnapshot | null): LocaleK
   return "lending.mac.connecting";
 }
 
+export function lendingCarriesTraffic(snapshot: CloudLendingSnapshot | null): boolean {
+  const state = snapshot?.state;
+  return Boolean(state && state.on && state.connected && state.egress);
+}
+
 export function lendingActionKey(action: string): LocaleKey {
   return Object.hasOwn(ACTIONS, action) ? ACTIONS[action]! : "lending.action.other";
 }
@@ -97,6 +102,9 @@ export function CloudLending({ bridge }: { bridge: CloudLendingBridge }) {
     {status && <p role="status" data-lending-status={status.slice(status.lastIndexOf(".") + 1)}
       className={state?.busy && on ? "text-[13px] font-medium text-ink" : "text-[13px] text-ink-secondary"}>
       {t(status, { name: state?.name || t("lending.mac.thisMac") })}
+    </p>}
+    {lendingCarriesTraffic(snapshot) && <p data-lending-egress className="text-[12px] leading-relaxed text-ink-secondary">
+      {t("lending.mac.egress", { name: state?.name || t("lending.mac.thisMac") })}
     </p>}
     {on && setPresence && <div data-lending-presence={shown ? "on" : "off"} className="flex items-start justify-between gap-6">
       <div className="min-w-0">

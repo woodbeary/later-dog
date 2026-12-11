@@ -4,7 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
+import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, choosesWorkersModel, workersModelFor, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
@@ -948,8 +948,8 @@ async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata:
   }
 }
 
-async function workersAnswer(env: Env, request: ChatRequest, metadata: GatewayMetadata): Promise<ChatResult> {
-  const model = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
+async function workersAnswer(env: Env, request: ChatRequest, asked: string, metadata: GatewayMetadata): Promise<ChatResult> {
+  const model = workersModelFor(asked, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
   try {
     const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), gatewayOptions(env, metadata));
     if (result instanceof ReadableStream) {
@@ -997,7 +997,7 @@ const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", messa
 type ChatAttempt = { provider: ChatSource; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatResult> };
 
 function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAttempt[] {
-  const workers: ChatAttempt = { provider: "workers", budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, metadata) };
+  const workers: ChatAttempt = { provider: "workers", budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, asked, metadata) };
   const key = env.XAI_API_KEY?.trim();
   if (!key) return [workers];
   const grok = (budget: TokenBudget): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata) });
@@ -1008,7 +1008,7 @@ function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAt
 
 function chatAttempts(env: Env, request: ChatRequest, asked: string): ChatAttempt[] {
   const standing = standingAttempts(env, request, asked);
-  if (!anthropicFirst(env) || asked.startsWith("grok")) return standing;
+  if (!anthropicFirst(env) || asked.startsWith("grok") || choosesWorkersModel(asked)) return standing;
   const body = messagesRequest(request, anthropicModel(env));
   if (!body) return standing;
   return [{ provider: "anthropic", budget: AI_BUDGET, cap: anthropicBudget(env), answer: (metadata) => anthropicAnswer(env, body, metadata) }, ...standing];

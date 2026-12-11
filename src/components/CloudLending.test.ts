@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CloudLendingState } from "../../electron/computer-sharing.mjs";
-import { lendingActionKey, lendingStatusKey } from "./CloudLending";
+import { lendingActionKey, lendingCarriesTraffic, lendingStatusKey } from "./CloudLending";
 
 const snap = (state: Partial<CloudLendingState>) => ({ available: true, screenAvailable: true, state: { on: true, enabled: true, busy: false, ...state } });
 
@@ -30,5 +30,15 @@ describe("lendingActionKey", () => {
   it("falls back for unknown actions", () => {
     expect(lendingActionKey("read_file")).toBe("lending.action.readFile");
     expect(lendingActionKey("constructor")).toBe("lending.action.other");
+  });
+});
+
+describe("lendingCarriesTraffic", () => {
+  it("says the Mac carries dogs' web traffic only while lending is on, connected and the tunnel is up", () => {
+    expect(lendingCarriesTraffic(null)).toBe(false);
+    expect(lendingCarriesTraffic(snap({ connected: true, egress: true }))).toBe(true);
+    expect(lendingCarriesTraffic(snap({ connected: true }))).toBe(false);
+    expect(lendingCarriesTraffic(snap({ connected: false, egress: true }))).toBe(false);
+    expect(lendingCarriesTraffic(snap({ on: false, connected: true, egress: true }))).toBe(false);
   });
 });

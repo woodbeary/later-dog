@@ -667,6 +667,33 @@ describe("AccountBattery", () => {
     expect(status.routed).toEqual({});
   });
 
+  it("shows the person's own pick at once on a quiet chat, and only a swap made after it", () => {
+    const file = join(scratch(), "account-battery.json");
+    let now = NOW;
+    const instance = new AccountBattery({ config: () => ON, file, now: () => now });
+    let picked = SELECTION;
+    const choice = () => picked;
+    instance.noteRan("chat", "claude", "claude-sonnet-5");
+    instance.noteRan("other", "claude-b", "claude-sonnet-5");
+    now += 1_000;
+    picked = { ...SELECTION, model: "claude-opus-4-8" };
+    instance.pin("chat", "claude");
+    expect(instance.status(ACCOUNTS, choice).ranModel).toEqual({});
+    picked = { ...SELECTION, instanceId: "claude-b" };
+    now += 1_000;
+    instance.pin("chat", "claude-b");
+    expect(instance.status(ACCOUNTS, choice).fromNextMessage).toEqual({});
+    expect(instance.status(ACCOUNTS, choice).routed).toEqual({});
+    expect(instance.status(ACCOUNTS, choice, [["chat", { on: "claude", model: "claude-sonnet-5" }]]).fromNextMessage)
+      .toEqual({ chat: { from: "claude-b", on: "claude", model: "claude-sonnet-5" } });
+    instance.noteRan("chat", "claude", "claude-sonnet-5");
+    expect(instance.status(ACCOUNTS, choice).fromNextMessage).toEqual({});
+    now += 1_000;
+    instance.noteRan("chat", "claude-b", "claude-opus-4-8");
+    expect(instance.status(ACCOUNTS, choice).ranModel).toEqual({ chat: "claude-opus-4-8" });
+    expect(new AccountBattery({ config: () => ON, file, now: () => now }).status(ACCOUNTS, choice).ranModel).toEqual({ chat: "claude-opus-4-8" });
+  });
+
   it("says From the next message at once when the person picks another account while the dog works", () => {
     const instance = new AccountBattery({ config: () => ON, now: () => NOW });
     const picked = { ...SELECTION, instanceId: "claude-b" };

@@ -15,13 +15,14 @@ export const SHARED_ACTIONS = [
   ...FIRST_SHARED_ACTIONS, "edit_file", "delete_file", "search_files", "command_output", "command_input", "command_stop",
 ] as const;
 export const SCREEN_FRAME = "screen_frame";
+export const EGRESS_ACTION = "egress";
 const COMMAND_ACTIONS: ReadonlySet<string> = new Set(["run_command", "command_output", "command_input", "command_stop"]);
 const FILE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "write_file", "edit_file", "delete_file", "search_files"]);
 const WRITING_ACTIONS: ReadonlySet<string> = new Set(["write_file", "edit_file", "delete_file"]);
 
 export function sharedActionsHeader(raw: unknown): ReadonlySet<string> | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
-  const known: ReadonlySet<string> = new Set([...SHARED_ACTIONS, SCREEN_FRAME]);
+  const known: ReadonlySet<string> = new Set([...SHARED_ACTIONS, SCREEN_FRAME, EGRESS_ACTION]);
   return new Set(raw.split(",").map((action) => action.trim()).filter((action) => known.has(action)));
 }
 
@@ -66,7 +67,7 @@ export type SharedComputerStatus = {
 };
 type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME; computer_id: string };
 type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; polls: number; actions?: ReadonlySet<string> };
+type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; actions?: ReadonlySet<string> };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
 const FIRST_ACTIONS: ReadonlySet<string> = new Set(FIRST_SHARED_ACTIONS);
 const TOTAL = 100;
@@ -191,6 +192,24 @@ export class SharedComputers {
     if (!entry || !this.sessionLive(session) || !/^[a-f0-9]{64}$/.test(secret) || !timingSafeEqual(Buffer.from(secret), Buffer.from(entry.secret))) throw failure("Shared computer is disconnected or not authorized", 403);
     return entry;
   }
+  lender(id: string, session: string, secret: string, person: string): { id: string; name: string; actions: ReadonlySet<string> } | null {
+    let entry: Computer;
+    try { entry = this.authorize(id, session, secret); } catch { return null; }
+    if (entry.registration.home !== true || entry.owner.person !== person || !this.online(entry)) return null;
+    return { id: entry.registration.id, name: entry.registration.name, actions: entry.actions ?? FIRST_ACTIONS };
+  }
+  advertises(principal: string | null, computerId: string, action: string): boolean {
+    if (!principal) return false;
+    return [...this.computers.values()].some(entry => entry.owner.person === principal && entry.registration.id === computerId && this.online(entry) && entry.actions?.has(action) === true);
+  }
+  nudge(principal: string | null): void {
+    if (!principal) return;
+    for (const entry of this.computers.values()) {
+      if (entry.owner.person !== principal) continue;
+      if (entry.wake) entry.wake();
+      else entry.nudged = true;
+    }
+  }
   list(principal: string | null) {
     if (!principal) return [];
     return [...this.computers.values()].filter(entry => entry.owner.person === principal && this.online(entry)).map(entry => entry.registration);
@@ -223,6 +242,7 @@ export class SharedComputers {
     if (gone?.aborted) return null;
     const queued = next();
     if (queued) return queued;
+    if (entry.nudged) { entry.nudged = false; return null; }
     await new Promise<void>(resolve => {
       const wake = () => { clearTimeout(timer); gone?.removeEventListener("abort", wake); if (entry.wake === wake) entry.wake = undefined; resolve(); };
       const timer = setTimeout(wake, 20_000);

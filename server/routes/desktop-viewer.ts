@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { request, ServerResponse, type IncomingMessage, type Server } from "node:http";
-import { Socket } from "node:net";
+import { request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { isSameOrigin, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { attachUpgrades, type PendingUpgrade, type UpgradeOwner } from "./upgrades.ts";
 
 const ROUTE = /^\/api\/desktop-viewer\/(local\/(?:shared|bot-[a-f0-9]{64}|pool-\d+)|vps\/[\w-]+)(\/websockify)?$/;
 const HANDSHAKE_MS = 10_000;
@@ -29,7 +29,7 @@ export function desktopViewerUrl(target: string, threadId?: string): string {
   return `/desktop-viewer#${params}`;
 }
 
-interface Upgrade { socket: Socket; head: Buffer; release: () => void; close: () => void; owner?: string; botId?: string }
+interface Upgrade extends PendingUpgrade { owner?: string; botId?: string }
 
 export function createDesktopViewer(deps: {
   target: (id: string) => DesktopTarget | undefined;
@@ -39,35 +39,10 @@ export function createDesktopViewer(deps: {
   const upgrades = new Map<IncomingMessage, Upgrade>();
   let stopped = false;
 
+  const owner: UpgradeOwner = { owns: path => Boolean(ROUTE.exec(path)?.[2]), stopped: () => stopped, pending: upgrades };
+
   function attach(server: Server, handle: (req: IncomingMessage, res: ServerResponse) => Promise<unknown>): void {
-    server.on("upgrade", (req, socket, head) => {
-      if (stopped || !(socket instanceof Socket)) { socket.destroy(); return; }
-      const res = new ServerResponse(req);
-      res.assignSocket(socket);
-      res.setHeader("connection", "close");
-      socket.on("error", () => socket.destroy());
-      res.once("finish", () => socket.end(() => socket.destroy()));
-      let path: string;
-      try { path = new URL(req.url ?? "", "http://localhost").pathname; }
-      catch { res.writeHead(400).end(); return; }
-      if (!ROUTE.exec(path)?.[2]) { res.writeHead(404).end(); return; }
-      const upgrade: Upgrade = { socket, head, release: () => socket.off("data", buffer), close: () => socket.destroy() };
-      const buffer = (data: Buffer) => {
-        if (upgrade.head.length + data.length > 64 * 1024) socket.destroy();
-        else upgrade.head = Buffer.concat([upgrade.head, data]);
-      };
-      socket.on("data", buffer);
-      socket.once("end", () => socket.destroy());
-      socket.once("close", () => { upgrade.release(); upgrades.delete(req); });
-      upgrades.set(req, upgrade);
-      const timeout = setTimeout(() => socket.destroy(), HANDSHAKE_MS);
-      timeout.unref();
-      socket.once("close", () => clearTimeout(timeout));
-      void handle(req, res).catch(() => {
-        if (!res.headersSent) res.writeHead(500).end();
-        else socket.destroy();
-      }).finally(() => clearTimeout(timeout));
-    });
+    attachUpgrades(server, handle, [owner]);
   }
 
   const route: RouteHandler = async ({ req, res, url, path, method, auth, json }) => {
@@ -177,7 +152,7 @@ export function createDesktopViewer(deps: {
   };
 
   return {
-    route, attach,
+    route, attach, upgrades: owner,
     closeForOwner: (owner: string, botId?: string) => {
       let closed = 0;
       for (const upgrade of upgrades.values()) {

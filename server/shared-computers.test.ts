@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_SHARED_COMMAND, macTooOld, provenRequestPerson, SHARED_ACTIONS, SHARED_JOBS_PER_COMPUTER, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerScopeRefusal } from "./shared-computers.ts";
+import { EGRESS_ACTION, MAX_SHARED_COMMAND, macTooOld, provenRequestPerson, SHARED_ACTIONS, SHARED_JOBS_PER_COMPUTER, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerScopeRefusal } from "./shared-computers.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
 import { TurnResources } from "./turn-resources.ts";
 
@@ -277,5 +277,96 @@ describe("telling a dog why an operation was refused", () => {
 
   it("accepts a command right at the limit", () => {
     expect(sharedComputerOperation.safeParse({ action: "run_command", command: "x".repeat(MAX_SHARED_COMMAND) }).success).toBe(true);
+  });
+});
+
+describe("the Mac that may carry a Cloud home's web traffic", () => {
+  const home = (scopes: Parameters<typeof registration>[0] = {}) => ({ ...registration({ folders: [{ id: randomUUID(), name: "Home", write: true }], terminal: true, computer: true, ...scopes }), home: true });
+  const lender = { session: "mac-session", person: "cloud-home" };
+
+  it("is the home grant of the home's own lender, proven by its session and secret", () => {
+    const broker = new SharedComputers(() => true);
+    const grant = home();
+    broker.register(grant, lender, secret, sharedActionsHeader(`${SHARED_ACTIONS.join(",")},${EGRESS_ACTION}`));
+    const found = broker.lender(grant.id, lender.session, secret, "cloud-home");
+    expect(found).toMatchObject({ id: grant.id, name: "Desktop" });
+    expect(found?.actions.has(EGRESS_ACTION)).toBe(true);
+    expect(broker.lender(grant.id, lender.session, other, "cloud-home")).toBeNull();
+    expect(broker.lender(grant.id, "another-session", secret, "cloud-home")).toBeNull();
+    expect(broker.lender(grant.id, lender.session, secret, "p_alice")).toBeNull();
+    expect(broker.lender(randomUUID(), lender.session, secret, "cloud-home")).toBeNull();
+    broker.close();
+  });
+
+  it("is never a folder grant, an ended session or a disconnected Mac", () => {
+    let live = true;
+    const broker = new SharedComputers(() => live);
+    const folders = registration({ folders: [{ id: randomUUID(), name: "Work", write: false }] });
+    broker.register(folders, lender, secret);
+    expect(broker.lender(folders.id, lender.session, secret, "cloud-home")).toBeNull();
+    const grant = home();
+    broker.register(grant, lender, secret);
+    expect(broker.lender(grant.id, lender.session, secret, "cloud-home")).not.toBeNull();
+    live = false;
+    expect(broker.lender(grant.id, lender.session, secret, "cloud-home")).toBeNull();
+    live = true;
+    broker.disconnect(grant.id, lender.session, secret);
+    expect(broker.lender(grant.id, lender.session, secret, "cloud-home")).toBeNull();
+    broker.close();
+  });
+
+  it("stops being the lender once the Mac stops asking for work, as a Mac that sleeps does, and is again once it asks", () => {
+    vi.useFakeTimers();
+    const broker = new SharedComputers(() => true);
+    const grant = home();
+    broker.register(grant, lender, secret);
+    vi.advanceTimersByTime(39_000);
+    expect(broker.lender(grant.id, lender.session, secret, "cloud-home")).not.toBeNull();
+    vi.advanceTimersByTime(2_000);
+    expect(broker.lender(grant.id, lender.session, secret, "cloud-home")).toBeNull();
+    void broker.poll(grant.id, lender.session, secret).catch(() => {});
+    expect(broker.lender(grant.id, lender.session, secret, "cloud-home")).toMatchObject({ id: grant.id });
+    broker.close();
+  });
+
+  it("knows which online Macs can carry it, and an older Mac without the action cannot", () => {
+    vi.useFakeTimers();
+    const broker = new SharedComputers(() => true);
+    const newer = home();
+    const older = { ...home(), name: "Old Mac" };
+    broker.register(newer, lender, secret, sharedActionsHeader(`run_command,${EGRESS_ACTION}`));
+    broker.register(older, { session: "old-session", person: "cloud-home" }, secret, sharedActionsHeader("run_command"));
+    expect(broker.advertises("cloud-home", newer.id, EGRESS_ACTION)).toBe(true);
+    expect(broker.advertises("cloud-home", older.id, EGRESS_ACTION)).toBe(false);
+    expect(broker.advertises("p_alice", newer.id, EGRESS_ACTION)).toBe(false);
+    expect(broker.advertises(null, newer.id, EGRESS_ACTION)).toBe(false);
+    vi.advanceTimersByTime(41_000);
+    expect(broker.advertises("cloud-home", newer.id, EGRESS_ACTION)).toBe(false);
+    broker.close();
+  });
+
+  it("answers the lender's waiting polls at once when the home has news for its Macs, and leaves other people's waiting", async () => {
+    const broker = new SharedComputers(() => true);
+    const grant = home();
+    const someone = registration();
+    broker.register(grant, lender, secret);
+    broker.register(someone, alice, secret);
+    let answered = false;
+    let otherAnswered = false;
+    const waiting = broker.poll(grant.id, lender.session, secret).then((job) => { answered = true; return job; });
+    void broker.poll(someone.id, alice.session, secret).then(() => { otherAnswered = true; }, () => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(answered).toBe(false);
+    broker.nudge("cloud-home");
+    expect(await waiting).toBeNull();
+    expect(otherAnswered).toBe(false);
+    broker.nudge("cloud-home");
+    expect(await broker.poll(grant.id, lender.session, secret)).toBeNull();
+    let next = false;
+    void broker.poll(grant.id, lender.session, secret).then(() => { next = true; }, () => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(next, "news is told once, so the Mac's next poll waits again").toBe(false);
+    broker.nudge(null);
+    broker.close();
   });
 });
