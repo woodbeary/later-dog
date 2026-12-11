@@ -259,6 +259,18 @@ async function service(vars: Record<string, string>, claude: Upstream = "ok") {
 const ask = (stream: boolean, extra: Record<string, unknown> = {}) => ({ model: "kimi-k2.6", stream, messages: computerTurns, tools: [ACTION_TOOL, LIST_TOOL], ...extra });
 
 describe("Claude Haiku first", () => {
+  it("leaves a chosen Cloudflare model on Workers AI even when Claude or Grok would go first", async () => {
+    for (const flag of [{ ANTHROPIC_FIRST: "1" }, { TRIAL_AI_FIRST: "xai", XAI_API_KEY: "xai-test" }] as Record<string, string>[]) {
+      const { w, key, run, claudeCalls, gatewayRun } = await service(flag);
+      const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false, { model: "glm-5.3" }) }));
+      expect((await body(response)).choices[0].message.content).toBe("Kimi");
+      expect(claudeCalls()).toHaveLength(0);
+      expect(gatewayRun).not.toHaveBeenCalled();
+      expect(run).toHaveBeenCalledTimes(1);
+      expect((run.mock.calls[0] as unknown[])[0]).toBe("@cf/zai-org/glm-5.3");
+    }
+  });
+
   it("is never asked while ANTHROPIC_FIRST is off, so Kimi keeps answering as today", async () => {
     for (const flag of [{}, { ANTHROPIC_FIRST: "0" }, { ANTHROPIC_FIRST: "true" }] as Record<string, string>[]) {
       const { w, key, run, claudeCalls } = await service(flag);

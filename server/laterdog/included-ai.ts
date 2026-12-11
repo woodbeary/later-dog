@@ -12,7 +12,15 @@ export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE, I
 const FALLBACK_URL = "https://cloud.later.dog/v1/ai";
 const INCLUDED_CONTEXT_WINDOW = 100_000;
 export const FREE_MODEL_ID = "kimi-k2.6";
-const FREE_MODELS = { default: FREE_MODEL_ID, options: [{ id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
+const FREE_MODELS = {
+  default: FREE_MODEL_ID,
+  options: [
+    { id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", contextWindow: INCLUDED_CONTEXT_WINDOW },
+    { id: "glm-5.3", label: "GLM 5.3", contextWindow: INCLUDED_CONTEXT_WINDOW },
+    { id: "gpt-oss-120b", label: "GPT-OSS 120B", contextWindow: INCLUDED_CONTEXT_WINDOW },
+    { id: "qwen3.8-27b", label: "Qwen 3.8 27B", contextWindow: INCLUDED_CONTEXT_WINDOW },
+  ],
+};
 const GROK_MODELS = { default: "grok-4.3", options: [{ id: "grok-4.3", label: "Grok (free)", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
 const ACCOUNTS = "Claude, ChatGPT, Grok or Cursor";
 const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";

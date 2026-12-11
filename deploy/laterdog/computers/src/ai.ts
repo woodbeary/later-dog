@@ -335,7 +335,17 @@ export function grokRequest(request: ChatRequest, key: string) {
 
 export type ChatFailure = { failed: string; busy: boolean };
 
-export const asksWorkers = (asked: string) => asked.startsWith("kimi") || asked.startsWith("deepseek");
+export const WORKERS_CHOICES: Readonly<Record<string, string>> = {
+  "glm-5.3": "@cf/zai-org/glm-5.3",
+  "gpt-oss-120b": "@cf/openai/gpt-oss-120b",
+  "qwen3.8-27b": "@cf/qwen/qwen3.8-27b",
+};
+
+export const choosesWorkersModel = (asked: string) => Object.hasOwn(WORKERS_CHOICES, asked);
+
+export const workersModelFor = (asked: string, standing: string) => (choosesWorkersModel(asked) ? WORKERS_CHOICES[asked]! : standing);
+
+export const asksWorkers = (asked: string) => asked.startsWith("kimi") || asked.startsWith("deepseek") || choosesWorkersModel(asked);
 
 export function providerFailure(name: string, status: number): ChatFailure {
   if (status === 429) return { failed: `${name} is at capacity (429)`, busy: true };
