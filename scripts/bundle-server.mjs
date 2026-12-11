@@ -62,6 +62,7 @@ const ENTRY_POINTS = [
   "laterdog/engine-folder-cli.ts",
   "laterdog/engine-relay.ts",
   "laterdog/engine-proxy.ts",
+  "laterdog/egress-local.ts",
   "laterdog/provider-guest.ts",
 ];
 

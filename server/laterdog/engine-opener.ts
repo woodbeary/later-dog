@@ -14,6 +14,7 @@ import type { EngineOpener } from "./engine-placement.ts";
 import type { EngineFileRoot } from "./engine-files.ts";
 import { guestFolderDir, type EngineWorkFolder } from "./engine-folder-sync.ts";
 import { folderPhases, type FolderPhases, type FolderSyncOptions } from "./folder-phases.ts";
+import { egressMachine, type EgressMachine, type EngineEgress } from "./computer-egress.ts";
 
 export type EngineWorkFolders = (input: {
   botId: string;
@@ -41,11 +42,24 @@ function checkAssignments(folders: EngineWorkFolder[], computerId: string): void
 
 export type EngineMachine = Awaited<ReturnType<typeof engineComputer>>;
 
+export interface EngineEgressSource {
+  forEngine(threadId: string, botId: string, machine: EgressMachine, launchEnv?: Record<string, string | undefined>): Promise<EngineEgress | null>;
+}
+
+export interface EngineOpenOptions {
+  workFolders?: EngineWorkFolders;
+  egress?: EngineEgressSource;
+}
+
+export function engineEgressMachine(machine: EngineMachine, botId: string): EgressMachine {
+  return egressMachine(machine.box.computerId ?? botId, machine.home !== undefined, machine);
+}
+
 export async function openEngineOnMachine(
   machine: EngineMachine,
   botId: string,
   plan: Parameters<EngineOpener["open"]>[1],
-  options: { workFolders?: EngineWorkFolders } = {},
+  options: EngineOpenOptions = {},
 ) {
   const relay = engineScripts(Boolean(plan.guestRuntime));
   const { box, stream } = machine;
@@ -84,15 +98,21 @@ export async function openEngineOnMachine(
     }
   }
   if (machine.home) useMachineHome(plan.launch.env, machine.home);
+  const egress = options.egress
+    ? await options.egress.forEngine(plan.threadId, botId, engineEgressMachine(machine, botId), plan.launch.env).catch(() => null)
+    : null;
+  if (egress) Object.assign(plan.launch.env, egress.env);
   await prepareEngineComputer(box, plan, relay);
-  return processStreamLink(await stream(), relayCommand(relay));
+  const link = processStreamLink(await stream(), relayCommand(relay));
+  egress?.linked(link);
+  return link;
 }
 
 export function useMachineHome(env: Record<string, string | undefined> | undefined, home: string): void {
   if (env?.HOME === "/home/dog") env.HOME = home;
 }
 
-export function computerEngineOpener(options: { workFolders?: EngineWorkFolders } = {}): EngineOpener {
+export function computerEngineOpener(options: EngineOpenOptions = {}): EngineOpener {
   return {
     get proxyPath() {
       return engineScripts().proxy;

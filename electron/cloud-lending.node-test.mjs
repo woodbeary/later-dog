@@ -44,14 +44,14 @@ async function scratch(t) {
   return dir;
 }
 
-function cloudHome({ cloudHome = true, scopes = ["admin", "client"], paired = true, asleep = null } = {}) {
+function cloudHome({ cloudHome = true, scopes = ["admin", "client"], paired = true, asleep = null, macEgress = false, holder = null, carrying = null } = {}) {
   const reply = (value, status = 200, headers = {}) => ({
     ok: status < 400, status, headers: { get: name => headers[name.toLowerCase()] ?? null },
     body: (async function* () { yield Buffer.from(JSON.stringify(value)); })(),
   });
   const state = {
-    paired, asleep, environmentId: randomUUID(), sessionId: randomUUID(), pollStatus: 200, restingHits: 0,
-    connects: [], secrets: [], pairs: [], codes: new Set(), routes: new Set(), disconnects: 0, sent: [], answered: new Map(), queue: [], waiting: null, unmarked: [],
+    paired, asleep, environmentId: randomUUID(), sessionId: randomUUID(), pollStatus: 200, restingHits: 0, holder, carrying,
+    connects: [], secrets: [], actions: [], pairs: [], codes: new Set(), routes: new Set(), disconnects: 0, sent: [], answered: new Map(), queue: [], waiting: null, unmarked: [],
   };
   Object.defineProperty(state, "results", { get: () => state.sent.filter(id => state.answered.has(id)).map(id => state.answered.get(id)) });
   const nextJob = () => new Promise(resolve => {
@@ -82,13 +82,16 @@ function cloudHome({ cloudHome = true, scopes = ["admin", "client"], paired = tr
       return reply({ ok: true });
     }
     if (route === "/api/auth/session") return state.paired ? reply({ kind: "session", id: state.sessionId, scopes, ...(cloudHome ? { cloudHome: true } : {}) }) : reply({ error: "unauthorized" }, 401);
-    if (route === "/.well-known/laterdog/environment") return reply({ environmentId: state.environmentId, capabilities: { sharedComputers: true } });
-    if (route === "/api/shared-computers/connect") { state.connects.push(body); state.secrets.push(init.headers["x-laterdog-computer-secret"]); return reply({ ok: true }); }
+    if (route === "/.well-known/laterdog/environment") return reply({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(macEgress ? { macEgress: true } : {}) } });
+    if (route === "/api/shared-computers/connect") {
+      state.connects.push(body); state.secrets.push(init.headers["x-laterdog-computer-secret"]); state.actions.push(init.headers["x-laterdog-computer-actions"]);
+      return reply({ ok: true });
+    }
     if (route.endsWith("/poll")) {
       if (state.pollStatus !== 200) return reply({ error: "Forbidden" }, state.pollStatus);
       const job = state.queue.shift() ?? await nextJob();
       init?.signal?.throwIfAborted();
-      return reply({ job });
+      return reply({ job, ...(state.holder ? { egress: state.holder } : {}), ...(state.carrying === null ? {} : { carrying: state.carrying }) });
     }
     if (route.endsWith("/lease")) return reply({ active: true });
     if (route.endsWith("/result")) { state.answered.set(body.jobId, body.result); return reply({ ok: true }); }
@@ -136,6 +139,7 @@ async function lendingFixture(t, options = {}) {
       hostControl: async id => { leases.push(`acquire:${id}`); return { renew: async () => {}, release: async () => { leases.push(`release:${id}`); } }; },
       onChange: summary => summaries.push(summary),
       ...(options.presence ? { presence: options.presence } : {}),
+      ...(options.egress ? { egress: options.egress } : {}),
     });
     t.after(() => sharing.close());
     return sharing;
@@ -538,4 +542,93 @@ test("every request the Mac makes is marked, pairing included, so it never wakes
     "/api/shared-computers/:id/lease", "/api/shared-computers/:id/poll", "/api/shared-computers/:id/result", "/api/shared-computers/connect",
   ]);
   assert.deepEqual(server.unmarked, []);
+});
+
+function egressClient() {
+  const calls = [];
+  let up = false;
+  return {
+    calls, setUp: value => { up = value; },
+    starts: () => calls.filter(call => call[0] === "start").map(call => call[1]),
+    stops: () => calls.filter(call => call[0] === "stop").length,
+    holders: () => calls.filter(call => call[0] === "homeHolds").map(call => call[1]),
+    start: options => calls.push(["start", options]),
+    stop: () => { up = false; calls.push(["stop"]); },
+    homeHolds: holder => calls.push(["homeHolds", holder]),
+    connected: () => up,
+  };
+}
+
+test("a Mac with the internet tunnel says so when it connects, and an older Mac's header stays as it was", async t => {
+  const egress = egressClient();
+  const { server, sharing } = await lendingFixture(t, { egress, server: { macEgress: true } });
+  await connected(sharing, 1, server);
+  assert.ok(server.actions[0].split(",").includes("egress"));
+  const older = await lendingFixture(t);
+  await connected(older.sharing, 1, older.server);
+  assert.ok(!older.server.actions[0].split(",").includes("egress"));
+});
+
+test("the internet tunnel starts only once a home that offers it has the Mac connected, and it carries the grant's own credentials", async t => {
+  const egress = egressClient();
+  const { server, sharing, saved } = await lendingFixture(t, { egress, server: { macEgress: true, carrying: true } });
+  await connected(sharing, 1, server);
+  await until(() => egress.starts().length === 1, "the tunnel to start");
+  const [started] = egress.starts();
+  const record = (await saved()).records[env.id];
+  assert.deepEqual([started.origin, started.grantId, started.secret], [ORIGIN, record.id, record.secret]);
+  assert.equal(started.live(), true, "the tunnel may retry while lending is connected");
+  egress.setUp(true);
+  await until(() => sharing.cloudState(env).egress === true, "the home to say this Mac carries the traffic");
+  await sharing.setHome(false);
+  assert.ok(egress.stops() >= 1, "turning lending off stops the tunnel");
+  assert.equal(started.live(), false, "and its retries");
+  assert.equal(sharing.cloudState(env).egress, undefined);
+});
+
+test("a home that does not offer the tunnel never gets one, though the Mac still says it could", async t => {
+  const egress = egressClient();
+  const { server, sharing } = await lendingFixture(t, { egress });
+  await connected(sharing, 1, server);
+  server.push({ action: "read_file", folder_id: server.connects[0].folders[0].id, path: "plan.md" });
+  await until(() => server.results.length === 1, "a result");
+  assert.deepEqual(egress.starts(), []);
+  assert.ok(server.actions[0].split(",").includes("egress"));
+});
+
+test("what the home says about the tunnel in each poll reaches the tunnel, so a dead or replaced link is noticed", async t => {
+  const egress = egressClient();
+  const { server, sharing } = await lendingFixture(t, { egress, server: { macEgress: true, holder: "none" } });
+  await connected(sharing, 1, server);
+  await until(() => egress.holders().includes("none"), "the home's answer to arrive");
+  server.holder = "other";
+  await until(() => egress.holders().includes("other"), "the next answer to arrive");
+});
+
+test("signing out stops the tunnel with lending", async t => {
+  const egress = egressClient();
+  const { server, sharing, setCloud } = await lendingFixture(t, { egress, server: { macEgress: true } });
+  await connected(sharing, 1, server);
+  await until(() => egress.starts().length === 1, "the tunnel to start");
+  setCloud(signedOut);
+  sharing.cloudChanged();
+  await until(() => egress.stops() >= 1, "the tunnel to stop");
+  assert.equal(egress.starts()[0].live(), false);
+});
+
+test("the Mac says dogs' traffic leaves through it only while the home says so, not merely while the tunnel is up", async t => {
+  const egress = egressClient();
+  const { server, sharing } = await lendingFixture(t, { egress, server: { macEgress: true, holder: "this", carrying: false } });
+  await connected(sharing, 1, server);
+  await until(() => egress.starts().length === 1, "the tunnel to start");
+  egress.setUp(true);
+  await until(() => egress.holders().length >= 2, "two answers from the home");
+  assert.equal(sharing.cloudState(env).egress, undefined, "the tunnel is up but the owner has the setting off");
+  server.carrying = true;
+  await until(() => sharing.cloudState(env).egress === true, "the owner to turn it on");
+  egress.setUp(false);
+  assert.equal(sharing.cloudState(env).egress, undefined, "a tunnel that dropped carries nothing");
+  egress.setUp(true);
+  server.carrying = false;
+  await until(() => sharing.cloudState(env).egress === undefined, "the owner to turn it off again");
 });

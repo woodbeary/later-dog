@@ -135,6 +135,13 @@ describe("environment identity", () => {
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: false }).capabilities).not.toHaveProperty("cloudHome");
   });
 
+  it("offers the Mac internet tunnel only when asked to, leaving every other shape as it was", () => {
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, sharedComputers: true, cloudHome: true, macEgress: true }).capabilities)
+      .toEqual({ remoteSessions: true, sharedComputers: true, cloudHome: true, macEgress: true, selfUpdate: "operator", emailSignIn: false });
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true, macEgress: false }).capabilities).not.toHaveProperty("macEgress");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true }).capabilities).not.toHaveProperty("macEgress");
+  });
+
   it("falls back to the checkout's package.json version, then to unknown", () => {
     delete process.env.LATERDOG_APP_VERSION;
     expect(serverVersion()).toMatch(/^\d+\.\d+\.\d+/);

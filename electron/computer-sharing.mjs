@@ -97,6 +97,7 @@ const JOB_KEYS = new Set([
 const wholeNumber = (value, max) => value === undefined || (Number.isSafeInteger(value) && value >= 0 && value <= max);
 const JOB_ACTIONS = new Set([...SHARED_ACTIONS, SCREEN_FRAME]);
 const ADVERTISED_ACTIONS = [...SHARED_ACTIONS, SCREEN_FRAME].join(",");
+export const EGRESS_ACTION = "egress";
 const optionalFlag = value => value === undefined || typeof value === "boolean";
 const optionalText = (value, max) => value === undefined || (typeof value === "string" && value.length <= max);
 export function validSharedOperation(operation, computerId) {
@@ -131,7 +132,11 @@ class Paused extends Error {}
 export function createComputerSharing({
   file, fetch: fetchImpl, environments, cuaConnection, hostControl, screenRecording, encodeFrame = async frame => frame, protectedPaths = [], enabled = async () => false, home = os.homedir(), activityFile,
   cloud = () => null, onChange = () => {}, presence = null, pairCloud = null, primeAccess = async () => {}, computerName: nameComputer = computerName, retryMs = RETRY_MS,
+  egress = null,
 }) {
+  const advertised = egress ? `${ADVERTISED_ACTIONS},${EGRESS_ACTION}` : ADVERTISED_ACTIONS;
+  let egressEnv = null;
+  let egressCarrying = false;
   const protectedRoots = [path.dirname(file), ...protectedPaths.filter(entry => typeof entry === "string" && entry), ...personalSecretPaths(home)];
   const activity = createLendingActivity(activityFile ?? path.join(path.dirname(file), "lending-activity.jsonl"));
   let records = {};
@@ -229,7 +234,7 @@ export function createComputerSharing({
     } catch (error) { throw error.status === 401 || error.status === 403 ? Object.assign(error, { problem: "connect-first" }) : error; }
     if (auth.kind !== "session" || !uuid(auth.id) || !uuid(descriptor.environmentId)) throw Object.assign(new Error("Complete server pairing or sign-in first"), { problem: "connect-first" });
     if (descriptor.capabilities?.sharedComputers !== true) throw new Error("Update this server to enable computer sharing");
-    return { auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId } };
+    return { auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, egress: descriptor.capabilities?.macEgress === true };
   };
   const identity = async env => {
     await requireEnabled();
@@ -238,15 +243,16 @@ export function createComputerSharing({
     return info;
   };
   const cloudIdentity = async env => {
-    const { auth, info } = await describe(env);
+    const { auth, info, egress: offered } = await describe(env);
     if (auth.cloudHome !== true || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
-    return info;
+    return { info, offered };
   };
   const matches = (grant, info) => grant?.sessionId === info.sessionId && grant?.environmentId === info.environmentId;
   const stop = id => {
     const live = running.get(id);
     if (live) { live.abort.abort(); live.cua?.close(); running.delete(id); }
     if (running.size === 0) stopSharedCommands();
+    if (egressEnv === id) { egressEnv = null; egressCarrying = false; egress?.stop(); }
     status.set(id, { connected: false });
   };
   const pairQuietly = async (env, signal) => {
@@ -291,10 +297,12 @@ export function createComputerSharing({
       let failures = 0;
       while (!signal.aborted) {
         let wait = retryMs;
+        let egressOffered = false;
         try {
           await gate();
           if (grant.cloud) {
-            const info = await cloudIdentity(env);
+            const { info, offered } = await cloudIdentity(env);
+            egressOffered = offered;
             pairAfter = 0; pairWait = PAIR_FIRST_MS;
             if (grant.environmentId && grant.environmentId !== info.environmentId) {
               endCloud(env, "machine-changed");
@@ -319,12 +327,16 @@ export function createComputerSharing({
             id: grant.id, name: await macName(), environmentId: grant.environmentId,
             folders: grant.folders.map(({ id, name, write }) => ({ id, name, write })), terminal: grant.terminal, computer: effectiveGrant.computer,
             ...(grant.home ? { home: true } : {}),
-          }, signal, grant.secret, { "x-laterdog-computer-actions": ADVERTISED_ACTIONS });
+          }, signal, grant.secret, { "x-laterdog-computer-actions": advertised });
           if (signal.aborted) break;
           failures = 0;
           if (grant.terminal) void warmSharedCommands();
           status.set(env.id, { connected: true });
           changed();
+          if (egress && grant.home && grant.cloud && egressOffered) {
+            egressEnv = env.id;
+            egress.start({ origin: env.origin, grantId: grant.id, secret: grant.secret, live: () => running.get(env.id) === live && status.get(env.id)?.connected === true });
+          } else if (egressEnv === env.id) { egressEnv = null; egressCarrying = false; egress?.stop(); }
           const inflight = new Set();
           const runJob = async (job, polledAgain) => {
             const by = plainName(job.by).slice(0, 60);
@@ -417,7 +429,11 @@ export function createComputerSharing({
           while (!signal.aborted) {
             await gate();
             if (inflight.size >= PARALLEL_JOBS) { await Promise.race(inflight); continue; }
-            const { job } = await pollOnce();
+            const { job, egress: holder, carrying } = await pollOnce();
+            if (egressEnv === env.id) {
+              if (typeof holder === "string") egress.homeHolds(holder);
+              egressCarrying = carrying === true;
+            }
             await gate();
             if (!job) continue;
             if (!uuid(job.id)) throw new Error("Invalid computer request");
@@ -471,6 +487,7 @@ export function createComputerSharing({
       enabled: lent?.enabled === true,
       busy: Boolean(env && [...active.values()].some(job => job.env === env.id)),
       ...(env ? status.get(env.id) : {}),
+      ...(env && egressEnv === env.id && egressCarrying && egress?.connected() ? { egress: true } : {}),
     };
   };
   const validRecord = grant => grant?.enabled === true && uuid(grant.id) && /^[a-f0-9]{64}$/.test(grant.secret) && Array.isArray(grant.folders) &&

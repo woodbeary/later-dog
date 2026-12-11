@@ -114,6 +114,93 @@ describe("an exec command that leaves something running", () => {
   });
 });
 
+describe("a dog's commands while its web traffic may leave through the Mac", () => {
+  const today = `exec env -i HOME="$HOME" USER="\${USER:-$(id -un)}" LOGNAME="\${LOGNAME:-\${USER:-$(id -un)}}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" DISPLAY="\${DISPLAY:-:0}" XAUTHORITY="\${XAUTHORITY:-$HOME/.Xauthority}" XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-}" /bin/bash -c 'echo hi'`;
+  const proxyFor = async () => (await import("./laterdog/egress-command.ts")).egressCommand("/home/dog/.laterdog-engine/egress/0123456789abcdef.js", ["home.example.test"]);
+  const call = (name: string, args: Record<string, unknown>, egress?: (boxId: string) => Promise<unknown>, asked: string[] = []) => tools.cloudComputerRpc({ method: "tools/call", params: { name, arguments: args } }, {
+    cfg, boxId: () => "bx_23456789", signal: new AbortController().signal,
+    gate: async () => ({ held: false }), assertActive: () => {},
+    egress: egress && (async (boxId: string) => { asked.push(boxId); return await egress(boxId) as never; }),
+  });
+
+  it("builds today's command, byte for byte, when there is no proxy", async () => {
+    const { isolatedRemoteCommand } = await import("./boat.ts");
+    expect(isolatedRemoteCommand("echo hi")).toBe(today);
+    expect(isolatedRemoteCommand("echo hi", undefined)).toBe(today);
+  });
+
+  it("sends exec as before when the setting is off or the computer has no proxy", async () => {
+    await call("exec", { command: "echo hi" });
+    await call("exec", { command: "echo hi" }, async () => undefined);
+    await call("exec", { command: "echo hi" }, async () => { throw new Error("computer asleep"); });
+    expect(calls).toHaveLength(3);
+    for (const { body } of calls) {
+      expect(body.command.startsWith("exec env -i HOME=")).toBe(true);
+      expect(body.command).not.toContain("laterdog_egress");
+      expect(body.command).not.toContain("PROXY");
+    }
+  });
+
+  it("starts the computer's proxy if needed and hands its address to exec only once it answers", async () => {
+    const proxy = await proxyFor();
+    const asked: string[] = [];
+    await call("exec", { command: "curl https://shop.example.test/" }, async () => proxy, asked);
+    expect(asked).toEqual(["bx_23456789"]);
+    const command = calls[0].body.command as string;
+    expect(command.startsWith(`${proxy.ready}\nexec env -i HOME=`)).toBe(true);
+    const words = command.slice(command.indexOf("DBUS_SESSION_BUS_ADDRESS"), command.indexOf("/bin/bash -c"));
+    expect(words).toContain("${laterdog_egress:+HTTPS_PROXY=http://127.0.0.1:18080}");
+    expect(words).toContain("${laterdog_egress:+NODE_USE_ENV_PROXY=1}");
+    expect(words).toMatch(/\$\{laterdog_egress:\+NO_PROXY=[^}]*home\.example\.test\}/);
+    expect(command).toContain("curl https://shop.example.test/");
+  });
+
+  it("asks for the proxy only for tools that reach the web", async () => {
+    const asked: string[] = [];
+    await call("screenshot", {}, async () => undefined, asked);
+    await call("click", { x: 1, y: 1 }, async () => undefined, asked);
+    await call("get_screen_size", {}, async () => undefined, asked);
+    expect(asked).toEqual([]);
+    for (const name of ["exec", "open_url", "run_actions", "page_open", "page_click", "page_read"]) expect(tools.EGRESS_TOOLS.has(name)).toBe(true);
+    for (const name of ["screenshot", "click", "type", "key", "scroll", "get_screen_size", "fill_secure_field"]) expect(tools.EGRESS_TOOLS.has(name)).toBe(false);
+  });
+
+  it("leaves the box screen's browser alone and still points the box's commands at the proxy", async () => {
+    expect(tools.usesEgressProxy("exec", true)).toBe(true);
+    expect(tools.usesEgressProxy("exec", false)).toBe(true);
+    expect(tools.usesEgressProxy("page_open", false)).toBe(true);
+    expect(tools.usesEgressProxy("open_url", false)).toBe(true);
+    for (const name of ["page_open", "page_read", "open_url", "run_actions"]) expect(tools.usesEgressProxy(name, true)).toBe(false);
+    expect(tools.usesEgressProxy("screenshot", false)).toBe(false);
+    const proxy = await proxyFor();
+    const asked: string[] = [];
+    const ran: string[] = [];
+    const screen = async (command: string) => { ran.push(command); return { ok: true, exitCode: 0, stdout: "", stderr: "" }; };
+    const onBox = (name: string, args: Record<string, unknown>) => tools.cloudComputerRpc({ method: "tools/call", params: { name, arguments: args } }, {
+      cfg, boxId: () => undefined, signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {},
+      screen, screenCommands: true, egress: async (boxId: string) => { asked.push(boxId); return proxy; },
+    });
+    await onBox("open_url", { url: "https://shop.example.test/" });
+    expect(asked).toEqual([]);
+    await onBox("exec", { command: "curl https://shop.example.test/" });
+    expect(asked).toEqual(["personal-box"]);
+    expect(ran.at(-1)?.startsWith(`${proxy.ready}\n${proxy.exports}\n`)).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("exports the proxy for a command on the personal box, and leaves it untouched without one", async () => {
+    const proxy = await proxyFor();
+    const ran: string[] = [];
+    const box = async (command: string) => { ran.push(command); return { ok: true, exitCode: 0, stdout: "", stderr: "" }; };
+    await tools.runCloudComputerTool(cfg, "fixture", "exec", { command: "echo hi" }, new AbortController().signal, undefined, undefined, box);
+    await tools.runCloudComputerTool(cfg, "fixture", "exec", { command: "echo hi" }, new AbortController().signal, undefined, undefined, box, undefined, undefined, undefined, proxy);
+    expect(ran[0]).toBe("echo hi");
+    expect(ran[1]).toBe(`${proxy.ready}\n${proxy.exports}\necho hi`);
+    expect(proxy.exports).toContain("export HTTPS_PROXY='http://127.0.0.1:18080'");
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("cloud computer tools", () => {
   it("lists the same fifteen tools for every engine", async () => {
     const listed = await rpc({ method: "tools/list", params: {} }).done as { tools: Array<{ name: string }> };
