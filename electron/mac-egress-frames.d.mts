@@ -1,0 +1,24 @@
+export declare const FRAME: Readonly<{ OPEN: 1; OPENED: 2; DATA: 3; CREDIT: 4; END: 5; CLOSE: 6 }>;
+export type FrameType = (typeof FRAME)[keyof typeof FRAME];
+export interface EgressFrame { type: FrameType; stream: number; payload: Buffer }
+export declare const HEADER_BYTES: number;
+export declare const MAX_PAYLOAD: number;
+export declare const STREAM_WINDOW: number;
+export declare const MAX_STREAMS: number;
+export declare const CREDIT_BATCH: number;
+export declare const MAX_STREAM_ID: number;
+export declare const REFUSED: "refused";
+export declare const REPLACED: 4000;
+export type EgressHolder = "this" | "other" | "none";
+export declare const HOLDERS: readonly EgressHolder[];
+export declare function encodeFrame(type: FrameType, stream: number, payload?: Uint8Array): Buffer;
+export declare function decodeFrame(bytes: Uint8Array): EgressFrame | null;
+export declare function validHost(host: unknown): host is string;
+export declare function validPort(port: unknown): port is number;
+export declare function openFrame(stream: number, host: string, port: number): Buffer;
+export declare function readOpen(payload: Uint8Array): { host: string; port: number } | null;
+export declare function creditFrame(stream: number, bytes: number): Buffer;
+export declare function readCredit(payload: Uint8Array): number | null;
+export declare function closeFrame(stream: number, error?: string): Buffer;
+export declare function readClose(payload: Uint8Array): { error?: string } | null;
+export declare function asBytes(data: unknown): Buffer | null;

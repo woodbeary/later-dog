@@ -82,6 +82,7 @@ import { pageCapabilities, windowPage } from "./page-capabilities.mjs";
 import { buildApplicationMenu } from "./menu.mjs";
 import { devSessionItems, quitWithCode } from "./dev-session-menu.mjs";
 import { computerName as sharedComputerName, createComputerSharing, validateSharedFolders } from "./computer-sharing.mjs";
+import { createMacEgress } from "./mac-egress.mjs";
 import { primeHomeFolders } from "./shared-computer-access.mjs";
 import { acquireDataDirLease } from "./data-dir-lease.mjs";
 import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDesktopStore, managedPortalOrigin } from "./managed-desktop.mjs";
@@ -1365,9 +1366,15 @@ async function requireSharedComputers() {
   throw new Error("Computer sharing is turned off on this server.");
 }
 
+async function lendingCookie(origin) {
+  const cookies = await session.defaultSession.cookies.get({ url: origin });
+  return cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
+}
+
 function sharingController() {
   computerSharing ??= createComputerSharing({
     file: path.join(app.getPath("userData"), "computer-sharing.json"),
+    egress: createMacEgress({ cookie: lendingCookie }),
     protectedPaths: [desktopDataDir(), profilesDataRoot()],
     fetch: (...args) => session.defaultSession.fetch(...args),
     environments: () => environmentsState.environments,

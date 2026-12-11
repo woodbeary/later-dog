@@ -1,3 +1,6 @@
+import type { MacEgressClient } from "./mac-egress.mjs";
+
+export declare const EGRESS_ACTION: "egress";
 export interface SharedFolder { id: string; name: string; path: string; write: boolean }
 export interface SharingState {
   enabled: boolean;
@@ -25,6 +28,7 @@ export interface CloudLendingState {
   enabled: boolean;
   busy: boolean;
   connected?: boolean;
+  egress?: boolean;
   problem?: "connect-first" | "not-cloud" | "waiting" | "asleep" | "paused" | "signed-out" | "account-changed" | "machine-changed";
   error?: string;
 }
@@ -66,6 +70,7 @@ export function createComputerSharing(options: {
   primeAccess?: () => Promise<unknown> | unknown;
   computerName?: () => Promise<string> | string;
   retryMs?: number;
+  egress?: Pick<MacEgressClient, "start" | "stop" | "homeHolds" | "connected"> | null;
 }): {
   state(id: string): SharingState;
   activity(id?: string, limit?: number): LendingActivityEntry[];

@@ -23,7 +23,7 @@ import { selectReplay, DEFAULT_REBUILD_BYTES, MAX_SUMMARY_BYTES } from "./contex
 import { foldPoint } from "./compaction-summary.ts";
 import { compactBudget, contextWindowFor, shouldCompact } from "./context-budget.ts";
 import { createMacScreenPoller } from "./mac-screen-poller.ts";
-import { completeSharedOperation, provenRequestPerson, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerRegistration, sharedComputerScopeRefusal, type SharedComputerOperation, type SharedComputerRegistration } from "./shared-computers.ts";
+import { completeSharedOperation, EGRESS_ACTION, provenRequestPerson, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerRegistration, sharedComputerScopeRefusal, type SharedComputerOperation, type SharedComputerRegistration } from "./shared-computers.ts";
 import { MAC_ALLOW_KEY, MacApprovals, type MacLasting } from "./mac-approval.ts";
 import { createOwnerRunNowScope, legacyCancelledStatusIsNeutral } from "./laterdog/routine-provenance.ts";
 import { cloudHomeMacLendingRefusal, cloudHomeLendingRefusal, createCloudRoutineAuthors, ownerOnlyConversation, reportFromOthers, routineReportMark, type CloudLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
@@ -976,6 +976,11 @@ import { createThreadModelRoutes } from "./routes/thread-models.ts";
 import { createContinueOnRoutes } from "./routes/continue-on.ts";
 import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
+import { createEgressRoutes } from "./routes/egress.ts";
+import { createMacEgressTunnel } from "./routes/mac-egress.ts";
+import { attachUpgrades } from "./routes/upgrades.ts";
+import { MacEgress } from "./mac-egress.ts";
+import { egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
 import { createFullAccessAllRoutes } from "./routes/full-access-all.ts";
 import { FullAccessAllSwitch, fullAccessSweep, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
 import { createComputerChangeRoutes } from "./routes/computer-change.ts";
@@ -1066,6 +1071,7 @@ import { retireMemberProjects } from "./laterdog/project-member-retirement.ts";
 import { checkpointAssignedFolders } from "./laterdog/portable-work-folders.ts";
 import { assignedCwd, engineFolderScopes, folderGrant, mountedWorkFolders, rememberProjectAccess, visibleAliases } from "./laterdog/work-folder-locations.ts";
 import { computerEngineOpener, openEngineOnMachine, type EngineWorkFolders } from "./laterdog/engine-opener.ts";
+import { ComputerEgress, egressMachine, egressMachineWhenUsed, type EgressMachine } from "./laterdog/computer-egress.ts";
 import { machineWaitingText, saveTaskMachineSetting, TASK_MACHINE_RESOURCE, taskLineService, taskMachineOpener, taskMachineSetting } from "./laterdog/task-machines.ts";
 import { createTaskMachineRoutes } from "./routes/task-machines.ts";
 import { taskMachineLoss } from "./laterdog/task-machine-loss.ts";
@@ -1104,11 +1110,12 @@ const assignEngineFolders: EngineWorkFolders | undefined = mountedFolderLayout ?
 } : undefined;
 const engineFolderOptions: { workFolders?: EngineWorkFolders } = assignEngineFolders ? { workFolders: newChatFoldersPublished(assignEngineFolders, chatIsNew,
   (botId, threadId) => notePlacement(DATA_DIR, `[folders] ${botId.slice(0, 8)} ${threadId.slice(0, 8)} published the new chat's empty folder for its computer`)) } : {};
-setEngineOpener(taskMachineOpener(poolEngineOpener(computerEngineOpener(engineFolderOptions), DATA_DIR, poolService, (path) => dogFiles.mkdir(path)), {
+const engineEgress = { forEngine: (...args: Parameters<ComputerEgress["forEngine"]>) => computerEgress.forEngine(...args) };
+setEngineOpener(taskMachineOpener(poolEngineOpener(computerEngineOpener({ ...engineFolderOptions, egress: engineEgress }), DATA_DIR, poolService, (path) => dogFiles.mkdir(path)), {
   dataDir: DATA_DIR,
   ticketClass: (botId, threadId) => startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "task" : null,
   size: (botId, threadId) => machineSizes.choose(botId, threadId, undefined).size,
-  openOn: async (machineId, botId, plan, signal) => openEngineOnMachine(await boat.taskMachineComputer(machineId, signal), botId, plan, taskMachineFolderOptions(plan.threadId)),
+  openOn: async (machineId, botId, plan, signal) => openEngineOnMachine(await boat.taskMachineComputer(machineId, signal), botId, plan, { ...taskMachineFolderOptions(plan.threadId), egress: engineEgress }),
   onWait: (botId, threadId, wait) => {
     if (wait.waiting) {
       const shown = taskMachineWaits.get(threadId);
@@ -12560,6 +12567,76 @@ const macApprovals = new MacApprovals({
   waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, macEntry(ran.operation, ran.sends), "mac"),
   cardMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
 });
+const macEgress = new MacEgress();
+const macEgressTunnel = createMacEgressTunnel({
+  cloudHome: Boolean(CLOUD_HOME),
+  live: (id) => sessions.isLive(id),
+  lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
+  accept: (ws, mac, allowed) => macEgress.accept(ws, mac, allowed),
+});
+sessions.onSessionRevoked(() => macEgress.recheck());
+function macEgressView() {
+  return egressView({
+    setting: egressSetting(DATA_DIR),
+    macs: sharedComputers.known(CLOUD_HOME_LENDER),
+    tunnel: macEgress.current(),
+    mode: (id) => macApprovals.modeFor(id),
+    advertises: (id) => sharedComputers.advertises(CLOUD_HOME_LENDER, id, EGRESS_ACTION),
+  });
+}
+const announceMacEgress = () => {
+  if (!CLOUD_HOME) return;
+  broadcast({ kind: "egress", egress: macEgressView() }, { adminOnly: true });
+  sharedComputers.nudge(CLOUD_HOME_LENDER);
+};
+function macCarriesEgress(holder: string): boolean {
+  return holder === "this" && macEgressView().via === "mac";
+}
+macEgress.onChange(announceMacEgress);
+function liveTurnsOf(botId: string): Array<Pick<InternalCapability, "botId" | "threadId" | "generation">> {
+  const turns = new Map<string, Pick<InternalCapability, "botId" | "threadId" | "generation">>();
+  for (const capability of internalCapabilities.values()) {
+    if (capability.botId === botId && activeInternalGenerationByThread.get(capability.threadId) === capability.generation) turns.set(capability.threadId, capability);
+  }
+  return [...turns.values()];
+}
+function ownerTurnOnMac(botId: string): boolean {
+  if (!CLOUD_HOME) return false;
+  const turns = liveTurnsOf(botId);
+  return turns.length > 0 && turns.every((turn) => cloudHomeMacLendingRefusal(cloudLendingTurn(turn)) === null);
+}
+const egressHomeHost = (() => { try { return FALLBACK_PUBLIC_URL ? [new URL(FALLBACK_PUBLIC_URL).hostname] : []; } catch { return []; } })();
+const computerEgress = new ComputerEgress({
+  tunnel: macEgress,
+  setting: () => ({ on: Boolean(CLOUD_HOME) && egressSetting(DATA_DIR).on }),
+  macMode: (id) => macApprovals.modeFor(id),
+  ownerTurn: ownerTurnOnMac,
+  turnLive: (threadId) => activeInternalGenerationByThread.has(threadId) || runningTurnEngines.has(threadId),
+  directHosts: egressHomeHost,
+  record: join(DATA_DIR, "computer-egress.json"),
+  log: (line) => notePlacement(DATA_DIR, `[egress] ${line}`),
+});
+macEgress.onChange(() => computerEgress.refresh());
+bus.subscribe((event: RuntimeEvent) => {
+  if (!CLOUD_HOME || shouldIgnoreProviderEvent(event)) return;
+  if (event.type === "turn.started") computerEgress.turnStarted(event.threadId);
+  else if (event.type === "turn.completed" || event.type === "session.exited") computerEgress.endTurn(event.threadId);
+});
+const egressMachines = new Map<string, EgressMachine>();
+function egressMachineFor(botId: string, boxId: string): EgressMachine | null {
+  if (workOnBox(botId)) return egressMachine(boxGuestId(botId), true, boxMachine(botId));
+  if (!boat.servedByComputers(boxId)) return null;
+  const known = egressMachines.get(boxId);
+  if (known) return known;
+  const machine = egressMachineWhenUsed(boxId, false, () => boat.taskMachineComputer(boxId));
+  egressMachines.set(boxId, machine);
+  return machine;
+}
+async function egressForTool(botId: string, threadId: string, boxId: string) {
+  if (!CLOUD_HOME) return undefined;
+  const machine = egressMachineFor(botId, boxId);
+  return machine ? computerEgress.forTool(threadId, botId, machine) : undefined;
+}
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
 
 function dogSupportsFull(bot: BotRecord): boolean {
@@ -15742,10 +15819,19 @@ ROUTES.push(createMacAccessRoutes({
     const parsed = macAccessUpdate.safeParse(body);
     if (!parsed.success) return false;
     macApprovals.update(parsed.data);
+    announceMacEgress();
+    computerEgress.refresh();
     return true;
   },
   view: () => macAccessView(),
 }));
+ROUTES.push(createEgressRoutes({
+  cloudHome: Boolean(CLOUD_HOME),
+  mayChange: (auth) => cloudOwnerSession(auth),
+  save: (on) => { if (saveEgressSetting(on, DATA_DIR)) { announceMacEgress(); computerEgress.refresh(); } },
+  view: () => macEgressView(),
+}));
+ROUTES.push(macEgressTunnel.route);
 ROUTES.push(createRecentlyDeletedRoutes({
   mayRestore: (auth) => !CLOUD_HOME || cloudOwnerSession(auth),
   list: () => dogRests.list().filter((rest) => store.bot(rest.botId)).map((rest) => ({ id: rest.botId, name: rest.name, at: rest.at, purgeAt: rest.at + DOG_PURGE_AFTER_MS })),
@@ -16570,7 +16656,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && serveStatic(res, path)) return;
     if (method === "GET" && path === "/.well-known/laterdog/environment") {
-      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) }));
+      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), macEgress: Boolean(CLOUD_HOME) && lendingEnabled() }));
     }
     const domainCheck = /^\/\.well-known\/laterdog\/domain-check\/([a-f0-9]{64})$/.exec(path);
     if (method === "GET" && domainCheck) {
@@ -16654,7 +16740,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { error: result.error });
       }
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) });
+      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), macEgress: Boolean(CLOUD_HOME) && lendingEnabled() });
       if (wantsCookie) {
         const previous = browser ? sessions.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE)) : null;
         if (previous && previous.id !== result.session.id) sessions.revoke(previous.id);
@@ -16736,7 +16822,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (await workspaceBackupRoutes(req, res, path, auth)) return;
     if (await cloudMoveRoutes(req, res, path, auth)) return;
     if (await cloudHoldRoutes(req, res, path, auth)) return;
-    if (path.startsWith("/api/") && path !== "/api/events" && path !== "/api/events/watch" && path !== "/api/health" && !path.startsWith("/api/shared-computers/") && !isPhoneDevicePath(path) && !isWorkspaceBackupSessionControl(method, path)) {
+    if (path.startsWith("/api/") && path !== "/api/events" && path !== "/api/events/watch" && path !== "/api/health" && !path.startsWith("/api/shared-computers/") && !path.startsWith("/api/egress/") && !isPhoneDevicePath(path) && !isWorkspaceBackupSessionControl(method, path)) {
       releaseWorkspaceRequest = workspaceMaintenance.request();
     }
 
@@ -16876,10 +16962,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const route = /^\/api\/shared-computers\/([\w-]+)\/(poll|lease|result|disconnect)$/.exec(path);
       if (!route) return json(res, 404, { error: "not found" });
       const [, id, action] = route;
-      if (action === "poll") return json(res, 200, { job: await sharedComputers.poll(id, auth.session.id, secret, requestGone(res)) });
+      if (action === "poll") {
+        const job = await sharedComputers.poll(id, auth.session.id, secret, requestGone(res));
+        if (!CLOUD_HOME) return json(res, 200, { job });
+        const holder = macEgress.holder(id);
+        return json(res, 200, { job, egress: holder, carrying: macCarriesEgress(holder) });
+      }
       if (action === "lease") return json(res, 200, { active: sharedComputers.liveJob(id, auth.session.id, secret, String(body?.jobId)) });
       if (action === "result") sharedComputers.complete(id, auth.session.id, secret, String(body?.jobId), body?.result);
-      if (action === "disconnect") sharedComputers.disconnect(id, auth.session.id, secret);
+      if (action === "disconnect") { sharedComputers.disconnect(id, auth.session.id, secret); macEgress.recheck(); }
       return json(res, 200, { ok: true });
     }
     if (method === "GET" && path === "/api/auth/sessions") {
@@ -17197,6 +17288,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
           leftRunning: found => noteLeftRunning(found, { botId: internalSender.id, threadId: internalCapability.threadId }),
+          egress: CLOUD_HOME ? boxId => egressForTool(internalSender.id, internalCapability.threadId, boxId) : undefined,
         }) });
       }
       if (method === "GET" && path === "/api/internal/shared-computers" && lendingEnabled()) {
@@ -23977,7 +24069,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 
 startPhases.mark("boot", "routines and turn handling");
 const server = createServer(handleRequest);
-desktopViewer.attach(server, handleRequest);
+attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades]);
 
 calendarCalls.start();
 
@@ -24341,6 +24433,9 @@ const gracefulShutdown = createGracefulShutdown({
       sharedComputerControl.close();
       browserLive.closeAll();
       desktopViewer.closeAll();
+      macEgressTunnel.close();
+      macEgress.close();
+      computerEgress.close();
       for (const idle of localVmIdles.values()) idle.cancel();
       vps.closeAllVpsDesktopTunnels();
       watchdog.stop();

@@ -28,8 +28,13 @@ const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'
 
 export const MAX_REMOTE_COMMAND_LENGTH = 4_000;
 
-export function isolatedRemoteCommand(command: string): string {
-  return [
+export interface RemoteProxy {
+  ready: string;
+  env: readonly string[];
+}
+
+export function isolatedRemoteCommand(command: string, proxy?: RemoteProxy): string {
+  const isolated = [
     "exec env -i",
     'HOME="$HOME"',
     'USER="${USER:-$(id -un)}"',
@@ -39,9 +44,11 @@ export function isolatedRemoteCommand(command: string): string {
     'XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"',
     'XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"',
     'DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}"',
+    ...(proxy?.env ?? []),
     "/bin/bash -c",
     shellQuote(command),
   ].join(" ");
+  return proxy ? `${proxy.ready}\n${isolated}` : isolated;
 }
 
 const READY = new Set(["idle", "ready", "running"]);
