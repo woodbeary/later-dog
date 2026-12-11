@@ -4829,7 +4829,7 @@ function previewSystemPrompt(bot: BotRecord, skillsText: string) {
   });
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
   const built = buildSystemPrompt(persona, bot.soul ?? "", [
-    ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), replaysTranscript: instance?.adapter.capabilities.replaysTranscript === true, agents: agentsMounted, model: bot.modelSelection.model, role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
+    ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), replaysTranscript: instance?.adapter.capabilities.replaysTranscript === true, agents: agentsMounted, model: bot.modelSelection.model, modelName: shownModelName(instance?.instanceId, bot.modelSelection.model), role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
       cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),
@@ -11151,7 +11151,7 @@ async function startTurn(
       const conversation = conversationText(threadId, providerText);
       turnPhases.mark(threadId, "recent work");
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
-        ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model, role: { main: bot.id === store.mainBotId(), title: bot.title },
+        ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model, modelName: shownModelName(instance.instanceId, model), role: { main: bot.id === store.mainBotId(), title: bot.title },
           background: instance.adapter.capabilities.backgroundWork === true, conversation, kit: homeKit({
           cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
           google: credentialPrompt.includes("gmail_search"),
@@ -13110,8 +13110,9 @@ async function runGroupMemberTurn(
   }
   const roomOwnerGrant = ownerGrantFor(roomTurnApprovalMode(readyBot, threadId, orchestration), threadId);
   const roomOwnerAnswers = ownerAnswersFor(readyBot.id, roomTurnApprovalMode(readyBot, threadId, orchestration), threadId);
+  const roomModel = instance.instanceId === readyBot.modelSelection.instanceId ? readyBot.modelSelection.model : instance.models.default;
   const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
-    ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model: instance.instanceId === readyBot.modelSelection.instanceId ? readyBot.modelSelection.model : instance.models.default, role: { main: readyBot.id === store.mainBotId(), title: readyBot.title }, conversation: conversationText(threadId, ""), kit: homeKit({
+    ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model: roomModel, modelName: shownModelName(instance.instanceId, roomModel), role: { main: readyBot.id === store.mainBotId(), title: readyBot.title }, conversation: conversationText(threadId, ""), kit: homeKit({
       cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),

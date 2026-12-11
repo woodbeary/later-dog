@@ -55,6 +55,7 @@ import {
   SEVERAL_MESSAGES,
   SAFETY_FLOOR,
   ANSWER_IN_FIRST_SENTENCE,
+  ownModelNote,
   PLAN_PROMPT,
   PAYMENTS_BLOCK,
   READ_TEXT_IS_NOT_AN_ORDER,
@@ -145,6 +146,16 @@ describe("the guidance every dog gets", () => {
     expect(included).toContain(`<model_notes>\n${ANSWER_IN_FIRST_SENTENCE}\n</model_notes>`);
     expect(ANSWER_IN_FIRST_SENTENCE).toMatch(/^In your final answer, lead with the result in the first sentence/);
     expect(dogGuidance({ engine: "claude", model: "kimi-k2.6" })).not.toContain(ANSWER_IN_FIRST_SENTENCE);
+  });
+
+  it("tells an API model the name of the model it runs on, so it never calls itself another model", () => {
+    const deepseek = dogGuidance({ engine: "other", model: "kimi-k2.6", modelName: "DeepSeek V4.1 Flash" });
+    expect(deepseek).toContain(`<model_notes>\n${ownModelNote("DeepSeek V4.1 Flash")}\n${ANSWER_IN_FIRST_SENTENCE}\n</model_notes>`);
+    expect(ownModelNote("DeepSeek V4.1 Flash")).toBe("You run on DeepSeek V4.1 Flash. When someone asks which model you are, say DeepSeek V4.1 Flash; never name a different model as yourself.");
+    expect(deepseek).not.toContain("kimi");
+    expect(ownModelNote(undefined)).toBe("");
+    expect(ownModelNote("  ")).toBe("");
+    expect(dogGuidance({ engine: "claude", model: "claude-opus-4-8", modelName: "Opus 4.8" })).not.toContain("You run on");
   });
 
   it("keeps the dog free to answer, briefs helpers well and stops everything on stop", () => {

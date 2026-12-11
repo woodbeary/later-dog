@@ -34,6 +34,7 @@ export interface GuidanceInput {
   engine: GuidanceEngine;
   agents?: boolean;
   model?: string;
+  modelName?: string;
   kit?: DogKit;
   role?: DogRole;
   background?: boolean;
@@ -135,6 +136,11 @@ export const PLAN_PROMPT =
 
 export const CHECKLIST_IN_REPLY =
   "Keep track of everything the person asked for in this chat. When they ask where things stand, say what is done, what is in progress and what is not started.";
+export function ownModelNote(modelName: string | undefined): string {
+  const name = modelName?.trim();
+  return name ? `You run on ${name}. When someone asks which model you are, say ${name}; never name a different model as yourself.` : "";
+}
+
 export const ANSWER_IN_FIRST_SENTENCE =
   "In your final answer, lead with the result in the first sentence: no filler opener such as \"Here are the results\" or \"Here's the rundown\", and no table or list unless the content needs one or the person asked. This is about the final answer only; the one line you send before your first tool call still comes first.";
 
@@ -328,7 +334,7 @@ export function dogGuidance(input: GuidanceInput): string {
     BETWEEN_DOGS,
     ROUTINE_OFFER,
   ].filter(Boolean);
-  const notes = [...modelNotes(family), ...(input.engine === "other" ? [ANSWER_IN_FIRST_SENTENCE] : [])];
+  const notes = [...modelNotes(family), ...(input.engine === "other" ? [ownModelNote(input.modelName), ANSWER_IN_FIRST_SENTENCE].filter(Boolean) : [])];
   const kit = kitPrompt(input.kit);
   return [
     DOG_CONTEXT,
