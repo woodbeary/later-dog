@@ -32,7 +32,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -90,6 +90,7 @@ async function withBatteryFixture(
         ...roomPlan,
         ...sessions,
         FAKE_CLAUDE_MODE: options.secondOutOfUsage ? "usage-limit" : "happy", FAKE_CLAUDE_PROMPTS: secondFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
+        ...(options.secondGated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from account 2"]),
       },
@@ -770,7 +771,7 @@ it("returns a coordinated result exactly once after the specialist changes accou
 
 
 it("finishes every request to a dog whose first request waits for a usage limit, the second joining the turn that waits", async () => {
-  await withBatteryFixture({ scripted: true, secondOutOfUsage: true, resetsIn: 20, chiefHappy: true }, async (fixture) => {
+  await withBatteryFixture({ scripted: true, secondOutOfUsage: true, secondGated: true, resetsIn: 20, chiefHappy: true }, async (fixture) => {
     const { api, control, dataDir } = fixture;
     const { bot: chief } = await control("new-bot", "--name", "Waiting chief", "--section", "Leadership");
     const { bot: specialist } = await control("new-bot", "--name", "Resting specialist", "--section", "Engineering");
@@ -791,11 +792,13 @@ it("finishes every request to a dog whose first request waits for a usage limit,
     }));
     writeFileSync(fixture.gate, "limited");
     await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering twice and report back.");
-    await expect.poll(async () => Boolean((await api("GET", "/api/config")).accountBattery.waiting[specialist.activeTaskId]), { timeout: 30_000 }).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
-    rmSync(fixture.gate);
     const nodes = () => JSON.parse(readFileSync(join(dataDir, "room-handoffs.json"), "utf8")) as any[];
     const asked = () => nodes().filter((node) => node.botId === specialist.id);
+    await expect.poll(() => existsSync(join(dataDir, "room-handoffs.json")) && asked().find((node) => node.text === "REST_SECOND_REQUEST")?.joined === true,
+      { timeout: 30_000, interval: 250 }).toBe(true);
+    writeFileSync(fixture.release, "finish");
+    await expect.poll(async () => Boolean((await api("GET", "/api/config")).accountBattery.waiting[specialist.activeTaskId]), { timeout: 30_000 }).toBe(true);
+    rmSync(fixture.gate);
     await expect.poll(() => asked().map((node) => [node.text, node.status, node.result, node.joined === true]), { timeout: 60_000, interval: 500 })
       .toEqual([["REST_FIRST_REQUEST", "completed", "FIRST_DONE", false], ["REST_SECOND_REQUEST", "completed", "FIRST_DONE", true]]);
     const rows = async () => (await api("GET", `/api/threads/${chief.activeTaskId}/messages?limit=200`)).messages;

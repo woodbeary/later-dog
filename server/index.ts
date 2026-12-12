@@ -464,6 +464,7 @@ import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerC
 import { busyDetail, joinedDetail, peerDeliveryReceipt, startedReceipts, waitingOnPersonDetail, type PeerDeliveryReceipt } from "./peer-delivery.ts";
 import { peerProvenanceNote } from "./peer-provenance.ts";
 import { turnLendsNoMore } from "./laterdog/peer-join.ts";
+import { PeerJoinWaits, type PeerJoin } from "./laterdog/peer-join-waits.ts";
 import {
   isProjectEmoji,
   mentionedBots,
@@ -5721,18 +5722,17 @@ function postPeerRequest(letter: RoomHandoff, bot: BotRecord, group: GroupRecord
   }).id;
 }
 
-type PeerJoin = "join" | "starting" | "on-person" | "busy" | "free";
 const joiningPeers = new Set<string>();
-const peerJoinRetries = new Map<string, string>();
+const peerJoinWaits = new PeerJoinWaits();
 
 function peerJoinState(node: RoomHandoff): PeerJoin {
   const parent = node.parentId ? roomHandoffs.nodes.get(node.parentId) : undefined;
   if (!parent || node.groupId || node.status !== "queued") return "busy";
+  if (batteryContinuationPending(node.threadId) || limitHold.holds(node.threadId)) return "account-wait";
   if (!threadBusy(node.botId, node.threadId)) return "free";
   if (!roomHandoffs.joinable(node.id) || store.groupByThread(node.threadId)) return "busy";
   if (!ownerWorkThread(parent.threadId) || cloudGuestDriven(node.threadId) || cloudGuestDrivenHandoff(node.id)) return "busy";
-  if (activeGroupTurnForBot(node.botId) || batteryContinuationPending(node.threadId) || limitHold.holds(node.threadId) ||
-    hasQueuedSteeredMessages(node.botId, node.threadId)) return "busy";
+  if (activeGroupTurnForBot(node.botId) || hasQueuedSteeredMessages(node.botId, node.threadId)) return "busy";
   const generation = directTurnGenerationByThread.get(node.threadId);
   if (!generation || !directFollowupSettlers.has(generation)) return "busy";
   if (directTurnDispatchClaims.has(node.threadId)) return "starting";
@@ -5746,19 +5746,26 @@ function peerJoinState(node: RoomHandoff): PeerJoin {
 }
 
 function retryPeerJoinLater(node: RoomHandoff, state: PeerJoin): void {
-  const generation = directTurnGenerationByThread.get(node.threadId);
-  if (generation && (state === "starting" || state === "on-person")) peerJoinRetries.set(node.id, generation);
+  peerJoinWaits.waitToJoin(node.id, node.threadId, directTurnGenerationByThread.get(node.threadId), state);
 }
 
 function retryPeerJoins(): void {
-  for (const [id, generation] of peerJoinRetries) {
-    const node = roomHandoffs.nodes.get(id);
-    if (!node || node.status !== "queued" || directTurnGenerationByThread.get(node.threadId) !== generation) { peerJoinRetries.delete(id); continue; }
-    if (joiningPeers.has(id)) continue;
-    const state = peerJoinState(node);
-    if (state === "starting" || state === "on-person") continue;
-    peerJoinRetries.delete(id);
-    if (state === "join") void joinPeerTurn(node);
+  const settled = peerJoinWaits.due({
+    generation: threadId => directTurnGenerationByThread.get(threadId),
+    queued: id => roomHandoffs.nodes.get(id)?.status === "queued",
+    joining: id => joiningPeers.has(id),
+    state: id => peerJoinState(roomHandoffs.nodes.get(id)!),
+  });
+  for (const { requestId, state } of settled) {
+    console.info(`room request ${requestId}: ${state === "join" ? "joins the turn it waited for" : `stopped waiting to join (${state}); it runs as its own turn`}`);
+    const node = roomHandoffs.nodes.get(requestId);
+    if (node && state === "join") void joinPeerTurn(node);
+  }
+}
+
+function peerJoinsFollowTurn(threadId: string, generation: string, sameRequest: boolean): void {
+  for (const requestId of peerJoinWaits.followTurn(threadId, generation, sameRequest)) {
+    console.info(`room request ${requestId}: another request took the chat before it could join`);
   }
 }
 
@@ -10520,6 +10527,7 @@ async function startTurn(
     settleDirectCoordination(old, { ok: false, text: takenOverText(lastWords(store.messagesFor(threadId))) });
   }
   handOnJoinedPeers(threadId, dispatchClaimId, Boolean(opts?.accountBatteryReruns));
+  peerJoinsFollowTurn(threadId, dispatchClaimId, Boolean(opts?.accountBatteryReruns));
   if (opts?.coordination) directCoordinationSettlers.set(dispatchClaimId, opts.coordination.settle);
   directFollowupSettlers.set(dispatchClaimId, { threadId, sourceGenerations: opts?.continuationSourceGenerations, settle: opts?.onTurnSettled });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" });
@@ -18045,6 +18053,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           for (const { node } of fresh) {
             if (!internalCapabilityIsActive(internalCapability)) break;
             const state = peerJoinState(node);
+            console.info(`room request ${node.id} to ${node.threadId}: ${state}`);
             joinStates.set(node.id, state);
             if (!(state === "join" && await joinPeerTurn(node))) retryPeerJoinLater(node, state);
           }
