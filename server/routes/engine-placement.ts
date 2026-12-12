@@ -19,7 +19,7 @@ const wire = (choice: RemoteEngineChoice) => ({
   botId: choice.botId,
   placement: choice.computer ? "computer" : "home",
   fromEnvironment: choice.fromEnvironment,
-  ...(choice.required ? { required: true, engines: ["claude", "codex", "grokAgent", "cursorAgent", "laterdogAi", "laterdogGrok", "grok", "openai-compat"] } : { engines: ["claude", "codex"] }),
+  ...(choice.required ? { required: true, engines: ["claude", "codex", "grokAgent", "cursorAgent", "laterdogAi", "grok", "openai-compat"] } : { engines: ["claude", "codex"] }),
 });
 
 export function createEnginePlacementRoutes(deps: EnginePlacementRouteDeps): RouteHandler {

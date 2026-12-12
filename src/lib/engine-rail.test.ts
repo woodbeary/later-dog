@@ -42,7 +42,6 @@ describe("signedInModelInstances", () => {
       instance({ instanceId: "grok", driverKind: "grokAgent" }),
       instance({ instanceId: "cursor", driverKind: "cursorAgent" }),
       instance({ instanceId: "laterdogAi", driverKind: "laterdogAi" }),
-      instance({ instanceId: "laterdogGrok", driverKind: "laterdogGrok" }),
     ];
     expect(signedInModelInstances(engines)).toEqual(engines);
   });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RuntimeEvent } from "../contracts.ts";
-import { INCLUDED_AI_INSTANCE, INCLUDED_GROK_INSTANCE, IncludedAiDriver, IncludedGrokDriver } from "./included-ai.ts";
+import { FREE_GROK_MODEL, INCLUDED_AI_INSTANCE, IncludedAiDriver } from "./included-ai.ts";
 import { inlineReasoning, reasonsInContent, replyWithoutReasoning, type ReplyStream } from "./inline-reasoning.ts";
 
 const HELLO_TRACE = [
@@ -170,7 +170,7 @@ describe("the included Kimi's replies", () => {
     vi.unstubAllGlobals();
   });
 
-  async function converse(responses: Response[], driver = IncludedAiDriver, instanceId = INCLUDED_AI_INSTANCE) {
+  async function converse(responses: Response[], model?: string) {
     const bodies: Array<{ messages: Array<{ role: string; content: unknown; tool_calls?: unknown[] }> }> = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)));
@@ -178,7 +178,7 @@ describe("the included Kimi's replies", () => {
       if (!next) throw new Error("no recorded response left");
       return next;
     }));
-    const instance = await driver.create({ instanceId, displayName: "later.dog AI", enabled: true, config: {}, environment: {} });
+    const instance = await IncludedAiDriver.create({ instanceId: INCLUDED_AI_INSTANCE, displayName: "later.dog AI", enabled: true, config: {}, environment: {} });
     const events: RuntimeEvent[] = [];
     instance.adapter.onEvent((event) => {
       events.push(event);
@@ -186,7 +186,7 @@ describe("the included Kimi's replies", () => {
         void instance.adapter.respondToRequest(event.threadId, event.requestId, { behavior: "answer", message: "Yes, run it." });
       }
     });
-    await instance.adapter.sendTurn({ threadId: "thread", text: "hi", approvalMode: "full" });
+    await instance.adapter.sendTurn({ threadId: "thread", text: "hi", approvalMode: "full", ...(model ? { model } : {}) });
     await vi.waitFor(() => {
       if (!events.some((event) => event.type === "turn.completed")) throw new Error("turn still running");
     }, { timeout: 10_000 });
@@ -244,7 +244,7 @@ describe("the included Kimi's replies", () => {
   });
 
   it("cleans Kimi's answer when it stands in for Grok", async () => {
-    const turn = await converse([sse(recorded(HELLO_TRACE))], IncludedGrokDriver, INCLUDED_GROK_INSTANCE);
+    const turn = await converse([sse(recorded(HELLO_TRACE))], FREE_GROK_MODEL);
     expect(turn.replies).toEqual(["hello from cloud"]);
   });
 });

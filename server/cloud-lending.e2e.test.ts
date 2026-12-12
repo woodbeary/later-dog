@@ -534,7 +534,7 @@ it("creation request flags cannot enable the saved owner-wide Full grant", async
 
 it("dogs on the free engines join the owner's saved Full access, new and existing", async () => {
   expect((await api("PUT", "/api/full-access-all", { token: owner, body: { enabled: false } })).status).toBe(200);
-  const free = { instanceId: "laterdogGrok", model: "grok-4.3" };
+  const free = { instanceId: "laterdogAi", model: "grok-4.3" };
   const existing = await api("POST", "/api/bots", { token: owner, body: { name: "Free before", settings: { approvalMode: "auto" }, modelSelection: free } });
   expect(existing.status, JSON.stringify(existing.body)).toBe(201);
   expect(existing.body.bot.approvalMode).toBe("auto");

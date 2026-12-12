@@ -7,7 +7,7 @@ import { CursorAgentDriver } from "./acp/cursor.ts";
 import { GeminiAgentDriver } from "./acp/gemini.ts";
 import { AntigravityDriver } from "./antigravity.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
-import { IncludedAiDriver, IncludedGrokDriver } from "../laterdog/included-ai.ts";
+import { IncludedAiDriver } from "../laterdog/included-ai.ts";
 
 export const BUILT_IN_DRIVERS: readonly AnyProviderDriver[] = [
   ClaudeDriver,
@@ -17,7 +17,6 @@ export const BUILT_IN_DRIVERS: readonly AnyProviderDriver[] = [
   GeminiAgentDriver,
   AntigravityDriver,
   IncludedAiDriver,
-  IncludedGrokDriver,
   GrokDriver,
   OpenAICompatDriver,
 ];

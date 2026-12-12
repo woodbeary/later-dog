@@ -174,8 +174,6 @@ export function ProviderMark({ driverKind, size, className }: IconProps & { driv
       return <PiMark size={size} className={className} />;
     case "laterdogAi":
       return <LaterDogMark size={size} className={className} />;
-    case "laterdogGrok":
-      return <GrokMark size={size} className={className} />;
     case "cerebras":
       return <CerebrasMark size={size} className={className} />;
     case "openai-compat":

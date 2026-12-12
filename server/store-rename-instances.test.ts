@@ -35,3 +35,17 @@ it("keeps an entry that already exists under the stable id", () => {
   store.renameInstances(new Map([[legacy, stable]]));
   expect(store.taskByThread(bot.id, bot.threadId)?.resumeCursors).toEqual({ [stable]: "newer" });
 });
+
+it("moves a dog's fallback models and a task's owner choice too", () => {
+  const store = new Store(() => ({ instanceId: "personal", model: "claude-sonnet-5" }));
+  const bot = store.createBot({ modelSelection: { instanceId: "laterdogGrok", model: "grok-4.3" } }, { seedMessages: false });
+  store.patchBot(bot.id, { fallback: [{ instanceId: "laterdogGrok", model: "grok-4.3" }, { instanceId: "claude", model: "claude-opus-5-5" }] });
+  const task = store.createTask(bot.id, "Second", false)!;
+  store.patchTask(bot.id, task.threadId, { ownerModelSelection: { instanceId: "laterdogGrok", model: "grok-4.3" } });
+  expect(store.renameInstances(new Map([["laterdogGrok", "laterdogAi"]]))).toBe(1);
+  const reloaded = new Store(() => ({ instanceId: "personal", model: "claude-sonnet-5" }));
+  const moved = reloaded.bot(bot.id)!;
+  expect(moved.modelSelection).toEqual({ instanceId: "laterdogAi", model: "grok-4.3" });
+  expect(moved.fallback).toEqual([{ instanceId: "laterdogAi", model: "grok-4.3" }, { instanceId: "claude", model: "claude-opus-5-5" }]);
+  expect(reloaded.taskByThread(bot.id, task.threadId)?.ownerModelSelection).toEqual({ instanceId: "laterdogAi", model: "grok-4.3" });
+});

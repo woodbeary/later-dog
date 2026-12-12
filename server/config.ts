@@ -12,6 +12,7 @@ import { EFFORT_LEVELS, type EffortLevel, type LiveSettings } from "../shared/wi
 import { isModelVariant, type InstanceConfigMap, type ModelSelection } from "./contracts.ts";
 import { PROVIDER_ICON_PRESETS, providerIconError } from "../shared/provider-icon.ts";
 import { isIncludedEngine } from "../shared/account-engines.ts";
+import { withoutMergedFreeAccounts } from "./laterdog/free-account.ts";
 import type { McpServerSpec } from "./contracts.ts";
 import { BUILT_IN_MCP_SERVER, isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
 import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
@@ -1279,8 +1280,7 @@ const API_KEY_FLEET: InstanceConfigMap = {
     config: { requireApiKey: true },
   },
   [XAI_API_INSTANCE]: { driver: "grok", displayName: "xAI", access: "api", icon: { kind: "preset", preset: "xai" } },
-  laterdogAi: { driver: "laterdogAi", displayName: "DeepSeek (free)", access: "subscription", icon: { kind: "preset", preset: "deepseek" } },
-  laterdogGrok: { driver: "laterdogGrok", displayName: "Grok (free)", access: "subscription", icon: { kind: "preset", preset: "xai" } },
+  laterdogAi: { driver: "laterdogAi", displayName: "later.dog", access: "subscription" },
 };
 
 export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
@@ -1299,10 +1299,10 @@ export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
     ...API_KEY_FLEET,
   } as const;
   const configured = cfg.instances && Object.keys(cfg.instances).length ? cfg.instances : null;
-  const map: InstanceConfigMap = withoutRetiredEngines(
+  const map: InstanceConfigMap = withoutMergedFreeAccounts(withoutRetiredEngines(
     withoutComputerEngine(configured ? { ...configured } : { ...DEFAULT_FLEET }),
     cfg.instances,
-  );
+  ));
   if (
     configured &&
     (Object.hasOwn(configured, "claude") || Object.hasOwn(configured, "grok") || Object.hasOwn(configured, "codex"))
@@ -1316,6 +1316,7 @@ export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
     if (!saved || saved.driver !== builtIn.driver) continue;
     const savedConfig = typeof saved.config === "object" && saved.config !== null && !Array.isArray(saved.config) ? saved.config : {};
     map[id] = { ...builtIn, ...saved, ...(isIncludedEngine(id) ? { displayName: builtIn.displayName } : {}), config: { ...(builtIn.config as object | undefined), ...savedConfig } };
+    if (isIncludedEngine(id)) delete map[id].icon;
   }
   if (map.chatgpt?.driver === "codex") {
     const saved = typeof map.chatgpt.config === "object" && map.chatgpt.config !== null && !Array.isArray(map.chatgpt.config) ? map.chatgpt.config : {};

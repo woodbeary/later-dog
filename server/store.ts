@@ -2100,10 +2100,16 @@ export class Store {
       let dirty = false;
       const selected = ids.get(bot.modelSelection.instanceId);
       if (selected) { bot.modelSelection = { ...bot.modelSelection, instanceId: selected }; dirty = true; }
+      if (bot.fallback?.some(candidate => ids.has(candidate.instanceId))) {
+        bot.fallback = bot.fallback.map(candidate => ({ ...candidate, instanceId: ids.get(candidate.instanceId) ?? candidate.instanceId }));
+        dirty = true;
+      }
       if (touches(bot.resumeCursors)) { bot.resumeCursors = rename(bot.resumeCursors); dirty = true; }
       for (const task of bot.tasks ?? []) {
         const taskSelected = task.modelSelection && ids.get(task.modelSelection.instanceId);
         if (task.modelSelection && taskSelected) { task.modelSelection = { ...task.modelSelection, instanceId: taskSelected }; dirty = true; }
+        const ownerSelected = task.ownerModelSelection && ids.get(task.ownerModelSelection.instanceId);
+        if (task.ownerModelSelection && ownerSelected) { task.ownerModelSelection = { ...task.ownerModelSelection, instanceId: ownerSelected }; dirty = true; }
         if (touches(task.resumeCursors)) { task.resumeCursors = rename(task.resumeCursors); dirty = true; }
         if (task.handedMessages && touches(task.handedMessages)) { task.handedMessages = rename(task.handedMessages); dirty = true; }
         const last = task.lastInstanceId && ids.get(task.lastInstanceId);

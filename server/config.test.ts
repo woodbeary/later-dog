@@ -729,7 +729,7 @@ describe("default fleet", () => {
 
   it("ships only Claude, ChatGPT, Grok, Cursor, the included AI and the three API-key engines", () => {
     expect(Object.keys(instanceConfigs({})).sort()).toEqual(
-      ["chatgpt", "claude", "claudeApi", "codex", "cursor", "grok", "laterdogAi", "laterdogGrok", "openai", "xaiApi"]);
+      ["chatgpt", "claude", "claudeApi", "codex", "cursor", "grok", "laterdogAi", "openai", "xaiApi"]);
   });
 
   it("ships Cursor as a default-fleet subscription engine", () => {

@@ -857,6 +857,7 @@ import { ENDED_REQUEST, endedRequestIds } from "./laterdog/request-fences.ts";
 import { sinceLastAsk, stoppedNotice } from "./laterdog/stopped-notice.ts";
 import { createdDogModel } from "./laterdog/created-dog-model.ts";
 import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
+import { MERGED_FREE_INSTANCES, freeAccountConfigPatch, onFreeAccount } from "./laterdog/free-account.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
 import { pingReach } from "./laterdog/ping-reach.ts";
 import { cloudEmailDelivery } from "./laterdog/email-me.ts";
@@ -4191,10 +4192,10 @@ function checkedModelSelection(
   if (typeof value.model !== "string" || !value.model.trim()) {
     return { ok: false, status: 400, error: "modelSelection.model is required" };
   }
-  const selection: ModelSelection = {
+  const selection: ModelSelection = onFreeAccount({
     instanceId: value.instanceId.trim(),
     model: value.model.trim(),
-  };
+  });
   if (hostedModels && !hostedModels.allows(selection)) return { ok: false, status: 400, error: hostedModels.error() };
   if (value.effort !== undefined) {
     if (!isEffortLevel(value.effort)) {
@@ -4549,6 +4550,12 @@ if (historyWriter && CLOUD_HOME && process.env[MESSAGES_REBUILD_ENV] === "1" && 
 const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), ENVIRONMENT_ID);
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
+store.renameInstances(MERGED_FREE_INSTANCES);
+const freeAccountChoices = freeAccountConfigPatch(cfg);
+if (freeAccountChoices) {
+  saveConfig(freeAccountChoices);
+  Object.assign(cfg, freeAccountChoices);
+}
 await retryRemovedEngineMove();
 if (store.needsSeed()) bootSelection = await defaultSelection();
 else enginesRead = defaultSelection().then(

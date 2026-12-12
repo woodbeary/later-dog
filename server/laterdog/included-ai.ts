@@ -9,8 +9,8 @@ import { trialAi } from "./included-trial.ts";
 export const INCLUDED_AI_DRIVER = "laterdogAi";
 export const INCLUDED_AI_INSTANCE = "laterdogAi";
 export const INCLUDED_GROK_DRIVER = "laterdogGrok";
-export const INCLUDED_GROK_INSTANCE = "laterdogGrok";
-export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE, INCLUDED_GROK_INSTANCE];
+export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE];
+export const FREE_ACCOUNT_NAME = "later.dog";
 const FALLBACK_URL = "https://cloud.later.dog/v1/ai";
 const INCLUDED_CONTEXT_WINDOW = 100_000;
 export const FREE_MODEL_ID = "kimi-k2.6";
@@ -24,11 +24,15 @@ interface IncludedModels {
   default: string;
   options: Array<{ id: string; label: string; contextWindow: number }>;
 }
+export const FREE_GROK_MODEL = "grok-4.3";
 const FREE_MODELS: IncludedModels = {
   default: FREE_MODEL_ID,
-  options: FREE_CHOICES.map(({ id, label }) => ({ id, label, contextWindow: INCLUDED_CONTEXT_WINDOW })),
+  options: [
+    ...FREE_CHOICES.map(({ id, label }) => ({ id, label, contextWindow: INCLUDED_CONTEXT_WINDOW })),
+    { id: FREE_GROK_MODEL, label: "Grok", contextWindow: INCLUDED_CONTEXT_WINDOW },
+  ],
 };
-const GROK_MODELS: IncludedModels = { default: "grok-4.3", options: [{ id: "grok-4.3", label: "Grok (free)", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
+const asksGrok = (model: string) => model.toLowerCase().startsWith("grok");
 const ACCOUNTS = "Claude, ChatGPT, Grok or Cursor";
 const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
 const NOT_STARTED = "Start the free trial to use the free models.";
@@ -82,10 +86,10 @@ function servedName(served: ChatServedBy, asked: string): string | undefined {
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export function servedNote(driverKind: string, served: ChatServedBy, asked: string): ChatServedNote | undefined {
+export function servedNote(served: ChatServedBy, asked: string): ChatServedNote | undefined {
   const engine = served.engine;
   if (!engine || !SERVING_ENGINES.has(engine)) return undefined;
-  const grokChosen = driverKind === INCLUDED_GROK_DRIVER;
+  const grokChosen = asksGrok(asked);
   const chosen = grokChosen ? "free Grok" : FREE_CHOICES.find((choice) => choice.id === asked)?.label ?? "the free model";
   const name = servedName(served, asked);
   const label = name ?? served.model;
@@ -103,7 +107,9 @@ export function servedNote(driverKind: string, served: ChatServedBy, asked: stri
 
 const notReady = () => (savedTrial()?.ended ? ended() : onCloudHome() ? HOME_SETTING_UP : NOT_STARTED);
 
-function includedDriver(driverKind: string, displayName: string, models: IncludedModels, reasonsInContent: boolean, account = trialAi): ProviderDriver<Record<string, never>> {
+function includedDriver(driverKind: string, account = trialAi): ProviderDriver<Record<string, never>> {
+  const displayName = FREE_ACCOUNT_NAME;
+  const models = FREE_MODELS;
   return {
     driverKind,
     metadata: { displayName, supportsMultipleInstances: false },
@@ -125,10 +131,10 @@ function includedDriver(driverKind: string, displayName: string, models: Include
         unavailableReason: notReady(),
         timeoutMs: 120_000,
         generateModel: () => models.default,
-        reasoningInContent: () => reasonsInContent,
+        reasoningInContent: (model) => !asksGrok(model),
         computerUse: true,
         nudgeAnnouncedAction: true,
-        servedBy: (served, asked) => servedNote(driverKind, served, asked),
+        servedBy: (served, asked) => servedNote(served, asked),
         nativeLog: {
           source: "laterdog.ai.chat.completions",
           outgoing: (_turn, messages, model) => ({ model, messageCount: messages.length }),
@@ -139,12 +145,9 @@ function includedDriver(driverKind: string, displayName: string, models: Include
   };
 }
 
-export const IncludedAiDriver = includedDriver(INCLUDED_AI_DRIVER, "DeepSeek (free)", FREE_MODELS, true);
-export const IncludedGrokDriver = includedDriver(INCLUDED_GROK_DRIVER, "Grok (free)", GROK_MODELS, false);
-
+export const IncludedAiDriver = includedDriver(INCLUDED_AI_DRIVER);
 
 export function includedGuestDriver(kind: string, api: string, readToken: () => string) {
   const account = () => ({ api, token: readToken(), included: true as const });
-  return kind === INCLUDED_AI_DRIVER ? includedDriver(kind, "DeepSeek (free)", FREE_MODELS, true, account)
-    : kind === INCLUDED_GROK_DRIVER ? includedDriver(kind, "Grok (free)", GROK_MODELS, false, account) : null;
+  return kind === INCLUDED_AI_DRIVER || kind === INCLUDED_GROK_DRIVER ? includedDriver(kind, account) : null;
 }
