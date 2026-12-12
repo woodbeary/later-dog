@@ -31,6 +31,7 @@ import { SharedComputerControl } from "./shared-computer-control.ts";
 import { RoomHandoffs, awaitsReply, type RoomHandoff } from "./room-handoffs.ts";
 import { allResultsIn, resultsTurn, sessionHolds, settledNames } from "./laterdog/handoff-results.ts";
 import { isHandoffEnd, type HandoffEnd } from "./laterdog/handoff-budget.ts";
+import { TurnFailureWords, teammateOutcomeText } from "./laterdog/turn-failure-words.ts";
 import { continueNoticeTool, continuingNoticeTool, handoffActivity } from "./laterdog/handoff-continue.ts";
 import {
   autoContinuedLine, endsSentWork, handoffRunNote, onePerTeammate, ownersWork, roomHandoffResult, roomTurnMinutes, runsUnattended,
@@ -3431,6 +3432,7 @@ type DirectTurnOutcome = HandoffRunResult;
 const directFollowupTurns = new ProviderTurnGenerationRegistry<DirectTurnOutcome>();
 const directFollowupSettlers = new Map<string, { threadId: string; sourceGenerations?: string[]; settle?: () => void }>();
 const directCoordinationSettlers = new Map<string, (outcome: DirectTurnOutcome) => void>();
+const turnFailureWords = new TurnFailureWords();
 const joinedPeerSettlers = new Map<string, { threadId: string; settlers: Set<(outcome: DirectTurnOutcome) => void> }>();
 function settleDirectCoordination(generation: string | undefined, outcome: DirectTurnOutcome) {
   if (!generation) return;
@@ -7051,7 +7053,8 @@ bus.subscribe((event: RuntimeEvent) => {
       const reply = store.messagesFor(event.threadId).findLast(message =>
         message.role === "bot" && message.kind === "text" && message.turnId === event.turnId && !postedOnlyFiles(message));
       const results = observedTurnResults(event.threadId);
-      const outcome = { ok: event.ok, text: (reply?.text || event.stopReason || "The bot finished without a text reply").slice(0, 12_000), ...(results ? { results } : {}) };
+      const failure = turnFailureWords.take(event.threadId, event.turnId);
+      const outcome = { ok: event.ok, text: teammateOutcomeText({ reply: reply?.text, ok: event.ok, failure, stopReason: event.stopReason }).slice(0, 12_000), ...(results ? { results } : {}) };
       const owner = directFollowupTurns.complete(event.threadId, event.turnId, outcome);
       if (owner) {
         settleDirectCoordination(owner.generation, outcome);
@@ -9174,6 +9177,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       const earlier = trouble ? earlierTrouble(store.activePath(event.threadId), event.providerInstanceId!, trouble) : undefined;
       if (earlier) store.patchMessage(event.threadId, earlier.row.id, { tool: foldedTroubleTool(earlier.row.tool ?? {}) });
       pushMessage({ role: "bot", kind: "activity", tool: earlier ? { ...tool, repeats: earlier.repeats } : tool });
+      if (bot) turnFailureWords.note(event.threadId, event.turnId, tool.name);
       if (event.setup && bot) {
         store.setTaskActivity(bot.id, event.threadId, "dead");
         setupFailedTurns.set(event.threadId, event.providerInstanceId);

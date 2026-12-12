@@ -27,12 +27,14 @@ function emptyBucket(): StateBucket {
   };
 }
 
-function cloud(homeAnswers = true) {
+function cloud(homeAnswers = true, owners = "", ownerAnswers = true) {
   const HOMES = new FakeNamespace<Host>("HOMES");
   const HOMES_LARGE = new FakeNamespace<Host>("HOMES_LARGE");
   const claims: string[] = [];
+  const asked: { claim: string; owner?: unknown }[] = [];
   const answers: number[] = [];
   const env = {
+    OWNER_ACCOUNTS: owners,
     HOME_SECRET: SECRET,
     HOME_HOST_SUFFIX: SUFFIX,
     ADMIN_ORIGIN: "https://accounts.later.dog",
@@ -43,9 +45,12 @@ function cloud(homeAnswers = true) {
     STATE: emptyBucket(),
     COMPUTERS: {
       fetch: async (request: Request) => {
-        claims.push(((await request.json()) as { claim: string }).claim);
+        const ask = (await request.json()) as { claim: string; owner?: unknown };
+        claims.push(ask.claim);
+        asked.push(ask);
         const status = answers.shift() ?? 201;
-        return Response.json(status < 300 ? { trial: { state: "active" }, ...(homeAnswers ? { home: true } : {}) } : { error: { code: "busy" } }, { status });
+        const owner = ownerAnswers && ask.owner === true ? { owner: true } : {};
+        return Response.json(status < 300 ? { trial: { state: "active" }, ...(homeAnswers ? { home: true } : {}), ...owner } : { error: { code: "busy" } }, { status });
       },
     },
     ACCOUNTS: {},
@@ -55,11 +60,11 @@ function cloud(homeAnswers = true) {
   const settle = async () => {
     for (let round = 0; round < 5; round += 1) await HOMES.settle();
   };
-  return { HOMES, claims, answers, api: new HomesApi({} as never, env as never), settle };
+  return { HOMES, env, claims, asked, answers, api: new HomesApi({} as never, env as never), settle };
 }
 
-async function opened(homeAnswers = true) {
-  const world = cloud(homeAnswers);
+async function opened(homeAnswers = true, owners = "", ownerAnswers = true) {
+  const world = cloud(homeAnswers, owners, ownerAnswers);
   await world.api.open(OWNER);
   await world.settle();
   const machineId = (await homeIdentity(SECRET, OWNER, SUFFIX)).machineId;
@@ -123,5 +128,50 @@ describe("a home's included later.dog key", () => {
     now += 1;
     await home.maintain();
     expect(claims).toHaveLength(3);
+  });
+
+  it("asks for the owner's allowance for an account on the owner list, once", async () => {
+    const { home, asked } = await opened(true, ` ${OWNER} , not-an-account`);
+    expect(asked).toEqual([{ claim: asked[0]!.claim, owner: true }]);
+    now = T0 + 6 * 60 * 60_000;
+    await home.maintain();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("asks again with the same key when the account leaves the owner list or comes back, without restarting the home", async () => {
+    const { home, asked, env, HOMES } = await opened(true, OWNER);
+    const key = home.envVars.LATERDOG_INCLUDED_KEY;
+    const machine = HOMES.machine((await homeIdentity(SECRET, OWNER, SUFFIX)).machineId);
+    const starts = machine.starts;
+
+    env.OWNER_ACCOUNTS = "";
+    now = T0 + 60_000;
+    await home.maintain();
+    await home.maintain();
+    expect(asked.slice(1)).toEqual([{ claim: asked[0]!.claim }]);
+
+    env.OWNER_ACCOUNTS = OWNER;
+    now += 60_000;
+    await home.maintain();
+    await home.maintain();
+    expect(asked.slice(2)).toEqual([{ claim: asked[0]!.claim, owner: true }]);
+    expect(home.envVars.LATERDOG_INCLUDED_KEY).toBe(key);
+    expect(machine.starts).toBe(starts);
+  });
+
+  it("never asks for the owner's allowance for anyone else's home", async () => {
+    const { asked } = await opened(true, "b26c934e-da5d-426a-ade3-0dc5fcf761a8");
+    expect(asked).toEqual([{ claim: asked[0]!.claim }]);
+  });
+
+  it("asks again until the computers service grants the owner's allowance, and says so", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { home, asked } = await opened(true, OWNER, false);
+    const before = asked.length;
+    now = T0 + 60_000;
+    await home.maintain();
+    expect(asked).toHaveLength(before + 1);
+    expect(asked.every((ask) => ask.owner === true && ask.claim === asked[0]!.claim)).toBe(true);
+    expect(errors.mock.calls.flat().join("\n")).toContain("granted without the owner's allowance, asked as it");
   });
 });

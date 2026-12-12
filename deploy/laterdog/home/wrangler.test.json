@@ -136,6 +136,7 @@
     "LARGE_HOME_ACCOUNTS": "test-cold-codex-writer",
     "CLOUD_HOME_ACCOUNTS": "",
     "ALWAYS_ON_ACCOUNTS": "",
+    "OWNER_ACCOUNTS": "",
     "HOME_SLEEP_AFTER": "2m",
     "HOME_PERSON_AWAY_MS": "",
     "HOME_WAKE_GUARD": "learning",

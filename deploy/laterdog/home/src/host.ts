@@ -8,7 +8,7 @@ import { Container } from "@cloudflare/containers";
 import type { DurableObject } from "cloudflare:workers";
 import { parseActivity, signedActivityRequest, sleepDecision, type HomeActivity } from "./activity.ts";
 import { clearToRestart, personActs, settingsFingerprint, settingsWaiting } from "./settings-restart.ts";
-import { grantedAsHome, includedKeyDue } from "./included.ts";
+import { grantRequest, granted, includedKeyDue, ownerAccount } from "./included.ts";
 import { hex, randomToken, sha256 } from "./encoding.ts";
 import { bootstrapSecret, type HomeIdentity } from "./identity.ts";
 import { parsePairingGrant, signedPairingRequest, type PairingGrant } from "./pairing.ts";
@@ -109,6 +109,7 @@ export interface HomeRecord extends HomeIdentity {
   includedKey?: string;
   includedAt?: number;
   includedHome?: true;
+  includedOwner?: true;
   readyAt?: number;
 }
 
@@ -505,22 +506,26 @@ abstract class HomeHost extends base {
   }
 
   private async grantIncluded(record: HomeRecord): Promise<HomeRecord> {
-    if (!includedKeyDue(record, Date.now())) return record;
+    const owner = ownerAccount(this.env.OWNER_ACCOUNTS, record.accountId);
+    if (!includedKeyDue(record, Date.now(), owner)) return record;
     const key = record.includedKey ?? `ldt_${randomToken(32)}`;
-    let asHome: boolean;
+    let as: { home: boolean; owner: boolean };
     try {
       const response = await this.env.COMPUTERS.fetch(new Request("https://computers.internal/v1/homes/grant", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ claim: hex(await sha256(key)) }),
+        body: JSON.stringify(grantRequest(hex(await sha256(key)), owner)),
       }));
       if (!response.ok) throw new Error(`grant answered ${response.status}`);
-      asHome = await grantedAsHome(response);
+      as = await granted(response);
     } catch (error) {
       console.error(`laterdog home ${record.machineId}: included services not granted yet: ${error instanceof Error ? error.message : String(error)}`);
       return record;
     }
-    const next: HomeRecord = { ...record, includedKey: key, includedAt: Date.now(), ...(asHome ? { includedHome: true as const } : {}) };
+    if (owner !== as.owner) console.error(`laterdog home ${record.machineId}: included services granted ${as.owner ? "as" : "without"} the owner's allowance, ${owner ? "asked as" : "asked without"} it`);
+    const next: HomeRecord = { ...record, includedKey: key, includedAt: Date.now(), ...(as.home ? { includedHome: true as const } : {}) };
+    if (as.owner) next.includedOwner = true;
+    else delete next.includedOwner;
     await this.ctx.storage.put(RECORD_KEY, next);
     this.record = next;
     this.envVars = await this.environment(next);

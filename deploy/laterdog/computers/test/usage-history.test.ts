@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL } from "../src/ai";
+import { AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL } from "../src/ai";
 import { CLEF_MODEL, KEY_CHECK_QUESTION, KEY_CHECK_STATE, utcDay } from "../src/decide";
 import { ownerKeys } from "../src/owner";
+import { ComputersApi } from "../src/index";
 import { route } from "../src/routes";
 import { TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY } from "../src/transcribe";
 import { DAY } from "../src/trial";
@@ -189,6 +190,49 @@ describe("the owner tier", () => {
     const status = await fresh.w.fetch(apiRequest("GET", "/v1/trial", OWNER));
     expect(status.status).toBe(200);
     expect((await fresh.registry.holder(fresh.owner))!.trial.expiresAt).toBe(T0 + OWNER_RENEW_DAYS * DAY);
+  });
+});
+
+describe("an owner's later.dog Cloud home", () => {
+  const HOME = trialKey("c");
+  const grant = async (w: Awaited<ReturnType<typeof service>>["w"], fields: Record<string, unknown>) => {
+    const api = new ComputersApi({} as ExecutionContext, w.env as unknown as Env);
+    return api.fetch(new Request(`${ORIGIN}/v1/homes/grant`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim: await sha256Hex(HOME), ...fields }),
+    }));
+  };
+  const askAi = (registry: Awaited<ReturnType<typeof service>>["registry"], keySha256: string) =>
+    registry.reserveUsage({ keySha256, kind: "ai_tokens", amount: AI_TOKENS_PER_DAY + 1, perKey: AI_TRIAL_TOKENS_PER_DAY, perFullKey: AI_TOKENS_PER_DAY, total: 1e12 });
+
+  it("is the owner tier once the home service grants it as an owner's: no daily limit, still counted", async () => {
+    const { w, registry, used } = await service();
+    const home = await sha256Hex(HOME);
+    const granted = await grant(w, { owner: true });
+    expect(granted.status).toBe(201);
+    expect(await body(granted)).toMatchObject({ home: true, owner: true });
+    expect(await askAi(registry, home)).toMatchObject({ ok: true, tier: "owner" });
+    expect(used(home, "ai_tokens")).toBe(AI_TOKENS_PER_DAY + 1);
+    expect(await body(await w.fetch(apiRequest("GET", "/v1/usage", HOME)))).toMatchObject({ owner: true, tier: "owner", limits: null });
+  });
+
+  it("goes back to a home's daily allowance when granted again without the owner flag, or with anything but true", async () => {
+    const { w, registry } = await service();
+    const home = await sha256Hex(HOME);
+    await grant(w, { owner: true });
+    const regranted = await grant(w, { owner: "yes" });
+    expect(regranted.status).toBe(200);
+    expect(await body(regranted)).not.toHaveProperty("owner");
+    expect(await askAi(registry, home)).toMatchObject({ ok: false, refusal: { status: 429, code: "daily_limit" } });
+    expect(await body(await w.fetch(apiRequest("GET", "/v1/usage", HOME)))).toMatchObject({ owner: false, tier: "home", limits: { ai_tokens: AI_TOKENS_PER_DAY } });
+  });
+
+  it("can be granted as an owner's only through the binding", async () => {
+    const { w } = await service();
+    const outside = await w.fetch(apiRequest("POST", "/v1/homes/grant", OWNER, { body: { claim: await sha256Hex(HOME), owner: true } }));
+    expect(outside.status).toBe(404);
+    expect((await w.fetch(apiRequest("GET", "/v1/usage", HOME))).status).toBe(401);
   });
 });
 

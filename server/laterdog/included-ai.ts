@@ -6,6 +6,7 @@ import { savedTrial } from "./cloud-computers.ts";
 import { planOfferedNow } from "./cloud-trial.ts";
 import { trialAi } from "./included-trial.ts";
 import { FREE_ACCOUNT_INSTANCE } from "./free-account.ts";
+import { nextUtcMidnight, type UsageLimit } from "./usage-limit-error.ts";
 
 export const INCLUDED_AI_DRIVER = "laterdogAi";
 export const INCLUDED_AI_INSTANCE = FREE_ACCOUNT_INSTANCE;
@@ -50,14 +51,23 @@ const FULL_TODAY = `The free models are at today's limit for everyone. They're b
 const TOO_LARGE = "That was too much for the free model to take in at once, most likely a large screenshot. Try again, or start a new chat.";
 const CHAT_TOO_LONG = `This chat is now too long for the free model. Start a new chat, or sign in to ${ACCOUNTS} to keep going here.`;
 
-export function includedAiError(status: number, body: string): string | undefined {
-  let code = "";
-  let message = "";
+function serviceError(body: string): { code: string; message: string } {
   try {
     const error = (JSON.parse(body) as { error?: { code?: unknown; message?: unknown } }).error;
-    code = String(error?.code ?? "");
-    message = typeof error?.message === "string" ? error.message.trim().slice(0, 600) : "";
-  } catch { code = ""; }
+    return { code: String(error?.code ?? ""), message: typeof error?.message === "string" ? error.message.trim().slice(0, 600) : "" };
+  } catch {
+    return { code: "", message: "" };
+  }
+}
+
+export function includedAiLimit(status: number, body: string, now = Date.now()): UsageLimit | undefined {
+  const { code } = serviceError(body);
+  if ((status === 429 && code === "daily_limit") || code === "busy_today") return { kind: "daily", resetsAt: nextUtcMidnight(now), scope: "model" };
+  return undefined;
+}
+
+export function includedAiError(status: number, body: string): string | undefined {
+  const { code, message } = serviceError(body);
   if (status === 401) return ended();
   if (status === 413) return code === "prompt_too_large" ? CHAT_TOO_LONG : TOO_LARGE;
   if (status === 429 && code === "daily_limit") return DAILY;
@@ -128,6 +138,7 @@ function includedDriver(driverKind: string, account = trialAi): ProviderDriver<R
         requestBody: (model, messages, stream) => ({ model, messages, stream }),
         httpErrorLabel: displayName,
         errorText: includedAiError,
+        limitOf: includedAiLimit,
         missingKeyError: notReady(),
         unavailableReason: notReady(),
         timeoutMs: 120_000,

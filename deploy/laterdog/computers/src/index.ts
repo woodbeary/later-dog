@@ -562,13 +562,15 @@ export const HOME_GRANT_DAYS = 90;
 async function grantHome(request: Request, env: Env): Promise<Response> {
   const body = await readJson(request);
   if (!body.ok) return body.response;
-  const claim = (body.value as { claim?: unknown } | undefined)?.claim;
+  const fields = body.value as { claim?: unknown; owner?: unknown } | undefined;
+  const claim = fields?.claim;
   if (typeof claim !== "string" || !TRIAL_CLAIM.test(claim)) {
     return apiError({ status: 400, code: "invalid_claim", message: "Send { \"claim\": \"<the home key's 64-character SHA-256>\" }." });
   }
-  const granted = await trials(env).grantHome({ keySha256: claim, limitMs: planPolicy(env).limitMs, windowMs: HOME_GRANT_DAYS * DAY });
+  const owner = fields?.owner === true;
+  const granted = await trials(env).grantHome({ keySha256: claim, limitMs: planPolicy(env).limitMs, windowMs: HOME_GRANT_DAYS * DAY, owner });
   if (!granted.ok) return apiError(granted.refusal);
-  return json({ trial: trialView(granted.trial), home: true }, granted.replayed ? 200 : 201);
+  return json({ trial: trialView(granted.trial), home: true, ...(owner ? { owner: true } : {}) }, granted.replayed ? 200 : 201);
 }
 
 async function grantTrial(request: Request, env: Env, caller: Caller): Promise<Response> {

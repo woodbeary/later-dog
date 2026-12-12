@@ -196,7 +196,7 @@ describe("the included AI", () => {
 
   it("asks xAI first when a home key picked a Grok model", async () => {
     const { w, key, gatewayRun, run } = await ai({ XAI_API_KEY: "xai-test" });
-    await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(key), limitMs: 60_000, windowMs: DAY });
+    await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(key), limitMs: 60_000, windowMs: DAY, owner: false });
     expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "grok-4.3" }) }))).status).toBe(200);
     expect(gatewayRun).toHaveBeenCalledTimes(1);
     expect(run).not.toHaveBeenCalled();

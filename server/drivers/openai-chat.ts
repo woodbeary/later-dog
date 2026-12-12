@@ -19,6 +19,7 @@ import { createChatToolApproval } from "./chat-tool-approval.ts";
 import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, object, type ChatToolCall } from "./openai-chat-protocol.ts";
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
+import { UsageLimitError, type UsageLimit } from "../laterdog/usage-limit-error.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { inlineReasoning, reasonsInContent, replyWithoutReasoning } from "../laterdog/inline-reasoning.ts";
@@ -120,6 +121,7 @@ interface RuntimeOptions<Config> {
   requestBody(model: string, messages: OpenAIChatMessage[], stream: boolean): Record<string, unknown>;
   httpErrorLabel: string;
   errorText?: (status: number, body: string) => string | undefined;
+  limitOf?: (status: number, body: string) => UsageLimit | undefined;
   missingKeyError: string;
   unavailableReason: string;
   timeoutMs: number;
@@ -301,6 +303,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (rejectsKey(response.status, body)) noteKeyRejected(options.apiUrl, apiKeyOf(options));
         const message = options.errorText?.(response.status, body)
           ?? `${options.httpErrorLabel} HTTP ${response.status}${body ? `: ${body.slice(0, 200)}` : ""}`;
+        const limit = options.limitOf?.(response.status, body);
+        if (limit) throw new UsageLimitError(message, limit);
         if (rejectsToolsParameter(response.status, body)) throw new UnsupportedChatToolsError(message);
         const refusal = refusedToolCall(response.status, body);
         if (refusal) throw new RejectedToolCallError(message, refusal);
@@ -538,6 +542,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let ok = false;
       let stopReason: string | null = null;
       let failure: string | undefined;
+      let failureLimit: UsageLimit | undefined;
       let failureUnresolved = false;
       const denials: string[] = [];
       const seenCalls = new Set<string>();
@@ -613,7 +618,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 continue;
               }
               if (options.retryScale === undefined || abort.signal.aborted || streamed || seenCalls.size ||
-                  error instanceof ChatProtocolError || !verdict.transient || attempt >= RETRY_MAX_ATTEMPTS - 1) throw error;
+                  error instanceof ChatProtocolError || error instanceof UsageLimitError || !verdict.transient || attempt >= RETRY_MAX_ATTEMPTS - 1) throw error;
               const delayMs = computeBackoff(attempt++);
               emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs, reason: verdict.reason });
               await interruptibleDelay(delayMs * options.retryScale, abort.signal).promise;
@@ -773,6 +778,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       } catch (value) {
         stopReason = abort.signal.aborted ? "interrupted" : stopReason ?? "error";
         failure = safeText(asError(value).message).slice(0, 2_000);
+        failureLimit = value instanceof UsageLimitError ? value.limit : undefined;
       } finally {
         turnEntry.ending = true;
         approval.close();
@@ -788,7 +794,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         const servedNotice = abort.signal.aborted ? undefined : servedNotices.next(turn.threadId, servedTurn);
         if (servedNotice) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: servedNotice });
         if (failure && (!abort.signal.aborted || cleanupFailed)) {
-          emit({ ...base(turn.threadId, turnId), type: "runtime.error", message: failure, terminal: !abort.signal.aborted });
+          emit({ ...base(turn.threadId, turnId), type: "runtime.error", message: failure, terminal: !abort.signal.aborted, ...(failureLimit && !cleanupFailed ? { quota: failureLimit } : {}) });
         }
         if (!ok && !abort.signal.aborted) {
           const continuable = classifyContinuable(stopReason, failure);
