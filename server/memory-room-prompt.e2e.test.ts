@@ -30,6 +30,7 @@ it("gives a room turn the memory_update guidance, not the file-tools one", async
     const direct = told();
     expect(direct).toContain("Change MEMORY.md only with memory_update");
     expect(direct).not.toContain("update it with your file tools");
+    expect(direct).toMatch(/You run on [^\n]+? If asked which AI or model you are, say that\./);
 
     const { group } = await api("POST", "/api/groups", {
       name: "Garden room", memberIds: [lead.id, helper.id],
@@ -44,6 +45,7 @@ it("gives a room turn the memory_update guidance, not the file-tools one", async
     const room = told();
     expect(room).toContain("Change MEMORY.md only with memory_update");
     expect(room).not.toContain("update it with your file tools");
+    expect(room).toMatch(/You run on [^\n]+? If asked which AI or model you are, say that\./);
   } finally {
     await fixture.close();
   }

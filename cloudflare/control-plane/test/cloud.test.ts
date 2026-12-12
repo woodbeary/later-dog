@@ -265,6 +265,9 @@ describe("privacy policy and terms", () => {
     expect(text).toContain("Privacy Policy");
     expect(text).toContain("Delete account");
     expect(text).toContain("No ads, no tracking");
+    expect(text).toContain("The free models run on Cloudflare Workers AI, and the free Grok comes from xAI.");
+    expect(text).toContain("your message goes to the other instead");
+    expect(text).not.toContain("Kimi");
     const terms = cloudPage(new Request(`${BASE_URL}/terms`));
     expect(terms?.status).toBe(200);
     expect(await terms!.text()).toContain("Apache License 2.0");

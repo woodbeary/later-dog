@@ -83,4 +83,16 @@ describe("execution evidence", () => {
     expect(parseExecutionEvidence({ ...done, durationMs: -1 })).toBeUndefined();
     expect(parseExecutionEvidence("nope")).toBeUndefined();
   });
+  it("records which source and model answered the turn, and keeps it through a reload", () => {
+    const tracker = new ExecutionEvidenceTracker();
+    tracker.dispatch("thread", selected, dispatched);
+    const servedBy = { engine: "workers", model: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash" };
+    const done = tracker.complete(event({ type: "turn.completed", ok: true, servedBy }) as Extract<RuntimeEvent, { type: "turn.completed" }>)!;
+    expect(done.servedBy).toEqual(servedBy);
+    expect(parseExecutionEvidence(JSON.parse(JSON.stringify(done)))).toEqual(done);
+    expect(parseExecutionEvidence({ ...done, servedBy: { engine: 7 } })).not.toHaveProperty("servedBy");
+    expect(parseExecutionEvidence({ ...done, servedBy: {} })).not.toHaveProperty("servedBy");
+    tracker.dispatch("thread", selected, dispatched);
+    expect(tracker.complete(event({ type: "turn.completed", ok: true }) as Extract<RuntimeEvent, { type: "turn.completed" }>)).not.toHaveProperty("servedBy");
+  });
 });

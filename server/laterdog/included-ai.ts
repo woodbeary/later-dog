@@ -1,5 +1,6 @@
 import type { ProviderDriver } from "../contracts.ts";
-import { createOpenAIChatRuntime } from "../drivers/openai-chat.ts";
+import { createOpenAIChatRuntime, type ChatServedBy, type ChatServedNote } from "../drivers/openai-chat.ts";
+import { modelName } from "../../shared/model-names.ts";
 import { savedTrial } from "./cloud-computers.ts";
 import { planOfferedNow } from "./cloud-trial.ts";
 import { trialAi } from "./included-trial.ts";
@@ -12,16 +13,21 @@ export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE, I
 const FALLBACK_URL = "https://cloud.later.dog/v1/ai";
 const INCLUDED_CONTEXT_WINDOW = 100_000;
 export const FREE_MODEL_ID = "kimi-k2.6";
-const FREE_MODELS = {
+const FREE_CHOICES = [
+  { id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", servedAs: "deepseek-v4.1-flash" },
+  { id: "glm-5.3", label: "GLM 5.3", servedAs: "glm-5.3" },
+  { id: "gpt-oss-120b", label: "GPT-OSS 120B", servedAs: "gpt-oss-120b" },
+  { id: "qwen3.8-27b", label: "Qwen 3.8 27B", servedAs: "qwen3.8-27b" },
+] as const;
+interface IncludedModels {
+  default: string;
+  options: Array<{ id: string; label: string; contextWindow: number }>;
+}
+const FREE_MODELS: IncludedModels = {
   default: FREE_MODEL_ID,
-  options: [
-    { id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", contextWindow: INCLUDED_CONTEXT_WINDOW },
-    { id: "glm-5.3", label: "GLM 5.3", contextWindow: INCLUDED_CONTEXT_WINDOW },
-    { id: "gpt-oss-120b", label: "GPT-OSS 120B", contextWindow: INCLUDED_CONTEXT_WINDOW },
-    { id: "qwen3.8-27b", label: "Qwen 3.8 27B", contextWindow: INCLUDED_CONTEXT_WINDOW },
-  ],
+  options: FREE_CHOICES.map(({ id, label }) => ({ id, label, contextWindow: INCLUDED_CONTEXT_WINDOW })),
 };
-const GROK_MODELS = { default: "grok-4.3", options: [{ id: "grok-4.3", label: "Grok (free)", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
+const GROK_MODELS: IncludedModels = { default: "grok-4.3", options: [{ id: "grok-4.3", label: "Grok (free)", contextWindow: INCLUDED_CONTEXT_WINDOW }] };
 const ACCOUNTS = "Claude, ChatGPT, Grok or Cursor";
 const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
 const NOT_STARTED = "Start the free trial to use the free models.";
@@ -56,9 +62,46 @@ export function includedAiError(status: number, body: string): string | undefine
   return undefined;
 }
 
+const SERVING_ENGINES = new Set(["workers", "grok", "anthropic"]);
+
+function workersName(model: string | undefined, asked: string): string | undefined {
+  if (!model) return (FREE_CHOICES.find((choice) => choice.id === asked) ?? FREE_CHOICES[0]).label;
+  const served = model.toLowerCase().split("/").pop() ?? "";
+  return FREE_CHOICES.find((choice) => served.startsWith(choice.servedAs))?.label;
+}
+
+function servedName(served: ChatServedBy, asked: string): string | undefined {
+  if (served.engine === "grok") return "Grok";
+  if (served.engine === "anthropic") {
+    const family = served.model ? modelName(served.model) : undefined;
+    return family && family !== served.model ? `Claude ${family}` : "Claude";
+  }
+  return served.engine === "workers" ? workersName(served.model, asked) : undefined;
+}
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function servedNote(driverKind: string, served: ChatServedBy, asked: string): ChatServedNote | undefined {
+  const engine = served.engine;
+  if (!engine || !SERVING_ENGINES.has(engine)) return undefined;
+  const grokChosen = driverKind === INCLUDED_GROK_DRIVER;
+  const chosen = grokChosen ? "free Grok" : FREE_CHOICES.find((choice) => choice.id === asked)?.label ?? "the free model";
+  const name = servedName(served, asked);
+  const label = name ?? served.model;
+  const note = (notice: string): ChatServedNote => ({ ...(label ? { label } : {}), notice });
+  if (grokChosen) {
+    if (engine === "grok") return undefined;
+    if (engine === "workers") return note(`Today's free Grok is used up or unavailable, so ${name ?? "another free model"} answered.`);
+    return note(`${name ?? "Another model"} answered instead of free Grok.`);
+  }
+  if (engine === "workers") return name && name !== chosen ? note(`${name} answered instead of ${chosen}.`) : undefined;
+  if (engine === "grok") return note(`${capitalized(chosen)} wasn't available, so Grok answered.`);
+  return note(`${name ?? "Another model"} answered instead of ${chosen}.`);
+}
+
 const notReady = () => (savedTrial()?.ended ? ended() : onCloudHome() ? HOME_SETTING_UP : NOT_STARTED);
 
-function includedDriver(driverKind: string, displayName: string, models: typeof FREE_MODELS, reasonsInContent: boolean, account = trialAi): ProviderDriver<Record<string, never>> {
+function includedDriver(driverKind: string, displayName: string, models: IncludedModels, reasonsInContent: boolean, account = trialAi): ProviderDriver<Record<string, never>> {
   return {
     driverKind,
     metadata: { displayName, supportsMultipleInstances: false },
@@ -83,10 +126,11 @@ function includedDriver(driverKind: string, displayName: string, models: typeof 
         reasoningInContent: () => reasonsInContent,
         computerUse: true,
         nudgeAnnouncedAction: true,
+        servedBy: (served, asked) => servedNote(driverKind, served, asked),
         nativeLog: {
           source: "laterdog.ai.chat.completions",
           outgoing: (_turn, messages, model) => ({ model, messageCount: messages.length }),
-          incoming: ({ text, usage }) => ({ text, usage }),
+          incoming: ({ text, usage, servedBy }) => ({ text, usage, ...servedBy }),
         },
       });
     },
