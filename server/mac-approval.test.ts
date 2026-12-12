@@ -34,7 +34,7 @@ describe("Mac approval gate", () => {
   let notes: Array<Notification | null>;
   let gate: MacApprovals;
 
-  const make = (extra: { cardMs?: MacApprovalDeps["cardMs"]; sweepMs?: number; shown?: MacApprovalDeps["shown"]; waived?: MacApprovalDeps["waived"] } = {}) =>
+  const make = (extra: { cardMs?: MacApprovalDeps["cardMs"]; sweepMs?: number; shown?: MacApprovalDeps["shown"]; waived?: MacApprovalDeps["waived"]; changed?: MacApprovalDeps["changed"] } = {}) =>
     new MacApprovals({ store, file: join(folder, "mac-access.json"), notify: (note) => notes.push(isUnsent(note) ? null : note), ...extra });
 
   const ask = (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) =>
@@ -101,6 +101,19 @@ describe("Mac approval gate", () => {
     say("try again");
     expect(await ask({ action: "list_files", path: "Desktop" })).toEqual({ ok: false, status: 403, error: MAC_NEVER });
     expect(openCards()).toHaveLength(0);
+  });
+
+  it("tells the home each time the owner's choice changes, from Settings or from Never on a card", async () => {
+    gate.close();
+    const changed = vi.fn();
+    gate = make({ changed });
+    gate.update({ computers: { [MAC_ID]: "ask" } });
+    expect(changed).toHaveBeenCalledTimes(1);
+    const verdict = ask({ action: "list_files", path: "Downloads" });
+    expect(gate.resolve(openCards()[0]!.card!.requestId!, "deny", "never")).toBe(true);
+    expect(await verdict).toEqual({ ok: false, status: 403, error: MAC_NEVER });
+    expect(gate.modeFor(MAC_ID)).toBe("never");
+    expect(changed).toHaveBeenCalledTimes(2);
   });
 
   it("Always allow on a card lets every dog use that Mac without another card, until it is set to Never", async () => {

@@ -161,6 +161,7 @@ export interface MacApprovalDeps {
   sweepMs?: number;
   shown?: (card: { threadId: string; requestId: string; botId: string; botName: string; tool: MacTool; summary: string }) => void;
   waived?: (ran: { threadId: string; botId: string; tool: MacTool; operation: MacOperation; sends: boolean }) => void;
+  changed?: () => void;
 }
 
 export interface MacCheck {
@@ -207,6 +208,7 @@ export class MacApprovals {
         this.settle(card, { answered: "unavailable", dismissed: true }, mode === "always" ? ALLOWED : { ok: false, status: 403, error: MAC_NEVER });
       }
     }
+    this.deps.changed?.();
     return this.settings();
   }
 

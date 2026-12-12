@@ -538,4 +538,5 @@ export type ServerFrame =
   | { kind: "bot.deleted"; botId: string }
   | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }
   | import("./home-space.ts").HomeSpaceFrame
+  | { kind: "egress"; egress: import("./egress.ts").EgressView }
   | ({ kind: "config" } & Record<string, unknown>);

@@ -67,11 +67,12 @@ export type SharedComputerStatus = {
 };
 type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME; computer_id: string };
 type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; actions?: ReadonlySet<string> };
+type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
 const FIRST_ACTIONS: ReadonlySet<string> = new Set(FIRST_SHARED_ACTIONS);
 const TOTAL = 100;
 const RETAIN_MS = 14 * 24 * 60 * 60_000;
+const ONLINE_MS = 40_000;
 const OFFLINE = "This shared computer is offline. Keep its desktop app open; do not substitute files on the server.";
 const NOT_YOURS = "This turn cannot use a shared computer: only a request sent by the person who shared it, or work their own dogs hand on from one, can. Finish everything else; for a step that needs it, ask them to send that step here as a message, which can use it.";
 const knownFile = z.object({
@@ -119,6 +120,7 @@ export class SharedComputers {
   private file: string | null;
   private remembered: KnownComputer[];
   private waiters = new Set<{ person: string; done: (online: boolean) => void }>();
+  private presence = new Set<() => void>();
   constructor(sessionLive: (id: string) => boolean, options: { file?: string } = {}) {
     this.sessionLive = sessionLive;
     this.file = options.file ?? null;
@@ -131,21 +133,30 @@ export class SharedComputers {
     const old = this.computers.get(key);
     if (old) {
       this.authorize(registration.id, owner.session, secret);
-      old.registration = registration; old.seen = Date.now(); old.actions = actions;
+      old.registration = registration; old.actions = actions;
+      this.heard(old);
       this.remember(registration, owner);
       this.arrived(owner.person);
+      this.presenceChanged();
       return;
     }
     this.reap();
     for (const [stale, entry] of this.computers) {
       if (entry.owner.session !== owner.session) continue;
-      this.computers.delete(stale); entry.wake?.();
+      this.computers.delete(stale); entry.wake?.(); clearTimeout(entry.offline);
       for (const job of entry.jobs.values()) this.finish(entry, job, failure("This computer's access changed. An in-flight action may have completed; inspect before retrying."));
     }
     if (this.computers.size >= TOTAL) throw failure("Too many shared computers");
-    this.computers.set(key, { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0, ...(actions ? { actions } : {}) });
+    const entry: Computer = { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0, ...(actions ? { actions } : {}) };
+    this.computers.set(key, entry);
+    this.watchOffline(entry);
     this.remember(registration, owner);
     this.arrived(owner.person);
+    this.presenceChanged();
+  }
+  onPresence(listener: () => void): () => void {
+    this.presence.add(listener);
+    return () => { this.presence.delete(listener); };
   }
   known(principal: string | null): (KnownComputer & { online: boolean })[] {
     if (!principal) return [];
@@ -183,10 +194,28 @@ export class SharedComputers {
   }
   private reap() {
     for (const [key, entry] of this.computers) {
-      if (entry.jobs.size === 0 && (!this.sessionLive(entry.owner.session) || Date.now() - entry.seen > RETAIN_MS)) this.computers.delete(key);
+      if (entry.jobs.size === 0 && (!this.sessionLive(entry.owner.session) || Date.now() - entry.seen > RETAIN_MS)) { this.computers.delete(key); clearTimeout(entry.offline); }
     }
   }
-  private online(entry: Computer) { return this.sessionLive(entry.owner.session) && Date.now() - entry.seen < 40_000; }
+  private online(entry: Computer) { return this.sessionLive(entry.owner.session) && Date.now() - entry.seen < ONLINE_MS; }
+  private heard(entry: Computer): boolean {
+    const returned = !this.online(entry);
+    entry.seen = Date.now();
+    this.watchOffline(entry);
+    return returned;
+  }
+  private watchOffline(entry: Computer) {
+    clearTimeout(entry.offline);
+    entry.offline = setTimeout(() => {
+      entry.offline = undefined;
+      if (this.online(entry)) this.watchOffline(entry);
+      else this.presenceChanged();
+    }, Math.max(0, entry.seen + ONLINE_MS - Date.now()));
+    entry.offline.unref?.();
+  }
+  private presenceChanged() {
+    for (const listener of this.presence) listener();
+  }
   private authorize(id: string, session: string, secret: string) {
     const entry = this.computers.get(SharedComputers.key(session, id));
     if (!entry || !this.sessionLive(session) || !/^[a-f0-9]{64}$/.test(secret) || !timingSafeEqual(Buffer.from(secret), Buffer.from(entry.secret))) throw failure("Shared computer is disconnected or not authorized", 403);
@@ -229,8 +258,9 @@ export class SharedComputers {
     const entry = this.authorize(id, session, secret);
     const turn = ++entry.polls;
     entry.wake?.();
-    entry.seen = Date.now();
+    const returned = this.heard(entry);
     this.arrived(entry.owner.person);
+    if (returned) this.presenceChanged();
     for (const job of entry.jobs.values()) if (job.sent && !job.leased) job.sent = false;
     const next = () => {
       for (const job of entry.jobs.values()) {
@@ -252,12 +282,12 @@ export class SharedComputers {
     if (gone?.aborted) return null;
     this.authorize(id, session, secret);
     if (entry.polls !== turn) return null;
-    entry.seen = Date.now();
+    if (this.heard(entry)) this.presenceChanged();
     return next();
   }
   liveJob(id: string, session: string, secret: string, jobId: string) {
     const entry = this.authorize(id, session, secret);
-    entry.seen = Date.now();
+    if (this.heard(entry)) this.presenceChanged();
     const job = entry.jobs.get(jobId);
     if (job?.sent !== true || !job.active()) return false;
     job.leased = true;
@@ -271,9 +301,10 @@ export class SharedComputers {
   }
   disconnect(id: string, session: string, secret: string) {
     const entry = this.authorize(id, session, secret);
-    this.computers.delete(SharedComputers.key(session, id)); entry.wake?.();
+    this.computers.delete(SharedComputers.key(session, id)); entry.wake?.(); clearTimeout(entry.offline);
     this.forget(entry => entry.session === session && entry.id === id);
     for (const job of entry.jobs.values()) this.finish(entry, job, failure("Computer disconnected. An in-flight action may have completed; inspect before retrying."));
+    this.presenceChanged();
   }
   request(requested: Operation, principal: string | null, active: () => boolean, by?: string): Promise<unknown> {
     let registration: Registration | null;
@@ -313,7 +344,7 @@ export class SharedComputers {
   }
   close() {
     for (const entry of this.computers.values()) {
-      entry.wake?.();
+      entry.wake?.(); clearTimeout(entry.offline);
       for (const job of entry.jobs.values()) this.finish(entry, job, failure("Workspace stopped. Inspect any in-flight action before retrying."));
     }
     this.computers.clear();

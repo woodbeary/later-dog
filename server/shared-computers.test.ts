@@ -345,6 +345,35 @@ describe("the Mac that may carry a Cloud home's web traffic", () => {
     broker.close();
   });
 
+  it("tells its listeners when a Mac connects, falls silent, asks again, updates or leaves, and not on an ordinary poll", async () => {
+    vi.useFakeTimers();
+    const broker = new SharedComputers(() => true);
+    const told = vi.fn();
+    broker.onPresence(told);
+    const grant = home();
+    broker.register(grant, lender, secret, sharedActionsHeader("run_command"));
+    expect(told).toHaveBeenCalledTimes(1);
+    const first = broker.poll(grant.id, lender.session, secret);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await first).toBeNull();
+    expect(told, "a poll from a Mac already online changes nothing").toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(told).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(told, "silent for the whole online window").toHaveBeenCalledTimes(2);
+    expect(broker.list("cloud-home")).toEqual([]);
+    const back = broker.poll(grant.id, lender.session, secret).catch(() => null);
+    expect(told, "asking again after falling silent").toHaveBeenCalledTimes(3);
+    broker.register(grant, lender, secret, sharedActionsHeader(`run_command,${EGRESS_ACTION}`));
+    expect(told, "a newer desktop app").toHaveBeenCalledTimes(4);
+    broker.disconnect(grant.id, lender.session, secret);
+    await back;
+    expect(told).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(told, "a Mac that left is not timed out again").toHaveBeenCalledTimes(5);
+    broker.close();
+  });
+
   it("answers the lender's waiting polls at once when the home has news for its Macs, and leaves other people's waiting", async () => {
     const broker = new SharedComputers(() => true);
     const grant = home();

@@ -28,6 +28,7 @@ import { AskFirstGroup } from "./AskFirstSettings";
 import { DefaultModelRow } from "./DefaultModelSettings";
 import { CallButtonRow } from "./CallButtonSettings";
 import { MacAccessGroup } from "./MacAccessGroup";
+import { MacInternetGroup } from "./MacInternetGroup";
 import { FullAccessAllGroup } from "./FullAccessAllGroup";
 import { RecentlyDeletedGroup } from "./RecentlyDeletedGroup";
 import { PhoneGroup } from "./PhoneGroup";
@@ -308,6 +309,7 @@ function ComputerPage({ mac }: { mac: boolean }) {
       {state.config?.cloudHome === true && <FullAccessAllGroup />}
       <RecentlyDeletedGroup />
       {state.config?.cloudHome === true && <MacAccessGroup />}
+      {state.config?.cloudHome === true && <MacInternetGroup />}
       {state.config?.cloudHome === true && <PhoneGroup />}
       <DevicesGroup />
       {desktop && (
