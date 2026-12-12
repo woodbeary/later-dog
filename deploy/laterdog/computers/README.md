@@ -303,6 +303,14 @@ engines, folder helpers and desktops, so it keeps them apart:
   engines, owned by root and read-only, so a dog writes only its own copy and never what another dog runs. A dog's
   home and browser profile (`/home/dog/box/<dog>`, mode 700) are what is saved to storage and restored, owned by the
   dog's uid; its other places live in `/var/lib/laterdog/dogs/<dog>`, owned by root, so a dog cannot swap them.
+- **Saved as it changes.** Every 10 minutes the box object asks the box which dogs' homes changed since each one's
+  own last save (caches left out) and saves those and every dog with an open desktop, the longest-waiting first, for at
+  most 10 minutes a round; a dog's home is also saved when its desktop closes and before a planned restart. The first
+  save of a day first copies the previous day's last save to `box/<person>/profiles-daily/<dog>/<day>.tgz`, and the
+  newest 7 of those are kept. Every start and stop of the box, each save, failed save, kept daily copy and restore
+  (with the date of the copy it came back from) is written to the Worker log and to `box/<person>/journal/<day>/` in
+  the same bucket, and a box found stopped names each dog's last saved copy, since work after it is gone.
+  `pnpm forensics <dog>` reads that journal.
 - **Nothing to see or reach.** `/proc` is mounted with `hidepid=invisible`. The box program on port 7070 answers only
   the box object's per-start key (`x-laterdog-box-key`) and drops any connection from inside the box. An nftables
   table drops every non-root connection to 7070, to the screens' VNC and viewer ports (5900 to 6199), and to the

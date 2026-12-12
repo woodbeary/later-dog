@@ -37,6 +37,7 @@
     "dev:home": "node scripts/dev-home.mjs",
     "dev:connect": "node scripts/dev-connect.mjs",
     "diagnostics": "node scripts/home-diagnostics.mjs",
+    "forensics": "node scripts/dog-forensics.mjs",
     "dev:loop": "node scripts/dev-loop.mjs",
     "build": "tsc -b && NODE_OPTIONS=--max-old-space-size=4096 tsc -p tsconfig.server.json && vite build",
     "typecheck": "tsc -b && NODE_OPTIONS=--max-old-space-size=4096 tsc -p tsconfig.server.json",

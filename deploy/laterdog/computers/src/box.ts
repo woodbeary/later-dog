@@ -3,6 +3,7 @@ import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
+import { ROUND_LIMIT_MS, changedDogs, changedScript, foundStoppedLine, keepDailyCopy, notSavedLine, oldestSavedFirst, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 
 export const BOX_AGENT_PORT = 7070;
@@ -16,6 +17,8 @@ const ALWAYS_ON_MS = 5 * 60 * 60_000;
 const KEEP_AWAKE_MS = 30_000;
 const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
+const DOG_SAVES = "dog-saves";
+const SEEN_RUNNING = "seen-running-at";
 const REAPED_AT = "reaped-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
@@ -111,6 +114,7 @@ export class PersonalBox extends DurableObject<Env> {
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
     const image = container.images.box;
     if (!image) throw new Error('No "box" image is configured for this Worker.');
+    const foundStopped = !container.running && record.generation > 0;
     if (container.running && record.key && record.image === image && record.instance === BOX_INSTANCE) {
       this.ctx.storage.kv.put(RECORD, record);
       return { started: false, generation: record.generation };
@@ -122,6 +126,10 @@ export class PersonalBox extends DurableObject<Env> {
       await container.destroy().catch(() => undefined);
       this.homes.clear();
       this.sharedReplay = undefined;
+    }
+    if (foundStopped) {
+      const copies = await this.saved().then((all) => all.map((copy) => ({ dog: copy.dog, savedAt: copy.savedAt, bytes: copy.bytes })), () => []);
+      await this.note("found-stopped", undefined, foundStoppedLine(record.generation, this.ctx.storage.kv.get<number>(SEEN_RUNNING), copies), true);
     }
     const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: BOX_INSTANCE };
     this.ctx.storage.kv.put(RECORD, next);
@@ -136,12 +144,12 @@ export class PersonalBox extends DurableObject<Env> {
     await container.setInactivityTimeout(ALWAYS_ON_MS);
     const started = Date.now();
     void Promise.resolve().then(() => container.monitor()).then(
-      () => console.error(`laterdog computers: [box] generation ${next.generation} stopped after ${Date.now() - started} ms`),
-      (error: unknown) => console.error(`laterdog computers: [box] generation ${next.generation} failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`),
+      () => this.note("stopped", undefined, `laterdog computers: [box] generation ${next.generation} stopped after ${Date.now() - started} ms`, true),
+      (error: unknown) => this.note("stopped", undefined, `laterdog computers: [box] generation ${next.generation} failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`, true),
     );
     this.homes.clear();
     this.sharedReplay = undefined;
-    console.log(`laterdog computers: [box] start generation ${next.generation}`);
+    await this.note("started", undefined, `laterdog computers: [box] start generation ${next.generation} on ${image}`);
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
     return { started: true, generation: next.generation };
   }
@@ -199,24 +207,63 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
+  private async note(kind: BoxEventKind, dog: string | undefined, line: string, failed = false): Promise<void> {
+    (failed ? console.error : console.log)(line);
+    const person = this.record()?.person;
+    if (!person) return;
+    await writeJournal(this.env.BOX_STATE, person, { at: new Date().toISOString(), kind, ...(dog ? { dog } : {}), line }).catch((error: unknown) => {
+      console.error(`laterdog computers: [box] journal write failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  private seenRunning(): string {
+    const seen = this.ctx.storage.kv.get<number>(SEEN_RUNNING);
+    return seen ? new Date(seen).toISOString() : "never";
+  }
+
   private person(): string {
     const record = this.record();
     if (!record) throw new Error("The box has not been started.");
     return record.person;
   }
 
-  async save(dog: string): Promise<SavedProfile | undefined> {
-    const response = await this.agent(`/profiles/${encodeURIComponent(dog)}`, undefined, RUN_TIMEOUT_MS);
-    const bytes = Number(response?.headers.get("content-length"));
-    const sha256 = response?.headers.get("x-laterdog-sha256") ?? "";
-    if (!response || response.status !== 200 || !response.body || !Number.isSafeInteger(bytes) || !SHA256.test(sha256)) {
-      await response?.body?.cancel();
+  async save(dog: string, why = "asked"): Promise<SavedProfile | undefined> {
+    const started = Date.now();
+    try {
+      const saved = await this.saveOnce(dog);
+      if (typeof saved === "string") {
+        await this.note("not-saved", dog, notSavedLine(dog, why, saved), true);
+        return undefined;
+      }
+      const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
+      this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: started });
+      await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, why));
+      return saved;
+    } catch (error) {
+      await this.note("not-saved", dog, notSavedLine(dog, why, error instanceof Error ? error.message : String(error)), true);
       return undefined;
     }
+  }
+
+  private async saveOnce(dog: string): Promise<SavedProfile | string> {
+    const response = await this.agent(`/profiles/${encodeURIComponent(dog)}`, undefined, RUN_TIMEOUT_MS);
+    if (!response) return `the box gave no answer within ${RUN_TIMEOUT_MS} ms`;
+    const bytes = Number(response.headers.get("content-length"));
+    const sha256 = response.headers.get("x-laterdog-sha256") ?? "";
+    if (response.status !== 200 || !response.body || !Number.isSafeInteger(bytes) || !SHA256.test(sha256)) {
+      const detail = response.status !== 200 ? (await response.text().catch(() => "")).slice(0, 200) : "";
+      await response.body?.cancel().catch(() => undefined);
+      return `the box answered ${response.status} with length ${response.headers.get("content-length") ?? "none"} and checksum ${sha256 || "none"} ${detail}`.trim();
+    }
+    const key = profileKey(this.person(), dog);
+    const daily = await keepDailyCopy(this.env.BOX_STATE, this.person(), dog, new Date()).catch((error: unknown) => {
+      console.error(`laterdog computers: [box] could not keep the daily copy of ${dog}: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    });
+    if (daily) await this.note("kept-daily", dog, `laterdog computers: [box] kept ${daily}`);
     const sized = new FixedLengthStream(bytes);
     const piping = response.body.pipeTo(sized.writable);
     const savedAt = new Date().toISOString();
-    const key = profileKey(this.person(), dog);
     const moved = (await this.env.BOX_STATE.head(key))?.customMetadata;
     const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
     await this.env.BOX_STATE.put(key, sized.readable, { sha256, customMetadata: { sha256, savedAt, ...kept } });
@@ -224,12 +271,43 @@ export class PersonalBox extends DurableObject<Env> {
     return { dog, bytes, sha256, savedAt };
   }
 
-  private async saveAll(): Promise<{ present: number; saved: number }> {
+  private async presentDogs(): Promise<string[] | undefined> {
     const listed = await this.agent("/profiles");
-    const dogs = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.map((profile) => profile.dog) : [];
+    if (listed?.status !== 200) return undefined;
+    return ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.map((profile) => profile.dog);
+  }
+
+  private async saveAll(): Promise<{ present: number; saved: number }> {
+    const dogs = (await this.presentDogs()) ?? [];
     let saved = 0;
-    for (const dog of dogs) if (await this.save(dog).catch(() => undefined)) saved += 1;
+    for (const dog of dogs) if (await this.save(dog, "before a restart")) saved += 1;
     return { present: dogs.length, saved };
+  }
+
+  private async changedSinceSaved(dogs: string[]): Promise<string[]> {
+    if (!dogs.length) return [];
+    const child = await this.container().exec(["/bin/bash", "-c", changedScript(dogs, this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {})], { env: ROOT_ENV });
+    const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
+    return changedDogs(out, dogs);
+  }
+
+  private async saveRound(open: string[]): Promise<void> {
+    const started = Date.now();
+    const present = (await this.presentDogs()) ?? open;
+    const changed = await this.changedSinceSaved(present).catch((error: unknown) => {
+      console.error(`laterdog computers: [box] could not check which dogs changed: ${error instanceof Error ? error.message : String(error)}`);
+      return present;
+    });
+    const due = oldestSavedFirst([...new Set([...open, ...changed])], this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {});
+    if (!due.length) return;
+    const saved: string[] = [];
+    const failed: string[] = [];
+    const waiting: string[] = [];
+    for (const dog of due) {
+      if (Date.now() - started > ROUND_LIMIT_MS) { waiting.push(dog); continue; }
+      ((await this.save(dog, open.includes(dog) ? "desktop open" : "files changed")) ? saved : failed).push(dog);
+    }
+    await this.note("round", undefined, roundLine(saved, failed, Date.now() - started, waiting), failed.length > 0);
   }
 
   async restore(dog: string): Promise<"present" | "restored" | "none" | "refused"> {
@@ -237,14 +315,28 @@ export class PersonalBox extends DurableObject<Env> {
     const present = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.some((profile) => profile.dog === dog) : false;
     if (present) return "present";
     const saved = await this.env.BOX_STATE.get(profileKey(this.person(), dog));
-    if (!saved) return "none";
+    if (!saved) {
+      await this.note("restored", dog, restoredLine(dog, undefined, "started"));
+      return "none";
+    }
+    const copy = { dog, savedAt: saved.customMetadata?.savedAt ?? saved.uploaded.toISOString(), bytes: saved.size };
     const sha256 = saved.customMetadata?.sha256 ?? "";
-    if (!SHA256.test(sha256)) { await saved.body.cancel(); return "refused"; }
+    if (!SHA256.test(sha256)) {
+      await saved.body.cancel();
+      await this.note("not-restored", dog, restoredLine(dog, copy, "refused (no valid checksum)"), true);
+      return "refused";
+    }
     const sized = new FixedLengthStream(saved.size);
     const piping = saved.body.pipeTo(sized.writable);
     const answer = await this.agent(`/profiles/${encodeURIComponent(dog)}`, { method: "PUT", headers: { "x-laterdog-sha256": sha256, [BOX_UID_HEADER]: String(this.dog(dog).uid), "content-length": String(saved.size) }, body: sized.readable }, RUN_TIMEOUT_MS);
     await piping.catch(() => undefined);
-    return answer?.status === 200 ? "restored" : "refused";
+    const restored = answer?.status === 200;
+    if (restored) {
+      const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
+      this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: Date.now() });
+    }
+    await this.note(restored ? "restored" : "not-restored", dog, restoredLine(dog, copy, restored ? "restored" : `could not restore (box answered ${answer?.status ?? "nothing"})`), !restored);
+    return restored ? "restored" : "refused";
   }
 
   async saved(): Promise<SavedProfile[]> {
@@ -263,7 +355,7 @@ export class PersonalBox extends DurableObject<Env> {
 
   async close(dog: string): Promise<BoxAnswer | undefined> {
     const closed = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" });
-    if (closed?.status === 200) await this.save(dog);
+    if (closed?.status === 200) await this.save(dog, "desktop closed");
     return closed;
   }
 
@@ -404,12 +496,20 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    if (!this.record() || !this.ctx.container?.running) return;
+    const record = this.record();
+    if (!record) return;
+    if (!this.ctx.container?.running) {
+      await this.note("not-running", undefined, `laterdog computers: [box] generation ${record.generation} is not running (last seen running ${this.seenRunning()}); nothing saves its dogs until the box starts again`, true);
+      return;
+    }
+    this.ctx.storage.kv.put(SEEN_RUNNING, Date.now());
     const status = await this.status();
     const last = this.ctx.storage.kv.get<number>(SAVED_AT) ?? 0;
     if (status && Date.now() - last >= SAVE_EVERY_MS) {
       this.ctx.storage.kv.put(SAVED_AT, Date.now());
-      for (const desktop of status.desktops) await this.save(desktop.dog).catch(() => undefined);
+      await this.saveRound(status.desktops.map((desktop) => desktop.dog)).catch((error: unknown) => {
+        console.error(`laterdog computers: [box] save round failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
     }
     if (Date.now() - (this.ctx.storage.kv.get<number>(REAPED_AT) ?? 0) >= REAP_EVERY_MS) {
       this.ctx.storage.kv.put(REAPED_AT, Date.now());
