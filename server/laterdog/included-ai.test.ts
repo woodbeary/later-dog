@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { selectDefaultModelSelection, type SelectableInstance } from "../default-model-selection.ts";
-import { instanceConfigs } from "../config.ts";
 import { buildTurnContext, replaysTranscript } from "../turn-context.ts";
 import { recordEvents } from "../testing/events.ts";
-import { INCLUDED_AI_INSTANCE, IncludedAiDriver, IncludedGrokDriver, includedAiError } from "./included-ai.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
+import { ensureDirs, instanceConfigs, NATIVE_DIR } from "../config.ts";
+import { INCLUDED_AI_INSTANCE, IncludedAiDriver, IncludedGrokDriver, includedAiError, servedNote } from "./included-ai.ts";
 
 const KEY = `ldt_${"b".repeat(43)}`;
 let home: string;
@@ -141,6 +142,95 @@ describe("when later.dog AI can't answer", () => {
     writeFileSync(join(home, "computers-trial.json"), JSON.stringify({ api: "https://cloud.later.dog/v1", confirmed: true, ended: true }));
     const instance = await create();
     expect((await instance.snapshot()).reason).toContain("has ended");
+    await instance.dispose();
+  });
+});
+
+describe("which model answered a free turn", () => {
+  const GROK = "grok-4-1-fast-reasoning";
+  const DEEPSEEK = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+  const HAIKU = "claude-haiku-5-5";
+  const USED_UP = "Today's free Grok is used up or unavailable, so DeepSeek V4.1 Flash answered.";
+
+  it.each([
+    ["laterdogGrok", "grok-4.3", { engine: "grok", model: GROK }, undefined],
+    ["laterdogGrok", "grok-4.3", { engine: "workers", model: DEEPSEEK }, { label: "DeepSeek V4.1 Flash", notice: USED_UP }],
+    ["laterdogGrok", "grok-4.3", { engine: "workers" }, { label: "DeepSeek V4.1 Flash", notice: USED_UP }],
+    ["laterdogGrok", "grok-4.3", { engine: "workers", model: "@cf/some-lab/other-model" }, { label: "@cf/some-lab/other-model", notice: "Today's free Grok is used up or unavailable, so another free model answered." }],
+    ["laterdogGrok", "grok-4.3", { engine: "anthropic", model: HAIKU }, { label: "Claude Haiku 5.5", notice: "Claude Haiku 5.5 answered instead of free Grok." }],
+    ["laterdogGrok", "grok-4.3", { model: GROK }, undefined],
+    ["laterdogGrok", "grok-4.3", {}, undefined],
+    ["laterdogAi", "kimi-k2.6", { engine: "workers", model: DEEPSEEK }, undefined],
+    ["laterdogAi", "glm-5.3", { engine: "workers", model: "@cf/zai-org/glm-5.3" }, undefined],
+    ["laterdogAi", "glm-5.3", { engine: "workers" }, undefined],
+    ["laterdogAi", "glm-5.3", { engine: "workers", model: DEEPSEEK }, { label: "DeepSeek V4.1 Flash", notice: "DeepSeek V4.1 Flash answered instead of GLM 5.3." }],
+    ["laterdogAi", "kimi-k2.6", { engine: "grok", model: GROK }, { label: "Grok", notice: "DeepSeek V4.1 Flash wasn't available, so Grok answered." }],
+    ["laterdogAi", "someday-model", { engine: "grok", model: GROK }, { label: "Grok", notice: "The free model wasn't available, so Grok answered." }],
+    ["laterdogAi", "kimi-k2.6", { engine: "anthropic", model: HAIKU }, { label: "Claude Haiku 5.5", notice: "Claude Haiku 5.5 answered instead of DeepSeek V4.1 Flash." }],
+    ["laterdogAi", "kimi-k2.6", { engine: "anthropic" }, { label: "Claude", notice: "Claude answered instead of DeepSeek V4.1 Flash." }],
+    ["laterdogAi", "kimi-k2.6", { model: DEEPSEEK }, undefined],
+    ["laterdogAi", "kimi-k2.6", { engine: "elsewhere", model: "x" }, undefined],
+  ] as const)("%s asked for %s, answered by %j", (driverKind, asked, served, note) => {
+    expect(servedNote(driverKind, served, asked)).toEqual(note);
+  });
+
+  const stream = (model: string | undefined) => [
+    `data: ${JSON.stringify({ ...(model ? { model } : {}), choices: [{ index: 0, delta: { content: "Hello" } }] })}`,
+    `data: ${JSON.stringify({ ...(model ? { model } : {}), choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 1 } })}`,
+    "data: [DONE]", "",
+  ].join("\n");
+
+  const answeredBy = (engine: string | undefined, model: string | undefined, json = false) => vi.fn(async () => {
+    const headers: Record<string, string> = { "content-type": json ? "application/json" : "text/event-stream" };
+    if (engine) headers["x-ai-engine"] = engine;
+    return json
+      ? new Response(JSON.stringify({ ...(model ? { model } : {}), choices: [{ message: { role: "assistant", content: "Hello" }, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 1 } }), { status: 200, headers })
+      : new Response(stream(model), { status: 200, headers });
+  });
+
+  const drivers = { laterdogGrok: IncludedGrokDriver, laterdogAi: IncludedAiDriver } as const;
+
+  it.each([
+    ["laterdogGrok", "grok-4.3", "grok", GROK, false, undefined, { engine: "grok", model: GROK }],
+    ["laterdogGrok", "grok-4.3", "workers", DEEPSEEK, false, USED_UP, { engine: "workers", model: DEEPSEEK, label: "DeepSeek V4.1 Flash" }],
+    ["laterdogGrok", "grok-4.3", "workers", DEEPSEEK, true, USED_UP, { engine: "workers", model: DEEPSEEK, label: "DeepSeek V4.1 Flash" }],
+    ["laterdogGrok", "grok-4.3", "anthropic", HAIKU, false, "Claude Haiku 5.5 answered instead of free Grok.", { engine: "anthropic", model: HAIKU, label: "Claude Haiku 5.5" }],
+    ["laterdogGrok", "grok-4.3", undefined, GROK, false, undefined, { model: GROK }],
+    ["laterdogAi", "kimi-k2.6", "workers", DEEPSEEK, false, undefined, { engine: "workers", model: DEEPSEEK }],
+    ["laterdogAi", "glm-5.3", "grok", GROK, false, "GLM 5.3 wasn't available, so Grok answered.", { engine: "grok", model: GROK, label: "Grok" }],
+    ["laterdogAi", "kimi-k2.6", "anthropic", HAIKU, true, "Claude Haiku 5.5 answered instead of DeepSeek V4.1 Flash.", { engine: "anthropic", model: HAIKU, label: "Claude Haiku 5.5" }],
+    ["laterdogAi", "kimi-k2.6", undefined, undefined, false, undefined, undefined],
+  ] as const)("%s asked for %s and answered by %s says so on the turn and in the log", async (driverKind, model, engine, served, json, notice, servedBy) => {
+    vi.stubGlobal("fetch", answeredBy(engine, served, json));
+    startTrial();
+    ensureDirs();
+    const threadId = `served-${driverKind}-${model}-${engine ?? "none"}-${json ? "json" : "sse"}`;
+    const instance = await drivers[driverKind].create({ instanceId: driverKind, displayName: driverKind, enabled: true, config: {}, environment: {} });
+    const recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId, text: "hi", model });
+    const completed = await recorder.until((event) => event.type === "turn.completed");
+    recorder.stop();
+    await instance.dispose();
+    expect(completed).toMatchObject({ ok: true });
+    expect(completed.type === "turn.completed" ? completed.servedBy : "not completed").toEqual(servedBy);
+    expect(recorder.events.filter((event) => event.type === "runtime.notice").map((event) => event.type === "runtime.notice" && event.message)).toEqual(notice ? [notice] : []);
+    expect(recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
+    const incoming = readJsonLines(join(NATIVE_DIR, `${threadId}.ndjson`)).filter((entry) => entry.dir === "in");
+    expect(incoming.at(-1)?.msg).toEqual({ text: "Hello", usage: { input: 4, output: 1 }, ...(engine ? { engine } : {}), ...(served ? { model: served } : {}) });
+  });
+
+  it("counts the turn and leaves the free engine ready when another model answered", async () => {
+    vi.stubGlobal("fetch", answeredBy("workers", DEEPSEEK));
+    startTrial();
+    const instance = await IncludedGrokDriver.create({ instanceId: "laterdogGrok", displayName: "Grok (free)", enabled: true, config: {}, environment: {} });
+    const recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "served-counted", text: "hi" });
+    const completed = await recorder.until((event) => event.type === "turn.completed");
+    recorder.stop();
+    expect(completed).toMatchObject({ ok: true });
+    expect(recorder.events.find((event) => event.type === "thread.token-usage.updated")).toMatchObject({ input: 4, output: 1 });
+    expect(recorder.events.some((event) => event.type === "cap.exhausted" || event.type === "runtime.error")).toBe(false);
+    expect((await instance.snapshot()).state).toBe("available");
     await instance.dispose();
   });
 });

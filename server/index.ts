@@ -309,7 +309,7 @@ import { CommandSecrets } from "./laterdog/vault-refs.ts";
 import { createDogQueueRoute, type QueuedMessageRow } from "./routes/dog-queue.ts";
 import { SAFE_STOP_GRACE_MS, safeStopWords, stoppedByLine } from "./laterdog/safe-stop.ts";
 import { withAccountLimits, type AccountUsageInput } from "./laterdog/account-usage.ts";
-import { guidanceEngine, guidanceParts, homeKit, ROOM_TEAM_PROMPT, teammateTaskPrompt } from "./laterdog/dog-guidance.ts";
+import { guidanceEngine, guidanceParts, homeKit, ROOM_TEAM_PROMPT, runningModel, teammateTaskPrompt } from "./laterdog/dog-guidance.ts";
 import { codexHome } from "./drivers/codex-identity.ts";
 import { resolveClaudeConfigDir } from "./drivers/claude.ts";
 import { ModelChanges, modelBackNotice, modelChangeNotice, modelName as plainModelName, sameModelId } from "./laterdog/model-change.ts";

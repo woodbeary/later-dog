@@ -30,10 +30,12 @@ export const ACCOUNT_ENGINES: ReadonlyArray<{ kind: AccountKind; name: string; r
   { kind: "grokAgent", name: "Grok", defaultId: "grok" },
   { kind: "cursorAgent", name: "Cursor", defaultId: "cursor" },
   { kind: "antigravityAgent", name: "Antigravity", route: "/api/instances/antigravity-accounts", defaultId: "antigravity" },
+  { kind: "geminiAgent", name: "Gemini API key", route: "/api/instances/gemini-accounts", defaultId: "gemini" },
 ];
 
 const CARRY_ON_KINDS: readonly AccountKind[] = ["claudeAgent", "codex", "antigravityAgent", "geminiAgent"];
-const ALL_KINDS: readonly AccountKind[] = [...ACCOUNT_ENGINES.map((engine) => engine.kind), "geminiAgent"];
+const ALL_KINDS: readonly AccountKind[] = ACCOUNT_ENGINES.map((engine) => engine.kind);
+const GOOGLE_KINDS: readonly string[] = ["antigravityAgent", "geminiAgent"];
 type KeyUse = "free" | "paid";
 const ALWAYS_ORDERED: readonly AccountKind[] = ["claudeAgent", "codex"];
 
@@ -472,6 +474,8 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
   const dispatch = useStoreDispatch();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [keyUse, setKeyUse] = useState<KeyUse | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useModalDialog(dialogRef, onClose);
@@ -483,17 +487,22 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
   const engine = sheet.step === "name" ? ACCOUNT_ENGINES.find((candidate) => candidate.kind === sheet.kind) : undefined;
   const instance = sheet.step === "signIn" ? instances.find((candidate) => candidate.instanceId === sheet.instanceId) : undefined;
   const tiles = accountTiles(instances);
+  const geminiKey = engine?.kind === "geminiAgent";
+  const filledIn = Boolean(name.trim()) && (!geminiKey || (Boolean(apiKey.trim()) && keyUse !== null));
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
     const displayName = name.trim();
-    if (!engine?.route || !displayName || creating) return;
+    if (!engine?.route || !filledIn || creating) return;
     setCreating(true);
     setError(null);
     try {
-      const { instanceId, instances: next } = await api<{ instanceId: string; instances: InstanceInfo[] }>(engine.route, { method: "POST", body: JSON.stringify({ displayName }) });
+      const body = geminiKey ? { displayName, apiKey: apiKey.trim(), use: keyUse } : { displayName };
+      const { instanceId, instances: next } = await api<{ instanceId: string; instances: InstanceInfo[] }>(engine.route, { method: "POST", body: JSON.stringify(body) });
       dispatch({ type: "instances", instances: next });
-      onStep({ step: "signIn", instanceId });
+      const added = next.find((candidate) => candidate.instanceId === instanceId);
+      if (geminiKey && added && signedIn(added)) onClose();
+      else onStep({ step: "signIn", instanceId });
     } catch (cause) {
       setError(plainClientError(cause));
     } finally {
@@ -502,7 +511,7 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
   };
 
   const title = sheet.step === "pick" ? t("accounts.sheet.title")
-    : sheet.step === "name" ? t("accounts.sheet.nameTitle", { engine: engine?.name ?? "" })
+    : sheet.step === "name" ? (geminiKey ? t("accounts.sheet.geminiTitle") : t("accounts.sheet.nameTitle", { engine: engine?.name ?? "" }))
     : t("accounts.sheet.signInTitle", { name: instance?.displayName ?? "" });
 
   return createPortal(
@@ -544,10 +553,41 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
               disabled={creating}
               className="w-full rounded-md border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:border-accent-border"
             />
+            {geminiKey && (
+              <>
+                <input
+                  type="password"
+                  value={apiKey}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label={t("accounts.sheet.geminiKey")}
+                  placeholder={t("accounts.sheet.geminiKey")}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  disabled={creating}
+                  className="w-full rounded-md border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:border-accent-border"
+                />
+                <div role="radiogroup" aria-label={t("accounts.sheet.keyUse")} className="flex gap-2">
+                  {(["free", "paid"] as const).map((use) => (
+                    <button
+                      key={use}
+                      type="button"
+                      role="radio"
+                      data-gemini-key-use={use}
+                      aria-checked={keyUse === use}
+                      disabled={creating}
+                      onClick={() => setKeyUse(use)}
+                      className={cn(keyUse === use ? primary : pill, "flex-1")}
+                    >
+                      {t(use === "free" ? "accounts.sheet.freeTierOnly" : "accounts.keyUsePaid")}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => onStep({ step: "pick" })} disabled={creating} className={pill}>{t("accounts.sheet.back")}</button>
-              <button type="submit" disabled={creating || !name.trim()} className={primary}>
+              <button type="submit" disabled={creating || !filledIn} className={primary}>
                 {creating ? t("accounts.sheet.adding") : t("accounts.sheet.continue")}
               </button>
             </div>
@@ -557,6 +597,8 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
           <div className="mt-4">
             {!instance ? (
               <p role="alert" className="text-[13px] text-danger">{t("accounts.sheet.gone")}</p>
+            ) : GOOGLE_KINDS.includes(instance.driverKind) ? (
+              <GoogleAccountSetup key={instance.instanceId} instance={instance} onSignedIn={() => onSignedIn(instance.instanceId)} onCancel={onClose} />
             ) : instance.snapshot.state !== "available" ? (
               <InstallFirst instance={instance} onCancel={onClose} />
             ) : instance.driverKind === "claudeAgent" ? (
@@ -580,6 +622,27 @@ export function AddAccountSheet({ sheet, instances, onStep, onClose, onSignedIn 
       </div>
     </div>,
     document.body,
+  );
+}
+
+function GoogleAccountSetup({ instance, onSignedIn, onCancel }: { instance: InstanceInfo; onSignedIn: () => void; onCancel: () => void }) {
+  const done = signedIn(instance);
+  const waiting = useRef(!done);
+  useEffect(() => {
+    if (!done || !waiting.current) return;
+    waiting.current = false;
+    onSignedIn();
+  }, [done, onSignedIn]);
+  if (instance.snapshot.state !== "available") return <InstallFirst instance={instance} onCancel={onCancel} />;
+  return (
+    <div data-google-sign-in={instance.driverKind} className="space-y-3">
+      {done
+        ? <p role="status" className="text-[13px] text-ink-secondary">{t("accounts.signedIn")}</p>
+        : <EngineSetup instance={instance} unframed />}
+      <div className="flex justify-end">
+        <button type="button" onClick={onCancel} className={pill}>{t(done ? "common.close" : "common.cancel")}</button>
+      </div>
+    </div>
   );
 }
 

@@ -5,7 +5,7 @@ export function turnReceipt(evidence: ExecutionEvidence, accountName: (instanceI
   const { selected, dispatched } = evidence;
   const instanceId = evidence.providerInstanceId;
   const account = accountName(instanceId)?.trim();
-  const reported = evidence.reportedModel?.trim();
+  const reported = evidence.servedBy?.label?.trim() || evidence.reportedModel?.trim();
   if (evidence.attribution === "conflict") {
     return reported ? { instanceId, model: reported, ...(account ? { account } : {}) } : undefined;
   }

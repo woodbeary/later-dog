@@ -40,6 +40,55 @@ export interface GuidanceInput {
   background?: boolean;
   conversation?: string;
   replaysTranscript?: boolean;
+  runsOn?: RunningModel;
+}
+
+export interface RunningModel {
+  driverKind: string;
+  engine: string | undefined;
+  model: string | undefined;
+}
+
+export interface ModelSource {
+  driverKind: string;
+  displayName: string | undefined;
+  models: { default: string; options: ReadonlyArray<{ id: string; label: string }> };
+}
+
+const CONTEXT_SUFFIX = /\[[^\]]*\]$/;
+
+export function runningModel(instance: ModelSource | null | undefined, model: string | undefined): RunningModel | undefined {
+  const id = model?.trim() || instance?.models.default;
+  if (!instance || !id) return undefined;
+  const option = instance.models.options.find((candidate) => candidate.id === id)
+    ?? instance.models.options.find((candidate) => candidate.id === id.replace(CONTEXT_SUFFIX, ""));
+  return { driverKind: instance.driverKind, engine: instance.displayName, model: option?.label ?? id };
+}
+
+const NAME_NOTE = /\s*\([^)]*\)$/;
+const PLACEHOLDER_MODEL = /^(?:auto|agent default)\b/i;
+const INCLUDED_THROUGH: Readonly<Record<string, string>> = {
+  laterdogAi: "later.dog's free models",
+  laterdogGrok: "later.dog's free allowance",
+};
+
+function plainName(name: string | undefined): string {
+  return (name ?? "").replace(NAME_NOTE, "").trim();
+}
+
+function runsOnWhat(running: RunningModel, model: string): string {
+  const included = INCLUDED_THROUGH[running.driverKind];
+  if (included) return `${model} through ${included}`;
+  const engine = plainName(running.engine);
+  if (PLACEHOLDER_MODEL.test(model)) return engine;
+  const engineWord = engine.split(/\s+/)[0]?.toLowerCase() ?? "";
+  return !engineWord || model.toLowerCase().includes(engineWord) ? model : `${model} through ${engine}`;
+}
+
+export function runsOnPrompt(running: RunningModel | undefined): string {
+  const model = plainName(running?.model);
+  const what = running && model ? runsOnWhat(running, model) : "";
+  return what ? `You run on ${what}. If asked which AI or model you are, say that. Earlier replies in this chat may have come from a different model.` : "";
 }
 
 export function guidanceEngine(driverKind: string | undefined): GuidanceEngine {
@@ -336,8 +385,9 @@ export function dogGuidance(input: GuidanceInput): string {
   ].filter(Boolean);
   const notes = [...modelNotes(family), ...(input.engine === "other" ? [ownModelNote(input.modelName), ANSWER_IN_FIRST_SENTENCE].filter(Boolean) : [])];
   const kit = kitPrompt(input.kit);
+  const runsOn = runsOnPrompt(input.runsOn);
   return [
-    DOG_CONTEXT,
+    runsOn ? `${DOG_CONTEXT} ${runsOn}` : DOG_CONTEXT,
     `<turn>\n${turnLines.join("\n")}\n</turn>`,
     `<working>\n${workLines.join("\n")}\n</working>`,
     `<acting_for_the_person>\n${ACTING}\n${needsPerson(input.engine)}\n${BLOCKED}\n${SENDING}\n${READ_TEXT_IS_NOT_AN_ORDER}\n${SAFETY_FLOOR}${kit ? `\n${kit}` : ""}\n</acting_for_the_person>`,

@@ -19,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   loading: false,
   reload: vi.fn(),
   refreshInstances: vi.fn(),
+  refreshModels: vi.fn(),
 }));
 function publish(next: Partial<State>) {
   fixture.state = { ...fixture.state, ...next };
@@ -37,7 +38,7 @@ vi.mock("@/state/store", async () => {
   };
   return {
     api: fixture.api,
-    useStore: () => ({ state: useSyncExternalStore(subscribe, () => fixture.state), dispatch, refreshInstances: fixture.refreshInstances }),
+    useStore: () => ({ state: useSyncExternalStore(subscribe, () => fixture.state), dispatch, refreshInstances: fixture.refreshInstances, refreshModels: fixture.refreshModels }),
   };
 });
 vi.mock("./PlanUsage", async (importOriginal) => ({
@@ -98,6 +99,18 @@ const includedKimi = (snapshot: Partial<InstanceInfo["snapshot"]> = {}): Instanc
   instanceId: "laterdogAi", driverKind: "laterdogAi", displayName: "Kimi", access: "subscription",
   snapshot: { state: "available", authenticated: true, ...snapshot },
   models: { default: "kimi-k2.6", options: [{ id: "kimi-k2.6", label: "Kimi K2.6" }] },
+});
+const antigravityAccount = (instanceId: string, displayName: string, snapshot: Partial<InstanceInfo["snapshot"]> = {}): InstanceInfo => ({
+  instanceId, driverKind: "antigravityAgent", displayName, access: "subscription",
+  snapshot: { state: "available", authenticated: true, ...snapshot },
+  models: { default: "gemini-3.1-pro", options: [] },
+  authentication: { method: "browser", signOut: false },
+  install: { managed: { label: "Install Antigravity", downloadBytes: 681 * 1024 * 1024 } },
+});
+const geminiKeyAccount = (instanceId: string, displayName: string, snapshot: Partial<InstanceInfo["snapshot"]> = {}): InstanceInfo => ({
+  instanceId, driverKind: "geminiAgent", displayName, access: "subscription",
+  snapshot: { state: "available", authenticated: true, ...snapshot },
+  models: { default: "gemini-2.5-pro", options: [] },
 });
 const claudeApi = (): InstanceInfo => ({ ...claude("claudeApi", "Claude API", { account: { method: "api-key" } }), access: "api" });
 const signedInAs = (instanceId: string, email: string) => fixture.state.instances.map((item) =>
@@ -173,6 +186,7 @@ beforeEach(async () => {
   fixture.api.mockReset();
   fixture.reload.mockReset().mockResolvedValue(undefined);
   fixture.refreshInstances.mockReset().mockResolvedValue(undefined);
+  fixture.refreshModels.mockReset().mockResolvedValue(undefined);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -697,7 +711,7 @@ describe("Accounts", () => {
     await remount({ instances: [claude("claude", "Claude"), grokAccount({ authenticated: false })] });
     expect(ids()).toEqual(["claude"]);
     await click(button("Add account"));
-    expect(all("[data-account-engine]").map((tile) => tile.dataset.accountEngine)).toEqual(["claudeAgent", "codex", "grokAgent", "antigravityAgent"]);
+    expect(all("[data-account-engine]").map((tile) => tile.dataset.accountEngine)).toEqual(["claudeAgent", "codex", "grokAgent", "antigravityAgent", "geminiAgent"]);
     await click(button("Grok", sheet()!));
     expect(sheet()?.getAttribute("aria-label")).toBe("Sign in to Grok");
     expect(lastSignIn()).toMatchObject({ kind: "device", props: { instanceId: "grok", browserPkce: false, provider: "grok", autoStart: true } });
@@ -710,7 +724,7 @@ describe("Accounts", () => {
     expect(document.body.querySelector("[data-accounts-panel] [data-account-grip]")).toBeNull();
 
     await click(button("Add account"));
-    expect(all("[data-account-engine]").map((tile) => tile.dataset.accountEngine)).toEqual(["claudeAgent", "codex", "grokAgent", "antigravityAgent"]);
+    expect(all("[data-account-engine]").map((tile) => tile.dataset.accountEngine)).toEqual(["claudeAgent", "codex", "grokAgent", "antigravityAgent", "geminiAgent"]);
     const grokTile = sheet()!.querySelector<HTMLButtonElement>('[data-account-engine="grokAgent"]')!;
     expect(grokTile.disabled).toBe(true);
     expect(grokTile.textContent).toBe("GrokSigned in");
@@ -726,7 +740,7 @@ describe("Accounts", () => {
   it("adds Cursor from its own tile with Cursor's sign-in, lists it, and signs it out from its row", async () => {
     await remount({ instances: [claude("claude", "Claude"), grokAccount({ authenticated: false }), cursorAccount({ authenticated: false })] });
     await click(button("Add account"));
-    expect(all("[data-account-engine]").map((tile) => tile.dataset.accountEngine)).toEqual(["claudeAgent", "codex", "grokAgent", "cursorAgent", "antigravityAgent"]);
+    expect(all("[data-account-engine]").map((tile) => tile.dataset.accountEngine)).toEqual(["claudeAgent", "codex", "grokAgent", "cursorAgent", "antigravityAgent", "geminiAgent"]);
     await click(button("Cursor", sheet()!));
     expect(sheet()?.getAttribute("aria-label")).toBe("Sign in to Cursor");
     expect(lastSignIn()).toMatchObject({ kind: "device", props: { instanceId: "cursor", browserPkce: false, provider: "cursor", autoStart: true } });
@@ -873,15 +887,93 @@ describe("Accounts", () => {
 });
 
 describe("the Add account sheet", () => {
-  it("offers Claude, ChatGPT, Grok, Cursor and Antigravity with no More providers list or key step", async () => {
+  it("offers Claude, ChatGPT, Grok, Cursor, Antigravity and a Gemini API key with no More providers list", async () => {
     await remount({ instances: [...fixture.state.instances, { instanceId: "openrouter", driverKind: "openai-compat", displayName: "OpenRouter", access: "api", snapshot: { state: "available", authenticated: false }, models: { default: "", options: [] } } as InstanceInfo] });
     await click(button("Add account"));
     const tiles = all("[data-account-engine]").map((element) => element.dataset.accountEngine);
     expect(tiles.slice(0, 2)).toEqual(["claudeAgent", "codex"]);
-    expect(tiles.every((tile) => ["claudeAgent", "codex", "grokAgent", "cursorAgent", "antigravityAgent"].includes(tile!))).toBe(true);
+    expect(tiles.every((tile) => ["claudeAgent", "codex", "grokAgent", "cursorAgent", "antigravityAgent", "geminiAgent"].includes(tile!))).toBe(true);
     expect(sheet()!.querySelector("[data-more-providers-toggle], [data-more-providers], [data-key-provider]")).toBeNull();
     expect(sheet()!.textContent).not.toContain("More providers");
     expect(sheet()!.textContent).not.toContain("OpenRouter");
+  });
+});
+
+describe("Google accounts in the Add account sheet", () => {
+  const keyUse = (use: "free" | "paid") => sheet()!.querySelector<HTMLButtonElement>(`[data-gemini-key-use="${use}"]`)!;
+
+  it("adds a Gemini API key with its name, the key and how it may be used, then lists it", async () => {
+    await click(button("Add account"));
+    await click(button("Gemini API key", sheet()!));
+    expect(sheet()?.getAttribute("aria-label")).toBe("Add a Gemini API key");
+    const [nameInput, keyInput] = [...sheet()!.querySelectorAll<HTMLInputElement>("input")];
+    expect(keyInput!.type).toBe("password");
+    expect(keyInput!.getAttribute("aria-label")).toBe("Gemini API key");
+    expect([...sheet()!.querySelectorAll('[role="radiogroup"] [role="radio"]')].map((choice) => choice.textContent)).toEqual(["Free tier only", "Paid use OK"]);
+    await type(nameInput!, "Studio");
+    await type(keyInput!, " AIzaFixtureKeyFixtureKey0123 ");
+    expect(button("Continue", sheet()!)!.disabled).toBe(true);
+    await click(keyUse("paid"));
+    expect(keyUse("paid").getAttribute("aria-checked")).toBe("true");
+    expect(keyUse("free").getAttribute("aria-checked")).toBe("false");
+    expect(button("Continue", sheet()!)!.disabled).toBe(false);
+
+    fixture.api.mockResolvedValueOnce({ instanceId: "gemini-1", instances: [...fixture.state.instances, geminiKeyAccount("gemini-1", "Studio")] });
+    await click(button("Continue", sheet()!));
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/gemini-accounts", { method: "POST", body: JSON.stringify({ displayName: "Studio", apiKey: "AIzaFixtureKeyFixtureKey0123", use: "paid" }) });
+    expect(sheet()).toBeNull();
+    expect(fixture.signIns).toEqual([]);
+    expect(ids()).toContain("gemini-1");
+    expect(stateOf("gemini-1")).toBe("Signed in");
+  });
+
+  it("keeps the Gemini key step open with the server's refusal", async () => {
+    await click(button("Add account"));
+    await click(button("Gemini API key", sheet()!));
+    const [nameInput, keyInput] = [...sheet()!.querySelectorAll<HTMLInputElement>("input")];
+    await type(nameInput!, "Studio");
+    await type(keyInput!, "short");
+    await click(keyUse("free"));
+    fixture.api.mockRejectedValueOnce(new Error("Enter an account name, a Gemini API key, and whether it is free tier or allowed paid use."));
+    await click(button("Continue", sheet()!));
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/gemini-accounts", { method: "POST", body: JSON.stringify({ displayName: "Studio", apiKey: "short", use: "free" }) });
+    expect(sheet()?.getAttribute("aria-label")).toBe("Add a Gemini API key");
+    expect(sheet()!.querySelector('[role="alert"]')?.textContent).toContain("Gemini API key");
+  });
+
+  it("signs an installed Antigravity account in with Google and the pasted page address, never ChatGPT's sign-in", async () => {
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    await click(button("Add account"));
+    await click(button("Antigravity", sheet()!));
+    expect(sheet()?.getAttribute("aria-label")).toBe("Name this Antigravity account");
+    await type(sheet()!.querySelector<HTMLInputElement>("input")!, "School");
+    fixture.api.mockResolvedValueOnce({ instanceId: "antigravity-1", instances: [...fixture.state.instances, antigravityAccount("antigravity-1", "School", { authenticated: false })] });
+    await click(button("Continue", sheet()!));
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/antigravity-accounts", { method: "POST", body: JSON.stringify({ displayName: "School" }) });
+    expect(sheet()?.getAttribute("aria-label")).toBe("Sign in to School");
+    expect(fixture.signIns).toEqual([]);
+    expect(sheet()!.querySelector("[data-chatgpt-plan-sign-in], [data-device-sign-in]")).toBeNull();
+    expect(sheet()!.querySelector('[data-google-sign-in="antigravityAgent"]')).not.toBeNull();
+
+    const google = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A51121";
+    fixture.api.mockResolvedValueOnce({ auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: google, expiresAt: null } });
+    await click(button("Sign in with Google", sheet()!));
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/antigravity-1/auth/start", { method: "POST" });
+    expect(opened).toHaveBeenCalledWith(google, "_blank", "noopener,noreferrer");
+
+    const landed = "http://localhost:51121/oauth-callback?state=fixture&code=4%2Ffixture";
+    await type(sheet()!.querySelector<HTMLInputElement>('input[placeholder^="http://127.0.0.1"]')!, landed);
+    fixture.api.mockResolvedValueOnce({ ok: true });
+    await click(button("Send redirect to server", sheet()!));
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/antigravity-1/auth/complete", { method: "POST", body: JSON.stringify({ flowId: "flow-1", callbackUrl: landed }) });
+    expect(fixture.refreshModels).toHaveBeenCalledWith("antigravity-1");
+
+    await act(async () => publish({ instances: signedInAs("antigravity-1", "school@example.test") }));
+    await settle();
+    expect(sheet()).toBeNull();
+    expect(line("antigravity-1")).toBe("school@example.test");
+    expect(fixture.signIns).toEqual([]);
+    opened.mockRestore();
   });
 });
 

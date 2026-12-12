@@ -335,12 +335,14 @@ it("offers its bots cloud computers only, and tells them they cannot see the per
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
     const { systemPrompt, mcpConfig } = JSON.parse(readFileSync(dump, "utf8"));
     expect(systemPrompt).toContain(cloudHomePrompt(true, "claude").trim());
+    expect(systemPrompt).toContain("You run on Claude Sonnet 5. If asked which AI or model you are, say that.");
     expect(systemPrompt).toContain("use shared_computer: it reaches the Mac where later.dog is open and signed in to this account");
     expect(systemPrompt).not.toMatch(/Local VM is an isolated desktop|user's host|host desktop|select an available Local VM/);
     const agents = mcpConfig.mcpServers.agents;
     expect(agents.env.LATERDOG_CLOUD_HOME).toBe("1");
     const preview = (await api("GET", `/api/bots/${botId}/system-prompt`)).body.sections as Array<{ id: string; text: string }>;
     expect(preview.find((section) => section.id === "cloud-home")?.text).toBe(cloudHomePrompt(true, "claude"));
+    expect(preview.find((section) => section.id === "guide")?.text).toContain("You run on Claude Sonnet 5.");
     const select = (surface?: string) => fetch(`${base}/api/internal/computer/select`, {
       method: surface === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${agentsToken(agents)}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },

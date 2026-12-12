@@ -68,7 +68,7 @@ export async function saveGrants(grants: Grant[]): Promise<GrantSpend[]> {
   return answer.grants;
 }
 
-export type IncludedServiceId = "dictation" | "voice" | "chat" | "typing" | "review";
+export type IncludedServiceId = "dictation" | "voice" | "chat" | "grok" | "typing" | "review";
 export type AmountUnit = "duration" | "chars" | "tokens" | "suggestions" | "checks";
 
 export interface IncludedServiceDef {
@@ -82,7 +82,8 @@ export interface IncludedServiceDef {
 export const INCLUDED_SERVICE_DEFS: readonly IncludedServiceDef[] = [
   { id: "dictation", label: "usage.service.dictation", counts: ["transcribe_seconds"], limits: ["transcribe_seconds"], unit: "duration" },
   { id: "voice", label: "usage.service.voice", counts: ["voice_chars"], limits: ["voice_chars"], unit: "chars" },
-  { id: "chat", label: "usage.service.chat", counts: ["ai_tokens", "grok_tokens"], limits: ["ai_tokens"], unit: "tokens" },
+  { id: "chat", label: "usage.service.chat", counts: ["ai_tokens"], limits: ["ai_tokens"], unit: "tokens" },
+  { id: "grok", label: "usage.service.grok", counts: ["grok_tokens"], limits: ["grok_tokens"], unit: "tokens" },
   { id: "typing", label: "usage.service.typing", counts: ["completions"], limits: ["completions"], unit: "suggestions" },
   { id: "review", label: "usage.service.review", counts: ["decisions", "tool_decisions", "screen_checks"], limits: ["decisions", "tool_decisions", "screen_checks"], unit: "checks" },
 ];
@@ -104,6 +105,10 @@ export const PROVIDER_LABEL: Record<SpendProvider, LocaleKey> = {
 
 export function serviceUsed(used: UsageAmounts, def: Pick<IncludedServiceDef, "counts">): number {
   return def.counts.reduce((total, kind) => total + (used[kind] ?? 0), 0);
+}
+
+export function serviceOffered(def: Pick<IncludedServiceDef, "counts" | "limits">, limits: UsageAmounts | null, days: readonly { used: UsageAmounts }[]): boolean {
+  return limits === null || def.limits.some((kind) => (limits[kind] ?? 0) > 0) || days.some((day) => serviceUsed(day.used, def) > 0);
 }
 
 export function serviceUsedPercent(used: UsageAmounts, limits: UsageAmounts | null, def: Pick<IncludedServiceDef, "limits">): number | null {

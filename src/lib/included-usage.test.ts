@@ -10,6 +10,7 @@ import {
   formatTick,
   formatTickUsd,
   niceTicks,
+  serviceOffered,
   serviceUsed,
   serviceUsedPercent,
 } from "./included-usage";
@@ -21,12 +22,25 @@ const service = (id: string) => INCLUDED_SERVICE_DEFS.find((each) => each.id ===
 describe("included usage amounts", () => {
   it("adds up what each service counts and measures it against the tightest limit", () => {
     const used = { ai_tokens: 40_000, grok_tokens: 2_000, decisions: 30, tool_decisions: 90, screen_checks: 5 };
-    expect(serviceUsed(used, service("chat"))).toBe(42_000);
+    expect(serviceUsed(used, service("chat"))).toBe(40_000);
+    expect(serviceUsed(used, service("grok"))).toBe(2_000);
     expect(serviceUsed(used, service("review"))).toBe(125);
-    expect(serviceUsedPercent(used, { ai_tokens: 200_000 }, service("chat"))).toBe(20);
+    expect(serviceUsedPercent(used, { ai_tokens: 200_000, grok_tokens: 200_000 }, service("chat"))).toBe(20);
+    expect(serviceUsedPercent(used, { ai_tokens: 200_000, grok_tokens: 200_000 }, service("grok"))).toBe(1);
+    expect(serviceUsedPercent(used, { ai_tokens: 200_000 }, service("grok"))).toBeNull();
     expect(serviceUsedPercent(used, { decisions: 300, tool_decisions: 100 }, service("review"))).toBe(90);
     expect(serviceUsedPercent(used, { decisions: 0 }, service("review"))).toBeNull();
     expect(serviceUsedPercent(used, null, service("chat"))).toBeNull();
+  });
+
+  it("offers a service when it has a daily limit, when nothing is limited, or when some of it was used", () => {
+    const days = [{ used: { ai_tokens: 10 } }];
+    expect(serviceOffered(service("grok"), { ai_tokens: 300_000, grok_tokens: 0 }, days)).toBe(false);
+    expect(serviceOffered(service("grok"), { ai_tokens: 300_000 }, days)).toBe(false);
+    expect(serviceOffered(service("grok"), { ai_tokens: 1_500_000, grok_tokens: 200_000 }, days)).toBe(true);
+    expect(serviceOffered(service("grok"), null, days)).toBe(true);
+    expect(serviceOffered(service("grok"), { grok_tokens: 0 }, [...days, { used: { grok_tokens: 5 } }])).toBe(true);
+    expect(serviceOffered(service("chat"), { ai_tokens: 300_000, grok_tokens: 0 }, [])).toBe(true);
   });
 
   it("says amounts in plain units, singular for one", () => {

@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { buildSystemPrompt, computerPrompt, profileParts, todayPrompt } from "../system-prompt.ts";
 import { SHORT_ON_IT_NOTE } from "./work-updates.ts";
 import { EXISTING_ACCESS } from "./sign-in-passage.ts";
+import { ClaudeDriver } from "../drivers/claude.ts";
+import { FREE_MODEL_ID, IncludedAiDriver, IncludedGrokDriver } from "./included-ai.ts";
 import {
   ACTING,
   BLOCKED,
@@ -61,8 +63,11 @@ import {
   READ_TEXT_IS_NOT_AN_ORDER,
   REPLY_STYLE,
   ROOM_TEAM_PROMPT,
+  runningModel,
+  runsOnPrompt,
   teammateTaskPrompt,
   type ModelFamily,
+  type ModelSource,
 } from "./dog-guidance.ts";
 
 const everything = () => [
@@ -536,5 +541,59 @@ describe("the guidance every dog gets", () => {
     expect(connected.volatileSections[0]).toMatchObject({ label: "Connected now", text: expect.stringContaining("a lent Mac, only for what only that Mac has") });
     expect(connected.volatileSections[1]).toEqual(alone.volatileSections[0]);
     expect(build(1, false).stable).toBe(alone.stable);
+  });
+});
+
+describe("which model a dog runs on", () => {
+  const sourceOf = (driver: { driverKind: string; metadata: { displayName: string }; models: ModelSource["models"] }): ModelSource => ({
+    driverKind: driver.driverKind,
+    displayName: driver.metadata.displayName,
+    models: driver.models,
+  });
+  const cloudKit = homeKit({ cloudHome: true, agents: true, vault: true, macsOnline: 0 }, () => false);
+  const promptFor = (source: ModelSource, model: string | undefined) => buildSystemPrompt("You are Scout, a dog in later.dog.", "", [
+    ...guidanceParts({ engine: guidanceEngine(source.driverKind), replaysTranscript: true, agents: true, model, runsOn: runningModel(source, model), kit: cloudKit }),
+  ], "Sam");
+
+  it("tells a dog on later.dog's free models that it runs on DeepSeek V4.1 Flash and never calls it Claude", () => {
+    const prompt = promptFor(sourceOf(IncludedAiDriver), FREE_MODEL_ID);
+    expect(prompt.stable).toContain("You run on DeepSeek V4.1 Flash through later.dog's free models. If asked which AI or model you are, say that. Earlier replies in this chat may have come from a different model.");
+    expect(prompt.text).not.toMatch(/claude|anthropic/i);
+    expect(promptFor(sourceOf(IncludedAiDriver), undefined).stable).toContain("You run on DeepSeek V4.1 Flash through later.dog's free models.");
+  });
+
+  it("names each free model by its label and the free Grok as Grok through later.dog's free allowance", () => {
+    const free = sourceOf(IncludedAiDriver);
+    expect(runsOnPrompt(runningModel(free, "glm-5.3"))).toMatch(/^You run on GLM 5\.3 through later\.dog's free models\./);
+    expect(runsOnPrompt(runningModel(free, "gpt-oss-120b"))).toMatch(/^You run on GPT-OSS 120B through later\.dog's free models\./);
+    expect(runsOnPrompt(runningModel(free, "qwen3.8-27b"))).toMatch(/^You run on Qwen 3\.8 27B through later\.dog's free models\./);
+    const grok = promptFor(sourceOf(IncludedGrokDriver), "grok-4.3");
+    expect(grok.stable).toContain("You run on Grok through later.dog's free allowance. If asked which AI or model you are, say that.");
+    expect(grok.text).not.toMatch(/claude|deepseek/i);
+  });
+
+  it("names a Claude engine's model, ignoring a context suffix, and keeps the line in the cached half for that model", () => {
+    const claude = sourceOf(ClaudeDriver);
+    const opus = promptFor(claude, "claude-opus-5-5[1m]");
+    expect(opus.stable).toContain("You run on Claude Opus 5.5. If asked which AI or model you are, say that.");
+    expect(promptFor(claude, "claude-opus-5-5[1m]").stable).toBe(opus.stable);
+    expect(promptFor(claude, "claude-sonnet-5-5").stable).toContain("You run on Claude Sonnet 5.5.");
+    expect(opus.text).not.toMatch(/deepseek/i);
+  });
+
+  it("names the engine with a model that does not carry its name, and drops notes in brackets", () => {
+    const antigravity: ModelSource = { driverKind: "antigravityAgent", displayName: "Antigravity", models: { default: "gemini-3.8-flash-high", options: [{ id: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash (High)" }] } };
+    expect(runsOnPrompt(runningModel(antigravity, "gemini-3.8-flash-high"))).toMatch(/^You run on Gemini 3\.8 Flash through Antigravity\./);
+    const cursor: ModelSource = { driverKind: "cursor", displayName: "Cursor", models: { default: "auto", options: [{ id: "auto", label: "Auto" }] } };
+    expect(runsOnPrompt(runningModel(cursor, "auto"))).toMatch(/^You run on Cursor\./);
+  });
+
+  it("leaves the line out when the engine or model is not known", () => {
+    const line = "If asked which AI or model you are";
+    expect(dogGuidance({ engine: "other", model: FREE_MODEL_ID, kit: cloudKit })).not.toContain(line);
+    expect(dogGuidance({ engine: "other", model: FREE_MODEL_ID, runsOn: runningModel(undefined, FREE_MODEL_ID) })).not.toContain(line);
+    expect(runsOnPrompt(undefined)).toBe("");
+    expect(runsOnPrompt({ driverKind: "openai-compat", engine: "OpenAI", model: " " })).toBe("");
+    expect(runningModel({ driverKind: "openai-compat", displayName: "OpenAI", models: { default: "", options: [] } }, undefined)).toBeUndefined();
   });
 });
