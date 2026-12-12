@@ -39,6 +39,7 @@ vi.mock("@/lib/included-usage", async (importOriginal) => ({
 }));
 vi.mock("./CloudComputerRows", () => ({ CloudComputerRows: marker("cloud-computers") }));
 vi.mock("./CloudLending", () => ({ CloudLending: marker("lending") }));
+vi.mock("./MacInternetGroup", () => ({ MacInternetGroup: marker("mac-internet") }));
 vi.mock("./PermissionChecklist", () => ({
   PermissionChecklist: ({ permissions }: { permissions: readonly string[] }) => `MARKER:permissions=${permissions.join("+")};`,
 }));
@@ -270,6 +271,13 @@ describe("Computer", () => {
     expect(markers(linux)).toEqual(["cloud-computers"]);
   });
 
+  it("offers the Mac's internet only on a later.dog Cloud home, which is the only home that can send traffic through a Mac", () => {
+    expect(markers(render())).not.toContain("mac-internet");
+    fixture.config = { ...fixture.config, cloudHome: false };
+    expect(markers(render())).not.toContain("mac-internet");
+    fixture.config = { ...fixture.config, cloudHome: true };
+    expect(markers(render())).toEqual(["mac-internet", "permissions=accessibility+screen", "cloud-computers"]);
+  });
 });
 
 describe("Settings in the Cloud's window", () => {

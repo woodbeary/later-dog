@@ -16,11 +16,16 @@ afterEach(async () => {
 const offView: EgressView = { on: false, via: "cloud", mac: null, why: "off", limits: EGRESS_LIMITS };
 const onView: EgressView = { on: true, via: "mac", mac: { id: "mac-1", name: "Jo's MacBook Air", online: true, ready: true }, limits: EGRESS_LIMITS };
 
+const owner = { kind: "session", via: "bearer", scopes: ["admin", "client"] } as unknown as RequestAuth;
+const guest = { kind: "session", via: "bearer", scopes: ["client"] } as unknown as RequestAuth;
+const signedIn = (req: { headers: Record<string, unknown> }) => req.headers["x-fixture-guest"] ? guest : owner;
+const ownerSession = (auth: RequestAuth) => auth.kind === "session" && auth.scopes.includes("admin");
+
 async function serve(overrides: Partial<EgressRouteDeps> = {}) {
   let on = false;
   const deps: EgressRouteDeps = {
     cloudHome: true,
-    mayChange: vi.fn(() => true),
+    isOwner: vi.fn(ownerSession),
     save: vi.fn((next: boolean) => { on = next; }),
     view: vi.fn(() => on ? onView : offView),
     ...overrides,
@@ -28,7 +33,7 @@ async function serve(overrides: Partial<EgressRouteDeps> = {}) {
   const routes = [createEgressRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
+    const auth = signedIn(req);
     const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
     if (!handled) json(res, 404, { from: "inline routes" });
   });
@@ -37,7 +42,8 @@ async function serve(overrides: Partial<EgressRouteDeps> = {}) {
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, deps };
 }
 
-const put = (base: string, body: unknown) => fetch(`${base}/api/egress`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const put = (base: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${base}/api/egress`, { method: "PUT", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+const asGuest = { "x-fixture-guest": "1" };
 
 describe("where dogs' web traffic leaves from, on a Cloud home", () => {
   it("shows the current choice, the Mac and why traffic stays in the cloud", async () => {
@@ -58,12 +64,37 @@ describe("where dogs' web traffic leaves from, on a Cloud home", () => {
   });
 
   it("lets only the owner change it", async () => {
-    const { base, deps } = await serve({ mayChange: vi.fn(() => false) });
-    const response = await put(base, { on: true });
+    const { base, deps } = await serve();
+    const response = await put(base, { on: true }, asGuest);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: EGRESS_OWNER_ONLY });
+    expect(deps.save).not.toHaveBeenCalled();
+    expect(deps.isOwner).toHaveBeenCalledWith(guest);
+  });
+
+  it("shows the owner's Mac and whether it is online to the owner only, with the same answer a change gets", async () => {
+    const { base, deps } = await serve({ view: vi.fn(() => onView) });
+    const read = await fetch(`${base}/api/egress`, { headers: asGuest });
+    expect(read.status).toBe(403);
+    const answer = await read.json();
+    expect(answer).toEqual({ error: EGRESS_OWNER_ONLY });
+    expect(JSON.stringify(answer)).not.toContain(onView.mac!.name);
+    expect(deps.view).not.toHaveBeenCalled();
+    expect(deps.isOwner).toHaveBeenCalledWith(guest);
+    expect(await (await put(base, { on: false }, asGuest)).json()).toEqual(answer);
+    const own = await fetch(`${base}/api/egress`);
+    expect(own.status).toBe(200);
+    expect(await own.json()).toEqual(onView);
+    expect(deps.isOwner).toHaveBeenLastCalledWith(owner);
+  });
+
+  it("refuses a bad change from someone who is not the owner as not theirs, before reading it", async () => {
+    const { base, deps } = await serve();
+    const response = await put(base, { on: "yes" }, asGuest);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: EGRESS_OWNER_ONLY });
     expect(deps.save).not.toHaveBeenCalled();
-    expect((await fetch(`${base}/api/egress`)).status).toBe(200);
   });
 
   it("says what it needs when the change is not valid", async () => {

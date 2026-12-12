@@ -9,9 +9,10 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { createComputerSharing } from "../electron/computer-sharing.mjs";
 import { createMacEgress } from "../electron/mac-egress.mjs";
 import { cloudPairingSignature } from "./cloud-home.ts";
-import { EGRESS_LIMITS } from "./laterdog/mac-egress-settings.ts";
+import { EGRESS_LIMITS, type EgressView } from "./laterdog/mac-egress-settings.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
+import { openSse, type SseRecorder } from "./testing/sse.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "laterdog-t-0123456789ab.fly.dev";
@@ -23,8 +24,27 @@ let child: ChildProcess | undefined;
 let log = "";
 let owner = "";
 let connector: ReturnType<typeof createComputerSharing> | undefined;
+let ownerEvents: SseRecorder | undefined;
 
 const forwarded = { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` };
+
+async function openOwnerEvents(): Promise<SseRecorder> {
+  const events = await openSse(`${base}/api/events`, { ...forwarded, authorization: `Bearer ${owner}` });
+  await events.until((frame) => frame.kind === "hello");
+  return events;
+}
+
+async function lastBroadcast(): Promise<number> {
+  const probe = await openOwnerEvents();
+  probe.close();
+  return Number(String(probe.frames.find((frame) => frame.kind === "hello").cursor).split(":")[1]);
+}
+
+async function egressFramesSince(mark: number): Promise<EgressView[]> {
+  const upTo = await lastBroadcast();
+  if (upTo > mark) await ownerEvents!.until((frame) => typeof frame.seq === "number" && frame.seq >= upTo);
+  return ownerEvents!.frames.filter((frame) => frame.kind === "egress" && frame.seq > mark).map((frame) => frame.egress);
+}
 
 async function api(method: string, path: string, options: { body?: unknown; token?: string } = {}) {
   const response = await fetch(`${base}${path}`, {
@@ -77,6 +97,7 @@ beforeAll(async () => {
 }, 40_000);
 
 afterAll(async () => {
+  ownerEvents?.close();
   connector?.close();
   if (child) await waitForExit(child, { signal: "SIGTERM" });
   if (home) await removeTempDir(home);
@@ -85,8 +106,19 @@ afterAll(async () => {
 it("a Cloud home offers the Mac's internet, keeps it off until the owner turns it on, and shows the lent Mac carrying it", async () => {
   expect((await api("GET", "/.well-known/laterdog/environment")).body.capabilities).toMatchObject({ sharedComputers: true, cloudHome: true, macEgress: true });
   expect(await api("GET", "/api/egress", { token: owner })).toEqual({ status: 200, body: { on: false, via: "cloud", mac: null, why: "off", limits: EGRESS_LIMITS } });
+  for (const unsigned of [await api("GET", "/api/egress"), await api("PUT", "/api/egress", { body: { on: true } })]) {
+    expect(unsigned.status).toBe(403);
+    expect(unsigned.body).toEqual({ error: expect.stringMatching(/^forbidden: .*pair this device/) });
+  }
+  for (const stranger of [await fetch(`${base}/api/events`), await fetch(`${base}/api/events`, { headers: forwarded })]) {
+    expect(stranger.status, "a Cloud home streams events to the owner's sessions only, so no other stream can hear where traffic leaves").toBe(403);
+    await stranger.body?.cancel();
+  }
+  ownerEvents = await openOwnerEvents();
   expect((await api("PUT", "/api/egress", { token: owner, body: { on: "yes" } })).status).toBe(400);
+  let mark = await lastBroadcast();
   expect((await api("PUT", "/api/egress", { token: owner, body: { on: true } })).body).toMatchObject({ on: true, via: "cloud", mac: null, why: "no-mac" });
+  expect(await egressFramesSince(mark)).toEqual([{ on: true, via: "cloud", mac: null, why: "no-mac", limits: EGRESS_LIMITS }]);
 
   const macHome = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-mac-egress-mac-")));
   const env = { id: "my-cloud", name: "My Cloud", origin: base };
@@ -108,21 +140,35 @@ it("a Cloud home offers the Mac's internet, keeps it off until the owner turns i
     home: macHome, computerName: () => MAC, retryMs: 500, egress,
     fetch: (url: string, init: RequestInit) => fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, ...forwarded } }),
   });
+  mark = await lastBroadcast();
   connector.start({ maintainer: false });
   await expect.poll(() => connector!.cloudState(env).connected, { timeout: 8000 }).toBe(true);
   await expect.poll(() => egress.connected(), { timeout: 8000 }).toBe(true);
   await expect.poll(() => connector!.cloudState(env).egress, { timeout: 5000 }).toBe(true);
   const carried = (await api("GET", "/api/egress", { token: owner })).body;
   expect(carried).toEqual({ on: true, via: "mac", mac: { id: expect.any(String), name: MAC, online: true, ready: true }, limits: EGRESS_LIMITS });
+  const arrived = await egressFramesSince(mark);
+  expect(arrived[0], "the Mac coming online is told before its tunnel opens").toEqual({ ...carried, via: "cloud", mac: { ...carried.mac, ready: false }, why: "mac-offline" });
+  expect(arrived.at(-1)).toEqual(carried);
 
+  mark = await lastBroadcast();
   await new Promise((resolve) => setTimeout(resolve, 21_000));
   expect(egress.connected(), "a poll that says the home holds this Mac's tunnel leaves it alone").toBe(true);
+  expect(await egressFramesSince(mark), "the Mac's ordinary polls change nothing the owner sees").toEqual([]);
 
-  expect((await api("PUT", "/api/mac-access", { token: owner, body: { computers: { [carried.mac.id]: "never" } } })).status).toBe(200);
-  expect((await api("GET", "/api/egress", { token: owner })).body).toMatchObject({ on: true, via: "cloud", why: "mac-never" });
+  const access = async (mode: "ask" | "always" | "never") => {
+    const before = await lastBroadcast();
+    expect((await api("PUT", "/api/mac-access", { token: owner, body: { computers: { [carried.mac.id]: mode } } })).status).toBe(200);
+    return { view: (await api("GET", "/api/egress", { token: owner })).body as EgressView, frames: await egressFramesSince(before) };
+  };
+  for (const mode of ["ask", "always"] as const) {
+    expect(await access(mode), `${mode} leaves where traffic leaves as it was`).toEqual({ view: carried, frames: [] });
+  }
+  const never = await access("never");
+  expect(never.view).toMatchObject({ on: true, via: "cloud", why: "mac-never" });
+  expect(never.frames).toEqual([never.view]);
   await expect.poll(() => connector!.cloudState(env).egress, { timeout: 5000 }).toBeUndefined();
-  expect((await api("PUT", "/api/mac-access", { token: owner, body: { computers: { [carried.mac.id]: "always" } } })).status).toBe(200);
-  expect((await api("GET", "/api/egress", { token: owner })).body).toMatchObject({ on: true, via: "mac" });
+  expect(await access("always")).toEqual({ view: carried, frames: [carried] });
   await expect.poll(() => connector!.cloudState(env).egress, { timeout: 5000 }).toBe(true);
   expect((await api("PUT", "/api/egress", { token: owner, body: { on: false } })).body).toMatchObject({ on: false, via: "cloud", why: "off" });
   await expect.poll(() => connector!.cloudState(env).egress, { timeout: 5000 }).toBeUndefined();
@@ -130,9 +176,13 @@ it("a Cloud home offers the Mac's internet, keeps it off until the owner turns i
   expect((await api("PUT", "/api/egress", { token: owner, body: { on: true } })).body).toMatchObject({ on: true, via: "mac" });
   await expect.poll(() => connector!.cloudState(env).egress, { timeout: 5000 }).toBe(true);
 
+  mark = await lastBroadcast();
   await connector.setHome(false);
   await expect.poll(() => egress.connected(), { timeout: 5000 }).toBe(false);
   await expect.poll(async () => (await api("GET", "/api/egress", { token: owner })).body.via, { timeout: 5000 }).toBe("cloud");
+  const gone = { on: true, via: "cloud", mac: null, why: "no-mac", limits: EGRESS_LIMITS };
+  await expect.poll(async () => (await api("GET", "/api/egress", { token: owner })).body, { timeout: 5000 }).toEqual(gone);
+  expect((await egressFramesSince(mark)).at(-1), "the owner hears that the lent Mac left").toEqual(gone);
   expect((await api("PUT", "/api/egress", { token: owner, body: { on: false } })).body).toMatchObject({ on: false, via: "cloud", why: "off" });
   rmSync(macHome, { recursive: true, force: true });
 }, 60_000);

@@ -12,7 +12,7 @@ const update = z.object({ on: z.boolean() }).strict();
 
 export interface EgressRouteDeps {
   cloudHome: boolean;
-  mayChange(auth: RequestAuth): boolean;
+  isOwner(auth: RequestAuth): boolean;
   save(on: boolean): void;
   view(): EgressView;
 }
@@ -21,8 +21,8 @@ export function createEgressRoutes(deps: EgressRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/egress" || !deps.cloudHome || (method !== "GET" && method !== "PUT")) return PASS;
     res.setHeader("cache-control", "no-store");
+    if (!deps.isOwner(auth)) return json(res, 403, { error: EGRESS_OWNER_ONLY });
     if (method === "PUT") {
-      if (!deps.mayChange(auth)) return json(res, 403, { error: EGRESS_OWNER_ONLY });
       const parsed = update.safeParse(await readBody(req, 4_000));
       if (!parsed.success) return json(res, 400, { error: EGRESS_HELP });
       deps.save(parsed.data.on);

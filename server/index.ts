@@ -988,7 +988,7 @@ import { createEgressRoutes } from "./routes/egress.ts";
 import { createMacEgressTunnel, isMacEgressTunnelPath } from "./routes/mac-egress.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
-import { egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
+import { egressAnnouncer, egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
 import { createFullAccessAllRoutes } from "./routes/full-access-all.ts";
 import { FullAccessAllSwitch, fullAccessSweep, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
 import { createComputerChangeRoutes } from "./routes/computer-change.ts";
@@ -12590,6 +12590,7 @@ const macApprovals = new MacApprovals({
   shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }),
   waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, macEntry(ran.operation, ran.sends), "mac"),
   cardMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
+  changed: () => { announceMacEgress(); computerEgress.refresh(); },
 });
 const macEgress = new MacEgress();
 const macEgressTunnel = createMacEgressTunnel({
@@ -12598,7 +12599,6 @@ const macEgressTunnel = createMacEgressTunnel({
   lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
   accept: (ws, mac, allowed) => macEgress.accept(ws, mac, allowed),
 });
-sessions.onSessionRevoked(() => macEgress.recheck());
 function macEgressView() {
   return egressView({
     setting: egressSetting(DATA_DIR),
@@ -12608,15 +12608,16 @@ function macEgressView() {
     advertises: (id) => sharedComputers.advertises(CLOUD_HOME_LENDER, id, EGRESS_ACTION),
   });
 }
-const announceMacEgress = () => {
-  if (!CLOUD_HOME) return;
-  broadcast({ kind: "egress", egress: macEgressView() }, { adminOnly: true });
+const announceMacEgress = CLOUD_HOME ? egressAnnouncer(macEgressView, (egress) => {
+  broadcast({ kind: "egress", egress }, { adminOnly: true });
   sharedComputers.nudge(CLOUD_HOME_LENDER);
-};
+}) : () => {};
 function macCarriesEgress(holder: string): boolean {
   return holder === "this" && macEgressView().via === "mac";
 }
 macEgress.onChange(announceMacEgress);
+sharedComputers.onPresence(announceMacEgress);
+sessions.onSessionRevoked(() => { macEgress.recheck(); announceMacEgress(); });
 function liveTurnsOf(botId: string): Array<Pick<InternalCapability, "botId" | "threadId" | "generation">> {
   const turns = new Map<string, Pick<InternalCapability, "botId" | "threadId" | "generation">>();
   for (const capability of internalCapabilities.values()) {
@@ -15843,15 +15844,13 @@ ROUTES.push(createMacAccessRoutes({
     const parsed = macAccessUpdate.safeParse(body);
     if (!parsed.success) return false;
     macApprovals.update(parsed.data);
-    announceMacEgress();
-    computerEgress.refresh();
     return true;
   },
   view: () => macAccessView(),
 }));
 ROUTES.push(createEgressRoutes({
   cloudHome: Boolean(CLOUD_HOME),
-  mayChange: (auth) => cloudOwnerSession(auth),
+  isOwner: (auth) => cloudOwnerSession(auth),
   save: (on) => { if (saveEgressSetting(on, DATA_DIR)) { announceMacEgress(); computerEgress.refresh(); } },
   view: () => macEgressView(),
 }));

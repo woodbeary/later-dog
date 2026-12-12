@@ -1,15 +1,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { writeFileAtomic } from "../atomic.ts";
 import { DATA_DIR } from "../config.ts";
+import type { EgressView, EgressWhy } from "../../shared/egress.ts";
+
+export type { EgressMacView, EgressView, EgressWhy } from "../../shared/egress.ts";
 
 export const MAC_EGRESS_FILE = "mac-egress.json";
 export const EGRESS_LIMITS = "Some traffic still leaves from later.dog Cloud: turns someone other than the owner started, model providers, package registries and git hosts, web search run by the model provider, tools that ignore proxy settings, git over SSH, engines that run in later.dog Cloud itself or in the warm engine pool, the browser of a dog working on the personal box, and engines opened before the setting changed, until they are opened again. Work left running on a computer after its turn ends, whoever started it, leaves from later.dog Cloud until one of the owner's turns runs on that computer again, and then through the Mac.";
 
-export type EgressWhy = "off" | "no-mac" | "mac-offline" | "mac-needs-update" | "mac-never";
-export interface EgressMacView { id: string; name: string; online: boolean; ready: boolean }
-export interface EgressView { on: boolean; via: "mac" | "cloud"; mac: EgressMacView | null; why?: EgressWhy; limits: string }
 export interface EgressSetting { on: boolean }
 export interface EgressFacts {
   setting: EgressSetting;
@@ -35,9 +36,20 @@ export function saveEgressSetting(on: boolean, dataDir: string = DATA_DIR): bool
   return changed;
 }
 
+type KnownMac = EgressFacts["macs"][number];
+
+const byId = (a: KnownMac, b: KnownMac) => (a.id === b.id ? 0 : a.id < b.id ? -1 : 1);
+
+function macsInChoiceOrder(facts: EgressFacts): KnownMac[] {
+  const carries = (mac: KnownMac) => Number(facts.advertises(mac.id));
+  const online = facts.macs.filter(mac => mac.online).sort((a, b) => carries(b) - carries(a) || byId(a, b));
+  const offline = facts.macs.filter(mac => !mac.online).sort((a, b) => b.lastSeenAt - a.lastSeenAt || byId(a, b));
+  return [...online, ...offline];
+}
+
 export function egressView(facts: EgressFacts): EgressView {
   const { on } = facts.setting;
-  const known = [...facts.macs].sort((a, b) => Number(b.online) - Number(a.online) || b.lastSeenAt - a.lastSeenAt);
+  const known = macsInChoiceOrder(facts);
   const tunnel = facts.tunnel;
   const chosen = tunnel
     ? known.find(mac => mac.id === tunnel.id) ?? { id: tunnel.id, name: tunnel.name, online: true }
@@ -50,4 +62,14 @@ export function egressView(facts: EgressFacts): EgressView {
   if (mac.ready) return { on, via: "mac", mac, limits: EGRESS_LIMITS };
   if (mac.online && !facts.advertises(mac.id)) return cloud("mac-needs-update");
   return cloud("mac-offline");
+}
+
+export function egressAnnouncer(view: () => EgressView, announce: (view: EgressView) => void): () => void {
+  let announced = view();
+  return () => {
+    const next = view();
+    if (isDeepStrictEqual(next, announced)) return;
+    announced = next;
+    announce(next);
+  };
 }
