@@ -253,7 +253,7 @@ export async function run(argv, { out = (line) => process.stdout.write(`${line}\
   for (const line of timeline(events)) out(line);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   run(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);
