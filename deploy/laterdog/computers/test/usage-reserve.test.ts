@@ -240,7 +240,7 @@ describe("Grok by name", () => {
 
   it("draws a home key's Grok pick from its own Grok budget, then moves it to Workers AI when that is used up", async () => {
     const { w, key, keySha256, run, gatewayRun } = await setup({ XAI_API_KEY: "xai-test" });
-    await w.trials.named("trials").grantHome({ keySha256, limitMs: 60_000, windowMs: DAY });
+    await w.trials.named("trials").grantHome({ keySha256, limitMs: 60_000, windowMs: DAY, owner: false });
     expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ model: "grok-4.3" }) }))).status).toBe(200);
     expect(gatewayRun).toHaveBeenCalledTimes(1);
     expect(usedToday(w, keySha256, "grok_tokens")).toBe(ANSWER_TOKENS);

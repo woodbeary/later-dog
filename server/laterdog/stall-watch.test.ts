@@ -100,6 +100,16 @@ describe("what the person reads", () => {
     expect(stop("error: stopped by a safety classifier")).toMatchObject({ kind: "explain", line: "Clover stopped before finishing and has not picked it up again. Send a message to carry on." });
   });
 
+  it("a free model's offer to sign in to another account is not a sign-in stop, and its daily limit is left to the limit line", () => {
+    const stop = (name: string) => judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, name)]));
+    expect(stop("error: The free model is busy right now. Try again in a minute, or sign in to Claude, ChatGPT, Grok or Cursor.")).toMatchObject({ kind: "continue", line: "Clover stopped before finishing, so it is carrying on by itself." });
+    expect(stop("error: Your free trial has ended. Sign in to Claude, ChatGPT, Grok or Cursor to keep going.")).toMatchObject({ kind: "explain", line: "Clover stopped because its account needs you to sign in again." });
+    const daily = row(T0 + 2, { kind: "activity", tool: { name: "error: You've used today's free messages. They come back tomorrow, or sign in to Claude, ChatGPT, Grok or Cursor to keep going now.", ok: false, quota: { kind: "daily", resetsAt: "2026-11-09T00:00:00.000Z", instanceId: "laterdogAi" } } });
+    const path = [ask(T0, "check the verify endpoint", { peerAsk: undefined }), tool(T0 + 1, "t1"), daily];
+    expect(owedWork(path)).toBeUndefined();
+    expect(judgeChat(chat(path))).toEqual({ kind: "fine", why: "settled" });
+  });
+
   it("a turn refused because its account is switched off is not retried and says which account to turn back on", () => {
     const stop = (name: string) => judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, name)]));
     expect(stop("error: Work is turned off")).toMatchObject({ kind: "explain", line: "Clover stopped because Work is turned off. Turn it back on or pick another account." });

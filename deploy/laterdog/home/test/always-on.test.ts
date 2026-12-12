@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { alwaysOn, KEEP_UP_EVERY_S, personSleepAfter } from "../src/always-on.ts";
+import { ownerAccount } from "../src/included.ts";
 
 const OWNER = "7eaec07f-4e74-4682-81c2-d3bf10549606";
 const config = (name: string) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), "utf8"));
@@ -35,5 +36,19 @@ describe("how long an idle home stays up", () => {
   it("is two minutes only on the test home", () => {
     expect(config("wrangler.test.json").vars.HOME_SLEEP_AFTER).toBe("2m");
     for (const name of ["wrangler.jsonc", "wrangler.production.json", "wrangler.bootstrap.json"]) expect(config(name).vars.HOME_SLEEP_AFTER).toBe("");
+  });
+});
+
+describe("homes on the owner's allowance", () => {
+  it("are only the owner's in production, and nobody's elsewhere", () => {
+    expect(config("wrangler.production.json").vars.OWNER_ACCOUNTS).toBe(OWNER);
+    for (const name of ["wrangler.jsonc", "wrangler.bootstrap.json", "wrangler.test.json"]) expect(config(name).vars.OWNER_ACCOUNTS).toBe("");
+  });
+
+  it("are the accounts the deploy lists, and no one else", () => {
+    expect(ownerAccount(` ${OWNER} , not-an-account`, OWNER)).toBe(true);
+    expect(ownerAccount("", OWNER)).toBe(false);
+    expect(ownerAccount(undefined, OWNER)).toBe(false);
+    expect(ownerAccount(OWNER, "b26c934e-da5d-426a-ade3-0dc5fcf761a8")).toBe(false);
   });
 });

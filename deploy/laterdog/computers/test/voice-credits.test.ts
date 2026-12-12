@@ -50,7 +50,7 @@ async function keyed(w: World, fill: string, tier: KeyTier, ip?: string) {
   const key = trialKey(fill);
   expect((await startTrial(w, key, ip)).status).toBe(200);
   if (tier === "plan") await givePlan(w, key);
-  if (tier === "home") await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(key), limitMs: 60_000, windowMs: DAY });
+  if (tier === "home") await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(key), limitMs: 60_000, windowMs: DAY, owner: false });
   return key;
 }
 

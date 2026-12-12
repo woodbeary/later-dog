@@ -7,7 +7,7 @@ import { buildTurnContext, replaysTranscript } from "../turn-context.ts";
 import { recordEvents } from "../testing/events.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { ensureDirs, instanceConfigs, NATIVE_DIR } from "../config.ts";
-import { INCLUDED_AI_INSTANCE, IncludedAiDriver, IncludedGrokDriver, includedAiError, servedNote } from "./included-ai.ts";
+import { INCLUDED_AI_INSTANCE, IncludedAiDriver, IncludedGrokDriver, includedAiError, includedAiLimit, servedNote } from "./included-ai.ts";
 
 const KEY = `ldt_${"b".repeat(43)}`;
 let home: string;
@@ -143,6 +143,42 @@ describe("when later.dog AI can't answer", () => {
     const instance = await create();
     expect((await instance.snapshot()).reason).toContain("has ended");
     await instance.dispose();
+  });
+});
+
+describe("the free models' daily limits", () => {
+  const at = Date.parse("2026-12-12T21:15:23Z");
+  const answer = (code: string) => JSON.stringify({ error: { code, message: "x" } });
+
+  it("are usage limits that end at midnight UTC, for this home or for everyone", () => {
+    expect(includedAiLimit(429, answer("daily_limit"), at)).toEqual({ kind: "daily", resetsAt: "2026-12-13T00:00:00.000Z" });
+    expect(includedAiLimit(503, answer("busy_today"), at)).toEqual({ kind: "daily", resetsAt: "2026-12-13T00:00:00.000Z" });
+  });
+
+  it("end the turn with the limit and when it resets, asked once and never retried", async () => {
+    const fetcher = vi.fn(async () => Response.json({ error: { code: "daily_limit", message: "This installation has used today's allowance. It resets at midnight UTC." } }, { status: 429 }));
+    vi.stubGlobal("fetch", fetcher);
+    startTrial();
+    const instance = await create();
+    const recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "t", text: "check the verify endpoint" });
+    const done = await recorder.until((event) => event.type === "turn.completed");
+    recorder.stop();
+    const failed = recorder.events.find((event) => event.type === "runtime.error");
+    expect(failed).toMatchObject({ message: expect.stringContaining("used today's free messages"), quota: { kind: "daily", resetsAt: expect.stringMatching(/T00:00:00\.000Z$/) } });
+    expect(Date.parse((failed as { quota: { resetsAt: string } }).quota.resetsAt) - Date.now()).toBeLessThanOrEqual(24 * 60 * 60_000);
+    expect(done).toMatchObject({ ok: false });
+    expect(recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await instance.dispose();
+  });
+
+  it("leave a busy model, an ended trial and anything else to their own words", () => {
+    expect(includedAiLimit(429, "", at)).toBeUndefined();
+    expect(includedAiLimit(429, answer("rate_limited"), at)).toBeUndefined();
+    expect(includedAiLimit(401, answer("unauthorized"), at)).toBeUndefined();
+    expect(includedAiLimit(503, answer("busy"), at)).toBeUndefined();
+    expect(includedAiLimit(429, "not json", at)).toBeUndefined();
   });
 });
 

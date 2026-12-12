@@ -347,7 +347,7 @@ describe("Claude Haiku first", () => {
 
   it("keeps Grok first when a home key picks a Grok model", async () => {
     const { w, key, run, claudeCalls, gatewayRun } = await service({ ANTHROPIC_FIRST: "1", XAI_API_KEY: "xai-test" });
-    await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(key), limitMs: 60_000, windowMs: DAY });
+    await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(key), limitMs: 60_000, windowMs: DAY, owner: false });
     const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false, { model: "grok-4.3" }) }));
     expect((await body(response)).choices[0].message.content).toBe("Grok");
     expect(gatewayRun).toHaveBeenCalledTimes(1);

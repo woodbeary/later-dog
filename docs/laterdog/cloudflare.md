@@ -99,6 +99,15 @@ With that file present, `pnpm laterdog:dev` and a Finder-launched packaged app s
 - **Wake-ups:** the desktop's pull (`POST /v1/wakeups/pull`) is answered by the Worker itself, with nothing to deliver, while no
   work is in flight and the supervisor's last report (`x-laterdog-wakeup-bots`, kept in the Durable Object) names none of that
   desktop's dogs, so polling never wakes a sleeping container. Otherwise the supervisor answers, waking the container if it must.
+- **The owner's allowance:** the home Worker's `OWNER_ACCOUNTS` lists the accounts whose later.dog Cloud homes skip every
+  daily limit of the included services (production lists the owner). The home grants its included key through the
+  computers binding with `owner: true`, the computers service keeps that home in its `owner_homes` table and counts it
+  as the owner tier (still counted, never refused), and the home asks again whenever the list changes. Installs listed
+  by key hash in the computers secret `OWNER_KEY_SHA256S` stay owners too. Deploy the computers Worker before the home
+  Worker; until then the home asks again at each maintenance tick and logs that the owner's allowance was not granted.
+- **A free model's daily limit:** when the included AI answers `daily_limit` (this home) or `busy_today` (everyone),
+  the turn ends on a usage-limit row that says when it resets (midnight UTC); it is asked once, never retried, and
+  never read as a sign-in.
 
 ## Limitations recorded for the acceptance run
 

@@ -72,6 +72,7 @@ type Need = "sign-in" | "permission" | "account-off" | "other";
 
 const TEAMMATE_GAVE_UP = /\b(?:couldn't finish|never got started|was interrupted|ran out of time)$/;
 const SIGN_IN = /sign(?:ed)?[ -]?in|log(?:ged)?[ -]?in|\b401\b|unauthori[sz]ed|api key|credential/i;
+const SIGN_IN_OFFER = /,?\s*\bor sign in to [^.]*\.?/gi;
 const PERMISSION = /permission|forbidden|not allowed|approval|\b403\b/i;
 const TURNED_OFF = / is turned off\.?$/i;
 const TURNED_OFF_PART = /[^:—–.]+ is turned off(?=\.?$)/i;
@@ -101,7 +102,8 @@ function failureOf(message: Message): { cause: string; retry: boolean; need: Nee
   if (!/^error:/i.test(label)) return undefined;
   const raw = (tool.detail ?? label.replace(/^error:\s*/i, "")).trim();
   const cause = sentence(TURNED_OFF_PART.exec(raw)?.[0] ?? raw) || "an error";
-  const need: Need = TURNED_OFF.test(raw) ? "account-off" : tool.setup || SIGN_IN.test(raw) ? "sign-in" : PERMISSION.test(raw) ? "permission" : "other";
+  const asked = raw.replace(SIGN_IN_OFFER, "");
+  const need: Need = TURNED_OFF.test(raw) ? "account-off" : tool.setup || SIGN_IN.test(asked) ? "sign-in" : PERMISSION.test(asked) ? "permission" : "other";
   return { cause, need, retry: need === "other" && !retryCannotFix(raw) };
 }
 

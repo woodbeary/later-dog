@@ -80,6 +80,7 @@
     "CODEX_ARCHIVE_ACCOUNTS": "",
     "LARGE_HOME_ACCOUNTS": "",
     "ALWAYS_ON_ACCOUNTS": "",
+    "OWNER_ACCOUNTS": "",
     "HOME_SLEEP_AFTER": "",
     "HOME_WAKE_GUARD": "learning",
     "DEV_CODE": ""

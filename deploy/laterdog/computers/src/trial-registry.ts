@@ -116,6 +116,7 @@ export class TrialRegistry extends DurableObject<Env> {
     )`);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS usage (key_sha256 TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (key_sha256, day, kind))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS homes (key_sha256 TEXT PRIMARY KEY)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS owner_homes (key_sha256 TEXT PRIMARY KEY)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS usage_totals (day TEXT NOT NULL, kind TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (day, kind))");
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS usage_day ON usage (day)");
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS spend (
@@ -142,7 +143,11 @@ export class TrialRegistry extends DurableObject<Env> {
   private prunedDay = "";
 
   private isOwner(keySha256: string): boolean {
-    return ownerKeys(this.env).has(keySha256);
+    return ownerKeys(this.env).has(keySha256) || this.ownerHome(keySha256);
+  }
+
+  private ownerHome(keySha256: string): boolean {
+    return this.ctx.storage.sql.exec("SELECT 1 FROM owner_homes WHERE key_sha256 = ?", keySha256).toArray().length > 0;
   }
 
   private prune(now: number): void {
@@ -307,16 +312,16 @@ export class TrialRegistry extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const list = dayList(Date.now(), historyDays(days));
     const from = list[0]!;
-    const owners = ownerKeys(this.env);
     const top = sql.exec<{ key_sha256: string; micros: number }>(
       "SELECT key_sha256, SUM(micros) AS micros FROM spend WHERE day >= ? GROUP BY key_sha256 ORDER BY micros DESC LIMIT ?", from, TOP_INSTALLS,
     ).toArray().map((row) => {
       const trial = sql.exec<{ id: string }>("SELECT id FROM trials WHERE key_sha256 = ?", row.key_sha256).toArray()[0];
-      const live = this.find(row.key_sha256) !== null || owners.has(row.key_sha256);
+      const owner = this.isOwner(row.key_sha256);
+      const live = this.find(row.key_sha256) !== null || owner;
       return {
         label: trial?.id ?? "ended",
         tier: live ? this.tierOf(row.key_sha256) : null,
-        owner: owners.has(row.key_sha256),
+        owner,
         micros: row.micros,
         services: sql.exec<{ service: Service; units: number; micros: number }>(
           "SELECT service, SUM(units) AS units, SUM(micros) AS micros FROM spend WHERE key_sha256 = ? AND day >= ? GROUP BY service ORDER BY micros DESC", row.key_sha256, from,
@@ -399,10 +404,12 @@ export class TrialRegistry extends DurableObject<Env> {
     return { ok: true, trial, replayed: false };
   }
 
-  async grantHome(input: { keySha256: string; limitMs: number; windowMs: number }): Promise<Activation> {
+  async grantHome(input: { keySha256: string; limitMs: number; windowMs: number; owner: boolean }): Promise<Activation> {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     sql.exec("INSERT INTO homes (key_sha256) VALUES (?) ON CONFLICT (key_sha256) DO NOTHING", input.keySha256);
+    if (input.owner) sql.exec("INSERT INTO owner_homes (key_sha256) VALUES (?) ON CONFLICT (key_sha256) DO NOTHING", input.keySha256);
+    else sql.exec("DELETE FROM owner_homes WHERE key_sha256 = ?", input.keySha256);
     const prior = sql.exec<Row>("SELECT * FROM trials WHERE key_sha256 = ?", input.keySha256).toArray()[0];
     if (!prior) {
       const trial = this.insert(input.keySha256, now, input.limitMs, input.windowMs);
