@@ -99,7 +99,10 @@ async function draw(messages: Message[], missing: string[] = [], extra: Helper[]
 const quietRows = () => [...document.querySelectorAll("[data-quiet-line], [data-team-block], [data-failed-results]")];
 const blocks = () => [...document.querySelectorAll("[data-team-block]")].map((block) => ({
   heading: block.querySelector("[data-team-heading]")!.textContent,
-  rows: [...block.querySelectorAll("[data-team-name]")].map((name) => `${name.textContent}: ${name.parentElement!.querySelector("[data-team-state]")!.textContent}`),
+  rows: [...block.querySelectorAll("[data-team-name]")].map((name) => {
+    const state = name.parentElement!.querySelector("[data-team-state]")?.textContent;
+    return state ? `${name.textContent}: ${state}` : name.textContent;
+  }),
 }));
 
 beforeAll(() => {
@@ -122,9 +125,16 @@ describe("a turn's hand-outs as one team block", () => {
     await draw(morning());
     expect(quietRows()).toHaveLength(2);
     expect(blocks()).toEqual([
-      { heading: "Asked 5 dogs · 3 done", rows: ["Acorn: Working", "Birch: Done", "Cedar: Done", "Dune: Working", "Elm: Done"] },
+      { heading: "Asked 5 dogs · 3 done", rows: ["Acorn", "Birch: Done", "Cedar: Done", "Dune", "Elm: Done"] },
       { heading: "Asked 1 dog · 1 done", rows: ["Fir: Done"] },
     ]);
+  });
+
+  it("names a dog that is still on its ask without saying it is working, and still says when one needs you", async () => {
+    await draw(morning());
+    const block = document.querySelector("[data-team-block]")!;
+    expect(block.textContent).not.toMatch(/Working|Waiting its turn|Sent/);
+    expect(block.querySelector('[data-team-row="Working"] button')!.getAttribute("aria-label")).not.toContain("Working");
   });
 
   it("gives a late failure its own row at the bottom and says it on the helper's row too", async () => {
@@ -170,7 +180,7 @@ describe("a turn's hand-outs as one team block", () => {
         ...(order === "before" ? [failed(START + 10_000), ...good] : [...good, failed(START + 26_000)]),
         said("asked", START + 30_000, "One has it."),
       ]);
-      expect(blocks()).toEqual([{ heading: "Asked 1 dog", rows: ["Acorn: Working"] }]);
+      expect(blocks()).toEqual([{ heading: "Asked 1 dog", rows: ["Acorn"] }]);
       const line = document.querySelector("[data-failed-send]");
       expect(line?.textContent).toBe("Couldn't reach Cedar");
       expect(document.querySelector("[data-team-block]")!.textContent).not.toContain("Cedar");
@@ -271,7 +281,7 @@ describe("a turn's hand-outs as one team block", () => {
     await draw(settled);
     expect(blocks()[0]).toEqual({
       heading: "Asked 5 dogs · 2 done",
-      rows: ["Birch: Stopped without finishing", "Dune: Stopped without finishing", "Acorn: Working", "Cedar: Done", "Elm: Done"],
+      rows: ["Birch: Stopped without finishing", "Dune: Stopped without finishing", "Acorn", "Cedar: Done", "Elm: Done"],
     });
   });
 

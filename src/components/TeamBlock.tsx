@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { currentDogName } from "@/lib/dog-refs";
 import { openExchange } from "@/lib/exchange-view";
 import { TriangleAlert } from "lucide-react";
-import { needsFirst, teamHeading, teamRows, unreachedNames, type FailedSendItem, type TeamItem, type TeamRow, type TeamState } from "@/lib/team-block";
+import { needsFirst, shownTeamState, teamHeading, teamRows, unreachedNames, type FailedSendItem, type TeamItem, type TeamRow, type TeamState } from "@/lib/team-block";
 import type { WireWaitingOn } from "../../shared/wire";
 import { BotAvatar } from "./Avatar";
 import { ExchangeThreadContext, QUIET_FACE_SIZE } from "./QuietLines";
@@ -55,7 +55,8 @@ function TeamRowLine({ row, bots }: { row: TeamRow; bots: readonly Bot[] }) {
   const bot = bots.find((candidate) => candidate.id === ask.withBotId);
   const name = currentDogName(bots, ask.withBotId, ask.withName);
   const target = ask.target;
-  const state = teamStateWords(row.state);
+  const shown = shownTeamState(row.state);
+  const state = shown ? teamStateWords(shown) : "";
   const group = target.kind === "group" ? groups.find((candidate) => candidate.id === target.groupId) : undefined;
   const lead = ask.message.from?.name ?? group?.memberIds.map((id) => currentDogName(bots, id, "")).find((member) => member && member !== name) ?? "";
   const opens = row.helperThread || target.kind === "dog" ? t("chat.team.open", { name })
@@ -75,13 +76,13 @@ function TeamRowLine({ row, bots }: { row: TeamRow; bots: readonly Bot[] }) {
         type="button"
         onClick={open}
         title={opens}
-        aria-label={`${name}: ${row.gist ? `${row.gist} · ` : ""}${state}`}
+        aria-label={[name, row.gist, state].filter(Boolean).join(" · ")}
         className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] leading-[18px] transition-colors hover:bg-raised-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none"
       >
         <BotAvatar bot={bot ?? { name, color: ask.withColor }} state="happy" size={QUIET_FACE_SIZE} motion="none" motionKey={0} animated={false} />
         <span data-team-name className="min-w-0 max-w-[45%] shrink-0 truncate text-ink">{name}</span>
         <span data-team-gist className="min-w-0 flex-1 truncate text-ink-tertiary">{row.gist}</span>
-        <span data-team-state={row.state} className={cn("shrink-0", row.state === "Needs you" ? "font-medium text-ink" : "text-ink-secondary")}>{state}</span>
+        {shown && <span data-team-state={shown} className={cn("shrink-0", shown === "Needs you" ? "font-medium text-ink" : "text-ink-secondary")}>{state}</span>}
       </button>
     </li>
   );

@@ -91,6 +91,12 @@ export const SETTLED: ReadonlySet<TeamState> = new Set<TeamState>([
   "Stopped when later.dog restarted", "Stopped without finishing", "Couldn't finish",
 ]);
 
+const UNDERWAY: ReadonlySet<TeamState> = new Set<TeamState>(["Sent", "Waiting its turn", "Working"]);
+
+export function shownTeamState(state: TeamState): TeamState | null {
+  return UNDERWAY.has(state) ? null : state;
+}
+
 function requestIdOf(message: Message): string | undefined {
   return message.handoffId ?? message.exchange?.id ?? message.roomRequest?.id;
 }
