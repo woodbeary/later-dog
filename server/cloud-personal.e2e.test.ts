@@ -564,8 +564,7 @@ it("work and its follow-up from the same conversation land in the teammate's one
   expect((await api("POST", `/api/bots/${before.lead.id}/interrupt`, { token: owner, body: { threadId: chat } })).status).toBe(200);
   await until(async () => ((await api("GET", "/api/bots", { token: owner })).body.bots as any[]).find((bot) => bot.id === before.lead.id)?.busy === false, "the lead to stop");
   const followUp = await send("Change of plan: keep it short.", "Keep the launch post under 100 words.");
-  expect(followUp).toMatchObject({ outcome: "queued", threadId: first.threadId });
-  expect(followUp.detail).toContain("sent to Writer's conversation");
+  expect(followUp).toMatchObject({ outcome: "injected", threadId: first.threadId, detail: "Writer got this in the turn it is running now; its reply comes back to you" });
   expect(await writerTasks()).toHaveLength(opened);
   await settleAll(owner);
 }, 60_000);
