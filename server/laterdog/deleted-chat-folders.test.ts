@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { diskLadder } from "./disk-ladder.ts";
+import { budgetUpkeep } from "./budget-upkeep.ts";
+import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
+import { rebuildableSteps } from "./disk-ladder.ts";
 import { DELETED_FOLDER_KEEP_MS, STORED_AWAY_MARKER, removeDeletedChatFolders, setAsideChatFolders, startDeletedChatFolders } from "./deleted-chat-folders.ts";
 
 function home() {
@@ -65,22 +67,27 @@ describe("a deleted chat's work folder", () => {
     expect(lines).toHaveLength(1);
   });
 
-  it("goes first when the disk reaches the emergency step", () => {
+  it("is kept its week while the home is tight, and goes when the home is full", async () => {
     const { workspaces, aside, work } = home();
     work("dog-a", "chat-1");
-    setAsideChatFolders("chat-1", workspaces, aside, Date.now());
-    const lines: string[] = [];
-    const ladder = diskLadder({
-      disk: () => ({ totalBytes: 100, freeBytes: 2 }),
+    const now = 5_000_000;
+    setAsideChatFolders("chat-1", workspaces, aside, now - 60_000);
+    const steps = rebuildableSteps({
       chats: () => [],
       live: () => [],
       sweepTemp: () => ({ removed: [], freed: 0 }),
       pruneCaches: () => 0,
-      dropDeleted: () => removeDeletedChatFolders(aside, Date.now(), 0).freed,
-      log: (line) => lines.push(line),
+      dropDeleted: (keepMs, at) => removeDeletedChatFolders(aside, at, keepMs).freed,
     });
-    ladder.climb();
+    const GB = 1024 ** 3;
+    const spaceAt = (freeBytes: number) => () => spaceFrom({ at: now, disk: { totalBytes: 20 * GB, freeBytes }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
+    const lines: string[] = [];
+    const tight = await budgetUpkeep({ space: spaceAt(3 * GB), steps, now: () => now, log: (line) => lines.push(line) }, "tight");
+    expect(tight.level).toBe("tight");
+    expect(readdirSync(join(aside, "dog-a"))).toHaveLength(1);
+    const full = await budgetUpkeep({ space: spaceAt(GB), steps, now: () => now, log: (line) => lines.push(line) }, "full");
+    expect(full.level).toBe("full");
     expect(readdirSync(aside)).toEqual([]);
-    expect(lines.join("\n")).toMatch(/removed deleted chats' folders/);
+    expect(lines.join("\n")).toMatch(/deleted chats \d+ MB/);
   });
 });

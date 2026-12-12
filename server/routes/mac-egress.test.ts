@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import { resolveRequestAuth } from "../request-auth.ts";
 import { SessionRegistry } from "../sessions.ts";
-import { createMacEgressTunnel } from "./mac-egress.ts";
+import { createMacEgressTunnel, isMacEgressTunnelPath } from "./mac-egress.ts";
 import { dispatchRoutes, PASS, type RouteHandler } from "./table.ts";
 import { attachUpgrades, type PendingUpgrade, type UpgradeOwner } from "./upgrades.ts";
 
@@ -137,6 +137,12 @@ describe("the Mac's internet tunnel into a Cloud home", () => {
     expect((await upgrade()).status).toBe(404);
     expect(await plain("GET")).toBe(404);
     expect(accepted).toEqual([]);
+  });
+
+  it("names its tunnel paths, not the egress switch, so a long-lived tunnel never holds workspace maintenance", () => {
+    expect(isMacEgressTunnelPath(`/api/egress/mac/${GRANT}`)).toBe(true);
+    expect(isMacEgressTunnelPath("/api/egress")).toBe(false);
+    expect(isMacEgressTunnelPath("/api/shared-computers/x/poll")).toBe(false);
   });
 
   it("drops new tunnels once the home is stopping", async () => {

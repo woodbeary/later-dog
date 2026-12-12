@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { claudeProjectSlug } from "./engine-placement.ts";
-import { carryClaudeSession } from "./session-carry.ts";
+import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
+import { CarryRefused, carryClaudeSession, carryRefusedNotice, carryRoom } from "./session-carry.ts";
 
 const SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const dirs: string[] = [];
@@ -59,6 +60,45 @@ describe("carrying a Claude session to another Claude account", () => {
     expect(carryClaudeSession({ sessionId: SESSION, cwd, fromConfigDir: from, toConfigDir: to })).toBeUndefined();
     expect(readFileSync(join(outside, `${SESSION}.jsonl`), "utf8")).toBe("unrelated");
     expect(readFileSync(join(project, `${SESSION}.jsonl`), "utf8")).toContain("whole history");
+  });
+
+  it("asks for room with the whole copy's size first and copies nothing when the home has none, leaving the source in place", () => {
+    const { cwd, from, to, project, toProject } = accounts();
+    const asked: number[] = [];
+    const refuse = (bytes: number) => { asked.push(bytes); return "the session copy needs 1 MB and the home's work space has 0 KB left"; };
+    expect(() => carryClaudeSession({ sessionId: SESSION, cwd, fromConfigDir: from, toConfigDir: to, room: refuse })).toThrow(CarryRefused);
+    const whole = "{\"type\":\"user\",\"message\":\"the whole history\"}\n".length + "{}\n".length + "before".length;
+    expect(asked).toEqual([whole]);
+    expect(existsSync(join(toProject, `${SESSION}.jsonl`))).toBe(false);
+    expect(existsSync(join(to, "file-history", SESSION))).toBe(false);
+    expect(readFileSync(join(project, `${SESSION}.jsonl`), "utf8")).toContain("the whole history");
+    expect(carryClaudeSession({ sessionId: SESSION, cwd, fromConfigDir: from, toConfigDir: to, room: () => null })?.sessionId).toBe(SESSION);
+    expect(readFileSync(join(project, `${SESSION}.jsonl`), "utf8")).toContain("the whole history");
+  });
+
+  it("copies nothing to a full home with no room for the copy and says so in plain words, and copies a session that fits the work space left, even at a full home", () => {
+    const { cwd, from, to, project, toProject } = accounts();
+    const GB = 1024 ** 3;
+    const MB = 1024 ** 2;
+    const homeWith = (allowance: number) => spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: 1024 * MB + allowance }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
+    const full = homeWith(100 * MB);
+    const spent = homeWith(0);
+    expect(full.level).toBe("full");
+    expect(spent.level).toBe("full");
+    expect(carryRoom(spent)(1)).toBe("the home's disk is full");
+    expect(carryRoom(full)(200 * MB)).toBe("the home's disk is full");
+    expect(carryRoom(full)(MB)).toBeNull();
+    expect(carryRoom(homeWith(300 * MB))(400 * MB)).toBe("the session copy needs 400 MB and the home's work space has 300 MB left");
+    expect(carryRoom(homeWith(300 * MB))(MB)).toBeNull();
+    expect(carryRoom(null)(50 * GB)).toBeNull();
+    let thrown: unknown;
+    try { carryClaudeSession({ sessionId: SESSION, cwd, fromConfigDir: from, toConfigDir: to, room: carryRoom(spent) }); } catch (error) { thrown = error; }
+    expect(thrown).toBeInstanceOf(CarryRefused);
+    expect(carryRefusedNotice((thrown as CarryRefused).message)).toBe("The home's disk is full, so this chat's session was not copied to the account it moved to; the dog picks up from the chat's messages instead.");
+    expect(existsSync(join(toProject, `${SESSION}.jsonl`))).toBe(false);
+    expect(carryClaudeSession({ sessionId: SESSION, cwd, fromConfigDir: from, toConfigDir: to, room: carryRoom(full) })?.sessionId).toBe(SESSION);
+    expect(readFileSync(join(toProject, `${SESSION}.jsonl`), "utf8")).toContain("the whole history");
+    expect(readFileSync(join(project, `${SESSION}.jsonl`), "utf8")).toContain("the whole history");
   });
 
   it("replaces an older copy on the account it goes back to with the newer history", () => {

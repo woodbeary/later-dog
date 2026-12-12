@@ -31,7 +31,8 @@ import {
   resolveAntigravityReleaseAsset,
   type AntigravityReleaseAsset,
 } from "./antigravity-release.ts";
-import { installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { antigravityRoomRefusal, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { IMAGE_BYTES, spaceFrom } from "../laterdog/disk-budget.ts";
 import * as antigravityTemp from "./antigravity-temp.ts";
 import { VERIFICATION_TEMP_KEY, antigravityTempDir, sweepAntigravityTemp } from "./antigravity-temp.ts";
 import {
@@ -60,6 +61,26 @@ function fakeRuntime(startupDelayMs = 0): { directory: string; executable: strin
   }
   return { directory, executable, harness };
 }
+
+function pinnedRelease(): { archive: Buffer; asset: AntigravityReleaseAsset } {
+  const archive = Buffer.from(
+    "UEsDBBQAAAAIAMaAI13ihkXDEwAAABEAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyU1bUT8rM0y/O4EqtyCxRMOACAFBLAwQUAAAACADGgCNd4oZFwxMAAAARAAAAFQAAAGxvY2FsaGFybmVzc19leHRlcm5hbFNW1E/KzNMvzuBKrcgsUTDgAgBQSwECFAMUAAAACADGgCNd4oZFwxMAAAARAAAAEgAAAAAAAAAAAAAAgAEAAAAAYWd5X2FjcF9zZXJ2ZXIucGFyUEsBAhQDFAAAAAgAxoAjXeKGRcMTAAAAEQAAABUAAAAAAAAAAAAAAIABQwAAAGxvY2FsaGFybmVzc19leHRlcm5hbFBLBQYAAAAAAgACAIMAAACJAAAAAAA=",
+    "base64",
+  );
+  return {
+    archive,
+    asset: {
+      version: "test-release",
+      url: "https://dl.google.com/test-antigravity.zip",
+      sha256: "ebefcc10b5101013da6d0cb2a101ca644015377ee0f9ec5cf4efec7d9dfb7442",
+      archiveBytes: archive.length,
+      executable: { name: "agy_acp_server.par", bytes: 17 },
+      harness: { name: "localharness_external", bytes: 17 },
+    },
+  };
+}
+
+const runtimeVersions = (baseDir: string) => join(baseDir, "tools", "antigravity-acp", `${process.platform}-${process.arch}`, "versions");
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -483,23 +504,12 @@ describe("official Antigravity runtime", () => {
   it("coalesces, verifies, extracts, and reuses a pinned download without touching another install", async () => {
     const baseDir = mkdtempSync(join(tmpdir(), "laterdog-antigravity-install-"));
     scratch.push(baseDir);
-    const versions = join(baseDir, "tools", "antigravity-acp", `${process.platform}-${process.arch}`, "versions");
+    const versions = runtimeVersions(baseDir);
     const otherStaging = join(versions, ".install-other-active", "runtime");
     mkdirSync(otherStaging, { recursive: true });
     const otherFile = join(otherStaging, "agy_acp_server.exe");
     writeFileSync(otherFile, "another app process is still installing");
-    const archive = Buffer.from(
-      "UEsDBBQAAAAIAMaAI13ihkXDEwAAABEAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyU1bUT8rM0y/O4EqtyCxRMOACAFBLAwQUAAAACADGgCNd4oZFwxMAAAARAAAAFQAAAGxvY2FsaGFybmVzc19leHRlcm5hbFNW1E/KzNMvzuBKrcgsUTDgAgBQSwECFAMUAAAACADGgCNd4oZFwxMAAAARAAAAEgAAAAAAAAAAAAAAgAEAAAAAYWd5X2FjcF9zZXJ2ZXIucGFyUEsBAhQDFAAAAAgAxoAjXeKGRcMTAAAAEQAAABUAAAAAAAAAAAAAAIABQwAAAGxvY2FsaGFybmVzc19leHRlcm5hbFBLBQYAAAAAAgACAIMAAACJAAAAAAA=",
-      "base64",
-    );
-    const asset: AntigravityReleaseAsset = {
-      version: "test-release",
-      url: "https://dl.google.com/test-antigravity.zip",
-      sha256: "ebefcc10b5101013da6d0cb2a101ca644015377ee0f9ec5cf4efec7d9dfb7442",
-      archiveBytes: archive.length,
-      executable: { name: "agy_acp_server.par", bytes: 17 },
-      harness: { name: "localharness_external", bytes: 17 },
-    };
+    const { archive, asset } = pinnedRelease();
     let fetches = 0;
     let validations = 0;
     const options = {
@@ -521,6 +531,89 @@ describe("official Antigravity runtime", () => {
     expect(validations).toBe(2);
     expect(readFileSync(otherFile, "utf8")).toBe("another app process is still installing");
     expect(readdirSync(versions).filter((name) => name.startsWith(".install-"))).toEqual([".install-other-active"]);
+  });
+
+  it("refuses to download on a home whose work space cannot hold the install, with a plain message", async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), "laterdog-antigravity-room-"));
+    scratch.push(baseDir);
+    const GB = 1024 ** 3;
+    const space = spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: 0.12 * 19.2 * GB }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
+    const asset: AntigravityReleaseAsset = {
+      ...pinnedRelease().asset,
+      archiveBytes: 682_000_000,
+      executable: { name: "agy_acp_server.par", bytes: 1_880_000_000 },
+      harness: { name: "localharness_external", bytes: 129_000_000 },
+    };
+    expect(antigravityRoomRefusal(null, asset)).toBeNull();
+    expect(antigravityRoomRefusal(spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: 0.5 * 19.2 * GB }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 }), asset)).toBeNull();
+    let fetches = 0;
+    await expect(installAntigravityRuntime({ baseDir, asset, space: () => space, fetchImpl: async () => { fetches += 1; return new Response(""); } }))
+      .rejects.toThrow(/^Antigravity needs 2\.5 GB of the home's work space to install and 1\.3 GB is left\. Free space in Storage, or run Antigravity on a cloud computer\.$/);
+    expect(fetches).toBe(0);
+    expect(readdirSync(runtimeVersions(baseDir))).toEqual([]);
+  });
+
+  it("refuses to install on a full home whatever the size, and installs once the home is below full", async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), "laterdog-antigravity-full-"));
+    scratch.push(baseDir);
+    const GB = 1024 ** 3;
+    const MB = 1024 ** 2;
+    const homeWith = (allowance: number) => spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: 1024 * MB + allowance }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
+    let space = homeWith(100 * MB);
+    expect(space.level).toBe("full");
+    const { archive, asset } = pinnedRelease();
+    let fetches = 0;
+    const options = {
+      baseDir,
+      asset,
+      space: () => space,
+      inUse: () => false,
+      fetchImpl: async () => { fetches += 1; return new Response(archive, { headers: { "content-length": String(archive.length) } }); },
+    };
+    await expect(installAntigravityRuntime(options))
+      .rejects.toThrow(/^The home's disk is full, so Antigravity can't be installed now\. Free space in Storage, or run Antigravity on a cloud computer\.$/);
+    expect(fetches).toBe(0);
+    expect(readdirSync(runtimeVersions(baseDir))).toEqual([]);
+    space = homeWith(300 * MB);
+    expect(space.level).toBe("tight");
+    const installed = await installAntigravityRuntime(options);
+    expect(fetches).toBe(1);
+    expect(installed.executablePath.startsWith(join(runtimeVersions(baseDir), asset.sha256))).toBe(true);
+  });
+
+  it("removes the other versions once an install completes, keeping one still running and installs in progress", async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), "laterdog-antigravity-versions-"));
+    scratch.push(baseDir);
+    const versions = runtimeVersions(baseDir);
+    for (const name of ["old-idle", "old-running", ".install-other-active"]) {
+      mkdirSync(join(versions, name), { recursive: true });
+      writeFileSync(join(versions, name, "agy_acp_server.par"), "older runtime");
+    }
+    const { archive, asset } = pinnedRelease();
+    const asked: string[] = [];
+    const options = {
+      baseDir,
+      asset,
+      fetchImpl: async () => new Response(archive, { headers: { "content-length": String(archive.length) } }),
+      inUse: (path: string) => { asked.push(path); return path.endsWith("old-running"); },
+    };
+    await installAntigravityRuntime(options);
+    expect(readdirSync(versions).sort()).toEqual([".install-other-active", asset.sha256, "old-running"].sort());
+    expect(asked.sort()).toEqual([join(versions, "old-idle"), join(versions, "old-running")]);
+    mkdirSync(join(versions, "old-again"));
+    await installAntigravityRuntime(options);
+    expect(readdirSync(versions).sort()).toEqual([".install-other-active", asset.sha256, "old-running"].sort());
+  });
+
+  it("keeps every other version on a computer that is not a Cloud home", async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), "laterdog-antigravity-mac-"));
+    scratch.push(baseDir);
+    const versions = runtimeVersions(baseDir);
+    mkdirSync(join(versions, "older"), { recursive: true });
+    vi.stubEnv("LATERDOG_CLOUD_ROLE", "");
+    const { archive, asset } = pinnedRelease();
+    await installAntigravityRuntime({ baseDir, asset, fetchImpl: async () => new Response(archive, { headers: { "content-length": String(archive.length) } }) });
+    expect(readdirSync(versions).sort()).toEqual([asset.sha256, "older"].sort());
   });
 
   it("isolates profiles by instance and strips ambient Google credentials", async () => {

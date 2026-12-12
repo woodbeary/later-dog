@@ -4,11 +4,11 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createArchiver, serveArchive } from "../runtime/archive.mjs";
 import {
-  CALM_SWEEP, FIRST_SWEEP_MS, LEAST_IDLE_MS, PLENTY_FREE_BYTES, PRESSURE_SWEEPS, ROOM_KEPT_FREE_BYTES, SAVE_COPY_RESERVE_BYTES, STEADY_WINDOW_MS, SWEEP_CHECK_MS, archiveSweep, pressureRung,
-  roomFor, roomToRestore, savesHold, startArchiveSweeps, steadyDisk,
-  diskPressure, pressureLine,
+  CALM_SWEEP, FIRST_SWEEP_MS, FULL_SWEEP, LEAST_IDLE_MS, LEAST_PASS_BYTES, SWEEP_CHECK_MS, archiveMoveSteps, archiveScanThenSweep, archiveSweep,
+  roomFor, roomToRestore, startArchiveSweeps,
 } from "../../../../server/laterdog/archive-pressure.ts";
-import { DISK_RUNGS } from "../../../../server/laterdog/disk-ladder.ts";
+import { planFor } from "../../../../server/laterdog/budget-upkeep.ts";
+import { createHomeSpace, IMAGE_BYTES, spaceFrom, spaceLine, upkeepNeedBytes, type HomeSpace } from "../../../../server/laterdog/disk-budget.ts";
 import { SAVE_STATUS_FRESH_MS, freshSaveStatus, readSaveStatus, savesForStorage, type SaveStatus } from "../../../../server/laterdog/save-status.ts";
 import {
   ARCHIVE_BATCH_BYTES, ARCHIVE_BATCH_PATHS, ARCHIVE_CALL_MAX_MS, ARCHIVE_CALL_MS, LogArchiveCoordinator, SWEEP_FAILURES_IN_A_ROW,
@@ -27,7 +27,8 @@ const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const disk = (freeShare: number) => ({ totalBytes: 20 * GB, freeBytes: Math.round(20 * GB * freeShare) });
+const spaceOf = (totalBytes: number, freeBytes: number, saveSliceBytes = 0, saveCopyBytes = 0): HomeSpace => spaceFrom({ at: 0, disk: { totalBytes, freeBytes }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes, saveCopyBytes, pendingRestoreBytes: 0 });
+const home = (freeGb: number) => spaceOf(19.2 * GB, freeGb * GB);
 const THREADS = ["thread-pressure-1", "thread-pressure-2", "thread-pressure-3", "thread-pressure-4"];
 const SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const SLUG = "-home-dog-work";
@@ -73,109 +74,112 @@ async function fixture(canRemove: () => Promise<boolean> = async () => true) {
 }
 const here = (root: string, path: string) => existsSync(join(root, path));
 
-it("at soft pressure moves logs of chats idle 4 hours and engine sessions idle 8 hours, up to 512 MB and 768 MB a pass", () => {
-  expect(archiveSweep(disk(0.2))).toMatchObject({ ageMs: 4 * HOUR, sessionAgeMs: 8 * HOUR, byteLimit: 512 * MB, sessionByteLimit: 768 * MB, threadLimit: 300 });
+it("while tight moves logs of chats idle half an hour and engine sessions idle an hour, as many bytes as the home is short of its goal", () => {
+  const tight = home(3);
+  expect(tight.level).toBe("tight");
+  expect(upkeepNeedBytes(tight)).toBeGreaterThan(LEAST_PASS_BYTES);
+  expect(archiveSweep(tight)).toMatchObject({ ageMs: 30 * MINUTE, sessionAgeMs: HOUR, byteLimit: upkeepNeedBytes(tight), sessionByteLimit: upkeepNeedBytes(tight), threadLimit: 1000, everyMs: MINUTE });
 });
 
-it("sweeps as it always did while the disk is calm, and harder at every lower rung", () => {
+it("sweeps as it always did while the home has room, harder when tight, and without limit when full", () => {
   expect(archiveSweep(null)).toBe(CALM_SWEEP);
-  expect(archiveSweep(disk(0.5))).toBe(CALM_SWEEP);
-  expect(archiveSweep(disk(0.3))).toBe(CALM_SWEEP);
+  expect(archiveSweep(home(10))).toBe(CALM_SWEEP);
+  expect(archiveSweep(home(5.5))).toBe(CALM_SWEEP);
   expect(CALM_SWEEP).toMatchObject({ ageMs: 24 * HOUR, sessionAgeMs: 72 * HOUR, byteLimit: 64 * MB, sessionByteLimit: 128 * MB, threadLimit: 100, everyMs: 5 * MINUTE });
-  expect(PRESSURE_SWEEPS.map((step) => DISK_RUNGS.find((rung) => rung.rung === step.from)!.name)).toEqual(["sweep", "move", "refuse", "floor"]);
-  const ladder = [CALM_SWEEP, archiveSweep(disk(0.2)), archiveSweep(disk(0.14)), archiveSweep(disk(0.08)), archiveSweep(disk(0.02))];
-  expect(new Set(ladder).size).toBe(5);
+  const ladder = [CALM_SWEEP, archiveSweep(home(3)), archiveSweep(home(1))];
+  expect(ladder[2]).toBe(FULL_SWEEP);
+  expect(new Set(ladder).size).toBe(3);
   for (let at = 1; at < ladder.length; at++) {
     const [milder, harder] = [ladder[at - 1]!, ladder[at]!];
-    expect(harder.ageMs, `age at step ${at}`).toBeLessThan(milder.ageMs);
-    expect(harder.sessionAgeMs, `session age at step ${at}`).toBeLessThan(milder.sessionAgeMs);
+    expect(harder.ageMs, `age at step ${at}`).toBeLessThanOrEqual(milder.ageMs);
+    expect(harder.sessionAgeMs, `session age at step ${at}`).toBeLessThanOrEqual(milder.sessionAgeMs);
     expect(harder.byteLimit, `bytes at step ${at}`).toBeGreaterThan(milder.byteLimit);
     expect(harder.sessionByteLimit, `session bytes at step ${at}`).toBeGreaterThan(milder.sessionByteLimit);
     expect(harder.threadLimit, `threads at step ${at}`).toBeGreaterThan(milder.threadLimit);
     expect(harder.everyMs, `pace at step ${at}`).toBeLessThanOrEqual(milder.everyMs);
     expect(harder.quietMs, `quiet at step ${at}`).toBeLessThanOrEqual(milder.quietMs);
   }
-  expect(archiveSweep({ totalBytes: 19.2 * GB, freeBytes: 2.7 * GB })).toBe(ladder[2]);
-  expect(archiveSweep({ totalBytes: 19.2 * GB, freeBytes: 0.3 * GB })).toMatchObject({ ageMs: LEAST_IDLE_MS, sessionAgeMs: HOUR, byteLimit: Infinity, sessionByteLimit: Infinity });
+  expect(FULL_SWEEP).toMatchObject({ ageMs: LEAST_IDLE_MS, sessionAgeMs: HOUR, byteLimit: Infinity, sessionByteLimit: Infinity });
 });
 
-it("never takes what a chat used in the last half hour, however full the disk is", () => {
+it("never takes what a chat used in the last half hour, however full the home is", () => {
   expect(LEAST_IDLE_MS).toBe(30 * MINUTE);
-  for (const sweep of [CALM_SWEEP, ...PRESSURE_SWEEPS.map((step) => step.sweep)]) {
+  for (const sweep of [CALM_SWEEP, archiveSweep(home(3)), FULL_SWEEP]) {
     expect(sweep.ageMs).toBeGreaterThanOrEqual(LEAST_IDLE_MS);
     expect(sweep.sessionAgeMs).toBeGreaterThanOrEqual(LEAST_IDLE_MS);
   }
-  expect(archiveSweep({ totalBytes: 19.2 * GB, freeBytes: 0 })).toMatchObject({ ageMs: LEAST_IDLE_MS, sessionAgeMs: HOUR });
+  expect(archiveSweep(home(0))).toMatchObject({ ageMs: LEAST_IDLE_MS, sessionAgeMs: HOUR });
 });
 
-it("says there is room to bring files back while a quarter of a gigabyte stays free, whatever the size of the disk", () => {
-  expect(ROOM_KEPT_FREE_BYTES).toBe(256 * MB);
+it("says there is room to bring files back while the restore slice of the reserve covers them, whatever the size of the disk", () => {
   expect(roomToRestore(null)).toBe(true);
-  expect(roomToRestore(disk(0.5))).toBe(true);
-  expect(roomToRestore({ totalBytes: 19.2 * GB, freeBytes: 0.3 * GB })).toBe(true);
-  expect(roomToRestore({ totalBytes: 19.2 * GB, freeBytes: 0.2 * GB })).toBe(false);
-  expect(roomToRestore({ totalBytes: 228 * GB, freeBytes: 11 * GB })).toBe(true);
-  expect(roomFor({ totalBytes: 19.2 * GB, freeBytes: 3 * GB }, 2.5 * GB)).toBe(true);
-  expect(roomFor({ totalBytes: 19.2 * GB, freeBytes: 3 * GB }, 2.8 * GB)).toBe(false);
+  expect(roomToRestore(home(10))).toBe(true);
+  expect(roomToRestore(home(0.6))).toBe(true);
+  expect(roomToRestore(home(0.4))).toBe(false);
+  expect(roomToRestore(spaceOf(228 * GB, 11 * GB))).toBe(true);
+  expect(roomFor(home(3), 2.4 * GB)).toBe(true);
+  expect(roomFor(home(3), 2.6 * GB)).toBe(false);
 });
 
-it("treats a disk with plenty of free space as calm however small its free share is", () => {
-  const large = { totalBytes: 228 * GB, freeBytes: 11.6 * GB };
-  expect(pressureRung(large)).toBe(0);
-  expect(archiveSweep(large)).toBe(CALM_SWEEP);
-  expect(pressureRung({ totalBytes: 228 * GB, freeBytes: PLENTY_FREE_BYTES - 1 })).toBeGreaterThan(0);
-  expect(archiveSweep({ totalBytes: 19.2 * GB, freeBytes: 4.5 * GB })).not.toBe(CALM_SWEEP);
-  expect(archiveSweep({ totalBytes: 19.2 * GB, freeBytes: 6 * GB })).toBe(CALM_SWEEP);
-});
-
-it("counts the copy a save makes of the largest database, and its reserve, as space the home cannot use", () => {
-  const root = scratch();
-  expect(savesHold(root)).toBe(0);
-  expect(savesHold(join(root, "missing"))).toBe(0);
-  writeFileSync(join(root, "messages.db"), Buffer.alloc(3000));
-  writeFileSync(join(root, "messages.db-wal"), Buffer.alloc(500));
-  writeFileSync(join(root, "small.sqlite"), Buffer.alloc(100));
-  writeFileSync(join(root, "notes.txt"), Buffer.alloc(9000));
-  mkdirSync(join(root, "folder.db"));
-  expect(savesHold(root)).toBe(3500 + SAVE_COPY_RESERVE_BYTES);
+it("judges a large home by its own allowance: a small share left is tight, and a pass moves only what it is short of", () => {
+  const large = spaceOf(228 * GB, 11.6 * GB);
+  expect(large.level).toBe("tight");
+  expect(archiveSweep(large).byteLimit).toBe(upkeepNeedBytes(large));
+  expect(spaceOf(228 * GB, 80 * GB).level).toBe("room");
+  expect(archiveSweep(spaceOf(228 * GB, 80 * GB))).toBe(CALM_SWEEP);
 });
 
 function saveStatus(fields: Partial<SaveStatus> = {}): SaveStatus {
   return { version: 1, state: "saved", final: false, startedAt: 1_000, updatedAt: 2_000, endedAt: 2_000, durationMs: 1_000, heldOnDiskBytes: 0, heldInMemoryBytes: 1_070 * MB, copies: [], ...fields };
 }
 
-it("holds only the reserve while the last save, recent, copied its databases to memory", () => {
-  const root = scratch();
-  writeFileSync(join(root, "messages.db"), Buffer.alloc(3000));
-  writeFileSync(join(root, "messages.db-wal"), Buffer.alloc(500));
-  const now = 2_000 + SAVE_STATUS_FRESH_MS;
-  expect(savesHold(root, saveStatus(), now)).toBe(SAVE_COPY_RESERVE_BYTES);
-  expect(savesHold(root, saveStatus({ state: "saving", heldOnDiskBytes: 0 }), now)).toBe(SAVE_COPY_RESERVE_BYTES);
-  expect(savesHold(join(root, "missing"), saveStatus(), now)).toBe(SAVE_COPY_RESERVE_BYTES);
+function homeReading(status: () => SaveStatus | null, free: () => number, now: () => number = () => 2_000) {
+  return createHomeSpace({ dataDir: "/nowhere", disk: () => ({ totalBytes: 19.2 * GB, freeBytes: free() }), saveStatus: status, systemBytes: () => IMAGE_BYTES, ownBytes: () => 0, now });
+}
+
+it("reserves what the last save copied to disk and credits a save still copying, so the reading holds through the save", () => {
+  let status: SaveStatus | null = saveStatus({ heldOnDiskBytes: 567 * MB });
+  let free = 6 * GB;
+  const reading = homeReading(() => status, () => free);
+  const calm = reading.read()!;
+  expect(calm.reserve.saveBytes).toBe(567 * MB);
+  status = saveStatus({ state: "saving", copying: "messages.db", heldOnDiskBytes: 567 * MB });
+  free = 6 * GB - 567 * MB;
+  const saving = reading.read()!;
+  expect(saving.saveCopyBytes).toBe(567 * MB);
+  expect(saving.allowanceLeft).toBe(calm.allowanceLeft);
+  expect(saving.level).toBe(calm.level);
+  expect(archiveSweep(saving)).toBe(archiveSweep(calm));
+  expect(roomToRestore(saving)).toBe(roomToRestore(calm));
 });
 
-it("holds what a recent save copied to disk, including a save still copying", () => {
-  const root = scratch();
-  writeFileSync(join(root, "messages.db"), Buffer.alloc(3000));
-  expect(savesHold(root, saveStatus({ heldOnDiskBytes: 567 * MB }), 2_000)).toBe(567 * MB + SAVE_COPY_RESERVE_BYTES);
-  expect(savesHold(root, saveStatus({ state: "saving", copying: "messages.db", heldOnDiskBytes: 1_070 * MB }), 2_000)).toBe(1_070 * MB + SAVE_COPY_RESERVE_BYTES);
+it("holds no save slice while the last save copied its databases to memory", () => {
+  const reading = homeReading(() => saveStatus(), () => 6 * GB);
+  expect(reading.read()!.reserve.saveBytes).toBe(0);
+  expect(homeReading(() => saveStatus({ state: "saving", heldOnDiskBytes: 0 }), () => 6 * GB).read()!.saveCopyBytes).toBe(0);
 });
 
-it("falls back to the largest database when the save status is missing, stale, failed, from the future or unreadable", () => {
+it("keeps the last save's slice through a failed save, a long save and a status that goes quiet, and holds none before any readable status", () => {
+  let status: SaveStatus | null = saveStatus({ heldOnDiskBytes: 567 * MB });
+  let clock = 2_000;
+  const reading = homeReading(() => status, () => 6 * GB, () => clock);
+  const saved = reading.read()!;
+  expect(saved.reserve.saveBytes).toBe(567 * MB);
+  status = saveStatus({ state: "failed", heldOnDiskBytes: 0 });
+  expect(reading.read()!.reserve.saveBytes).toBe(567 * MB);
+  status = saveStatus({ state: "saving", heldOnDiskBytes: 0 });
+  clock = 2_000 + SAVE_STATUS_FRESH_MS + 1;
+  expect(reading.read()!.reserve.saveBytes).toBe(567 * MB);
+  status = null;
+  expect(reading.read()!).toMatchObject({ allowanceLeft: saved.allowanceLeft, level: saved.level });
+  expect(homeReading(() => null, () => 6 * GB).read()!.reserve.saveBytes).toBe(0);
   const root = scratch();
-  writeFileSync(join(root, "messages.db"), Buffer.alloc(3000));
-  writeFileSync(join(root, "messages.db-wal"), Buffer.alloc(500));
-  const today = 3500 + SAVE_COPY_RESERVE_BYTES;
-  expect(savesHold(root, null, 2_000)).toBe(today);
-  expect(savesHold(root, saveStatus(), 2_000 + SAVE_STATUS_FRESH_MS + 1)).toBe(today);
-  expect(savesHold(root, saveStatus({ state: "failed" }), 2_000)).toBe(today);
-  expect(savesHold(root, saveStatus({ updatedAt: 2_000 + SAVE_STATUS_FRESH_MS + 1 }), 0)).toBe(today);
   const file = join(root, "save-status.json");
   expect(readSaveStatus(file)).toBeNull();
   for (const body of ["not json", "{}", JSON.stringify({ ...saveStatus(), version: 2 }), JSON.stringify({ ...saveStatus(), heldOnDiskBytes: -1 }), JSON.stringify({ ...saveStatus(), state: "done" }), JSON.stringify({ ...saveStatus(), copies: null })]) {
     writeFileSync(file, body);
     expect(readSaveStatus(file)).toBeNull();
-    expect(savesHold(root, readSaveStatus(file), 2_000)).toBe(today);
+    expect(homeReading(() => readSaveStatus(file), () => 6 * GB).read()!.reserve.saveBytes).toBe(0);
   }
   expect(freshSaveStatus(null)).toBe(false);
 });
@@ -187,26 +191,6 @@ it("shows the last save in the storage status, marked fresh or not", () => {
   writeFileSync(file, JSON.stringify(saveStatus()));
   expect(savesForStorage(file, 2_000)).toEqual({ ...saveStatus(), fresh: true });
   expect(savesForStorage(file, 2_000 + SAVE_STATUS_FRESH_MS + 1)).toMatchObject({ state: "saved", fresh: false });
-});
-
-it("reads the disk as it stands between saves: the most free space of the last minute and a half, less what saves hold", () => {
-  const MIB = 1024 ** 2;
-  let clock = 1_000_000;
-  let free = 2700 * MIB;
-  let held = 1200 * MIB;
-  const read = steadyDisk(() => ({ totalBytes: 19_200 * MIB, freeBytes: free }), () => held, { now: () => clock });
-  expect(read()).toEqual({ totalBytes: 19_200 * MIB, freeBytes: 1500 * MIB });
-  clock += 15_000;
-  free = 1800 * MIB;
-  expect(read()!.freeBytes).toBe(1500 * MIB);
-  clock += STEADY_WINDOW_MS;
-  expect(read()!.freeBytes).toBe(600 * MIB);
-  held = 5000 * MIB;
-  expect(read()!.freeBytes).toBe(0);
-  expect(steadyDisk(() => null)()).toBeNull();
-  expect(archiveSweep(steadyDisk(() => ({ totalBytes: 19_200 * MIB, freeBytes: 2700 * MIB }), () => 1230 * MIB)())).toBe(archiveSweep(disk(0.08)));
-  expect(roomToRestore(steadyDisk(() => ({ totalBytes: 19_200 * MIB, freeBytes: 2000 * MIB }), () => 1230 * MIB)())).toBe(true);
-  expect(roomToRestore(steadyDisk(() => ({ totalBytes: 19_200 * MIB, freeBytes: 1400 * MIB }), () => 1230 * MIB)())).toBe(false);
 });
 
 it("gives one archive call more time the more bytes it carries, up to a ceiling", () => {
@@ -244,11 +228,11 @@ it("archives younger logs and sessions only when the sweep it is given asks for 
   expect(here(f.root, eventsOf(THREADS[0]!))).toBe(true);
   expect(here(f.root, transcript(SESSION))).toBe(true);
   expect(f.reports).toEqual([]);
-  limits = { ...archiveSweep(disk(0.14)) };
+  limits = { ...archiveSweep(home(3)) };
   await coordinator.scan();
   expect(here(f.root, eventsOf(THREADS[0]!))).toBe(false);
   expect(here(f.root, transcript(SESSION))).toBe(false);
-  expect(f.reports[0]).toBe("now archiving logs idle 2 h and engine sessions idle 6 h");
+  expect(f.reports[0]).toBe("now archiving logs idle 30 min and engine sessions idle 1 h");
   expect(f.reports[1]).toMatch(/^archived 1 logs \/ 16 bytes and 1 engine session files \/ 16 bytes; free disk \d+ -> \d+ bytes$/);
   f.busy.add(THREADS[0]!);
   expect(await coordinator.beforeTurn(THREADS[0]!, () => true)).toBe(true);
@@ -257,13 +241,13 @@ it("archives younger logs and sessions only when the sweep it is given asks for 
   expect(readFileSync(join(f.root, transcript(SESSION)), "utf8")).toBe("eight hours old\n");
 });
 
-it("keeps a chat that worked minutes ago on a nearly full disk, and archives its log after half an hour idle and its session after an hour", async () => {
+it("keeps a chat that worked minutes ago on a full home, and archives its log after half an hour idle and its session after an hour", async () => {
   const f = await fixture();
   let clock = Date.now();
   f.cursors[THREADS[0]!] = { claude: SESSION };
   put(f.root, eventsOf(THREADS[0]!), "a turn ended three minutes ago\n", 3 * MINUTE);
   put(f.root, transcript(SESSION), "and so did its engine session\n", 3 * MINUTE);
-  const coordinator = f.coordinator({ now: () => clock, sweep: () => archiveSweep(disk(0.02)) });
+  const coordinator = f.coordinator({ now: () => clock, sweep: () => archiveSweep(home(0.5)) });
   await coordinator.scan();
   expect(here(f.root, eventsOf(THREADS[0]!))).toBe(true);
   expect(here(f.root, transcript(SESSION))).toBe(true);
@@ -280,15 +264,16 @@ it("keeps a chat that worked minutes ago on a nearly full disk, and archives its
   expect(here(f.root, transcript(SESSION))).toBe(false);
 });
 
-it("starts a turn at once on a home with two gigabytes free beside a one-gigabyte database, bringing the chat's archived log back", async () => {
+it("starts a turn at once on a full home with two gigabytes free beside a one-gigabyte save copy, bringing the chat's archived log back", async () => {
   const f = await fixture();
   put(f.root, eventsOf(THREADS[0]!), "archived while the chat was idle\n", 30 * HOUR);
   await f.coordinator().scan();
   expect(here(f.root, eventsOf(THREADS[0]!))).toBe(false);
   const GIB = 1024 ** 3;
-  const home = steadyDisk(() => ({ totalBytes: 17.91 * GIB, freeBytes: 2.02 * GIB }), () => 1.26 * GIB);
-  expect(archiveSweep(home())).toBe(PRESSURE_SWEEPS.at(-1)!.sweep);
-  const coordinator = f.coordinator({ room: () => roomToRestore(home()), sweep: () => archiveSweep(home()) });
+  const full = spaceOf(17.91 * GIB, 2.02 * GIB, 1.26 * GIB);
+  expect(full.level).toBe("full");
+  expect(archiveSweep(full)).toBe(FULL_SWEEP);
+  const coordinator = f.coordinator({ room: () => roomToRestore(full), sweep: () => archiveSweep(full) });
   f.busy.add(THREADS[0]!);
   expect(await coordinator.beforeTurn(THREADS[0]!, () => true)).toBe(true);
   await coordinator.logsSettled(THREADS[0]!);
@@ -426,12 +411,12 @@ it("starts a turn as before when the archive service cannot say what it holds", 
   expect(await f.coordinator({ bridge: older, room: () => false }).beforeTurn(THREADS[0]!, () => true)).toBe(true);
 });
 
-it("paces sweeps by the disk: a minute after start and every five while calm, within seconds and every half minute when nearly full", async () => {
+it("paces calm sweeps a minute after start and every five minutes, and leaves a short home's moves to upkeep", async () => {
   vi.useFakeTimers();
-  let free = 0.5;
+  let free = 10;
   const scans: number[] = [];
   const started = Date.now();
-  const stop = startArchiveSweeps({ scan: async () => { scans.push(Date.now() - started); }, disk: () => disk(free) });
+  const stop = startArchiveSweeps({ scan: async () => { scans.push(Date.now() - started); }, space: () => home(free) });
   await vi.advanceTimersByTimeAsync(FIRST_SWEEP_MS - 1);
   expect(scans).toEqual([]);
   await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
@@ -440,75 +425,71 @@ it("paces sweeps by the disk: a minute after start and every five while calm, wi
   expect(scans).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(2 * SWEEP_CHECK_MS);
   expect(scans).toHaveLength(2);
-  free = 0.02;
-  await vi.advanceTimersByTimeAsync(3 * SWEEP_CHECK_MS);
-  expect(scans).toHaveLength(4);
-  await vi.advanceTimersByTimeAsync(2 * MINUTE);
-  expect(scans).toHaveLength(8);
-  expect(scans.slice(1).map((at, index) => at - scans[index]!)).toEqual([5 * MINUTE, 30_000, 30_000, 30_000, 30_000, 30_000, 30_000]);
+  free = 0.5;
+  await vi.advanceTimersByTimeAsync(20 * MINUTE);
+  expect(scans).toHaveLength(2);
+  free = 10;
+  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
+  expect(scans).toHaveLength(3);
   stop();
   const before = scans.length;
   await vi.advanceTimersByTimeAsync(10 * MINUTE);
   expect(scans).toHaveLength(before);
 });
 
-it("sweeps within seconds of starting when the home wakes with a nearly full disk, never overlaps, and survives a failing sweep", async () => {
+it("never overlaps calm sweeps, survives a failing one, and stays out of the way while the home is full", async () => {
   vi.useFakeTimers();
   let running = 0;
   let most = 0;
   let scans = 0;
+  let free = 10;
   const warned: string[] = [];
   const stop = startArchiveSweeps({
-    disk: () => disk(0.01),
+    space: () => home(free),
     warn: (line) => warned.push(line),
     scan: async () => {
       scans += 1;
       running += 1;
       most = Math.max(most, running);
-      await new Promise((resolve) => setTimeout(resolve, 2 * MINUTE));
+      await new Promise((resolve) => setTimeout(resolve, 7 * MINUTE));
       running -= 1;
       if (scans === 1) throw new Error("fixture outage");
     },
   });
-  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
-  expect(scans).toBe(1);
-  await vi.advanceTimersByTimeAsync(10 * MINUTE);
+  await vi.advanceTimersByTimeAsync(30 * MINUTE);
   expect(most).toBe(1);
-  expect(scans).toBeGreaterThanOrEqual(3);
-  expect(warned.filter((line) => line.startsWith("[log archive]"))).toEqual(["[log archive] scan deferred"]);
-  expect(warned.filter((line) => line.includes("hard pressure"))).toHaveLength(1);
+  expect(scans).toBeGreaterThanOrEqual(2);
+  expect(warned).toEqual(["[log archive] scan deferred"]);
+  free = 0.5;
+  const before = scans;
+  await vi.advanceTimersByTimeAsync(30 * MINUTE);
+  expect(scans).toBe(before);
   stop();
 });
 
-it("watches the home disk at two levels: soft from 5 GB or a quarter free, hard from 2 GB or a tenth free", () => {
-  const home = (freeGb: number) => ({ totalBytes: 19.2 * GB, freeBytes: freeGb * GB });
-  expect(diskPressure(home(6.4))).toBe("ok");
-  expect(diskPressure(home(4.9))).toBe("soft");
-  expect(archiveSweep(home(4.9))).toBe(PRESSURE_SWEEPS[0]!.sweep);
-  expect(diskPressure(home(2.1))).toBe("soft");
-  expect(diskPressure(home(1.95))).toBe("hard");
-  expect(diskPressure({ totalBytes: 100 * GB, freeBytes: 9 * GB })).toBe("ok");
-  expect(diskPressure(null)).toBe("ok");
-  expect(pressureLine("hard", home(1.95))).toMatch(/hard pressure \(1\.9 GB free of 19\.2 GB\); heavy work on the home is refused/);
+it("names the home's level, what is left of the allowance and what later.dog keeps, in one line", () => {
+  expect(spaceLine(home(10))).toBe("laterdog home: work space room, 9.0 GB of 17.0 GB left (10.0 GB free of 19.2 GB, 1.0 GB kept for later.dog)");
+  expect(spaceLine(home(3))).toBe("laterdog home: work space tight, 2.0 GB of 17.0 GB left (3.0 GB free of 19.2 GB, 1.0 GB kept for later.dog)");
+  expect(spaceLine(home(0.5))).toBe("laterdog home: work space full, 0.0 GB of 17.0 GB left (0.5 GB free of 19.2 GB, 1.0 GB kept for later.dog)");
 });
 
-it("says once when the disk pressure changes and sweeps at once", async () => {
-  vi.useFakeTimers();
-  let free = 6.4;
-  let scans = 0;
+it("moves logs and sessions, then work folders, as upkeep steps that report the bytes they moved, each in its own try", async () => {
+  const f = await fixture();
+  f.cursors[THREADS[0]!] = { claude: SESSION };
+  put(f.root, eventsOf(THREADS[0]!), "x".repeat(1000), 30 * HOUR);
+  put(f.root, transcript(SESSION), "y".repeat(500), 100 * HOUR);
+  let swept = 0;
+  const folders = { sweep: async () => { swept += 1; return 4096; } };
+  const steps = archiveMoveSteps(f.coordinator(), folders);
+  expect(steps.map((step) => [step.name, step.area, step.kind])).toEqual([["logs and engine sessions to storage", "engine-sessions", "move"], ["work folders to storage", "dog-folders", "move"]]);
+  const plan = planFor(home(3), "tight", Date.now(), [], () => false);
+  expect(await steps[0]!.run(plan)).toBe(1500);
+  expect(await steps[1]!.run(plan)).toBe(4096);
   const warned: string[] = [];
-  const stop = startArchiveSweeps({ disk: () => ({ totalBytes: 19.2 * GB, freeBytes: free * GB }), warn: (line) => warned.push(line), scan: async () => { scans += 1; } });
-  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
-  expect(warned).toEqual([]);
-  const calm = scans;
-  free = 4.5;
-  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
-  expect(scans).toBe(calm + 1);
-  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS * 3);
-  expect(warned.filter((line) => line.includes("soft pressure"))).toHaveLength(1);
-  free = 7;
-  await vi.advanceTimersByTimeAsync(SWEEP_CHECK_MS);
-  expect(warned.at(-1)).toMatch(/pressure is over/);
-  stop();
-  vi.useRealTimers();
+  await archiveScanThenSweep({ scan: () => Promise.reject(new Error("fixture outage")) }, folders, (line) => warned.push(line));
+  expect(swept).toBe(2);
+  expect(warned).toEqual(["[log archive] scan deferred: fixture outage"]);
+  await archiveScanThenSweep(null, { sweep: () => Promise.reject(new Error("no storage")) }, (line) => warned.push(line));
+  expect(warned.at(-1)).toBe("[work folders] sweep deferred: no storage");
+  expect(archiveMoveSteps(null, null)).toEqual([]);
 });

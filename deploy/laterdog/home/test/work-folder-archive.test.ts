@@ -8,14 +8,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createArchiver, serveArchive } from "../runtime/archive.mjs";
-import { CALM_WORK_FOLDERS, LEAST_IDLE_MS, PRESSURE_WORK_FOLDERS, roomFor, workFolderSweep } from "../../../../server/laterdog/archive-pressure.ts";
-import { DISK_RUNGS } from "../../../../server/laterdog/disk-ladder.ts";
+import { CALM_WORK_FOLDERS, FULL_WORK_FOLDERS, LEAST_IDLE_MS, roomFor, workFolderSweep } from "../../../../server/laterdog/archive-pressure.ts";
+import { IMAGE_BYTES, spaceFrom, upkeepNeedBytes } from "../../../../server/laterdog/disk-budget.ts";
 import type { WorkspaceTask } from "../../../../server/laterdog/janitor.ts";
 import type { ProcessInfo } from "../../../../server/laterdog/process-reaper.ts";
 import { logArchiveBridge } from "../../../../server/laterdog/log-archive.ts";
 import {
-  MOVED_OUT_NOTE, RESTORING_PREFIX, WORK_FOLDER_PARTS, WORK_FOLDER_RECORDS, WorkFolderArchive, WorkFolderUnavailable, folderHeld, measureFolder, movedOutNote,
-  packArgs, roomNeeded, unpackArgs, type WorkFolderBridge, type WorkFolderDeps, type WorkFolderLimits,
+  LEAST_PIECE_BYTES, MOVED_OUT_NOTE, RESTORING_PREFIX, WORK_FOLDER_PARTS, WORK_FOLDER_RECORDS, WorkFolderArchive, WorkFolderUnavailable, folderHeld, measureFolder, movedOutNote,
+  packArgs, pieceBytes, roomNeeded, unpackArgs, type WorkFolderBridge, type WorkFolderDeps, type WorkFolderLimits,
 } from "../../../../server/laterdog/work-folder-archive.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -390,23 +390,77 @@ it("forgets the record of a chat whose folder is gone", async () => {
   expect(await archive.beforeTurn(BOT, THREAD)).toBe(true);
 });
 
-it("stores folders after two quiet weeks while the disk is calm, sooner at every lower rung, and never sooner than the least idle time", () => {
-  const disk = (freeShare: number) => ({ totalBytes: 20 * GB, freeBytes: Math.round(20 * GB * freeShare) });
+it("stores folders after two quiet weeks while the home has room, what it is short of after half an hour when tight, and everything idle half an hour when full", () => {
+  const space = (freeBytes: number) => spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
   expect(workFolderSweep(null)).toBe(CALM_WORK_FOLDERS);
-  expect(workFolderSweep(disk(0.4))).toBe(CALM_WORK_FOLDERS);
-  expect(CALM_WORK_FOLDERS).toMatchObject({ idleMs: 14 * DAY, minBytes: 5 * MB, minFiles: 200 });
-  expect(PRESSURE_WORK_FOLDERS.map((step) => DISK_RUNGS.find((rung) => rung.rung === step.from)!.name)).toEqual(["sweep", "move", "refuse", "floor"]);
-  expect(PRESSURE_WORK_FOLDERS.map((step) => step.sweep.idleMs)).toEqual([7 * DAY, 3 * DAY, 2 * DAY, DAY]);
-  const ladder = [CALM_WORK_FOLDERS, workFolderSweep(disk(0.2)), workFolderSweep(disk(0.14)), workFolderSweep(disk(0.08)), workFolderSweep(disk(0.02))];
-  expect(new Set(ladder).size).toBe(5);
-  for (let at = 1; at < ladder.length; at++) {
-    expect(ladder[at]!.idleMs, `idle at step ${at}`).toBeLessThan(ladder[at - 1]!.idleMs);
-    expect(ladder[at]!.idleMs, `idle at step ${at}`).toBeGreaterThanOrEqual(LEAST_IDLE_MS);
-    expect(ladder[at]!.byteLimit, `bytes at step ${at}`).toBeGreaterThan(ladder[at - 1]!.byteLimit);
-  }
+  expect(workFolderSweep(space(10 * GB))).toBe(CALM_WORK_FOLDERS);
+  expect(CALM_WORK_FOLDERS).toMatchObject({ idleMs: 14 * DAY, byteLimit: 256 * MB, minBytes: 5 * MB, minFiles: 200 });
+  const tight = space(3 * GB);
+  expect(tight.level).toBe("tight");
+  expect(workFolderSweep(tight)).toEqual({ idleMs: LEAST_IDLE_MS, byteLimit: upkeepNeedBytes(tight), minBytes: 5 * MB, minFiles: 200 });
+  expect(workFolderSweep(space(GB))).toBe(FULL_WORK_FOLDERS);
+  expect(FULL_WORK_FOLDERS).toMatchObject({ idleMs: LEAST_IDLE_MS, byteLimit: Infinity });
+  for (const sweep of [CALM_WORK_FOLDERS, workFolderSweep(tight), FULL_WORK_FOLDERS]) expect(sweep.idleMs).toBeGreaterThanOrEqual(LEAST_IDLE_MS);
   expect(roomFor(null, 5 * GB)).toBe(true);
-  expect(roomFor({ totalBytes: 19.2 * GB, freeBytes: 3 * GB }, 2.5 * GB)).toBe(true);
-  expect(roomFor({ totalBytes: 19.2 * GB, freeBytes: 3 * GB }, 2.9 * GB)).toBe(false);
+  expect(roomFor(space(3 * GB), 2.4 * GB)).toBe(true);
+  expect(roomFor(space(3 * GB), 2.6 * GB)).toBe(false);
+});
+
+it("sizes each upload piece to the free space, between a mebibyte and the part size", () => {
+  expect(pieceBytes(32 * MB, null)).toBe(32 * MB);
+  expect(pieceBytes(32 * MB, GB)).toBe(32 * MB);
+  expect(pieceBytes(32 * MB, 40 * MB)).toBe(10 * MB);
+  expect(pieceBytes(32 * MB, 0)).toBe(LEAST_PIECE_BYTES);
+  expect(pieceBytes(12 * 1024, 0)).toBe(12 * 1024);
+});
+
+it("writes each piece once and whole from memory, so a nearly full disk can still move a folder out", async () => {
+  const f = await fixture();
+  const dir = f.chat(THREAD);
+  project(dir);
+  put(join(dir, "assets/noise.bin"), Buffer.from(Array.from({ length: 3 * MB }, (_, at) => (at * 2654435761) >>> 24)));
+  const before = tree(dir);
+  const seen: Array<{ bytes: number; onDisk: number; others: number }> = [];
+  const bridge: WorkFolderBridge = { ...f.bridge, archive: async (paths, bytes) => {
+    const path = join(f.root, paths[0]!);
+    const folder = dirname(path);
+    seen.push({ bytes: bytes ?? 0, onDisk: lstatSync(path).size, others: readdirSync(folder).filter((name) => join(folder, name) !== path).length });
+    return f.bridge.archive(paths, bytes);
+  } };
+  const archive = f.archive({ bridge, partBytes: 2 * MB, freeBytes: async () => 2 * MB });
+  expect(await archive.sweep()).toBeGreaterThan(0);
+  expect(seen.length).toBeGreaterThanOrEqual(3);
+  for (const piece of seen) {
+    expect(piece.onDisk).toBe(piece.bytes);
+    expect(piece.bytes).toBeLessThanOrEqual(LEAST_PIECE_BYTES);
+    expect(piece.others).toBe(0);
+  }
+  expect(await archive.beforeTurn(BOT, THREAD)).toBe(true);
+  expect(tree(dir)).toEqual(before);
+});
+
+it("keeps every byte tar writes while the free space reading is slow, and never clears a folder for an empty archive", async () => {
+  const f = await fixture();
+  const dir = f.chat(THREAD);
+  project(dir);
+  const before = tree(dir);
+  const slowFree = async () => { await new Promise((resolve) => setTimeout(resolve, 300)); return null; };
+  const archive = f.archive({ freeBytes: slowFree });
+  expect(await archive.sweep()).toBeGreaterThan(0);
+  expect(archive.movedOut(BOT, THREAD)?.parts.length).toBeGreaterThan(0);
+  expect(await archive.beforeTurn(BOT, THREAD)).toBe(true);
+  expect(tree(dir)).toEqual(before);
+
+  const silent = join(f.root, "silent-tar");
+  put(silent, "#!/bin/sh\nexit 0\n", 0o755);
+  const other = f.chat(OTHER);
+  project(other);
+  const untouched = tree(other);
+  const empty = f.archive({ tar: silent });
+  expect(await empty.sweep()).toBe(0);
+  expect(tree(other)).toEqual(untouched);
+  expect(empty.movedOut(BOT, OTHER)).toBeNull();
+  expect(f.logs.at(-1)).toContain("tar wrote nothing");
 });
 
 it("writes a note a person or a dog can read in the folder's place", () => {

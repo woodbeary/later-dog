@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { archivable, createArchiver, serveArchive, sessionOf } from "../runtime/archive.mjs";
-import { LogArchiveCoordinator, SESSION_AGE_MS, archivedSessionOf, claudeSessionIds, findSessionFiles, logArchiveBridge, outsideSessionOwners, type CursorOwner } from "../../../../server/laterdog/log-archive.ts";
+import { LogArchiveCoordinator, REFUSED_SESSION_RECHECK_MS, SESSION_AGE_MS, archivedSessionOf, claudeSessionIds, findSessionFiles, findSessionSlice, logArchiveBridge, outsideSessionOwners, type CursorOwner, type LogArchiveBridge } from "../../../../server/laterdog/log-archive.ts";
 import { claudeProjectSlug, planClaudeRemote } from "../../../../server/laterdog/engine-placement.ts";
 import { engineInventory } from "../../../../server/laterdog/engine-files.ts";
 
@@ -574,4 +574,91 @@ it("archives and restores Codex rollout sessions across default, provider and ne
   expect(readFileSync(join(f.root, codexDefault), "utf8")).toBe("default codex\n");
   expect(readFileSync(join(f.root, codexProvider), "utf8")).toBe("provider codex\n");
   expect(existsSync(join(f.root, codexArchived))).toBe(false);
+});
+
+it("scans engine sessions past the entry limit in slices of whole folders, so every folder gets its turn and none is marked unsafe", async () => {
+  const root = scratch();
+  const ids = ["a1a1a1a1-0000-4000-8000-000000000001", "b2b2b2b2-0000-4000-8000-000000000002", "c3c3c3c3-0000-4000-8000-000000000003"];
+  ids.forEach((id, at) => {
+    put(root, `.claude/projects/-work-${at}/${id}.jsonl`);
+    put(root, `.claude/projects/-work-${at}/notes.md`, "not a session\n");
+  });
+  const wanted = new Set(ids);
+  const first = await findSessionSlice(root, wanted, { entryLimit: 3 });
+  expect([...first.found.keys()]).toEqual([ids[0]]);
+  expect(first.found.get(ids[0]!)?.unsafe).toBe(false);
+  expect(first.next).toBe(".claude/projects/-work-0");
+  const second = await findSessionSlice(root, wanted, { entryLimit: 3, after: first.next });
+  expect([...second.found.keys()]).toEqual([ids[1]]);
+  const third = await findSessionSlice(root, wanted, { entryLimit: 3, after: second.next });
+  expect([...third.found.keys()]).toEqual([ids[2]]);
+  expect(third.next).toBe("");
+  const whole = await findSessionSlice(root, wanted);
+  expect([...whole.found.keys()].sort()).toEqual(ids);
+  expect(whole.next).toBe("");
+  expect([...(await findSessionFiles(root, wanted, 3)).keys()]).toEqual([ids[0]]);
+
+  const f = await fixture(root);
+  f.cursors[THREAD] = Object.fromEntries(ids.map((id, at) => [`claude-${at}`, id]));
+  f.cursors[OTHER] = {};
+  const coordinator = f.coordinator({ scanEntries: 3 });
+  const left = () => ids.filter((id, at) => existsSync(join(root, `.claude/projects/-work-${at}/${id}.jsonl`)));
+  await coordinator.scan();
+  expect(left()).toEqual([ids[1], ids[2]]);
+  await coordinator.scan();
+  expect(left()).toEqual([ids[2]]);
+  await coordinator.scan();
+  expect(left()).toEqual([]);
+});
+
+it("works through one folder that alone holds more than the entry limit, a few sessions at a time, keeping each session's files together", async () => {
+  const root = scratch();
+  const ids = ["11111111-0000-4000-8000-000000000001", "22222222-0000-4000-8000-000000000002", "33333333-0000-4000-8000-000000000003", "44444444-0000-4000-8000-000000000004"];
+  for (const id of ids) put(root, `.claude/projects/-big/${id}.jsonl`);
+  put(root, `.claude/projects/-big/${ids[1]}/subagents/agent-1.jsonl`);
+  put(root, ".claude/projects/-small/55555555-0000-4000-8000-000000000005.jsonl");
+  const wanted = new Set([...ids, "55555555-0000-4000-8000-000000000005"]);
+  const seen: string[][] = [];
+  let after = "";
+  for (let slice = 0; slice < 6; slice += 1) {
+    const found = await findSessionSlice(root, wanted, { entryLimit: 4, after });
+    expect([...found.found.values()].every(group => !group.unsafe)).toBe(true);
+    seen.push([...found.found.keys()]);
+    after = found.next;
+    if (!after) break;
+  }
+  expect(seen).toEqual([[ids[0], ids[1]], [ids[2], ids[3], "55555555-0000-4000-8000-000000000005"]]);
+  const second = (await findSessionSlice(root, wanted, { entryLimit: 4 })).found.get(ids[1]!)!;
+  const lone = scratch();
+  put(lone, `.claude/projects/-big/${ids[1]}.jsonl`);
+  put(lone, `.claude/projects/-big/${ids[1]}/subagents/agent-1.jsonl`);
+  const alone = await findSessionSlice(lone, new Set([ids[1]!]), { entryLimit: 3 });
+  expect(alone.found.get(ids[1]!)?.unsafe).toBe(true);
+  expect(alone.next).toBe("");
+  expect(second.files.map(file => file.path).sort()).toEqual([`.claude/projects/-big/${ids[1]}.jsonl`, `.claude/projects/-big/${ids[1]}/subagents/agent-1.jsonl`]);
+});
+
+it("gives back the session budget a refused Codex session took, and leaves that session alone for an hour", async () => {
+  const f = await fixture(scratch(), false);
+  const codex = `.codex/sessions/2026/11/20/rollout-2026-11-20T10-00-00-${SESSION}.jsonl`;
+  const claude = `.claude/projects/${SLUG}/${SECOND}.jsonl`;
+  put(f.root, codex, "c".repeat(100));
+  put(f.root, claude, "d".repeat(100));
+  f.cursors[THREAD] = { codex: SESSION, claude: SECOND };
+  f.cursors[OTHER] = {};
+  const sent: string[][] = [];
+  const bridge: LogArchiveBridge = { ...f.bridge, archive: (paths, bytes) => { sent.push(paths); return f.bridge.archive(paths, bytes); } };
+  let now = Date.now();
+  const coordinator = f.coordinator({ bridge, archiveCodexSessions: true, sessionByteLimit: 150, now: () => now });
+  await coordinator.scan();
+  expect(sent).toEqual([[codex], [claude]]);
+  expect(existsSync(join(f.root, codex))).toBe(true);
+  expect(existsSync(join(f.root, claude))).toBe(false);
+  expect(f.reports.at(-1)).toMatch(/kept 1 refused$/);
+  now += REFUSED_SESSION_RECHECK_MS - 60_000;
+  await coordinator.scan();
+  expect(sent).toHaveLength(2);
+  now += 2 * 60_000;
+  await coordinator.scan();
+  expect(sent).toEqual([[codex], [claude], [codex]]);
 });

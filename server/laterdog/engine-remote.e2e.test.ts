@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { killCliTree } from "../procs.ts";
 import { alwaysAskHook } from "./always-asks.ts";
-import { diskFloorDecision } from "./disk-floor.ts";
-import { diskRung } from "./disk-ladder.ts";
+import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
+import { homeFloorDecision } from "./disk-floor.ts";
 import { claudeProjectSlug, planClaudeRemote, spawnPlacedEngine, type ClaudeRemotePlan, type PlacedEngineOptions } from "./engine-placement.ts";
 import type { EngineWait } from "./engine-waiting.ts";
 import { placedThreads, preToolGuardDecision } from "./placed-threads.ts";
@@ -637,10 +637,10 @@ it("stops immediately and cleanly when cancelled while the computer is still wak
 
 it("gives the home's always-ask checks to a placed engine and leaves the home's disk guard off it", async () => {
   const GB = 1024 ** 3;
-  const nearlyFull = diskRung({ totalBytes: 19.2 * GB, freeBytes: 0.03 * 19.2 * GB });
+  const nearlyFull = spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: 0.03 * 19.2 * GB }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
   const decide = (threadId: string, payload: Record<string, unknown>) => preToolGuardDecision(threadId, {
     signal: () => null,
-    homeDisk: () => diskFloorDecision(payload, nearlyFull, { computers: true }),
+    homeDisk: () => homeFloorDecision(payload, nearlyFull, { computers: true }),
     homeHeavy: () => null,
     alwaysAsk: () => alwaysAskHook(payload, () => ({ cwd: typeof payload.cwd === "string" ? payload.cwd : undefined, workspaceRoots: [] })),
   });

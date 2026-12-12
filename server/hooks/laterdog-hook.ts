@@ -1,6 +1,6 @@
 import { answerHook, hookBudget } from "./hook-answer.ts";
 
-const MAX_INPUT_BYTES = 1024 * 1024;
+const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 const [argUrl, argTokenFile] = process.argv.slice(2);
 const fromCommand = argUrl !== undefined && argTokenFile !== undefined;
 const url = (fromCommand ? argUrl : process.env.LATERDOG_HOOK_URL) ?? "";

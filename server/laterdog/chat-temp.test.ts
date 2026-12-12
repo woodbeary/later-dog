@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chatTempDir, chatTempName, chatTempRoot, emptyChatTemp, prepareChatTemp, sweepChatTemps, usedBy } from "./chat-temp.ts";
+import { chatTempDir, chatTempFailedLine, chatTempName, chatTempRoot, emptyChatTemp, prepareChatTemp, sweepChatTemps, usedBy } from "./chat-temp.ts";
 
 const nothingUsed = usedBy([], []);
 
@@ -24,6 +24,20 @@ describe("a temp folder for each chat", () => {
     const env = prepareChatTemp(chatTempRoot(base), "chat-a");
     expect(env).toEqual({ TMPDIR: join(base, "laterdog-chats", "chat-a"), TMP: env.TMPDIR, TEMP: env.TMPDIR });
     expect(statSync(env.TMPDIR!).mode & 0o777).toBe(0o700);
+  });
+
+  it("says so when the folder cannot be made and lets the turn go on with the shared temp folder", () => {
+    const base = mkdtempSync(join(tmpdir(), "chat-temp-"));
+    writeFileSync(join(base, "laterdog-chats"), "a file where the folder should be");
+    const said: string[] = [];
+    expect(prepareChatTemp(chatTempRoot(base), "chat-abcdefgh-1", (line) => said.push(line))).toEqual({});
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^laterdog home: could not make chat chat-abc's temp folder \(.+\); its commands use the shared temp folder this turn$/);
+  });
+
+  it("names a full disk plainly", () => {
+    const full = Object.assign(new Error("ENOSPC: no space left on device, mkdir"), { code: "ENOSPC" });
+    expect(chatTempFailedLine("0123456789", full)).toBe("laterdog home: could not make chat 01234567's temp folder (the home's disk is full); its commands use the shared temp folder this turn");
   });
 
   it("keeps every chat's folder inside the temp root whatever its id", () => {

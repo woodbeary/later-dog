@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 
 const CONTEXT_EVENTS = new Set(["SessionStart", "UserPromptSubmit"]);
 export const HOOK_BUDGET_MS = 4_000;
+export const HOOK_SEND_MAX_BYTES = 960_000;
+const SIZED_ABOVE_BYTES = 4_096;
+export const SIZED_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"];
 const HOOK_HELPER = /(?:^|\/)hooks\/laterdog-hook\.(?:ts|js)$/;
 const LOCAL_URL = /^https?:\/\/127\.0\.0\.1(:\d+)?$/;
 
@@ -46,6 +49,35 @@ export function laterdogHookTarget(command: string): HookTarget | null {
   return { url, tokenFile };
 }
 
+export interface SizedText {
+  laterdogBytes: number;
+}
+
+export function sizedBytes(value: unknown): number | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const bytes = (value as Partial<SizedText>).laterdogBytes;
+  return typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
+}
+
+function sized(value: unknown): unknown {
+  if (typeof value === "string") {
+    const bytes = Buffer.byteLength(value);
+    return bytes > SIZED_ABOVE_BYTES ? { laterdogBytes: bytes } satisfies SizedText : value;
+  }
+  if (Array.isArray(value)) return value.map(sized);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, sized(inner)]));
+  return value;
+}
+
+export function hookBody(event: string, payload: Record<string, unknown>): string | null {
+  const whole = JSON.stringify({ event, payload });
+  if (Buffer.byteLength(whole) <= HOOK_SEND_MAX_BYTES) return whole;
+  const input = payload.tool_input;
+  if (event !== "PreToolUse" || !SIZED_TOOLS.includes(String(payload.tool_name ?? "")) || !input || typeof input !== "object") return null;
+  const shrunk = JSON.stringify({ event, payload: { ...payload, tool_input: sized(input) } });
+  return Buffer.byteLength(shrunk) <= HOOK_SEND_MAX_BYTES ? shrunk : null;
+}
+
 export async function answerHook(options: HookAnswerOptions): Promise<HookAnswer> {
   const unavailable: HookAnswer = { stdout: "", code: options.requireReply ? 2 : 0 };
   const payload = options.payload;
@@ -55,25 +87,27 @@ export async function answerHook(options: HookAnswerOptions): Promise<HookAnswer
   if (!event || !LOCAL_URL.test(options.url) || !options.tokenFile) return unavailable;
   const token = await readFile(options.tokenFile, "utf8").then((text) => text.trim(), () => "");
   if (!token) return unavailable;
+  const body = hookBody(event, record);
+  if (!body) return unavailable;
   const budgetMs = options.budgetMs ?? HOOK_BUDGET_MS;
   try {
     const response = await (options.fetch ?? fetch)(`${options.url}/api/internal/hook`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ event, payload: record }),
+      body,
       redirect: "error",
       signal: AbortSignal.timeout(Math.max(200, budgetMs - 300)),
     });
     if (!response.ok) return unavailable;
-    const body = (await response.json().catch(() => null)) as { ok?: unknown; hookSpecificOutput?: unknown; context?: unknown; continue?: unknown; stopReason?: unknown } | null;
-    if (body && typeof body === "object" && body.hookSpecificOutput && typeof body.hookSpecificOutput === "object") {
-      const stop = event === "PostToolUse" && body.continue === false ? { continue: false, ...(typeof body.stopReason === "string" ? { stopReason: body.stopReason } : {}) } : {};
-      return { stdout: JSON.stringify({ ...stop, hookSpecificOutput: body.hookSpecificOutput }), code: 0 };
+    const reply = (await response.json().catch(() => null)) as { ok?: unknown; hookSpecificOutput?: unknown; context?: unknown; continue?: unknown; stopReason?: unknown } | null;
+    if (reply && typeof reply === "object" && reply.hookSpecificOutput && typeof reply.hookSpecificOutput === "object") {
+      const stop = event === "PostToolUse" && reply.continue === false ? { continue: false, ...(typeof reply.stopReason === "string" ? { stopReason: reply.stopReason } : {}) } : {};
+      return { stdout: JSON.stringify({ ...stop, hookSpecificOutput: reply.hookSpecificOutput }), code: 0 };
     }
-    if (body && typeof body === "object" && typeof body.context === "string" && body.context && CONTEXT_EVENTS.has(event)) {
-      return { stdout: body.context, code: 0 };
+    if (reply && typeof reply === "object" && typeof reply.context === "string" && reply.context && CONTEXT_EVENTS.has(event)) {
+      return { stdout: reply.context, code: 0 };
     }
-    if (body?.ok === true) return { stdout: "", code: 0 };
+    if (reply?.ok === true) return { stdout: "", code: 0 };
     return unavailable;
   } catch {
     return unavailable;

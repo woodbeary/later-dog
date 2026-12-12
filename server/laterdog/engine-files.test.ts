@@ -4,11 +4,12 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { ENGINE_FILE_LIMIT, ENGINE_TRANSFER_LIMIT, EngineFileReceiver, engineInventory, engineFilePath, streamedTree, workspaceRecovery, matchingTranscriptPrefix, type EngineFile } from "./engine-files.ts";
+import { ENGINE_FILE_LIMIT, ENGINE_TRANSFER_LIMIT, ENGINE_WINDOW_BYTES, EngineFileReceiver, engineInventory, engineFilePath, homeWorkRefusal, streamedTree, workspaceRecovery, matchingTranscriptPrefix, type EngineFile } from "./engine-files.ts";
+import { useHomeWorkRoom } from "./volume-space.ts";
 
 const scratch: string[] = [];
 function folder() { const path = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-engine-files-"))); scratch.push(path); return path; }
-afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true }); });
+afterEach(() => { useHomeWorkRoom(null); for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true }); });
 const file = (text: string, path = "result.txt"): EngineFile => ({ root: "workspace", path, size: Buffer.byteLength(text), mode: 0o600, hash: createHash("sha256").update(text).digest("hex") });
 
 it("copies exact bytes across a checkpoint and can receive a later change", () => {
@@ -220,4 +221,91 @@ it("preserves a concurrent file to link replacement even with identical bytes an
   expect(() => receiver.end()).toThrow("changed while");
   expect(() => receiver.remove(before)).toThrow("newer home copy");
   expect(engineInventory([root]).find(f => f.path === "result.txt")?.link).toBe("target");
+});
+
+it("keeps a working folder file on the cloud computer when the home's work space cannot hold it", () => {
+  const path = folder();
+  const sessions = folder();
+  const refused: string[] = [];
+  let left: number | null = 4;
+  useHomeWorkRoom({ left: () => left, refused: line => refused.push(line) });
+  const receiver = new EngineFileReceiver([{ id: "workspace", path, writable: true, streamedTree: true }, { id: "providerSessions", path: sessions, writable: true, streamedTree: true }]);
+  const message = "the home's disk is nearly full: this file needs 1 KB and the home's work space has 1 KB left, so it stayed on the cloud computer. Free space in Storage, then run the turn again.";
+  expect(() => receiver.begin(file("too large"))).toThrow(message);
+  expect(() => receiver.begin(file("also too large", "second.txt"))).toThrow(message);
+  expect(readdirSync(path)).toEqual([]);
+  expect(refused).toEqual([`a working folder checkpoint from the cloud computer: ${message}`]);
+  receiver.begin(file("fit")); receiver.chunk(Buffer.from("fit")); receiver.end();
+  expect(readFileSync(join(path, "result.txt"), "utf8")).toBe("fit");
+  receiver.begin({ ...file("engine session record", "session.jsonl"), root: "providerSessions" }); receiver.chunk(Buffer.from("engine session record")); receiver.end();
+  expect(readFileSync(join(sessions, "session.jsonl"), "utf8")).toBe("engine session record");
+  receiver.begin({ root: "workspace", path: "made", size: 0, mode: 0o700, hash: createHash("sha256").digest("hex"), directory: true }); receiver.end();
+  receiver.resetBudget();
+  expect(() => receiver.begin(file("too large again"))).toThrow("stayed on the cloud computer");
+  expect(refused).toHaveLength(2);
+  left = null;
+  receiver.begin(file("no reading")); receiver.chunk(Buffer.from("no reading")); receiver.end();
+  expect(readFileSync(join(path, "result.txt"), "utf8")).toBe("no reading");
+  expect(homeWorkRefusal(0)).toBeNull();
+});
+
+it("stops a large working folder file part way once the home's work space runs out, and leaves nothing behind", () => {
+  const path = folder();
+  let left = 64 * ENGINE_WINDOW_BYTES;
+  useHomeWorkRoom({ left: () => left, refused: () => {} });
+  const receiver = new EngineFileReceiver([{ id: "workspace", path, writable: true }]);
+  const window = Buffer.alloc(ENGINE_WINDOW_BYTES, 1);
+  const body = Buffer.concat([window, window, window]);
+  receiver.begin({ root: "workspace", path: "large.bin", size: body.length, mode: 0o600, hash: createHash("sha256").update(body).digest("hex") });
+  receiver.chunk(window);
+  left = ENGINE_WINDOW_BYTES;
+  expect(() => receiver.chunk(window)).toThrow("this file needs 2 MB and the home's work space has 1 MB left");
+  receiver.close();
+  expect(readdirSync(path)).toEqual([]);
+  left = 64 * ENGINE_WINDOW_BYTES;
+  receiver.begin({ root: "workspace", path: "large.bin", size: body.length, mode: 0o600, hash: createHash("sha256").update(body).digest("hex") });
+  for (let at = 0; at < 3; at++) receiver.chunk(window);
+  receiver.end();
+  expect(readFileSync(join(path, "large.bin")).equals(body)).toBe(true);
+});
+
+it("leaves a working folder that lives on a computer's mount to that computer's disk, while the home's own folders are still checked", () => {
+  const mounted = folder();
+  const local = folder();
+  const asked: string[] = [];
+  useHomeWorkRoom({ left: () => 0, refused: () => {}, elsewhere: (path) => { asked.push(path); return path.startsWith(`${mounted}/`); } });
+  const onMount = new EngineFileReceiver([{ id: "workspace", path: mounted, writable: true }]);
+  onMount.begin(file("made on the computer")); onMount.chunk(Buffer.from("made on the computer")); onMount.end();
+  expect(readFileSync(join(mounted, "result.txt"), "utf8")).toBe("made on the computer");
+  expect(asked).toContain(join(mounted, "result.txt"));
+  const onHome = new EngineFileReceiver([{ id: "workspace", path: local, writable: true }]);
+  expect(() => onHome.begin(file("made on the home"))).toThrow("stayed on the cloud computer");
+  expect(readdirSync(local)).toEqual([]);
+  expect(homeWorkRefusal(1, join(mounted, "any"))).toBeNull();
+  expect(homeWorkRefusal(1, join(local, "any"))).toContain("the home's disk is nearly full");
+});
+
+it("brings back an edit to a working folder file the home already holds by what the edit adds, not by the whole file", () => {
+  const path = folder();
+  const refused: string[] = [];
+  let left: number | null = null;
+  useHomeWorkRoom({ left: () => left, refused: line => refused.push(line) });
+  const receiver = new EngineFileReceiver([{ id: "workspace", path, writable: true, streamedTree: true }]);
+  const window = Buffer.alloc(ENGINE_WINDOW_BYTES, 1);
+  const send = (body: Buffer) => {
+    receiver.begin({ root: "workspace", path: "large.bin", size: body.length, mode: 0o600, hash: createHash("sha256").update(body).digest("hex") });
+    for (let at = 0; at < body.length; at += ENGINE_WINDOW_BYTES) receiver.chunk(body.subarray(at, at + ENGINE_WINDOW_BYTES));
+    receiver.end();
+  };
+  const first = Buffer.concat([window, window, window]);
+  send(first);
+  left = 16;
+  const edited = Buffer.concat([first, Buffer.from("one more line\n")]);
+  send(edited);
+  expect(readFileSync(join(path, "large.bin")).equals(edited)).toBe(true);
+  expect(refused).toEqual([]);
+  const grown = Buffer.concat([edited, Buffer.alloc(64, 2)]);
+  expect(() => receiver.begin({ root: "workspace", path: "large.bin", size: grown.length, mode: 0o600, hash: createHash("sha256").update(grown).digest("hex") })).toThrow("stayed on the cloud computer");
+  expect(readFileSync(join(path, "large.bin")).equals(edited)).toBe(true);
+  expect(refused).toHaveLength(1);
 });

@@ -6,6 +6,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, parse, resolve } from "node:path";
 
 import { DATA_DIR } from "./config.ts";
+import { sizeWords } from "./laterdog/space-checks.ts";
+import { homeWorkRoomLeft, noteHomeWorkRefused } from "./laterdog/volume-space.ts";
 
 export const CHECKPOINTS_DIR = join(DATA_DIR, "checkpoints");
 
@@ -359,6 +361,30 @@ async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, signal?: Abort
 
 type CommitResult = { hash: string; advanced: boolean; compacted: boolean };
 
+export async function checkpointGrowth(cwd: string, env: NodeJS.ProcessEnv, limit: number, signal?: AbortSignal): Promise<number | null> {
+  let listed: string;
+  try {
+    listed = await runGit(["ls-files", "-z", "--others", "--modified", "--exclude-standard"], cwd, env, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+  let total = 0;
+  for (const path of new Set(listed.split("\0"))) {
+    if (!path) continue;
+    try {
+      const stat = lstatSync(join(cwd, path));
+      if (stat.isFile()) total += stat.size;
+    } catch {}
+    if (total > limit) break;
+  }
+  return total;
+}
+
+export function checkpointSkippedLine(worktree: string, adds: number, left: number): string {
+  return `the checkpoint of ${worktree} was skipped: it would add up to ${sizeWords(adds)} and the home's work space has ${sizeWords(left)} left, so this turn cannot be undone from a checkpoint`;
+}
+
 async function commitAll(cwd: string, env: NodeJS.ProcessEnv, head: Head, label: string, pin?: string, signal?: AbortSignal): Promise<CommitResult | null> {
   try {
     await stageWorkTree(cwd, env, signal);
@@ -438,6 +464,17 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
     return await serialize(shadow, async () => {
       const env = gitEnv(shadow, worktree);
       const head = await ensureShadow(worktree, env, shadow, signal, opts?.sharedPins);
+      const left = homeWorkRoomLeft();
+      if (left !== null) {
+        const room = Math.max(0, left);
+        const adds = await checkpointGrowth(worktree, env, room, signal);
+        if (adds !== null && adds > room) {
+          const line = checkpointSkippedLine(worktree, adds, room);
+          console.warn(`workspace checkpoints: ${line}`);
+          noteHomeWorkRefused(line);
+          return null;
+        }
+      }
       const result = await commitAll(worktree, env, head, label, opts?.pin, signal);
       if (!result) return null;
       if (await collectionDue(shadow, result, worktree, env, signal)) {

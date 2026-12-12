@@ -58,6 +58,101 @@ export function heavyCommandKind(command: string): string | null {
   return null;
 }
 
+const ASKS_ONLY = /(?:^|\s)(?:--version|--help)(?:\s|$)/;
+const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
+const PIPED_INSTALLER = /(?:^|[\s;&|(])(?:curl|wget)\s[^;&|\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da)?sh(?:\s|$)/;
+const NOWHERE = new Set(["-", "/dev/null", "/dev/stdout", "/dev/stderr"]);
+const REDIRECT_TO_FILE = />>?\|?\s*(?!&)([^\s;|()<>]+)/g;
+const TOOLCHAIN_INSTALLS: readonly RegExp[] = [
+  /^rustup\s+(?:toolchain\s+install|install|update|target\s+add|component\s+add)(?:\s|$)/,
+  /^(?:nvm|fnm|volta|pyenv|rbenv|asdf|mise|sdk|pipx|gem|deno)\s+install(?:\s|$)/,
+  /^mise\s+use(?:\s|$)/,
+  /^uv\s+(?:tool|python)\s+install(?:\s|$)/,
+  /^go\s+(?:install|get|mod\s+download)(?:\s|$)/,
+  /^(?:apt(?:-get)?|dnf|yum|brew|apk|zypper|pacman)\s+(?:install|add|-S)(?:\s|$)/,
+  /^dotnet\s+(?:tool\s+install|restore)(?:\s|$)/,
+  /^(?:npx|pnpx|bunx|pnpm\s+(?:exec|dlx)|yarn\s+dlx)\s+(?:-\S+\s+)*playwright\s+install(?:\s|$)/,
+  /^playwright\s+install(?:\s|$)/,
+  /^(?:pip3?|python3?\s+-m\s+pip)\s+download(?:\s|$)/,
+];
+const BIG_DOWNLOADS: readonly RegExp[] = [
+  /^(?:huggingface-cli|hf)\s+download(?:\s|$)/,
+  /^(?:ollama|docker|podman)\s+pull(?:\s|$)/,
+  /^git\s+lfs\s+(?:pull|fetch)(?:\s|$)/,
+];
+
+function words(plain: string): string[] {
+  return plain.split(/\s+/).filter(Boolean).map((word) => word.replace(/^(['"])(.*)\1$/, "$2"));
+}
+
+function redirectsToFile(plain: string): boolean {
+  for (const found of plain.matchAll(REDIRECT_TO_FILE)) if (!NOWHERE.has(found[1] ?? "")) return true;
+  return false;
+}
+
+function curlWritesFile(args: readonly string[]): boolean {
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at]!;
+    if (arg === "--remote-name" || arg === "--remote-name-all" || arg.startsWith("--output-dir")) return true;
+    if (arg === "--output") return !NOWHERE.has(args[at + 1] ?? "-");
+    if (arg.startsWith("--output=")) return !NOWHERE.has(arg.slice("--output=".length));
+    if (!/^-[A-Za-z]+/.test(arg) || arg.startsWith("--")) continue;
+    const letters = arg.slice(1);
+    if (letters.includes("O")) return true;
+    const out = letters.indexOf("o");
+    if (out === -1) continue;
+    const target = out === letters.length - 1 ? args[at + 1] ?? "-" : letters.slice(out + 1);
+    return !NOWHERE.has(target);
+  }
+  return false;
+}
+
+function wgetWritesFile(args: readonly string[]): boolean {
+  if (args.includes("--spider")) return false;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at]!;
+    if (arg === "--output-document") return !NOWHERE.has(args[at + 1] ?? "-");
+    if (arg.startsWith("--output-document=")) return !NOWHERE.has(arg.slice("--output-document=".length));
+    if (!/^-[A-Za-z]+/.test(arg) || arg.startsWith("--")) continue;
+    const out = arg.indexOf("O");
+    if (out === -1) continue;
+    const target = out === arg.length - 1 ? args[at + 1] ?? "-" : arg.slice(out + 1);
+    return !NOWHERE.has(target);
+  }
+  return true;
+}
+
+function tarPacksOrUnpacks(args: readonly string[]): boolean {
+  const [first, ...rest] = args;
+  if (first !== undefined && !first.startsWith("-") && /[cxruA]/.test(first)) return true;
+  return args.some((arg) => /^--(?:extract|create|get|append|update|concatenate|catenate)(?:=|$)/.test(arg) || (/^-[A-Za-z]+$/.test(arg) && /[cxruA]/.test(arg)))
+    && !rest.includes("--list");
+}
+
+function unzipUnpacks(args: readonly string[]): boolean {
+  return !args.some((arg) => /^-[A-Za-z]*[lvtZp]/.test(arg));
+}
+
+export function diskHeavyKind(command: string): string | null {
+  const heavy = heavyCommandKind(command);
+  if (heavy) return heavy;
+  if (PIPED_INSTALLER.test(command.replace(QUOTED, "\"\""))) return "a toolchain install";
+  for (const segment of segments(command)) {
+    const plain = bare(segment);
+    if (!plain || ASKS_ONLY.test(plain)) continue;
+    const [head = "", ...args] = words(plain);
+    if (/^git\s+(?:(?:-C|-c)\s+\S+\s+|--?\S+\s+)*clone(?:\s|$)/.test(plain) || /^gh\s+repo\s+clone(?:\s|$)/.test(plain)) return "a repository clone";
+    if (head === "curl" && (curlWritesFile(args) || redirectsToFile(plain))) return "a download";
+    if (head === "wget" && (wgetWritesFile(args) || redirectsToFile(plain))) return "a download";
+    if (BIG_DOWNLOADS.some((pattern) => pattern.test(plain))) return "a download";
+    if (head === "tar" && tarPacksOrUnpacks(args)) return "packing or unpacking an archive";
+    if (head === "unzip" && unzipUnpacks(args)) return "packing or unpacking an archive";
+    if (/^(?:7z|7za|7zz)\s+[xeau](?:\s|$)/.test(plain)) return "packing or unpacking an archive";
+    if (TOOLCHAIN_INSTALLS.some((pattern) => pattern.test(plain))) return "a toolchain install";
+  }
+  return null;
+}
+
 const REMEMBER_MS = 30 * 60_000;
 const MAX_REMEMBERED = 2_000;
 

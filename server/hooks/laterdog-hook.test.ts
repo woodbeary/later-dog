@@ -65,6 +65,23 @@ describe("laterdog-hook helper", () => {
     expect(requests).toBe(0);
   });
 
+  it("forwards a file write over the send limit with its content sized, so the home can still refuse it", async () => {
+    const received: Array<{ payload: { tool_input: Record<string, unknown> } }> = [];
+    const deny = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "later.dog refused this: it adds 3 MB" };
+    const url = await listen((req, res) => {
+      let text = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk: string) => (text += chunk));
+      req.on("end", () => { received.push(JSON.parse(text)); res.end(JSON.stringify({ ok: true, hookSpecificOutput: deny })); });
+    });
+    const write = { hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: "/w/big.bin", content: "x".repeat(3 * 1024 * 1024) } };
+    const result = await run(JSON.stringify(write), { LATERDOG_HOOK_URL: url, LATERDOG_HOOK_TOKEN_FILE: tokenFile });
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ hookSpecificOutput: deny });
+    expect(received).toHaveLength(1);
+    expect(received[0]!.payload.tool_input).toEqual({ file_path: "/w/big.bin", content: { laterdogBytes: 3 * 1024 * 1024 } });
+  });
+
   it("does not follow redirects with a private hook payload", async () => {
     let forwarded = 0;
     const destination = await listen((_req, res) => { forwarded++; res.end("{}"); });

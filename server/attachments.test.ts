@@ -57,6 +57,8 @@ const {
   sharedFileName,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
+const { IMAGE_BYTES, spaceFrom, useHomeSpace } = await import("./laterdog/disk-budget.ts");
+const { createSpaceEvents, useSpaceEvents } = await import("./laterdog/space-events.ts");
 
 function resetDir() {
   rmSync(ATTACHMENTS_DIR, { recursive: true, force: true });
@@ -234,6 +236,39 @@ describe("aggregate attachment storage", () => {
     expect(existsSync(referenced.path)).toBe(true);
     expect(statSync(referenced.path).size).toBe(ATTACHMENTS_MAX_BYTES);
     expect(readdirSync(ATTACHMENTS_DIR)).toEqual([referenced.path.split(/[\\/]/).pop()!]);
+  });
+
+  it("on the Cloud home refuses a file its work space cannot hold, says so plainly and notes the refusal, and never on a Mac", async () => {
+    const GB = 1024 ** 3;
+    const homeAt = (share: number) => spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: share * 19.2 * GB }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
+    let space = homeAt(0.03);
+    useHomeSpace({ read: () => space, last: () => space });
+    const role = process.env.LATERDOG_CLOUD_ROLE;
+    delete process.env.LATERDOG_CLOUD_ROLE;
+    expect(() => saveImage(Buffer.from("on a Mac"), "image/png")).not.toThrow();
+    process.env.LATERDOG_CLOUD_ROLE = "home";
+    const noted: string[] = [];
+    useSpaceEvents(createSpaceEvents({ file: "/home-health.log", read: () => null, append: (_file, line) => { noted.push(line); return false; } }));
+    try {
+      try {
+        saveImage(Buffer.from("png-bytes"), "image/png");
+        throw new Error("expected a full home to refuse");
+      } catch (error) {
+        expect(error).toMatchObject({ status: 507 });
+        expect((error as Error).message).toMatch(/^the home's disk is nearly full: this file needs 1 KB and the home's work space has 0 KB left\. Free space in Storage, then send it again\.$/);
+      }
+      await expect(saveFile((async function* () { yield Buffer.from("four"); })(), "notes.txt", { expectedBytes: 4 })).rejects.toMatchObject({ status: 507 });
+      expect(noted).toHaveLength(2);
+      expect(noted[0]).toMatch(/^cloud home: space refused: an upload of 1 KB: the home's disk is nearly full/);
+      expect(readdirSync(ATTACHMENTS_DIR).every((name) => !name.endsWith(".partial"))).toBe(true);
+      space = homeAt(0.4);
+      expect(() => saveImage(Buffer.from("png-bytes"), "image/png")).not.toThrow();
+    } finally {
+      useHomeSpace(null);
+      useSpaceEvents(null);
+      if (role === undefined) delete process.env.LATERDOG_CLOUD_ROLE;
+      else process.env.LATERDOG_CLOUD_ROLE = role;
+    }
   });
 
   it("counts concurrent reservations so uploads cannot race past the ceiling", async () => {

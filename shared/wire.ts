@@ -537,4 +537,5 @@ export type ServerFrame =
   | { kind: "computer-control"; botId: string; held: boolean; helpReason: string | null }
   | { kind: "bot.deleted"; botId: string }
   | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }
+  | import("./home-space.ts").HomeSpaceFrame
   | ({ kind: "config" } & Record<string, unknown>);

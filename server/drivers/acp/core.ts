@@ -57,6 +57,8 @@ import { readEngineModels } from "../../laterdog/wait-at-most.ts";
 import { ENGINE_BYTES, engineIdleLimit, warmEngines } from "../../laterdog/warm-engines.ts";
 import type { UsageLimit } from "../../laterdog/usage-limit.ts";
 import { readCliVersion, unreadCli } from "../../laterdog/cli-version.ts";
+import { homeWriteRefusal } from "../../laterdog/space-checks.ts";
+import { noteHomeWorkRefused } from "../../laterdog/volume-space.ts";
 
 export type AccountErrorCode = Extract<ProviderErrorCode,
   "invalid_credentials" | "inactive_subscription" | "insufficient_funds" | "quota_or_region_restriction">;
@@ -387,6 +389,17 @@ export function versionAtLeast(installed: VersionTriple, floor: VersionTriple): 
     if (installed[i] !== floor[i]) return installed[i] > floor[i];
   }
   return true;
+}
+
+export async function writeClientFile(path: string, content: string): Promise<void> {
+  const before = await stat(path).catch(() => null);
+  const refusal = homeWriteRefusal(Buffer.byteLength(content) - (before?.isFile() ? before.size : 0), path);
+  if (refusal) {
+    noteHomeWorkRefused(`a file an engine asked later.dog to write: ${refusal}`);
+    throw new Error(refusal);
+  }
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, "utf8");
 }
 
 export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> {
@@ -862,8 +875,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             if (typeof params.content !== "string" || Buffer.byteLength(params.content) > CLIENT_FILE_MAX_BYTES) {
               throw new Error(`ACP can only write text files under ${CLIENT_FILE_MAX_BYTES} bytes.`);
             }
-            await mkdir(dirname(path), { recursive: true });
-            await writeFile(path, params.content, "utf8");
+            await writeClientFile(path, params.content);
             send({ jsonrpc: "2.0", id: msg.id, result: {} });
           } catch (error) {
             fail(error);

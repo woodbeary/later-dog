@@ -5,6 +5,7 @@ import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { useCloudPagePlan, type CloudPlanSummary } from "@/lib/cloud-plan-summary";
 import { CloudSignInForm } from "./CloudSignInForm";
+import { HomeStorage } from "./HomeStorage";
 import { SettingRow } from "./SettingsPrimitives";
 
 const PLAN_LINE: Record<CloudPlanLine, LocaleKey> = {
@@ -42,6 +43,7 @@ function CloudPageAccount({ plan }: { plan: CloudPlanBridge }) {
       message={confirm || (failed ? <p role="alert" className="text-danger">{t("cloudAccount.actionFailed")}</p> : undefined)}>
       {!confirming && <button type="button" className="ui-button" onClick={() => setConfirming(true)}>{t("cloudAccount.signOut")}</button>}
     </SettingRow>
+    <HomeStorage />
   </div>;
 }
 

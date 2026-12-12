@@ -26,7 +26,7 @@ export function placeProvider(instance: ProviderInstance, input: DriverCreateInp
   const local = instance.adapter;
   const active = new Map<string, ActiveChannel>();
   const listeners = new Set<RuntimeEventListener>();
-  const log = (turn: SendTurnInput, result: string) => notePlacement(dataDir, "[engine] " + JSON.stringify({ driver, account: instance.instanceId, botId: turn.botId, threadId: turn.threadId, messageId: turn.sourceMessageId, placement: result }));
+  const log = (turn: SendTurnInput, result: string, reason?: string) => notePlacement(dataDir, "[engine] " + JSON.stringify({ driver, account: instance.instanceId, botId: turn.botId, threadId: turn.threadId, messageId: turn.sourceMessageId, placement: result, ...(reason ? { reason: reason.slice(0, 500) } : {}) }));
   const open = async (state: ActiveChannel, turn: SendTurnInput) => {
     const profile = await guestHttpProfile(driver, input) ?? await guestCliProfile(driver, input, turn, dataDir);
     if (!profile) throw new Error("This engine does not have a runtime on the dog's computer.");
@@ -106,7 +106,7 @@ export function placeProvider(instance: ProviderInstance, input: DriverCreateInp
         const channel = await state.opening;
         return await channel.send(channel.turn);
       } catch (error) {
-        log(turn, "computer-failed");
+        log(turn, "computer-failed", error instanceof Error ? error.message : String(error));
         await state.channel?.dispose();
         if (active.get(turn.threadId) === state) active.delete(turn.threadId);
         throw error;

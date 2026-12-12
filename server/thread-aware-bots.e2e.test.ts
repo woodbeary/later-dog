@@ -194,7 +194,7 @@ afterAll(async () => {
 });
 
 describe("coordinate_bots on a teammate", () => {
-  it.each([1, 2])("runs three requests in the teammate's one conversation, one at a time within capacity %i, and returns all results", async (capacity) => {
+  it.each([1, 2])("gives three requests to the teammate's one conversation within capacity %i, the later two joining the turn the first started, and returns all results", async (capacity) => {
     expect((await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: capacity } })).status).toBe(200);
     const pm = await createBot("Pam", "gated");
     const qa = await createBot("Quinn", "gated");
@@ -206,33 +206,38 @@ describe("coordinate_bots on a teammate", () => {
       for (let index = 1; index <= 3; index++) {
         opened.push(await coordinated(token, qa.id, `Test pull request ${index}. [[gate:${gate(index)}]]`));
       }
-      const before = await botState(qa.id);
-      expect(before.threadId).toBe(qa.threadId);
       const thread = qa.threadId;
       expect(opened.map((node) => node.threadId)).toEqual([thread, thread, thread]);
+      await liveToken(gate(1));
+      const ids = opened.map((node) => node.id);
+      await expect.poll(() => ids.map((id) => {
+        const node = handoffs().find((n) => n.id === id);
+        return [node?.status, node?.joined ?? false];
+      }), { timeout: 15_000 }).toEqual([["running", false], ["running", true], ["running", true]]);
+      const before = await botState(qa.id);
+      expect(before.threadId).toBe(thread);
       expect(before.tasks).toHaveLength(1);
       expect(dumpOf(gate(2))).toBeUndefined();
       expect(dumpOf(gate(3))).toBeUndefined();
+      expect(dumpOf(gate(1))?.systemPrompt).toContain("coordinate_bots");
+      const asked = (await messages(thread)).filter((message) => message.roomRequest?.phase === "request");
+      expect(asked.map((message) => [message.roomRequest.id, message.from?.botId, message.steered ?? false]))
+        .toEqual([[ids[0], pm.id, false], [ids[1], pm.id, true], [ids[2], pm.id, true]]);
+      asked.forEach((message, index) => expect(message.text).toContain(`Test pull request ${index + 1}.`));
       const chips = (await messages(pm.threadId)).filter((message) => message.comm?.direction === "to");
       expect(chips.map((chip) => [chip.tool.name, chip.comm.withBotId, chip.threadRef])).toEqual(
         opened.map(() => ["Sent to Quinn", qa.id, undefined]),
       );
       release(pm.threadId);
-      for (let index = 0; index < opened.length; index++) {
-        const node = opened[index];
-        await liveToken(gate(index + 1));
-        await expect.poll(() => handoffs().filter(n => n.botId === qa.id && n.status === "running").map(n => n.id), { timeout: 15_000 }).toEqual([node.id]);
-        expect(handoffs().filter(n => n.botId === qa.id && n.status === "queued")).toHaveLength(opened.length - index - 1);
-        const request = (await messages(thread)).find((message) => message.roomRequest?.id === node.id && message.roomRequest.phase === "request");
-        expect(request).toMatchObject({ from: { botId: pm.id } });
-        expect(request.text).toContain(`Test pull request ${index + 1}.`);
-        expect(dumpOf(gate(index + 1))?.systemPrompt).toContain("coordinate_bots");
-        release(gate(index + 1));
-        await expect.poll(() => handoffs().find(n => n.id === node.id)?.status, { timeout: 15_000 }).toBe("completed");
-      }
+      release(gate(1));
+      await expect.poll(() => ids.map((id) => handoffs().find((n) => n.id === id)?.status), { timeout: 15_000 })
+        .toEqual(["completed", "completed", "completed"]);
+      const results = handoffs().filter((n) => ids.includes(n.id)).map((n) => n.result);
+      expect(new Set(results).size).toBe(1);
+      for (let index = 1; index <= 3; index++) expect(results[0]).toContain(`Test pull request ${index}.`);
       await expect.poll(async () => (await messages(pm.threadId)).filter(
         (message) => message.from?.botId === qa.id && message.roomRequest?.phase === "result",
-      ).length, { timeout: 20_000 }).toBe(3);
+      ).map((message) => message.roomRequest.id).sort(), { timeout: 20_000 }).toEqual([...ids].sort());
       await expect.poll(async () => {
         const state = await botState(pm.id);
         return state?.busy === false && state.waitingForTeammates !== true;

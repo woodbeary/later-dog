@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { claudeHookSettings } from "../drivers/claude.ts";
-import { answerHook, laterdogHookTarget } from "./hook-answer.ts";
+import { answerHook, HOOK_SEND_MAX_BYTES, hookBody, laterdogHookTarget, sizedBytes } from "./hook-answer.ts";
 
 const tokenFile = join(mkdtempSync(join(tmpdir(), "hook-answer-")), "token");
 writeFileSync(tokenFile, "secret-token\n");
@@ -49,5 +49,36 @@ describe("in-process later.dog hook", () => {
       .toEqual({ continue: false, stopReason: "helper has it", hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "end now" } });
     expect(JSON.parse((await answerHook({ ...base, payload: { hook_event_name: "PreToolUse", tool_name: "Agent" } })).stdout))
       .toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "end now" } });
+  });
+
+  it("sends a file write too big to forward whole with its long texts replaced by their sizes", async () => {
+    const content = "é".repeat(1024 * 1024);
+    const write = { hook_event_name: "PreToolUse", tool_name: "Write", cwd: "/w", tool_input: { file_path: "/w/big.txt", content } };
+    const body = hookBody("PreToolUse", write)!;
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(HOOK_SEND_MAX_BYTES);
+    expect(JSON.parse(body)).toEqual({ event: "PreToolUse", payload: { ...write, tool_input: { file_path: "/w/big.txt", content: { laterdogBytes: 2 * 1024 * 1024 } } } });
+    const edits = { hook_event_name: "PreToolUse", tool_name: "MultiEdit", tool_input: { file_path: "/w/a", edits: [{ old_string: "a", new_string: "b".repeat(1_000_000) }] } };
+    expect(JSON.parse(hookBody("PreToolUse", edits)!).payload.tool_input.edits[0]).toEqual({ old_string: "a", new_string: { laterdogBytes: 1_000_000 } });
+    const small = { hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: "/w/a", content: "x".repeat(10_000) } };
+    expect(JSON.parse(hookBody("PreToolUse", small)!)).toEqual({ event: "PreToolUse", payload: small });
+
+    const sent: unknown[] = [];
+    const deny = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "no room" };
+    const fetchDeny = (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return Response.json({ ok: true, hookSpecificOutput: deny }); }) as typeof fetch;
+    expect(await answerHook({ url: "http://127.0.0.1:8799", tokenFile, payload: write, fetch: fetchDeny })).toEqual({ stdout: JSON.stringify({ hookSpecificOutput: deny }), code: 0 });
+    expect(sizedBytes((sent[0] as { payload: { tool_input: { content: unknown } } }).payload.tool_input.content)).toBe(2 * 1024 * 1024);
+  });
+
+  it("still gives up on oversized input it cannot size: other tools, other events, and shell commands", async () => {
+    const huge = "x".repeat(1024 * 1024);
+    expect(hookBody("PostToolUse", { hook_event_name: "PostToolUse", tool_name: "Write", tool_response: huge })).toBeNull();
+    expect(hookBody("PreToolUse", { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: huge } })).toBeNull();
+    expect(hookBody("PreToolUse", { hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: "/w/a", content: "x", padding: Array.from({ length: 300_000 }, () => "abcd") } })).toBeNull();
+    let asked = 0;
+    const fetchAny = (async () => { asked += 1; return Response.json({ ok: true }); }) as unknown as typeof fetch;
+    expect(await answerHook({ url: "http://127.0.0.1:8799", tokenFile, requireReply: true, payload: { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: huge } }, fetch: fetchAny })).toEqual({ stdout: "", code: 2 });
+    expect(asked).toBe(0);
+    expect(sizedBytes({ laterdogBytes: -1 })).toBeNull();
+    expect(sizedBytes("text")).toBeNull();
   });
 });

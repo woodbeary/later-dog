@@ -74,6 +74,20 @@ The home's own server log, and `pnpm diagnostics health` for its health log. `--
 `--thread <id>` narrows to one chat, `--via http://127.0.0.1:8999` reads through a running home proxy instead of the
 saved session, and `pnpm diagnostics --help` lists the rest.
 
+## One dog's whole story
+
+```sh
+pnpm forensics heloc --since 2d --via http://127.0.0.1:8999
+```
+
+Starts here when a person says a dog "had issues". It reads every chat of the dog active in the window and lays
+on one UTC timeline what the person and the dog said, the notices, every failed tool step and every step slower
+than two minutes (with who ran it, the dog or a helper, and what came back), the home's diagnostics and log lines
+for the dog, and the box journal: each start and stop of the person's box, each save, failed save and restore of
+the dog's home with the copy's date and size. The head lists the dog's saved copies on the box. The Cloudflare
+part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it cannot read is named on a
+`not read:` line instead of being left out silently.
+
 ## Where to look first
 
 | What happened | Look at |
@@ -90,6 +104,7 @@ saved session, and `pnpm diagnostics --help` lists the rest.
 | A dog finished but no ping reached the phone | `checks`, then `pushes`, then `--kind push. --thread <id>` |
 | The phone app crashed | `/api/phone/crashes` |
 | The phone felt slow | `/api/phone/perf` |
+| A dog's files on its cloud box are missing or older than they should be | `pnpm forensics <dog>`: the box journal shows which saved copy came back, and when the box last stopped |
 | A Worker misbehaved | Workers Observability for that Worker in the Cloudflare dashboard |
 
 ## What the kinds mean
