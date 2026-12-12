@@ -977,7 +977,7 @@ import { createContinueOnRoutes } from "./routes/continue-on.ts";
 import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createEgressRoutes } from "./routes/egress.ts";
-import { createMacEgressTunnel } from "./routes/mac-egress.ts";
+import { createMacEgressTunnel, isMacEgressTunnelPath } from "./routes/mac-egress.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
 import { egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
@@ -16821,7 +16821,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (await workspaceBackupRoutes(req, res, path, auth)) return;
     if (await cloudMoveRoutes(req, res, path, auth)) return;
     if (await cloudHoldRoutes(req, res, path, auth)) return;
-    if (path.startsWith("/api/") && path !== "/api/events" && path !== "/api/events/watch" && path !== "/api/health" && !path.startsWith("/api/shared-computers/") && !path.startsWith("/api/egress/") && !isPhoneDevicePath(path) && !isWorkspaceBackupSessionControl(method, path)) {
+    if (path.startsWith("/api/") && path !== "/api/events" && path !== "/api/events/watch" && path !== "/api/health" && !path.startsWith("/api/shared-computers/") && !isMacEgressTunnelPath(path) && !isPhoneDevicePath(path) && !isWorkspaceBackupSessionControl(method, path)) {
       releaseWorkspaceRequest = workspaceMaintenance.request();
     }
 
