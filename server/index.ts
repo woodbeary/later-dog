@@ -17366,7 +17366,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               id: b.id,
               name: b.name,
               section: b.section?.trim() || "",
-              model: b.modelSelection.model,
+              model: shownModelName(b.modelSelection.instanceId, b.modelSelection.model),
               busy: !!b.busy,
               status,
               statusText: peerStatusWords(status),

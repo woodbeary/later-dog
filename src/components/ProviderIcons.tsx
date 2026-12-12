@@ -13,6 +13,10 @@ export interface IconProps {
   className?: string;
 }
 
+export function LaterDogMark({ size = 16, className }: IconProps) {
+  return <img src="/laterdog.svg" alt="" width={size} height={size} className={cn("shrink-0 rounded-[22%]", className)} />;
+}
+
 export function GrokMark({ size = 16, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={cn("fill-[var(--color-ink)]", className)}>
@@ -169,7 +173,7 @@ export function ProviderMark({ driverKind, size, className }: IconProps & { driv
     case "piAgent":
       return <PiMark size={size} className={className} />;
     case "laterdogAi":
-      return <KimiMark size={size} className={className} />;
+      return <LaterDogMark size={size} className={className} />;
     case "laterdogGrok":
       return <GrokMark size={size} className={className} />;
     case "cerebras":

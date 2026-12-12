@@ -40,7 +40,9 @@ export function TaskChat({ view }: { view: TaskView }) {
           </button>
         </div>
       ) : (
-        <ChatView key={view.threadId} bot={taskBot} />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ChatView key={view.threadId} bot={taskBot} />
+        </div>
       )}
     </div>
   );

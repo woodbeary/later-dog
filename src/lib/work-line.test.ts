@@ -47,12 +47,11 @@ describe("the working line under the last message", () => {
     expect(line).toEqual({ kind: "step", stepId: "s-1", phrase: "Editing files", age: null, sideJobs: "2 side jobs" });
   });
 
-  it("names a helper who needs an answer before anything else, and never says it waits on a dog", () => {
+  it("names a dog it asked only when that dog needs the person's answer, never just because it is working", () => {
     const line = workLine({ working: true, run: run(), work: { kind: "waiting-on-dog", dogs: [{ id: "otis", name: "Otis", ask: "Which photo?" }, { id: "pip", name: "Pip" }] }, sideJobs: 0, now: 0 });
     expect(line).toEqual({ kind: "helpers", text: "Otis needs your answer", needsYou: true, open: "otis" });
     const working = workLine({ working: true, work: { kind: "waiting-on-dog", dogs: [{ id: "b", name: "Biscuit" }, { id: "p", name: "Pip" }, { id: "o", name: "Otis" }] }, sideJobs: 0, now: 0 });
-    expect(working).toEqual({ kind: "helpers", text: "Biscuit, Pip and Otis are working", needsYou: false });
-    expect(JSON.stringify([line, working])).not.toContain("Waiting on");
+    expect(working).toBeNull();
   });
 
   it("says what holds the turn when the dog itself is waiting", () => {

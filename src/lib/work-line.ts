@@ -82,10 +82,9 @@ export function workLine(input: WorkLineInput): WorkLine | null {
   const { working, run, step, work, sideJobs, now } = input;
   if (input.sent) return SENT_LINE;
   if (work?.kind === "waiting-on-dog") {
-    const helpers = helpersLine(work.dogs.map(dog => ({ name: dog.name, state: dog.ask ? "needsYou" as const : "running" as const })));
-    if (!helpers) return null;
     const asking = work.dogs.find(dog => dog.ask);
-    return helpers.needsYou && asking ? { kind: "helpers", text: helpers.text, needsYou: true, open: asking.id } : { kind: "helpers", text: helpers.text, needsYou: false };
+    const helpers = asking ? helpersLine(work.dogs.map(dog => ({ name: dog.name, state: dog.ask ? "needsYou" as const : "running" as const }))) : null;
+    return helpers && asking ? { kind: "helpers", text: helpers.text, needsYou: true, open: asking.id } : null;
   }
   const waiting = work ? WAITING[work.kind] : undefined;
   if (waiting) return { kind: "waiting", text: t(waiting) };
