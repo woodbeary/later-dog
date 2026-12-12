@@ -1,7 +1,7 @@
 import { narrowsNativeTools, parseToolScope, type ToolScope } from "./tool-scope.ts";
 
 export const TOOL_SCOPE_SUPPORT = {
-  grok: "native-and-mcp", grokAgent: "native-and-mcp", "openai-compat": "native-and-mcp", laterdogAi: "native-and-mcp", laterdogGrok: "native-and-mcp",
+  grok: "native-and-mcp", grokAgent: "native-and-mcp", "openai-compat": "native-and-mcp", laterdogAi: "native-and-mcp",
   claudeAgent: "mcp", codex: "mcp", cursorAgent: "mcp", geminiAgent: "mcp", antigravityAgent: "mcp",
 } as const;
 

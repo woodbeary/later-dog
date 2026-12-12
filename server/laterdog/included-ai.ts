@@ -5,9 +5,10 @@ import { modelBackNotice } from "./model-change.ts";
 import { savedTrial } from "./cloud-computers.ts";
 import { planOfferedNow } from "./cloud-trial.ts";
 import { trialAi } from "./included-trial.ts";
+import { FREE_ACCOUNT_INSTANCE } from "./free-account.ts";
 
 export const INCLUDED_AI_DRIVER = "laterdogAi";
-export const INCLUDED_AI_INSTANCE = "laterdogAi";
+export const INCLUDED_AI_INSTANCE = FREE_ACCOUNT_INSTANCE;
 export const INCLUDED_GROK_DRIVER = "laterdogGrok";
 export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE];
 export const FREE_ACCOUNT_NAME = "later.dog";

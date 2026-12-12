@@ -1,14 +1,14 @@
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import type { AppConfig } from "../config.ts";
-import { INCLUDED_AI_INSTANCE } from "./included-ai.ts";
 
+export const FREE_ACCOUNT_INSTANCE = "laterdogAi";
 export const MERGED_FREE_INSTANCE = "laterdogGrok";
-export const MERGED_FREE_INSTANCES: ReadonlyMap<string, string> = new Map([[MERGED_FREE_INSTANCE, INCLUDED_AI_INSTANCE]]);
+export const MERGED_FREE_INSTANCES: ReadonlyMap<string, string> = new Map([[MERGED_FREE_INSTANCE, FREE_ACCOUNT_INSTANCE]]);
 
 export function onFreeAccount<T extends Pick<ModelSelection, "instanceId">>(selection: T): T;
 export function onFreeAccount<T extends Pick<ModelSelection, "instanceId">>(selection: T | undefined): T | undefined;
 export function onFreeAccount<T extends Pick<ModelSelection, "instanceId">>(selection: T | undefined): T | undefined {
-  return selection?.instanceId === MERGED_FREE_INSTANCE ? { ...selection, instanceId: INCLUDED_AI_INSTANCE } : selection;
+  return selection?.instanceId === MERGED_FREE_INSTANCE ? { ...selection, instanceId: FREE_ACCOUNT_INSTANCE } : selection;
 }
 
 export function withoutMergedFreeAccounts(map: InstanceConfigMap): InstanceConfigMap {
