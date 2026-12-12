@@ -1319,7 +1319,6 @@ function baseReducer(state: AppState, action: Action): AppState {
     case "taskLoaded":
     case "taskLoadFailed":
     case "closeTask":
-    case "markTaskDone":
       return reduceTaskView(state, action);
     case "hydrate": {
       const known = (id: string) => action.bots.some((b) => b.id === id) || action.groups.some((g) => g.id === id);
@@ -2731,10 +2730,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               api(`/api/bots/${action.botId}/read`, { method: "POST", body: JSON.stringify({ threadId: action.threadId }) }).catch(() => {});
             })
             .catch(() => rawDispatch({ type: "taskLoadFailed", threadId: action.threadId }));
-          break;
-        case "markTaskDone":
-          api(`/api/bots/${action.botId}/tasks/${action.threadId}`, { method: "PATCH", body: JSON.stringify({ archivedAt: action.done ? Date.now() : null }) })
-            .catch(failIn(chatPane(action.threadId)));
           break;
         case "createRoutine":
           api("/api/routines", { method: "POST", body: JSON.stringify(action.input) }).catch(failIn("routines"));

@@ -15,8 +15,7 @@ export type TaskViewAction =
   | { type: "openTask"; botId: string; threadId: string }
   | { type: "taskLoaded"; threadId: string; messages: Message[]; hasMore: boolean; activeLeafId: string | null }
   | { type: "taskLoadFailed"; threadId: string }
-  | { type: "closeTask" }
-  | { type: "markTaskDone"; botId: string; threadId: string; done: boolean };
+  | { type: "closeTask" };
 
 export interface TaskViewState {
   taskView: TaskView | null;
@@ -40,8 +39,6 @@ export function reduceTaskView<S extends TaskViewState>(state: S, action: TaskVi
       return state.taskView?.threadId === action.threadId ? { ...state, taskView: { ...state.taskView, loading: false, failed: true } } : state;
     case "closeTask":
       return state.taskView ? { ...state, taskView: null } : state;
-    case "markTaskDone":
-      return state;
   }
 }
 

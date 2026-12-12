@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { ArrowLeft, Check, Loader2, RotateCcw } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { findTask, taskStatus } from "@/lib/tasks";
+import { findTask } from "@/lib/tasks";
 import { api, type Bot } from "@/state/store";
 import { dogIn, useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
 import type { TaskView } from "@/state/task-view";
@@ -12,7 +12,6 @@ export function TaskChat({ view }: { view: TaskView }) {
   const owner = useStoreSelector((state) => dogIn(state, view.botId));
   const found = owner ? findTask([owner], view.botId, view.threadId) : null;
   const back = () => dispatch({ type: "closeTask" });
-  const status = found ? taskStatus(found.task) : null;
   const unread = Boolean(found?.task.unread) && !view.loading;
   useEffect(() => {
     if (unread) api(`/api/bots/${view.botId}/read`, { method: "POST", body: JSON.stringify({ threadId: view.threadId }) }).catch(() => {});
@@ -28,17 +27,6 @@ export function TaskChat({ view }: { view: TaskView }) {
           {found?.task.title}
           {found?.task.openedBy && <span className="ml-2 font-normal text-ink-secondary">{t("tasks.startedBy", { name: found.task.openedBy.name })}</span>}
         </div>
-        {found && status && (
-          <button
-            type="button"
-            data-task-done={status === "done" ? "reopen" : "done"}
-            onClick={() => dispatch({ type: "markTaskDone", botId: found.bot.id, threadId: view.threadId, done: status !== "done" })}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
-          >
-            {status === "done" ? <RotateCcw size={14} /> : <Check size={14} />}
-            {t(status === "done" ? "tasks.reopen" : "tasks.markDone")}
-          </button>
-        )}
       </div>
       {!taskBot ? (
         <p className="mt-16 text-center text-[13.5px] text-ink-secondary">{t("tasks.gone")}</p>

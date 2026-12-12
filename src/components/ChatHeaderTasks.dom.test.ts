@@ -76,22 +76,22 @@ describe("Tasks and Find in the chat's \u2026 menu", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openTask", botId: "olive", threadId: "flights" });
   });
 
-  it("marks a task done right from the list", async () => {
+  it("offers no Mark as done or Reopen on a task, only opening it", async () => {
     await show(olive);
     await press(trigger());
-    await press(host.querySelector<HTMLButtonElement>('[aria-label="Mark as done"]'));
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "markTaskDone", botId: "olive", threadId: "visa", done: true });
+    await press(row("Show done tasks"));
+    expect(host.querySelector('[aria-label="Mark as done"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Reopen"]')).toBeNull();
+    expect(host.textContent).not.toContain("Mark as done");
   });
 
-  it("keeps done tasks behind Show done tasks, where they can be reopened", async () => {
+  it("keeps done tasks behind Show done tasks", async () => {
     await show(olive);
     await press(trigger());
     expect(row("Find a hotel")).toBeUndefined();
     await press(row("Show done tasks"));
     expect(row("Find a hotel")!.textContent).toBe("Find a hotelDone");
     expect(row("Hide done tasks")).toBeTruthy();
-    await press(host.querySelector<HTMLButtonElement>('[aria-label="Reopen"]'));
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "markTaskDone", botId: "olive", threadId: "hotel", done: false });
   });
 
   it("lists no tasks for a dog that hasn't started one", async () => {
