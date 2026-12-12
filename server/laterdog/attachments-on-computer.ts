@@ -7,7 +7,7 @@ export const COMPUTER_ATTACHMENTS = "attachments";
 export const COMPUTER_ATTACHMENTS_SHOWN = `~/${COMPUTER_ATTACHMENTS}`;
 const PARTS = `${COMPUTER_ATTACHMENTS}/.parts`;
 
-const NAMED = new RegExp(`attachments/(${ATTACHMENT_NAME})`, "g");
+const NAMED = new RegExp(`(?<![A-Za-z0-9_-])(${ATTACHMENT_NAME})`, "g");
 const ABSOLUTE = new RegExp(`/[^\\s'"\`;|&<>()$]*?/attachments/(${ATTACHMENT_NAME})`, "g");
 const TAG = /<attached-(?:file|image) path="([^"]*)" name="([^"]*)" \/>/g;
 

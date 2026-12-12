@@ -18,6 +18,8 @@ describe("naming a chat attachment in a computer command", () => {
   it("finds the attachments a command names, wherever the path says they live", () => {
     expect(namedAttachments(`ls -l /data/.laterdog/attachments/${NAME}; cp '/pool/slot-1/tmp/m/data/.laterdog/attachments/${NAME}' x; cat ~/attachments/${OTHER}`)).toEqual([NAME, OTHER]);
     expect(namedAttachments("ls /data/.laterdog/attachments/notes.txt")).toEqual([]);
+    expect(namedAttachments(`cd ~/attachments && ls -l ${NAME} && ffprobe ${NAME}`)).toEqual([NAME]);
+    expect(namedAttachments(`echo x${NAME} ${NAME}-copy`)).toEqual([]);
   });
 
   it("points home and engine paths at the computer's copy, and leaves the rest alone", () => {
