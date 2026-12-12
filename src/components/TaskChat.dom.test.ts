@@ -63,10 +63,10 @@ describe("an open task", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "closeTask" });
   });
 
-  it("marks the task done from its top bar", () => {
+  it("has no Mark as done in its top bar", () => {
     show(view());
-    act(() => host.querySelector<HTMLButtonElement>('[data-task-done="done"]')!.click());
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "markTaskDone", botId: "olive", threadId: "flights", done: true });
+    expect(host.querySelector("[data-task-done]")).toBeNull();
+    expect(host.textContent).not.toContain("Mark as done");
   });
 
   it("marks an open task read when a reply comes in while the person is looking at it", () => {

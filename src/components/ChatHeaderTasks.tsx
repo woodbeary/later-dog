@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Download, Loader2, MessageSquarePlus, MoreHorizontal, RotateCcw, Search } from "lucide-react";
+import { Copy, Download, Loader2, MessageSquarePlus, MoreHorizontal, Search } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { dogTasks, TASK_STATUS_LABEL, tasksWaitingOnYou, type DogTask } from "@/lib/tasks";
@@ -22,21 +22,13 @@ function useTaskItems(bot: Bot): { items: SidebarMenuItem[]; waiting: number; ne
   const doneCount = tasks.filter((row) => row.status === "done").length;
   const items: SidebarMenuItem[] = tasks
     .filter((row) => doneShown || row.status !== "done")
-    .map((row) => {
-      const done = row.status === "done";
-      return {
-        key: `task:${row.task.threadId}`,
-        label: row.task.title,
-        subtitle: t(TASK_STATUS_LABEL[row.status]),
-        trailing: <StatusMark row={row} />,
-        action: {
-          label: t(done ? "tasks.reopen" : "tasks.markDone"),
-          icon: done ? <RotateCcw size={15} /> : <Check size={15} />,
-          onSelect: () => dispatch({ type: "markTaskDone", botId: bot.id, threadId: row.task.threadId, done: !done }),
-        },
-        onSelect: () => dispatch({ type: "openTask", botId: bot.id, threadId: row.task.threadId }),
-      };
-    });
+    .map((row) => ({
+      key: `task:${row.task.threadId}`,
+      label: row.task.title,
+      subtitle: t(TASK_STATUS_LABEL[row.status]),
+      trailing: <StatusMark row={row} />,
+      onSelect: () => dispatch({ type: "openTask", botId: bot.id, threadId: row.task.threadId }),
+    }));
   if (doneCount > 0) {
     items.push({
       key: "done-tasks",

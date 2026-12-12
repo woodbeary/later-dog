@@ -532,8 +532,6 @@
   "tasks.status.done": "Done",
   "tasks.showDone": "Show done tasks",
   "tasks.hideDone": "Hide done tasks",
-  "tasks.markDone": "Mark as done",
-  "tasks.reopen": "Reopen",
   "tasks.back": "Back",
   "tasks.backTo": "Back to {name}",
   "tasks.startedBy": "{name} started this task",
