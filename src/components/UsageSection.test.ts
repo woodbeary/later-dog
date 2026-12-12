@@ -102,7 +102,7 @@ describe("the Usage page", () => {
         { day: "2026-10-29", used: { transcribe_seconds: 600, voice_chars: 1_200 } },
         { day: "2026-10-30", used: { transcribe_seconds: 90, ai_tokens: 40_000, grok_tokens: 2_000 } },
       ],
-      limits: { transcribe_seconds: 1_800, voice_chars: 10_000, ai_tokens: 200_000, completions: 500, decisions: 300 },
+      limits: { transcribe_seconds: 1_800, voice_chars: 10_000, ai_tokens: 200_000, grok_tokens: 200_000, completions: 500, decisions: 300 },
     };
     await show([], [account("claude", "Personal")], []);
     const order = ["data-included-usage", "data-usage-cost"].map((marker) => host.innerHTML.indexOf(marker));
@@ -113,7 +113,8 @@ describe("the Usage page", () => {
     expect(tiles().map((tile) => tile.textContent)).toEqual([
       "Dictation2m95% left",
       "Voice0 characters100% left",
-      "Chat42k tokens80% left",
+      "Chat40k tokens80% left",
+      "Grok (free)2k tokens99% left",
       "Typing suggestions0 suggestions100% left",
       "Auto-review0 checks100% left",
     ]);
@@ -125,6 +126,19 @@ describe("the Usage page", () => {
     await act(async () => card.querySelector<HTMLButtonElement>('button[aria-label="Table"]')!.click());
     expect(card.querySelector("caption")!.textContent).toBe("Last 30 days · Voice");
     expect([...card.querySelectorAll("tbody tr")].map((row) => row.textContent)).toEqual(["Oct 291.2k characters"]);
+  });
+
+  it("leaves the free Grok out when this install has no Grok allowance and used none", async () => {
+    fixture.included = {
+      owner: false, tier: "trial", today: "2026-10-30",
+      days: [{ day: "2026-10-30", used: { ai_tokens: 1_000 } }],
+      limits: { transcribe_seconds: 1_800, voice_chars: 10_000, ai_tokens: 300_000, grok_tokens: 0, completions: 500, decisions: 300 },
+    };
+    await show([], [account("claude", "Personal")], []);
+    const card = host.querySelector<HTMLElement>("[data-included-usage]")!;
+    const labels = [...card.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Today"] > button')].map((tile) => tile.textContent);
+    expect(labels.some((label) => label?.startsWith("Chat1k tokens"))).toBe(true);
+    expect(labels.some((label) => label?.startsWith("Grok"))).toBe(false);
   });
 
   it("shows an owner's use with no daily limit and no allowance line", async () => {

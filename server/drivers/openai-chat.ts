@@ -22,6 +22,7 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { inlineReasoning, reasonsInContent, replyWithoutReasoning } from "../laterdog/inline-reasoning.ts";
+import { ServedNotices, type ServedTurn } from "../laterdog/served-notices.ts";
 
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -38,6 +39,17 @@ interface Usage {
   output: number;
 }
 
+export interface ChatServedBy {
+  engine?: string;
+  model?: string;
+}
+
+export interface ChatServedNote {
+  label?: string;
+  notice?: string;
+  back?: string;
+}
+
 interface Completion {
   text: string;
   reasoning: string;
@@ -46,7 +58,24 @@ interface Completion {
   finishReason: string | null;
   protocolReasoning: string;
   protocolReasoningDetails: Record<string, unknown>[];
+  servedBy: ChatServedBy;
 }
+
+const SERVED_ENGINE = /^[a-z][a-z0-9_-]{0,23}$/;
+const SERVED_MODEL = /^[A-Za-z0-9@][A-Za-z0-9@._:/\-[\]]{0,119}$/;
+
+const servedEngine = (headers: Headers): string | undefined => {
+  const engine = headers.get("x-ai-engine")?.trim().toLowerCase();
+  return engine && SERVED_ENGINE.test(engine) ? engine : undefined;
+};
+
+const servedModel = (model: unknown): string | undefined =>
+  typeof model === "string" && SERVED_MODEL.test(model.trim()) ? model.trim() : undefined;
+
+const servedBy = (engine: string | undefined, model: string | undefined): ChatServedBy => ({
+  ...(engine ? { engine } : {}),
+  ...(model ? { model } : {}),
+});
 
 interface CompletionJson {
   model?: string;
@@ -109,6 +138,7 @@ interface RuntimeOptions<Config> {
   computerUse?: boolean;
   imageInput?: (model: string) => boolean;
   nudgeAnnouncedAction?: boolean;
+  servedBy?: (served: ChatServedBy, asked: string) => ChatServedNote | undefined;
 }
 
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null =>
@@ -208,6 +238,7 @@ function refusedToolCallFailure(error: RejectedToolCallError, earlierSteps: bool
 export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>): ProviderInstance {
   const { input } = options;
   const listeners = new Set<RuntimeEventListener>();
+  const servedNotices = new ServedNotices();
   const active = new Map<string, {
     abort: AbortController;
     turnId: string;
@@ -279,6 +310,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         throw new Error(message);
       }
       noteKeyAccepted(options.apiUrl, apiKeyOf(options));
+      const engine = servedEngine(response.headers);
 
       if (!stream || response.headers.get("content-type")?.includes("application/json")) {
         const json = await response.json() as CompletionJson;
@@ -318,6 +350,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           finishReason,
           protocolReasoning: typeof reasoning === "string" ? reasoning : "",
           protocolReasoningDetails: details.blocks,
+          servedBy: servedBy(engine, servedModel(json.model)),
         };
       }
 
@@ -331,6 +364,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let finishReason: string | null = null;
       let malformedFrame = false;
       let sawChoice = false;
+      let answeredModel: string | undefined;
       const calls = new ChatToolCalls();
       const details = new ChatReasoningDetails();
       const inline = inlineReasoning(splitsReasoning, (part, kind) => {
@@ -356,6 +390,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         const choice = chunk.choices?.find((row) => row.index === undefined || row.index === 0);
         const delta = choice?.delta;
         inline.answeredBy(chunk.model);
+        answeredModel = servedModel(chunk.model) ?? answeredModel;
         if (object(delta)) sawChoice = true;
         if (delta?.function_call) throw new ChatProtocolError("legacy function_call is unsupported; use structured tool_calls");
         calls.add(delta?.tool_calls, true);
@@ -408,7 +443,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       activeSignal.throwIfAborted();
       if (!sawChoice) throw new ChatProtocolError("provider returned no streaming completion choice");
       inline.end();
-      return { text, reasoning, usage, toolCalls: calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
+      return { text, reasoning, usage, toolCalls: calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks, servedBy: servedBy(engine, answeredModel) };
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
     }
@@ -507,6 +542,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const denials: string[] = [];
       const seenCalls = new Set<string>();
       let nudged = false;
+      let served: (ChatServedBy & { label?: string }) | undefined;
+      let servedTurn: ServedTurn = {};
       try {
         const parsed = parseToolScope(turn.toolScope);
         if (!parsed.ok) throw new Error(parsed.error);
@@ -584,6 +621,12 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             }
           }
           native("in", options.nativeLog.incoming(completion));
+          if (options.servedBy) {
+            const note = options.servedBy(completion.servedBy, model);
+            if (completion.servedBy.engine || completion.servedBy.model) served = { ...completion.servedBy, ...(note?.label ? { label: note.label } : {}) };
+            if (note?.notice) servedTurn = { notice: note.notice };
+            else if (note?.back) servedTurn = { back: note.back };
+          }
           if (completion.usage) {
             usage.input += completion.usage.input;
             usage.output += completion.usage.output;
@@ -742,6 +785,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           failure = "Tool processes could not be stopped; their execution state is uncertain.";
         }
         if (abort.signal.aborted) { ok = false; stopReason = "interrupted"; }
+        const servedNotice = abort.signal.aborted ? undefined : servedNotices.next(turn.threadId, servedTurn);
+        if (servedNotice) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: servedNotice });
         if (failure && (!abort.signal.aborted || cleanupFailed)) {
           emit({ ...base(turn.threadId, turnId), type: "runtime.error", message: failure, terminal: !abort.signal.aborted });
         }
@@ -765,6 +810,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
           ...(denials.length ? { denials } : {}),
+          ...(served ? { servedBy: served } : {}),
         });
         resolveDone();
       }
