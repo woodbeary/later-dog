@@ -52,6 +52,12 @@ export interface EngineLeftRunning {
   group?: number;
 }
 
+export interface ServedBy {
+  engine?: string;
+  model?: string;
+  label?: string;
+}
+
 export interface EngineForkPoint {
   session: string;
   at: string;
@@ -81,6 +87,7 @@ export type RuntimeEvent = RuntimeEventBase &
         denials?: string[];
         usage?: { input: number; output: number; cachedInput?: number; cachedWrite?: number };
         forkPoint?: EngineForkPoint;
+        servedBy?: ServedBy;
       }
     | {
         type: "cap.exhausted";

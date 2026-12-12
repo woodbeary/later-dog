@@ -46,4 +46,9 @@ describe("what actually ran a turn", () => {
   it("leaves the account out when the home does not know its name", () => {
     expect(turnReceipt(evidence(), () => undefined)).toEqual({ instanceId: "engine-work", model: "big", effort: "high" });
   });
+  it("names the model that answered when the service answered with another one", () => {
+    const servedBy = { engine: "workers", model: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash" };
+    expect(turnReceipt(evidence({ reportedModel: "big", attribution: "provider", servedBy }), names)?.reportedModel).toBe("DeepSeek V4.1 Flash");
+    expect(turnReceipt(evidence({ reportedModel: "big", attribution: "provider", servedBy: { engine: "grok", model: "grok-fast" } }), names)?.reportedModel).toBeUndefined();
+  });
 });

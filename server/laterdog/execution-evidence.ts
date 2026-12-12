@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RuntimeEvent } from "../contracts.ts";
+import type { ServedBy } from "../../shared/runtime-events.ts";
 import { EFFORT_LEVELS, type ModelSelection } from "../../shared/wire.ts";
 
 export interface ExecutionEvidence {
@@ -7,6 +8,7 @@ export interface ExecutionEvidence {
   selected: ModelSelection;
   dispatched: ModelSelection;
   reportedModel?: string;
+  servedBy?: ServedBy;
   providerInstanceId: string;
   attribution: "provider" | "dispatch" | "conflict";
   startedAt: string;
@@ -22,9 +24,14 @@ const selectionSchema = z.object({
   variant: z.string().optional().catch(undefined),
   fast: z.boolean().optional().catch(undefined),
 });
+const servedBySchema = z.object({
+  engine: z.string().max(24).optional(),
+  model: z.string().max(120).optional(),
+  label: z.string().max(120).optional(),
+});
 export const executionEvidenceSchema = z.object({
   turnId: z.string().optional(), selected: selectionSchema, dispatched: selectionSchema,
-  reportedModel: z.string().optional(), providerInstanceId: z.string(),
+  reportedModel: z.string().optional(), servedBy: servedBySchema.optional().catch(undefined), providerInstanceId: z.string(),
   attribution: z.enum(["provider", "dispatch", "conflict"]),
   startedAt: z.string().datetime(), completedAt: z.string().datetime(),
   durationMs: z.number().finite().nonnegative(), providerSucceeded: z.boolean(),
@@ -40,8 +47,9 @@ export function parseExecutionEvidence(value: unknown): ExecutionEvidence | unde
     ...(selection.variant !== undefined ? { variant: selection.variant } : {}),
     ...(selection.fast !== undefined ? { fast: selection.fast } : {}),
   });
-  const { selected, dispatched, ...rest } = parsed.data;
-  const evidence: ExecutionEvidence = { ...rest, selected: whole(selected), dispatched: whole(dispatched) };
+  const { selected, dispatched, servedBy, ...rest } = parsed.data;
+  const evidence: ExecutionEvidence = { ...rest, selected: whole(selected), dispatched: whole(dispatched),
+    ...(servedBy && Object.keys(servedBy).length ? { servedBy } : {}) };
   for (const key of Object.keys(evidence) as Array<keyof ExecutionEvidence>) if (evidence[key] === undefined) delete evidence[key];
   return evidence;
 }
@@ -84,6 +92,7 @@ export class ExecutionEvidenceTracker {
     this.pending.delete(event.threadId);
     return {
       ...pending, ...(event.turnId ? { turnId: event.turnId } : {}),
+      ...(event.servedBy ? { servedBy: { ...event.servedBy } } : {}),
       completedAt: new Date(this.now()).toISOString(),
       durationMs: Math.max(0, this.now() - Date.parse(pending.startedAt)),
       providerSucceeded: event.ok, verification: "unverified",

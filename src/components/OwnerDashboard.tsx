@@ -50,7 +50,7 @@ import {
 } from "./UsageCharts";
 
 const REPORT_DAYS = 30;
-const USE_SERVICES: readonly string[] = ["dictation", "voice", "chat"];
+const USE_SERVICES: readonly string[] = ["dictation", "voice", "chat", "grok"];
 
 export const PROVIDER_COLOR: Record<SpendProvider, ChartColor> = { elevenlabs: 1, cloudflare: 2, xai: 3, anthropic: 4 };
 

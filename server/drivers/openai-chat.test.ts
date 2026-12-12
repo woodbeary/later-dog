@@ -711,3 +711,21 @@ describe("createOpenAIChatRuntime rejected keys", () => {
     await instance.dispose();
   });
 });
+
+describe("createOpenAIChatRuntime on an engine that does not ask who answered", () => {
+  it("keeps the turn, its events and its log as they were when a response names another engine", async () => {
+    ensureDirs();
+    const log = join(NATIVE_DIR, "thread.ndjson");
+    rmSync(log, { force: true });
+    const body = 'data: {"model":"@cf/deepseek-ai/deepseek-v4.1-flash-1017","choices":[{"index":0,"delta":{"content":"Hello"}}]}\n\n' +
+      'data: {"model":"@cf/deepseek-ai/deepseek-v4.1-flash-1017","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\ndata: [DONE]\n\n';
+    const events = await runTurn(() => new Response(body, { status: 200, headers: { "content-type": "text/event-stream", "x-ai-engine": "workers" } }));
+    const completed = events.at(-1);
+    expect(completed).toMatchObject({ type: "turn.completed", ok: true, usage: { input: 5, output: 1 } });
+    expect(completed && "servedBy" in completed).toBe(false);
+    expect(events.some((event) => event.type === "runtime.notice")).toBe(false);
+    const incoming = readJsonLines(log).filter((entry) => entry.dir === "in");
+    expect(incoming.length).toBeGreaterThan(0);
+    for (const entry of incoming) expect(JSON.stringify(entry.msg)).not.toMatch(/"engine"|servedBy|x-ai-engine/);
+  });
+});

@@ -98,11 +98,12 @@ describe("the owner dashboard", () => {
     expect(tiles().map((tile) => tile.textContent)).toEqual([
       "Dictation1h 30mToday 28s",
       "Voice1.2k charactersToday 0",
-      "Chat664k tokensToday 664k",
+      "Chat476k tokensToday 476k",
+      "Grok (free)188k tokensToday 188k",
       "Active users2Today 2",
     ]);
     expect(use.querySelector('[role="group"][aria-label="Dictation by day"]')).not.toBeNull();
-    await act(async () => tiles()[3]!.click());
+    await act(async () => tiles()[4]!.click());
     await act(async () => use.querySelector<HTMLButtonElement>('button[aria-label="Table"]')!.click());
     expect(use.querySelector("caption")!.textContent).toBe("Active users by day");
     expect(texts(use, "tbody tr")).toEqual(["Today2", "Oct 291"]);

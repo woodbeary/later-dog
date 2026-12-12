@@ -4,6 +4,7 @@ import {
   INCLUDED_SERVICE_DEFS,
   formatAmount,
   formatDay,
+  serviceOffered,
   serviceUsed,
   serviceUsedPercent,
   useIncludedUsage,
@@ -18,9 +19,10 @@ export function IncludedUsage() {
   const [view, setView] = useState<ChartView>("chart");
   if (!usage) return null;
 
-  const service = INCLUDED_SERVICE_DEFS.find((each) => each.id === selected) ?? INCLUDED_SERVICE_DEFS[0]!;
+  const services = INCLUDED_SERVICE_DEFS.filter((each) => serviceOffered(each, usage.limits, usage.days));
+  const service = services.find((each) => each.id === selected) ?? services[0] ?? INCLUDED_SERVICE_DEFS[0]!;
   const todayUsed = usage.days.find((each) => each.day === usage.today)?.used ?? {};
-  const metrics = INCLUDED_SERVICE_DEFS.map((each) => {
+  const metrics = services.map((each) => {
     const used = serviceUsedPercent(todayUsed, usage.limits, each);
     return {
       key: each.id,
