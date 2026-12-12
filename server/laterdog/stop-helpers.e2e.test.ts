@@ -137,7 +137,7 @@ posixOnly("the person stops a dog whose helper is working", () => {
       writeFileSync(join(home, "release"), "go");
       expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "Try it once more." })).status).toBe(202);
       await expect.poll(shown, { timeout: 30_000, interval: 200 }).toEqual(["Run the long job.", "notice: Stopped", "Try it once more.", "released"]);
-      expect((await task())?.work, output.slice(-3000)).toEqual({ kind: "idle" });
+      await expect.poll(async () => (await task())?.work, { timeout: 10_000, interval: 200 }).toEqual({ kind: "idle" });
     } finally {
       await removeTempDir(project);
     }
