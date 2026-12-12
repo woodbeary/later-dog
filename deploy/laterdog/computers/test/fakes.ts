@@ -305,6 +305,11 @@ export async function viaGateway(key: string, tier: "trial" | "home" | "plan" | 
   return { gateway: { id: "default", collectLog: false, metadata: { user: (await sha256Hex(key)).slice(0, 16), tier } } };
 }
 
+export async function viaWorkersChat(key: string, tier: "trial" | "home" | "plan" | "owner" = "trial") {
+  const options = await viaGateway(key, tier);
+  return { ...options, extraHeaders: { "x-session-affinity": `laterdog-${options.gateway.metadata.user}` } };
+}
+
 export async function givePlan(w: World, key: string, status: "active" | "canceled" = "active", periodEnd = Date.now() + 30 * DAY) {
   const keySha256 = await sha256Hex(key);
   const registry = w.trials.named("trials");

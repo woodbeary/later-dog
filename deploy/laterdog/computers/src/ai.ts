@@ -56,17 +56,26 @@ export function tokensOf(usage: unknown): number {
   return Math.ceil(count(usage.prompt_tokens) + count(usage.completion_tokens));
 }
 
-export type TokenUsage = { total: number; output: number };
+export type TokenUsage = { total: number; output: number; cached: number };
+
+export const NO_USAGE: TokenUsage = { total: 0, output: 0, cached: 0 };
+
+function cachedPromptTokens(usage: Record<string, unknown>): number {
+  const details = usage.prompt_tokens_details;
+  return isRecord(details) ? Math.ceil(count(details.cached_tokens)) : 0;
+}
 
 export function usageOf(usage: unknown): TokenUsage {
   const total = tokensOf(usage);
-  return { total, output: isRecord(usage) ? Math.min(total, Math.ceil(count(usage.completion_tokens))) : 0 };
+  if (!isRecord(usage)) return { total, output: 0, cached: 0 };
+  const output = Math.min(total, Math.ceil(count(usage.completion_tokens)));
+  return { total, output, cached: Math.min(total - output, cachedPromptTokens(usage)) };
 }
 
 export async function streamedUsage(stream: ReadableStream<Uint8Array>): Promise<TokenUsage> {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
-  let usage: TokenUsage = { total: 0, output: 0 };
+  let usage: TokenUsage = NO_USAGE;
   const take = (line: string) => {
     const data = line.startsWith("data:") ? line.slice(5).trim() : "";
     if (!data || data === "[DONE]") return;
@@ -110,12 +119,12 @@ export function openAiStream(stream: ReadableStream<Uint8Array>): ReadableStream
   let head: Record<string, unknown> = {};
   let usage: unknown = null;
   let done = false;
-  const summed = { prompt_tokens: 0, completion_tokens: 0 };
+  const summed = { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 };
   const send = (controller: TransformStreamDefaultController<Uint8Array>, chunk: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
   const finish = (controller: TransformStreamDefaultController<Uint8Array>) => {
     if (done) return;
     done = true;
-    const total = usage ?? { ...summed, total_tokens: summed.prompt_tokens + summed.completion_tokens };
+    const total = usage ?? { prompt_tokens: summed.prompt_tokens, completion_tokens: summed.completion_tokens, total_tokens: summed.prompt_tokens + summed.completion_tokens, prompt_tokens_details: { cached_tokens: summed.cached_tokens } };
     send(controller, { ...head, object: "chat.completion.chunk", choices: [], usage: total });
     controller.enqueue(encoder.encode("data: [DONE]\n\n"));
   };
@@ -138,6 +147,7 @@ export function openAiStream(stream: ReadableStream<Uint8Array>): ReadableStream
     if (isRecord(chunk.usage)) {
       summed.prompt_tokens += count(chunk.usage.prompt_tokens);
       summed.completion_tokens += count(chunk.usage.completion_tokens);
+      summed.cached_tokens += cachedPromptTokens(chunk.usage);
     }
     head = { id: chunk.id, created: chunk.created, model: chunk.model };
     if (chunk.choices.length === 0) return;

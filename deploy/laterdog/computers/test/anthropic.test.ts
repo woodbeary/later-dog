@@ -281,7 +281,7 @@ describe("Claude Haiku first", () => {
     }
   });
 
-  it("answers first through the AI Gateway's Anthropic endpoint with the gateway's stored key, and charges its tokens", async () => {
+  it("answers first through the AI Gateway's Anthropic endpoint with the gateway's stored key, and charges its tokens with the prompt it already holds at a tenth", async () => {
     const { w, key, run, gatewayRun, used, usedOf } = await service({ ANTHROPIC_FIRST: "1", XAI_API_KEY: "xai-test" });
     const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false, { temperature: 0 }) }));
     expect(response.status).toBe(200);
@@ -294,8 +294,8 @@ describe("Claude Haiku first", () => {
     expect(Object.keys(sent.headers).map((name) => name.toLowerCase())).not.toContain("x-api-key");
     expect(sent.query).toMatchObject({ model: AI_ANTHROPIC_MODEL, stream: false, max_tokens: 8_000, thinking: { type: "disabled" } });
     expect(sent.query).not.toHaveProperty("temperature");
-    expect(used()).toBe(42);
-    expect(usedOf("anthropic_tokens")).toBe(42);
+    expect(used()).toBe(33);
+    expect(usedOf("anthropic_tokens")).toBe(33);
   });
 
   it("streams Claude's answer as OpenAI chunks and charges what the stream reports", async () => {
@@ -306,8 +306,8 @@ describe("Claude Haiku first", () => {
     expect(await response.text()).toContain('"content":"Clicking"');
     await Promise.all(w.background);
     expect(run).not.toHaveBeenCalled();
-    expect(used()).toBe(1000);
-    expect(usedOf("anthropic_tokens")).toBe(1000);
+    expect(used()).toBe(820);
+    expect(usedOf("anthropic_tokens")).toBe(820);
   });
 
   it("falls back to Kimi when Claude is down, refuses, or gets a request it cannot carry", async () => {

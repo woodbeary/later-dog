@@ -22,10 +22,10 @@ const VOICE: Record<VoiceEngine, { provider: Provider; microsPerChar: number }> 
   aura: { provider: "cloudflare", microsPerChar: 30 },
 };
 
-const CHAT: Record<ChatSource, { provider: Provider; input: number; output: number }> = {
-  anthropic: { provider: "anthropic", input: 0.1, output: 0.5 },
-  grok: { provider: "xai", input: 0.2, output: 0.5 },
-  workers: { provider: "cloudflare", input: 0.3, output: 1.2 },
+const CHAT: Record<ChatSource, { provider: Provider; input: number; cached: number; output: number }> = {
+  anthropic: { provider: "anthropic", input: 0.1, cached: 0.01, output: 0.5 },
+  grok: { provider: "xai", input: 0.2, cached: 0.05, output: 0.5 },
+  workers: { provider: "cloudflare", input: 0.3, cached: 0.006, output: 1.2 },
 };
 
 const CALL: Record<"typing" | "decisions", { provider: Provider; micros: number }> = {
@@ -47,12 +47,24 @@ export function voiceSpend(engine: VoiceEngine, chars: number): Spend | null {
   return units > 0 ? { service: "voice", provider: price.provider, units, micros: Math.round(units * price.microsPerChar) } : null;
 }
 
-export function chatSpend(source: ChatSource, usage: TokenUsage): Spend | null {
+function chatParts(usage: TokenUsage) {
   const units = whole(usage.total);
-  if (units === 0) return null;
   const output = Math.min(units, whole(usage.output));
+  const cached = Math.min(units - output, whole(usage.cached));
+  return { units, output, cached, fresh: units - output - cached };
+}
+
+export function chatSpend(source: ChatSource, usage: TokenUsage): Spend | null {
+  const { units, output, cached, fresh } = chatParts(usage);
+  if (units === 0) return null;
   const price = CHAT[source];
-  return { service: "chat", provider: price.provider, units, micros: Math.round((units - output) * price.input + output * price.output) };
+  return { service: "chat", provider: price.provider, units, micros: Math.round(fresh * price.input + cached * price.cached + output * price.output) };
+}
+
+export function allowanceTokens(source: ChatSource, usage: TokenUsage): number {
+  const { units, cached } = chatParts(usage);
+  const price = CHAT[source];
+  return units - cached + Math.round((cached * price.cached) / price.input);
 }
 
 export function callSpend(service: "typing" | "decisions"): Spend {

@@ -7,7 +7,7 @@ import { route } from "../src/routes";
 import { TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY } from "../src/transcribe";
 import { DAY } from "../src/trial";
 import { HISTORY_DAYS, OWNER_RENEW_DAYS, TOP_INSTALLS, dayList, historyDays } from "../src/trial-registry";
-import { callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
+import { allowanceTokens, callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
 import { INCLUDED_VOICES, VOICE_MODEL, includedVoices } from "../src/voice";
 import { ORIGIN, T0, apiRequest, body, siteverify, startTrial, trialKey, viaGateway, world } from "./fakes";
 
@@ -120,11 +120,20 @@ describe("what each call is estimated to cost", () => {
     expect(voiceSpend("elevenlabs", 1_000)).toEqual({ service: "voice", provider: "elevenlabs", units: 1_000, micros: 50_000 });
     expect(voiceSpend("aura", 1_000)).toEqual({ service: "voice", provider: "cloudflare", units: 1_000, micros: 30_000 });
     expect(voiceSpend("aura", 0)).toBeNull();
-    expect(chatSpend("anthropic", { total: 1_000_000, output: 200_000 })).toEqual({ service: "chat", provider: "anthropic", units: 1_000_000, micros: 180_000 });
-    expect(chatSpend("grok", { total: 1_000_000, output: 200_000 })).toMatchObject({ provider: "xai", micros: 260_000 });
-    expect(chatSpend("workers", { total: 1_000_000, output: 200_000 })).toMatchObject({ provider: "cloudflare", micros: 480_000 });
-    expect(chatSpend("workers", { total: 10, output: 50 })).toMatchObject({ units: 10, micros: 12 });
-    expect(chatSpend("grok", { total: 0, output: 0 })).toBeNull();
+    expect(chatSpend("anthropic", { total: 1_000_000, output: 200_000, cached: 0 })).toEqual({ service: "chat", provider: "anthropic", units: 1_000_000, micros: 180_000 });
+    expect(chatSpend("grok", { total: 1_000_000, output: 200_000, cached: 0 })).toMatchObject({ provider: "xai", micros: 260_000 });
+    expect(chatSpend("workers", { total: 1_000_000, output: 200_000, cached: 0 })).toMatchObject({ provider: "cloudflare", micros: 480_000 });
+    expect(chatSpend("workers", { total: 10, output: 50, cached: 0 })).toMatchObject({ units: 10, micros: 12 });
+    expect(chatSpend("grok", { total: 0, output: 0, cached: 0 })).toBeNull();
+  });
+
+  it("prices and counts a prompt the model already holds at the cached rate", () => {
+    expect(chatSpend("workers", { total: 1_000_000, output: 0, cached: 900_000 })).toMatchObject({ units: 1_000_000, micros: 35_400 });
+    expect(chatSpend("grok", { total: 1_000_000, output: 100_000, cached: 800_000 })).toMatchObject({ micros: 110_000 });
+    expect(allowanceTokens("workers", { total: 45_000, output: 200, cached: 44_000 })).toBe(1_880);
+    expect(allowanceTokens("grok", { total: 45_000, output: 200, cached: 44_000 })).toBe(12_000);
+    expect(allowanceTokens("workers", { total: 45_000, output: 200, cached: 0 })).toBe(45_000);
+    expect(allowanceTokens("workers", { total: 1_000, output: 900, cached: 5_000 })).toBe(902);
   });
 
   it("prices typing suggestions and decisions per call, and takes only well-formed spend", () => {
@@ -242,7 +251,7 @@ describe("usage history", () => {
     expect(hold.ok).toBe(true);
     if (!hold.ok) return;
     await w.advance(DAY);
-    await registry.settleUsage({ keySha256: guest, kind: "ai_tokens", day: hold.day, reserved: 1_000, used: 400, spend: chatSpend("workers", { total: 400, output: 0 })! });
+    await registry.settleUsage({ keySha256: guest, kind: "ai_tokens", day: hold.day, reserved: 1_000, used: 400, spend: chatSpend("workers", { total: 400, output: 0, cached: 0 })! });
     expect(used(guest, "ai_tokens", hold.day)).toBe(400);
     expect(total("ai_tokens", hold.day)).toBe(400);
     expect(used(guest, "ai_tokens")).toBe(0);

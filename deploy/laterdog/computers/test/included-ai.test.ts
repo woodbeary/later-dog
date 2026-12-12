@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, catalogStatus, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, tokensOf, usableStream } from "../src/ai";
+import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, catalogStatus, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, streamedUsage, tokensOf, usableStream, usageOf } from "../src/ai";
 import { DAY } from "../src/trial";
-import { ORIGIN, apiRequest, body, siteverify, startTrial, trialKey, world, viaGateway } from "./fakes";
+import { ORIGIN, apiRequest, body, siteverify, startTrial, trialKey, world, viaGateway, viaWorkersChat } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -150,7 +150,7 @@ describe("the included AI", () => {
     expect(response.status).toBe(200);
     expect((await body(response)).choices[0].message.content).toBe("Hi");
     expect(gatewayRun).not.toHaveBeenCalled();
-    expect(run).toHaveBeenCalledWith(AI_WORKERS_MODEL, { stream: false, messages: chat(false).messages, tools: [{ type: "function", function: { name: "f" } }], max_tokens: 8_000, chat_template_kwargs: { thinking: false } }, await viaGateway(key));
+    expect(run).toHaveBeenCalledWith(AI_WORKERS_MODEL, { stream: false, messages: chat(false).messages, tools: [{ type: "function", function: { name: "f" } }], max_tokens: 8_000, chat_template_kwargs: { thinking: false } }, await viaWorkersChat(key));
     expect(await used()).toBe(true);
   });
 
@@ -249,6 +249,11 @@ describe("the included AI", () => {
     expect(tokensOf({ prompt_tokens: 10, completion_tokens: 5 })).toBe(15);
     expect(tokensOf(undefined)).toBe(0);
     expect(await streamedTokens(sse([{ choices: [] }, { usage: { total_tokens: 77 } }]))).toBe(77);
+    expect(usageOf({ prompt_tokens: 6_814, completion_tokens: 2, total_tokens: 6_816, prompt_tokens_details: { cached_tokens: 6_720 } })).toEqual({ total: 6_816, output: 2, cached: 6_720 });
+    expect(usageOf({ prompt_tokens: 10, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 99 } })).toEqual({ total: 15, output: 5, cached: 10 });
+    expect(await streamedUsage(sse([{ choices: [] }, { usage: { prompt_tokens: 50, completion_tokens: 3, total_tokens: 53, prompt_tokens_details: { cached_tokens: 40 } } }]))).toEqual({ total: 53, output: 3, cached: 40 });
+    const summed = sse([{ id: "a", choices: [{ delta: { content: "o" } }], usage: { prompt_tokens: 50, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 40 } } }, { id: "a", choices: [{ delta: { content: "k" } }], usage: { prompt_tokens: 0, completion_tokens: 1 } }]);
+    expect(await streamedUsage(openAiStream(summed))).toEqual({ total: 52, output: 2, cached: 40 });
     expect(chatRequest({ messages: [{ role: "user", content: "x" }], stream: true }, "m")).toMatchObject({ ok: true, request: { model: "m", stream: true, stream_options: { include_usage: true } } });
   });
 

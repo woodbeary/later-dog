@@ -14,6 +14,10 @@ export function gatewayId(env: Env): string {
   return env.AI_GATEWAY_ID?.trim() || "default";
 }
 
+export function sessionAffinity(metadata: GatewayMetadata): string {
+  return `laterdog-${metadata.user}`;
+}
+
 export function gatewayOptions(env: Env, metadata?: GatewayMetadata) {
   return { gateway: { id: gatewayId(env), collectLog: false, ...(metadata ? { metadata } : {}) } };
 }

@@ -4,7 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, choosesWorkersModel, workersModelFor, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
+import { AI_DEFAULT_MODEL, NO_USAGE, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, choosesWorkersModel, workersModelFor, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
@@ -44,10 +44,10 @@ import { cancelSubscription, createPlanLink, customerPlan, orderCustomer, paidTh
 import { messagePage, newNonce } from "./viewer";
 import { AURA_FORMAT, ELEVENLABS_ENGINE, type ElevenLabsVoice, type SpeechRequest, VOICE_CHARS_PER_DAY, VOICE_MODEL, audioBytes, auraSpeaker, elevenLabsBudget, elevenLabsFor, elevenLabsRequest, elevenLabsVoice, includedVoices, speechRequest, voiceInput } from "./voice";
 import { SCRIBE_URL, TRANSCRIBE_MAX_BYTES, TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY, TRANSCRIBE_SECONDS_TOTAL_PER_DAY, type Transcript, type TranscriptionRequest, scribeForm, scribeKey, scribeTimeout, scribeTranscript, takesGateway, transcribeInput, transcribeModel, transcriptFrom, transcriptionRequest } from "./transcribe";
-import { type GatewayMetadata, gatewayId, gatewayMetadata, gatewayOptions, withMetadata } from "./gateway";
+import { type GatewayMetadata, gatewayId, gatewayMetadata, gatewayOptions, sessionAffinity, withMetadata } from "./gateway";
 import { type MessagesRequest, anthropicBudget, anthropicFirst, anthropicGatewayRequest, anthropicModel, chatCompletion, chatCompletionStream, messagesRequest } from "./anthropic";
 import { type Audio, SpeechCache, type SpeechKey, edgeSpeechStore } from "./speech-cache";
-import { type ChatSource, PROVIDERS, type Provider, type Spend, callSpend, chatSpend, dictationSpend, voiceSpend } from "./usage-cost";
+import { type ChatSource, PROVIDERS, type Provider, type Spend, allowanceTokens, callSpend, chatSpend, dictationSpend, voiceSpend } from "./usage-cost";
 import type { Tier } from "./gateway";
 import { placedObject } from "../../../../shared/placement";
 
@@ -951,7 +951,7 @@ async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata:
 async function workersAnswer(env: Env, request: ChatRequest, asked: string, metadata: GatewayMetadata): Promise<ChatResult> {
   const model = workersModelFor(asked, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
   try {
-    const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), gatewayOptions(env, metadata));
+    const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), { ...gatewayOptions(env, metadata), extraHeaders: { "x-session-affinity": sessionAffinity(metadata) } });
     if (result instanceof ReadableStream) {
       const stream = await usableStream(openAiStream(result as ReadableStream<Uint8Array>));
       if (stream) return { stream };
@@ -1015,8 +1015,8 @@ function chatAttempts(env: Env, request: ChatRequest, asked: string): ChatAttemp
 }
 
 function settleChat(reservation: Reservation, source: ChatSource, usage: TokenUsage): Promise<void> {
-  const counted = usage.total > 0 ? usage : { total: reservation.reserved, output: 0 };
-  return reservation.settle(usage.total, chatSpend(source, counted));
+  const counted = usage.total > 0 ? usage : { ...NO_USAGE, total: reservation.reserved };
+  return reservation.settle(allowanceTokens(source, counted), chatSpend(source, counted));
 }
 
 function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: Waiter, source: ChatSource): Promise<Response> | Response {
