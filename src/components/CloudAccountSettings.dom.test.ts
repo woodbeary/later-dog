@@ -369,6 +369,10 @@ describe("Settings → Computer, the lending switch", () => {
 });
 
 describe("Settings, later.dog Cloud while the window shows My Cloud", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ space: null, cleaning: false }), { status: 200 })));
+  });
+
   it("shows the email and the plan, asks before signing out, and never sends the window back to this Mac", async () => {
     const cloudPlan = { state: vi.fn(async () => ({ status: "paid" as const, tier: "beta", email: "jo@example.test" })), manage: vi.fn(), signOut: vi.fn(async () => {}) };
     await show({ cloudPlan });

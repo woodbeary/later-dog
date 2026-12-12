@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync, mkdtempSync, readFileSync, statSync, utimesSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { capThreadLogs, clearBuildOutput, findBuildOutput, isLowDisk, LOW_DISK_BYTES, pruneOldFiles, runJanitor, workspaceIsIdle } from "./janitor.ts";
+import { capThreadLogs, clearBuildOutput, findBuildOutput, pruneOldFiles, runJanitor, workspaceIsIdle, type JanitorDeps } from "./janitor.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const scratch = () => mkdtempSync(join(tmpdir(), "janitor-"));
@@ -95,11 +95,19 @@ describe("build output in task workspaces", () => {
   });
 });
 
-describe("low disk", () => {
-  it("is under 2 GB free and warns in plain words", () => {
-    expect(isLowDisk({ totalBytes: 20e9, freeBytes: LOW_DISK_BYTES - 1 })).toBe(true);
-    expect(isLowDisk({ totalBytes: 20e9, freeBytes: LOW_DISK_BYTES })).toBe(false);
-    expect(isLowDisk(null)).toBe(false);
+describe("a home short of space", () => {
+  it("makes space only when the home's reading says it is short, and never without one", () => {
+    const dir = scratch();
+    const made: string[] = [];
+    const deps = (short?: () => boolean): JanitorDeps => ({
+      dataDir: dir, logDirs: [], logMaxBytes: null, sweepRetention: () => {}, toolResultsDir: join(dir, "none"), workspaceTasks: () => [], reap: () => 0, vacuum: () => 0,
+      makeSpace: () => { made.push(short ? String(short()) : "unread"); return 7; },
+      ...(short ? { short } : {}),
+    });
+    expect(runJanitor(deps(), "scheduled").steps.space).toBeUndefined();
+    expect(runJanitor(deps(() => false), "scheduled").steps.space).toBeUndefined();
+    expect(runJanitor(deps(() => true), "low-disk").steps.space).toBe(7);
+    expect(made).toEqual(["true"]);
   });
 });
 

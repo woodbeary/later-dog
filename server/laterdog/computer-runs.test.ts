@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ComputerJob, ComputerJobs, JOB_CHECK_MS } from "./computer-jobs.ts";
-import { bringBackList, changesSince, ComputerRuns, parts, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
+import { bringBackList, bringBackRoom, changesSince, ComputerRuns, MAX_BRING_BACK_BYTES, parts, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
+import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
 
 const ENVIRONMENTS_MODULE = "../../deploy/laterdog/computers/src/environments.ts";
 const environments = await import(ENVIRONMENTS_MODULE);
@@ -573,12 +574,79 @@ describe("the pieces", () => {
     expect(bringBackList("10\t./a.txt\n5\t./node_modules/x.js\n7\t./../escape\n20\t./big.bin\n3\t./c.txt\n", 15)).toEqual({ take: ["a.txt", "c.txt"], skipped: ["big.bin"] });
   });
 
+  it("counts only what a file adds over the copy the home already has", () => {
+    const present = (path: string) => (path === "big.bin" ? 18 : 0);
+    expect(bringBackList("10\t./a.txt\n20\t./big.bin\n3\t./c.txt\n", 15, present)).toEqual({ take: ["a.txt", "big.bin", "c.txt"], skipped: [] });
+    expect(bringBackList("10\t./a.txt\n20\t./big.bin\n", 11, present)).toEqual({ take: ["a.txt"], skipped: ["big.bin"] });
+  });
+
   it("splits large archives into parts the computer accepts", () => {
     expect(parts(Buffer.alloc(25), 10).map((part) => part.length)).toEqual([10, 10, 5]);
     expect(parts(Buffer.alloc(0), 10)).toHaveLength(1);
   });
 });
 
+
+describe("bringing files back to a home short of space", () => {
+  const GB = 1024 ** 3;
+  const MB = 1024 ** 2;
+  const reserve = 1024 * MB;
+  const homeWith = (allowance: number) => spaceFrom({ at: 0, disk: { totalBytes: 19.2 * GB, freeBytes: reserve + allowance }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
+
+  it("gives the work space left, even at a full home, nothing once that is spent, and says why, whatever the chat already holds", () => {
+    const spent = homeWith(0);
+    const full = homeWith(100 * MB);
+    const tight = homeWith(300 * MB);
+    const room = homeWith(8 * GB);
+    expect(spent.level).toBe("full");
+    expect(full.level).toBe("full");
+    expect(tight.level).toBe("tight");
+    expect(room.level).toBe("room");
+    expect(bringBackRoom(null)).toEqual(ROOM_FOR_EVERYTHING);
+    expect(bringBackRoom(spent)).toEqual({ bytes: 0, why: "the home's disk is full" });
+    expect(bringBackRoom(full)).toEqual({ bytes: 100 * MB, why: "the home's work space has 100 MB left" });
+    expect(bringBackRoom(tight)).toEqual({ bytes: 300 * MB, why: "the home's work space has 300 MB left" });
+    expect(bringBackRoom(room)).toEqual({ bytes: MAX_BRING_BACK_BYTES, why: null });
+  });
+
+  it("brings back only what fits in the room the home gives the chat and says why the rest stayed", async () => {
+    const { folder, computer, state } = project(); mkdirSync(computer);
+    const { box } = localBox(computer);
+    const asked: string[] = [];
+    const runs = new ComputerRuns(state, { ...fast, bringBackRoom: (record: RunRecord) => { asked.push(record.folder); return { bytes: 64 * 1024, why: "the home's work space has 64 KB left" }; } });
+    const outcome = await runs.run(box, { botId: "dog", folder, command: "mkdir -p results; head -c 100000 /dev/zero > results/big.bin; echo small > results/small.txt" });
+    expect(asked).toEqual([folder]);
+    expect(outcome.broughtBack).toEqual(["results/small.txt"]);
+    expect(existsSync(join(folder, "results/big.bin"))).toBe(false);
+    expect(outcome.note).toMatch(/Left 1 file\(s\) on the computer because the home's work space has 64 KB left: results\/big\.bin\./);
+  });
+
+  it("brings back no new file once a full home's work space is spent, and brings files back again once there is room", async () => {
+    const { folder, computer, state } = project(); mkdirSync(computer);
+    const { box } = localBox(computer);
+    let space = homeWith(0);
+    const runs = new ComputerRuns(state, { ...fast, bringBackRoom: () => bringBackRoom(space) });
+    const stopped = await runs.run(box, { botId: "dog", folder, command: "echo first > first.txt" });
+    expect(stopped.broughtBack).toEqual([]);
+    expect(existsSync(join(folder, "first.txt"))).toBe(false);
+    expect(stopped.note).toMatch(/Left 1 file\(s\) on the computer because the home's disk is full: first\.txt\./);
+    space = homeWith(100 * MB);
+    expect(space.level).toBe("full");
+    const resumed = await runs.run(box, { botId: "dog", folder, command: "echo second > second.txt" });
+    expect(resumed.broughtBack).toEqual(["second.txt"]);
+    expect(readFileSync(join(folder, "second.txt"), "utf8")).toBe("second\n");
+    expect(resumed.note ?? "").not.toMatch(/Left/);
+  });
+
+  it("never brings back more than the usual cap however much room the home has", async () => {
+    const { folder, computer, state } = project(); mkdirSync(computer);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, { ...fast, bringBackRoom: () => ({ bytes: Number.POSITIVE_INFINITY, why: null }) });
+    const outcome = await runs.run(box, { botId: "dog", folder, command: "echo small > small.txt" });
+    expect(outcome.broughtBack).toEqual(["small.txt"]);
+    expect(outcome.note ?? "").not.toMatch(/Left/);
+  });
+});
 
 describe("generated transfer paths", () => {
   it("leaves all 252 generated files on the computer while returning source and results", async () => {

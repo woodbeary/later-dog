@@ -13,8 +13,6 @@ export const CLOUD_THREAD_LOG_MAX_BYTES = 32 * MB;
 export const CLOUD_THREAD_LOG_RETENTION_DAYS = 30;
 export const TOOL_RESULT_MAX_AGE_DAYS = 7;
 export const IDLE_WORKSPACE_DAYS = 3;
-export const LOW_DISK_BYTES = 2 * 1024 * MB;
-export const DISK_CHECK_MS = 10 * 60 * 1000;
 export const JANITOR_EVERY_MS = 6 * 60 * 60 * 1000;
 
 export function buildOutputProject(buildDir: string): string {
@@ -34,10 +32,6 @@ export function diskUse(path: string): DiskUse | null {
   } catch {
     return null;
   }
-}
-
-export function isLowDisk(disk: DiskUse | null, floor = LOW_DISK_BYTES): boolean {
-  return disk !== null && disk.freeBytes < floor;
 }
 
 export function sizeOf(path: string): number {
@@ -180,8 +174,11 @@ export interface JanitorDeps {
   reap(): number;
   vacuum(): number;
   makeSpace?: () => number;
+  short?: () => boolean;
   now?: () => number;
 }
+
+const shortOfSpace = (deps: JanitorDeps) => deps.short?.() ?? false;
 
 const nextTurn = () => new Promise<void>((resolve) => { setImmediate(resolve); });
 
@@ -221,7 +218,7 @@ export async function runJanitorInSlices(deps: JanitorDeps, reason: JanitorRun["
   await step("toolResults", () => pruneOldFiles(deps.toolResultsDir, TOOL_RESULT_MAX_AGE_DAYS, now));
   await step("buildOutput", () => clearBuildOutput(deps.workspaceTasks(), now).freed);
   await step("database", () => deps.vacuum());
-  if (deps.makeSpace && isLowDisk(diskUse(deps.dataDir))) await step("space", deps.makeSpace);
+  if (deps.makeSpace && shortOfSpace(deps)) await step("space", deps.makeSpace);
   let reaped = 0;
   await step("processes", () => { reaped = deps.reap(); return 0; });
   const freeAfter = diskUse(deps.dataDir)?.freeBytes ?? null;
@@ -244,7 +241,7 @@ export function runJanitor(deps: JanitorDeps, reason: JanitorRun["reason"]): Jan
   step("toolResults", () => pruneOldFiles(deps.toolResultsDir, TOOL_RESULT_MAX_AGE_DAYS, now));
   step("buildOutput", () => clearBuildOutput(deps.workspaceTasks(), now).freed);
   step("database", () => deps.vacuum());
-  if (deps.makeSpace && isLowDisk(diskUse(deps.dataDir))) step("space", deps.makeSpace);
+  if (deps.makeSpace && shortOfSpace(deps)) step("space", deps.makeSpace);
   let reaped = 0;
   step("processes", () => { reaped = deps.reap(); return 0; });
   const freeAfter = diskUse(deps.dataDir)?.freeBytes ?? null;

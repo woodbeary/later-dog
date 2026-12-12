@@ -159,7 +159,7 @@ import { makeSpace } from "./laterdog/space-maker.ts";
 import { liveStepsFrom } from "./laterdog/live-step.ts";
 import { ReplyTyping } from "./laterdog/reply-typing.ts";
 import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
-import { ComputerRuns } from "./laterdog/computer-runs.ts";
+import { bringBackRoom, ComputerRuns, ROOM_FOR_EVERYTHING } from "./laterdog/computer-runs.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
 import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
@@ -652,7 +652,7 @@ import { fetchGithubTeam, fetchLibraryTeam, fetchTeamCatalog } from "./team-libr
 import { BOT_PACKAGE_MAX_SKILLS, isBotPackage, packageSummary, parsePackageDocument, renderBotPackageMarkdown, type PackageDocument } from "./bot-package.ts";
 import { createTeamManifest, parseTeamManifest } from "./team-manifest.ts";
 import { LogArchiveCoordinator, claudeSessionIds, logArchiveBridge, outsideSessionOwners } from "./laterdog/log-archive.ts";
-import { archiveSweep, roomFor, roomToRestore, savesHold, startArchiveSweeps, steadyDisk, workFolderSweep } from "./laterdog/archive-pressure.ts";
+import { archiveMoveSteps, archiveScanThenSweep, archiveSweep, roomFor, roomToRestore, startArchiveSweeps, workFolderSweep } from "./laterdog/archive-pressure.ts";
 import { WorkFolderArchive } from "./laterdog/work-folder-archive.ts";
 import { managedDeviceApproval } from "./laterdog/managed-device-approval.ts";
 import { managedJobFolders } from "./laterdog/managed-job-folders.ts";
@@ -667,15 +667,22 @@ import { connectorCallsIn } from "../shared/outbound.ts";
 import { TurnToolkits, connectorAllowKey, connectorSendDecision, toolkitOf } from "./laterdog/connector-ask.ts";
 import { bindThreadLogCapProvider } from "./thread-log-rotation.ts";
 import { CLOUD_NATIVE_LIMITS, limitNativeLog } from "./drivers/native.ts";
-import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, DISK_CHECK_MS, diskUse, isLowDisk, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
+import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, diskUse, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
 import { TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
 import { TabKeeper } from "./laterdog/tab-keeper.ts";
 import { computerUpkeepScript } from "./laterdog/computer-upkeep.ts";
 import { MEMORY_CHECK_MS, orphanIdleHours, readMemoryPressure, reapStrays, underMemoryPressure, type ThreadState as ReaperThreadState } from "./laterdog/process-reaper.ts";
 import { startHomeUpkeep } from "./laterdog/home-upkeep.ts";
+import { spaced } from "./laterdog/budget-upkeep.ts";
+import { onLevelChange, spaceState, type ChatLabel } from "./laterdog/space-state.ts";
+import { createSpaceEvents, noteSpaceRefusal, noteSpaceStop, spaceEventsLastDay, useSpaceEvents } from "./laterdog/space-events.ts";
 import { liveSignalScene, signalDecision } from "./laterdog/home-signals.ts";
-import { homeFloorDecision } from "./laterdog/disk-floor.ts";
-import { startSteadyFloor } from "./laterdog/steady-floor.ts";
+import { homeFloorDecision, homeWriteGrowth, insideMounts, SPACE_ONLY_TOOLS } from "./laterdog/disk-floor.ts";
+import { createChatSpace, recountAfterCommand } from "./laterdog/chat-space.ts";
+import { chatTempRoot } from "./laterdog/chat-temp.ts";
+import { startWriterStop } from "./laterdog/writer-stop.ts";
+import { areaUse, createHomeSpace, homeSpace, useHomeSpace, wholeVacuumAllowed } from "./laterdog/disk-budget.ts";
+import { useHomeWorkRoom } from "./laterdog/volume-space.ts";
 import { callerGone, holdForPerson } from "./laterdog/always-ask-hold.ts";
 import { ALWAYS_ASK_PATHS, alwaysAskHook, alwaysAsks, asksAsConnector, connectorAlwaysAsks, internalCallRequest, waivedAsk, waivedWhat, type AlwaysAsk, type AlwaysAskRequest } from "./laterdog/always-asks.ts";
 import { askedEntry, connectorEntry, macEntry, neverAskOn, neverAsks, wentAheadRow } from "./laterdog/never-ask.ts";
@@ -1063,7 +1070,7 @@ import { withScopeHint } from "./connector-scope-hint.ts";
 import { engineOpener, notePlacement, remoteEngineChoice, remoteEngineDefault, setRemoteEngineDefault, setEngineOpener, setRemoteEngineBot } from "./laterdog/engine-placement.ts";
 import { newChatFoldersPublished, turnFoldersBeforeEngine } from "./laterdog/chat-folder-on-computer.ts";
 import { preToolGuardDecision } from "./laterdog/placed-threads.ts";
-import { carryClaudeSession, type CarriedSession } from "./laterdog/session-carry.ts";
+import { carryClaudeSession, CarryRefused, carryRefusedNotice, carryRoom, type CarriedSession } from "./laterdog/session-carry.ts";
 import { carryCodexSession } from "./laterdog/codex-session-carry.ts";
 import { createEnginePlacementRoutes } from "./routes/engine-placement.ts";
 import { ProjectAccessController, type ProjectSelection } from "./laterdog/project-access.ts";
@@ -3612,8 +3619,8 @@ function threadBusy(botId: string, threadId: string): boolean {
   return store.taskByThread(botId, threadId)?.busy === true || directTurnDispatchClaims.has(threadId);
 }
 
-const archiveDisk = steadyDisk(() => diskUse(DATA_DIR), () => savesHold(DATA_DIR));
-const floorDisk = CLOUD_HOME ? startSteadyFloor(() => diskUse(DATA_DIR)) : null;
+useHomeSpace(createHomeSpace({ dataDir: DATA_DIR }));
+if (CLOUD_HOME) useHomeWorkRoom({ left: () => homeSpace()?.allowanceLeft ?? null, refused: noteSpaceRefusal, elsewhere: (path) => onComputerMounts(path) });
 const archiveBridge = CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN && process.env.LATERDOG_CLOUD_ARCHIVE_URL
   ? logArchiveBridge(process.env.LATERDOG_CLOUD_ARCHIVE_URL, CLOUD_SECRETS.LATERDOG_CLOUD_ARCHIVE_TOKEN)
   : null;
@@ -3643,7 +3650,7 @@ const logArchive = archiveBridge
       ]),
     ],
     orphanLogs: true,
-    archiveCodexSessions: process.env.LATERDOG_ARCHIVE_CODEX_SESSIONS === "1",
+    archiveCodexSessions: process.env.LATERDOG_ARCHIVE_CODEX_SESSIONS !== "0",
     idle: id => {
       if (registry.instances().some(instance => instance.adapter.hasSession(id))) return false;
       if (roomHandoffs.activeDirect(id)) return false;
@@ -3656,8 +3663,8 @@ const logArchive = archiveBridge
     },
     sessions: id => claudeSessionIds(store.taskForThread(id)?.resumeCursors),
     outsideSessions: () => outsideSessionOwners(store.bots.map(bot => ({ threadId: bot.threadId, resumeCursors: bot.resumeCursors, tasks: bot.tasks ?? [] })), id => Boolean(store.groupByThread(id))),
-    sweep: () => archiveSweep(archiveDisk()),
-    room: () => roomToRestore(archiveDisk()),
+    sweep: () => archiveSweep(homeSpace()),
+    room: () => roomToRestore(homeSpace()),
     report: message => console.log(`[log archive] ${message}`),
   }) : null;
 const workFolders = !mountedFolderLayout && archiveBridge && logArchive
@@ -3670,12 +3677,9 @@ const workFolders = !mountedFolderLayout && archiveBridge && logArchive
     chatsInSlices: () => workFolderChatsInSlices(workFolderChatSources()),
     chat: (dir) => workFolderChat(workFolderChatSources(), dir),
     inUse: (botId, threadId) => chatInUse(botId, threadId),
-    limits: () => workFolderSweep(archiveDisk()),
-    room: bytes => roomFor(archiveDisk(), bytes),
-    makeRoom: async () => {
-      await logArchive.scan();
-      await workFolders?.sweep();
-    },
+    limits: () => workFolderSweep(homeSpace()),
+    room: bytes => roomFor(homeSpace(), bytes),
+    makeRoom: (): Promise<void> => archiveScanThenSweep(logArchive, workFolders, line => console.warn(line)),
     onWaitStarted: (botId, threadId) => {
       bus.publish({
         ...archiveWaitEventBase(botId, threadId),
@@ -7498,6 +7502,15 @@ const TOOL_RESULT_SPILL_MAX = 512 * 1024;
 
 const DIGESTS_AFTER_COMPACTION = 2;
 const heavyCommandGuard = new HeavyCommandGuard();
+const chatSpace = createChatSpace({ workspacesDir: TASK_WORKSPACES_DIR, tempRoot: chatTempRoot(), dataDir: DATA_DIR });
+const onComputerMounts = insideMounts(homeMountPaths(DATA_DIR, homedir(), mountedFolderLayout));
+function homeDiskDecision(threadId: string, payload: Record<string, unknown>): Record<string, unknown> | null {
+  if (!CLOUD_HOME) return null;
+  const decision = homeFloorDecision(payload, homeSpace(), { computers: computersSelected(), chatBytes: () => chatSpace.bytes(threadId), elsewhere: onComputerMounts });
+  if (decision) noteSpaceRefusal(`chat ${threadId.slice(0, 8)} ${String(payload.tool_name)}: ${String(decision.permissionDecisionReason)}`);
+  else chatSpace.grew(threadId, Math.max(0, homeWriteGrowth(payload, { elsewhere: onComputerMounts }) ?? 0));
+  return decision;
+}
 function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: boolean; ignored?: string; context?: string; hookSpecificOutput?: unknown } {
   const event = body && typeof body === "object" ? (body as { event?: unknown; payload?: unknown }) : {};
   const name = typeof event.event === "string" ? event.event : "";
@@ -7533,10 +7546,13 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
   }
   if (name === "Stop") return { ok: true };
   if (name === "PreToolUse") {
-    if (!GUARDED_TOOLS.includes(String(payload.tool_name ?? ""))) return { ok: true };
+    if (!GUARDED_TOOLS.includes(String(payload.tool_name ?? ""))) {
+      const growth = SPACE_ONLY_TOOLS.includes(String(payload.tool_name ?? "")) ? preToolGuardDecision(threadId, { signal: () => null, homeDisk: () => homeDiskDecision(threadId, payload), homeHeavy: () => null, alwaysAsk: () => null }) : null;
+      return growth ? { ok: true, hookSpecificOutput: growth } : { ok: true };
+    }
     const decision = preToolGuardDecision(threadId, {
       signal: () => CLOUD_HOME ? signalDecision(payload, () => liveSignalScene(threadId, PORT, cloudOwnerOnlyThread(threadId) && !cloudGuestDriven(threadId), () => { restartRequested = true; })) : null,
-      homeDisk: () => CLOUD_HOME ? homeFloorDecision(payload, floorDisk ? floorDisk.reading() : diskUse(DATA_DIR), { computers: computersSelected() }) : null,
+      homeDisk: () => homeDiskDecision(threadId, payload),
       homeHeavy: () => preToolUseDecision(heavyCommandGuard, { active: Boolean(CLOUD_HOME) && computersSelected(), threadId, payload }),
       alwaysAsk: () => {
         const guard = () => hookGuardContext(capability.botId, threadId, typeof payload.cwd === "string" ? payload.cwd : undefined);
@@ -7549,6 +7565,7 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
     return decision ? { ok: true, hookSpecificOutput: decision } : { ok: true };
   }
   if (name !== "PostToolUse") return { ok: true, ignored: name || "unknown" };
+  if (CLOUD_HOME && payload.tool_name === "Bash") void recountAfterCommand(chatSpace, threadId, homeSpace())?.catch(() => undefined);
   const toolUseId = typeof payload.tool_use_id === "string" ? payload.tool_use_id : "";
   if (!toolUseId) return { ok: true, ignored: "PostToolUse without tool_use_id" };
   if (!Object.hasOwn(payload, "tool_response")) return { ok: true, ignored: "hook did not include a tool response" };
@@ -9634,18 +9651,19 @@ async function carrySessionAcross(botId: string, threadId: string, instance: Non
   const from = task?.lastInstanceId;
   const kind = instance.driverKind;
   if (!task?.cwd || !from || from === instance.instanceId || task.rewound || (kind !== "claudeAgent" && kind !== "codex") || registry.get(from)?.driverKind !== kind) return;
+  const room = CLOUD_HOME ? carryRoom(homeSpace()) : undefined;
   try {
     let carried: CarriedSession | undefined;
     if (kind === "claudeAgent") {
       const fromConfigDir = claudeConfigDirOf(from);
       const toConfigDir = claudeConfigDirOf(instance.instanceId);
       if (!fromConfigDir || !toConfigDir) return;
-      carried = carryClaudeSession({ sessionId: task.resumeCursors[from], cwd: task.cwd, fromConfigDir, toConfigDir });
+      carried = carryClaudeSession({ sessionId: task.resumeCursors[from], cwd: task.cwd, fromConfigDir, toConfigDir, room });
     } else {
       const fromHome = codexHomeOf(from);
       const toHome = codexHomeOf(instance.instanceId);
       if (!fromHome || !toHome) return;
-      carried = await carryCodexSession({ cursor: task.resumeCursors[from], fromHome, toHome });
+      carried = await carryCodexSession({ cursor: task.resumeCursors[from], fromHome, toHome, room });
     }
     if (!carried) return;
     store.setResumeCursor(botId, instance.instanceId, carried.sessionId, threadId);
@@ -9655,6 +9673,9 @@ async function carrySessionAcross(botId: string, threadId: string, instance: Non
     console.info(`[session-carry] ${threadId} keeps its whole conversation moving from ${from} to ${instance.instanceId}`);
   } catch (error) {
     console.warn(`[session-carry] ${threadId} could not carry its session to ${instance.instanceId}: ${error instanceof Error ? error.message : String(error)}`);
+    if (!(error instanceof CarryRefused)) return;
+    noteSpaceRefusal(`chat ${threadId.slice(0, 8)} session carry: ${error.message}`);
+    store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${carryRefusedNotice(error.message)}`, ok: false } });
   }
 }
 
@@ -15734,7 +15755,7 @@ ROUTES.push(createThreadHistoryRoutes({
   message: (json) => slimMessage(JSON.parse(json) as Message),
   defaultPage: DEFAULT_PAGE,
 }));
-ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), clean: () => runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
+ROUTES.push(createStorageRoutes({ storage: () => cloudStorage(), space: () => homeSpaceState(), clean: () => homeUpkeep ? homeUpkeep.clean() : runJanitorNow("low-disk"), measure: () => diskBreakdown.measure() }));
 ROUTES.push(createHomeLogRoutes({ dir: () => (CLOUD_HOME ? join(DATA_DIR, HOME_SERVER_LOG_DIR) : null), health: () => (CLOUD_HOME ? join(DATA_DIR, HOME_HEALTH_FILE) : null) }));
 ROUTES.push(createLinkPreviewRoutes(linkPreviews));
 ROUTES.push(createBotMemoryRoutes({
@@ -16309,7 +16330,10 @@ const carryAttachments = createAttachmentCarrier();
 function chatAttachments(threadId: string, computer: () => Promise<AttachmentComputer | null>) {
   return { owned: (name: string) => chatAttachmentPath(join(ATTACHMENTS_DIR, name), ATTACHMENTS_DIR, store.messagesFor(threadId)), computer };
 }
-const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), { syncFolder: assignedJobFolders?.sync });
+const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), {
+  syncFolder: assignedJobFolders?.sync,
+  bringBackRoom: () => CLOUD_HOME ? bringBackRoom(homeSpace()) : ROOM_FOR_EVERYTHING,
+});
 const checkComputerJobs = () => void computerJobs.check({
   computer: (botId) => boat.jobComputer(botId),
   exit: (box, job) => computerRuns.ended(box, job),
@@ -24206,7 +24230,8 @@ function janitorDeps(workspaceTasks: () => WorkspaceTask[]): JanitorDeps {
     toolResultsDir: TOOL_RESULTS_DIR,
     workspaceTasks,
     reap: () => mountedHomePaths.length ? 0 : reapStrays({ roots: [TASK_WORKSPACES_DIR], thread: janitorThread, orphanIdleHours: orphanIdleHours(readMemoryPressure()) }).length,
-    vacuum: () => reclaimFreePages(diskUse(DATA_DIR)?.freeBytes ?? 0),
+    vacuum: () => wholeVacuumAllowed(homeSpace()) ? reclaimFreePages(diskUse(DATA_DIR)?.freeBytes ?? 0, undefined, Number.POSITIVE_INFINITY) : 0,
+    short: () => homeSpace()?.level === "full",
     makeSpace: () => makeSpace({ home: homedir(), workspacesDir: TASK_WORKSPACES_DIR, remotePaths: mountedHomePaths, busyDirs: workspaceTasks().filter((task) => task.busy).map((task) => task.dir) }).freed,
   };
 }
@@ -24240,11 +24265,8 @@ function runJanitorNow(reason: JanitorRun["reason"]): JanitorRun | null {
 
 if (logArchive) {
   startArchiveSweeps({
-    scan: async () => {
-      await logArchive.scan();
-      await workFolders?.sweep();
-    },
-    disk: archiveDisk,
+    scan: () => archiveScanThenSweep(logArchive, workFolders, line => console.warn(line)),
+    space: homeSpace,
     warn: line => console.warn(line),
   });
 }
@@ -24252,13 +24274,15 @@ if (logArchive) {
 if (CLOUD_HOME) {
   setTimeout(() => { runJanitorNow("startup"); if (!diskBreakdown.last()) diskBreakdown.measure(); }, 2 * 60_000).unref();
   setInterval(() => { runJanitorNow("scheduled"); diskBreakdown.measure(); }, JANITOR_EVERY_MS).unref();
-  setInterval(() => { if (isLowDisk(diskUse(DATA_DIR))) void runJanitorInSlicesNow("low-disk"); }, DISK_CHECK_MS).unref();
   setInterval(() => {
     const pressure = readMemoryPressure();
     if (mountedHomePaths.length || !underMemoryPressure(pressure)) return;
     const stopped = reapStrays({ roots: [TASK_WORKSPACES_DIR], thread: janitorThread, orphanIdleHours: orphanIdleHours(pressure) });
     if (stopped.length) console.log(`[janitor] memory pressure: stopped ${stopped.length} stray process(es)`);
   }, MEMORY_CHECK_MS).unref();
+  const homeJanitorStep = spaced({ name: "home janitor", area: "other", kind: "delete", run: async () => (await runJanitorInSlicesNow("low-disk"))?.freedBytes ?? 0 });
+  const spaceEvents = createSpaceEvents({ file: join(DATA_DIR, HOME_HEALTH_FILE) });
+  useSpaceEvents(spaceEvents);
   homeUpkeep = startHomeUpkeep({
     subscribe: (listener) => bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) listener(event); }),
     atWork: threadAtWork,
@@ -24269,7 +24293,26 @@ if (CLOUD_HOME) {
     home: homedir(),
     workspacesDir: TASK_WORKSPACES_DIR,
     storeChanges: (listener) => { store.onChange(listener); },
-    steadyDisk: floorDisk?.reading,
+    space: homeSpace,
+    steps: () => [...archiveMoveSteps(logArchive, workFolders), homeJanitorStep],
+    areaBytes: () => areaUse(diskBreakdown.last()?.entries ?? []),
+    measureAreas: () => { diskBreakdown.measure(); },
+    onLevel: onLevelChange((frame, space) => {
+      spaceEvents.level(space, frame.previous);
+      broadcast({ ...frame }, { adminOnly: true });
+    }),
+  });
+  startWriterStop({
+    space: () => homeUpkeep?.watch.last() ?? null,
+    roots: [TASK_WORKSPACES_DIR],
+    tempRoot: chatTempRoot(),
+    chatBytes: (threadId) => chatSpace.bytes(threadId),
+    computers: computersSelected,
+    stopped: ({ job, line }) => {
+      noteSpaceStop(line);
+      const turnId = liveTurnByThread.get(job.threadId);
+      if (store.botByThread(job.threadId) || store.groupByThread(job.threadId)) store.appendMessage(job.threadId, { role: "bot", kind: "activity", ...(turnId ? { turnId } : {}), tool: { name: `notice: ${line}`, ok: false } });
+    },
   });
 }
 
@@ -24294,12 +24337,24 @@ bus.subscribe((event: RuntimeEvent) => {
 
 setInterval(() => { if (Object.keys(cloudTabs.ledger).length) void cloudTabs.sweep(); }, TAB_SWEEP_MS).unref();
 
+function homeSpaceState() {
+  const space = CLOUD_HOME ? homeSpace() : null;
+  return space ? spaceState({ space, breakdown: diskBreakdown.last(), lastRun: homeUpkeep?.lastRun() ?? null, lastDay: spaceEventsLastDay(), chats: chatSpace.sizes(), chatLabel: spaceChatLabel }) : null;
+}
+
+function spaceChatLabel(threadId: string): ChatLabel | null {
+  const bot = store.botByThread(threadId);
+  if (bot) return { title: store.taskByThread(bot.id, threadId)?.title ?? null, dogName: bot.name };
+  const group = store.groupByThread(threadId);
+  return group ? { title: group.name, dogName: null } : null;
+}
+
 function cloudStorage() {
   const disk = diskUse(DATA_DIR);
   return {
     disk: disk ? { totalBytes: disk.totalBytes, freeBytes: disk.freeBytes } : null,
     memory: { totalBytes: totalmem(), availableBytes: homeAvailableBytes() },
-    low: isLowDisk(disk),
+    low: (homeSpace()?.level ?? "room") !== "room",
     warning: homeUpkeep?.warning() ?? null,
     archive: logArchive?.status() ?? { enabled: false },
     workFolders: workFolders?.status() ?? { enabled: false },

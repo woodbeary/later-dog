@@ -5,6 +5,7 @@ import { shellView } from "@/state/shell-view";
 import { UnreadCountBadge } from "@/components/UnreadCountBadge";
 import { dogIn, sameFields, useStoreDispatch, useStoreReader, useStoreSelector } from "@/state/store-selectors";
 import { CloudQuietLine } from "@/components/CloudQuietLine";
+import { HomeSpaceLine } from "@/components/HomeSpaceLine";
 import { CloudSignInGate, useCloudSignInGate } from "@/components/CloudSignInGate";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { type WelcomeViewer } from "@/lib/onboarding";
@@ -314,6 +315,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <AppLinkHost />
       <UpdateDialog />
       </div>
+      <HomeSpaceLine />
       <CloudQuietLine />
       <WindowCaptionButtons
         visible={capabilities.windowChrome === "win-caption" && Boolean(window.laterdog?.windowControls)}

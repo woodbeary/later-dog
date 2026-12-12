@@ -4,7 +4,8 @@ import { setImmediate as yieldToIO } from "node:timers/promises";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { TRANSFER_SPACE_MARGIN, freeVolumeBytes } from "./volume-space.ts";
+import { TRANSFER_SPACE_MARGIN, freeVolumeBytes, homeWorkRoomLeft, noteHomeWorkRefused } from "./volume-space.ts";
+import { sizeWords } from "./space-checks.ts";
 import { isGeneratedPath } from "./build-output-path.ts";
 import { machineOnlyFolder } from "./machine-only-folders.ts";
 
@@ -266,12 +267,25 @@ function* residentIdentity(root: EngineFileRoot, file: EngineFile): FileWork<Eng
   return { hash: yield* fileHash(root, file.path), mode: stat.mode & 0o777, link };
 }
 
+export function homeWorkRefusal(bytes: number, path?: string): string | null {
+  if (bytes <= 0) return null;
+  const left = homeWorkRoomLeft(path);
+  if (left === null || bytes <= left) return null;
+  return `the home's disk is nearly full: this file needs ${sizeWords(bytes)} and the home's work space has ${sizeWords(left)} left, so it stayed on the cloud computer. Free space in Storage, then run the turn again.`;
+}
+
+function homeCopyBytes(path: string): number {
+  const present = lstatSync(path, { throwIfNoEntry: false });
+  return present?.isFile() ? present.size : 0;
+}
+
 export class EngineFileReceiver {
   readonly roots: ReadonlyMap<string, EngineFileRoot>;
   readonly baseline = new Map<string, EngineFile>();
-  #open: { fd: number; path: string; temp: string; file: EngineFile; size: number; hash: ReturnType<typeof createHash> } | null = null;
+  #open: { fd: number; path: string; temp: string; file: EngineFile; size: number; homeCopy: number; hash: ReturnType<typeof createHash> } | null = null;
   #received = 0;
   #spaceCheckAt = 0;
+  #homeRefusalNoted = false;
 
   constructor(roots: readonly EngineFileRoot[], baseline: readonly EngineFile[] = []) {
     this.roots = new Map(roots.map(root => [root.id, root]));
@@ -301,13 +315,15 @@ export class EngineFileReceiver {
       const actual = yield* residentIdentity(root, file);
       if (workspace ? !sameEngineFile(actual, before) && !sameEngineFile(actual, file) : actual?.hash !== before?.hash && actual?.hash !== file.hash) throw new Error("Engine file conflicts with a newer home copy");
     } else if (before && !lstatSync(path, { throwIfNoEntry: false })) throw new Error("Engine file was removed on the home");
+    const homeCopy = homeCopyBytes(path);
+    if (file.directory === undefined && file.link === undefined) this.#homeRoomFor(root, file.size - homeCopy, path);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     if ((transcript || workspace) && freeVolumeBytes(dirname(path)) - TRANSFER_SPACE_MARGIN < file.size) throw new Error(
       workspace ? "Insufficient disk space for the working folder checkpoint" : "Insufficient disk space for the native transcript checkpoint");
-    this.#spaceCheckAt = workspace ? ENGINE_WINDOW_BYTES : Infinity;
+    this.#spaceCheckAt = workspace || this.#homeLimited(root, path) ? ENGINE_WINDOW_BYTES : Infinity;
     const temp = `${path}.engine-${process.pid}-${Date.now()}`;
     const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-    this.#open = { fd, path, temp, file, size: 0, hash: createHash("sha256") };
+    this.#open = { fd, path, temp, file, size: 0, homeCopy, hash: createHash("sha256") };
     if (prefix) {
       try {
         for (const bytes of engineFileChunks(root, file.path, ENGINE_WINDOW_BYTES, 0, prefix.size)) { this.chunk(bytes); yield; }
@@ -323,7 +339,9 @@ export class EngineFileReceiver {
     const open = this.#open;
     if (!open || open.size + bytes.length > open.file.size) throw new Error("Invalid engine file chunk");
     if (open.size + bytes.length >= this.#spaceCheckAt) {
-      if (freeVolumeBytes(dirname(open.path)) - TRANSFER_SPACE_MARGIN < open.file.size - open.size) throw new Error("Insufficient disk space for the working folder checkpoint");
+      const root = this.roots.get(open.file.root)!;
+      this.#homeRoomFor(root, open.file.size - open.size - open.homeCopy, open.path);
+      if (streamedTree(root) && freeVolumeBytes(dirname(open.path)) - TRANSFER_SPACE_MARGIN < open.file.size - open.size) throw new Error("Insufficient disk space for the working folder checkpoint");
       this.#spaceCheckAt = open.size + bytes.length + ENGINE_WINDOW_BYTES;
     }
     let offset = 0;
@@ -384,7 +402,25 @@ export class EngineFileReceiver {
     this.baseline.delete(engineFileKey(file));
   }
 
-  resetBudget(): void { this.#received = 0; }
+  #homeLimited(root: EngineFileRoot, path: string): boolean {
+    return root.id === "workspace" && homeWorkRoomLeft(path) !== null;
+  }
+
+  #homeRoomFor(root: EngineFileRoot, bytes: number, path: string): void {
+    if (root.id !== "workspace") return;
+    const refusal = homeWorkRefusal(bytes, path);
+    if (!refusal) return;
+    if (!this.#homeRefusalNoted) {
+      this.#homeRefusalNoted = true;
+      noteHomeWorkRefused(`a working folder checkpoint from the cloud computer: ${refusal}`);
+    }
+    throw new Error(refusal);
+  }
+
+  resetBudget(): void {
+    this.#received = 0;
+    this.#homeRefusalNoted = false;
+  }
   close(): void {
     const open = this.#open;
     this.#open = null;

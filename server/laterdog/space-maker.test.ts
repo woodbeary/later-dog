@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildOutputProject } from "./janitor.ts";
-import { inUse, makeSpace, pruneCaches } from "./space-maker.ts";
+import { cacheRunning, fetchesPackages, installs, inUse, makeSpace, PNPM_STORE, pruneCaches } from "./space-maker.ts";
 
 function fill(path: string, bytes = 64 * 1024) {
   mkdirSync(path, { recursive: true });
@@ -65,6 +65,62 @@ describe("making space on a full Cloud home", () => {
     expect(pruned).toBe(false);
     expect(pruneCaches({ home, processes: () => [], pruneStore: () => { pruned = true; } })).not.toBeNull();
     expect(pruned).toBe(true);
+  });
+
+  it("counts only package installs as installs, not a dev server or a tool run through the package manager", () => {
+    for (const argv of [
+      "pnpm install", "pnpm i --frozen-lockfile", "/usr/bin/node /usr/lib/node_modules/pnpm/bin/pnpm.cjs add react", "npm ci", "npm install -g typescript",
+      "node /usr/lib/node_modules/npm/bin/npm-cli.js install", "yarn", "yarn add zod", "bun install", "pnpm --filter web install", "pnpm -C app install",
+      "pip install torch", "python3 -m pip install -r requirements.txt", "pip3.12 download wheel", "uv sync", "uv pip install ruff", "uv tool install black",
+    ]) expect(installs(argv), argv).toBe(true);
+    for (const argv of [
+      "pnpm dev", "pnpm run build", "npm run dev", "npx some-mcp", "pnpm exec vitest", "yarn dev", "bun run start", "pnpm -p install-helper",
+      "node server.js", "pip list", "pip show torch", "uv run pytest", "python3 install.py", "pnpm --filter install dev", "",
+    ]) expect(installs(argv), argv).toBe(false);
+  });
+
+  it("prunes caches while a dev server or a tool run through the package manager is running", () => {
+    const { home } = homeWithWork();
+    let pruned = false;
+    expect(pruneCaches({ home, processes: () => [proc(join(home, "app"), "pnpm dev"), proc(home, "npx some-mcp")], openPaths: () => [join(home, "app/server.log")], pruneStore: () => { pruned = true; } })).not.toBeNull();
+    expect(pruned).toBe(true);
+  });
+
+  it("names the commands that fetch packages to run them", () => {
+    for (const argv of ["npx some-mcp", "/usr/bin/npx -y @scope/server", "pnpm dlx create-vite", "yarn dlx serve", "bunx cowsay", "bun x cowsay", "uvx ruff", "npm exec -- prettier ."]) expect(fetchesPackages(argv), argv).toBe(true);
+    for (const argv of ["pnpm exec vitest", "pnpm dev", "node server.js", "npm run build", ""]) expect(fetchesPackages(argv), argv).toBe(false);
+  });
+
+  it("leaves package caches alone while a fetched tool still has files open in them, and prunes once it is done", () => {
+    const { home, workspaces } = homeWithWork();
+    let open = [join(home, ".npm/_cacache/tmp/download")];
+    let pruned = 0;
+    const deps = { home, processes: () => [proc(home, "npx some-mcp")], openPaths: () => open, pruneStore: () => { pruned += 1; } };
+    expect(pruneCaches(deps)).toBeNull();
+    expect(existsSync(join(home, ".npm/_cacache/content"))).toBe(true);
+    open = [join(home, PNPM_STORE, "store/v3/tmp")];
+    expect(pruneCaches(deps)).toBeNull();
+    expect(makeSpace({ ...deps, workspacesDir: workspaces, busyDirs: [] }).cleared.some((path) => path.endsWith(".npm/_cacache"))).toBe(false);
+    open = [];
+    expect(pruneCaches(deps)).not.toBeNull();
+    expect(pruned).toBe(1);
+    expect(existsSync(join(home, ".npm/_cacache"))).toBe(false);
+  });
+
+  it("keeps a package cache a running program was started from or works in, and clears the caches nobody runs from", () => {
+    const { home, workspaces } = homeWithWork();
+    const ephemeral = join(home, ".cache/uv/environments-v2/script-1a2b");
+    fill(join(ephemeral, "lib/python3.12/site-packages/requests"));
+    const processes = [proc(join(home, "app"), "uv run --with requests fetch.py"), proc(join(home, "app"), `${ephemeral}/bin/python fetch.py`)];
+    expect(installs(processes[0]!.argv)).toBe(false);
+    const run = makeSpace({ home, workspacesDir: workspaces, busyDirs: [], processes: () => processes });
+    expect(existsSync(join(ephemeral, "lib/python3.12/site-packages/requests/blob"))).toBe(true);
+    expect(run.cleared.some((path) => path.endsWith(".cache/uv"))).toBe(false);
+    expect(run.cleared.some((path) => path.endsWith(".npm/_cacache"))).toBe(true);
+    expect(cacheRunning(join(home, ".cache/uv"), [proc(join(home, ".cache/uv/archive-v0/x"), "ruff check .")])).toBe(true);
+    expect(cacheRunning(join(home, ".cache/uv"), [proc(join(home, "app"), "uv run pytest")])).toBe(false);
+    pruneCaches({ home, processes: () => [], pruneStore: () => {} });
+    expect(existsSync(join(home, ".cache/uv"))).toBe(false);
   });
 
   it("leaves package caches alone while an install is running", () => {

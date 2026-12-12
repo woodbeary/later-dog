@@ -3,9 +3,10 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, refusalReason, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, checkpointSkippedLine, diffWorkingTree, refusalReason, release, snapshot } from "./checkpoints.ts";
+import { useHomeWorkRoom } from "./laterdog/volume-space.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratchDirs: string[] = [];
@@ -433,5 +434,39 @@ describe("diffWorkingTree", () => {
     const hash = await snapshot(bot, cwd, "turn bbbbbbbb");
     expect(await diffWorkingTree(bot, cwd, hash!)).toEqual({ changed: [], added: [], deleted: [] });
     expect(await diffWorkingTree(bot, homedir(), hash!)).toBeNull();
+  });
+});
+
+describe("checkpoints on a home short of space", () => {
+  afterEach(() => useHomeWorkRoom(null));
+
+  it("skips a checkpoint that would store more than the home's work space left, says why, and takes one again once there is room", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "notes.txt"), "small");
+    const refused: string[] = [];
+    let left = 1024 * 1024;
+    useHomeWorkRoom({ left: () => left, refused: (line) => refused.push(line) });
+    expect(await snapshot(bot, cwd, "first")).toMatch(/^[0-9a-f]{40}$/);
+    writeFileSync(join(cwd, "data.bin"), Buffer.alloc(64 * 1024, 7));
+    left = 16 * 1024;
+    expect(await snapshot(bot, cwd, "too big")).toBeNull();
+    expect(snapshotsIn(bot, cwd).map((entry) => entry.label)).toEqual(["first"]);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatch(/^the checkpoint of .+ was skipped: it would add up to 6[45] KB and the home's work space has 16 KB left, so this turn cannot be undone from a checkpoint$/);
+    left = -4096;
+    expect(await snapshot(bot, cwd, "still full")).toBeNull();
+    expect(refused[1]).toContain("the home's work space has 0 KB left");
+    left = 1024 * 1024;
+    expect(await snapshot(bot, cwd, "fits")).toMatch(/^[0-9a-f]{40}$/);
+    expect(snapshotsIn(bot, cwd).map((entry) => entry.label)).toEqual(["fits"]);
+    await drain(bot, cwd);
+  });
+
+  it("takes checkpoints as before where there is no home reading", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "data.bin"), Buffer.alloc(64 * 1024, 7));
+    expect(await snapshot(bot, cwd, "no reading")).toMatch(/^[0-9a-f]{40}$/);
+    expect(checkpointSkippedLine("/work", 2 * 1024 ** 3, 0)).toBe("the checkpoint of /work was skipped: it would add up to 2.0 GB and the home's work space has 0 KB left, so this turn cannot be undone from a checkpoint");
+    await drain(bot, cwd);
   });
 });

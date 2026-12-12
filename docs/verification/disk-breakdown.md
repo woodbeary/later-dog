@@ -27,7 +27,7 @@ A Cloud home can now say what fills its disk. It measures, it never deletes.
 
 `GET /api/storage` gains `breakdown`: `{ at, tookMs, complete, entries: [{ area, label, bytes, atLeast?, overEstimate?, within?, dogId?, dogName? }] }`, or null. Rows with `within` are parts of another row. `POST /api/storage/measure` answers `{ started }` at once, behind the same sign-in as `POST /api/storage/clean`. Each run logs one `[storage]` line with the five largest areas in megabytes.
 
-The desktop has no page that reads `/api/storage`, so nothing is shown there yet.
+On a Cloud home, `GET /api/storage` and `GET /api/storage/space` also carry `space` for the owner: the level, the disk, the reserve kept for later.dog, the work allowance and what is left of it, each area's bytes from the last breakdown against its budget, the dogs with the largest work folders, the chats in use holding the most, as measured for their quota in the last 30 minutes, the last upkeep pass, and the writes refused and commands stopped in the last 24 hours. `POST /api/storage/clean` runs one budget upkeep pass at a time. When the level changes the server sends `{ kind: "home.space", level, previous, allowanceLeft, workBytes }` to the owner's windows and writes a line to the home's health log, where refusals and stops are written too. The desktop shows the state under Settings, My Cloud, Storage, and a one-line banner while the home is tight or full.
 
 ## How it was proven
 

@@ -17,11 +17,20 @@ export function chatTempDir(root: string, threadId: string): string {
   return join(root, chatTempName(threadId));
 }
 
-export function prepareChatTemp(root: string, threadId: string): Record<string, string> {
+export type TempReport = (line: string) => void;
+
+export function chatTempFailedLine(threadId: string, error: unknown): string {
+  const code = typeof error === "object" && error !== null && typeof Reflect.get(error, "code") === "string" ? String(Reflect.get(error, "code")) : "";
+  const why = code === "ENOSPC" || code === "EDQUOT" ? "the home's disk is full" : error instanceof Error ? error.message : String(error);
+  return `laterdog home: could not make chat ${threadId.slice(0, 8)}'s temp folder (${why}); its commands use the shared temp folder this turn`;
+}
+
+export function prepareChatTemp(root: string, threadId: string, report: TempReport = (line) => console.warn(line)): Record<string, string> {
   const dir = chatTempDir(root, threadId);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-  } catch {
+  } catch (error) {
+    report(chatTempFailedLine(threadId, error));
     return {};
   }
   return { TMPDIR: dir, TMP: dir, TEMP: dir };

@@ -2,40 +2,39 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startDiskLadder } from "./disk-ladder.ts";
+import { budgetUpkeep } from "./budget-upkeep.ts";
+import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
+import { rebuildableSteps } from "./disk-ladder.ts";
 import { runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type WorkspaceTask } from "./janitor.ts";
 import { pruneCachesInBackground } from "./space-maker.ts";
 
 const GB = 1024 ** 3;
-const low = { totalBytes: 20 * GB, freeBytes: 4 * GB };
+const tight = () => spaceFrom({ at: 0, disk: { totalBytes: 20 * GB, freeBytes: 4 * GB }, systemBytes: IMAGE_BYTES, ownBytes: 0, saveSliceBytes: 0, saveCopyBytes: 0, pendingRestoreBytes: 0 });
 
 afterEach(() => { vi.useRealTimers(); });
 
-describe("the home's 10-minute upkeep at 200 busy dogs", () => {
-  it("gathers the disk ladder's chats in slices before climbing, so the climb does not walk every chat in one block", async () => {
-    vi.useFakeTimers();
+describe("the home's upkeep at 200 busy dogs", () => {
+  it("gathers the chats in slices before clearing output, so the pass does not walk every chat in one block", async () => {
     const order: string[] = [];
     let release!: () => void;
     const gathered = new Promise<void>((resolve) => { release = resolve; });
     const sliced: WorkspaceTask[] = [{ dir: "/w/dog/chat", busy: false, closed: false, lastActiveAt: 1 }];
     let seen: WorkspaceTask[] | null = null;
-    const stop = startDiskLadder({
-      disk: () => low,
+    const steps = rebuildableSteps({
       prepare: async () => { order.push("prepare"); await gathered; order.push("prepared"); },
       chats: () => { order.push("chats"); seen = sliced; return sliced; },
       live: () => [],
       tracked: () => false,
       sweepTemp: () => ({ removed: [], freed: 0 }),
       pruneCaches: () => 0,
-      log: () => {},
-    }, 1_000, (run) => order.push(`climbed ${run.rung}`));
-    await vi.advanceTimersByTimeAsync(1_000);
+    });
+    const pass = budgetUpkeep({ space: tight, steps, now: () => 2 }, "bytes").then((run) => { order.push(`upkeep ${run.level}`); });
+    await new Promise((resolve) => setImmediate(resolve));
     expect(order).toEqual(["prepare"]);
     release();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(order).toEqual(["prepare", "prepared", "chats", "climbed 2"]);
+    await pass;
+    expect(order).toEqual(["prepare", "prepared", "chats", "upkeep tight"]);
     expect(seen).toBe(sliced);
-    stop();
   });
 
   it("starts the package store prune without waiting for it", () => {

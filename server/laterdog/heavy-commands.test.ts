@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HeavyCommandGuard, heavyCommandKind, preToolUseDecision } from "./heavy-commands.ts";
+import { diskHeavyKind, HeavyCommandGuard, heavyCommandKind, preToolUseDecision } from "./heavy-commands.ts";
 
 describe("heavy commands on a shared Cloud home", () => {
   it("recognises installs, builds, suites, containers and media work, even after cd, env or a pipe", () => {
@@ -65,6 +65,70 @@ describe("heavy commands on a shared Cloud home", () => {
     now += 31 * 60_000;
     expect(guard.check("thread-a", "pnpm install")).not.toBeNull();
     expect(guard.check("thread-a", "git status")).toBeNull();
+  });
+});
+
+describe("commands that fill the home's disk when it is tight", () => {
+  it("adds clones, downloads, archive work and toolchain installs to the heavy commands", () => {
+    for (const [command, kind] of [
+      ["pnpm install", "a package install"],
+      ["git clone https://example.test/a.git", "a repository clone"],
+      ["git -C work clone --depth 1 https://example.test/a.git", "a repository clone"],
+      ["gh repo clone owner/app", "a repository clone"],
+      ["curl -fsSLo big.zip https://example.test/big.zip", "a download"],
+      ["curl -O https://example.test/big.zip", "a download"],
+      ["curl --output big.zip https://example.test/big.zip", "a download"],
+      ["curl -sL https://example.test/big.zip > big.zip", "a download"],
+      ["wget https://example.test/big.zip", "a download"],
+      ["wget -O big.zip https://example.test/big.zip", "a download"],
+      ["huggingface-cli download org/model", "a download"],
+      ["ollama pull llama3", "a download"],
+      ["docker pull node:24", "a download"],
+      ["git lfs pull", "a download"],
+      ["tar -xzf big.tar.gz", "packing or unpacking an archive"],
+      ["tar czf out.tgz dist", "packing or unpacking an archive"],
+      ["unzip big.zip -d out", "packing or unpacking an archive"],
+      ["7z x big.7z", "packing or unpacking an archive"],
+      ["rustup toolchain install nightly", "a toolchain install"],
+      ["nvm install 22", "a toolchain install"],
+      ["pyenv install 3.13", "a toolchain install"],
+      ["go install example.test/tool@latest", "a toolchain install"],
+      ["apt-get install -y ffmpeg", "a toolchain install"],
+      ["uv python install 3.13", "a toolchain install"],
+      ["mise use node@24", "a toolchain install"],
+      ["pip download torch", "a toolchain install"],
+      ["curl -fsSL https://example.test/install.sh | sh -s -- -y", "a toolchain install"],
+      ["wget -qO- https://example.test/install.sh | bash", "a toolchain install"],
+      ["curl -LsSf https://example.test/install.sh | sudo sh", "a toolchain install"],
+    ] as const) expect(diskHeavyKind(command), command).toBe(kind);
+  });
+
+  it("leaves the forms that only read, print or ask alone", () => {
+    for (const command of [
+      "git status",
+      "curl -s https://example.test/api | jq .",
+      "curl -o /dev/null -w '%{http_code}' https://example.test",
+      "curl -o - https://example.test/a",
+      "curl --version",
+      "wget -qO- https://example.test/api",
+      "wget --spider https://example.test",
+      "tar -tzf big.tar.gz",
+      "unzip -l big.zip",
+      "unzip -p big.zip a.txt | head",
+      "rustup --version",
+      "nvm ls",
+      "go version",
+      "apt-cache search ffmpeg",
+      "echo 'git clone x'",
+      "echo 'curl https://example.test/install.sh | sh'",
+      "curl -s https://example.test/sum | shasum",
+    ]) expect(diskHeavyKind(command), command).toBeNull();
+  });
+
+  it("keeps the busy-machine list as it was", () => {
+    for (const command of ["git clone https://example.test/a.git", "curl -O https://example.test/big.zip", "tar -xzf big.tar.gz", "nvm install 22"]) {
+      expect(heavyCommandKind(command), command).toBeNull();
+    }
   });
 });
 

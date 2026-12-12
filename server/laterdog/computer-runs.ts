@@ -5,8 +5,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, dirname, join, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import type { HomeSpace } from "./disk-budget.ts";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
 import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
+import { roomToAdd, workSpaceLeft } from "./space-checks.ts";
 
 export const PART_BYTES = 12 * 1024 * 1024;
 export const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
@@ -191,7 +193,7 @@ export function changesSince(before: FolderStamps, now: FolderStamps): { changed
   return { changed, removed };
 }
 
-export function bringBackList(listing: string, maxBytes = MAX_BRING_BACK_BYTES): { take: string[]; skipped: string[] } {
+export function bringBackList(listing: string, maxBytes = MAX_BRING_BACK_BYTES, present: (path: string) => number = () => 0): { take: string[]; skipped: string[] } {
   const take: string[] = [];
   const skipped: string[] = [];
   let total = 0;
@@ -201,11 +203,38 @@ export function bringBackList(listing: string, maxBytes = MAX_BRING_BACK_BYTES):
     const size = Number(line.slice(0, tab));
     const path = line.slice(tab + 1).replace(/^\.\//, "");
     if (!safeTransferPath(path) || !Number.isSafeInteger(size) || size < 0 || isGeneratedPath(path) || path.split("/").some(part => SKIPPED_NAMES.has(part))) continue;
-    if (total + size > maxBytes) { skipped.push(path); continue; }
-    total += size;
+    const growth = Math.max(0, size - present(path));
+    if (total + growth > maxBytes) { skipped.push(path); continue; }
+    total += growth;
     take.push(path);
   }
   return { take, skipped };
+}
+
+export interface BringBackRoom {
+  bytes: number;
+  why: string | null;
+}
+
+export const ROOM_FOR_EVERYTHING: BringBackRoom = { bytes: MAX_BRING_BACK_BYTES, why: null };
+
+export function bringBackRoom(space: HomeSpace | null): BringBackRoom {
+  if (!space) return ROOM_FOR_EVERYTHING;
+  const bytes = roomToAdd(space);
+  if (bytes >= MAX_BRING_BACK_BYTES) return ROOM_FOR_EVERYTHING;
+  if (bytes <= 0) return { bytes: 0, why: "the home's disk is full" };
+  return { bytes, why: `the home's work space has ${workSpaceLeft(space)} left` };
+}
+
+export function presentFileBytes(folder: string): (path: string) => number {
+  return (path) => {
+    try {
+      const entry = lstatSync(join(folder, path));
+      return entry.isFile() ? entry.size : 0;
+    } catch {
+      return 0;
+    }
+  };
 }
 
 export function homeChangedSince(folder: string, paths: readonly string[], sent: FolderStamps): string[] {
@@ -257,8 +286,11 @@ export class ComputerRuns {
   readonly #syncFolder?: SyncRunFolder;
   readonly #checkpoints = new Map<string, Promise<RemoteRunReceipt>>();
 
-  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; syncFolder?: SyncRunFolder } = {}) {
+  readonly #bringBackRoom: (record: RunRecord) => BringBackRoom;
+
+  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom } = {}) {
     this.#syncFolder = options.syncFolder;
+    this.#bringBackRoom = options.bringBackRoom ?? (() => ROOM_FOR_EVERYTHING);
     this.#stateDir = stateDir;
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
@@ -467,14 +499,16 @@ export class ComputerRuns {
     }
   }
 
-  async bringBack(box: RunBox, record: RunRecord): Promise<{ broughtBack: string[]; skipped: string[]; conflicts: string[] }> {
+  async bringBack(box: RunBox, record: RunRecord): Promise<{ broughtBack: string[]; skipped: string[]; conflicts: string[]; room: BringBackRoom }> {
     const remote = `runs/${record.key}`;
+    const given = this.#bringBackRoom(record);
+    const room = { bytes: Math.max(0, Math.min(MAX_BRING_BACK_BYTES, given.bytes)), why: given.why };
     const lister = `import os,sys\nskip=set(sys.argv[2].split(","))\nsince=os.stat(sys.argv[1]).st_mtime\nfor root,dirs,files in os.walk("."):\n  dirs[:]=[d for d in dirs if d not in skip]\n  for f in files:\n    p=os.path.join(root,f)\n    try: st=os.lstat(p)\n    except OSError: continue\n    if st.st_mtime>=since: print(f"{st.st_size}\\t{p}")\n`;
     const listing = must(await box.exec(`cd ${quote(remote)} && python3 -c ${quote(lister)} ../.logs/${record.id}.start ${quote([...SKIPPED_NAMES].join(","))}`, EXEC_MS), "listing changed files");
-    const { take, skipped } = bringBackList(listing.stdout);
+    const { take, skipped } = bringBackList(listing.stdout, room.bytes, presentFileBytes(record.folder));
     const conflicts = homeChangedSince(record.folder, take, record.sent);
     const fetch = take.filter((path) => !conflicts.includes(path));
-    if (!fetch.length) return { broughtBack: [], skipped, conflicts };
+    if (!fetch.length) return { broughtBack: [], skipped, conflicts, room };
     await box.write(`runs/.in/${record.id}.back`, Buffer.from(fetch.map((path) => `${path}\0`).join("")));
     const packed = must(await box.exec(`cd ${quote(remote)} && tar -czf - --null -T ../.in/${record.id}.back | split -b ${PART_BYTES} -a 4 - ../.in/${record.id}.out. && ls ../.in/ | grep '^${record.id}\\.out\\.' | sort`, EXEC_MS), "packing the results");
     const pieces: Buffer[] = [];
@@ -483,7 +517,7 @@ export class ComputerRuns {
     await unpackFiles(record.folder, Buffer.concat(pieces));
     const sent = { ...Object.fromEntries(Object.entries(record.sent).filter(([path]) => sendablePath(path))), ...stampFolder(record.folder) };
     this.#writeJson(this.#sentPath(record.botId, record.key), sent);
-    return { broughtBack: fetch, skipped, conflicts };
+    return { broughtBack: fetch, skipped, conflicts, room };
   }
 
   async run(box: RunBox, input: RunInput): Promise<RunOutcome> {
@@ -518,7 +552,10 @@ export class ComputerRuns {
     const back = await this.bringBack(box, record);
     const conflictNote = back.conflicts.length ? ` Kept your copy of ${back.conflicts.length} file(s) changed here while it ran: ${back.conflicts.slice(0, 10).join(", ")}.` : "";
     const reusedNote = record.reusedSetup ? " Reused the packages already installed for another copy of this project on your computer." : "";
-    const skippedNote = back.skipped.length ? ` Left ${back.skipped.length} large file(s) on the computer: ${back.skipped.slice(0, 10).join(", ")}.` : "";
+    const skippedNote = !back.skipped.length ? ""
+      : back.room.why
+        ? ` Left ${back.skipped.length} file(s) on the computer because ${back.room.why}: ${back.skipped.slice(0, 10).join(", ")}.`
+        : ` Left ${back.skipped.length} large file(s) on the computer: ${back.skipped.slice(0, 10).join(", ")}.`;
     return { id: record.id, state: "finished", exitCode: state.exitCode, output: state.output, broughtBack: back.broughtBack, skipped: back.skipped, ...sent,
       ...(reusedNote || conflictNote || skippedNote ? { note: (reusedNote + conflictNote + skippedNote).trim() } : {}) };
   }

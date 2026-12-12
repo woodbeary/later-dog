@@ -54,45 +54,21 @@ type SessionFile = { path: string; size: number; mtimeMs: number };
 export type SessionFiles = Map<string, { files: SessionFile[]; unsafe: boolean }>;
 type SessionGroup = { files: SessionFile[]; unsafe: boolean };
 
-export async function findSessionFiles(root: string, wanted: ReadonlySet<string> | ((id: string) => boolean), entryLimit = SESSION_SCAN_ENTRIES, archiveCodexSessions = false): Promise<SessionFiles> {
-  const found: SessionFiles = new Map();
-  const accepts = typeof wanted === "function" ? (id: string) => SESSION_ID.test(id) && wanted(id) : (id: string) => wanted.has(id);
-  if (typeof wanted !== "function" && !wanted.size) return found;
-  let entries = 0;
+type SessionUnit = { path: string; kind: "claude-project" | "codex-day" | "codex-archived" };
+
+export type SessionSlice = { found: SessionFiles; next: string; units: number; scanned: number };
+
+async function sessionUnits(root: string, archiveCodexSessions: boolean): Promise<SessionUnit[]> {
   const folder = async (path: string) => {
     const info = await lstat(join(root, path)).catch(() => null);
     return Boolean(info?.isDirectory() && !info.isSymbolicLink());
   };
-  const list = async (path: string) => {
-    const listed = await readdir(join(root, path), { withFileTypes: true }).catch(() => null);
-    if (listed) entries += listed.length;
-    return entries > entryLimit ? null : listed;
-  };
-  const session = (id: string) => {
-    let value = found.get(id);
-    if (!value) found.set(id, value = { files: [], unsafe: false });
-    return value;
-  };
-  const record = async (id: string, path: string) => {
-    const info = await lstat(join(root, path)).catch(() => null);
-    if (!info?.isFile() || info.isSymbolicLink()) session(id).unsafe = true;
-    else session(id).files.push({ path, size: info.size, mtimeMs: info.mtimeMs });
-  };
-  const walk = async (id: string, path: string, depth: number): Promise<void> => {
-    const listed = await list(path);
-    if (!listed) { session(id).unsafe = true; return; }
-    for (const entry of listed) {
-      const child = `${path}/${entry.name}`;
-      if (!SESSION_NAME.test(entry.name) || PROTECTED_NAME.test(entry.name)) session(id).unsafe = true;
-      else if (entry.isFile()) await record(id, child);
-      else if (entry.isDirectory() && depth < SESSION_FOLDER_DEPTH) await walk(id, child, depth + 1);
-      else session(id).unsafe = true;
-    }
-  };
+  const list = async (path: string) => await readdir(join(root, path), { withFileTypes: true }).catch(() => null) ?? [];
+  const units: SessionUnit[] = [];
   const configs = [".claude"];
   const codexHomes = archiveCodexSessions ? [".codex"] : [];
   if (await folder(".laterdog/providers")) {
-    for (const entry of await list(".laterdog/providers") ?? []) {
+    for (const entry of await list(".laterdog/providers")) {
       if (!entry.isDirectory() || !PROVIDER_FOLDER.test(entry.name)) continue;
       const providerPath = `.laterdog/providers/${entry.name}`;
       configs.push(providerPath);
@@ -101,7 +77,7 @@ export async function findSessionFiles(root: string, wanted: ReadonlySet<string>
       if (entry.name === "hosted") {
         if (await folder(`${providerPath}/codex`)) codexHomes.push(`${providerPath}/codex`);
       } else if (entry.name === "chatgpt-plan" || entry.name === "company") {
-        for (const nested of await list(providerPath) ?? []) {
+        for (const nested of await list(providerPath)) {
           if (!nested.isDirectory() || !PROVIDER_FOLDER.test(nested.name)) continue;
           const codexPath = `${providerPath}/${nested.name}/codex`;
           if (await folder(codexPath)) codexHomes.push(codexPath);
@@ -111,36 +87,19 @@ export async function findSessionFiles(root: string, wanted: ReadonlySet<string>
   }
   for (const config of configs) {
     if (!await folder(config) || !await folder(`${config}/projects`)) continue;
-    for (const project of await list(`${config}/projects`) ?? []) {
-      if (!project.isDirectory() || !PROJECT_SLUG.test(project.name)) continue;
-      const base = `${config}/projects/${project.name}`;
-      for (const entry of await list(base) ?? []) {
-        const transcript = entry.name.endsWith(".jsonl");
-        const id = transcript ? entry.name.slice(0, -".jsonl".length) : entry.name;
-        if (!accepts(id)) continue;
-        if (transcript) await record(id, `${base}/${entry.name}`);
-        else if (entry.isDirectory()) await walk(id, `${base}/${entry.name}`, 1);
-        else session(id).unsafe = true;
-      }
+    for (const project of await list(`${config}/projects`)) {
+      if (project.isDirectory() && PROJECT_SLUG.test(project.name)) units.push({ path: `${config}/projects/${project.name}`, kind: "claude-project" });
     }
   }
-  const scanCodexYear = async (yearPath: string): Promise<void> => {
+  const codexYear = async (yearPath: string): Promise<void> => {
     if (!await folder(yearPath)) return;
-    for (const month of await list(yearPath) ?? []) {
+    for (const month of await list(yearPath)) {
       if (!month.isDirectory() || !TWO_DIGIT_DIR.test(month.name)) continue;
       const monthPath = `${yearPath}/${month.name}`;
       if (!await folder(monthPath)) continue;
-      for (const day of await list(monthPath) ?? []) {
+      for (const day of await list(monthPath)) {
         if (!day.isDirectory() || !TWO_DIGIT_DIR.test(day.name)) continue;
-        const dayPath = `${monthPath}/${day.name}`;
-        if (!await folder(dayPath)) continue;
-        for (const entry of await list(dayPath) ?? []) {
-          const match = CODEX_ROLLOUT.exec(entry.name);
-          if (!match) continue;
-          const id = match[1]!;
-          if (!accepts(id)) continue;
-          await record(id, `${dayPath}/${entry.name}`);
-        }
+        if (await folder(`${monthPath}/${day.name}`)) units.push({ path: `${monthPath}/${day.name}`, kind: "codex-day" });
       }
     }
   };
@@ -148,25 +107,135 @@ export async function findSessionFiles(root: string, wanted: ReadonlySet<string>
     if (!await folder(codexHome)) continue;
     const sessionsDir = `${codexHome}/sessions`;
     if (await folder(sessionsDir)) {
-      for (const year of await list(sessionsDir) ?? []) {
-        if (year.isDirectory() && YEAR_DIR.test(year.name)) await scanCodexYear(`${sessionsDir}/${year.name}`);
-      }
+      for (const year of await list(sessionsDir)) if (year.isDirectory() && YEAR_DIR.test(year.name)) await codexYear(`${sessionsDir}/${year.name}`);
     }
     const archivedDir = `${codexHome}/archived_sessions`;
     if (await folder(archivedDir)) {
-      for (const entry of await list(archivedDir) ?? []) {
-        const match = CODEX_ROLLOUT.exec(entry.name);
-        if (match) {
-          const id = match[1]!;
-          if (accepts(id)) await record(id, `${archivedDir}/${entry.name}`);
-          continue;
-        }
-        if (entry.isDirectory() && YEAR_DIR.test(entry.name)) await scanCodexYear(`${archivedDir}/${entry.name}`);
-      }
+      units.push({ path: archivedDir, kind: "codex-archived" });
+      for (const entry of await list(archivedDir)) if (entry.isDirectory() && YEAR_DIR.test(entry.name)) await codexYear(`${archivedDir}/${entry.name}`);
     }
   }
-  if (entries > entryLimit) for (const value of found.values()) value.unsafe = true;
-  return found;
+  return units.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+}
+
+type UnitEntry = { name: string; id: string; directory: boolean; transcript: boolean };
+type UnitScan = { found: SessionFiles; entries: number; last: string; complete: boolean };
+
+const CURSOR_SPLIT = "\n";
+const byText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
+function unitEntry(unit: SessionUnit, entry: { name: string; isDirectory(): boolean }): UnitEntry | null {
+  if (unit.kind === "claude-project") {
+    const transcript = entry.name.endsWith(".jsonl");
+    return { name: entry.name, id: transcript ? entry.name.slice(0, -".jsonl".length) : entry.name, directory: entry.isDirectory(), transcript };
+  }
+  const match = CODEX_ROLLOUT.exec(entry.name);
+  return match ? { name: entry.name, id: match[1]!, directory: false, transcript: true } : null;
+}
+
+async function scanSession(root: string, unit: SessionUnit, entries: readonly UnitEntry[], entryLimit: number): Promise<{ group: SessionGroup; entries: number; cut: boolean }> {
+  const group: SessionGroup = { files: [], unsafe: false };
+  let counted = 0;
+  let cut = false;
+  const list = async (path: string) => {
+    const listed = await readdir(join(root, path), { withFileTypes: true }).catch(() => null);
+    if (listed) counted += listed.length;
+    if (counted <= entryLimit) return listed;
+    cut = true;
+    return null;
+  };
+  const record = async (path: string) => {
+    const info = await lstat(join(root, path)).catch(() => null);
+    if (!info?.isFile() || info.isSymbolicLink()) group.unsafe = true;
+    else group.files.push({ path, size: info.size, mtimeMs: info.mtimeMs });
+  };
+  const walk = async (path: string, depth: number): Promise<void> => {
+    const listed = await list(path);
+    if (!listed) { group.unsafe = true; return; }
+    for (const entry of listed) {
+      const child = `${path}/${entry.name}`;
+      if (!SESSION_NAME.test(entry.name) || PROTECTED_NAME.test(entry.name)) group.unsafe = true;
+      else if (entry.isFile()) await record(child);
+      else if (entry.isDirectory() && depth < SESSION_FOLDER_DEPTH) await walk(child, depth + 1);
+      else group.unsafe = true;
+    }
+  };
+  for (const entry of entries) {
+    if (entry.transcript) await record(`${unit.path}/${entry.name}`);
+    else if (entry.directory) await walk(`${unit.path}/${entry.name}`, 1);
+    else group.unsafe = true;
+  }
+  return { group, entries: counted, cut };
+}
+
+async function scanSessionUnit(root: string, unit: SessionUnit, accepts: (id: string) => boolean, entryLimit: number, from = ""): Promise<UnitScan> {
+  const found: SessionFiles = new Map();
+  const listed = await readdir(join(root, unit.path), { withFileTypes: true }).catch(() => []);
+  const keyed = new Map<string, { listed: number; session: UnitEntry[] }>();
+  for (const entry of listed) {
+    const known = unitEntry(unit, entry);
+    const key = known?.id ?? entry.name;
+    if (key <= from) continue;
+    const place = keyed.get(key) ?? { listed: 0, session: [] };
+    place.listed += 1;
+    if (known && accepts(known.id)) place.session.push(known);
+    keyed.set(key, place);
+  }
+  let entries = 0;
+  let last = from;
+  for (const key of [...keyed.keys()].sort(byText)) {
+    if (entries >= entryLimit && last !== from) return { found, entries, last, complete: false };
+    const place = keyed.get(key)!;
+    if (place.session.length) {
+      const scanned = await scanSession(root, unit, place.session, entryLimit - place.listed);
+      if (scanned.cut && last !== from) return { found, entries, last, complete: false };
+      found.set(key, scanned.group);
+      entries += scanned.entries;
+    }
+    entries += place.listed;
+    last = key;
+  }
+  return { found, entries, last, complete: true };
+}
+
+function mergeSessions(into: SessionFiles, from: SessionFiles): void {
+  for (const [id, group] of from) {
+    const known = into.get(id);
+    if (!known) into.set(id, { files: [...group.files], unsafe: group.unsafe });
+    else into.set(id, { files: [...known.files, ...group.files], unsafe: known.unsafe || group.unsafe });
+  }
+}
+
+export async function findSessionSlice(root: string, wanted: ReadonlySet<string> | ((id: string) => boolean), options: { entryLimit?: number; archiveCodexSessions?: boolean; after?: string } = {}): Promise<SessionSlice> {
+  const found: SessionFiles = new Map();
+  const after = options.after ?? "";
+  if (typeof wanted !== "function" && !wanted.size) return { found, next: after, units: 0, scanned: 0 };
+  const accepts = typeof wanted === "function" ? (id: string) => SESSION_ID.test(id) && wanted(id) : (id: string) => wanted.has(id);
+  const entryLimit = options.entryLimit ?? SESSION_SCAN_ENTRIES;
+  const units = await sessionUnits(root, options.archiveCodexSessions ?? false);
+  const [afterUnit = "", afterSession = ""] = after.split(CURSOR_SPLIT);
+  const first = units.findIndex(unit => (afterSession ? unit.path >= afterUnit : unit.path > afterUnit));
+  const ordered = first < 0 ? units : [...units.slice(first), ...units.slice(0, first)];
+  let entries = 0;
+  let scanned = 0;
+  let next = after;
+  for (const unit of ordered) {
+    const slice = await scanSessionUnit(root, unit, accepts, entryLimit, unit.path === afterUnit ? afterSession : "");
+    if (scanned > 0 && (!slice.complete || entries + slice.entries > entryLimit)) break;
+    mergeSessions(found, slice.found);
+    if (!slice.complete) {
+      next = `${unit.path}${CURSOR_SPLIT}${slice.last}`;
+      break;
+    }
+    entries += slice.entries;
+    scanned += 1;
+    next = unit.path === units[units.length - 1]!.path ? "" : unit.path;
+  }
+  return { found, next: scanned === units.length ? "" : next, units: units.length, scanned };
+}
+
+export async function findSessionFiles(root: string, wanted: ReadonlySet<string> | ((id: string) => boolean), entryLimit = SESSION_SCAN_ENTRIES, archiveCodexSessions = false): Promise<SessionFiles> {
+  return (await findSessionSlice(root, wanted, { entryLimit, archiveCodexSessions })).found;
 }
 
 export async function findOrphanLogThreads(root: string, known: ReadonlySet<string>, entryLimit = SESSION_SCAN_ENTRIES): Promise<string[]> {
@@ -262,6 +331,7 @@ type Options = {
   idle(threadId: string): boolean;
   orphanLogs?: boolean;
   archiveCodexSessions?: boolean;
+  scanEntries?: number;
   sessions?(threadId: string): string[];
   outsideSessions?(): string[];
   now?: () => number;
@@ -279,7 +349,7 @@ type Options = {
   report?(message: string): void;
 };
 
-type Budget = { admit(size: number): boolean; left(): number };
+type Budget = { admit(size: number): boolean; refund(size: number): void; left(): number };
 
 function budgetOf(limit: number): Budget {
   let remaining = limit;
@@ -290,9 +360,12 @@ function budgetOf(limit: number): Budget {
       remaining = 0;
       return true;
     },
+    refund(size) { remaining = Math.min(limit, remaining + Math.max(0, size)); },
     left: () => remaining,
   };
 }
+
+export const REFUSED_SESSION_RECHECK_MS = 60 * 60_000;
 
 type SkipTally = { add(skipped?: ArchiveSkip[]): void; said(): string };
 
@@ -345,6 +418,9 @@ export class LogArchiveCoordinator {
   private cursor = 0;
   private orphanLogCursor = "";
   private sessionCursor = "";
+  private wantedScanCursor = "";
+  private orphanScanCursor = "";
+  private refused = new Map<string, number>();
   private waiting: string | null = null;
   private touched = new Map<string, number>();
   private limitsSaid = "";
@@ -580,18 +656,32 @@ export class LogArchiveCoordinator {
     const sessionAge = limits.sessionAgeMs;
     if (!group || group.unsafe || !group.files.length || group.files.length > MAX_ARCHIVE_PATHS) return "kept";
     if (group.files.some(file => this.now() - file.mtimeMs < sessionAge)) return "kept";
+    const refusedAt = this.refused.get(session);
+    if (refusedAt !== undefined && this.now() - refusedAt < REFUSED_SESSION_RECHECK_MS) return "kept";
     return this.holding([session], async () => {
       if (!this.sessionFree(session, limits.quietMs)) return "kept";
       const current = await Promise.all(group.files.map(file => lstat(join(this.options.root, file.path)).catch(() => null)));
       if (current.some(info => !info?.isFile() || info.isSymbolicLink() || this.now() - info.mtimeMs < sessionAge)) return "kept";
       if (!this.sessionFree(session, limits.quietMs)) return "kept";
       if (!budget.admit(current.reduce((sum, info) => sum + (info?.size ?? 0), 0))) return "waiting";
+      const sizes = new Map(group.files.map(file => [file.path, file.size]));
+      let refusedPaths = 0;
       for (const batch of archiveBatches(group.files)) {
         const result = await this.options.bridge.archive(batch.map(file => file.path), batch.reduce((sum, file) => sum + file.size, 0));
         this.totals.sessionFiles += result.archived;
         this.totals.sessionBytes += result.bytes;
         tally.add(result.skipped);
+        for (const skip of result.skipped ?? []) {
+          if (skip.why !== "refused") continue;
+          refusedPaths += 1;
+          budget.refund(sizes.get(skip.path) ?? 0);
+        }
       }
+      if (refusedPaths === group.files.length) {
+        this.refused.set(session, this.now());
+        return "kept";
+      }
+      this.refused.delete(session);
       return "archived";
     });
   }
@@ -618,6 +708,7 @@ export class LogArchiveCoordinator {
     this.totals.lastScanAt = this.now();
     this.sayLimits(limits);
     for (const [id, at] of this.touched) if (this.now() - at >= Math.max(limits.quietMs, HOUR_MS)) this.touched.delete(id);
+    for (const [id, at] of this.refused) if (this.now() - at >= REFUSED_SESSION_RECHECK_MS) this.refused.delete(id);
     const attempt = async (name: string, work: () => Promise<void>) => {
       try {
         await work();
@@ -639,10 +730,15 @@ export class LogArchiveCoordinator {
     const wanted = new Set(batch.filter(id => !busy.has(id)).flatMap(id => this.sessionsOf(id)).filter(id => !held.has(id)));
     if (this.waiting && tracked.has(this.waiting)) wanted.add(this.waiting);
     const archiveCodexSessions = this.options.archiveCodexSessions ?? false;
-    const sessionFiles = await findSessionFiles(root, wanted, SESSION_SCAN_ENTRIES, archiveCodexSessions);
-    const orphanFiles = this.options.outsideSessions
-      ? await findSessionFiles(root, id => !tracked.has(id), SESSION_SCAN_ENTRIES, archiveCodexSessions)
-      : new Map() as SessionFiles;
+    const wantedSlice = await findSessionSlice(root, wanted, { entryLimit: this.options.scanEntries ?? SESSION_SCAN_ENTRIES, archiveCodexSessions, after: this.wantedScanCursor });
+    if (wanted.size) this.wantedScanCursor = wantedSlice.next;
+    const sessionFiles = wantedSlice.found;
+    let orphanFiles = new Map() as SessionFiles;
+    if (this.options.outsideSessions) {
+      const orphanSlice = await findSessionSlice(root, id => !tracked.has(id), { entryLimit: this.options.scanEntries ?? SESSION_SCAN_ENTRIES, archiveCodexSessions, after: this.orphanScanCursor });
+      this.orphanScanCursor = orphanSlice.next;
+      orphanFiles = orphanSlice.found;
+    }
     const waiting = this.waiting;
     if (waiting) {
       this.waiting = null;

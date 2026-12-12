@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, createReadStream, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
-import { chmod, link, lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rm, rmdir, statfs, symlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeFileAtomic } from "../atomic.ts";
@@ -16,6 +16,7 @@ export const WORK_FOLDER_RECORDS = "work-folders.json";
 export const MOVED_OUT_NOTE = "MOVED-OUT.md";
 export const RESTORING_PREFIX = ".laterdog-restoring-";
 export const PART_BYTES = 32 * 1024 * 1024;
+export const LEAST_PIECE_BYTES = 1024 * 1024;
 export const ROOM_WAIT_MS = 3 * 60_000;
 export const SPARSE_GAP_BYTES = 256 * 1024 * 1024;
 export const LEFT_ALONE_MS = 10 * 60_000;
@@ -81,7 +82,13 @@ export interface WorkFolderDeps {
   retryMs?: number;
   waitMs?: number;
   partBytes?: number;
+  freeBytes?(): Promise<number | null>;
   tar?: string;
+}
+
+export function pieceBytes(partBytes: number, freeBytes: number | null): number {
+  if (freeBytes === null || !Number.isFinite(freeBytes)) return partBytes;
+  return Math.min(partBytes, Math.max(LEAST_PIECE_BYTES, Math.floor(Math.max(0, freeBytes) / 4)));
 }
 
 export interface FolderSize {
@@ -333,6 +340,11 @@ export class WorkFolderArchive {
     const folder = join(this.deps.home, WORK_FOLDER_PARTS, key.split("/")[0]!);
     this.safeDir(folder, true);
     this.safeDir(dir);
+    const free = this.deps.freeBytes ?? (async () => {
+      const disk = await statfs(this.deps.home).catch(() => null);
+      return disk ? disk.bavail * disk.bsize : null;
+    });
+    let limit = pieceBytes(partBytes, await free());
     const child = spawn(this.deps.tar ?? "tar", packArgs(dir), { stdio: ["ignore", "pipe", "pipe"] });
     let complaint = "";
     child.stderr.on("data", (chunk: Buffer) => { complaint = (complaint + chunk.toString()).slice(-400); });
@@ -341,32 +353,35 @@ export class WorkFolderArchive {
     const ended = new Promise<number | null>((resolve) => child.once("close", (code) => resolve(code)));
     const parts: MovedOutPart[] = [];
     const thread = key.split("/")[1]!;
-    let handle: Awaited<ReturnType<typeof open>> | null = null;
-    let written = 0;
-    let hash = createHash("sha256");
     const nameOf = (index: number) => `wf-${thread}-${stamp}-${String(index).padStart(4, "0")}.tar`;
+    let held: Buffer[] = [];
+    let written = 0;
     const finish = async () => {
-      if (!handle) return;
-      await handle.sync();
-      await handle.close();
-      handle = null;
+      if (!written) return;
       const name = nameOf(parts.length + 1);
-      await this.archivePart(key, name, written);
-      parts.push({ name, bytes: written, sha256: hash.digest("hex") });
-      hash = createHash("sha256");
+      const piece = Buffer.concat(held, written);
+      held = [];
       written = 0;
+      const handle = await open(join(folder, name), "wx", 0o600);
+      try {
+        await handle.writeFile(piece);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await this.archivePart(key, name, piece.length);
+      parts.push({ name, bytes: piece.length, sha256: createHash("sha256").update(piece).digest("hex") });
+      limit = pieceBytes(partBytes, await free());
     };
     try {
       for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
         let rest = chunk;
         while (rest.length) {
-          handle ??= await open(join(folder, nameOf(parts.length + 1)), "wx", 0o600);
-          const take = rest.subarray(0, partBytes - written);
-          await handle.writeFile(take);
-          hash.update(take);
+          const take = rest.subarray(0, limit - written);
+          held.push(take);
           written += take.length;
           rest = rest.subarray(take.length);
-          if (written >= partBytes) {
+          if (written >= limit) {
             await finish();
             if (!stillQuiet()) throw new Woke();
           }
@@ -376,12 +391,12 @@ export class WorkFolderArchive {
       const code = await ended;
       if (spawnError) throw spawnError;
       if (code !== 0) throw new Error(`tar stopped with code ${code ?? "none"}: ${complaint.trim().split("\n").at(-1) ?? ""}`);
+      if (!parts.length) throw new Error("tar wrote nothing");
       return parts;
     } catch (error) {
       child.kill("SIGKILL");
       await ended;
-      const unfinished = handle as { close(): Promise<void> } | null;
-      if (unfinished) await unfinished.close().catch(() => {});
+      held = [];
       try {
         this.safeDir(folder);
         await rm(join(folder, nameOf(parts.length + 1)), { force: true });

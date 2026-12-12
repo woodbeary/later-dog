@@ -13,8 +13,12 @@ import { link, open, unlink } from "node:fs/promises";
 import { join, extname } from "node:path";
 import { extensionType, fileExtension } from "../shared/file-types.ts";
 import { DATA_DIR } from "./config.ts";
+import { homeSpace } from "./laterdog/disk-budget.ts";
+import { sizeWords, workSpaceLeft } from "./laterdog/space-checks.ts";
+import { noteSpaceRefusal } from "./laterdog/space-events.ts";
 
 export const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
+const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
 
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -147,10 +151,10 @@ class AttachmentReservation {
 
   reserve(bytes: number): void {
     if (this.released || bytes <= 0) return;
-    this.reserveAtLeast(bytes, bytes);
+    this.reserveAtLeast(bytes, bytes, bytes);
   }
 
-  private reserveAtLeast(required: number, preferred: number): void {
+  private reserveAtLeast(required: number, preferred: number, fileBytes: number): void {
     const used = committedBytes();
     const available = ATTACHMENTS_MAX_BYTES - used - reservedAttachmentBytes;
     if (available < required) {
@@ -158,6 +162,12 @@ class AttachmentReservation {
         507,
         `attachments storage is full (limit ${ATTACHMENTS_MAX_BYTES} bytes)`,
       );
+    }
+    const space = onCloudHome() ? homeSpace() : null;
+    if (space && required > space.allowanceLeft) {
+      const why = `the home's disk is nearly full: this file needs ${sizeWords(fileBytes)} and the home's work space has ${workSpaceLeft(space)} left. Free space in Storage, then send it again.`;
+      noteSpaceRefusal(`an upload of ${sizeWords(fileBytes)}: ${why}`);
+      throw statusError(507, why);
     }
     const granted = Math.min(preferred, available);
     reservedAttachmentBytes += granted;
@@ -172,7 +182,7 @@ class AttachmentReservation {
       Math.max(required, STREAM_RESERVATION_INCREMENT_BYTES),
       remainingPerFileCapacity,
     );
-    this.reserveAtLeast(required, preferred);
+    this.reserveAtLeast(required, preferred, bytes);
   }
 
   release(): void {

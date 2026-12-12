@@ -1,13 +1,10 @@
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { DISK_RUNGS, diskRung } from "./disk-ladder.ts";
-import type { DiskUse } from "./janitor.ts";
-import { freshSaveStatus, readSaveStatus, type SaveStatus } from "./save-status.ts";
+import type { UpkeepStep } from "./budget-upkeep.ts";
+import { roomToBringBack, upkeepNeedBytes, type HomeSpace } from "./disk-budget.ts";
 
 const MB = 1024 ** 2;
-const GB = 1024 * MB;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 export interface ArchiveSweep {
   ageMs: number;
@@ -19,48 +16,23 @@ export interface ArchiveSweep {
   everyMs: number;
 }
 
-const rungOf = (name: string) => DISK_RUNGS.find((step) => step.name === name)!.rung;
+export const LEAST_IDLE_MS = 30 * MINUTE;
+export const LEAST_SESSION_IDLE_MS = HOUR;
+export const LEAST_PASS_BYTES = 64 * MB;
 
 export const CALM_SWEEP: ArchiveSweep = {
   ageMs: 24 * HOUR, sessionAgeMs: 72 * HOUR, byteLimit: 64 * MB, sessionByteLimit: 128 * MB, threadLimit: 100, quietMs: 30 * MINUTE, everyMs: 5 * MINUTE,
 };
 
-export const LEAST_IDLE_MS = 30 * MINUTE;
+export const FULL_SWEEP: ArchiveSweep = {
+  ageMs: LEAST_IDLE_MS, sessionAgeMs: LEAST_SESSION_IDLE_MS, byteLimit: Infinity, sessionByteLimit: Infinity, threadLimit: Infinity, quietMs: 10 * MINUTE, everyMs: 30_000,
+};
 
-export const PRESSURE_SWEEPS: ReadonlyArray<{ from: number; sweep: ArchiveSweep }> = [
-  { from: rungOf("sweep"), sweep: { ageMs: 4 * HOUR, sessionAgeMs: 8 * HOUR, byteLimit: 512 * MB, sessionByteLimit: 768 * MB, threadLimit: 300, quietMs: 30 * MINUTE, everyMs: 5 * MINUTE } },
-  { from: rungOf("move"), sweep: { ageMs: 2 * HOUR, sessionAgeMs: 6 * HOUR, byteLimit: 1024 * MB, sessionByteLimit: 1024 * MB, threadLimit: 400, quietMs: 15 * MINUTE, everyMs: 2 * MINUTE } },
-  { from: rungOf("refuse"), sweep: { ageMs: HOUR, sessionAgeMs: 2 * HOUR, byteLimit: 2048 * MB, sessionByteLimit: 2048 * MB, threadLimit: 1000, quietMs: 10 * MINUTE, everyMs: MINUTE } },
-  { from: rungOf("floor"), sweep: { ageMs: LEAST_IDLE_MS, sessionAgeMs: HOUR, byteLimit: Infinity, sessionByteLimit: Infinity, threadLimit: Infinity, quietMs: 10 * MINUTE, everyMs: 30_000 } },
-];
-
-export const PLENTY_FREE_BYTES = 8 * GB;
-export const ROOM_KEPT_FREE_BYTES = 256 * MB;
-
-export type DiskPressureLevel = "ok" | "soft" | "hard";
-
-export const SOFT_RUNG = rungOf("sweep");
-export const HARD_RUNG = rungOf("refuse");
-
-export function diskPressure(disk: DiskUse | null): DiskPressureLevel {
-  const rung = pressureRung(disk);
-  return rung >= HARD_RUNG ? "hard" : rung >= SOFT_RUNG ? "soft" : "ok";
-}
-
-export function pressureLine(level: DiskPressureLevel, disk: DiskUse | null): string {
-  const free = disk ? `${(disk.freeBytes / GB).toFixed(1)} GB free of ${(disk.totalBytes / GB).toFixed(1)} GB` : "free space unknown";
-  if (level === "hard") return `laterdog home: disk under hard pressure (${free}); heavy work on the home is refused with a reason while idle logs and engine sessions move to storage`;
-  if (level === "soft") return `laterdog home: disk under soft pressure (${free}); idle logs and engine sessions move to storage and caches are pruned`;
-  return `laterdog home: disk pressure is over (${free})`;
-}
-
-export function pressureRung(disk: DiskUse | null): number {
-  return disk && disk.freeBytes >= PLENTY_FREE_BYTES ? 0 : diskRung(disk);
-}
-
-export function archiveSweep(disk: DiskUse | null): ArchiveSweep {
-  const rung = pressureRung(disk);
-  return PRESSURE_SWEEPS.reduce((chosen, step) => (rung >= step.from ? step.sweep : chosen), CALM_SWEEP);
+export function archiveSweep(space: HomeSpace | null): ArchiveSweep {
+  if (!space || space.level === "room") return CALM_SWEEP;
+  if (space.level === "full") return FULL_SWEEP;
+  const target = Math.max(LEAST_PASS_BYTES, upkeepNeedBytes(space));
+  return { ageMs: LEAST_IDLE_MS, sessionAgeMs: LEAST_SESSION_IDLE_MS, byteLimit: target, sessionByteLimit: target, threadLimit: 1000, quietMs: 10 * MINUTE, everyMs: MINUTE };
 }
 
 export interface WorkFolderSweep {
@@ -70,66 +42,23 @@ export interface WorkFolderSweep {
   minFiles: number;
 }
 
-const DAY = 24 * HOUR;
 const WORTH_MOVING = { minBytes: 5 * MB, minFiles: 200 };
 
 export const CALM_WORK_FOLDERS: WorkFolderSweep = { idleMs: 14 * DAY, byteLimit: 256 * MB, ...WORTH_MOVING };
+export const FULL_WORK_FOLDERS: WorkFolderSweep = { idleMs: LEAST_IDLE_MS, byteLimit: Infinity, ...WORTH_MOVING };
 
-export const PRESSURE_WORK_FOLDERS: ReadonlyArray<{ from: number; sweep: WorkFolderSweep }> = [
-  { from: rungOf("sweep"), sweep: { idleMs: 7 * DAY, byteLimit: 512 * MB, ...WORTH_MOVING } },
-  { from: rungOf("move"), sweep: { idleMs: 3 * DAY, byteLimit: 1024 * MB, ...WORTH_MOVING } },
-  { from: rungOf("refuse"), sweep: { idleMs: 2 * DAY, byteLimit: 2048 * MB, ...WORTH_MOVING } },
-  { from: rungOf("floor"), sweep: { idleMs: DAY, byteLimit: Infinity, ...WORTH_MOVING } },
-];
-
-export function workFolderSweep(disk: DiskUse | null): WorkFolderSweep {
-  const rung = pressureRung(disk);
-  return PRESSURE_WORK_FOLDERS.reduce((chosen, step) => (rung >= step.from ? step.sweep : chosen), CALM_WORK_FOLDERS);
+export function workFolderSweep(space: HomeSpace | null): WorkFolderSweep {
+  if (!space || space.level === "room") return CALM_WORK_FOLDERS;
+  if (space.level === "full") return FULL_WORK_FOLDERS;
+  return { idleMs: LEAST_IDLE_MS, byteLimit: Math.max(LEAST_PASS_BYTES, upkeepNeedBytes(space)), ...WORTH_MOVING };
 }
 
-export function roomFor(disk: DiskUse | null, bytes: number): boolean {
-  return !disk || disk.totalBytes <= 0 || disk.freeBytes - bytes >= ROOM_KEPT_FREE_BYTES;
+export function roomFor(space: HomeSpace | null, bytes: number): boolean {
+  return roomToBringBack(space, bytes);
 }
 
-export function roomToRestore(disk: DiskUse | null): boolean {
-  return roomFor(disk, 0);
-}
-
-export const SAVE_COPY_RESERVE_BYTES = 256 * MB;
-const DATABASE = /\.(?:sqlite3?|db)$/;
-
-function sizeOrZero(path: string): number {
-  try {
-    const info = statSync(path);
-    return info.isFile() ? info.size : 0;
-  } catch {
-    return 0;
-  }
-}
-
-export function savesHold(dataDir: string, status: SaveStatus | null = readSaveStatus(), now: number = Date.now()): number {
-  if (freshSaveStatus(status, now)) return status.heldOnDiskBytes + SAVE_COPY_RESERVE_BYTES;
-  let names: string[];
-  try { names = readdirSync(dataDir); } catch { return 0; }
-  const largest = names.filter((name) => DATABASE.test(name))
-    .reduce((most, name) => Math.max(most, sizeOrZero(join(dataDir, name)) + sizeOrZero(join(dataDir, `${name}-wal`))), 0);
-  return largest > 0 ? largest + SAVE_COPY_RESERVE_BYTES : 0;
-}
-
-export const STEADY_WINDOW_MS = 90_000;
-
-export function steadyDisk(read: () => DiskUse | null, held: () => number = () => 0, options: { windowMs?: number; now?: () => number } = {}): () => DiskUse | null {
-  const windowMs = options.windowMs ?? STEADY_WINDOW_MS;
-  const now = options.now ?? Date.now;
-  let samples: Array<{ at: number; freeBytes: number }> = [];
-  return () => {
-    const disk = read();
-    if (!disk) return null;
-    const at = now();
-    samples = [...samples.filter((sample) => at - sample.at < windowMs), { at, freeBytes: disk.freeBytes }];
-    const settled = samples.reduce((most, sample) => Math.max(most, sample.freeBytes), 0);
-    return { totalBytes: disk.totalBytes, freeBytes: Math.max(0, settled - held()) };
-  };
+export function roomToRestore(space: HomeSpace | null): boolean {
+  return roomFor(space, 0);
 }
 
 export const FIRST_SWEEP_MS = MINUTE;
@@ -137,7 +66,7 @@ export const SWEEP_CHECK_MS = 15_000;
 
 export interface ArchiveSweepsDeps {
   scan(): Promise<void>;
-  disk(): DiskUse | null;
+  space(): HomeSpace | null;
   warn?(line: string): void;
   now?: () => number;
   checkMs?: number;
@@ -147,16 +76,10 @@ export function startArchiveSweeps(deps: ArchiveSweepsDeps): () => void {
   const now = deps.now ?? Date.now;
   let rested = now() - CALM_SWEEP.everyMs + FIRST_SWEEP_MS;
   let running = false;
-  let level: DiskPressureLevel = "ok";
   const check = () => {
-    const disk = deps.disk();
-    const current = diskPressure(disk);
-    if (current !== level) {
-      level = current;
-      deps.warn?.(pressureLine(current, disk));
-      rested = Number.NEGATIVE_INFINITY;
-    }
-    if (running || now() - rested < archiveSweep(disk).everyMs) return;
+    if (running || now() - rested < CALM_SWEEP.everyMs) return;
+    const space = deps.space();
+    if (space && space.level !== "room") return;
     running = true;
     void deps.scan().catch(() => deps.warn?.("[log archive] scan deferred")).finally(() => {
       running = false;
@@ -166,4 +89,42 @@ export function startArchiveSweeps(deps: ArchiveSweepsDeps): () => void {
   const timer = setInterval(check, deps.checkMs ?? SWEEP_CHECK_MS);
   timer.unref();
   return () => clearInterval(timer);
+}
+
+export interface ArchivedTotals {
+  archivedBytes: number;
+  sessionBytes: number;
+}
+
+export interface MovableLogs {
+  scan(): Promise<void>;
+  status(): ArchivedTotals;
+}
+
+export interface MovableFolders {
+  sweep(): Promise<number>;
+}
+
+export async function archiveScanThenSweep(logs: Pick<MovableLogs, "scan"> | null, folders: MovableFolders | null, warn: (line: string) => void = () => {}): Promise<void> {
+  try { await logs?.scan(); } catch (error) { warn(`[log archive] scan deferred: ${error instanceof Error ? error.message : String(error)}`); }
+  try { await folders?.sweep(); } catch (error) { warn(`[work folders] sweep deferred: ${error instanceof Error ? error.message : String(error)}`); }
+}
+
+export function archiveMoveSteps(logs: MovableLogs | null, folders: MovableFolders | null): UpkeepStep[] {
+  const steps: UpkeepStep[] = [];
+  if (logs) {
+    steps.push({
+      name: "logs and engine sessions to storage",
+      area: "engine-sessions",
+      kind: "move",
+      run: async () => {
+        const before = logs.status();
+        await logs.scan();
+        const after = logs.status();
+        return Math.max(0, after.archivedBytes - before.archivedBytes) + Math.max(0, after.sessionBytes - before.sessionBytes);
+      },
+    });
+  }
+  if (folders) steps.push({ name: "work folders to storage", area: "dog-folders", kind: "move", run: () => folders.sweep() });
+  return steps;
 }

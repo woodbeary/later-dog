@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   open,
+  readdir,
   readFile,
   rename,
   rm,
@@ -21,6 +22,10 @@ import { createInflateRaw } from "node:zlib";
 
 import { DATA_DIR } from "../config.ts";
 import { augmentedPath } from "../env-path.ts";
+import { homeSpace, type HomeSpace } from "../laterdog/disk-budget.ts";
+import { readHomeProcesses } from "../laterdog/home-processes.ts";
+import { sizeWords, workSpaceLeft } from "../laterdog/space-checks.ts";
+import { noteSpaceRefusal } from "../laterdog/space-events.ts";
 import {
   resolveAntigravityReleaseAsset,
   type AntigravityReleaseAsset,
@@ -86,6 +91,47 @@ export interface AntigravityInstallOptions {
   asset?: AntigravityReleaseAsset | null;
   fetchImpl?: typeof fetch;
   validate?: (runtime: AntigravityRuntime, expectedVersion: string) => Promise<void>;
+  space?: () => HomeSpace | null;
+  inUse?: (path: string) => boolean;
+}
+
+const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
+
+function cloudHomeSpace(): HomeSpace | null {
+  return onCloudHome() ? homeSpace() : null;
+}
+
+export function versionInUse(path: string): boolean {
+  const inside = `${path}/`;
+  return readHomeProcesses().some((proc) => proc.argv.includes(inside) || proc.cwd === path || proc.cwd.startsWith(inside));
+}
+
+const everyVersionKept = () => true;
+
+async function removeOtherVersions(versions: string, keep: string, inUse: (path: string) => boolean): Promise<string[]> {
+  let names: string[] = [];
+  try { names = await readdir(versions); } catch { return []; }
+  const removed: string[] = [];
+  for (const name of names) {
+    if (name === keep || name.startsWith(STAGING_PREFIX)) continue;
+    const path = join(versions, name);
+    if (inUse(path)) continue;
+    try {
+      await retryOnWindowsFileLock(() => rm(path, { recursive: true, force: true }));
+      removed.push(name);
+    } catch (error) {
+      console.warn(`antigravity: could not remove the older runtime ${path} (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+  return removed;
+}
+
+export function antigravityRoomRefusal(space: HomeSpace | null, asset: Pick<AntigravityReleaseAsset, "archiveBytes" | "executable" | "harness">): string | null {
+  const required = asset.archiveBytes + asset.executable.bytes + asset.harness.bytes;
+  if (!space) return null;
+  if (space.level === "full") return "The home's disk is full, so Antigravity can't be installed now. Free space in Storage, or run Antigravity on a cloud computer.";
+  if (required <= space.allowanceLeft) return null;
+  return `Antigravity needs ${sizeWords(required)} of the home's work space to install and ${workSpaceLeft(space)} is left. Free space in Storage, or run Antigravity on a cloud computer.`;
 }
 
 const installs = new Map<string, Promise<AntigravityRuntime>>();
@@ -363,19 +409,7 @@ async function extractPinnedArchive(
   if (seen.size !== 2) throw new Error("The archive is missing an expected file.");
 }
 
-async function installOnce(options: AntigravityInstallOptions): Promise<AntigravityRuntime> {
-  const asset = options.asset === undefined ? resolveAntigravityReleaseAsset() : options.asset;
-  if (!asset) throw new Error(`Google does not publish an Antigravity runtime for ${process.platform}-${process.arch}.`);
-  const root = runtimeRoot(options.baseDir);
-  const versions = join(root, "versions");
-  const destination = join(versions, asset.sha256);
-  await mkdir(versions, { recursive: true, mode: 0o700 });
-  const existing = await completedRelease(destination, asset);
-  if (existing) {
-    await options.validate?.(existing, asset.version);
-    return existing;
-  }
-
+async function checkFreeSpace(versions: string, asset: AntigravityReleaseAsset): Promise<void> {
   try {
     const disk = await statfs(versions, { bigint: true });
     const required = BigInt(asset.archiveBytes + asset.executable.bytes + asset.harness.bytes + FREE_SPACE_MARGIN);
@@ -385,6 +419,31 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
   } catch (error) {
     if (error instanceof Error && error.message.includes("Antigravity needs")) throw error;
   }
+}
+
+async function installOnce(options: AntigravityInstallOptions): Promise<AntigravityRuntime> {
+  const asset = options.asset === undefined ? resolveAntigravityReleaseAsset() : options.asset;
+  if (!asset) throw new Error(`Google does not publish an Antigravity runtime for ${process.platform}-${process.arch}.`);
+  const root = runtimeRoot(options.baseDir);
+  const versions = join(root, "versions");
+  const destination = join(versions, asset.sha256);
+  await mkdir(versions, { recursive: true, mode: 0o700 });
+  const prune = () => removeOtherVersions(versions, asset.sha256, options.inUse ?? (onCloudHome() ? versionInUse : everyVersionKept));
+  const existing = await completedRelease(destination, asset);
+  if (existing) {
+    await options.validate?.(existing, asset.version);
+    await prune();
+    return existing;
+  }
+
+  const space = (options.space ?? cloudHomeSpace)();
+  const refused = antigravityRoomRefusal(space, asset);
+  if (refused) {
+    noteSpaceRefusal(`Antigravity install: ${refused}`);
+    throw new Error(refused);
+  }
+
+  if (!space) await checkFreeSpace(versions, asset);
 
   const staging = await mkdtemp(join(versions, `${STAGING_PREFIX}${randomUUID()}-`));
   let failed = false;
@@ -461,6 +520,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
     }
     const installed = await completedRelease(destination, asset);
     if (!installed) throw new Error("The installed Antigravity runtime is incomplete.");
+    await prune();
     return installed;
   } catch (error) {
     failed = true;
