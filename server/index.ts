@@ -854,6 +854,7 @@ import { groupRoutineReply, SILENT_GROUP_ROUTINE } from "./laterdog/group-routin
 import { botNames, dogActivityWords, teammateDoneLabel, teammateResultLabel } from "./laterdog/activity-words.ts";
 import { dropContinuation } from "./laterdog/dropped-continuation.ts";
 import { ENDED_REQUEST, endedRequestIds } from "./laterdog/request-fences.ts";
+import { sinceLastAsk, stoppedNotice } from "./laterdog/stopped-notice.ts";
 import { createdDogModel } from "./laterdog/created-dog-model.ts";
 import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
@@ -9239,6 +9240,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const ran = execution ? turnReceipt(execution, (instanceId) => registry.get(instanceId)?.displayName) : undefined;
         if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId), carryingOn));
       }
+      const stopped = event.ok ? undefined : stoppedNotice(workSignals.facts(event.threadId), sinceLastAsk(store.messagesFor(event.threadId)));
+      if (stopped) pushMessage({ role: "bot", kind: "activity", tool: stopped });
       if (bot && event.ok && event.forkPoint && event.providerInstanceId) {
         engineForks.record(event.threadId, event.providerInstanceId, event.forkPoint, store.activePath(event.threadId),
           store.taskByThread(bot.id, event.threadId)?.handedMessages?.[event.providerInstanceId]);

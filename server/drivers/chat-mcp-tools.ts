@@ -22,11 +22,15 @@ export interface ChatToolSession {
   definitions: ChatToolDefinition[];
   validate(name: string, args: unknown): void;
   view(name: string, args: Record<string, unknown>): ChatToolCallView;
+  step(name: string, args?: unknown): string;
   execute(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ChatToolResult>;
   close(): Promise<void>;
 }
 
 type Server = { command: string; args: string[]; env: Record<string, string> };
+export function engineStepName(server: string, tool: string): string {
+  return `mcp__${server}__${tool}`;
+}
 function chatToolName(server: string, tool: string): string {
   return `${server}_${tool}`.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 64) || "mcp_tool";
 }
@@ -320,8 +324,13 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     }
     return { title: chatToolName(tool.server, runs), input: object(args.arguments) ? args.arguments : {}, ask: true };
   };
+  const step = (name: string, args?: unknown): string => {
+    const tool = registered.get(name);
+    if (!tool) return name;
+    return engineStepName(tool.server, (tool.searched ? directoryCallTarget(tool.name, args) : undefined) ?? tool.name);
+  };
   return {
-    definitions, validate, view, close,
+    definitions, validate, view, step, close,
     async execute(name, args, callSignal) {
       validate(name, args);
       if (callSignal.aborted) { await close(); throw aborted(); }

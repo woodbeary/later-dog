@@ -325,6 +325,8 @@ describe("Chat MCP tool directory", () => {
       expect(session.view("whop_search_tools", { query: "list payments" })).toEqual({ title: "whop_search_tools", input: { query: "list payments" }, ask: false });
       const args = { name: "payments_list", arguments: { company_id: "biz_1" } };
       expect(session.view("whop_call_tool", args)).toEqual({ title: "whop_payments_list", input: { company_id: "biz_1" }, ask: true });
+      expect([session.step("whop_search_tools", { query: "list payments" }), session.step("whop_call_tool", args), session.step("whop_call_tool")])
+        .toEqual(["mcp__whop__search_tools", "mcp__whop__payments_list", "mcp__whop__call_tool"]);
       await expect(session.execute("whop_call_tool", args, controller.signal)).resolves.toMatchObject({ ok: true, text: "remote execution recorded" });
       expect(remote.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
       const nameless = await session.execute("whop_call_tool", { arguments: {} }, controller.signal);
@@ -534,6 +536,18 @@ describe("later.dog's own reviewed reads", () => {
     sessions.push(session);
     expect(session.view("agents_react", { emoji: "👍" }).ask).toBe(false);
     expect(session.view("mine_react", { emoji: "👍" }).ask).toBe(true);
+  });
+
+  it("names each step as the engines name it, so the apps can tell what the dog is doing", async () => {
+    const lists = `if (message.method === "tools/list") { reply(message, {tools:[{name:"run_on_computer",inputSchema:{type:"object",properties:{command:{type:"string"}}}}]}); continue; }`;
+    const builtIn = fixture(lists);
+    const other = fixture(lists);
+    const session = await mountChatTools({ agents: builtIn.server, custom: { mine: other.server } } as Parameters<typeof mountChatTools>[0], builtIn.controller.signal);
+    sessions.push(session);
+    expect(session.step("agents_run_on_computer", { command: "sleep 90" })).toBe("mcp__agents__run_on_computer");
+    expect(session.step("mine_run_on_computer")).toBe("mcp__mine__run_on_computer");
+    expect(session.step("ask_user")).toBe("ask_user");
+    expect(session.view("agents_run_on_computer", { command: "sleep 90" }).title).toBe("agents_run_on_computer");
   });
 
   it("ask nothing on the built-in agents server, while a write there and the same name elsewhere still ask", async () => {

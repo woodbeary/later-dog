@@ -174,7 +174,7 @@ describe("a searched MCP catalog", () => {
     expect(f.recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
     expect(remote.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
     expect(f.recorder.events.flatMap((event) => event.type === "item.started" && event.itemType === "tool" ? [event.title] : []))
-      .toEqual(["whop_search_tools", "whop_payments_list"]);
+      .toEqual(["mcp__whop__search_tools", "mcp__whop__payments_list"]);
     const names = f.requests[0].tools!.map((tool) => tool.function.name);
     expect(names.filter((name) => name.startsWith("whop_"))).toEqual(["whop_search_tools", "whop_describe_tool", "whop_call_tool"]);
     expect(f.requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call_search", content: expect.stringContaining("payments_list") });

@@ -678,7 +678,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   || await approval.ask(shown.title, shownPreview ?? "This tool has no arguments.", shown.approvalScope);
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: shown.title, ...(shownPreview ? { input: shownPreview } : {}),
+                  title: tools.step(call.function.name, args), ...(shownPreview ? { input: shownPreview } : {}),
                 });
                 started = true;
                 if (allowed) {
@@ -706,7 +706,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 ? "Tool interrupted; an operation already dispatched may have taken effect. Verify its state before retrying."
                 : safeText(asError(error).message).slice(0, 2_000) };
             }
-            if (!started) emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: call.function.name });
+            if (!started) emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: tools.step(call.function.name) });
             const text = safeText(result.text);
             const output = preview({ ok: result.ok, result: text });
             emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });

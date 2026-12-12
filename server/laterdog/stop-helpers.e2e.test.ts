@@ -45,6 +45,11 @@ posixOnly("the person stops a dog whose helper is working", () => {
           environment: { FAKE_CLAUDE_MODE: "puppies", FAKE_CLAUDE_PUPPIES_GATE: join(home, "never") },
           config: { cli: FAKE_CLAUDE, fullAuto: true },
         },
+        hang: {
+          driver: "claudeAgent",
+          environment: { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: join(home, "release") },
+          config: { cli: FAKE_CLAUDE, fullAuto: true },
+        },
       },
     }));
     const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, LATERDOG_SERVER_PORT: String(port), PATH: process.env.PATH ?? "" };
@@ -84,6 +89,7 @@ posixOnly("the person stops a dog whose helper is working", () => {
       await expect.poll(async () => (await rows()).some((row) => row.tool?.name === "notice: A helper stopped when this turn ended."), { timeout: 10_000, interval: 200 }).toBe(true);
       const names = (await rows()).flatMap((row) => row.kind === "activity" && row.tool?.name ? [row.tool.name] : []);
       expect(names.filter((name) => name.startsWith("error:")), output.slice(-3000)).toEqual([]);
+      expect(names.filter((name) => name === "notice: Stopped")).toHaveLength(1);
     } finally {
       await removeTempDir(project);
     }
@@ -104,6 +110,34 @@ posixOnly("the person stops a dog whose helper is working", () => {
       await expect.poll(async () => (await rows()).some((row) => row.tool?.name === "notice: 2 helpers stopped when this turn ended."), { timeout: 10_000, interval: 200 }).toBe(true);
       const names = (await rows()).flatMap((row) => row.kind === "activity" && row.tool?.name ? [row.tool.name] : []);
       expect(names.filter((name) => name.startsWith("error:")), output.slice(-3000)).toEqual([]);
+      expect(names.filter((name) => name === "notice: Stopped")).toHaveLength(1);
+    } finally {
+      await removeTempDir(project);
+    }
+  }, 90_000);
+
+  it("leaves one quiet Stopped line after the dog's last words when the person stops a turn, and none after a turn that finishes", async () => {
+    const project = mkdtempSync(join(tmpdir(), "laterdog-stop-plain-project-"));
+    try {
+      const created = (await api("POST", "/api/bots")).body.bot;
+      expect((await api("PATCH", `/api/bots/${created.id}`, { cwd: project, modelSelection: { instanceId: "hang", model: "fake-model" } })).status).toBe(200);
+      const threadId: string = created.threadId;
+      const rows = async () => (await api("GET", `/api/threads/${threadId}/messages`)).body.messages as Row[];
+      const task = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((bot: any) => bot.id === created.id).tasks.find((each: any) => each.threadId === threadId);
+      const shown = async () => {
+        const said = (await rows()).filter((row) => row.kind === "text" || (row.kind === "activity" && row.tool?.name?.startsWith("notice:"))).map((row) => row.text ?? row.tool?.name);
+        return said.slice(said.indexOf("Run the long job."));
+      };
+      expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "Run the long job." })).status).toBe(202);
+      const running = async () => ((await api("GET", `/api/threads/${threadId}/runs`)).body as NativeRunList | null)?.runs.some((run) => run.state === "running") ?? false;
+      await expect.poll(running, { timeout: 30_000, interval: 200 }).toBe(true);
+      expect((await api("POST", `/api/bots/${created.id}/interrupt`, { threadId })).status).toBe(200);
+      await expect.poll(async () => (await task())?.work, { timeout: 30_000, interval: 200 }).toEqual({ kind: "stopped", cause: "you" });
+      await expect.poll(shown, { timeout: 10_000, interval: 200 }).toEqual(["Run the long job.", "notice: Stopped"]);
+      writeFileSync(join(home, "release"), "go");
+      expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "Try it once more." })).status).toBe(202);
+      await expect.poll(shown, { timeout: 30_000, interval: 200 }).toEqual(["Run the long job.", "notice: Stopped", "Try it once more.", "released"]);
+      expect((await task())?.work, output.slice(-3000)).toEqual({ kind: "idle" });
     } finally {
       await removeTempDir(project);
     }
