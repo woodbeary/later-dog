@@ -88,6 +88,13 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
       await call("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "room-fixture", version: "1" } });
       evidence.push(await call("tools/list"));
       evidence.push(await call("tools/call", { name: "list_bots", arguments: {} }));
+      if (plan.waitFile && !existsSync(plan.waitFile)) await new Promise<void>(resolve => {
+        gateTimer = setInterval(() => {
+          if (!existsSync(plan.waitFile)) return;
+          clearInterval(gateTimer);
+          resolve();
+        }, 10);
+      });
       for (const step of steps) {
         const name = step.tool ?? "coordinate_bots";
         const announced = () => announce?.({ id: step.toolUseId, name: `mcp__agents__${name}`, input: step.arguments, parentToolUseId: step.parentToolUseId, agentId: step.agentId });

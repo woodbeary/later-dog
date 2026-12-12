@@ -6,7 +6,12 @@ import { PASS, type RouteHandler } from "./table.ts";
 import type { PendingUpgrade, UpgradeOwner } from "./upgrades.ts";
 
 const ROUTE = /^\/api\/egress\/mac\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const TUNNEL_PATHS = "/api/egress/";
 const MAX_MESSAGE = 1 << 20;
+
+export function isMacEgressTunnelPath(path: string): boolean {
+  return path.startsWith(TUNNEL_PATHS);
+}
 
 export interface MacEgressTunnelDeps {
   cloudHome: boolean;

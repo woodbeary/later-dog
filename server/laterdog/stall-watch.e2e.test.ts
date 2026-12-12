@@ -185,15 +185,27 @@ it("a restart mid-turn leaves one notice and the work resumes, with no second ca
   });
 }, 240_000);
 
-it("helpers working while the dog's own turn is over show as working, and nothing is carried on", async () => {
+it("helpers working keep the dog's turn open and show as working, the chat reads idle once they are back, and nothing is carried on", async () => {
   await withFixture("helpers-while-quiet", { FAKE_CLAUDE_MODE: "puppies", FAKE_CLAUDE_PUPPIES_MS: "25000", FAKE_CLAUDE_PUPPIES_TICK_MS: "1000" }, async (fixture) => {
     const chat = await dog(fixture, "Helper dog");
+    const helperStates = async (): Promise<string[]> => ((await fixture.api("GET", "/api/helpers")).helpers?.[chat.threadId] ?? []).map((helper: any) => helper.state);
+    const seen: Array<{ busy: boolean; work: any; helpers: string[] }> = [];
+    const look = async () => {
+      const now = { busy: await chat.busy(), work: await chat.sample(), helpers: await helperStates() };
+      seen.push(now);
+      return now;
+    };
     await chat.send("Survey the notes with two helpers.");
-    await until(chat.busy, Boolean, 30_000, chat.sample);
-    const quiet = await until(async () => ({ busy: await chat.busy(), work: await chat.sample() }), (now) => !now.busy, 60_000);
-    fixture.receipt("whenTurnEnded", quiet);
-    expect(quiet.work).toMatchObject({ kind: "running", helpers: expect.any(Number) });
-    expect((quiet.work as { helpers?: number }).helpers).toBeGreaterThan(0);
+    await until(look, (now) => now.helpers.length === 2 && now.helpers.every((state) => state === "running"), 30_000);
+    const over = await until(look, (now) => !now.busy, 60_000);
+    fixture.receipt("whenTurnEnded", over);
+    fixture.receipt("seen", seen);
+    const whileWorking = seen.filter((now) => now.helpers.includes("running"));
+    expect(whileWorking.length).toBeGreaterThan(10);
+    expect(whileWorking.every((now) => now.busy && now.work.kind === "running")).toBe(true);
+    expect(over.helpers).toEqual(["done", "done"]);
+    expect(over.work).toEqual({ kind: "idle" });
+    expect(replies(await chat.rows())).toContain("Both helpers are back. The survey found three things worth a closer look, and the draft passed its check.");
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       await chat.sample();
@@ -203,6 +215,7 @@ it("helpers working while the dog's own turn is over show as working, and nothin
     fixture.receipt("rows", plainRows(rows));
     fixture.receipt("states", chat.states);
     expect(watchRows(rows)).toHaveLength(0);
+    expect(chat.states.at(-1)?.work).toEqual({ kind: "idle" });
   });
 }, 240_000);
 

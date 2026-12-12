@@ -7,11 +7,14 @@ import { readJsonLines } from "../testing/json-lines.ts";
 const SOME_BACK = "Some of your downstream room requests have settled";
 const ALL_BACK = "Your downstream room requests have settled";
 
-it("gives a coordinator its first helpers' results while a slow one works, then the slow one's, and lets helpers tell each other things", async () => {
+it("gives a coordinator its first helpers' results while a slow one works, then the slow one's, and lets helpers tell each other things in a running turn or a new one", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
   const { url, dataDir } = fixture.info;
   const planPath = join(dataDir, "room-plan.json");
   const rookGate = join(dataDir, "rook.gate");
+  const quillReady = join(dataDir, "quill.ready");
+  const quillGate = join(dataDir, "quill.gate");
+  const pipGo = join(dataDir, "pip.go");
   const turns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
     ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const nodes = (): any[] => existsSync(join(dataDir, "room-handoffs.json")) ? JSON.parse(readFileSync(join(dataDir, "room-handoffs.json"), "utf8")) : [];
@@ -39,20 +42,33 @@ it("gives a coordinator its first helpers' results while a slow one works, then 
         { includes: "Split the fixture work", reply: "Sent three lanes.",
           steps: [lane(pip, "Lane one: check the fixture export."), lane(quill, "Lane two: check the fixture copy."), lane(rook, "Lane three: run the long fixture suite.")] },
       ] },
-      [pip.id]: { reply: "PIP_LANE_RESULT", steps: [
+      [pip.id]: { waitFile: pipGo, reply: "PIP_LANE_RESULT", steps: [
         note(quill, "FIELD_NAMES_NOTE for Quill: the fields are limitsHit and restingUntil."),
         note(marlow, "FIELD_NAMES_NOTE for Marlow: Quill has the field names now."),
       ] },
       [quill.id]: { when: [
-        { includes: "FIELD_NAMES_NOTE", reply: "Quill has the field names." },
-        { includes: "Lane two", reply: "QUILL_LANE_RESULT" },
+        { includes: "Lane two", readyFile: quillReady, gateFile: quillGate, reply: "QUILL_LANE_RESULT" },
       ] },
       [rook.id]: { gateFile: rookGate, reply: "ROOK_LANE_RESULT" },
     }));
     const marlowTurns = () => turns().filter((turn) => turn.botId === marlow.id);
     const told = (turn: any) => JSON.stringify(turn.prompt);
+    const busy = async (bot: any) => (await api("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id).busy;
+    const quillNote = () => nodes().find((node) => node.botId === quill.id && node.text.includes("FIELD_NAMES_NOTE"));
 
     await cli("send", "--bot", marlow.id, "--task", marlow.activeTaskId, "--text", "Split the fixture work into three lanes.");
+    await expect.poll(() => existsSync(quillReady), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => busy(marlow), { timeout: 30_000 }).toBe(false);
+    expect(marlowTurns()).toHaveLength(1);
+    writeFileSync(pipGo, "go");
+
+    await expect.poll(() => quillNote() && [quillNote().status, quillNote().joined], { timeout: 30_000 }).toEqual(["running", true]);
+    const quillChat = (await api("GET", `/api/threads/${quill.activeTaskId}/messages?limit=200`)).messages;
+    const noteRow = quillChat.find((message: any) => message.roomRequest?.id === quillNote().id && message.roomRequest.phase === "request");
+    expect(noteRow).toMatchObject({ steered: true, from: { botId: pip.id } });
+    expect(noteRow.text).toContain("FIELD_NAMES_NOTE for Quill");
+    await expect.poll(() => marlowTurns().filter((turn) => told(turn).includes("FIELD_NAMES_NOTE") && !told(turn).includes("downstream room requests")).length, { timeout: 20_000 }).toBe(1);
+    writeFileSync(quillGate, "go");
 
     await expect.poll(() => marlowTurns().find((turn) => told(turn).includes(SOME_BACK)), { timeout: 60_000, interval: 500 }).toBeTruthy();
     const first = marlowTurns().find((turn) => told(turn).includes(SOME_BACK))!;
@@ -66,8 +82,9 @@ it("gives a coordinator its first helpers' results while a slow one works, then 
     const pipTurn = turns().find((turn) => turn.botId === pip.id)!;
     const notes = pipTurn.evidence.filter((entry: any) => entry.step).map((entry: any) => entry.response.result);
     expect(notes.map((result: any) => Boolean(result.isError))).toEqual([false, false]);
-    await expect.poll(() => turns().filter((turn) => turn.botId === quill.id && told(turn).includes("FIELD_NAMES_NOTE")).length, { timeout: 20_000 }).toBe(1);
-    await expect.poll(() => marlowTurns().filter((turn) => told(turn).includes("FIELD_NAMES_NOTE") && !told(turn).includes("downstream room requests")).length, { timeout: 20_000 }).toBe(1);
+    expect(JSON.stringify(notes[0])).toContain("Quill got this in the turn it is running now");
+    expect(turns().filter((turn) => turn.botId === quill.id)).toHaveLength(1);
+    expect(quillNote()).toMatchObject({ status: "completed", joined: true, result: "QUILL_LANE_RESULT" });
 
     writeFileSync(rookGate, "go");
     expect((await cli("wait", "--bot", marlow.id, "--task", marlow.activeTaskId, "--timeout", "60")).status).toBe("settled");
