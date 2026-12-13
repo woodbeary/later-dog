@@ -57,6 +57,7 @@ function TeamRowLine({ row, bots }: { row: TeamRow; bots: readonly Bot[] }) {
   const target = ask.target;
   const shown = shownTeamState(row.state);
   const state = shown ? teamStateWords(shown) : "";
+  const said = [row.gist, state].filter(Boolean).join(" · ");
   const group = target.kind === "group" ? groups.find((candidate) => candidate.id === target.groupId) : undefined;
   const lead = ask.message.from?.name ?? group?.memberIds.map((id) => currentDogName(bots, id, "")).find((member) => member && member !== name) ?? "";
   const opens = row.helperThread || target.kind === "dog" ? t("chat.team.open", { name })
@@ -76,7 +77,7 @@ function TeamRowLine({ row, bots }: { row: TeamRow; bots: readonly Bot[] }) {
         type="button"
         onClick={open}
         title={opens}
-        aria-label={[name, row.gist, state].filter(Boolean).join(" · ")}
+        aria-label={said ? `${name}: ${said}` : name}
         className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] leading-[18px] transition-colors hover:bg-raised-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none"
       >
         <BotAvatar bot={bot ?? { name, color: ask.withColor }} state="happy" size={QUIET_FACE_SIZE} motion="none" motionKey={0} animated={false} />

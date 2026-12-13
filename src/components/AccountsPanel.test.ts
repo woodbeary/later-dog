@@ -490,7 +490,7 @@ describe("Accounts", () => {
   it("says a signed-in account whose sign-in stopped working needs signing in, offers Sign in, and never sleeps it", async () => {
     const until = new Date(Date.now() + 1_800_000).toISOString();
     await act(async () => publish({ config: { accountBattery: { ...fixture.state.config.accountBattery!, resting: { claude: { since: new Date().toISOString(), until, why: "signInFailed" } } } } }));
-    expect(stateOf("claude")).toMatch(/^Needs signing in · Tries again at \d{1,2}:\d{2}/);
+    expect(stateOf("claude")).toMatch(/^Needs signing in · Tries again at (?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d{2}/);
     expect(usageOf("claude")).toBeNull();
     expect(box("claude").querySelector("[data-sleeping-dog]")).toBeNull();
     expect(box("claude").querySelector("[data-recharge]")).toBeNull();
