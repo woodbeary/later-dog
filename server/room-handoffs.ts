@@ -189,6 +189,10 @@ export class RoomHandoffs {
     return path;
   }
 
+  setLimits(limits: Partial<typeof ROOM_HANDOFF_LIMITS>): void {
+    Object.assign(this.limits, limits);
+  }
+
   private lostToRestart(n: RoomHandoff): void {
     n.status = "failed"; n.result = endWords("restart", this.limits); n.endedBy = "restart";
   }

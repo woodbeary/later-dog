@@ -237,9 +237,9 @@ final summary. These live results do not establish every provider's quality.
 A tree of handed-off work (the dog that asked, its teammates, and whoever they pass work to) is not on a short clock. It stays alive for as long as anything in it shows real progress: a teammate's turn that keeps producing events, a teammate waiting on a card for you or on a computer or helpers, or a request waiting its turn behind a teammate who is busy. The tree ends for time in two cases, both measured by `server/laterdog/handoff-budget.ts`:
 
 - **Nothing moved for 20 minutes** (`rooms.handoffIdleMinutes`): no node showed progress and nothing was waiting on you.
-- **4 hours in total** since the tree began (`rooms.handoffHardCapMinutes`), so a runaway loop cannot go on forever. A parent that only owes its final summary gets a short runway past the cap.
+- **4 hours in total** since the tree began (`rooms.handoffHardCapMinutes`, up to 7 days), so a runaway loop cannot go on forever. A parent that only owes its final summary gets a short runway past the cap.
 
-New teammate work is refused with a plain message once less than 10 minutes of the cap remains. The legacy `rooms.handoffLifetimeMinutes` is still read as the idle window when `handoffIdleMinutes` is not set.
+New teammate work is refused with a plain message once less than 10 minutes of the cap remains. The legacy `rooms.handoffLifetimeMinutes` is still read as the idle window when `handoffIdleMinutes` is not set. A change to these settings saved through `PATCH /api/config` applies at once, to trees already running as well.
 
 Each ended request records why in `endedBy` in `room-handoffs.json`, and the words every reader sees follow it:
 
@@ -262,8 +262,8 @@ A handoff turn that times out (a room turn past its deadline, or a turn the stal
 
 When every dog in a tree is the owner's own dog working without asking (Auto-review off, or Full access), in a conversation no guest drives and on a workspace that is not shared (`server/laterdog/long-work.ts`):
 
-- a room turn and a room handoff turn get 4 hours instead of the 5-minute room default, unless the conversation set its own limit;
-- the 4-hour cap does not apply; the tree runs until 12 hours after its first attempt began, then ends with one plain line and no Continue button;
+- a room turn and a room handoff turn get 4 hours instead of the 5-minute room default, or `rooms.turnTimeoutMinutes` when that is longer, unless the conversation set its own limit;
+- the 4-hour cap does not apply; the tree runs until 12 hours after its first attempt began, or until `rooms.handoffHardCapMinutes` when that is longer, then ends with one plain line and no Continue button;
 - when nothing moved for 20 minutes, later.dog continues the tree by itself instead of asking "Continue?";
 - after a restart, the requests that were running go out again with a note that later.dog restarted.
 

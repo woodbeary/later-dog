@@ -115,6 +115,21 @@ describe("HandoffBudget", () => {
     now = HANDOFF_CEILING_MS;
     expect(budget.pastHardCap(continued, true)).toBe(true);
   });
+  it("gives a long team task the whole total limit when the person set one longer than the ceiling", () => {
+    const day = 24 * 60 * 60_000;
+    const longer = { ...limits, hardCapMs: day };
+    let now = 0;
+    const budget = new HandoffBudget(longer, () => now);
+    const continued = { id: "r3", createdAt: 9 * 60 * 60_000, firstCreatedAt: 0 };
+    expect(budget.hardCapAt(continued, true)).toBe(day);
+    expect(budget.hardCapAt(continued)).toBe(9 * 60 * 60_000 + day);
+    now = HANDOFF_CEILING_MS;
+    expect(budget.pastHardCap(continued, true)).toBe(false);
+    expect(budget.refusal(continued, true)).toContain("left of 24 hours");
+    now = day;
+    expect(budget.pastHardCap(continued, true)).toBe(true);
+    expect(endWords("ceiling", longer)).toBe("Stopped after 24 hours, the longest one team task runs on its own. Ask again to carry on.");
+  });
 });
 
 describe("timeouts and the ceiling", () => {

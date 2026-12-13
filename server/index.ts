@@ -23603,6 +23603,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (patch.localVm?.idleTimeoutMinutes !== undefined) {
         for (const idle of localVmIdles.values()) idle.setIdleMs(localVmIdleMs());
       }
+      if (patch.rooms !== undefined) roomHandoffs.setLimits(roomHandoffLimits(cfg));
       let browserReferenceCleanupError: unknown = null;
       if (patch.signIn !== undefined) {
         sessions.revalidateEmailSessions();

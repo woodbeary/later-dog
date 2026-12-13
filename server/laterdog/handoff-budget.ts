@@ -20,6 +20,10 @@ export interface HandoffBudgetLimits {
 
 type EndLimits = Pick<HandoffBudgetLimits, "idleMs" | "hardCapMs" | "ceilingMs">;
 
+export function unattendedCapMs(limits: Pick<HandoffBudgetLimits, "hardCapMs" | "ceilingMs">): number {
+  return Math.max(limits.ceilingMs ?? HANDOFF_CEILING_MS, limits.hardCapMs);
+}
+
 export interface HandoffActivity {
   at?: number;
   waiting?: boolean;
@@ -62,7 +66,7 @@ export function endWords(end: HandoffEnd, limits: EndLimits, unstarted = false):
     case "problem": return "Something changed, so this could not go on.";
     case "timeout": return "Its turn timed out twice, so later.dog stopped it.";
     case "home": return "Its dog had stopped working on it, so later.dog settled it with what the dog last said.";
-    case "ceiling": return `Stopped after ${plainDuration(limits.ceilingMs ?? HANDOFF_CEILING_MS)}, the longest one team task runs on its own. Ask again to carry on.`;
+    case "ceiling": return `Stopped after ${plainDuration(unattendedCapMs(limits))}, the longest one team task runs on its own. Ask again to carry on.`;
   }
 }
 
@@ -119,7 +123,7 @@ export class HandoffBudget {
   }
 
   private capMs(long: boolean): number {
-    return long ? this.limits.ceilingMs ?? HANDOFF_CEILING_MS : this.limits.hardCapMs;
+    return long ? unattendedCapMs(this.limits) : this.limits.hardCapMs;
   }
 
   hardCapAt(root: BudgetRoot, long = false): number {

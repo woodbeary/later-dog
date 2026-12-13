@@ -1354,3 +1354,22 @@ describe("a request given to a teammate inside the turn it is running", () => {
     expect(vi.mocked(hooks.run).mock.calls.map(([node]) => node.id)).toEqual([running.id]);
   }));
 });
+
+describe("room handoff limits saved while work runs", () => {
+  it("measures a running tree against a longer total limit saved after it began", async () => {
+    let nowMs = 0;
+    await fixture(async (engine, hooks) => {
+      hooks.run = () => new Promise<never>(() => {});
+      const source = { botId: "chief", threadId: "chief-chat" };
+      const slow = engine.enqueue(source, "turn", undefined, { botId: "builder", threadId: "builder-work" }, "builder", "Build it").node;
+      engine.sourceSettled("turn", true);
+      engine.tick(); await flush();
+      engine.setLimits({ hardCapMs: 24 * 60 * MIN });
+      nowMs = ROOM_HANDOFF_LIMITS.hardCapMs; engine.tick(); await flush();
+      expect(slow.status).toBe("running");
+      expect(slow.endedBy).toBeUndefined();
+      nowMs = 24 * 60 * MIN; engine.tick(); await flush();
+      expect(slow.endedBy).toBe("capped");
+    }, () => nowMs);
+  });
+});
