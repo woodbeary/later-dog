@@ -90,11 +90,6 @@ export type RuntimeEvent = RuntimeEventBase &
         servedBy?: ServedBy;
       }
     | {
-        type: "cap.exhausted";
-        handoffPath: string;
-        reason: "cap";
-      }
-    | {
         type: "turn.wait_started";
         resource: string;
         position?: number;

@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { handoffDir } from "../turn-continuation.ts";
 import { relayNativeEntries } from "../drivers/native.ts";
 import { createInterface } from "node:readline";
 import type { ProviderInstance } from "../contracts.ts";
@@ -38,10 +35,7 @@ async function handle(id: number, req: GuestRequest) {
     provider = opened;
     opened.adapter.onEvent(event => {
       if (event.threadId !== thread) return;
-      if (event.type === "cap.exhausted") {
-        if (dirname(event.handoffPath) !== handoffDir()) return;
-        write({ event, handoff: readFileSync(event.handoffPath, "utf8") });
-      } else write({ event });
+      write({ event });
     });
     return true;
   }

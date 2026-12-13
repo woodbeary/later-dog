@@ -20,7 +20,7 @@ import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, object, type Ch
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { UsageLimitError, type UsageLimit } from "../laterdog/usage-limit-error.ts";
-import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
+import { FINAL_STEPS, MAX_CHAT_ROUNDS, MAX_TURN_TOOL_CALLS, stepsEnding, stepsLeft, stoppedAfter } from "../laterdog/step-budget.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { inlineReasoning, reasonsInContent, replyWithoutReasoning } from "../laterdog/inline-reasoning.ts";
 import { ServedNotices, type ServedTurn } from "../laterdog/served-notices.ts";
@@ -152,11 +152,6 @@ const asError = (value: unknown): Error =>
   value instanceof Error ? value : new Error(String(value));
 
 class UnsupportedChatToolsError extends Error {}
-
-const MAX_CHAT_ROUNDS = 64;
-const MAX_TURN_TOOL_CALLS = 200;
-const stoppedAfter = (count: string) =>
-  `Stopped after ${count} without a final answer. The steps so far already ran, so ask only for what's left.`;
 
 const NUDGE_ANNOUNCED_ACTION = "You said what you would do next but called no tool. Do it now with your tools, or reply with your final answer if nothing is left to do.";
 const NUDGE_TOOL_CALL_AS_TEXT = "Your last reply wrote a tool call out as text, so nothing ran. Make the call with your tools, or reply with your final answer.";
@@ -566,6 +561,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             messages.push({ role: "user", content: parked.map((aside) => aside.text).join("\n\n") });
             for (const aside of parked) aside.onRead?.();
           }
+          const left = stepsLeft(round, seenCalls.size);
+          if (left <= FINAL_STEPS) messages.push({ role: "user", content: stepsEnding(left) });
           native("out", options.nativeLog.outgoing(turn, messages, model, tools.definitions));
           let attempt = 0;
           let completion: Completion;
@@ -795,22 +792,6 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (servedNotice) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: servedNotice });
         if (failure && (!abort.signal.aborted || cleanupFailed)) {
           emit({ ...base(turn.threadId, turnId), type: "runtime.error", message: failure, terminal: !abort.signal.aborted, ...(failureLimit && !cleanupFailed ? { quota: failureLimit } : {}) });
-        }
-        if (!ok && !abort.signal.aborted) {
-          const continuable = classifyContinuable(stopReason, failure);
-          if (continuable) {
-            const handoffPath = writeTurnHandoff({
-              threadId: turn.threadId,
-              turnId,
-              model,
-              usage,
-              hasUsage,
-              failure,
-              toolCalls: seenCalls.size,
-              messages,
-            });
-            if (handoffPath) emit({ ...base(turn.threadId, turnId), type: "cap.exhausted", handoffPath, reason: continuable });
-          }
         }
         active.delete(turn.threadId);
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,

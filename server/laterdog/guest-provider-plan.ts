@@ -78,7 +78,7 @@ export async function guestProviderPlan(dataDir: string, driver: string, profile
       mkdirs: [...new Set([...roots.map(root => root.path), ...(profile.mkdirs ?? [])])],
       launch: {
         cli: "node", args: [programs.entry], cwd, roots, outputIds: roots.filter(root => root.writable).map(root => root.id),
-        env: { HOME: "/home/dog", PATH: "/home/dog/.local/bin:/usr/local/bin:/usr/bin:/bin", LATERDOG_HOME: join(base, "providers", threadKey), LATERDOG_HANDOFF_DIR: join(dataDir, "handoffs"), ...profile.env },
+        env: { HOME: "/home/dog", PATH: "/home/dog/.local/bin:/usr/local/bin:/usr/bin:/bin", LATERDOG_HOME: join(base, "providers", threadKey), ...profile.env },
         mcp, hooks: [], hookEnv: {}, proxyEnv: { PATH: process.env.PATH ?? "", HOME: homedir() },
         socketPath, stateFile: join(base, "state", threadKey + ".json"), lockFile: join(base, "locks", threadKey + ".lock"),
         acknowledgedInput: true, requireCompleteCheckpoint: roots.some(root => root.writable),

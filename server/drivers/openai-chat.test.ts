@@ -361,7 +361,6 @@ describe("createOpenAIChatRuntime tool approvals", () => {
       expect(completed.ok).toBe(false);
       expect(completed.stopReason).toBe("tool_error");
       expect(events.some((event) => event.type === "runtime.error" && /Some steps didn't work or weren't allowed/.test((event as any).message ?? ""))).toBe(true);
-      expect(events.some((event) => event.type === "cap.exhausted")).toBe(false);
     } finally {
       await instance.dispose();
     }

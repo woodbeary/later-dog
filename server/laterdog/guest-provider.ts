@@ -42,7 +42,7 @@ export function placeProvider(instance: ProviderInstance, input: DriverCreateInp
         for (const listener of listeners) listener(event);
       },
     });
-    const channel = new GuestProviderChannel(proc, driver, instance.instanceId, turn.threadId, dataDir, prepared.turn, event => {
+    const channel = new GuestProviderChannel(proc, driver, instance.instanceId, turn.threadId, prepared.turn, event => {
       if (event.type === "turn.started" && event.turnId) recordEngineTurn(dataDir, driver, instance.instanceId, turn, event.turnId, "computer");
       for (const listener of listeners) listener(event);
     });

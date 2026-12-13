@@ -5,6 +5,7 @@ import type { WireMessage } from "../../shared/wire.ts";
 import type { WorkStopCause } from "../../shared/work-state.ts";
 import { endsOnPromise } from "./promise-nudge.ts";
 import { onlyTapbackText } from "./tapback.ts";
+import { stepBudgetSpent } from "./step-budget.ts";
 import { scanYielding } from "./yielding-scan.ts";
 
 type Message = WireMessage;
@@ -147,6 +148,7 @@ export function owedWork(path: readonly Message[]): OwedWork | undefined {
     const needsYou = after.slice(lastTextAt + 1, failAt + 1).map(failureOf).findLast((failure) => failure && failure.need !== "other");
     const failure = needsYou ?? failureOf(after[failAt]!)!;
     const raw = after[failAt]!.tool?.detail ?? after[failAt]!.tool?.name ?? "";
+    if (!needsYou && stepBudgetSpent(raw)) return undefined;
     return { source, after, ...failure, interrupted: !needsYou && failure.retry && interruption(raw) };
   }
   if (outcome?.turnSucceeded !== false) return undefined;

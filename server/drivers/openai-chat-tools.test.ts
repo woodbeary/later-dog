@@ -1055,10 +1055,31 @@ describe("structured tool execution boundaries", () => {
     stop();
     expect(f.requests).toHaveLength(64);
     expect(f.effects()).toHaveLength(64);
+    const countdown = (index: number) => f.requests[index]!.messages
+      .filter((message) => message.role === "user" && /steps left for this request|last step for this request/.test(String(message.content)))
+      .map((message) => String(message.content).split(/[.:]/)[0]);
+    expect(countdown(59)).toEqual([]);
+    expect(countdown(63)).toEqual([
+      "You have 4 steps left for this request",
+      "You have 3 steps left for this request",
+      "You have 2 steps left for this request",
+      "This is the last step for this request",
+    ]);
     expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
       message: "Stopped after 64 steps without a final answer. The steps so far already ran, so ask only for what's left.",
       terminal: true,
     })]);
+  });
+
+  it("counts down a model's last steps and takes the answer it gives then", async () => {
+    const f = await fixture((body, response, round) => body.messages.some((message) => message.role === "user" && String(message.content).startsWith("You have 4 steps left for this request."))
+      ? answer(response)
+      : sse(response, [chunk({ tool_calls: [toolCall("audit_write", `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")]));
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(61);
+    expect(f.effects()).toHaveLength(60);
+    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
   });
 
   it("stops at 200 tool calls in one turn without running the batch that crosses it", async () => {
@@ -1071,6 +1092,8 @@ describe("structured tool execution boundaries", () => {
     expect(await f.completed()).toMatchObject({ ok: false, stopReason: "error" });
     expect(f.requests).toHaveLength(9);
     expect(f.effects()).toHaveLength(200);
+    expect(f.requests[7]!.messages.some((message) => /for this request/.test(String(message.content)))).toBe(false);
+    expect(String(f.requests[8]!.messages.at(-1)!.content)).toBe("This is the last step for this request. Answer now with what you have found, and say plainly what you could not find or did not finish.");
     expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
       message: "Stopped after 200 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
     })]);

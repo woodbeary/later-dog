@@ -488,7 +488,6 @@ import { createLiveSession, liveAttachUrl, LiveSessionError, type LiveBot, type 
 import { LiveCallController, LiveCallSignedOutError, type LiveSocket } from "./live-call-controller.ts";
 import { toUtterances } from "./tts/speech-text.ts";
 import { turnStartLogLine } from "./turn-log.ts";
-import { makeCapContinuationSubscriber } from "./turn-continuation.ts";
 import { buildRecoveryText, buildTurnContext, engineIsFresh, peerMessageText, replaysTranscript } from "./turn-context.ts";
 import { Handoffs, handedStateUsable, recordHanded, renderUnseen, sessionStart, unseenMessages, withUnseenMessages, type ContextMessage } from "./delta-context.ts";
 import { extractTurnImages } from "./turn-images.ts";
@@ -7344,7 +7343,6 @@ bus.subscribe((event: RuntimeEvent) => {
 });
 statusLines.start();
 
-bus.subscribe(makeCapContinuationSubscriber({ store, startTurn }));
 
 const turnRecords = new TurnRecords();
 bus.subscribe((event: RuntimeEvent) => {

@@ -67,6 +67,19 @@ describe("work is owed only with evidence that it was cut", () => {
     expect(owedWork([ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, "error: closed"), tool(T0 + 3, "t2"), digest(T0 + 4, "t2", true)])).toBeUndefined();
   });
 
+  it("not a turn that used all its steps, whose stop line already tells the person to ask for what's left", () => {
+    for (const stop of [
+      "error: Stopped after 64 steps without a final answer. The steps so far already ran, so ask only for what's left.",
+      "error: Stopped after 200 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
+    ]) {
+      const path = [ask(T0, "read the heading off the page"), said(T0 + 1, "Opening it on the cloud computer now.", "t1", false), tool(T0 + 2, "t1"), failure(T0 + 3, stop), digest(T0 + 4, "t1", false)];
+      expect(owedWork(path)).toBeUndefined();
+      expect(judgeChat(chat(path))).toEqual({ kind: "fine", why: "settled" });
+    }
+    const cut = [ask(T0), said(T0 + 1, "Opening it now.", "t1", false), tool(T0 + 2, "t1"), failure(T0 + 3, "error: claude exited 1 before result"), digest(T0 + 4, "t1", false)];
+    expect(judgeChat(chat(cut)).kind).toBe("continue");
+  });
+
   it("leaves usage limits and lines that already explain to what wrote them", () => {
     const limit = row(T0 + 2, { kind: "activity", tool: { name: "error: You've hit your limit", ok: false, quota: { kind: "five_hour" } } });
     expect(owedWork([ask(T0), said(T0 + 1, "Working on it now.", "t1", false), limit])).toBeUndefined();

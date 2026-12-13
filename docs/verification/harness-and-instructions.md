@@ -113,6 +113,19 @@ proven about them.
    2026-11-26. The home's log names each hold (`[turn-shape] held … why=`
    `question`, `reply-first`, `foreground-helper` or `hand-off`), so each one
    can be counted on its own.
+10. **A dog on later.dog's own chat protocol is told when its steps run out.**
+   One turn there has 64 steps and 200 tool calls
+   (`server/laterdog/step-budget.ts`). From four steps before the end, each
+   step adds one line to what the model reads, "You have 4 steps left for this
+   request. Finish now: …" down to "This is the last step for this request.
+   …", so a dog that cannot find what it was asked for answers with what it
+   did find instead of being cut off. A turn that still uses every step ends on
+   "Stopped after 64 steps without a final answer…", and only the person
+   carries it on: the stall watch leaves that stop alone, and no other chat is
+   opened to continue it. On 2026-12-12 one DeepSeek question about a page that
+   lacked what was asked used 64 steps, then a second chat opened to continue
+   it and the stall watch carried on both, until the test home's day of free
+   use was gone.
 
 Flags and settings were read from the installed tools on 2026-11-13: Claude
 Code 2.1.316 (`claude --help`: `--autocompact <auto|tokens>`; the bundled

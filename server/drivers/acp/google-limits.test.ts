@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DATA_DIR, ensureDirs } from "../../config.ts";
+import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { GuestProviderChannel } from "../../laterdog/guest-provider-channel.ts";
 import { AccountBattery, DEFAULT_REST_MS, type BatteryAccount } from "../../laterdog/account-battery.ts";
@@ -268,7 +268,7 @@ describe("Google limits through the ACP core", () => {
     const stdout = new PassThrough();
     const engine = Object.assign(new EventEmitter(), { stdout, stderr: new PassThrough(), stdin: new PassThrough(), exitCode: null, notDispatched: false }) as never;
     const published: unknown[] = [];
-    const channel = new GuestProviderChannel(engine, "antigravityAgent", "antigravity-limit", "agy-thread", DATA_DIR, { threadId: "agy-thread", text: "go" } as never, (event) => published.push(event));
+    const channel = new GuestProviderChannel(engine, "antigravityAgent", "antigravity-limit", "agy-thread", { threadId: "agy-thread", text: "go" } as never, (event) => published.push(event));
     const event = {
       eventId: "1", createdAt: new Date().toISOString(), provider: "antigravityAgent", providerInstanceId: "antigravity-limit", threadId: "agy-thread", turnId: "turn",
       type: "runtime.error", message: "Individual quota reached", terminal: true, quota: { kind: "weekly", resetsAt: new Date(NOW + 53 * HOUR).toISOString() },

@@ -24,6 +24,12 @@ already says what failed, and the cause goes to the server log only:
 - "Clover stopped before finishing and has not picked it up again. Send a message to carry on." (state **Stopped**)
 - "Clover stopped because its account needs you to sign in again." or "Clover stopped because it needs your permission to go on." (sign-in and permission stops are never retried; safety stops get the plain stopped line)
 
+A turn that used all its steps ("Stopped after 64 steps without a final
+answer…" or "…200 tool calls…", from `server/laterdog/step-budget.ts`) is left
+alone: its line already tells the person to ask for what's left, the screen
+shows "Stopped before it finished" with Retry, and carrying it on would spend
+another full turn of steps on work one turn did not finish.
+
 "Ended normally" is the turn outcome the home already stores: the newest row of
 the turn carrying `turnSucceeded` (the digest row, the terminal reply, or the
 failure row). Only `false`, or an error line after the last words, counts as

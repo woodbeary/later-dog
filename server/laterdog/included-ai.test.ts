@@ -296,7 +296,7 @@ describe("which model answered a free turn", () => {
     recorder.stop();
     expect(completed).toMatchObject({ ok: true });
     expect(recorder.events.find((event) => event.type === "thread.token-usage.updated")).toMatchObject({ input: 4, output: 1 });
-    expect(recorder.events.some((event) => event.type === "cap.exhausted" || event.type === "runtime.error")).toBe(false);
+    expect(recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
     expect((await instance.snapshot()).state).toBe("available");
     await instance.dispose();
   });
