@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 
 export const DEV_CODE_POLL_MS = 3_000;
 export const DEV_CODE_HAND_OVER_MS = 5 * 60_000;
+export const HANDS_OVER = "hand-over";
 export const DEV_CODE_DRAIN_LEASE_MS = 15_000;
 export const SWITCH_DRAIN_FILE = "/run/laterdog-switch-drain.json";
 export const DEV_CODE_LAUNCHER = "cloud-home-start.js";
@@ -71,6 +72,15 @@ export async function homeActivity({ secret, port, timeoutMs = HOME_ACTIVITY_TIM
   return { idle: activity?.busy === false, away: activity?.present === false };
 }
 
+export function switchRule(when) {
+  return when === "away" || when === HANDS_OVER ? when : null;
+}
+
+export function switchesNow(when, { quiet, away }) {
+  if (when === "away") return quiet && away;
+  return quiet || when === HANDS_OVER;
+}
+
 export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => false, activity = async () => ({ idle: true, away: true }), drain = async () => {}, undrain = async () => {}, now = Date.now, intervalMs = DEV_CODE_POLL_MS, handOverMs = DEV_CODE_HAND_OVER_MS, leaseMs = DEV_CODE_DRAIN_LEASE_MS, unpack = unpackDevCode }) {
   let offered = null;
   let refused = null;
@@ -92,7 +102,7 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
         return { cancel: true };
       }
       const launcher = await unpack({ hash: pointer.hash, bytes: await store.devBundle(pointer.hash), base, root });
-      return { launcher, hash: pointer.hash, label: pointer.label, ...(pointer.when === "away" ? { when: "away" } : {}) };
+      return { launcher, hash: pointer.hash, label: pointer.label, ...(switchRule(pointer.when) ? { when: pointer.when } : {}) };
     } catch (error) {
       log(`pushed server code: ${error.message}`);
       return null;
@@ -117,14 +127,15 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
       }
       if (next) {
         if (waiting) log(`pushed server code ${short(next.hash)} replaces ${short(waiting.code.hash)}, which had not switched yet`);
-        waiting = { code: next, since: waiting?.since ?? now(), draining: waiting?.draining ?? false, told: false };
+        const handOverClock = waiting && waiting.code.when === HANDS_OVER && next.when === HANDS_OVER;
+        waiting = { code: next, since: handOverClock ? waiting.since : now(), draining: waiting?.draining ?? false, told: false };
       }
       if (!waiting) return false;
       const { idle: quiet, away } = await activity().catch(() => ({ idle: false, away: false }));
-      if (waiting.code.when === "away" && !(away && quiet)) {
+      if (!switchesNow(waiting.code.when, { quiet, away })) {
         const wasDraining = waiting.draining;
         if (wasDraining) await Promise.resolve().then(undrain).catch(() => {});
-        if (!waiting.told) log(`pushed server code ${short(waiting.code.hash)} waits until its person has been away a while and no dog is working${wasDraining ? ", so held turns start" : ""}`);
+        if (!waiting.told) log(`pushed server code ${short(waiting.code.hash)} ${waiting.code.when === "away" ? "waits until its person has been away a while and no dog is working" : "waits until no dog is working and never cuts work already running"}${wasDraining ? ", so held turns start" : ""}`);
         waiting = { ...waiting, draining: false, told: true };
         return false;
       }

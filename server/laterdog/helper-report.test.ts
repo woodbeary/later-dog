@@ -67,6 +67,27 @@ function helocChat() {
 }
 
 describe("the helper report a dog reads with check_helpers", () => {
+  it("reads the steps, notes and failures a helper's work logs under a second record of the same helper", () => {
+    const { access, projector } = fixture();
+    projector.observe(event(0, "turn-1", { type: "turn.started" }));
+    projector.observe(actor(1, "turn-1", { id: "claude-task-card3", nativeId: "native-card3", label: "Fold edit + build card 3 versions", state: "running", task: "Resume from the last line of card3_progress.md." }));
+    projector.observe(actor(2, "turn-1", { id: "claude-unattributed-card3", nativeId: "native-card3", label: "Fold edit + build card 3 versions", state: "running", background: false }));
+    projector.observe(activity(3, "turn-1", { id: "card3-1", actorId: "claude-unattributed-card3", kind: "tool", label: "Read", state: "failed", input: "/pool/slot-5/tmp/m/data/card3_progress.md" }));
+    projector.observe(activity(4, "turn-1", { id: "card3-msg", actorId: "claude-unattributed-card3", kind: "message", label: "Reply", state: "done", text: "J1 and J2 are written; J3 is next." }));
+    projector.observe(activity(5, "turn-1", { id: "card3-2", actorId: "claude-unattributed-card3", kind: "tool", label: "mcp__computer__screenshot", state: "done", input: "J2 at 390 px" }));
+    const helpers = readHelpers(access, "chat", at(6));
+    expect(helpers).toHaveLength(1);
+    expect(helpers[0]).toMatchObject({
+      id: "native-card3",
+      task: "Resume from the last line of card3_progress.md.",
+      latestNote: "J1 and J2 are written; J3 is next.",
+      lastStep: "mcp__computer__screenshot: J2 at 390 px",
+      lastActivityAt: at(5),
+      failures: 1,
+      alive: true,
+    });
+  });
+
   it("returns each helper's task, latest note and step, last activity, failures and whether it is alive, from later.dog's own records", () => {
     const access = helocChat();
     const helpers = readHelpers(access, "chat", at(40));

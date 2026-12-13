@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access, lstat, mkdir, open, readdir, readFile, readlink, rm, stat, statfs } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
+import { switchRule } from "./dev-code.mjs";
 
 export const CHUNK_BYTES = 8 * 1024 * 1024;
 export const MANIFEST_VERSION = 1;
@@ -152,7 +153,7 @@ export function createHttpStore(baseUrl, token, fetcher = globalThis.fetch, { bl
       if (!response.ok) throw new Error(`dev code read failed: ${response.status}`);
       const pointer = await response.json().catch(() => null);
       return typeof pointer?.hash === "string" && HASH.test(pointer.hash)
-        ? { hash: pointer.hash, ...(typeof pointer.label === "string" ? { label: pointer.label } : {}), ...(pointer.when === "away" ? { when: "away" } : {}) }
+        ? { hash: pointer.hash, ...(typeof pointer.label === "string" ? { label: pointer.label } : {}), ...(switchRule(pointer.when) ? { when: pointer.when } : {}) }
         : null;
     },
     async devBundle(hash) {

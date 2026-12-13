@@ -161,6 +161,19 @@ describe("the release watch", () => {
     expect(watchLine(late.watch)).toContain("not taken yet");
   });
 
+  it("waits as long for a release that switches once no dog is working as for one that waits for its person, and an hour for one that hands turns over", async () => {
+    const plain = { hash: next.hash, label: next.label, at: next.at, commit: next.commit, id: next.id };
+    for (const [pointer, state] of [[plain, "waiting"], [{ ...plain, when: "hand-over" }, "not-taken"]] as const) {
+      const pointers = pointerStore(standInBucket(), KEY);
+      await pointers.write(old, await pointers.read(), { replaces: null });
+      await pointers.write(pointer, await pointers.read());
+      const { home } = standInHome();
+      const later = await walk(null, { pointers, home, installedAt, name: "home", now: 0 }, [[t("2026-12-09T13:05:00Z"), () => {}], [t("2026-12-09T15:05:00Z"), () => {}]]);
+      expect(later.watch.state).toBe(state);
+      expect(later.told).toHaveLength(state === "waiting" ? 0 : 1);
+    }
+  });
+
   it("reads the home with its health reader key, never a session", async () => {
     const seen: { url: string; authorization: string | null }[] = [];
     const fetchImpl = async (url: string, init: { headers: Record<string, string> }) => {

@@ -79,6 +79,26 @@ async function checkoutContains(commit) {
   }
 }
 
+export async function runsThisCode(pointer, { changedSince, edited }) {
+  const commit = pointerCommit(pointer);
+  if (!commit || String(pointer.label ?? "").endsWith("+local")) return false;
+  return !(await edited()) && !(await changedSince(commit));
+}
+
+async function watchedEdited() {
+  const { stdout } = await run("git", ["status", "--porcelain", "--", ...WATCHED], { cwd: root });
+  return stdout.trim() !== "";
+}
+
+async function watchedChangedSince(commit) {
+  try {
+    await run("git", ["diff", "--quiet", commit, "HEAD", "--", ...WATCHED], { cwd: root });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 async function label() {
   const { stdout } = await run("git", ["rev-parse", "--short", "HEAD"], { cwd: root });
   const { stdout: dirty } = await run("git", ["status", "--porcelain", "--", ...WATCHED], { cwd: root });
@@ -171,7 +191,7 @@ export async function uploadBundle(bucket, { bytes, hash }) {
   if (!kept || kept.size !== bytes.length) throw new Error(`the bundle ${hash.slice(0, 12)} did not arrive whole`);
 }
 
-export async function publish({ account, note, sessionFile } = {}) {
+export async function publish({ account, note, sessionFile, onlyNewCode = false } = {}) {
   const started = Date.now();
   const home = sessionFile ? readSessionFile(sessionFile) : account ? session(account) : null;
   const bucketName = sessionFile ? bucketFor(home.url) : DEV_BUCKET;
@@ -181,6 +201,10 @@ export async function publish({ account, note, sessionFile } = {}) {
     if (bucketName === HOME_BUCKET) {
       const live = await holdsLiveCode(seen.pointer, checkoutContains);
       if (!live.ok) throw new Error(`not pushed: ${live.why}; merge that code in first so the home does not lose it`);
+    }
+    if (onlyNewCode && await runsThisCode(seen.pointer, { changedSince: watchedChangedSince, edited: watchedEdited })) {
+      say(`not pushed: the home already runs ${WATCHED.join(" and ")} as this checkout has them (${pointerCommit(seen.pointer).slice(0, 12)})`);
+      return null;
     }
     await run(process.execPath, [join(root, "scripts", "bundle-server.mjs")], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
     const name = note ?? (await label());
@@ -198,13 +222,13 @@ export async function publish({ account, note, sessionFile } = {}) {
 export async function confirmSwitch({ hash, home, before, published, who }, { signal, read = () => serverPid(home), log = say, ...timing } = {}) {
   if (!home) return { hash };
   if (before === null) {
-    log(`${who} did not answer before the push, so a switch cannot be confirmed; the home picks the code up once the turns already running finish or after ${DEV_CODE_HAND_OVER_MS / 60_000} min`);
+    log(`${who} did not answer before the push, so a switch cannot be confirmed; the home switches to it as soon as no dog is working`);
     return { hash };
   }
   const pid = await waitForNewServer({ read, before, since: published, signal, ...timing });
   const seconds = Math.round(((timing.now ?? Date.now)() - published) / 1000);
   log(pid === null
-    ? `${who} switch not confirmed ${seconds} s after the push; it switches once the turns already running finish or after ${DEV_CODE_HAND_OVER_MS / 60_000} min`
+    ? `${who} switch not confirmed ${seconds} s after the push; it switches as soon as no dog is working`
     : `${who} server pid changed to ${pid} ${seconds} s after the push; that this exact code (${hash.slice(0, 12)}) is the one running needs separate qualification`);
   return pid === null ? { hash } : { hash, pid };
 }
@@ -243,7 +267,8 @@ function watchAndPush({ account, sessionFile }) {
   let confirming = null;
   const settleMs = sessionFile && bucketFor(readSessionFile(sessionFile).url) === HOME_BUCKET ? HOME_SETTLE_MS : SETTLE_MS;
   const schedule = pushOnSave(async () => {
-    const published = await publish({ account, sessionFile });
+    const published = await publish({ account, sessionFile, onlyNewCode: true });
+    if (!published) return;
     confirming?.abort();
     const mine = new AbortController();
     confirming = mine;
@@ -257,7 +282,7 @@ function watchAndPush({ account, sessionFile }) {
     });
   }
   say(sessionFile
-    ? `watching ${WATCHED.join(", ")}; saves go to ${new URL(readSessionFile(sessionFile).url).hostname} once they have settled for ${Math.round(settleMs / 1000)} s and only while this checkout holds the code the home runs; the home switches once the turns already running finish, holding new ones, or hands them over after ${DEV_CODE_HAND_OVER_MS / 60_000} min`
+    ? `watching ${WATCHED.join(", ")}; saves go to ${new URL(readSessionFile(sessionFile).url).hostname} once they have settled for ${Math.round(settleMs / 1000)} s and only while this checkout holds the code the home runs and changes it; the home switches as soon as no dog is working, never cutting work already running`
     : `watching ${WATCHED.join(", ")}; every save is pushed to the test homes${account ? ` and checked on ${account}` : ""}`);
   if (!sessionFile) schedule();
 }

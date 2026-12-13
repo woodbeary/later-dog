@@ -4,7 +4,8 @@ import { rollbackPlan, runningCode } from "../../../scripts/release-rules.mjs";
 
 export const WATCH_CRON = "*/10 * * * *";
 export const CHECK_AFTER_MS = 30 * 60_000;
-export const TAKE_LIMIT_MS = { away: 48 * 60 * 60_000, now: 60 * 60_000 };
+export const TAKE_LIMIT_MS = { away: 48 * 60 * 60_000, now: 48 * 60 * 60_000, "hand-over": 60 * 60_000 };
+const WAITS_FOR = { away: "; it waits for you to be away a while with no dog working", now: "; it waits until no dog is working, so it never cuts their work", "hand-over": "" };
 export const SETTLED = new Set(["healthy", "put-back", "moved", "not-taken", "before-watching", "restored", "gone"]);
 
 function prefixOf(hash) {
@@ -60,7 +61,7 @@ export async function watchStep(watch, deps) {
   if (!pointer) return watch && !SETTLED.has(watch.state) ? { watch: { ...watch, state: "gone", endedAt: iso(now) } } : { watch };
   if (!watch || watch.hash !== pointer.hash) {
     if (watch?.restoredHash && watch.restoredHash === pointer.hash) return { watch: { ...watch, state: "restored" } };
-    const base = { hash: pointer.hash, id: pointer.id ?? pointer.label ?? prefixOf(pointer.hash), when: pointer.when === "away" ? "away" : "now", writtenAt: pointer.at };
+    const base = { hash: pointer.hash, id: pointer.id ?? pointer.label ?? prefixOf(pointer.hash), when: Object.hasOwn(TAKE_LIMIT_MS, pointer.when ?? "") ? pointer.when : "now", writtenAt: pointer.at };
     if (!pointer.at || Date.parse(pointer.at) < installedAt) return { watch: { ...base, state: "before-watching" } };
     const before = await home.health();
     if (before?.bundlePrefix === prefixOf(pointer.hash)) return { watch: { ...base, state: "checking", runningSince: iso(now) } };
@@ -72,7 +73,7 @@ export async function watchStep(watch, deps) {
     if (seen?.refused?.includes(prefixOf(watch.hash))) return putBack(watch, deps, `${name} refused ${watch.id}: its server stopped before it first answered, and ${name} went on with the server it ran before`);
     if (seen?.bundlePrefix === prefixOf(watch.hash)) return { watch: { ...watch, state: "checking", runningSince: iso(now) } };
     if (now - Date.parse(watch.writtenAt) > TAKE_LIMIT_MS[watch.when]) {
-      return { watch: { ...watch, state: "not-taken", endedAt: iso(now) }, tell: { subject: `${watch.id} is not running yet`, text: `${name} has not taken ${watch.id} ${Math.round(TAKE_LIMIT_MS[watch.when] / 3_600_000)} h after it was released${watch.when === "away" ? "; it waits for you to be away a while with no dog working" : ""}. Nothing was changed; pnpm release status shows when it runs.` } };
+      return { watch: { ...watch, state: "not-taken", endedAt: iso(now) }, tell: { subject: `${watch.id} is not running yet`, text: `${name} has not taken ${watch.id} ${Math.round(TAKE_LIMIT_MS[watch.when] / 3_600_000)} h after it was released${WAITS_FOR[watch.when] ?? ""}. Nothing was changed; pnpm release status shows when it runs.` } };
     }
     return { watch };
   }

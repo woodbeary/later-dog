@@ -2,8 +2,11 @@
 
 Server code reaches a Cloud home without a new image: a bundle of `dist-server` goes to the home's bucket, and the
 pointer `dev-code/current.json` names it. The home's runtime (`deploy/laterdog/home/runtime/dev-code.mjs`) reads the
-pointer every 3 s, waits until the turns already running finish (or, for a pointer marked `when: "away"`, until its
-person has been away a while and no dog is working), and restarts only its server process on the new code. A bundle
+pointer every 3 s, waits until no dog is working, and restarts only its server process on the new code. While it
+waits it holds no turns and cuts no work: a turn cut by a restart starts again from its last saved step, and a helper an
+hour into a job loses everything since. A pointer marked `when: "away"` also waits until its person has been away a
+while. One marked `when: "hand-over"` holds new turns while the running ones finish and, after 5 min, hands those still
+running over to start again on the new server: only for a fix that cannot wait. A bundle
 that stops before it first answers is not started again, and the home goes back to the code it ran before.
 
 Three commands do this from the repository:
@@ -11,7 +14,7 @@ Three commands do this from the repository:
 ```sh
 pnpm train 490 491            # gate the pull requests together and move main, dev and staging to the gated commit
 pnpm release when-quiet       # build origin/main and let the home take it once its person is away
-pnpm release now              # the same, switching once the turns already running finish
+pnpm release now              # the same, switching as soon as no dog is working
 pnpm release status           # which release the pointer names and which one the home runs
 pnpm release rollback         # put back the release the current one replaced
 ```
@@ -21,7 +24,7 @@ Each takes `--session <file>` (default `~/.laterdog-dev-tools/my-home.session.js
 
 ## A release
 
-`pnpm release now|when-quiet [--commit <ref>] [--wait <minutes>]`
+`pnpm release now|when-quiet [--commit <ref>] [--wait <minutes>]`, and `pnpm release now --hand-over` for a fix that cannot wait
 
 1. Fetches `origin/main` and names the commit it releases (default `origin/main`). A person's home takes only commits
    on main; a test home takes any commit this checkout has.
@@ -43,11 +46,11 @@ Each takes `--session <file>` (default `~/.laterdog-dev-tools/my-home.session.js
 
    `id`, `commit`, `when` and `replaces` are extra fields: a runtime that predates them reads `hash`, `label` and `when`
    as before (`scripts/release.test.ts` runs the runtime's own reader on a release pointer).
-7. Waits until the home's health shows the new bundle (`now`: the runtime's 5 min hand-over plus 90 s; `when-quiet`:
-   3 h, after which it leaves the pointer waiting and says so). Then it runs `pnpm diagnostics checks --since 10m` and
+7. Waits until the home's health shows the new bundle (`now`: 6.5 min; `when-quiet`: 3 h; after either it leaves the
+   pointer waiting and says so; `--hand-over`: the runtime's 5 min hand-over plus 90 s). Then it runs `pnpm diagnostics checks --since 10m` and
    prints what it says, or "checks not available" when this checkout's diagnostics has no checks view.
 8. If the home started the bundle and went back to the code it ran before (its server pid changed while health still
-   shows the old bundle), or a `now` release did not run within its limit, the command puts the previous pointer back
+   shows the old bundle), or a `--hand-over` release did not run within its limit, the command puts the previous pointer back
    and exits 1 saying which. Putting it back restarts the home's server once more, on the code the pointer names again.
 
 ## Rollback
@@ -56,7 +59,8 @@ Each takes `--session <file>` (default `~/.laterdog-dev-tools/my-home.session.js
 turn replaced, so a second rollback goes one release further back. When the current pointer replaced none, rollback
 removes it: a test home goes back to the code every test home shares, and a person's home keeps what it runs until it
 restarts, then runs its image's server. A pointer written before releases recorded what they replaced cannot be rolled
-back; release the commit you want instead.
+back; release the commit you want instead. The home switches back by the same rule as `now`, as soon as no dog is
+working; `pnpm release rollback --hand-over` hands turns still running after 5 min over instead.
 
 Every pointer written or replaced is kept under `dev-code/releases/<at>-<hash>.json` beside the pointer, and bundles
 are never deleted, so the code a rollback names is always there.
@@ -188,7 +192,7 @@ that stopped before it first answered, after which the home went on with the ser
   (`scripts/home-checks.mjs`, read through `scripts/home-journal.mjs`) over the time since, and over as long a time
   just before the release. A check that fails after and passed before puts the release back; a check that failed
   before too is named in the email and left alone.
-- A release the home has not taken after 48 hours (1 hour for `pnpm release now`) is reported and left alone.
+- A release the home has not taken after 48 hours (1 hour for one marked `when: "hand-over"`) is reported and left alone.
 - A home that is asleep answers nothing, and the key does not wake it: the watch waits, so the checks run when the
   home is next awake 30 minutes after it took the release.
 - A refused bundle shows only through the server the home falls back to, its image's own; an image built before the

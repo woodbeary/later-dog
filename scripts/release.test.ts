@@ -66,6 +66,7 @@ describe("release pointers", () => {
     expect(releaseId(commitA)).toBe("rel-aaaaaaaaaaaa");
     expect(A).toEqual({ hash: hashA, label: "main aaaaaaaaa first", at: "2026-12-08T10:00:00.000Z", commit: commitA, id: "rel-aaaaaaaaaaaa" });
     expect(releasePointer({ hash: hashA, commit: commitA, label: "x", when: "away", at: new Date(0) }).when).toBe("away");
+    expect(releasePointer({ hash: hashA, commit: commitA, label: "x", when: "hand-over", at: new Date(0) }).when).toBe("hand-over");
     expect(releaseLabel(commitB, "a test home only", false)).toBe("bbbbbbbbb a test home only");
   });
 
@@ -141,11 +142,25 @@ describe("switching and taking it back", () => {
     expect(await pointerStore(bucket, POINTER_KEY).kept(B)).toEqual({ ...B, replaces: A });
   });
 
-  it("removes a first pointer again when the home never ran it, and leaves a quiet release waiting", async () => {
+  it("leaves a release waiting while dogs work, saying it never cuts their work", async () => {
+    const key = `dev-code/test/${"c".repeat(64)}/current.json`;
+    const bucket = fakeBucket();
+    const lines: string[] = [];
+    const working = healthSequence({ pid: 7, bundlePrefix: null });
+    const waiting = await switchPointer({ open: opener(bucket, key), read: working, next: A, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: (line: string) => lines.push(line), ...quick() });
+    expect(waiting.switched).toBe(false);
+    expect(stored(bucket, key)).toEqual({ ...A, replaces: null });
+    expect(lines).toEqual([
+      "test-desk4 takes rel-aaaaaaaaaaaa (111111111111): it switches as soon as no dog is working, never cutting work already running; it replaces no pushed code",
+      "test-desk4 has not taken rel-aaaaaaaaaaaa (111111111111) after 1 min; it switches as soon as no dog is working, never cutting work already running, and pnpm release status shows when it runs",
+    ]);
+  });
+
+  it("removes a first pointer again when a release marked to hand over never ran, and leaves a quiet release waiting", async () => {
     const key = `dev-code/test/${"c".repeat(64)}/current.json`;
     const bucket = fakeBucket();
     const idle = healthSequence({ pid: 7, bundlePrefix: null });
-    await expect(switchPointer({ open: opener(bucket, key), read: idle, next: A, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: () => {}, ...quick() })).rejects.toThrow(/did not run rel-aaaaaaaaaaaa .* within 1 min .*the pointer is back on no pushed code/);
+    await expect(switchPointer({ open: opener(bucket, key), read: idle, next: { ...A, when: "hand-over" }, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: () => {}, ...quick() })).rejects.toThrow(/did not run rel-aaaaaaaaaaaa .* within 1 min .*the pointer is back on no pushed code/);
     expect(stored(bucket, key)).toBeNull();
     const quiet = { ...B, when: "away" };
     const waiting = await switchPointer({ open: opener(bucket, key), read: idle, next: quiet, seen: { pointer: null, etag: null }, limitMs: 60_000, name: "test-desk4", log: () => {}, ...quick() });
@@ -164,11 +179,29 @@ describe("switching and taking it back", () => {
     const back = await rollbackPointer({ open: opener(bucket, key), read, name: "test-desk4", personal: false, limitMs: 60_000, log: (line: string) => lines.push(line), ...quick() });
     expect(back.restored).toEqual(firstA);
     expect(stored(bucket, key)).toEqual(firstA);
-    expect(lines[0]).toBe("test-desk4 goes back to rel-aaaaaaaaaaaa (111111111111) from rel-bbbbbbbbbbbb (222222222222)");
+    expect(lines[0]).toBe("test-desk4 goes back to rel-aaaaaaaaaaaa (111111111111) from rel-bbbbbbbbbbbb (222222222222): it switches as soon as no dog is working, never cutting work already running");
     const none = await rollbackPointer({ open: opener(bucket, key), read, name: "test-desk4", personal: false, limitMs: 60_000, log: (line: string) => lines.push(line), ...quick() });
     expect(none.restored).toBeNull();
     expect(stored(bucket, key)).toBeNull();
     expect(lines.at(-1)).toContain("goes back to the code every test home shares");
+  });
+
+  it("rolls back as soon as no dog is working, or hands running turns over when told to", async () => {
+    const key = `dev-code/test/${"c".repeat(64)}/current.json`;
+    const bucket = fakeBucket();
+    await opener(bucket, key)((pointers) => pointers.write(A, { pointer: null, etag: null }));
+    const firstA = stored(bucket, key);
+    await opener(bucket, key)(async (pointers) => pointers.write(B, await pointers.read()));
+    const lines: string[] = [];
+    const working = healthSequence({ pid: 9, bundlePrefix: hashB.slice(0, 16) });
+    const waiting = await rollbackPointer({ open: opener(bucket, key), read: working, name: "test-desk4", personal: false, limitMs: 60_000, log: (line: string) => lines.push(line), ...quick() });
+    expect(waiting).toEqual({ restored: firstA, switched: false });
+    expect(lines.at(-1)).toContain("has not gone back to rel-aaaaaaaaaaaa (111111111111) after 1 min; it switches as soon as no dog is working");
+    const urgent = fakeBucket();
+    await opener(urgent, key)((pointers) => pointers.write(A, { pointer: null, etag: null }));
+    await opener(urgent, key)(async (pointers) => pointers.write(B, await pointers.read()));
+    await expect(rollbackPointer({ open: opener(urgent, key), read: working, name: "test-desk4", personal: false, limitMs: 60_000, handOver: true, log: () => {}, ...quick() })).rejects.toThrow(/has not gone back to rel-aaaaaaaaaaaa/);
+    expect(stored(urgent, key)).toMatchObject({ id: "rel-aaaaaaaaaaaa", when: "hand-over" });
   });
 
   it("refuses to roll back a pointer that does not say what it replaced", () => {
@@ -201,8 +234,10 @@ describe("what the home says it runs", () => {
     expect(statusLines({ name: "home", pointer: { ...B, when: "away", replaces: A }, seen: older }).slice(1)).toEqual([
       "  replaced: rel-aaaaaaaaaaaa (111111111111)",
       "home runs its image's own server, server pid 3",
-      "home has not taken rel-bbbbbbbbbbbb (222222222222, once its person is away) yet; it waits until its person has been away a while and no dog is working",
+      "home has not taken rel-bbbbbbbbbbbb (222222222222, once its person is away) yet; it switches once its person has been away a while and no dog is working",
     ]);
+    expect(statusLines({ name: "home", pointer: { ...B, replaces: A }, seen: older }).at(-1)).toBe("home has not taken rel-bbbbbbbbbbbb (222222222222) yet; it switches as soon as no dog is working, never cutting work already running");
+    expect(statusLines({ name: "home", pointer: { ...B, when: "hand-over", replaces: A }, seen: older }).at(-1)).toBe("home has not taken rel-bbbbbbbbbbbb (222222222222) yet; it switches once the turns already running finish, at most 5 min, then hands the rest over to start again");
   });
 
   it("states when the home has no health checks to run instead of passing them", () => {
@@ -214,6 +249,10 @@ describe("what the home says it runs", () => {
   it("reads commands and refuses unknown ones", () => {
     expect(parseArgs(["when-quiet", "--home", "test-desk4", "--state", "c".repeat(64), "--wait", "5"])).toMatchObject({ command: "when-quiet", home: "test-desk4", waitMs: 300_000 });
     expect(parseArgs(["ship"])).toMatch(/not a release command/);
+    expect(parseArgs(["now", "--hand-over"])).toMatchObject({ command: "now", handOver: true });
+    expect(parseArgs(["rollback", "--hand-over"])).toMatchObject({ command: "rollback", handOver: true });
+    expect(parseArgs(["now"])).toMatchObject({ handOver: false });
+    expect(parseArgs(["when-quiet", "--hand-over"])).toMatch(/--hand-over goes with now or rollback, not when-quiet/);
     expect(parseArgs(["now", "--home", "test-desk4", "--session", "x"])).toMatch(/not both/);
   });
 });

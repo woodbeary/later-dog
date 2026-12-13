@@ -42,11 +42,17 @@ function recentRuns(database: DatabaseSync, threadId: string): NativeRun[] {
   return rows.map(row => JSON.parse(row.json) as NativeRun);
 }
 
-function actorItems(database: DatabaseSync, runId: string, actorId: string): { recent: NativeActivity[]; failures: number } {
-  const recent = (database.prepare("SELECT json FROM native_run_items WHERE run_id = ? AND json_extract(json, '$.actorId') = ? ORDER BY sequence DESC LIMIT ?")
-    .all(runId, actorId, ITEMS_READ) as Array<{ json: string }>).map(row => JSON.parse(row.json) as NativeActivity);
-  const failed = database.prepare("SELECT COUNT(*) AS count FROM native_run_items WHERE run_id = ? AND json_extract(json, '$.actorId') = ? AND json_extract(json, '$.state') = 'failed'")
-    .get(runId, actorId) as { count: number };
+function sameHelper(run: NativeRun, actor: NativeActor): NativeActor[] {
+  if (actor.nativeId === undefined) return [actor];
+  return run.actors.filter(other => other.id === actor.id || other.nativeId === actor.nativeId);
+}
+
+function actorItems(database: DatabaseSync, runId: string, actorIds: readonly string[]): { recent: NativeActivity[]; failures: number } {
+  const marks = actorIds.map(() => "?").join(", ");
+  const recent = (database.prepare(`SELECT json FROM native_run_items WHERE run_id = ? AND json_extract(json, '$.actorId') IN (${marks}) ORDER BY sequence DESC LIMIT ?`)
+    .all(runId, ...actorIds, ITEMS_READ) as Array<{ json: string }>).map(row => JSON.parse(row.json) as NativeActivity);
+  const failed = database.prepare(`SELECT COUNT(*) AS count FROM native_run_items WHERE run_id = ? AND json_extract(json, '$.actorId') IN (${marks}) AND json_extract(json, '$.state') = 'failed'`)
+    .get(runId, ...actorIds) as { count: number };
   return { recent, failures: failed.count };
 }
 
@@ -56,7 +62,8 @@ function stepOf(activity: NativeActivity): string {
 }
 
 function view(database: DatabaseSync, run: NativeRun, actor: NativeActor): HelperView {
-  const { recent, failures } = actorItems(database, run.id, actor.id);
+  const records = sameHelper(run, actor);
+  const { recent, failures } = actorItems(database, run.id, records.map(record => record.id));
   const note = recent.find(item => item.kind === "message" && item.text?.trim());
   const step = recent.find(item => item.kind === "tool" || item.kind === "search");
   const latestNote = flat(note?.text ?? actor.summary ?? actor.activity, NOTE_CHARS);
@@ -70,7 +77,7 @@ function view(database: DatabaseSync, run: NativeRun, actor: NativeActor): Helpe
     background: actor.background === true,
     startedAt: actor.startedAt,
     ...(actor.endedAt !== undefined ? { endedAt: actor.endedAt } : {}),
-    lastActivityAt: Math.max(actor.lastActivityAt ?? 0, actor.startedAt),
+    lastActivityAt: Math.max(actor.startedAt, ...records.map(record => record.lastActivityAt ?? 0)),
     ...(latestNote ? { latestNote } : {}),
     ...(step ? { lastStep: stepOf(step) } : {}),
     failures,

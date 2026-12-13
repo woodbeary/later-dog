@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { list } from "tar";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
-import { archiveProblems, packServer, bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
+import { archiveProblems, packServer, bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, runsThisCode, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
 
 describe("pushing server code to test homes", () => {
   it("writes only to the test bucket, under the keys test homes read", () => {
@@ -46,6 +46,26 @@ describe("pushing server code from later.dog Dev to the person's own home", () =
     expect(source).not.toMatch(/waitUntilIdle|busyNow|api\/bots/);
     expect(publishBody.indexOf("POINTER_KEY")).toBeGreaterThan(-1);
     expect(publishBody).not.toMatch(/\b(?:wait\w*|idle|busy)/i);
+  });
+
+  it("leaves a home alone when it already runs the server and shared code this checkout has", async () => {
+    const release = { hash: "a".repeat(64), label: "main 72c6988da a change", at: "2026-12-13T00:27:50.000Z", commit: "7".repeat(40), id: "rel-777777777777" };
+    const asked: string[] = [];
+    const same = { changedSince: async (commit: string) => { asked.push(commit); return false; }, edited: async () => false };
+    expect(await runsThisCode(release, same)).toBe(true);
+    expect(asked).toEqual([release.commit]);
+    expect(await runsThisCode(release, { ...same, edited: async () => true })).toBe(false);
+    expect(await runsThisCode(release, { ...same, changedSince: async () => true })).toBe(false);
+    expect(await runsThisCode({ ...release, label: "72c6988da+local" }, same)).toBe(false);
+    expect(await runsThisCode({ hash: "b".repeat(64), label: "startup fix" }, same)).toBe(false);
+    expect(await runsThisCode(null, same)).toBe(false);
+  });
+
+  it("checks that a save changes the home's code only when watching, so a push asked for by name always goes", () => {
+    const source = readFileSync(new URL("./dev-home.mjs", import.meta.url), "utf8");
+    const watchBody = source.slice(source.indexOf("function watchAndPush"), source.indexOf("async function main"));
+    expect(watchBody).toContain("publish({ account, sessionFile, onlyNewCode: true })");
+    expect(source.slice(source.indexOf("export async function push("), source.indexOf("export async function off"))).not.toContain("onlyNewCode");
   });
 
   it("pushes to a real home only from a checkout that holds the code the home runs", async () => {

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
+import { DEV_CODE_HAND_OVER_MS, HANDS_OVER, switchRule } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { bucketFor, HOME_BUCKET, holdsLiveCode, packServer, POINTER_KEY, READY_TIMEOUT_MS, readSessionFile, uploadBundle } from "./dev-home.mjs";
 import { describePointer, pointerStore } from "./home-pointer.mjs";
@@ -27,7 +27,7 @@ const COMMANDS = new Set(["now", "when-quiet", "status", "rollback"]);
 
 export const USAGE = `usage: pnpm release <now|when-quiet|status|rollback> [options]
 
-  now          build origin/main in a clean checkout and switch the home once running turns finish
+  now          build origin/main in a clean checkout and switch the home as soon as no dog is working, never cutting work already running
   when-quiet   the same, switching only once its person has been away a while and no dog is working
   status       which release the pointer names and which one the home runs
   rollback     put back the release the current one replaced
@@ -37,7 +37,8 @@ export const USAGE = `usage: pnpm release <now|when-quiet|status|rollback> [opti
   --home test-<name> a test home signed in under LATERDOG_TEST_HOME_DIR
   --state <id>       a test home's 64-hex state id: its release goes on its own pointer
   --wait <minutes>   how long to wait for the switch
-  --over-local       release over code saved from a checkout with edits in no commit`;
+  --over-local       release over code saved from a checkout with edits in no commit
+  --hand-over        with now or rollback: switch once running turns finish, at most ${DEV_CODE_HAND_OVER_MS / 60_000} min, then hand the rest over to start again (a fix that cannot wait)`;
 
 export function releaseId(commit) {
   return `rel-${commit.slice(0, 12)}`;
@@ -48,7 +49,7 @@ export function releaseLabel(commit, subject, onMain) {
 }
 
 export function releasePointer({ hash, commit, label, when, at = new Date() }) {
-  return { hash, label, at: at.toISOString(), commit, id: releaseId(commit), ...(when === "away" ? { when: "away" } : {}) };
+  return { hash, label, at: at.toISOString(), commit, id: releaseId(commit), ...(switchRule(when) ? { when } : {}) };
 }
 
 export function pointerKeyFor(url, state) {
@@ -60,10 +61,11 @@ export function pointerKeyFor(url, state) {
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (!COMMANDS.has(command)) return `${command ? `${command} is not a release command` : "name a release command"}\n\n${USAGE}`;
-  const options = { command, commit: null, session: null, home: null, state: null, waitMs: null, overLocal: false };
+  const options = { command, commit: null, session: null, home: null, state: null, waitMs: null, overLocal: false, handOver: false };
   while (rest.length) {
     const flag = rest.shift();
     if (flag === "--over-local") { options.overLocal = true; continue; }
+    if (flag === "--hand-over") { options.handOver = true; continue; }
     const value = rest.shift();
     if (value === undefined || value.startsWith("--")) return `${flag} needs a value`;
     if (flag === "--commit") options.commit = value;
@@ -74,6 +76,7 @@ export function parseArgs(argv) {
     else return `${flag} ${value} is not an option\n\n${USAGE}`;
   }
   if (options.home && options.session) return "choose --home or --session, not both";
+  if (options.handOver && command !== "now" && command !== "rollback") return `--hand-over goes with now or rollback, not ${command}`;
   return options;
 }
 
@@ -123,10 +126,16 @@ export function statusLines({ name, pointer, seen }) {
   ];
   if (!pointer || !seen) return lines;
   const taken = seen.bundlePrefix === pointer.hash.slice(0, 16);
-  lines.push(taken ? `${name} runs what the pointer names` : `${name} has not taken ${describePointer(pointer)} yet${pointer.when === "away" ? "; it waits until its person has been away a while and no dog is working" : ""}`);
+  lines.push(taken ? `${name} runs what the pointer names` : `${name} has not taken ${describePointer(pointer)} yet; it ${switchesWhen(pointer)}`);
   return lines;
 }
 
+
+export function switchesWhen(pointer) {
+  if (pointer.when === "away") return "switches once its person has been away a while and no dog is working";
+  if (pointer.when === HANDS_OVER) return `switches once the turns already running finish, at most ${minutes(DEV_CODE_HAND_OVER_MS)}, then hands the rest over to start again`;
+  return "switches as soon as no dog is working, never cutting work already running";
+}
 
 export function checksOutcome({ code, stdout, stderr }) {
   if (code === 0) return { ok: true, text: stdout.trim() };
@@ -203,14 +212,14 @@ export async function switchPointer({ open, read, next, seen, upload = async () 
     return pointers.write(next, seen);
   });
   const since = (timing.now ?? Date.now)();
-  log(`${name} takes ${describePointer(next)} ${next.when === "away" ? "once its person has been away a while and no dog is working" : `once the turns already running finish, at most ${minutes(DEV_CODE_HAND_OVER_MS)}`}; it replaces ${describePointer(seen.pointer)}`);
+  log(`${name} takes ${describePointer(next)}: it ${switchesWhen(next)}; it replaces ${describePointer(seen.pointer)}`);
   const outcome = await awaitSwitch({ read, before, hash: next.hash, since, limitMs, ...timing });
   if (outcome.outcome === "running") {
     log(`${name} ${runsLine(outcome.seen)}, ${Math.round(((timing.now ?? Date.now)() - since) / 1000)} s after the switch was written`);
     return { switched: true, seen: outcome.seen };
   }
-  if (outcome.outcome === "not-yet" && next.when === "away") {
-    log(`${name} has not taken ${describePointer(next)} after ${minutes(limitMs)}; it still waits for its person to be away, and pnpm release status shows when it runs`);
+  if (outcome.outcome === "not-yet" && next.when !== HANDS_OVER) {
+    log(`${name} has not taken ${describePointer(next)} after ${minutes(limitMs)}; it ${switchesWhen(next)}, and pnpm release status shows when it runs`);
     return { switched: false, seen: outcome.seen };
   }
   await open((pointers) => seen.pointer ? pointers.write(seen.pointer, written, { replaces: seen.pointer.replaces }) : pointers.remove(written));
@@ -257,7 +266,7 @@ export async function release({ when, commitRef, target, waitMs, overLocal, log 
   return { changed: true, switched: true, id };
 }
 
-export async function rollbackPointer({ open, read, name, personal, limitMs, log, ...timing }) {
+export async function rollbackPointer({ open, read, name, personal, limitMs, handOver = false, log, ...timing }) {
   const before = await read();
   const { seen, restored } = await open(async (pointers) => {
     const seen = await pointers.read();
@@ -266,7 +275,8 @@ export async function rollbackPointer({ open, read, name, personal, limitMs, log
       await pointers.remove(seen);
       return { seen, restored: null };
     }
-    const restored = (await pointers.kept(plan.restore)) ?? plan.restore;
+    const kept = (await pointers.kept(plan.restore)) ?? plan.restore;
+    const restored = handOver ? { ...kept, when: HANDS_OVER } : kept;
     await pointers.write(restored, seen, { replaces: restored.replaces });
     return { seen, restored };
   });
@@ -274,11 +284,15 @@ export async function rollbackPointer({ open, read, name, personal, limitMs, log
     log(`removed the pointer to ${describePointer(seen.pointer)}; ${personal ? `${name} keeps what it runs until it restarts, then runs its image's server` : `${name} goes back to the code every test home shares`}`);
     return { restored: null };
   }
-  log(`${name} goes back to ${describePointer(restored)} from ${describePointer(seen.pointer)}`);
+  log(`${name} goes back to ${describePointer(restored)} from ${describePointer(seen.pointer)}: it ${switchesWhen(restored)}`);
   const outcome = await awaitSwitch({ read, before, hash: restored.hash, since: (timing.now ?? Date.now)(), limitMs, ...timing });
-  if (outcome.outcome !== "running") throw new Error(`${name} ${runsLine(outcome.seen)} and has not gone back to ${describePointer(restored)}; pnpm release status shows when it does`);
+  if (outcome.outcome !== "running" && (handOver || outcome.outcome === "fell-back")) throw new Error(`${name} ${runsLine(outcome.seen)} and has not gone back to ${describePointer(restored)}; pnpm release status shows when it does`);
+  if (outcome.outcome !== "running") {
+    log(`${name} ${runsLine(outcome.seen)} and has not gone back to ${describePointer(restored)} after ${minutes(limitMs)}; it ${switchesWhen(restored)}, and pnpm release status shows when it does`);
+    return { restored, switched: false };
+  }
   log(`${name} ${runsLine(outcome.seen)}`);
-  return { restored };
+  return { restored, switched: true };
 }
 
 export async function status({ target, log }) {
@@ -297,8 +311,8 @@ async function main() {
   const target = targetFrom(options);
   const log = (line) => process.stdout.write(`release: ${line}\n`);
   if (options.command === "status") return status({ target, log });
-  if (options.command === "rollback") return rollbackPointer({ open: openPointer(target), read: () => readHealth(target.home), name: target.name, personal: target.bucket === HOME_BUCKET, limitMs: options.waitMs ?? READY_TIMEOUT_MS, log });
-  return release({ when: options.command === "when-quiet" ? "away" : "now", commitRef: options.commit, target, waitMs: options.waitMs, overLocal: options.overLocal, log });
+  if (options.command === "rollback") return rollbackPointer({ open: openPointer(target), read: () => readHealth(target.home), name: target.name, personal: target.bucket === HOME_BUCKET, limitMs: options.waitMs ?? READY_TIMEOUT_MS, handOver: options.handOver, log });
+  return release({ when: options.command === "when-quiet" ? "away" : options.handOver ? HANDS_OVER : "now", commitRef: options.commit, target, waitMs: options.waitMs, overLocal: options.overLocal, log });
 }
 
 if (import.meta.main) {
