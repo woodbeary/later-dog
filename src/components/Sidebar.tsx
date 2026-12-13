@@ -1,3 +1,4 @@
+import { useSteadyFacts } from "@/hooks/use-steady";
 import { cloudWakeupOf, wakeupLine } from "@/lib/cloud-tasks";
 import { OrganizationIdentity } from "./OrganizationIdentity";
 import { approvalAction, approvalCardOutcome } from "./ApprovalCard";
@@ -825,7 +826,7 @@ function useVisibleMessages(bot: Bot): Message[] {
 
 export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, mascotMotion, pendingQueued, dispatch, onMenu, onPinDrop }: BotRowProps & { onPinDrop?: (draggedId: string, targetId: string) => void }) {
   const visible = useVisibleMessages(bot);
-  const facts = dogRowFacts(bot, pendingQueued);
+  const facts = useSteadyFacts(dogRowFacts(bot, pendingQueued));
   const { working, unread } = facts;
   const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, [], false);
@@ -952,7 +953,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
       : "min-h-[52px] gap-3 px-2.5 py-2",
     selected ? "bg-card" : "hover:bg-card",
   );
-  const facts = dogRowFacts(bot, pendingQueued);
+  const facts = useSteadyFacts(dogRowFacts(bot, pendingQueued));
   const { working, unread } = facts;
   const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, instances, showToolCalls);

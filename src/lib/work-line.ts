@@ -76,6 +76,10 @@ function heldBySideJobs(run: NativeRun | undefined, sideJobs: number): boolean {
   return run.actors.find(actor => actor.kind === "parent")?.state === "waiting";
 }
 
+export function workingLine({ sideJobs, turnStartedAt, now }: Pick<WorkLineInput, "sideJobs" | "turnStartedAt" | "now">): WorkLine {
+  return { kind: "step", stepId: null, phrase: BUSY_WORDS.working, age: turnStartedAt == null ? null : ageWords(now - turnStartedAt), sideJobs: sideJobs > 0 ? sideJobsWords(sideJobs) : null };
+}
+
 export const SENT_LINE: WorkLine = { kind: "step", stepId: null, phrase: LINE_WORDS.thinking, age: null, sideJobs: null };
 
 export function workLine(input: WorkLineInput): WorkLine | null {

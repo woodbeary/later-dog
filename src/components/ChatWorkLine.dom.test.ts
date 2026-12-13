@@ -8,6 +8,7 @@ import type { LiveStep } from "../../shared/step-words";
 import { ChatWorkLine } from "./TurnPresence";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { forgetNativeRuns, receiveNativeRun } from "@/lib/native-runs-state";
+import { STEADY_LINE } from "@/lib/steady-line";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -137,7 +138,7 @@ it("says the running helper's note while the dog is busy with no step of its own
   expect(host.querySelector("[data-work-line]")?.textContent).toBe("Helper: Reading the deploy logs");
 });
 
-it("types its reply with its face and says so as soon as the home reports it writing back, and thinks again once it stops", () => {
+it("types its reply with its face and says so as soon as the home reports it writing back, and thinks again once the words have stood a moment", () => {
   const face = () => host.querySelector("[data-work-line] svg");
   receiveNativeRun(run({ currentActivity: undefined }));
   const replying: LiveStep = { id: "reply:jt:5", kind: "replying", startedAt: 5, lastActivityAt: 5 };
@@ -146,7 +147,44 @@ it("types its reply with its face and says so as soon as the home reports it wri
   expect(host.querySelector("[data-work-line-phrase]")?.textContent).toBe("Typing");
   expect(host.querySelector("[data-work-line-phrase]")?.className).not.toBe("sr-only");
   draw({ face: "thinking", bot: { ...bot, step: null } as unknown as Bot });
+  expect(face()?.getAttribute("data-mood")).toBe("reply");
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.holdMs); });
   expect(face()?.getAttribute("data-mood")).toBe("think");
+});
+
+it("holds still while the dog switches steps quickly: one Working line with its side jobs, and a face that stops acting out each step", () => {
+  const face = () => host.querySelector("[data-work-line] svg");
+  const line = () => host.querySelector("[data-work-line]")?.textContent;
+  const actors: NativeRun["actors"] = [
+    { id: "parent", kind: "parent", label: "Juniper", state: "running", startedAt: 0 },
+    { id: "bg1", parentId: "parent", kind: "subagent", label: "Check the rates", state: "running", startedAt: 0, background: true },
+    { id: "bg2", parentId: "parent", kind: "subagent", label: "Check the terms", state: "running", startedAt: 0, background: true },
+  ];
+  const step = (revision: number, activity: NativeRun["currentActivity"]) => {
+    receiveNativeRun(run({ revision, actors, currentActivity: activity }));
+    draw({ face: "working" });
+  };
+  const fetch = (id: string): NativeRun["currentActivity"] => ({ id, actorId: "parent", kind: "search", label: "WebFetch: https://example.com", state: "running", startedAt: Date.now() });
+  step(1, fetch("f1"));
+  expect(line()).toBe("Reading a web page · 2 side jobs");
+  const moods = new Set<string | null | undefined>();
+  for (const [index, activity] of [undefined, fetch("f2"), undefined, fetch("f3"), undefined, fetch("f4")].entries()) {
+    act(() => { vi.advanceTimersByTime(1_000); });
+    step(index + 2, activity);
+    moods.add(face()?.getAttribute("data-mood"));
+  }
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.holdMs); });
+  expect(line()).toBe("Working · 2 side jobs");
+  const settled = face()?.getAttribute("data-mood");
+  for (const [index, activity] of [undefined, fetch("f5"), undefined].entries()) {
+    act(() => { vi.advanceTimersByTime(2_000); });
+    step(index + 8, activity);
+    expect(line()).toBe("Working · 2 side jobs");
+    expect(face()?.getAttribute("data-mood")).toBe(settled);
+  }
+  expect(moods.size).toBeLessThanOrEqual(2);
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.longStepMs); });
+  expect(line()).toBe("Thinking · 2 side jobs");
 });
 
 it("keeps the words beside a photo, which cannot act the thinking out", () => {

@@ -18,7 +18,9 @@ import type { MascotBodyId } from "../../shared/mascot-bodies";
 import type { Bot } from "@/state/store";
 import { BotAvatar } from "./Avatar";
 import { openWorkPanel } from "@/lib/work-panel";
-import { helperNoteNow, ofThisTurn, sideJobCount, workLine, workLineFace } from "@/lib/work-line";
+import { helperNoteNow, ofThisTurn, sideJobCount, workingLine, workLine, workLineFace } from "@/lib/work-line";
+import { WORK_RULES } from "@/lib/steady-line";
+import { useSteady } from "@/hooks/use-steady";
 import { stepNow, type LiveStep } from "../../shared/step-words";
 
 export function TurnPresence({
@@ -156,10 +158,12 @@ export function ChatWorkLine({ bot, working, sent = false, onOpenDog, fallback =
   const step = stepNow(run, homeStep);
   const turnStartedAt = bot.turnStartedAt ?? null;
   const now = useMinuteClock(working ? step?.startedAt ?? turnStartedAt : null);
-  const line = workLine({ working, sent, run, step: homeStep, work: bot.work, sideJobs: sideJobCount(run, bot.work), helperNote: helperNoteNow(ownRuns), turnStartedAt, now });
-  if (!line) return null;
+  const sideJobs = sideJobCount(run, bot.work);
+  const raw = workLine({ working, sent, run, step: homeStep, work: bot.work, sideJobs, helperNote: helperNoteNow(ownRuns), turnStartedAt, now });
+  const shown = useSteady(WORK_RULES, raw ? { line: raw, look: workLineFace(raw, bot.work, mood, step) } : null, { line: workingLine({ sideJobs, turnStartedAt, now }), look: { state: mood, doing: null } });
+  if (!shown) return null;
+  const { line, look } = shown;
   const threadId = bot.threadId;
-  const look = workLineFace(line, bot.work, mood, step);
   const face = <span aria-hidden="true" className="flex size-5 shrink-0"><BotAvatar bot={bot} state={look.state} doing={look.doing} size={20} label="" /></span>;
   if (line.kind === "helpers" && line.needsYou && line.open) {
     const open = line.open;
