@@ -102,7 +102,8 @@ describe("the guidance every dog gets", () => {
     expect(PLAN_PROMPT).not.toMatch(/TodoWrite|update_plan/);
     expect(DECIDE_DONT_ASK).toMatch(/Make engineering choices yourself with current best practice/);
     expect(DECIDE_DONT_ASK).toMatch(/a secret, a tap on their device, money, or a preference/);
-    expect(EVIDENCE_FIRST).toMatch(/this chat and its files, your memory and past chats .*, connected apps, the web, the signed-in browser, your computer/);
+    expect(EVIDENCE_FIRST).toMatch(/this chat and its files, your memory and your own past chats .*, connected apps, the web, the signed-in browser, your computer/);
+    expect(EVIDENCE_FIRST).not.toContain("other dogs' chats");
     expect(EVIDENCE_FIRST).toMatch(/ask the person last/);
     expect(EVIDENCE_FIRST).toMatch(/When a connected app needs signing in, ask for that sign-in; never use the browser or your computer to reach the same account around it\.$/);
     expect(CHECK_WORK).toMatch(/look at visual work yourself at its real size before you show it/);

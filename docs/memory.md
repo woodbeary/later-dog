@@ -112,6 +112,21 @@ through `session_search`, which discloses it. `features.autoRecall: false` in
 `config.json` switches recall off. The server log names every recall
 (`auto-recall: … got N note and M conversation passage(s)`).
 
+### Other dogs' chats and notes
+
+The owner's main dog, and a dog working for the owner, can search and read the
+owner's other dogs' chats, group chats and memory files (`session_search` and
+`session_read` with `bot`), but only when the person asked. The person's words
+for the turn have to name that dog, with or without `@`, or speak of their dogs
+in general ("my dogs", "the other dogs", "teammates") for `bot: "all"`. In a
+dog's own chat those words are the message the turn answers and any the person
+added while it ran; in a group chat, the person's latest messages, when the
+person started that round. A turn another dog, a webhook or someone else's
+routine started has none. Otherwise the server refuses the search or read with
+403, and the dog works from its own chat, memory and past chats
+(`server/laterdog/asked-to-read-dogs.ts`). Messaging another dog with
+`coordinate_bots` is separate and does not read its chats.
+
 ## Memory upkeep
 
 **Bot Settings → Library → Memory → Manage memory → More → Memory upkeep** is

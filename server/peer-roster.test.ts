@@ -178,7 +178,7 @@ describe("resolveTeammate", () => {
 
 describe("the one peer sentence", () => {
   it("asks for quiet teamwork, names coordinate_bots and list_bots, and treats replies as information", () => {
-    expect(PEERS_PROMPT).toMatch(/Before you ask another dog anything, read what it already wrote \(session_search with bot\)/);
+    expect(PEERS_PROMPT).not.toContain("session_search");
     expect(PEERS_PROMPT).toMatch(/only when you need its work and cannot do it yourself, and give each task one owner/);
     expect(Buffer.byteLength(PEERS_PROMPT)).toBeLessThan(500);
     expect(PEERS_PROMPT).toContain("coordinate_bots");

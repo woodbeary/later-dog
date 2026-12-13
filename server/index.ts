@@ -536,6 +536,7 @@ import {
   safeRecallText,
   type RecallDog,
 } from "./laterdog/cross-dog-recall.ts";
+import { askedToRead, personWordsSince, roomRoundWords, UNASKED_CROSS_DOG_READ } from "./laterdog/asked-to-read-dogs.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, syncMemoryIndex, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive, type FolderWait } from "./laterdog/mounted-folder-gate.ts";
 import { coldStart } from "./laterdog/cold-start-glance.ts";
@@ -5865,6 +5866,12 @@ function coordinatorHolds(node: RoomHandoff): (child: RoomHandoff) => boolean {
 
 function crossDogRecallAllowed(from: BotRecord, threadId: string): boolean {
   return mayRecallAcrossDogs({ main: store.mainBotId() === from.id, ownerWork: ownerWorkThread(threadId), guestDriven: cloudGuestDriven(threadId) });
+}
+
+function crossDogReadAsked(capability: Pick<InternalCapability, "threadId" | "generation">, dogs: readonly BotRecord[] | "all"): boolean {
+  const path = store.activePath(capability.threadId);
+  const words = store.groupByThread(capability.threadId) ? roomRoundWords(path) : personWordsSince(path, macRequestMessageId(capability));
+  return askedToRead(words, dogs);
 }
 
 function recallTargets(asked: string, dogs: BotRecord[]): BotRecord[] | string {
@@ -17702,6 +17709,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (typeof picked === "string") return json(res, 404, { error: picked });
           if (!(picked.length === 1 && picked[0]!.id === from.id)) {
             if (!crossDogRecallAllowed(from, fromThreadId)) return json(res, 403, { error: CROSS_DOG_REFUSAL });
+            if (!crossDogReadAsked(internalCapability, askedBot.toLowerCase() === ALL_DOGS ? "all" : picked.filter((dog) => dog.id !== from.id))) {
+              return json(res, 403, { error: UNASKED_CROSS_DOG_READ });
+            }
             const chats = crossDogChats(dogs.map(recallDog), store.groups, new Set(picked.map((dog) => dog.id)));
             const memoryDogs = scope === "conversations" || !q ? [] : picked.filter((dog) => dog.memoryEnabled !== false);
             if (!mountedFoldersActive()) for (const dog of memoryDogs) syncMemoryIndex(dog.id);
@@ -17776,6 +17786,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (picked.length !== 1) return json(res, 400, { error: "Name one dog with bot to read its memory file." });
           const owner = picked[0]!;
           if (owner.id !== from.id && !crossDogRecallAllowed(from, fromThreadId)) return json(res, 403, { error: CROSS_DOG_REFUSAL });
+          if (owner.id !== from.id && !crossDogReadAsked(internalCapability, [owner])) return json(res, 403, { error: UNASKED_CROSS_DOG_READ });
           const text = await readMemoryFiles(owner.id, () => readRecallMemoryFile(owner.id, file));
           if (text === null) return json(res, 404, { error: `${owner.id === from.id ? "You have" : `${owner.name} has`} no memory file ${file}.` });
           return json(res, 200, {
@@ -17800,6 +17811,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             ? store.messagesFor(threadId).find((candidate) => candidate.id === messageId)
             : undefined;
           if (!chat || !row) return json(res, 404, { error: "no such message in the owner's dogs' chats" });
+          if (!chat.dogIds.includes(from.id) && !crossDogReadAsked(internalCapability, dogs.filter((dog) => chat.dogIds.includes(dog.id)))) {
+            return json(res, 403, { error: UNASKED_CROSS_DOG_READ });
+          }
           const text = safeRecallText(row);
           if (store.groupByThread(fromThreadId) && threadId !== fromThreadId) discloseRecall(from, fromThreadId, [threadId]);
           return json(res, 200, {

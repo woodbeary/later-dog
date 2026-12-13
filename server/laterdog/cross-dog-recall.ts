@@ -3,8 +3,8 @@ import type { SecretRequestCardData } from "../../shared/wire.ts";
 import type { SecureFormCardData } from "../../shared/secure-form.ts";
 
 export const CROSS_DOG_RECALL_PROMPT =
-  " When you work for the owner, session_search with bot (another dog's name or id, or \"all\") also searches the owner's other dogs' chats, group chats and memory files, and session_read reads any message or memory file a hit names." +
-  " To learn what another dog did, said or decided, search its chats there instead of asking it.";
+  " Look at another of the owner's dogs' chats or notes only when the person's message asks you to, by naming that dog or asking about their dogs; later.dog refuses it otherwise." +
+  " Then session_search with bot (that dog's name or id, or \"all\" when they ask about their dogs in general) searches its chats, group chats and memory files, and session_read reads a message or memory file a hit names.";
 
 export const ALL_DOGS = "all";
 
@@ -25,6 +25,7 @@ export interface RecallRoom {
 
 export interface RecallChat {
   dogId?: string;
+  dogIds: readonly string[];
   dog: string;
   chat: string;
   room?: string;
@@ -42,9 +43,9 @@ export function crossDogChats(dogs: readonly RecallDog[], rooms: readonly Recall
   const chats = new Map<string, RecallChat>();
   for (const dog of dogs) {
     if (!targetIds.has(dog.id)) continue;
-    chats.set(dog.threadId, { dogId: dog.id, dog: dog.name, chat: "main chat" });
+    chats.set(dog.threadId, { dogId: dog.id, dogIds: [dog.id], dog: dog.name, chat: "main chat" });
     for (const task of dog.tasks ?? []) {
-      if (task.threadId !== dog.threadId) chats.set(task.threadId, { dogId: dog.id, dog: dog.name, chat: `task "${task.title}"` });
+      if (task.threadId !== dog.threadId) chats.set(task.threadId, { dogId: dog.id, dogIds: [dog.id], dog: dog.name, chat: `task "${task.title}"` });
     }
   }
   const names = new Map(dogs.map((dog) => [dog.id, dog.name]));
@@ -52,9 +53,9 @@ export function crossDogChats(dogs: readonly RecallDog[], rooms: readonly Recall
     const members = room.memberIds.filter((id) => targetIds.has(id));
     if (!members.length) continue;
     const dog = members.map((id) => names.get(id)).filter(Boolean).join(", ") || "group chat";
-    chats.set(room.threadId, { dog, chat: `group chat "${room.name}"`, room: room.name });
+    chats.set(room.threadId, { dogIds: members, dog, chat: `group chat "${room.name}"`, room: room.name });
     for (const task of room.tasks ?? []) {
-      chats.set(task.threadId, { dog, chat: `group chat "${room.name}", task "${task.title}"`, room: room.name });
+      chats.set(task.threadId, { dogIds: members, dog, chat: `group chat "${room.name}", task "${task.title}"`, room: room.name });
     }
   }
   return chats;

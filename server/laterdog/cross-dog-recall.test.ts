@@ -21,13 +21,14 @@ describe("cross-dog recall", () => {
 
   it("labels each chat by dog and chat, with group chats under their members", () => {
     const all = crossDogChats(dogs, rooms, new Set(["clover", "patch", "pane"]));
-    expect(all.get("t-clover")).toEqual({ dogId: "clover", dog: "Clover", chat: "main chat" });
-    expect(all.get("t-clover-2")).toEqual({ dogId: "clover", dog: "Clover", chat: 'task "Site audit"' });
-    expect(all.get("t-room")).toEqual({ dog: "Patch, Pane", chat: 'group chat "Ship room"', room: "Ship room" });
+    expect(all.get("t-clover")).toEqual({ dogId: "clover", dogIds: ["clover"], dog: "Clover", chat: "main chat" });
+    expect(all.get("t-clover-2")).toEqual({ dogId: "clover", dogIds: ["clover"], dog: "Clover", chat: 'task "Site audit"' });
+    expect(all.get("t-room")).toEqual({ dogIds: ["patch", "pane"], dog: "Patch, Pane", chat: 'group chat "Ship room"', room: "Ship room" });
     expect(all.get("t-room-2")?.chat).toBe('group chat "Ship room", task "v0.4"');
     const patchOnly = crossDogChats(dogs, rooms, new Set(["patch"]));
     expect([...patchOnly.keys()].sort()).toEqual(["t-patch", "t-patch-2", "t-room", "t-room-2"]);
     expect(patchOnly.get("t-room")?.dog).toBe("Patch");
+    expect(patchOnly.get("t-room-2")?.dogIds).toEqual(["patch"]);
   });
 
   it("shows secure forms and key requests by title only, and masks keys in text", () => {

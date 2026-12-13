@@ -11247,7 +11247,7 @@ describe("bot memory API", () => {
     }
   });
 
-  it("session_search recalls the bot's own earlier task from a later one, and other dogs' chats and memory only when asked", async () => {
+  it("session_search recalls the bot's own earlier task from a later one, and other dogs' chats and memory only when the person asked", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     const other = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -11267,7 +11267,8 @@ describe("bot memory API", () => {
         mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } };
       }>(fakeClaudeDump);
       expect(dump.systemPrompt ?? "").toContain("session_search");
-      expect(dump.systemPrompt ?? "").toContain("search its chats there instead of asking it");
+      expect(dump.systemPrompt ?? "").toContain("only when the person's message asks you to");
+      expect(dump.systemPrompt ?? "").not.toContain("instead of asking it");
       await api("POST", `/api/bots/${bot.id}/interrupt`);
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots?messages=0")).body;
@@ -11311,20 +11312,22 @@ describe("bot memory API", () => {
         role: "user",
         text: "The site audit found three broken links on the pricing page",
       });
-      const crossRead = await read(other.threadId, theirs.hits[0]!.messageId);
-      expect(crossRead.status).toBe(200);
-      expect(await crossRead.json()).toMatchObject({ cross: true, bot: other.name, chat: "main chat", text: "my own audit found broken links as well" });
-
-      const searchAs = async (params: Record<string, string>) =>
+      const searchAs = async (params: Record<string, string>, token?: string) =>
         fetch(
           `${BASE}/api/internal/session-search?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: laterThreadId, ...params })}`,
-          { headers: { authorization: `Bearer ${await mintTestCapability(BASE, bot.id, laterThreadId)}` } },
+          { headers: { authorization: `Bearer ${token ?? await mintTestCapability(BASE, bot.id, laterThreadId)}` } },
         );
-      const acrossOne = (await (await searchAs({ q: "audit broken links", bot: other.name })).json()) as { cross: boolean; hits: Array<Record<string, unknown>> };
-      expect(acrossOne.cross).toBe(true);
-      expect(acrossOne.hits.map((hit) => [hit.threadId, hit.bot, hit.chat])).toEqual([[other.threadId, other.name, "main chat"]]);
-      const acrossAll = (await (await searchAs({ q: "audit broken links", bot: "all" })).json()) as { hits: Array<Record<string, unknown>> };
-      expect(acrossAll.hits.map((hit) => hit.threadId).sort()).toEqual([firstThreadId, other.threadId].sort());
+      const readAs = async (params: Record<string, string>, token?: string) =>
+        fetch(
+          `${BASE}/api/internal/session-read?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: laterThreadId, ...params })}`,
+          { headers: { authorization: `Bearer ${token ?? await mintTestCapability(BASE, bot.id, laterThreadId)}` } },
+        );
+
+      const unasked = await read(other.threadId, theirs.hits[0]!.messageId);
+      expect(unasked.status).toBe(403);
+      expect(((await unasked.json()) as { error: string }).error).toContain("The person has not asked for that");
+      expect((await searchAs({ q: "audit broken links", bot: other.name })).status).toBe(403);
+      expect((await searchAs({ q: "audit broken links", bot: "all" })).status).toBe(403);
       expect((await searchAs({ q: "audit", bot: "nobody-called-this" })).status).toBe(404);
       const ownByName = (await (await searchAs({ q: "audit broken links", bot: bot.id })).json()) as { cross?: boolean; hits: unknown[] };
       expect(ownByName.cross).toBeUndefined();
@@ -11336,18 +11339,45 @@ describe("bot memory API", () => {
         headers: { authorization: `Bearer ${otherToken}`, "content-type": "application/json" },
         body: JSON.stringify({ action: "append", text: "Pricing page audits run every Friday" }),
       })).status).toBe(200);
-      const memoryAcross = (await (await searchAs({ q: "pricing audits friday", bot: other.name, scope: "memory" })).json()) as { memoryHits: Array<Record<string, unknown>> };
+      expect((await searchAs({ q: "pricing audits friday", bot: other.name, scope: "memory" })).status).toBe(403);
+      expect((await readAs({ file: "MEMORY.md", bot: other.name })).status).toBe(403);
+
+      const turnToken = async (text: string) => {
+        rmSync(fakeClaudeDump, { force: true });
+        expect((await api("POST", `/api/bots/${bot.id}/messages`, { text, threadId: laterThreadId })).status).toBe(202);
+        const turn = await readJsonFileWhenReady<{ mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } } }>(fakeClaudeDump);
+        return agentsToken(turn.mcpConfig.mcpServers.agents);
+      };
+      const endTurn = async () => {
+        await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: laterThreadId });
+        await expect.poll(async () => {
+          const state = (await api("GET", "/api/bots?messages=0")).body;
+          return state.bots.find((candidate: { id: string }) => candidate.id === bot.id)?.busy;
+        }, { timeout: 5_000 }).toBe(false);
+      };
+
+      const named = await turnToken(`What did ${other.name} find in its audit?`);
+      const crossRead = await readAs({ threadId: other.threadId, messageId: theirs.hits[0]!.messageId }, named);
+      expect(crossRead.status).toBe(200);
+      expect(await crossRead.json()).toMatchObject({ cross: true, bot: other.name, chat: "main chat", text: "my own audit found broken links as well" });
+      const acrossOne = (await (await searchAs({ q: "audit broken links", bot: other.name }, named)).json()) as { cross: boolean; hits: Array<Record<string, unknown>> };
+      expect(acrossOne.cross).toBe(true);
+      expect(acrossOne.hits.map((hit) => [hit.threadId, hit.bot, hit.chat])).toEqual([[other.threadId, other.name, "main chat"]]);
+      expect((await searchAs({ q: "audit broken links", bot: "all" }, named)).status).toBe(403);
+      const memoryAcross = (await (await searchAs({ q: "pricing audits friday", bot: other.name, scope: "memory" }, named)).json()) as { memoryHits: Array<Record<string, unknown>> };
       expect(memoryAcross.memoryHits[0]).toMatchObject({ bot: other.name, file: "MEMORY.md" });
-      const readFile = async (params: Record<string, string>) =>
-        fetch(
-          `${BASE}/api/internal/session-read?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: laterThreadId, ...params })}`,
-          { headers: { authorization: `Bearer ${await mintTestCapability(BASE, bot.id, laterThreadId)}` } },
-        );
-      const memoryRead = await readFile({ file: "MEMORY.md", bot: other.name });
+      const memoryRead = await readAs({ file: "MEMORY.md", bot: other.name }, named);
       expect(memoryRead.status).toBe(200);
-      expect(await memoryRead.json()).toMatchObject({ cross: true, bot: other.name, file: "MEMORY.md" });
-      expect(String(((await (await readFile({ file: "MEMORY.md", bot: other.name })).json()) as { text: string }).text)).toContain("Pricing page audits run every Friday");
-      expect((await readFile({ file: "../SOUL.md", bot: other.name })).status).toBe(404);
+      const memoryBody = (await memoryRead.json()) as { cross: boolean; bot: string; file: string; text: string };
+      expect(memoryBody).toMatchObject({ cross: true, bot: other.name, file: "MEMORY.md" });
+      expect(memoryBody.text).toContain("Pricing page audits run every Friday");
+      expect((await readAs({ file: "../SOUL.md", bot: other.name }, named)).status).toBe(404);
+      await endTurn();
+
+      const general = await turnToken("What did my dogs find in their audits?");
+      const acrossAll = (await (await searchAs({ q: "audit broken links", bot: "all" }, general)).json()) as { hits: Array<Record<string, unknown>> };
+      expect(acrossAll.hits.map((hit) => hit.threadId).sort()).toEqual([firstThreadId, other.threadId].sort());
+      await endTurn();
       expect((await read(firstThreadId, "")).status).toBe(400);
 
       expect((await search("audit", other.threadId)).status).toBe(403);
