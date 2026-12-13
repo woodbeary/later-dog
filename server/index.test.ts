@@ -11637,6 +11637,7 @@ describe("bot memory API", () => {
   it("session_search across all dogs runs off the main thread, so health answers within 100 ms during a large scan", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     const other = (await api("POST", "/api/bots", {})).body.bot;
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
     const history = new DatabaseSync(join(home, ".laterdog", "messages.db"));
     try {
       const insert = history.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -11652,7 +11653,10 @@ describe("bot memory API", () => {
           await new Promise((resolve) => setTimeout(resolve, 5));
         }
       }
-      const token = await mintTestCapability(BASE, bot.id, bot.threadId);
+      rmSync(fakeClaudeDump, { force: true });
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "What did my dogs note about the quarterly ledger?" })).status).toBe(202);
+      const turn = await readJsonFileWhenReady<{ mcpConfig: { mcpServers: { agents: { env: Record<string, string> } } } }>(fakeClaudeDump);
+      const token = agentsToken(turn.mcpConfig.mcpServers.agents);
       let slowestHealth = 0;
       let settled = false;
       const searching = fetch(
@@ -11676,6 +11680,11 @@ describe("bot memory API", () => {
         expect(body.error).toMatch(/^Searching took too long\. Try a narrower search/);
       }
     } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      await expect.poll(async () => {
+        const state = (await api("GET", "/api/bots?messages=0")).body;
+        return state.bots.find((candidate: { id: string }) => candidate.id === bot.id)?.busy;
+      }, { timeout: 5_000 }).toBe(false);
       history.prepare("DELETE FROM messages WHERE thread_id = ?").run(other.threadId);
       history.close();
       await api("DELETE", `/api/bots/${bot.id}`);
