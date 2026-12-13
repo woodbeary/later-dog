@@ -356,8 +356,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 62564,
-    "sha256": "6ec66e822c8130a276262c0f118ee067ae203f7d8c5e78a9b14e63dd4205397c",
+    "bytes": 62565,
+    "sha256": "d7f3d2f2da2d4e0c0c29c3f09248f43205cdfe4888592af6fc45f33feb6d635d",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -411,8 +411,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 66594,
-    "sha256": "20819cc4a568c44945787615bb15f774506aa459ff2c15c6d8d429aa39fca012",
+    "bytes": 66595,
+    "sha256": "ed45dc2e1fe2b7c06b926a44fe6b3fe93346bd9b235240315d6792a03c34f166",
     "tools": [
       "execution_advice",
       "tool_result_read",

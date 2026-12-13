@@ -2,7 +2,8 @@ import type { ValidateFunction } from "ajv";
 import { isolatedRemoteCommand, runCommand, screenshotBoat, servedByComputers } from "./computers.ts";
 import type { AppConfig } from "./config.ts";
 import { CONTROL_REFUSAL_PLAIN } from "./control-client.ts";
-import { compileToolSchema } from "./mcp-schema-validator.ts";
+import { compileToolSchema, schemaProblems } from "./mcp-schema-validator.ts";
+import { COMPUTER_COMMAND_MAX_CHARS } from "./laterdog/computer-command.ts";
 import { resolveUses, VAULT_OWNER_ONLY, type VaultItems } from "./laterdog/vault-commands.ts";
 import { capturedValue, maskValues, secretNameProblem, vaultFingerprint, VAULT_CAPTURE_SCHEMA, VAULT_USES_SCHEMA, wrapVaultCommand } from "./laterdog/vault-refs.ts";
 import { closeTabsScript, parseTargets, splitTabListing, TAB_TRACKED_TOOLS, withTabListing, type Opened } from "./laterdog/cloud-tabs.ts";
@@ -38,7 +39,7 @@ export const CLOUD_COMPUTER_TOOLS = [
   RUN_ACTIONS_TOOL,
   tool("open_url", "Open an HTTP or HTTPS URL in your tab of the cloud computer's browser. Tabs you open close when your turn ends, except the one on screen.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
   tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes and is for commands that finish; check on work with short calls that do not begin with sleep, and to wait for work, run it with run_on_computer and wait on its run_id. Something that must keep running after the call (a server, tunnel, watcher or preview link) goes through run_on_computer, which keeps the computer awake while it runs; what an exec command leaves running stops when the computer sleeps. A file the person attached to the chat is copied to ~/attachments when a command names it. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
-    command: { type: "string", minLength: 1, maxLength: 4000 },
+    command: { type: "string", minLength: 1, maxLength: COMPUTER_COMMAND_MAX_CHARS },
     vault: VAULT_USES_SCHEMA,
     vault_capture: VAULT_CAPTURE_SCHEMA,
   }, ["command"]),
@@ -59,9 +60,8 @@ export function cloudComputerCallProblem(name: unknown, args: unknown): string |
   validators ??= new Map([...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS].map(entry => [entry.name, compileToolSchema(entry.inputSchema)]));
   const validate = typeof name === "string" ? validators.get(name) : undefined;
   if (!validate) return "Unknown cloud computer tool. Use one of the advertised computer tools.";
-  if (!args || typeof args !== "object" || Array.isArray(args) || !validate(args)) {
-    return "Tool arguments do not match the advertised input schema; use its required fields and types.";
-  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) return "Tool arguments must be a JSON object that matches the advertised input schema.";
+  if (!validate(args)) return `Tool arguments do not match the advertised input schema: ${schemaProblems(validate.errors, 3, args).join("; ")}.`;
   return null;
 }
 

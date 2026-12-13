@@ -9,6 +9,7 @@ import { ComputerRuns as RealComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox } fr
 import { ComputerJobs } from "./computer-jobs.ts";
 import { ATTACHMENTS_NOT_A_FOLDER, STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
+import { COMPUTER_COMMAND_MAX_CHARS } from "./computer-command.ts";
 
 function home() {
   const root = mkdtempSync(join(tmpdir(), "run-route-"));
@@ -113,6 +114,21 @@ describe("a run_on_computer call", () => {
     expect((await handleComputerRun({ botId: "dog", body: { run_id: "ffff0000" }, workingFolder: null, allowedRoots: [] }, { runs: none.runs, computer })).status).toBe(404);
     expect((await handleComputerRun({ botId: "dog", body: {}, workingFolder: null, allowedRoots: [] }, { runs: none.runs, computer })).status).toBe(400);
     expect((await handleComputerRun({ botId: "dog", body: { command: "ls", folder: "/etc" }, workingFolder: null, allowedRoots: [], home: home() }, { runs: none.runs, computer })).status).toBe(400);
+  });
+
+  it("runs a command long enough to write a whole file, and refuses one past the limit with its length and what to do instead", async () => {
+    const root = home();
+    const computer = async () => ({ box: {} as never });
+    const wrote = fakeRuns(outcome("finished"));
+    const page = `cat > page.html <<'EOF'\n${"<p>row</p>\n".repeat(4_000)}EOF`;
+    expect(page.length).toBeGreaterThan(40_000);
+    const ran = await handleComputerRun({ botId: "dog", body: { command: page, folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, { runs: wrote.runs, computer });
+    expect(ran.status).toBe(200);
+    expect(wrote.calls).toEqual(["run"]);
+    const refused = fakeRuns(outcome("finished"));
+    const tooLong = await handleComputerRun({ botId: "dog", body: { command: "x".repeat(COMPUTER_COMMAND_MAX_CHARS + 1), folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, { runs: refused.runs, computer });
+    expect(tooLong).toEqual({ status: 400, error: "The command is 50,001 characters, longer than 50,000; write the text to a file in parts, or put the command in a script file in the folder and run that." });
+    expect(refused.calls).toEqual([]);
   });
 
   it("counts a command that ran and exited non-zero as a result, not a failed tool call", async () => {

@@ -71,6 +71,18 @@ afterEach(async () => {
 });
 
 describe("Chat MCP session", () => {
+  it("tells the model which argument broke which rule, with its size, and calls nothing", async () => {
+    const f = fixture("", { type: "object", properties: { value: { type: "string", maxLength: 10 }, count: { type: "integer" } }, required: ["value"], additionalProperties: false });
+    const session = await f.mount();
+    await expect(session.execute("audit_write", { value: "x".repeat(25) }, f.controller.signal))
+      .rejects.toThrow("Tool arguments do not match the advertised input schema: value: must NOT have more than 10 characters (it has 25)");
+    await expect(session.execute("audit_write", { value: "ok", count: "3" }, f.controller.signal))
+      .rejects.toThrow("Tool arguments do not match the advertised input schema: count: must be integer");
+    await expect(session.execute("audit_write", { value: "ok", extra: true }, f.controller.signal))
+      .rejects.toThrow("must NOT have additional properties (extra)");
+    expect(f.read().calls.filter((call) => call.method === "tools/call")).toEqual([]);
+  });
+
   it("starts no server when the owner selected no MCP tools", async () => {
     const f = fixture();
     const session = await f.mount(false, false, { allow: ["native:ask_user"] });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, catalogStatus, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, streamedUsage, tokensOf, usableStream, usageOf } from "../src/ai";
+import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, WORKERS_MAX_OUTPUT_TOKENS, catalogStatus, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, streamedUsage, tokensOf, usableStream, usageOf } from "../src/ai";
 import { DAY } from "../src/trial";
 import { ORIGIN, apiRequest, body, siteverify, startTrial, trialKey, world, viaGateway, viaWorkersChat } from "./fakes";
 
@@ -150,7 +150,7 @@ describe("the included AI", () => {
     expect(response.status).toBe(200);
     expect((await body(response)).choices[0].message.content).toBe("Hi");
     expect(gatewayRun).not.toHaveBeenCalled();
-    expect(run).toHaveBeenCalledWith(AI_WORKERS_MODEL, { stream: false, messages: chat(false).messages, tools: [{ type: "function", function: { name: "f" } }], max_tokens: 8_000, chat_template_kwargs: { thinking: false } }, await viaWorkersChat(key));
+    expect(run).toHaveBeenCalledWith(AI_WORKERS_MODEL, { stream: false, messages: chat(false).messages, tools: [{ type: "function", function: { name: "f" } }], max_tokens: WORKERS_MAX_OUTPUT_TOKENS, chat_template_kwargs: { thinking: false } }, await viaWorkersChat(key));
     expect(await used()).toBe(true);
   });
 

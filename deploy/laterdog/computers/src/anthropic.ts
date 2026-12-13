@@ -181,7 +181,7 @@ export function messagesRequest(request: ChatRequest, model: string): MessagesRe
   const effort = typeof request.reasoning_effort === "string" ? EFFORTS.get(request.reasoning_effort) : undefined;
   const body: MessagesRequest = {
     model,
-    max_tokens: typeof request.max_tokens === "number" ? request.max_tokens : AI_MAX_OUTPUT_TOKENS,
+    max_tokens: typeof request.max_tokens === "number" ? Math.min(request.max_tokens, AI_MAX_OUTPUT_TOKENS) : AI_MAX_OUTPUT_TOKENS,
     stream: request.stream,
     messages: conversation.turns,
     thinking: { type: "disabled" },

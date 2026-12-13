@@ -22,12 +22,32 @@ export function compileToolSchema(schema: Record<string, unknown>, options: { al
   catch { throw new Error("MCP tool schema could not be validated; check its constraints, formats, and references"); }
 }
 
-export function schemaProblems(errors: readonly ErrorObject[] | null | undefined, max = 8): string[] {
+const SIZED: Readonly<Record<string, (value: unknown) => number | undefined>> = {
+  maxLength: (value) => (typeof value === "string" ? [...value].length : undefined),
+  minLength: (value) => (typeof value === "string" ? [...value].length : undefined),
+  maxItems: (value) => (Array.isArray(value) ? value.length : undefined),
+  minItems: (value) => (Array.isArray(value) ? value.length : undefined),
+};
+
+function valueAt(data: unknown, pointer: string): unknown {
+  let value = data;
+  for (const part of pointer.split("/").slice(1)) {
+    const key = part.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(value)) value = value[Number(key)];
+    else if (isRecord(value)) value = value[key];
+    else return undefined;
+  }
+  return value;
+}
+
+export function schemaProblems(errors: readonly ErrorObject[] | null | undefined, max = 8, data?: unknown): string[] {
   const lines = (errors ?? []).map((error) => {
     const where = error.instancePath ? `${error.instancePath.slice(1).replace(/\//g, ".")}: ` : "";
     const params = error.params as Record<string, unknown>;
+    const size = data === undefined ? undefined : SIZED[error.keyword]?.(valueAt(data, error.instancePath));
     const detail = error.keyword === "additionalProperties" ? ` (${String(params.additionalProperty)})`
-      : error.keyword === "enum" ? `: ${JSON.stringify(params.allowedValues).slice(0, 200)}` : "";
+      : error.keyword === "enum" ? `: ${JSON.stringify(params.allowedValues).slice(0, 200)}`
+      : size !== undefined ? ` (it has ${size})` : "";
     return `${where}${error.message ?? "is not valid"}${detail}`;
   });
   return [...new Set(lines)].slice(0, max);

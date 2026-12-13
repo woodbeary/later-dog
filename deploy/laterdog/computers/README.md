@@ -614,7 +614,8 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
 - Bodies over 1 MB get 413 `too_large`. Prompts over 100,000 tokens get 413 `prompt_too_large`, measured as the
   request's JSON size divided by 4 (inline images still 2,000 each): the same bytes-per-token the desktop uses before it
   compacts a chat at 80% of the free models' 100,000-token window, so a chat compacts well before it reaches the cap. The
-  reservation keeps the stricter divide-by-3. Output is capped at 8,000 tokens.
+  reservation keeps the stricter divide-by-3. Output is capped at 32,000 tokens on the Workers AI models, enough to
+  write a large file in one step, and at 8,000 tokens on Grok and Claude.
 - Message content is text or inline images: `image_url` parts whose URL is a base64 `data:` URL of a PNG, JPEG, WebP
   or GIF, which is all the desktop sends. Image links (`https://…`), audio, files and other part types get 400
   `invalid_request`, so no model fetches anything the estimate did not count. Every image counts as 2,000 tokens, so

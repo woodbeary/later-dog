@@ -211,6 +211,16 @@ describe("cloud computer tools", () => {
     expect(calls).toEqual([]);
   });
 
+  it("takes a command long enough to write a whole file, and names the rule and the size of one past the limit", () => {
+    const page = `cat > page.html <<'EOF'\n${"<p>row</p>\n".repeat(4_000)}EOF`;
+    expect(tools.cloudComputerCallProblem("exec", { command: page })).toBeNull();
+    expect(tools.cloudComputerCallProblem("exec", { command: "x".repeat(50_001) }))
+      .toBe("Tool arguments do not match the advertised input schema: command: must NOT have more than 50000 characters (it has 50001).");
+    expect(tools.cloudComputerCallProblem("click", { x: "1", y: 2 }))
+      .toBe("Tool arguments do not match the advertised input schema: x: must be integer.");
+    expect(tools.cloudComputerCallProblem("click", "x=1")).toBe("Tool arguments must be a JSON object that matches the advertised input schema.");
+  });
+
   const watching = (doomed: string[] = []) => {
     const seen: Array<{ listing: TabListing; opened: Opened | null | undefined }> = [];
     const closed: Array<Target[] | null> = [];

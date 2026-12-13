@@ -3,6 +3,7 @@ import { CREDENTIAL_TARGETS } from "../../shared/credential-request.ts";
 import { OPTIONS_CARD_LIMITS, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
 import { TAKEOVER_REASONS } from "../../shared/takeover.ts";
 import { agentToolAnnotations } from "../agent-tool-policy.ts";
+import { COMPUTER_COMMAND_MAX_CHARS } from "../laterdog/computer-command.ts";
 import { COMPUTER_RULE } from "../laterdog/mac-computer.ts";
 import { MACHINE_SIZE_HINT, MACHINE_SIZES } from "../laterdog/machine-size-words.ts";
 
@@ -434,7 +435,7 @@ const TOOL_DEFINITIONS = [
     description:
       'Run a command on your own cloud computer: heavy work (install, build, typecheck, test suite, browser test, media processing), so it can\'t freeze the home all dogs share, and anything that must keep running, such as a server, tunnel or preview link. Copies the folder there (changes only, no node_modules or build output), runs it, and shows the end of the output. Use outputs "remote" for checks, servers or scratch work whose files should stay on the computer. The default "home" brings back files it made or changed. Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, past its usual 8 hours awake (a trial still sleeps at 8 hours or when its minutes run out; another provider stops a run at 2 hours), and may wake you when it ends. Run a server in the foreground, not through a command that starts it and returns, with wait_minutes 1. Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it.',
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      command: { type: "string", maxLength: 4000, description: "Shell command run with bash in the folder." },
+      command: { type: "string", maxLength: COMPUTER_COMMAND_MAX_CHARS, description: "Shell command run with bash in the folder." },
       folder: { type: "string", description: "Absolute project folder here, e.g. /data/site. Default: your working folder." },
       subdir: { type: "string", description: "Subfolder of folder to run in." },
       outputs: { type: "string", enum: ["home", "remote"], description: "Set on the first call. home (default) brings back changed files. remote keeps files on the cloud computer under its normal storage lifetime." },

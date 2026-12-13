@@ -135,7 +135,7 @@ function argumentProblems(tool: CatalogTool, args: Json): string[] | undefined {
     validators.set(tool, validate);
   }
   if (!validate) return undefined;
-  try { return validate(args) ? undefined : schemaProblems(validate.errors); }
+  try { return validate(args) ? undefined : schemaProblems(validate.errors, 8, args); }
   catch { return undefined; }
 }
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_TRIAL_TOKENS_PER_DAY, GROK_TOKENS_PER_DAY, type ChatRequest, chatRequest } from "../src/ai";
+import { AI_DEFAULT_MODEL, AI_MAX_BODY_BYTES, AI_MAX_OUTPUT_TOKENS, AI_TRIAL_TOKENS_PER_DAY, GROK_TOKENS_PER_DAY, WORKERS_MAX_OUTPUT_TOKENS, type ChatRequest, chatRequest, grokRequest } from "../src/ai";
 import { type UsageKind, utcDay } from "../src/decide";
 import { DAY } from "../src/trial";
 import { IMAGE_TOKENS_ESTIMATE, RESERVE_BYTES_PER_TOKEN, SIZE_CHECK_BYTES_PER_TOKEN, chatEstimate, promptTokens } from "../src/usage-reserve";
@@ -219,11 +219,21 @@ describe("prompt size", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it("caps output at 8k tokens", async () => {
+  it("lets a Workers AI model answer with up to 32k tokens, enough to write a large file in one step", async () => {
     const { w, key, run } = await setup();
     await w.fetch(apiRequest("POST", CHAT, key, { body: chat({ max_tokens: 900_000 }) }));
     expect(run.mock.calls[0]).toBeDefined();
-    expect((run.mock.calls[0] as unknown as [string, { max_tokens: number }])[1].max_tokens).toBe(8_000);
+    expect((run.mock.calls[0] as unknown as [string, { max_tokens: number }])[1].max_tokens).toBe(WORKERS_MAX_OUTPUT_TOKENS);
+    await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }));
+    expect((run.mock.calls[1] as unknown as [string, { max_tokens: number }])[1].max_tokens).toBe(32_000);
+  });
+
+  it("keeps Grok at 8k output tokens", () => {
+    const parsed = chatRequest(chat(), AI_DEFAULT_MODEL);
+    if (!parsed.ok) throw new Error("request refused");
+    expect(parsed.request.max_tokens).toBe(WORKERS_MAX_OUTPUT_TOKENS);
+    expect(grokRequest(parsed.request, "xai-key").query.max_tokens).toBe(AI_MAX_OUTPUT_TOKENS);
+    expect(AI_MAX_OUTPUT_TOKENS).toBe(8_000);
   });
 });
 

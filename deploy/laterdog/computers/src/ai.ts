@@ -12,6 +12,7 @@ export const AI_WORKERS_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 export const AI_BUSY = "later.dog AI is busy right now. Try again in a minute.";
 export const AI_BUSY_ERROR = { message: AI_BUSY, type: "server_error", code: "upstream_failed" };
 export const AI_MAX_OUTPUT_TOKENS = 8_000;
+export const WORKERS_MAX_OUTPUT_TOKENS = 32_000;
 const MAX_MESSAGES = 1_000;
 const MAX_TOOLS = 256;
 const PASSED = ["messages", "tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p", "response_format", "stop", "seed", "reasoning_effort"] as const;
@@ -43,8 +44,8 @@ export function chatRequest(body: unknown, model: string): { ok: true; request: 
   const stream = body.stream === true;
   const request: ChatRequest = { model, stream };
   for (const field of PASSED) if (body[field] !== undefined) request[field] = body[field];
-  const asked = typeof body.max_tokens === "number" ? body.max_tokens : typeof body.max_completion_tokens === "number" ? body.max_completion_tokens : AI_MAX_OUTPUT_TOKENS;
-  request.max_tokens = Math.max(1, Math.min(AI_MAX_OUTPUT_TOKENS, Math.floor(asked)));
+  const asked = typeof body.max_tokens === "number" ? body.max_tokens : typeof body.max_completion_tokens === "number" ? body.max_completion_tokens : WORKERS_MAX_OUTPUT_TOKENS;
+  request.max_tokens = Math.max(1, Math.min(WORKERS_MAX_OUTPUT_TOKENS, Math.floor(asked)));
   if (stream) request.stream_options = { include_usage: true };
   return { ok: true, request };
 }
@@ -105,6 +106,9 @@ export async function streamedUsage(stream: ReadableStream<Uint8Array>): Promise
 export async function streamedTokens(stream: ReadableStream<Uint8Array>): Promise<number> {
   return (await streamedUsage(stream)).total;
 }
+
+export const outputCapped = (request: ChatRequest, cap: number): ChatRequest =>
+  typeof request.max_tokens === "number" && request.max_tokens > cap ? { ...request, max_tokens: cap } : request;
 
 export function workersInput(request: ChatRequest): Record<string, unknown> {
   const input: Record<string, unknown> = { ...request, chat_template_kwargs: { thinking: false } };
@@ -329,7 +333,8 @@ export function grokTools(tools: unknown): unknown {
   });
 }
 
-export function grokRequest(request: ChatRequest, key: string) {
+export function grokRequest(asked: ChatRequest, key: string) {
+  const request = outputCapped(asked, AI_MAX_OUTPUT_TOKENS);
   return {
     provider: "grok",
     endpoint: "v1/chat/completions",

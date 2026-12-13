@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { COMPUTER_COMMAND_MAX_CHARS, tooLongCommand } from "./computer-command.ts";
 import { runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
 import { completedRemoteRun, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
@@ -101,7 +102,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
   if (outputs !== undefined && outputs !== "home" && outputs !== "remote") return { status: 400, error: 'outputs must be "home" or "remote".' };
   if (record && outputs !== undefined && outputs !== (record.outputs ?? "home")) return { status: 409, error: "This run's output location was fixed when it started." };
   if (!record && !command) return { status: 400, error: "Give a command to run, or the run_id of a run that is still going." };
-  if (command.length > 4000) return { status: 400, error: "The command is longer than 4,000 characters; put it in a script file in the folder and run that." };
+  if (command.length > COMPUTER_COMMAND_MAX_CHARS) return { status: 400, error: tooLongCommand(command.length) };
   const requested = typeof request.body.folder === "string" ? request.body.folder : "";
   const candidate = requested || request.workingFolder;
   const resolveAssigned = (path: string) => deps.managedPath?.(request.botId, resolve(path)) ?? resolve(path);

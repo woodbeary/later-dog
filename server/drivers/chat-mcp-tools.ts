@@ -8,7 +8,7 @@ import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "../mcp-directory.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec } from "../mcp-http.ts";
-import { compileToolSchema } from "../mcp-schema-validator.ts";
+import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
 import { allowsTool, canUseMcpServer, parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 
 export interface ChatToolDefinition {
@@ -307,7 +307,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     const directory = tool.searched && isDirectoryTool(tool.name);
     if (!directory && excluded(tool.name)) throw new Error("Tool selection excludes this tool");
     omitBlankDefaults(tool.builtInBrowser, tool.name, args);
-    if (!object(args) || (!directory && !tool.schema(args))) throw new Error("Tool arguments do not match the advertised input schema; use its required fields and types");
+    if (!object(args)) throw new Error("Tool arguments must be a JSON object that matches the advertised input schema");
+    if (!directory && !tool.schema(args)) throw new Error(`Tool arguments do not match the advertised input schema: ${schemaProblems(tool.schema.errors, 3, args).join("; ")}`);
     if (tool.searched && excluded(target(tool, args))) throw new Error("Tool selection excludes this tool");
   };
   const view = (name: string, args: Record<string, unknown>): ChatToolCallView => {
