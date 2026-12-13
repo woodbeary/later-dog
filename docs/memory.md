@@ -122,9 +122,10 @@ in general ("my dogs", "the other dogs", "teammates") for `bot: "all"`. In a
 dog's own chat those words are the message the turn answers and any the person
 added while it ran; in a group chat, the person's latest messages, when the
 person started that round. A turn another dog, a webhook or someone else's
-routine started has none. Otherwise the server refuses the search or read with
-403, and the dog works from its own chat, memory and past chats
-(`server/laterdog/asked-to-read-dogs.ts`). Messaging another dog with
+routine started has none. Otherwise the search or read answers that the person
+has not asked for it, as a plain answer rather than a failed step, so a free-model
+reply carries no warning for it, and the dog works from its own chat, memory and
+past chats (`server/laterdog/asked-to-read-dogs.ts`). Messaging another dog with
 `coordinate_bots` is separate and does not read its chats.
 
 ## Memory upkeep

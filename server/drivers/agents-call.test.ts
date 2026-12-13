@@ -389,4 +389,16 @@ describe("session_search across dogs", () => {
     expect(file.text).toContain("Patch's memory file MEMORY.md");
     expect(file.text).toContain("releases go out from the Mac");
   });
+
+  it("passes on a read the person did not ask for as a plain answer, not a failed step", async () => {
+    const declined = "The person has not asked for that. Use this chat, your own memory and your own past chats.";
+    const client = { api: async () => ({ declined }), apiResponse: async () => ({ ok: true, status: 200, body: {} }) };
+    const searched = await callTool("session_search", { query: "release notes", bot: "Patch" }, context({ client }));
+    const message = await callTool("session_read", { thread_id: "t-patch", message_id: "m1" }, context({ client }));
+    const file = await callTool("session_read", { file: "MEMORY.md", bot: "Patch" }, context({ client }));
+    for (const result of [searched, message, file]) {
+      expect(result.text).toBe(declined);
+      expect(result.isError).toBeUndefined();
+    }
+  });
 });

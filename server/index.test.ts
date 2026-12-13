@@ -11322,12 +11322,18 @@ describe("bot memory API", () => {
           `${BASE}/api/internal/session-read?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: laterThreadId, ...params })}`,
           { headers: { authorization: `Bearer ${token ?? await mintTestCapability(BASE, bot.id, laterThreadId)}` } },
         );
+      const declined = async (response: Promise<Response>) => {
+        const answer = await response;
+        const body = (await answer.json()) as { declined?: string; hits?: unknown; memoryHits?: unknown; text?: unknown };
+        return answer.status === 200 && Boolean(body.declined?.includes("The person has not asked for that"))
+          && body.hits === undefined && body.memoryHits === undefined && body.text === undefined;
+      };
 
       const unasked = await read(other.threadId, theirs.hits[0]!.messageId);
-      expect(unasked.status).toBe(403);
-      expect(((await unasked.json()) as { error: string }).error).toContain("The person has not asked for that");
-      expect((await searchAs({ q: "audit broken links", bot: other.name })).status).toBe(403);
-      expect((await searchAs({ q: "audit broken links", bot: "all" })).status).toBe(403);
+      expect(unasked.status).toBe(200);
+      expect(((await unasked.json()) as { declined: string }).declined).toContain("The person has not asked for that");
+      expect(await declined(searchAs({ q: "audit broken links", bot: other.name }))).toBe(true);
+      expect(await declined(searchAs({ q: "audit broken links", bot: "all" }))).toBe(true);
       expect((await searchAs({ q: "audit", bot: "nobody-called-this" })).status).toBe(404);
       const ownByName = (await (await searchAs({ q: "audit broken links", bot: bot.id })).json()) as { cross?: boolean; hits: unknown[] };
       expect(ownByName.cross).toBeUndefined();
@@ -11339,8 +11345,8 @@ describe("bot memory API", () => {
         headers: { authorization: `Bearer ${otherToken}`, "content-type": "application/json" },
         body: JSON.stringify({ action: "append", text: "Pricing page audits run every Friday" }),
       })).status).toBe(200);
-      expect((await searchAs({ q: "pricing audits friday", bot: other.name, scope: "memory" })).status).toBe(403);
-      expect((await readAs({ file: "MEMORY.md", bot: other.name })).status).toBe(403);
+      expect(await declined(searchAs({ q: "pricing audits friday", bot: other.name, scope: "memory" }))).toBe(true);
+      expect(await declined(readAs({ file: "MEMORY.md", bot: other.name }))).toBe(true);
 
       const turnToken = async (text: string) => {
         rmSync(fakeClaudeDump, { force: true });
@@ -11363,7 +11369,7 @@ describe("bot memory API", () => {
       const acrossOne = (await (await searchAs({ q: "audit broken links", bot: other.name }, named)).json()) as { cross: boolean; hits: Array<Record<string, unknown>> };
       expect(acrossOne.cross).toBe(true);
       expect(acrossOne.hits.map((hit) => [hit.threadId, hit.bot, hit.chat])).toEqual([[other.threadId, other.name, "main chat"]]);
-      expect((await searchAs({ q: "audit broken links", bot: "all" }, named)).status).toBe(403);
+      expect(await declined(searchAs({ q: "audit broken links", bot: "all" }, named))).toBe(true);
       const memoryAcross = (await (await searchAs({ q: "pricing audits friday", bot: other.name, scope: "memory" }, named)).json()) as { memoryHits: Array<Record<string, unknown>> };
       expect(memoryAcross.memoryHits[0]).toMatchObject({ bot: other.name, file: "MEMORY.md" });
       const memoryRead = await readAs({ file: "MEMORY.md", bot: other.name }, named);

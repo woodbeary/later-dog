@@ -17710,7 +17710,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (!(picked.length === 1 && picked[0]!.id === from.id)) {
             if (!crossDogRecallAllowed(from, fromThreadId)) return json(res, 403, { error: CROSS_DOG_REFUSAL });
             if (!crossDogReadAsked(internalCapability, askedBot.toLowerCase() === ALL_DOGS ? "all" : picked.filter((dog) => dog.id !== from.id))) {
-              return json(res, 403, { error: UNASKED_CROSS_DOG_READ });
+              return json(res, 200, { declined: UNASKED_CROSS_DOG_READ });
             }
             const chats = crossDogChats(dogs.map(recallDog), store.groups, new Set(picked.map((dog) => dog.id)));
             const memoryDogs = scope === "conversations" || !q ? [] : picked.filter((dog) => dog.memoryEnabled !== false);
@@ -17786,7 +17786,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (picked.length !== 1) return json(res, 400, { error: "Name one dog with bot to read its memory file." });
           const owner = picked[0]!;
           if (owner.id !== from.id && !crossDogRecallAllowed(from, fromThreadId)) return json(res, 403, { error: CROSS_DOG_REFUSAL });
-          if (owner.id !== from.id && !crossDogReadAsked(internalCapability, [owner])) return json(res, 403, { error: UNASKED_CROSS_DOG_READ });
+          if (owner.id !== from.id && !crossDogReadAsked(internalCapability, [owner])) return json(res, 200, { declined: UNASKED_CROSS_DOG_READ });
           const text = await readMemoryFiles(owner.id, () => readRecallMemoryFile(owner.id, file));
           if (text === null) return json(res, 404, { error: `${owner.id === from.id ? "You have" : `${owner.name} has`} no memory file ${file}.` });
           return json(res, 200, {
@@ -17812,7 +17812,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             : undefined;
           if (!chat || !row) return json(res, 404, { error: "no such message in the owner's dogs' chats" });
           if (!chat.dogIds.includes(from.id) && !crossDogReadAsked(internalCapability, dogs.filter((dog) => chat.dogIds.includes(dog.id)))) {
-            return json(res, 403, { error: UNASKED_CROSS_DOG_READ });
+            return json(res, 200, { declined: UNASKED_CROSS_DOG_READ });
           }
           const text = safeRecallText(row);
           if (store.groupByThread(fromThreadId) && threadId !== fromThreadId) discloseRecall(from, fromThreadId, [threadId]);
