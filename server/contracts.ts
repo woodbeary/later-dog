@@ -84,6 +84,7 @@ export interface SendTurnInput {
   variant?: string;
   fast?: boolean;
   quietWork?: boolean;
+  unlimitedSteps?: boolean;
   resumeCursor?: unknown;
   sessionReset?: boolean;
   startupRecovery?: boolean;

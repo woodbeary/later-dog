@@ -84,7 +84,7 @@ Changes from the launch plan, on purpose:
 - R4 covers the whole `cloud.later.dog` host (including `/mcp` and `/trial`), not only `/v1/*`, except the keyed routes
   Cloud homes call. Those are:
   - the included AI, voice and decision routes (`INCLUDED_API=https://cloud.later.dog/v1` in
-    `deploy/laterdog/home/wrangler*.json`), which the Worker limits per key (`INCLUDED_LIMIT`);
+    `deploy/laterdog/home/wrangler*.json`), which the Worker limits per key (`INCLUDED_LIMIT`, and `OWNER_LIMIT` for an owner's key);
   - the cloud computer routes, `/v1/computers` and everything under it (create, wake, exec, screenshot, files). A home
     has no `LATERDOG_COMPUTERS_API`, so `server/laterdog/cloud-computers.ts` uses the trial connection the home was
     seeded with (`api=https://cloud.later.dog/v1`), and every dog's computer-use step makes an exec or screenshot call

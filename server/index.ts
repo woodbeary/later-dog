@@ -966,6 +966,7 @@ import { createEngineSummaryWindows } from "./laterdog/engine-summary-window.ts"
 import { recallsThisTurn } from "./laterdog/session-start-recall.ts";
 import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
+import { ownerHome } from "./laterdog/owner-home.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import { isOpenTakeover, type TakeoverRequestCardData } from "../shared/takeover.ts";
@@ -11266,6 +11267,7 @@ async function startTurn(
         contextTokens: turnContext.get(threadId)?.tokens,
       }) : undefined;
       if (handoffWindow) console.log(`[handoff-compaction] chat=${threadId} account=${instanceId} window=${handoffWindow}`);
+      const unlimitedSteps = await ownerHome();
       const dispatch = await guardTurnDispatch(instance.adapter.sendTurn({
         threadId,
         botId: bot.id,
@@ -11285,6 +11287,7 @@ async function startTurn(
         variant,
         ...(fast ? { fast: true } : {}),
         quietWork: true,
+        ...(unlimitedSteps ? { unlimitedSteps: true } : {}),
         resumeCursor: dispatchContext.resumeCursor,
         sessionReset: dispatchContext.sessionReset,
         ...(dispatchContext.recoveryText !== undefined ? { recoveryText: dispatchContext.recoveryText } : {}),
@@ -13295,6 +13298,7 @@ async function runGroupMemberTurn(
       : store.groupTaskByThread(liveGroup.id, threadId)?.turnTimeoutMinutes,
     longWork: ownerWorkThread(threadId) && runsUnattended(roomTurnApprovalMode(readyBot, threadId, orchestration), autoReviewOn(cfg.features)),
   });
+  const roomUnlimitedSteps = await ownerHome();
   const roomRecall = cardContinuation || (!roomDocs && mountedFoldersActive()) ? "" : await autoRecallInBackground(bot, threadId, resolvedLatestImages.text, { conversations: false, userName, docs: roomDocs });
   const outcome = await new Promise<GroupMemberTurnOutcome>((resolve) => {
     let done = false;
@@ -13370,6 +13374,7 @@ async function runGroupMemberTurn(
         ...(roomGuestConfined ? { guestConfined: true, confinedWhy: confinedWhy(threadId) } : {}),
         ...(readyBot.helperModel ? { helperModel: readyBot.helperModel } : {}),
         quietWork: true,
+        ...(roomUnlimitedSteps ? { unlimitedSteps: true } : {}),
         system: roomSystem.text,
         systemStable: roomSystem.stable,
         systemVolatile: roomSystem.volatile,

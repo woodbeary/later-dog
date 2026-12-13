@@ -5,6 +5,7 @@ import { type UsageKind, utcDay } from "../src/decide";
 import { DAY } from "../src/trial";
 import { IMAGE_TOKENS_ESTIMATE, RESERVE_BYTES_PER_TOKEN, SIZE_CHECK_BYTES_PER_TOKEN, chatEstimate, promptTokens } from "../src/usage-reserve";
 import { ORIGIN, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
+import { OWNER_KNOWN_MS } from "../src/owner";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -276,5 +277,44 @@ describe("rate limiter outages", () => {
     expect(run).not.toHaveBeenCalled();
     const decision = await w.fetch(apiRequest("POST", "/v1/systemone", key, { body: { state: { purpose: "later.dog is checking that a decision-model key works." }, questions: { answer: { type: "noul", instructions: "Is this a connection check?" } } } }));
     expect(decision.status).toBe(200);
+  });
+});
+
+describe("the per-minute limit and the owner's keys", () => {
+  const refusing = { limit: async () => ({ success: false }) };
+  const allowing = { limit: async () => ({ success: true }) };
+
+  async function ownerHomeKey(w: World): Promise<string> {
+    const owner = trialKey("o");
+    await w.trials.named("trials").grantHome({ keySha256: await sha256Hex(owner), limitMs: 60_000, windowMs: DAY, owner: true });
+    return owner;
+  }
+
+  it("holds an owner home's key to the owner guard instead of the per-minute limit, and every other key to the per-minute limit", async () => {
+    const { w, key, run } = await setup({ INCLUDED_LIMIT: refusing, OWNER_LIMIT: allowing });
+    const owner = await ownerHomeKey(w);
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(429);
+    expect(run).not.toHaveBeenCalled();
+    expect((await w.fetch(apiRequest("POST", CHAT, owner, { body: chat() }))).status).toBe(200);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect((await w.fetch(apiRequest("POST", "/v1/voice/text-to-speech/JBFqnCBsd6RMkjVDRZzb", owner, { body: { text: "hi" } }))).status).not.toBe(429);
+  });
+
+  it("refuses an owner's key once the owner guard holds it back too", async () => {
+    const { w, run } = await setup({ INCLUDED_LIMIT: refusing, OWNER_LIMIT: refusing });
+    const owner = await ownerHomeKey(w);
+    expect((await w.fetch(apiRequest("POST", CHAT, owner, { body: chat() }))).status).toBe(429);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("asks the registry about a held-back key once in five minutes", async () => {
+    const { w, key } = await setup({ INCLUDED_LIMIT: refusing, OWNER_LIMIT: allowing });
+    const registry = w.trials.instances.get("trials") as unknown as { tierFor: (keySha256: string) => unknown };
+    const asked = vi.spyOn(registry, "tierFor");
+    for (let call = 0; call < 3; call++) expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(429);
+    expect(asked).toHaveBeenCalledTimes(1);
+    w.clock.now += OWNER_KNOWN_MS;
+    expect((await w.fetch(apiRequest("POST", CHAT, key, { body: chat() }))).status).toBe(429);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 });

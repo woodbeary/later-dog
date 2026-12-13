@@ -125,7 +125,11 @@ proven about them.
    opened to continue it. On 2026-12-12 one DeepSeek question about a page that
    lacked what was asked used 64 steps, then a second chat opened to continue
    it and the stall watch carried on both, until the test home's day of free
-   use was gone.
+   use was gone. The owner's home has no step limit: the home asks later.dog's
+   usage service whether its key is the owner's (`server/laterdog/owner-home.ts`,
+   kept 15 minutes, asked again a minute after a failed answer) and sends each
+   turn with `unlimitedSteps`, so that turn gets no countdown and no stop, and
+   runs until the dog answers, its chat is full, or the person stops it.
 
 Flags and settings were read from the installed tools on 2026-11-13: Claude
 Code 2.1.316 (`claude --help`: `--autocompact <auto|tokens>`; the bundled

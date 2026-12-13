@@ -1099,6 +1099,22 @@ describe("structured tool execution boundaries", () => {
     })]);
   });
 
+  it("gives a turn with unlimited steps no stop and no countdown past 64 steps and 200 tool calls", async () => {
+    const f = await fixture((_body, response, round) => round <= 70
+      ? sse(response, [chunk({
+        tool_calls: Array.from({ length: 3 }, (_, index) => ({
+          ...toolCall("audit_write", `{"name":"r${round}","value":"${index}"}`, `call_${round}_${index}`), index,
+        })),
+      }, "tool_calls")])
+      : answer(response));
+    await f.start({ approvalMode: "full", unlimitedSteps: true });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(71);
+    expect(f.effects()).toHaveLength(210);
+    expect(f.requests.some((request) => request.messages.some((message) => /for this request/.test(String(message.content))))).toBe(false);
+    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
+  });
+
   it("keeps Grok's native log small on a long turn with large tool results", async () => {
     ensureDirs();
     const large = "note ".repeat(4_000);

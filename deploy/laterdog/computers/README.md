@@ -659,6 +659,10 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   When that total is used up, Claude is skipped and the Workers AI model answers; `0` turns Claude off without a flag change. That
   total and the gateway's per-provider spend limit are what cap the Anthropic bill. `pnpm run eval:haiku` replays recorded chat, tool and computer turns against
   Kimi and Claude and fails unless Claude matches Kimi on every turn and the run is valid (see Checks).
+- Every key gets 60 requests a minute (`INCLUDED_LIMIT`) across chat, speech, dictation, decisions and usage reads.
+  An owner's key (`OWNER_KEY_SHA256S` or an owner home) goes on past that, up to 600 a minute (`OWNER_LIMIT`): a guard
+  against a runaway loop or a stolen key that the owner's own work does not reach. Whether a key the per-minute limit
+  holds back is an owner's is asked from `TrialRegistry` once in five minutes per key.
 - When the rate limiter (`INCLUDED_LIMIT`, `TRIAL_FORM_LIMIT`) cannot be reached, chat, speech, dictation and trial
   starts are refused with 429 rather than allowed. Decisions, typing suggestions and the computers API stay open.
 - Speech (`POST /v1/voice/text-to-speech/:voice`) runs on Aura-2 (`@cf/deepgram/aura-2-en`), 10,000 characters a day

@@ -20,7 +20,7 @@ import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, object, type Ch
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { UsageLimitError, type UsageLimit } from "../laterdog/usage-limit-error.ts";
-import { FINAL_STEPS, MAX_CHAT_ROUNDS, MAX_TURN_TOOL_CALLS, stepsEnding, stepsLeft, stoppedAfter } from "../laterdog/step-budget.ts";
+import { FINAL_STEPS, stepBudget, stepsEnding, stepsLeft, stoppedAfter } from "../laterdog/step-budget.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { inlineReasoning, reasonsInContent, replyWithoutReasoning } from "../laterdog/inline-reasoning.ts";
 import { ServedNotices, type ServedTurn } from "../laterdog/served-notices.ts";
@@ -554,14 +554,15 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (questionAllowed && !tools.definitions.some((definition) => definition.function.name === ASK_USER_TOOL)) {
           tools.definitions.push(ASK_USER_TOOL_DEFINITION);
         }
-        for (let round = 0; round < MAX_CHAT_ROUNDS; round++) {
+        const budget = stepBudget(turn.unlimitedSteps);
+        for (let round = 0; round < budget.rounds; round++) {
           abort.signal.throwIfAborted();
           const parked = turnEntry.asides.splice(0);
           if (parked.length) {
             messages.push({ role: "user", content: parked.map((aside) => aside.text).join("\n\n") });
             for (const aside of parked) aside.onRead?.();
           }
-          const left = stepsLeft(round, seenCalls.size);
+          const left = stepsLeft(budget, round, seenCalls.size);
           if (left <= FINAL_STEPS) messages.push({ role: "user", content: stepsEnding(left) });
           native("out", options.nativeLog.outgoing(turn, messages, model, tools.definitions));
           let attempt = 0;
@@ -661,7 +662,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               stopReason = "tool_error";
               throw new ChatProtocolError("Some steps didn't work or weren't allowed, so check them before relying on this answer.");
             }
-            if (turnEntry.asides.length && round + 1 < MAX_CHAT_ROUNDS) {
+            if (turnEntry.asides.length && round + 1 < budget.rounds) {
               messages.push({ role: "assistant", content: completion.text });
               continue;
             }
@@ -674,7 +675,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             if (seenCalls.has(call.id)) throw new ChatProtocolError("provider reused a tool-call ID; refusing to repeat an operation");
             seenCalls.add(call.id);
           }
-          if (seenCalls.size > MAX_TURN_TOOL_CALLS) throw new ChatProtocolError(stoppedAfter(`${MAX_TURN_TOOL_CALLS} tool calls`));
+          if (seenCalls.size > budget.toolCalls) throw new ChatProtocolError(stoppedAfter(`${budget.toolCalls} tool calls`));
           messages.push({ role: "assistant", content: completion.text || null, tool_calls: completion.toolCalls,
             ...(completion.protocolReasoning && !reasoningReplayRejected.has(model) ? { [options.reasoningReplayField ?? "reasoning_content"]: completion.protocolReasoning } : {}),
             ...(completion.protocolReasoningDetails.length ? { reasoning_details: completion.protocolReasoningDetails } : {}),
@@ -771,7 +772,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             messages.push({ role: "user", content: screenshotParts });
           }
         }
-        if (!ok) throw new ChatProtocolError(stoppedAfter(`${MAX_CHAT_ROUNDS} steps`));
+        if (!ok) throw new ChatProtocolError(stoppedAfter(`${budget.rounds} steps`));
       } catch (value) {
         stopReason = abort.signal.aborted ? "interrupted" : stopReason ?? "error";
         failure = safeText(asError(value).message).slice(0, 2_000);

@@ -102,7 +102,9 @@ With that file present, `pnpm laterdog:dev` and a Finder-launched packaged app s
 - **The owner's allowance:** the home Worker's `OWNER_ACCOUNTS` lists the accounts whose later.dog Cloud homes skip every
   daily limit of the included services (production lists the owner). The home grants its included key through the
   computers binding with `owner: true`, the computers service keeps that home in its `owner_homes` table and counts it
-  as the owner tier (still counted, never refused), and the home asks again whenever the list changes. Installs listed
+  as the owner tier (still counted, never refused), and the home asks again whenever the list changes. An owner's key
+  also goes past the 60 a minute per-key limit, held only by a 600 a minute guard (`OWNER_LIMIT`), and the owner's home
+  gives its turns on later.dog's own chat protocol no step limit (`server/laterdog/owner-home.ts`). Installs listed
   by key hash in the computers secret `OWNER_KEY_SHA256S` stay owners too. Deploy the computers Worker before the home
   Worker; until then the home asks again at each maintenance tick and logs that the owner's allowance was not granted.
 - **A free model's daily limit:** when the included AI answers `daily_limit` (this home) or `busy_today` (everyone),

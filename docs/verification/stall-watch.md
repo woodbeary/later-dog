@@ -28,7 +28,8 @@ A turn that used all its steps ("Stopped after 64 steps without a final
 answer…" or "…200 tool calls…", from `server/laterdog/step-budget.ts`) is left
 alone: its line already tells the person to ask for what's left, the screen
 shows "Stopped before it finished" with Retry, and carrying it on would spend
-another full turn of steps on work one turn did not finish.
+another full turn of steps on work one turn did not finish. The owner's home
+has no step limit, so its turns never end this way.
 
 "Ended normally" is the turn outcome the home already stores: the newest row of
 the turn carrying `turnSucceeded` (the digest row, the terminal reply, or the

@@ -49,6 +49,7 @@ import { type MessagesRequest, anthropicBudget, anthropicFirst, anthropicGateway
 import { type Audio, SpeechCache, type SpeechKey, edgeSpeechStore } from "./speech-cache";
 import { type ChatSource, PROVIDERS, type Provider, type Spend, allowanceTokens, callSpend, chatSpend, dictationSpend, voiceSpend } from "./usage-cost";
 import type { Tier } from "./gateway";
+import { ownerKey } from "./owner";
 import { placedObject } from "../../../../shared/placement";
 
 export { DogComputer } from "./computer";
@@ -111,6 +112,11 @@ async function allowed(limiter: RateLimit | undefined, key: string, whenDown: Li
   } catch {
     return whenDown === "allow";
   }
+}
+
+async function keyAllowed(env: Env, keySha256: string, whenDown: LimiterDown = "allow"): Promise<boolean> {
+  if (await allowed(env.INCLUDED_LIMIT, keySha256, whenDown)) return true;
+  return await ownerKey(env, keySha256, (key) => trials(env).tierFor(key)) && await allowed(env.OWNER_LIMIT, keySha256, whenDown);
 }
 
 const networkKey = (request: Request) => networkOf(request.headers.get("cf-connecting-ip")) ?? "unknown";
@@ -693,7 +699,7 @@ async function decideRequest(request: Request, env: Env): Promise<Response> {
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, keySha256))) return apiError(TOO_MANY);
   const body = await readBody(request, DECIDE_MAX_IMAGE_BODY_BYTES);
   if (!body.ok) return body.response;
   const parsed = decisionFrom(body.value);
@@ -745,7 +751,7 @@ async function planActive(env: Env, keySha256: string): Promise<boolean> {
 function mcpBackend(request: Request, env: Env, caller: Caller, url: URL): McpBackend {
   const post = (value: unknown) => new Request(request.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
   const decide = async (input: unknown, keySha256: string, budget: DecisionBudget, exhausted?: Refusal) => {
-    if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return apiError(TOO_MANY);
+    if (!(await keyAllowed(env, keySha256))) return apiError(TOO_MANY);
     const parsed = toolDecisionFrom(input);
     if (!parsed.ok) return apiError(parsed.refusal);
     return await runDecision(env, keySha256, parsed.decision, budget, exhausted);
@@ -774,7 +780,7 @@ async function completeHandler(request: Request, env: Env): Promise<Response> {
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, keySha256))) return apiError(TOO_MANY);
   const body = await readBody(request, COMPLETE_MAX_BODY_BYTES);
   if (!body.ok) return body.response;
   const parsed = completeRequest(body.value);
@@ -843,7 +849,7 @@ async function speakRequest(request: Request, env: Env, url: URL, voiceId: strin
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, keySha256, "refuse"))) return apiError(TOO_MANY);
   const body = await readBody(request, 32 * 1024);
   if (!body.ok) return body.response;
   const parsed = speechRequest(voiceId, url.searchParams, body.value);
@@ -887,7 +893,7 @@ async function transcribeRequest(request: Request, env: Env, waitUntil: Waiter):
   const token = includedKey(request);
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, keySha256, "refuse"))) return apiError(TOO_MANY);
   const form = await readForm(request, TRANSCRIBE_MAX_BYTES + 64 * 1024);
   if (!form.ok) return form.response;
   const parsed = await transcriptionRequest(form.value);
@@ -1033,7 +1039,7 @@ async function chatGrant(request: Request, env: Env): Promise<Response> {
   if (!token) return apiError(NO_TRIAL, CHALLENGE);
   if (!env.DESKTOP_SIGNING_KEY) return apiError(NOT_INCLUDED);
   const account = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, account, "refuse"))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, account, "refuse"))) return apiError(TOO_MANY);
   if (!(await trials(env).tierFor(account))) return apiError(NO_TRIAL, CHALLENGE);
   const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
   const proof = await signDesktopToken(env.DESKTOP_SIGNING_KEY, "included-ai/" + account, 0, expiry);
@@ -1052,7 +1058,7 @@ async function chatModelsRequest(request: Request, env: Env): Promise<Response> 
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   const keySha256 = await chatAccount(request, env);
   if (!keySha256) return apiError(NO_TRIAL, CHALLENGE);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, keySha256, "refuse"))) return apiError(TOO_MANY);
   if (!(await trials(env).tierFor(keySha256))) return apiError(NO_TRIAL, CHALLENGE);
   if (!env.AI) return apiError(NOT_INCLUDED);
   const workers = await catalogStatus(env.AI as unknown as ModelCatalog, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
@@ -1063,7 +1069,7 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
   if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
   const keySha256 = await chatAccount(request, env);
   if (!keySha256) return apiError(NO_TRIAL, CHALLENGE);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256, "refuse"))) return apiError(TOO_MANY);
+  if (!(await keyAllowed(env, keySha256, "refuse"))) return apiError(TOO_MANY);
   if (!env.AI) return apiError(NOT_INCLUDED);
   const body = await readBody(request, AI_MAX_BODY_BYTES);
   if (!body.ok) return body.response;
@@ -1123,7 +1129,7 @@ async function usageCaller(request: Request, env: Env): Promise<{ ok: true; keyS
   const token = includedKey(request);
   if (!token) return { ok: false, response: apiError(NO_TRIAL, CHALLENGE) };
   const keySha256 = await sha256Hex(token);
-  if (!(await allowed(env.INCLUDED_LIMIT, keySha256))) return { ok: false, response: apiError(TOO_MANY) };
+  if (!(await keyAllowed(env, keySha256))) return { ok: false, response: apiError(TOO_MANY) };
   return { ok: true, keySha256 };
 }
 

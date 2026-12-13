@@ -118,7 +118,7 @@ The check is a guess from a small model. It is there to save a round trip, not t
 - **`/v1/systemone` is unchanged.** It still answers only later.dog's own two questions. Free-form questions are reachable
   only through the `decide` tool, which is behind an active Cloud plan and its own count. Whether to open that is a
   product decision; to close it, remove the `mcp` route (`src/routes.ts`) or `toolDecisionFrom` (`src/decide.ts`).
-- **Per-request limits.** `decide` and screen checks also pass the 60 a minute `INCLUDED_LIMIT` per key. The network limit `TRIAL_API_LIMIT` counts each `/mcp` request once, however many steps a tool takes.
+- **Per-request limits.** `decide` and screen checks also pass the 60 a minute `INCLUDED_LIMIT` per key (600 a minute, `OWNER_LIMIT`, for an owner's key). The network limit `TRIAL_API_LIMIT` counts each `/mcp` request once, however many steps a tool takes.
 - **`computer_exec` and `computer_action` are not read-only.** They are marked destructive and open-world, so clients that
   ask before such tools will ask. Nothing in the tools can reach the person's own Mac, the local later.dog server or any
   other key's data.
