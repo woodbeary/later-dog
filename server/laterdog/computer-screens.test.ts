@@ -182,6 +182,29 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect(joined).toEqual({ status: 409, body: { error: "This Mac is locked. Unlock it, then try again.", online: true, screen: false, need: "locked" } });
   });
 
+  it("hands the tap to a Mac that lacks a permission, so later.dog there can ask macOS for it", async () => {
+    const line = await relay(false, {}, { engine: 1, need: "screen-and-control" });
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined).toEqual({ status: 409, body: { error: screenNeedWords("screen-and-control"), online: true, screen: false, need: "screen-and-control" } });
+    await until(() => opened(line));
+    line.ws.send(JSON.stringify({ t: "refused", screen: false, need: "screen-and-control" }));
+    expect(await line.closed).toBe(1000);
+    const fresh = await relay(false, {}, { engine: 1, need: "screen-and-control" });
+    expect((await call("GET", "/api/computer-screens")).body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: false, need: "screen-and-control", app: "later.dog" }] });
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).status).toBe(409);
+    await until(() => opened(fresh));
+  });
+
+  it("leaves a locked Mac, and one whose later.dog needs an update, alone, since macOS has nothing to grant them", async () => {
+    const locked = await relay(false, {}, { engine: 1, need: "locked" });
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).body.need).toBe("locked");
+    const old = await relay(true, {}, { user: "jo" });
+    expect(await locked.closed).toBe(SCREEN_CLOSE.replaced);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).body.need).toBe("update");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(opened(locked) || opened(old)).toBe(false);
+  });
+
   it("asks a Mac whose later.dog predates its own screen stream to update, whatever it says about its screen", async () => {
     await relay(true, {}, { user: "jo" });
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
@@ -376,6 +399,25 @@ describe("a Mac that goes quiet with its line still up, as when its lid closes",
     const second = await viewer(joinUrl);
     expect((await second.closed)[0]).toBe(SCREEN_CLOSE.macAway);
     expect((await call("GET", `${new URL(joinUrl).pathname}status`, "none")).body).toEqual({ state: "sleeping" });
+  });
+
+  it("lets the next join through when a Mac that was just given permission opens for the asking tap", async () => {
+    const line = await relay(false);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).status).toBe(409);
+    await until(() => opened(line));
+    line.ws.send(JSON.stringify({ t: "opened" }));
+    expect(await line.closed).toBe(1000);
+    expect((await call("GET", "/api/computer-screens")).body.macs).toEqual([{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, need: null, app: "later.dog" }]);
+    await relay(true);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).status).toBe(200);
+  });
+
+  it("calls a Mac away that neither answers the asking tap nor dials a fresh line", async () => {
+    const line = await relay(false);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).body.need).toBe("screen");
+    await until(() => opened(line));
+    expect(await line.closed).toBe(1000);
+    expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toEqual({ status: 409, body: { error: MAC_AWAY_WORDS, online: true, screen: false } });
   });
 
   it("keeps the screen words for a Mac that dialed a fresh line but never opened its screen", async () => {
