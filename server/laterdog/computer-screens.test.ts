@@ -26,6 +26,7 @@ let member: ReturnType<SessionRegistry["issue"]>;
 let lent: boolean;
 let openMs: number | undefined;
 let lineWaitMs: number | undefined;
+let probeMs: number | undefined;
 let app: Server;
 let port: number;
 let screens: ReturnType<typeof createComputerScreens>;
@@ -33,7 +34,7 @@ const sockets = new Set<WebSocket>();
 
 interface FakeMac { ws: WebSocket; said: Array<Record<string, unknown>>; bytes: Buffer[]; closed: Promise<number> }
 
-function relay(screen: boolean | ((probe: number) => boolean), headers: Record<string, string> = {}): Promise<FakeMac> {
+function relay(screen: boolean | ((probe: number) => boolean | undefined), headers: Record<string, string> = {}): Promise<FakeMac> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/computer-screens/${GRANT}/relay`, {
     headers: { ...HOME, cookie: `test_session=${mac.token}`, "x-laterdog-lending": "1", "x-laterdog-computer-secret": SECRET, ...headers },
   });
@@ -44,7 +45,8 @@ function relay(screen: boolean | ((probe: number) => boolean), headers: Record<s
     if (binary) { line.bytes.push(Buffer.from(data as Buffer)); return; }
     const said = JSON.parse(data.toString()) as Record<string, unknown>;
     line.said.push(said);
-    if (said.t === "probe") ws.send(JSON.stringify({ t: "state", screen: typeof screen === "function" ? screen(++probes) : screen }));
+    const answer = said.t === "probe" ? (typeof screen === "function" ? screen(++probes) : screen) : undefined;
+    if (answer !== undefined) ws.send(JSON.stringify({ t: "state", screen: answer }));
   });
   return new Promise((resolve, reject) => {
     ws.once("open", () => { ws.send(JSON.stringify({ t: "hello", user: "jo", screen: typeof screen === "function" ? screen(0) : screen })); resolve(line); });
@@ -104,6 +106,7 @@ beforeEach(async () => {
     known: () => [{ id: GRANT, name: "Jo's Mac mini", online: lent }],
     openMs,
     lineWaitMs,
+    probeMs,
   });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url!, "http://localhost");
@@ -284,8 +287,50 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
 });
 
 describe("a Mac that goes quiet with its line still up, as when its lid closes", () => {
-  beforeAll(() => { openMs = 300; lineWaitMs = 300; });
-  afterAll(() => { openMs = undefined; lineWaitMs = undefined; });
+  beforeAll(() => { openMs = 300; lineWaitMs = 300; probeMs = 200; });
+  afterAll(() => { openMs = undefined; lineWaitMs = undefined; probeMs = undefined; });
+
+  it("calls a Mac away whose line stays up but stops answering, in the join and in status, until it is heard from again", async () => {
+    let answering = true;
+    const line = await relay(() => (answering ? true : undefined));
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined.status).toBe(200);
+    const status = `${new URL(String(joined.body.joinUrl)).pathname}status`;
+    answering = false;
+    expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toMatchObject({ status: 409, body: { error: MAC_AWAY_WORDS } });
+    expect((await call("GET", status, "none")).body).toEqual({ state: "sleeping" });
+    answering = true;
+    line.ws.send(JSON.stringify({ t: "state", screen: true }));
+    let after = await call("GET", status, "none");
+    for (const end = Date.now() + 2_000; after.body.state !== "running" && Date.now() < end;) after = await call("GET", status, "none");
+    expect(after.body).toEqual({ state: "running" });
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).status).toBe(200);
+  });
+
+  it("tells a viewer at once that a Mac whose line stopped answering is away, without asking it to open", async () => {
+    let answering = true;
+    const line = await relay(() => (answering ? true : undefined));
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    answering = false;
+    expect((await call("GET", `${new URL(String(joined.body.joinUrl)).pathname}status`, "none")).body).toEqual({ state: "sleeping" });
+    const view = await viewer(String(joined.body.joinUrl));
+    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.macAway);
+    expect(opened(line)).toBe(false);
+  });
+
+  it("keeps a Mac that answers late counted as answering when two checks overlap", async () => {
+    let answering = true;
+    const line = await relay(() => (answering ? true : undefined));
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const status = `${new URL(String(joined.body.joinUrl)).pathname}status`;
+    answering = false;
+    const first = call("GET", status, "none");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const second = call("GET", status, "none");
+    expect((await first).body).toEqual({ state: "sleeping" });
+    line.ws.send(JSON.stringify({ t: "state", screen: true }));
+    expect((await second).body).toEqual({ state: "running" });
+  });
 
   it("calls the Mac away when it never answers the open, and the next status and join say so at once", async () => {
     const line = await relay(true);

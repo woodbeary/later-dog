@@ -87,12 +87,15 @@ export function DesktopViewer() {
           client.addEventListener("disconnect", () => {
             if (controller.signal.aborted) return;
             setAsking(null);
-            setConnection("disconnected");
-            if (refused && sentPassword.current) { setAttempt(value => value + 1); return; }
-            if (refused) return;
+            if (refused) {
+              setConnection("disconnected");
+              if (sentPassword.current) setAttempt(value => value + 1);
+              return;
+            }
+            setConnection("connecting");
             void macScreenGoneSoon(macLink, t("desktopViewer.macAway"), controller.signal)
-              .then(found => { if (found.words && !controller.signal.aborted) setGone(found); })
-              .catch(() => {});
+              .then(found => { if (found.words && !controller.signal.aborted) setGone(found); }, () => {})
+              .finally(() => { if (!controller.signal.aborted) setConnection("disconnected"); });
           });
           return;
         }

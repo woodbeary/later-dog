@@ -778,9 +778,13 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   screen closes, the phone and the desktop viewer read `status` and say which
   of these it was, or that the 30-minute link ended. `status` asks the Mac's
   waiting line afresh, as the join does, so a screen closed by turning Screen
-  Sharing off says so. The desktop viewer puts the reason in a card titled
-  "Can't reach <Mac>'s screen" with Try again, as the phone does; an ended link
-  gets no Try again. A Mac whose lid just closed
+  Sharing off says so. A Mac whose line stays up but does not answer that
+  question within 2.5 s, as when its lid closes, counts as away in the join,
+  in `status` and to a viewer until anything is heard from it again; an answer
+  that arrives late still counts. The desktop viewer reads "Connecting to the
+  desktop…" while it asks, then puts the reason in a card titled "Can't reach
+  <Mac>'s screen" with Try again, as the phone does; an ended link gets no Try
+  again, and a Mac that is still there leaves "Desktop disconnected". A Mac whose lid just closed
   keeps its line up until the Cloud's ping misses (25 to 50 seconds); a screen
   opened then gets no answer, so after 8 seconds the Cloud closes it as away
   (4002) and stops counting the Mac as renewing its line, and `status` and the

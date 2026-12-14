@@ -37,6 +37,7 @@ export interface ComputerScreensDeps {
   now?: () => number;
   openMs?: number;
   lineWaitMs?: number;
+  probeMs?: number;
 }
 
 export interface MacScreenState { id: string; name: string; online: boolean; screen: boolean | null; user: string }
@@ -48,6 +49,8 @@ interface MacLine {
   mac: ScreenMac;
   allowed: () => boolean;
   alive: boolean;
+  silent: boolean;
+  heardTimes: number;
   ping: NodeJS.Timeout;
   heard: (said: Said) => void;
   bytes: (data: Buffer) => void;
@@ -85,6 +88,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const now = deps.now ?? Date.now;
   const openMs = deps.openMs ?? OPEN_MS;
   const lineWaitMs = deps.lineWaitMs ?? LINE_WAIT_MS;
+  const probeMs = deps.probeMs ?? PROBE_MS;
   const pending = new Map<IncomingMessage, PendingUpgrade>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const waiting = new Map<string, MacLine>();
@@ -104,7 +108,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
 
   const takeMac = (ws: WebSocket, mac: ScreenMac, allowed: () => boolean) => {
     const line: MacLine = {
-      ws, mac, allowed, alive: true,
+      ws, mac, allowed, alive: true, silent: false, heardTimes: 0,
       ping: setInterval(() => {
         if (!line.alive || !allowed()) { ws.terminate(); return; }
         line.alive = false;
@@ -123,9 +127,10 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const wakers = awaiting.get(mac.id);
     awaiting.delete(mac.id);
     for (const wake of wakers ?? []) wake();
-    ws.on("pong", () => { line.alive = true; });
+    const spoke = () => { line.alive = true; line.silent = false; line.heardTimes += 1; };
+    ws.on("pong", spoke);
     ws.on("message", (data, binary) => {
-      line.alive = true;
+      spoke();
       if (binary) { line.bytes(asBuffer(data)); return; }
       const said = readSaid(asBuffer(data).toString("utf8"));
       if (said) line.heard(said);
@@ -137,17 +142,22 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     ws.on("error", () => ws.terminate());
   };
 
-  const online = (macId: string) => waiting.get(macId)?.ws.readyState === OPEN || deps.known().some(mac => mac.id === macId && mac.online);
+  const answering = (line: MacLine | undefined) => line?.ws.readyState === OPEN && !line.silent;
+  const online = (macId: string) => answering(waiting.get(macId)) || deps.known().some(mac => mac.id === macId && mac.online);
   const renewedLately = (macId: string) => now() - (renewing.get(macId) ?? -Infinity) < RENEW_MS;
-  const lineReady = (macId: string) => waiting.get(macId)?.ws.readyState === OPEN || renewedLately(macId);
+  const lineReady = (macId: string) => answering(waiting.get(macId)) || renewedLately(macId);
 
   const probe = (macId: string): Promise<boolean | null> => {
     const line = waiting.get(macId);
-    if (!line || line.ws.readyState !== OPEN) return Promise.resolve(facts.get(macId)?.screen ?? null);
+    if (!line || line.ws.readyState !== OPEN || line.silent) return Promise.resolve(facts.get(macId)?.screen ?? null);
     return new Promise(resolve => {
       const heard = line.heard;
+      const heardBefore = line.heardTimes;
       const done = (screen: boolean | null) => { clearTimeout(timer); line.heard = heard; resolve(screen); };
-      const timer = setTimeout(() => done(facts.get(macId)?.screen ?? null), PROBE_MS);
+      const timer = setTimeout(() => {
+        if (line.heardTimes === heardBefore) line.silent = true;
+        done(facts.get(macId)?.screen ?? null);
+      }, probeMs);
       timer.unref();
       line.heard = (said) => {
         heard(said);
@@ -160,9 +170,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const view = async (macId: string): Promise<MacScreenState | null> => {
     const mac = deps.known().find(entry => entry.id === macId) ?? (waiting.has(macId) ? { ...waiting.get(macId)!.mac, online: true } : null);
     if (!mac) return null;
-    const ready = waiting.has(macId);
-    const screen = ready ? await probe(macId) : facts.get(macId)?.screen ?? null;
-    return { id: mac.id, name: mac.name, online: ready || online(macId), screen, user: facts.get(macId)?.user ?? "" };
+    const screen = waiting.has(macId) ? await probe(macId) : facts.get(macId)?.screen ?? null;
+    return { id: mac.id, name: mac.name, online: online(macId), screen, user: facts.get(macId)?.user ?? "" };
   };
 
   const issue = (macId: string, sessionId: string): { token: string; expires: number } => {
@@ -209,7 +218,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
 
   const pair = (viewer: WebSocket, link: ScreenLink, until = 0) => {
     const line = waiting.get(link.macId);
-    if (!line || line.ws.readyState !== OPEN || !line.allowed()) {
+    if (!line || line.ws.readyState !== OPEN || line.silent || !line.allowed()) {
       const deadline = until || (renewedLately(link.macId) ? now() + lineWaitMs : 0);
       if (deadline > now() && !stopped && viewer.readyState === OPEN) { awaitLine(viewer, link, deadline); return; }
       if (until && now() - (renewing.get(link.macId) ?? now()) >= lineWaitMs) renewing.delete(link.macId);
@@ -340,9 +349,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const link = linkFor(macId, match[2]!, match[3]!);
     if (!link) { json(res, 404, { error: "This screen link ended. Open the Mac again from later.dog." }); return true; }
     if (match[4] === "status") {
-      const ready = lineReady(macId);
-      const screen = ready ? await probe(macId) : null;
-      const state = !ready ? "sleeping" : screen === false ? "error" : "running";
+      const screen = lineReady(macId) ? await probe(macId) : null;
+      const state = !lineReady(macId) ? "sleeping" : screen === false ? "error" : "running";
       json(res, 200, { state, ...(state === "error" ? { problem: SCREEN_OFF_WORDS } : {}) });
       return true;
     }

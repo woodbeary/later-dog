@@ -148,6 +148,21 @@ it("puts why the screen closed in a card with Try again, and Try again opens the
   expect(document.querySelector("#status")!.textContent).toBe("Connecting to the desktop…");
 });
 
+it("says it is connecting while it asks why the screen closed, then shows why", async () => {
+  let answer: (value: Response) => void = () => {};
+  const fetchMock = vi.mocked(globalThis.fetch);
+  await act(async () => root.render(createElement(DesktopViewer)));
+  await settle();
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { answer = resolve; }));
+  await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
+  await settle();
+  expect(document.querySelector("#status")!.textContent).toBe("Connecting to the desktop…");
+  expect(document.querySelector("#mac-gone-title")).toBeNull();
+  await act(async () => { answer(new Response(JSON.stringify({ state: "sleeping" }), { status: 200 })); });
+  await settle();
+  expect(document.querySelector("#mac-gone-title")!.textContent).toBe("Can't reach Jo's Mac mini's screen");
+});
+
 it("offers no Try again once the screen's link has ended", async () => {
   status = { status: 404, body: { error: "This screen link ended. Open the Mac again from later.dog." } };
   await act(async () => root.render(createElement(DesktopViewer)));
@@ -167,7 +182,7 @@ it("keeps asking for a few seconds while the Cloud still counts the Mac's line, 
     await settle();
     await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
     await settle();
-    expect(document.querySelector("#status")!.textContent).toBe("Desktop disconnected. Reconnect to try again.");
+    expect(document.querySelector("#status")!.textContent).toBe("Connecting to the desktop…");
     await act(async () => { await vi.advanceTimersByTimeAsync(GONE_WAIT_MS * 2); });
     await settle();
     expect(asked).toHaveLength(3);
