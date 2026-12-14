@@ -22,12 +22,10 @@ import { repairMarkdownTables } from "../lib/markdown-tables";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { looksLikeThreadRefUrl } from "../lib/thread-refs";
-import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
+import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, useFilePreview, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { MarkdownTable } from "./MarkdownTable";
 import { RichCard } from "./RichCard";
 import { DraftCardView } from "./DraftCard";
-import { QuickLookButton } from "./QuickLookButton";
-import { TableFileButton } from "./TableFilePreview";
 import { mermaidCode, richCard } from "../lib/rich-cards";
 import { draftCard, type DraftCard } from "../lib/draft-card";
 import { DARK_PIE, diagramPng, exportableDiagram, saveBlob } from "../lib/diagram-export";
@@ -589,7 +587,9 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
 }
 
 function LocalFileLink({ filePath, children, message }: { filePath: string; children?: ReactNode; message?: MessageAttachmentContext }) {
+  const name = filePath.split(/[\\/]/).at(-1) ?? filePath;
   const save = useLocalFileSave(filePath, undefined, message);
+  const preview = useFilePreview(filePath, name, message);
   if (!message) {
     return <span title="Unavailable legacy file reference" className="break-words text-ink-secondary">{children}</span>;
   }
@@ -603,16 +603,25 @@ function LocalFileLink({ filePath, children, message }: { filePath: string; chil
 
   return (
     <span dir="ltr" className="inline-flex flex-wrap items-center gap-x-1.5 [unicode-bidi:isolate]">
-      <TableFileButton path={filePath} name={filePath.split(/[\\/]/).at(-1) ?? filePath} message={message} />
-      <QuickLookButton path={filePath} name={filePath.split(/[\\/]/).at(-1) ?? filePath} message={message} />
+      <button
+        type="button"
+        data-file-preview
+        onClick={(event) => preview.show(event.currentTarget)}
+        disabled={preview.opening}
+        title={t("attach.previewAria", { name })}
+        className="inline-flex items-center gap-1 break-words text-start text-accent underline decoration-accent/40 hover:decoration-accent disabled:cursor-wait"
+      >
+        {children}
+        {preview.opening && <LoaderCircle size={12} className="shrink-0 animate-spin" aria-hidden="true" />}
+      </button>
       <button
         type="button"
         onClick={() => void save.save()}
         disabled={save.state === "saving"}
         title="Save a copy"
-        className="inline-flex items-center gap-1 break-words text-start text-accent underline decoration-accent/40 hover:decoration-accent disabled:cursor-wait"
+        aria-label={t("attach.saveAria", { name })}
+        className="inline-flex items-center text-ink-secondary hover:text-ink disabled:cursor-wait"
       >
-        {children}
         {save.state === "saving" ? (
           <LoaderCircle size={12} className="shrink-0 animate-spin" aria-hidden="true" />
         ) : save.state === "saved" ? (
@@ -632,6 +641,7 @@ function LocalFileLink({ filePath, children, message }: { filePath: string; chil
           {save.state === "failed" ? save.reason : label}
         </span>
       )}
+      {preview.quickLookFailed && <span role="alert" className="text-[12px] text-danger">{t("quickLook.failed", { name })}</span>}
       {save.state === "failed" && save.outsideWorkspace && (
         <span className="inline-flex flex-wrap items-center gap-x-1.5 text-[12px]">
           <OutsideWorkspaceFile filePath={filePath} />
@@ -804,6 +814,18 @@ function normalizeMessageMarkdown(text: string) {
 interface MessageScope {
   message?: MessageAttachmentContext;
   imageOffsets?: Map<number, number>;
+  document?: boolean;
+}
+
+const CHAT_HEADINGS = ["mt-2 text-[16px] font-semibold", "mt-2 text-[15.5px] font-semibold", "mt-1.5 font-semibold", "mt-1.5 font-semibold", "mt-1.5 text-[14px] font-semibold", "mt-1.5 text-[13.5px] font-semibold text-ink-secondary"] as const;
+const DOCUMENT_HEADINGS = ["mt-6 text-[22px] font-semibold leading-tight first:mt-0", "mt-5 text-[18px] font-semibold leading-snug first:mt-0", "mt-4 text-[16px] font-semibold first:mt-0", "mt-3 font-semibold first:mt-0", "mt-3 text-[14px] font-semibold first:mt-0", "mt-3 text-[13.5px] font-semibold text-ink-secondary first:mt-0"] as const;
+const HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+
+function MarkdownHeading({ level, node, children }: BlockProps & { level: 1 | 2 | 3 | 4 | 5 | 6 }) {
+  const { document } = useContext(MessageScopeContext);
+  if (!document) return <div dir={blockDirection(node)} className={CHAT_HEADINGS[level - 1]}>{children}</div>;
+  const Tag = HEADING_TAGS[level - 1];
+  return <Tag dir={blockDirection(node)} className={DOCUMENT_HEADINGS[level - 1]}>{children}</Tag>;
 }
 
 const MessageScopeContext = createContext<MessageScope>({});
@@ -905,22 +927,22 @@ const MARKDOWN_COMPONENTS: Components = {
     return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
   },
   h1({ node, children }: BlockProps) {
-    return <div dir={blockDirection(node)} className="mt-2 text-[16px] font-semibold">{children}</div>;
+    return <MarkdownHeading level={1} node={node}>{children}</MarkdownHeading>;
   },
   h2({ node, children }: BlockProps) {
-    return <div dir={blockDirection(node)} className="mt-2 text-[15.5px] font-semibold">{children}</div>;
+    return <MarkdownHeading level={2} node={node}>{children}</MarkdownHeading>;
   },
   h3({ node, children }: BlockProps) {
-    return <div dir={blockDirection(node)} className="mt-1.5 font-semibold">{children}</div>;
+    return <MarkdownHeading level={3} node={node}>{children}</MarkdownHeading>;
   },
   h4({ node, children }: BlockProps) {
-    return <div dir={blockDirection(node)} className="mt-1.5 font-semibold">{children}</div>;
+    return <MarkdownHeading level={4} node={node}>{children}</MarkdownHeading>;
   },
   h5({ node, children }: BlockProps) {
-    return <div dir={blockDirection(node)} className="mt-1.5 text-[14px] font-semibold">{children}</div>;
+    return <MarkdownHeading level={5} node={node}>{children}</MarkdownHeading>;
   },
   h6({ node, children }: BlockProps) {
-    return <div dir={blockDirection(node)} className="mt-1.5 text-[13.5px] font-semibold text-ink-secondary">{children}</div>;
+    return <MarkdownHeading level={6} node={node}>{children}</MarkdownHeading>;
   },
   blockquote({ node, children }: BlockProps) {
     return (
@@ -935,13 +957,13 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false }: {
+function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, document = false }: {
   text: string; message?: MessageAttachmentContext;
-  mentionPeers?: readonly MentionPeer[]; everyone?: boolean;
+  mentionPeers?: readonly MentionPeer[]; everyone?: boolean; document?: boolean;
 }) {
   const { source, imageOffsets } = normalizeMessageMarkdown(text);
   return (
-    <MessageScopeContext.Provider value={{ message, imageOffsets }}>
+    <MessageScopeContext.Provider value={{ message, imageOffsets, document }}>
       <div className="chat-md min-w-0 [&>*+*]:mt-2">
         <Markdown
           remarkPlugins={[remarkGfm, remarkMath, remarkWindowsPathDestinations, unwrapLinkedImages, [remarkMentions, { peers: mentionPeers, everyone }]]}
@@ -971,6 +993,7 @@ export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
   previous.text === next.text
   && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
   && previous.everyone === next.everyone
+  && previous.document === next.document
   && previous.message?.threadId === next.message?.threadId
   && previous.message?.messageId === next.message?.messageId
 ));
