@@ -15,6 +15,7 @@ const LINK = new RegExp(`^${SCREENS_PATH}/desktop/${MAC_ID}/(\\d{1,12})\\.([A-Za
 export const SCREEN_LINK_SECONDS = 30 * 60;
 export type ScreenNeed = "update" | "screen" | "control" | "screen-and-control" | "locked";
 const NEEDS: ReadonlySet<string> = new Set<ScreenNeed>(["update", "screen", "control", "screen-and-control", "locked"]);
+const ASKABLE: ReadonlySet<ScreenNeed | null> = new Set<ScreenNeed | null>(["screen", "control", "screen-and-control"]);
 export const MAC_ENGINE = 1;
 const DEFAULT_APP = "later.dog";
 
@@ -307,6 +308,35 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     send(mac, { t: "open" });
   };
 
+  const askMacForAccess = (macId: string) => {
+    const line = waiting.get(macId);
+    if (!line || line.ws.readyState !== OPEN || line.silent || !line.allowed()) return;
+    waiting.delete(macId);
+    const askedAt = now();
+    renewing.set(macId, askedAt);
+    const mac = line.ws;
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(unanswered);
+      sessions.delete(end);
+      if (mac.readyState === OPEN) mac.close(1000, "done"); else mac.terminate();
+    };
+    const unanswered = setTimeout(() => {
+      if (waiting.get(macId)?.ws.readyState !== OPEN && renewing.get(macId) === askedAt) renewing.delete(macId);
+      end();
+    }, openMs);
+    unanswered.unref();
+    sessions.add(end);
+    line.heard = (said) => {
+      if (said.t === "opened") { note(macId, { screen: true, need: null }); end(); }
+      else if (said.t === "refused") { note(macId, factsOf(line, said)); end(); }
+    };
+    mac.on("close", end);
+    send(mac, { t: "open" });
+  };
+
   const owner = (auth: RequestAuth): string | null => {
     if (auth.kind !== "session" || !auth.scopes.includes("admin") || !deps.live(auth.session.id)) return null;
     return auth.session.id;
@@ -353,7 +383,10 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       const state = await view(macId);
       if (!state) return json(res, 404, { error: "later.dog doesn't know this Mac." });
       if (!lineReady(macId)) return json(res, 409, { error: MAC_AWAY_WORDS, online: state.online, screen: state.screen });
-      if (state.screen === false) return json(res, 409, { error: screenNeedWords(state.need, state.app), online: true, screen: false, need: state.need });
+      if (state.screen === false) {
+        if (ASKABLE.has(state.need)) askMacForAccess(macId);
+        return json(res, 409, { error: screenNeedWords(state.need, state.app), online: true, screen: false, need: state.need });
+      }
       const { token, expires } = issue(macId, sessionId);
       const relative = screenLinkPath(macId, expires, token);
       const origin = requestOrigin(req);
