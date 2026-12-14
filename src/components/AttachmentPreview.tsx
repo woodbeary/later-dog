@@ -30,10 +30,11 @@ import {
   type TranscriptImageAttachment,
 } from "@/lib/composer-attachments";
 import { cn } from "@/lib/cn";
+import { filePreviewType } from "@/lib/file-preview";
+import { requestFilePreview } from "@/lib/file-preview-request";
 import { t } from "@/lib/i18n";
 import { requestMessageFile, type MessageAttachmentContext } from "@/lib/message-file";
-import { QuickLookButton } from "./QuickLookButton";
-import { TableFileButton } from "./TableFilePreview";
+import { useQuickLook } from "./QuickLookButton";
 
 export type { MessageAttachmentContext };
 
@@ -848,6 +849,16 @@ export function MarkdownImagePreview({
   );
 }
 
+export function useFilePreview(path: string, name: string, message?: MessageAttachmentContext) {
+  const quickLook = useQuickLook(path, name, message);
+  const quickLookFirst = quickLook.way === "native" && filePreviewType(name).kind === "quicklook";
+  const show = (from: HTMLElement) => {
+    if (quickLookFirst) void quickLook.open();
+    else if (message) requestFilePreview({ path, name, message, returnFocus: from });
+  };
+  return { show, opening: quickLook.state === "opening", quickLookFailed: quickLook.state === "failed" };
+}
+
 export function AttachedFileChip({ file, message, linked = false, className }: {
   file: TranscriptFileAttachment;
   message?: MessageAttachmentContext;
@@ -855,6 +866,7 @@ export function AttachedFileChip({ file, message, linked = false, className }: {
   className?: string;
 }) {
   const save = useLocalFileSave(file.path, file.name, message);
+  const preview = useFilePreview(file.path, file.name, message);
   const failed = save.state === "failed";
   if (!message || (!file.private && !linked)) {
     return (
@@ -865,6 +877,7 @@ export function AttachedFileChip({ file, message, linked = false, className }: {
       </div>
     );
   }
+  const status = save.state !== "idle" || preview.quickLookFailed;
   return (
     <div
       title={save.state === "saved" && save.savedTo ? t("attach.savedTo", { path: save.savedTo }) : file.name}
@@ -873,43 +886,50 @@ export function AttachedFileChip({ file, message, linked = false, className }: {
       <div className="flex items-center pe-1">
         <button
           type="button"
-          onClick={() => void save.save()}
-          disabled={save.state === "saving"}
-          aria-label={
-            failed
-              ? t("attach.retrySaveAria", { name: file.name })
-              : t("attach.saveAria", { name: file.name })
-          }
-          className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-raised/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait disabled:hover:bg-transparent"
+          data-file-preview
+          onClick={(event) => preview.show(event.currentTarget)}
+          disabled={preview.opening}
+          aria-label={t("attach.previewAria", { name: file.name })}
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-raised/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait"
         >
           <FileText size={14} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 line-clamp-3 break-words text-ink">{file.name}</span>
+          {preview.opening && <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className="table-action"
+          onClick={() => void save.save()}
+          disabled={save.state === "saving"}
+          aria-label={failed ? t("attach.retrySaveAria", { name: file.name }) : t("attach.saveAria", { name: file.name })}
+          title={failed ? t("attach.retrySaveAria", { name: file.name }) : t("attach.saveAria", { name: file.name })}
+        >
           {save.state === "saving" ? (
-            <LoaderCircle size={13} className="shrink-0 animate-spin" />
+            <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />
           ) : save.state === "saved" ? (
-            <Check size={13} className="shrink-0 text-success" />
-          ) : save.state === "failed" ? (
-            <RotateCcw size={13} className="shrink-0 text-danger" />
+            <Check size={13} className="shrink-0 text-success" aria-hidden="true" />
+          ) : failed ? (
+            <RotateCcw size={13} className="shrink-0 text-danger" aria-hidden="true" />
           ) : (
-            <Download size={13} className="shrink-0" />
+            <Download size={13} className="shrink-0" aria-hidden="true" />
           )}
         </button>
-        <TableFileButton path={file.path} name={file.name} message={message} />
-        <QuickLookButton path={file.path} name={file.name} message={message} />
       </div>
-      {save.state !== "idle" && (
+      {status && (
         <div
-          role={failed ? "alert" : "status"}
+          role={failed || preview.quickLookFailed ? "alert" : "status"}
           className={cn(
             "border-t border-hairline/30 px-2.5 py-1.5 text-[10.5px]",
-            failed ? "text-danger" : save.state === "saved" ? "text-success" : "text-ink-secondary",
+            failed || (save.state === "idle" && preview.quickLookFailed) ? "text-danger" : save.state === "saved" ? "text-success" : "text-ink-secondary",
           )}
         >
           {save.state === "saving"
             ? t("attach.downloading")
             : save.state === "saved"
               ? t("attach.downloaded")
-              : save.reason}
+              : failed
+                ? save.reason
+                : t("quickLook.failed", { name: file.name })}
           {failed && save.outsideWorkspace && (
             <div className="mt-1 flex flex-wrap items-center gap-x-1.5">
               <OutsideWorkspaceFile filePath={file.path} />

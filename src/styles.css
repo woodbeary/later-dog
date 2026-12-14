@@ -649,7 +649,8 @@
   --radius-xl: 16px;
 }
 
-.chat-md .shiki {
+.chat-md .shiki,
+.file-preview-code .shiki {
   color-scheme: var(--code-color-scheme);
 }
 
