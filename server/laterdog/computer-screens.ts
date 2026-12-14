@@ -35,6 +35,7 @@ export interface ComputerScreensDeps {
   lender(computerId: string, sessionId: string, secret: string): ScreenMac | null;
   known(): ReadonlyArray<{ id: string; name: string; online: boolean }>;
   now?: () => number;
+  openMs?: number;
 }
 
 export interface MacScreenState { id: string; name: string; online: boolean; screen: boolean | null; user: string }
@@ -81,6 +82,7 @@ export function screenLinkPath(macId: string, expires: number, token: string): s
 
 export function createComputerScreens(deps: ComputerScreensDeps) {
   const now = deps.now ?? Date.now;
+  const openMs = deps.openMs ?? OPEN_MS;
   const pending = new Map<IncomingMessage, PendingUpgrade>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const waiting = new Map<string, MacLine>();
@@ -212,7 +214,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       return;
     }
     waiting.delete(link.macId);
-    renewing.set(link.macId, now());
+    const pairedAt = now();
+    renewing.set(link.macId, pairedAt);
     const mac = line.ws;
     const held: Buffer[] = [];
     let heldBytes = 0;
@@ -230,7 +233,11 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     };
     const stop = () => end(1001, "later.dog is restarting");
     sessions.add(stop);
-    const opening = setTimeout(() => end(SCREEN_CLOSE.screenOff, "This Mac did not open its screen"), OPEN_MS);
+    const opening = setTimeout(() => {
+      if (waiting.get(link.macId)?.ws.readyState === OPEN) { end(SCREEN_CLOSE.screenOff, "This Mac did not open its screen"); return; }
+      if (renewing.get(link.macId) === pairedAt) renewing.delete(link.macId);
+      end(SCREEN_CLOSE.macAway, "This Mac is not answering");
+    }, openMs);
     opening.unref();
     let ticks = 0;
     const recheck = setInterval(() => {

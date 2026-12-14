@@ -776,7 +776,12 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   Sharing → Screen Sharing." or "This Mac isn't connected to your later.dog
   Cloud right now. Wake it and keep later.dog open on it." When an open
   screen closes, the phone and the desktop viewer read `status` and say which
-  of these it was, or that the 30-minute link ended.
+  of these it was, or that the 30-minute link ended. A Mac whose lid just closed
+  keeps its line up until the Cloud's ping misses (25 to 50 seconds); a screen
+  opened then gets no answer, so after 8 seconds the Cloud closes it as away
+  (4002) and stops counting the Mac as renewing its line, and `status` and the
+  next join say "isn't connected" at once. Only a Mac that dialed a fresh line
+  but never opened its screen gets the Screen Sharing words.
 - `GET /api/computer-screens` lists the owner's lent Macs with `online`,
   `screen` (true, false or null when unknown) and `user`.
 
