@@ -40,10 +40,12 @@ export function macScreenViewerUrl(joinUrl: string, name: string, base = locatio
 export const GONE_TRIES = 4;
 export const GONE_WAIT_MS = 1500;
 
-export async function macScreenGoneSoon(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<string> {
+export interface MacScreenGone { words: string; ended: boolean }
+
+export async function macScreenGoneSoon(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<MacScreenGone> {
   for (let attempt = 1; ; attempt++) {
-    const words = await macScreenGone(link, away, signal, request);
-    if (words || attempt >= GONE_TRIES || signal.aborted) return words;
+    const gone = await macScreenGone(link, away, signal, request);
+    if (gone.words || attempt >= GONE_TRIES || signal.aborted) return gone;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, GONE_WAIT_MS);
       signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -51,11 +53,11 @@ export async function macScreenGoneSoon(link: string, away: string, signal: Abor
   }
 }
 
-export async function macScreenGone(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<string> {
+export async function macScreenGone(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<MacScreenGone> {
   const response = await request(`${link}status`, { credentials: "omit", cache: "no-store", signal });
   const answer: { state?: unknown; problem?: unknown; error?: unknown } = await response.json().catch(() => ({}));
-  if (!response.ok) return typeof answer.error === "string" ? answer.error : "";
-  if (answer.state === "sleeping") return away;
-  if (answer.state === "error" && typeof answer.problem === "string") return answer.problem;
-  return "";
+  if (!response.ok) return { words: typeof answer.error === "string" ? answer.error : "", ended: response.status === 404 };
+  if (answer.state === "sleeping") return { words: away, ended: false };
+  if (answer.state === "error" && typeof answer.problem === "string") return { words: answer.problem, ended: false };
+  return { words: "", ended: false };
 }

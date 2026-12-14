@@ -340,8 +340,9 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const link = linkFor(macId, match[2]!, match[3]!);
     if (!link) { json(res, 404, { error: "This screen link ended. Open the Mac again from later.dog." }); return true; }
     if (match[4] === "status") {
-      const fact = facts.get(macId);
-      const state = !lineReady(macId) ? "sleeping" : fact?.screen === false ? "error" : "running";
+      const ready = lineReady(macId);
+      const screen = ready ? await probe(macId) : null;
+      const state = !ready ? "sleeping" : screen === false ? "error" : "running";
       json(res, 200, { state, ...(state === "error" ? { problem: SCREEN_OFF_WORDS } : {}) });
       return true;
     }

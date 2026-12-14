@@ -5,7 +5,7 @@ import RFB from "@novnc/novnc";
 import { t } from "@/lib/i18n";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
 import { MacPasswordForm } from "./MacPasswordForm";
-import { macScreenGoneSoon, macScreenPage, macScreenSocket } from "./mac-screen-join";
+import { macScreenGoneSoon, macScreenPage, macScreenSocket, type MacScreenGone } from "./mac-screen-join";
 
 function subscribeLocation(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -28,6 +28,7 @@ export function DesktopViewer() {
   const [wrong, setWrong] = useState(false);
   const sentPassword = useRef(false);
   const [problem, setProblem] = useState("");
+  const [gone, setGone] = useState<MacScreenGone | null>(null);
   const [clipboard, setClipboard] = useState("");
   const panelMotion = useHeldMenuMotion(panel);
   const handleMotion = useMenuMotion(!expanded);
@@ -63,6 +64,7 @@ export function DesktopViewer() {
     const oldTitle = document.title;
     document.title = macName || t("desktopViewer.title");
     setConnection("connecting");
+    setGone(null);
     const connect = async () => {
       try {
         if (macLink) {
@@ -81,7 +83,7 @@ export function DesktopViewer() {
             if (sentPassword.current) setWrong(true);
             else setProblem(t("desktopViewer.macWrongPassword"));
           });
-          client.addEventListener("connect", () => { if (!controller.signal.aborted) { setAsking(null); setProblem(""); setWrong(false); setConnection("connected"); } });
+          client.addEventListener("connect", () => { if (!controller.signal.aborted) { setAsking(null); setProblem(""); setGone(null); setWrong(false); setConnection("connected"); } });
           client.addEventListener("disconnect", () => {
             if (controller.signal.aborted) return;
             setAsking(null);
@@ -89,7 +91,7 @@ export function DesktopViewer() {
             if (refused && sentPassword.current) { setAttempt(value => value + 1); return; }
             if (refused) return;
             void macScreenGoneSoon(macLink, t("desktopViewer.macAway"), controller.signal)
-              .then(words => { if (words && !controller.signal.aborted) setProblem(words); })
+              .then(found => { if (found.words && !controller.signal.aborted) setGone(found); })
               .catch(() => {});
           });
           return;
@@ -213,8 +215,13 @@ export function DesktopViewer() {
       <main className={cn("relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-inset", !fullscreen && "my-2 mr-2 rounded-2xl border border-hairline", !fullscreen && !expanded && "ml-2")}>
         <div id="screen" ref={screen} role="application" aria-label={t("desktopViewer.title")} className={cn("overflow-hidden", fullscreen ? "h-full w-full" : "h-[95%] w-[95%]")} />
         <div className={connected ? "sr-only" : "pointer-events-none absolute inset-x-3 top-3 flex justify-center"}>
-          {(problem || asking === null) && <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{problem || status}</span>}
+          {!gone && (problem || asking === null) && <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{problem || status}</span>}
         </div>
+        {gone && <section aria-labelledby="mac-gone-title" className="absolute inset-x-3 top-1/2 z-20 mx-auto w-[min(340px,calc(100%-24px))] -translate-y-1/2 rounded-2xl border border-hairline bg-panel p-4 shadow-2xl">
+          <h1 id="mac-gone-title" className="font-medium">{macName ? t("desktopViewer.macCantReach", { name: macName }) : t("desktopViewer.macCantReachThis")}</h1>
+          <p id="status" role="status" className="mt-1 text-xs leading-relaxed text-ink-secondary">{gone.words}</p>
+          {!gone.ended && <button id="mac-try-again" type="button" onClick={() => { setClipboard(""); setAttempt(value => value + 1); }} className="mt-3 flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-3 font-medium text-accent-ink transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-focus">{t("desktopViewer.tryAgain")}</button>}
+        </section>}
         {controlError && <p role="alert" className="absolute inset-x-3 bottom-3 rounded-xl border border-hairline bg-panel p-3 text-ink">{controlError}</p>}
         {asking !== null && <MacPasswordForm user={asking} wrong={wrong} onSend={password => {
           sentPassword.current = true;

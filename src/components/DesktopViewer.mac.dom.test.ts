@@ -133,6 +133,32 @@ it.each([
   expect(document.querySelector("#status")!.textContent).toBe(words);
 });
 
+it("puts why the screen closed in a card with Try again, and Try again opens the screen afresh", async () => {
+  status = { status: 200, body: { state: "sleeping" } };
+  await act(async () => root.render(createElement(DesktopViewer)));
+  await settle();
+  await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
+  await settle();
+  expect(document.querySelector("#mac-gone-title")!.textContent).toBe("Can't reach Jo's Mac mini's screen");
+  expect(document.querySelector("#status")!.textContent).toBe("This Mac isn't connected to your later.dog Cloud right now. Wake it and keep later.dog open on it.");
+  await act(async () => { document.querySelector<HTMLButtonElement>("#mac-try-again")!.click(); });
+  await settle();
+  expect(viewers).toHaveLength(2);
+  expect(document.querySelector("#mac-gone-title")).toBeNull();
+  expect(document.querySelector("#status")!.textContent).toBe("Connecting to the desktop…");
+});
+
+it("offers no Try again once the screen's link has ended", async () => {
+  status = { status: 404, body: { error: "This screen link ended. Open the Mac again from later.dog." } };
+  await act(async () => root.render(createElement(DesktopViewer)));
+  await settle();
+  await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
+  await settle();
+  expect(document.querySelector("#mac-gone-title")).not.toBeNull();
+  expect(document.querySelector("#status")!.textContent).toBe("This screen link ended. Open the Mac again from later.dog.");
+  expect(document.querySelector("#mac-try-again")).toBeNull();
+});
+
 it("keeps asking for a few seconds while the Cloud still counts the Mac's line, then says the Mac is away", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {

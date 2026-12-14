@@ -183,6 +183,19 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect(status.body).toMatchObject({ state: "error" });
   });
 
+  it("asks the Mac afresh for a screen's status, so one that closed because Screen Sharing was turned off says so", async () => {
+    const first = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const view = await viewer(String(joined.body.joinUrl));
+    await until(() => opened(first));
+    first.ws.send(JSON.stringify({ t: "opened" }));
+    await relay((probe) => probe === 0);
+    first.ws.close();
+    await view.closed;
+    const status = await call("GET", `${new URL(String(joined.body.joinUrl)).pathname}status`, "none");
+    expect(status.body).toEqual({ state: "error", problem: SCREEN_OFF_WORDS });
+  });
+
   it("tells the phone the Mac is away when it has no line to the Cloud", async () => {
     expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toEqual({ status: 409, body: { error: MAC_AWAY_WORDS, online: true, screen: null } });
     expect((await call("POST", `/api/computer-screens/${randomUUID()}/join`)).status).toBe(404);
