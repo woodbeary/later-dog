@@ -56,7 +56,7 @@ export function GlassBar({ edge, className, children, ...rest }: HTMLAttributes<
   return (
     <div
       data-glass-bar={edge}
-      className={cn("glass-bar absolute inset-x-0 z-10", edge === "top" ? "top-0" : "bottom-0", className)}
+      className={cn("glass-bar absolute inset-x-0 z-10 has-[[role=menu]]:z-30", edge === "top" ? "top-0" : "bottom-0", className)}
       {...rest}
     >
       {children}
