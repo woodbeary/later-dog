@@ -6,9 +6,12 @@ export interface DesktopViewerState {
   done?: boolean;
 }
 
+export const VIEW_ONLY_CONTEXTS = ["cloud-task:", "mac-screen:"] as const;
+
 export function closedViewerAction(state: DesktopViewerState): { botId: string; action: "hand-back" | "release" } | null {
-  if (state.open || !state.contextId || state.contextId.startsWith("cloud-task:")) return null;
-  return { botId: state.contextId, action: state.done === true ? "hand-back" : "release" };
+  const contextId = state.contextId;
+  if (state.open || !contextId || VIEW_ONLY_CONTEXTS.some(prefix => contextId.startsWith(prefix))) return null;
+  return { botId: contextId, action: state.done === true ? "hand-back" : "release" };
 }
 
 export interface ComputerControlSnapshot {

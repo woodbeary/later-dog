@@ -7,6 +7,7 @@ import { setLocale } from "@/lib/i18n";
 const fixture = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: fixture.api }));
 
+import { ApiError } from "@/state/store";
 import { MacAccessGroup, type MacAccessView } from "./MacAccessGroup";
 
 const air = { id: "mac-air", name: "Jo's MacBook Air", online: true, mode: "always" as const };
@@ -67,5 +68,67 @@ describe("Your Macs in Settings", () => {
     root = createRoot(host);
     await show({ mode: "always", macs: [] });
     expect(host.textContent).toBe("");
+  });
+});
+
+describe("See the screen in Your Macs", () => {
+  const LINK = `/api/computer-screens/desktop/4f0e2b8a-3c1d-4e5f-8a9b-0c1d2e3f4a5b/1999999999.${"A".repeat(43)}/`;
+  const studio = { id: "mac-studio", name: "Studio", online: false, mode: "always" as const };
+  const SCREEN_OFF = "Screen Sharing is off on this Mac. Turn it on in System Settings → General → Sharing → Screen Sharing.";
+
+  async function showScreens(join: () => Promise<unknown>, screens: () => Promise<unknown> = async () => ({ macs: [{ id: air.id, online: true }, { id: studio.id, online: false }] })) {
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/mac-access") return { mode: "always", macs: [air, studio] };
+      if (path === "/api/computer-screens") return screens();
+      if (path === `/api/computer-screens/${air.id}/join`) return join();
+      throw new Error(`unexpected ${path}`);
+    });
+    await act(async () => root.render(createElement(MacAccessGroup)));
+  }
+
+  const screenButton = () => host.querySelector<HTMLButtonElement>(`[data-mac-screen="${air.id}"]`);
+  const viewerUrl = `${location.origin}/desktop-viewer#${new URLSearchParams({ screen: LINK, user: "jo", name: air.name })}`;
+
+  it("offers it only for a connected Mac and opens it in the app's screen window", async () => {
+    const openMac = vi.fn(async () => true);
+    vi.stubGlobal("laterdog", { desktopViewer: { openMac } });
+    await showScreens(async () => ({ joinUrl: `${location.origin}${LINK}#user=jo`, user: "jo" }));
+    expect(screenButton()!.textContent).toBe("See the screen");
+    expect(screenButton()!.getAttribute("aria-label")).toBe("See Jo's MacBook Air's screen");
+    expect(host.querySelector(`[data-mac-screen="${studio.id}"]`)).toBeNull();
+    await act(async () => screenButton()!.click());
+    expect(fixture.api).toHaveBeenCalledWith(`/api/computer-screens/${air.id}/join`, { method: "POST", body: "{}", timeoutMs: 20_000 });
+    expect(openMac).toHaveBeenCalledWith(viewerUrl, air.name);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("opens a new tab in a browser, and shows the Mac's own words when it can't open", async () => {
+    const tab = { opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    let answer: () => Promise<unknown> = async () => ({ joinUrl: `${location.origin}${LINK}#user=jo` });
+    await showScreens(() => answer());
+    await act(async () => screenButton()!.click());
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(tab.location.replace).toHaveBeenCalledWith(viewerUrl);
+
+    answer = async () => { throw new ApiError(SCREEN_OFF, 409, { error: SCREEN_OFF, screen: false }); };
+    await act(async () => screenButton()!.click());
+    expect(tab.close).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(SCREEN_OFF);
+  });
+
+  it("offers nothing when the Cloud can't show screens or hands back a link that isn't its own", async () => {
+    await showScreens(async () => ({ joinUrl: `https://evil.example${LINK}` }), async () => { throw new Error("not found"); });
+    expect(screenButton()).toBeNull();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    const openMac = vi.fn(async () => true);
+    vi.stubGlobal("laterdog", { desktopViewer: { openMac } });
+    await showScreens(async () => ({ joinUrl: `https://evil.example${LINK}` }));
+    await act(async () => screenButton()!.click());
+    expect(openMac).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Couldn't open this Mac's screen. Try again.");
   });
 });

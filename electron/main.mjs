@@ -113,6 +113,7 @@ const { createDisplayMediaGuard, invokeDisplayMediaCallback, selectCaptureSource
 );
 const { STAGE_PREFIX: APPIMAGE_CUA_STAGE_PREFIX } = require("./cua-linux-bundle.cjs");
 const { desktopViewerUrl, sameDesktopViewerOrigin } = require("./desktop-viewer.cjs");
+const { macScreenViewerTarget } = require("./mac-screen-viewer.cjs");
 const { attachDesktopViewerPill, desktopViewerPill } = require("./desktop-viewer-pill.cjs");
 const { createDesktopWorkspaceManager } = require("./desktop-workspace.cjs");
 const { createTrustedApprovalModeCoordinator } = require("./approval-trusted-mode.cjs");
@@ -2142,6 +2143,11 @@ ipcMain.handle("desktop-viewer:open", localOnly("desktop-viewer:open", (event, r
   const owner = BrowserWindow.fromWebContents(event.sender);
   return openDesktopViewer(owner, rawUrl, title, contextId, pill);
 }));
+ipcMain.handle("desktop-viewer:open-mac", (event, rawUrl, title) => {
+  if (!cloudPageAsking(event)) throw new Error("desktop-viewer:open-mac is only available in this app's window");
+  const { url, contextId } = macScreenViewerTarget(rawUrl, event.sender.getURL());
+  return openDesktopViewer(BrowserWindow.fromWebContents(event.sender), url, title, contextId);
+});
 
 ipcMain.handle("desktop-workspace:open", localOnly("desktop-workspace:open", (event, input) =>
   desktopWorkspaceForEvent(event, true).open(input),

@@ -718,8 +718,9 @@ texts and email on the lent Mac with `read_texts`, `send_text` and
 
 ### See this Mac's screen from your phone
 
-A lent Mac can show its screen to the person's own devices: the phone, or the
-later.dog app on another computer. It uses the Mac's own Screen Sharing, so the
+A lent Mac can show its screen to the person's own devices: the phone
+(Settings → Devices → the Mac → See the screen), or the later.dog app on
+another computer (Settings → Your Macs → See the screen). It uses the Mac's own Screen Sharing, so the
 Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
 `electron/mac-screen.mjs`).
 
@@ -730,12 +731,19 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   as the Mac's own session with the grant's secret, exactly as the internet
   tunnel is. Only when someone opens the screen does the Mac connect to Screen
   Sharing on `127.0.0.1:5900` and carry its bytes; it then opens a fresh line
-  for the next viewer. Nothing on the Mac listens to the internet.
+  for the next viewer. A viewer that comes while that fresh line is on its
+  way waits up to 5 seconds for it instead of hearing the Mac is away.
+  Nothing on the Mac listens to the internet.
 - **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
   session of the owner's own devices (admin scope, same origin), never a
   guest, a dog or a process on the home. It returns a link
   `/api/computer-screens/desktop/<id>/<expiry>.<token>/#user=<Mac account>` that the phone and the
-  desktop viewer open like a cloud computer's: `websockify` carries the screen,
+  desktop viewer open like a cloud computer's. The desktop app opens it as
+  `/desktop-viewer#screen=<link path>&user=<account>&name=<Mac>` on the home's
+  own origin, in its viewer window (`desktop-viewer:open-mac`, which takes only
+  that page on the page's own origin) or in a new browser tab; that page needs
+  no sign-in, since the link is the key, and refuses a `screen` that is not one
+  of these link paths: `websockify` carries the screen,
   `status` says `running`, `sleeping` (the Mac has no line: asleep, app closed,
   offline) or `error` (Screen Sharing off). The token is 32 random bytes kept
   only in the home's memory; it ends after 30 minutes, when the session that
@@ -747,11 +755,14 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   sends the password once and keeps nothing; the phone keeps it only in the
   open screen's memory, to reconnect after switching apps, and forgets it when
   the screen closes. Nothing writes it to disk. A wrong password closes the
-  screen.
+  connection; the phone and the desktop viewer open it again at once and ask
+  "That password didn't work".
 - **Plain words when it can't open.** The join answers 409 with
   "Screen Sharing is off on this Mac. Turn it on in System Settings → General →
   Sharing → Screen Sharing." or "This Mac isn't connected to your later.dog
-  Cloud right now. Wake it and keep later.dog open on it."
+  Cloud right now. Wake it and keep later.dog open on it." When an open
+  screen closes, the desktop viewer reads `status` and says which of these it
+  was, or that the 30-minute link ended.
 - `GET /api/computer-screens` lists the owner's lent Macs with `online`,
   `screen` (true, false or null when unknown) and `user`.
 
@@ -760,8 +771,10 @@ lid without an external display sleeps it. The screen is for clicking and
 reading, not for video. Turning on Screen Sharing also lets Macs on the same
 network ask for the screen, and they too need the Mac's password. Verified on
 an isolated fixture (a test relay, the real Mac-side line and a fake Screen
-Sharing that does Apple's encrypted sign-in) on 2026-12-13; a real Mac's Screen
-Sharing through a live Cloud home is not yet observed.
+Sharing that does Apple's encrypted sign-in) on 2026-12-13, and the desktop
+screens (Settings, password, wrong password, screen, Mac away, Screen Sharing
+off, light and dark) were looked at against it; a real Mac's Screen Sharing
+through a live Cloud home is not yet observed.
 
 ## The person's iPhone
 

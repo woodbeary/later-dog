@@ -13,6 +13,7 @@ import { forgetFirstPaint, pageOrigin, readFirstPaint } from "./lib/first-paint"
 import { paintedBeforeSession, signInReason } from "./lib/first-paint-gate";
 import { BrowserSignInPage } from "./pair/BrowserSignInPage";
 import { PairPage } from "./pair/PairPage";
+import { macScreenPage } from "./components/mac-screen-join";
 import "katex/dist/katex.min.css";
 import "./styles.css";
 
@@ -46,8 +47,13 @@ async function start(brand: Promise<unknown>): Promise<void> {
     paint(node);
     return;
   }
-  const session = readSessionState();
   const viewer = location.pathname === "/desktop-viewer";
+  if (viewer && macScreenPage(new URLSearchParams(location.hash.slice(1)))) {
+    const [, { DesktopViewer }] = await Promise.all([brand, import("./components/DesktopViewer")]);
+    paint(<DesktopViewer />);
+    return;
+  }
+  const session = readSessionState();
   const painted = await paintedBeforeSession({
     hasSnapshot: !viewer && readFirstPaint(pageOrigin()) !== null,
     ready: brand,

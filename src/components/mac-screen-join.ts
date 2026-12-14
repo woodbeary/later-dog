@@ -1,23 +1,47 @@
-export const MAC_TARGET = /^mac\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SCREEN_LINK_PATH = /^\/api\/computer-screens\/desktop\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/\d{1,12}\.[A-Za-z0-9_-]{43}\/$/;
 
-export interface MacScreenJoin {
-  socket: string;
+export interface MacScreenPage {
+  link: string;
+  macId: string;
   user: string;
+  name: string;
 }
 
-export class MacScreenProblem extends Error {}
-
-export function macScreenSocket(joinUrl: string, base = location.href): string {
-  const socket = new URL(`${joinUrl.split(/[?#]/)[0]!.replace(/\/?$/, "/")}websockify`, base);
+export function macScreenSocket(link: string, base = location.href): string {
+  const socket = new URL(`${link.split(/[?#]/)[0]!.replace(/\/?$/, "/")}websockify`, base);
   socket.protocol = socket.protocol === "https:" ? "wss:" : "ws:";
   return socket.href;
 }
 
-export async function joinMacScreen(target: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<MacScreenJoin> {
-  const response = await request(`/api/computer-screens/${target.slice("mac/".length)}/join`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: "{}", credentials: "same-origin", cache: "no-store", signal,
-  });
-  const answer: { joinUrl?: unknown; user?: unknown; error?: unknown } = await response.json().catch(() => ({}));
-  if (!response.ok || typeof answer.joinUrl !== "string") throw new MacScreenProblem(typeof answer.error === "string" ? answer.error : "");
-  return { socket: macScreenSocket(answer.joinUrl), user: typeof answer.user === "string" ? answer.user : "" };
+export function macScreenPage(params: URLSearchParams): MacScreenPage | null {
+  const link = params.get("screen") ?? "";
+  const match = SCREEN_LINK_PATH.exec(link);
+  if (!match) return null;
+  return { link, macId: match[1]!, user: params.get("user") ?? "", name: params.get("name") ?? "" };
+}
+
+export function macScreenViewerUrl(joinUrl: string, name: string, base = location.href): string | null {
+  let link: URL;
+  try {
+    link = new URL(joinUrl, base);
+  } catch {
+    return null;
+  }
+  if (link.origin !== new URL(base).origin || !SCREEN_LINK_PATH.test(link.pathname)) return null;
+  let user = "";
+  try {
+    user = decodeURIComponent(/^#user=([^&]*)/.exec(link.hash)?.[1] ?? "");
+  } catch {
+    user = "";
+  }
+  return `${link.origin}/desktop-viewer#${new URLSearchParams({ screen: link.pathname, user, name })}`;
+}
+
+export async function macScreenGone(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<string> {
+  const response = await request(`${link}status`, { credentials: "omit", cache: "no-store", signal });
+  const answer: { state?: unknown; problem?: unknown; error?: unknown } = await response.json().catch(() => ({}));
+  if (!response.ok) return typeof answer.error === "string" ? answer.error : "";
+  if (answer.state === "sleeping") return away;
+  if (answer.state === "error" && typeof answer.problem === "string") return answer.problem;
+  return "";
 }

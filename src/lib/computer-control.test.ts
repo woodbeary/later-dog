@@ -74,6 +74,7 @@ describe("what closing the live desktop window tells later.dog", () => {
   it("does nothing while the window is open, for a cloud job's window, or without a dog", () => {
     expect(closedViewerAction({ open: true, contextId: "scout", done: true })).toBeNull();
     expect(closedViewerAction({ open: false, contextId: "cloud-task:job-1", done: true })).toBeNull();
+    expect(closedViewerAction({ open: false, contextId: "mac-screen:4f0e2b8a-3c1d-4e5f-8a9b-0c1d2e3f4a5b", done: false })).toBeNull();
     expect(closedViewerAction({ open: false, contextId: null })).toBeNull();
   });
 });

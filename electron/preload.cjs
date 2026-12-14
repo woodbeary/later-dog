@@ -205,6 +205,7 @@ const bridge = {
   },
   desktopViewer: {
     open: (url, title, contextId, pill) => ipcRenderer.invoke("desktop-viewer:open", url, title, contextId, pill),
+    openMac: (url, title) => ipcRenderer.invoke("desktop-viewer:open-mac", url, title),
     close: (contextId) => ipcRenderer.invoke("desktop-viewer:close", contextId),
     currentState: () => ipcRenderer.invoke("desktop-viewer:state-now"),
     onState: (cb) => {

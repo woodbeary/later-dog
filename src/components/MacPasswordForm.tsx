@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { t } from "@/lib/i18n";
 
-export function MacPasswordForm({ user, onSend }: { user: string; onSend: (password: string) => void }) {
+export function MacPasswordForm({ user, wrong = false, onSend }: { user: string; wrong?: boolean; onSend: (password: string) => void }) {
   const [password, setPassword] = useState("");
+  const heading = t(wrong ? "desktopViewer.macWrong" : "desktopViewer.macPassword");
   return (
     <form
-      aria-label={t("desktopViewer.macPassword")}
+      aria-label={heading}
       className="absolute inset-x-3 top-1/2 z-20 mx-auto w-[min(340px,calc(100%-24px))] -translate-y-1/2 rounded-2xl border border-hairline bg-panel p-4 shadow-2xl"
       onSubmit={event => {
         event.preventDefault();
@@ -14,7 +15,7 @@ export function MacPasswordForm({ user, onSend }: { user: string; onSend: (passw
         setPassword("");
       }}
     >
-      <h1 className="font-medium">{t("desktopViewer.macPassword")}</h1>
+      <h1 className="font-medium">{heading}</h1>
       <p className="mt-1 text-xs leading-relaxed text-ink-secondary">{t("desktopViewer.macPasswordHint", { user })}</p>
       <input type="text" name="username" autoComplete="username" value={user} readOnly hidden />
       <input

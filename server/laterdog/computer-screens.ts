@@ -16,6 +16,8 @@ export const SCREEN_LINK_SECONDS = 30 * 60;
 export const SCREEN_OFF_WORDS = "Screen Sharing is off on this Mac. Turn it on in System Settings → General → Sharing → Screen Sharing.";
 export const MAC_AWAY_WORDS = "This Mac isn't connected to your later.dog Cloud right now. Wake it and keep later.dog open on it.";
 const OPEN_MS = 8_000;
+const RENEW_MS = 10_000;
+const LINE_WAIT_MS = 5_000;
 const PROBE_MS = 2_500;
 const PING_MS = 25_000;
 const RECHECK_MS = 5_000;
@@ -85,6 +87,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const facts = new Map<string, { user: string; screen: boolean | null }>();
   const links = new Map<string, ScreenLink>();
   const sessions = new Set<() => void>();
+  const renewing = new Map<string, number>();
+  const awaiting = new Map<string, Set<() => void>>();
   let stopped = false;
 
   const send = (ws: WebSocket, said: { t: string }) => { if (ws.readyState === OPEN) ws.send(JSON.stringify(said)); };
@@ -111,6 +115,9 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const before = waiting.get(mac.id);
     waiting.set(mac.id, line);
     if (before && before.ws !== ws) before.ws.close(SCREEN_CLOSE.replaced, "replaced");
+    const wakers = awaiting.get(mac.id);
+    awaiting.delete(mac.id);
+    for (const wake of wakers ?? []) wake();
     ws.on("pong", () => { line.alive = true; });
     ws.on("message", (data, binary) => {
       line.alive = true;
@@ -168,13 +175,41 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     return link;
   };
 
-  const pair = (viewer: WebSocket, link: ScreenLink) => {
+  const awaitLine = (viewer: WebSocket, link: ScreenLink, deadline: number) => {
+    const wakers = awaiting.get(link.macId) ?? new Set<() => void>();
+    awaiting.set(link.macId, wakers);
+    const done = () => {
+      clearTimeout(timer);
+      wakers.delete(wake);
+      if (!wakers.size && awaiting.get(link.macId) === wakers) awaiting.delete(link.macId);
+      sessions.delete(stop);
+      viewer.off("close", done);
+    };
+    const wake = () => {
+      done();
+      if (viewer.readyState === OPEN) pair(viewer, link, deadline);
+    };
+    const stop = () => {
+      done();
+      viewer.close(1001, "later.dog is restarting");
+    };
+    const timer = setTimeout(wake, Math.max(0, deadline - now()));
+    timer.unref();
+    wakers.add(wake);
+    sessions.add(stop);
+    viewer.on("close", done);
+  };
+
+  const pair = (viewer: WebSocket, link: ScreenLink, until = 0) => {
     const line = waiting.get(link.macId);
     if (!line || line.ws.readyState !== OPEN || !line.allowed()) {
+      const deadline = until || (now() - (renewing.get(link.macId) ?? -Infinity) < RENEW_MS ? now() + LINE_WAIT_MS : 0);
+      if (deadline > now() && !stopped && viewer.readyState === OPEN) { awaitLine(viewer, link, deadline); return; }
       viewer.close(SCREEN_CLOSE.macAway, "This Mac is not connected");
       return;
     }
     waiting.delete(link.macId);
+    renewing.set(link.macId, now());
     const mac = line.ws;
     const held: Buffer[] = [];
     let heldBytes = 0;

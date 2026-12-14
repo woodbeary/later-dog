@@ -185,6 +185,24 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect((await view.closed)[0]).toBe(SCREEN_CLOSE.macAway);
   });
 
+  it("holds a viewer that comes while the Mac renews its waiting line, and pairs it with the next one", async () => {
+    const first = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const joinUrl = String(joined.body.joinUrl);
+    const one = await viewer(joinUrl);
+    await until(() => opened(first));
+    const two = await viewer(joinUrl);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(two.ws.readyState).toBe(WebSocket.OPEN);
+    const second = await relay(true);
+    await until(() => opened(second));
+    second.ws.send(JSON.stringify({ t: "opened" }));
+    second.ws.send(Buffer.from("RFB 003.889\n"));
+    await until(() => two.got.length > 0);
+    expect(Buffer.concat(two.got).toString()).toBe("RFB 003.889\n");
+    expect(one.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
   it("lets only the owner's own devices in, and only the lent Mac carry its screen", async () => {
     await expect(relay(true, { "x-laterdog-computer-secret": "d".repeat(64) })).rejects.toMatchObject({ status: 403 });
     await expect(relay(true, { cookie: `test_session=${member.token}` })).rejects.toMatchObject({ status: 403 });

@@ -199,6 +199,7 @@ const __APP_VERSION__: string;
       notifications?: import("../../electron/desktop-notifications.mjs").DesktopNotificationsBridge;
       desktopViewer?: {
         open(url: string, title: string, contextId: string, pill?: { label: string; done: string }): Promise<boolean>;
+        openMac?(url: string, title: string): Promise<boolean>;
         close(contextId: string): Promise<boolean>;
         currentState(): Promise<{ open: boolean; contextId: string | null }>;
         onState(cb: (state: { open: boolean; contextId: string | null; done?: boolean }) => void): () => void;
