@@ -555,6 +555,7 @@ import {
   beginMemoryTurnInBackground,
   endMemoryTurnInBackground,
   memorySnapshotFiles,
+  memoryTurnShared,
   flushAllMemoryJournals,
   journalMemoryWrite,
   type MemoryJournalEntry,
@@ -911,6 +912,8 @@ import { turnReceipt } from "./laterdog/turn-receipt.ts";
 import { terminalTurnPatch, turnOutcome, turnResults } from "./laterdog/turn-results.ts";
 import { branchVersions, isPersonText } from "./laterdog/rewind.ts";
 import { EngineForks } from "./laterdog/engine-forks.ts";
+import { OffPath } from "./laterdog/off-path.ts";
+import { TaughtNotes, journaledTaughtFiles, turnAsk } from "./laterdog/taught-notes.ts";
 import { answerRewind, createRewindRoutes, type RewindRouteDeps } from "./routes/rewind.ts";
 import { TurnTouches } from "./laterdog/turn-touches.ts";
 import { carryOnAfterRestart } from "./laterdog/carry-on-restart.ts";
@@ -2563,8 +2566,8 @@ function settleRoomFloor(group: GroupRecord): void {
   store.patchGroup(group.id, { audienceFloor: next === "everyone" ? undefined : next });
 }
 
-function recentWorkFilter(): { include?: (threadId: string) => boolean } {
-  return CLOUD_HOME ? { include: cloudOwnerOnlyThread } : {};
+function recentWorkFilter(): { include?: (threadId: string) => boolean; kept: (threadId: string, messageId: string) => boolean } {
+  return { kept: (threadId, messageId) => offPath.shows(threadId, messageId), ...(CLOUD_HOME ? { include: cloudOwnerOnlyThread } : {}) };
 }
 
 function recentWorkSources(bot: BotRecord) {
@@ -2596,6 +2599,7 @@ async function autoRecallInBackground(bot: BotRecord, threadId: string, message:
       docs: opts.docs ?? undefined,
       lookups: indexedRecallLookups(bot.id),
       mayShow: (id) => !CLOUD_HOME || cloudOwnerOnlyThread(id),
+      kept: (id, messageId) => offPath.shows(id, messageId),
       label: (id) => {
         const room = roomByThread.get(id);
         if (room) return `room ${JSON.stringify(room.name)}`;
@@ -4767,6 +4771,7 @@ const markRewound = (botId: string, threadId: string) => {
   store.patchTask(botId, threadId, { rewound: true });
   const kept = new Set(store.activePath(threadId).map((message) => message.id));
   if (dogPlans.follow(threadId, (id) => kept.has(id))) planChanged(threadId);
+  void taughtNotes.forgetDropped(threadId, [botId, ...store.groupByThread(threadId)?.memberIds ?? []]);
 };
 enginePlans.listen((threadId, items) => {
   recordPlan(threadId, items, store.botByThread(threadId)?.id);
@@ -7365,14 +7370,37 @@ bus.subscribe((event: RuntimeEvent) => {
   else if (event.type === "turn.completed" && event.ok) accountBattery.recovered(event.providerInstanceId, turnStartedAt.get(event.threadId), model);
 });
 
+const offPath = new OffPath((threadId) => store.branchShape(threadId));
+store.onChange((change) => offPath.noteChange(change));
+const taughtNotes = new TaughtNotes({
+  dir: join(DATA_DIR, "taught-notes"),
+  dropped: (threadId, messageId) => !offPath.shows(threadId, messageId),
+  files: journaledTaughtFiles,
+  recapture: (botId, threadId, asks) => {
+    const path = store.activePath(threadId);
+    for (const ask of asks) {
+      const askedAt = path.findIndex((message) => message.id === ask);
+      const reply = askedAt < 0 ? undefined : path.slice(askedAt + 1).find((message) => message.role === "bot" && message.kind === "text" && message.text?.trim() && !postedOnlyFiles(message));
+      if (!reply) continue;
+      memoryUpkeep.noteTurn(botId, threadId, { person: extractTurnImages(path[askedAt]!.text ?? "").text, bot: reply.text ?? "", owner: !path[askedAt]!.sender, ask, reply: reply.id });
+    }
+  },
+  log: (line) => console.log(line),
+});
+
 const memoryRowsByThread = new Map<string, Promise<MemoryJournalEntry[]>>();
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   if (event.type === "turn.completed" || event.type === "session.exited") {
     runningTurnEngines.delete(event.threadId);
     const threadId = event.threadId;
-    memoryRowsByThread.set(threadId, endMemoryTurnInBackground(threadId).then((rows) =>
-      rows.length && (store.botByThread(threadId) || store.groupByThread(threadId)) ? rows : []));
+    const turnId = event.type === "turn.completed" && !memoryTurnShared(threadId) ? event.turnId : undefined;
+    const proven = turnId ? provenRequestMessageId(threadId, turnId) : undefined;
+    memoryRowsByThread.set(threadId, endMemoryTurnInBackground(threadId).then((rows) => {
+      const kept = rows.length && (store.botByThread(threadId) || store.groupByThread(threadId)) ? rows : [];
+      if (kept.length && turnId) taughtNotes.taughtRows(threadId, turnAsk(store.messagesFor(threadId), turnId, proven), kept);
+      return kept;
+    }));
   }
 });
 
@@ -7426,6 +7454,8 @@ const memoryUpkeep = createMemoryUpkeep({
   quietMs: () => captureQuietMs(cfg),
   tidyHour: () => tidyHour(cfg),
   log: (line) => console.log(line),
+  shows: (threadId, ask) => offPath.shows(threadId, ask),
+  taught: (batch, changes) => taughtNotes.taughtChanges(batch.botId, { threadId: batch.threadId, asks: batch.turns.map((turn) => turn.ask), via: "capture", changes }),
 });
 
 bus.subscribe((event: RuntimeEvent) => {
@@ -7461,6 +7491,8 @@ bus.subscribe((event: RuntimeEvent) => {
       person: extractTurnImages(asked.text ?? "").text,
       bot: path[replyAt]!.text ?? "",
       owner: !asked.sender,
+      ask: asked.id,
+      reply: path[replyAt]!.id,
     });
   } catch (error) {
     console.warn(`memory upkeep: could not queue a turn for capture: ${(error as Error).message}`);
@@ -7483,12 +7515,16 @@ bus.subscribe((event: RuntimeEvent) => {
     const room = store.groupByThread(event.threadId);
     if (room && !roomFeedsBot(room, bot)) return;
     if (CLOUD_HOME && (room || !cloudOwnerOnlyThread(event.threadId))) return;
+    const ask = turnAsk(messages, event.turnId, provenRequestMessageId(event.threadId, event.turnId));
+    const threadId = event.threadId;
     void appendMemoryLogInBackground(bot.id, line, {
       source: memorySourceLabel({
         room,
         task: store.taskByThread(bot.id, event.threadId),
         threadId: event.threadId,
       }),
+    }).then((result) => {
+      if (result.ok) taughtNotes.taught(bot.id, { threadId, asks: [ask], via: "log", blocks: [{ path: result.file, added: [result.line], removed: [], after: null }] });
     }).catch(() => {});
   } catch {}
 });
@@ -10758,7 +10794,7 @@ async function startTurn(
       if (poolTurn && !poolAvoided(bot.id, threadId)) earlyPool.start(bot.id, threadId);
       const poolFolders = worksInWorkspace && poolTurn && await (chatIsNew(bot.id, threadId) ? mountedFolderGate.glance(workspaceDir(bot.id)) : mountedFolderGate.answers(workspaceDir(bot.id)));
       if (worksInWorkspace && poolTurn) {
-        if (poolFolders && bot.memoryEnabled !== false) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
+        if (poolFolders && bot.memoryEnabled !== false) memoryHead = taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS).then(() => beginMemoryTurnInBackground(bot.id, threadId));
       } else if (worksInWorkspace) {
         const folders = await turnFoldersBeforeEngine({ botId: bot.id,
           placement: { mounted: mountedFoldersActive(), required: Boolean(mountedFolderLayout) && remoteEngineChoice(DATA_DIR, bot.id).required === true, opener: engineOpener() !== null },
@@ -10769,7 +10805,7 @@ async function startTurn(
             gate: mountedFolderGate, active: mountedFoldersActive(), dogFolderReady, ...(background ? {} : { onWait: (wait: FolderWait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) }) }) });
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the computer woke");
         if (!mountedFoldersActive()) await ensureWorkspaceReady(bot.id);
-        if (bot.memoryEnabled !== false && (folders === "waited" || await mountedFolderGate.answers(workspaceDir(bot.id)))) memoryHead = beginMemoryTurnInBackground(bot.id, threadId);
+        if (bot.memoryEnabled !== false && (folders === "waited" || await mountedFolderGate.answers(workspaceDir(bot.id)))) memoryHead = taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS).then(() => beginMemoryTurnInBackground(bot.id, threadId));
       }
       const privateWorkspace = worksInWorkspace ? (poolTurn || mountedFoldersActive() ? taskWorkspacePath(bot.id, threadId) : await ensureTaskWorkspaceReady(bot.id, threadId)) : undefined;
       const skillInstructions = renderSkillInstructions(selectedSkills, {
@@ -11117,6 +11153,7 @@ async function startTurn(
       const learnPrompt = skillAuthoring ? LEARN_PROMPT : "";
 
       turnPhases.mark(threadId, "computer and prompt");
+      await taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS);
       if (memoryHead) {
         const head = memoryHead;
         memoryDocs = promptMemory(head, lastKnownMemory(bot.id))
@@ -13217,6 +13254,7 @@ async function runGroupMemberTurn(
   if (worksInWorkspace) await prepareTurnFolders({ workspace: workspaceDir(bot.id), budgetMs: boat.ENGINE_BOOT_BUDGET_MS,
     gate: mountedFolderGate, active: mountedFoldersActive(), onWait: (wait) => bus.publish({ ...archiveWaitEventBase(bot.id, threadId), ...engineWaitEvent(wait) }) });
   const workspace = worksInWorkspace ? await ensureWorkspaceReady(bot.id) : undefined;
+  await taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS);
   const roomDocs = bot.memoryEnabled === false ? null
     : promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, workspace ? beginMemoryTurnInBackground(bot.id, threadId) : null)
     : await memoryDocsSoon(bot.id, workspace ? beginMemoryTurnInBackground(bot.id, threadId) : memoryDocsOrNull(bot.id));
@@ -15649,6 +15687,7 @@ const workspaceBackupAccess = {
     flush: async () => {
       if (assignedJobFolders) await checkpointAssignedFolders(process.env.LATERDOG_WORK_FOLDER_CHECKPOINT_SOCKET);
       await Promise.all([flushAllProfileHistory(), flushAllMemoryJournals(), flushUsageLedger(DATA_DIR), flushDecisionLog(DATA_DIR), flushAdminActivity(DATA_DIR)]);
+      taughtNotes.flush();
       await closeMessageSearch();
       closeMessageDb();
     },
@@ -17699,14 +17738,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const lending = cloudLendingView(internalCapability);
         const searchShown = async (threadIds: string[], dog?: string) => {
-          const wanted = lending ? Math.min(limit * 4, 100) : limit;
+          const wanted = Math.min(limit * (lending ? 4 : 2), 100);
           const local = () => q ? recallMessagesOffThread(q, threadIds, wanted, range) : recentMessagesOffThread(threadIds, range ?? {}, wanted);
           const found = !searchIndex || searchIndex.mode === "off" ? await local()
             : q ? await searchIndex.recall({ ...(dog ? { dog } : {}), query: q, chats: threadIds, limit: wanted, ...(range ? { range } : {}) }, local)
             : await searchIndex.recent({ ...(dog ? { dog } : {}), chats: threadIds, limit: wanted, range: range ?? {} }, local);
-          if (!lending) return found;
+          const kept = found.filter((hit) => offPath.shows(hit.threadId, hit.messageId));
+          if (!lending) return kept.slice(0, limit);
           const shown = new Map<string, boolean>();
-          return found.filter((hit) => {
+          return kept.filter((hit) => {
             if (!shown.has(hit.threadId)) shown.set(hit.threadId, cloudOwnerOnlyThread(hit.threadId));
             return shown.get(hit.threadId);
           }).slice(0, limit);
@@ -17813,6 +17853,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 404, { error: "no such message in your conversations" });
         }
         await readChatHistory(threadId);
+        if (!offPath.shows(threadId, messageId)) return json(res, 404, { error: own ? "no such message in your conversations" : "no such message in the owner's dogs' chats" });
         if (!own) {
           const dogs = store.bots.filter((bot) => !bot.hidden);
           const chat = crossDogChats(dogs.map(recallDog), store.groups, new Set(dogs.map((dog) => dog.id))).get(threadId);
@@ -24553,6 +24594,7 @@ const gracefulShutdown = createGracefulShutdown({
     },
     { name: "profile history", run: () => flushAllProfileHistory() },
     { name: "memory journals", run: () => flushAllMemoryJournals() },
+    { name: "taught notes", run: () => taughtNotes.flush() },
     { name: "usage ledger", run: () => flushUsageLedger(DATA_DIR) },
     { name: "decision log", run: () => flushDecisionLog(DATA_DIR) },
     { name: "admin activity", run: () => flushAdminActivity(DATA_DIR) },

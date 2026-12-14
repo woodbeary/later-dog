@@ -31,6 +31,8 @@ export interface CaptureTurn {
   person: string;
   bot: string;
   owner?: boolean;
+  ask?: string;
+  reply?: string;
 }
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

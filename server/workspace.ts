@@ -604,8 +604,14 @@ async function appendMemoryLogNow(botId: string, text: string, opts: MemoryUpdat
 
 const memoryLogsWriting = new Map<string, Promise<unknown>>();
 
+export function withMemoryLogLock<T>(botId: string, work: () => Promise<T>): Promise<T> {
+  const run = (memoryLogsWriting.get(botId) ?? Promise.resolve()).then(work);
+  memoryLogsWriting.set(botId, run.catch(() => {}));
+  return run;
+}
+
 export function appendMemoryLogInBackground(botId: string, text: string, opts: MemoryUpdateOptions = {}): Promise<MemoryLogResult> {
-  const run = (memoryLogsWriting.get(botId) ?? Promise.resolve()).then(async (): Promise<MemoryLogResult> => {
+  return withMemoryLogLock(botId, async (): Promise<MemoryLogResult> => {
     if (!text.trim()) return { ok: false, code: "invalid", error: "memory_log needs the text of what happened." };
     const { line, file, relativePath } = memoryLogEntry(text, opts);
     const dir = join(workspaceDir(botId), "memory", MEMORY_LOG_DIR);
@@ -620,8 +626,6 @@ export function appendMemoryLogInBackground(botId: string, text: string, opts: M
     await indexWrittenMemoryFile(botId, relativePath, next);
     return { ok: true, file: relativePath, line };
   });
-  memoryLogsWriting.set(botId, run.catch(() => {}));
-  return run;
 }
 
 export async function writeMemoryLog(botId: string, name: string, text: string): Promise<void> {

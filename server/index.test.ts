@@ -11247,6 +11247,45 @@ describe("bot memory API", () => {
     }
   });
 
+  it("keeps a rewound branch out of the dog's own search and reads", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      expect((await api("PATCH", `/api/bots/${bot.id}`, {
+        modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+      })).status).toBe(200);
+      const threadId = bot.threadId as string;
+      const settle = async () => {
+        await api("POST", `/api/bots/${bot.id}/interrupt`);
+        await expect.poll(async () => {
+          const state = (await api("GET", "/api/bots?messages=0")).body;
+          return state.bots.find((candidate: { id: string }) => candidate.id === bot.id)?.busy;
+        }, { timeout: 5_000 }).toBe(false);
+      };
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Plan the ABANDONEDLANTERN rollout" })).status).toBe(202);
+      await settle();
+      const dump = await api("GET", `/api/threads/${threadId}/export?format=json`);
+      const first = (dump.body.messages as Array<{ id: string; role: string; kind: string; text?: string }>)
+        .findLast((message) => message.role === "user" && message.kind === "text" && message.text?.includes("ABANDONEDLANTERN"));
+      expect(first).toBeTruthy();
+      expect((await api("POST", `/api/bots/${bot.id}/messages/${first!.id}/edit`, { threadId, text: "Plan the KEPTHARBOR rollout" })).status).toBe(202);
+      await settle();
+
+      const auth = { headers: { authorization: `Bearer ${await mintTestCapability(BASE, bot.id, threadId)}` } };
+      const search = async (q: string) => {
+        const found = await fetch(`${BASE}/api/internal/session-search?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: threadId, q, scope: "conversations" })}`, auth);
+        expect(found.status).toBe(200);
+        return ((await found.json()) as { hits: Array<{ messageId: string }> }).hits;
+      };
+      expect(await search("ABANDONEDLANTERN rollout")).toEqual([]);
+      expect((await search("KEPTHARBOR rollout")).length).toBeGreaterThan(0);
+      const read = await fetch(`${BASE}/api/internal/session-read?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: threadId, threadId, messageId: first!.id })}`, auth);
+      expect(read.status).toBe(404);
+    } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
   it("session_search recalls the bot's own earlier task from a later one, and other dogs' chats and memory only when the person asked", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     const other = (await api("POST", "/api/bots", {})).body.bot;

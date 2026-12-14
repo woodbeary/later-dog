@@ -540,6 +540,15 @@ export function beginMemoryTurnInBackground(botId: string, threadId: string): Pr
     .catch((error) => { console.error(`memory-journal: could not snapshot ${botId}:`, error instanceof Error ? error.message : error); return null; });
 }
 
+export function memoryTurnShared(threadId: string): boolean {
+  const turn = turnBots.get(threadId);
+  if (!turn) return false;
+  for (const [other, open] of turnBots) {
+    if (other !== threadId && [...open.bots].some((botId) => turn.bots.has(botId))) return true;
+  }
+  return false;
+}
+
 export async function endMemoryTurnInBackground(threadId: string, patienceMs = END_PATIENCE_MS, answerMs = END_ANSWER_MS): Promise<MemoryJournalEntry[]> {
   const turn = turnBots.get(threadId);
   if (!turn) return [];

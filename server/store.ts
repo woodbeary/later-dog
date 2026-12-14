@@ -1470,6 +1470,18 @@ export class Store {
     return messages;
   }
 
+  branchShape(threadId: string): { messages: readonly Message[]; activeLeafId: string | null } {
+    const cached = this.threads.get(threadId);
+    if (cached) return cached;
+    const rows = mdb.readThread(threadId, messagesFile(threadId));
+    let prev: string | null = null;
+    for (const m of rows.messages) {
+      if (m.parentId === undefined) m.parentId = prev;
+      prev = m.id;
+    }
+    return { messages: rows.messages, activeLeafId: rows.activeLeafId ?? rows.messages.at(-1)?.id ?? null };
+  }
+
   keptTail(threadId: string, limit: number): { messages: Message[]; complete: boolean } | null {
     if (this.threads.has(threadId)) return { messages: this.messagesTail(threadId, limit).messages, complete: true };
     return mdb.readKeptTail(threadId, limit);

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1164,6 +1164,45 @@ it("rewinds Claude to the last prompt and resends it changed with no trace of th
   expect(count(replay, "REPLACEMENT_REQUEST")).toBe(1);
   expect(replay).not.toContain("ABANDONED_");
   expect(f.launches().at(-1).resume).toBeNull();
+}), 90_000);
+
+it("takes the dropped reply's line back out of the dog's daily log and keeps the lines of kept turns", () => fixture(async (f) => {
+  const logDir = join(f.dataDir, "workspaces", f.chief.id, "memory", "log");
+  const logs = () => existsSync(logDir) ? readdirSync(logDir).map((name) => readFileSync(join(logDir, name), "utf8")).join("") : "";
+  await warmUp(f, "KEEP_CONTEXT: work only in the test workspace.");
+  f.plan[f.chief.id] = { reply: "ABANDONED_REPLY" };
+  await f.send("ABANDONED_REQUEST");
+  await f.wait();
+  await expect.poll(logs, { timeout: 10_000 }).toContain("ABANDONED_REPLY");
+  const dropped = (await f.messages()).findLast((m: any) => m.role === "user");
+
+  f.plan[f.chief.id] = { reply: "Replacement accepted" };
+  f.save();
+  await f.cli("edit", "--bot", f.chief.id, "--message", dropped.id, "--task", f.thread, "--text", "REPLACEMENT_REQUEST");
+  await f.wait();
+  await expect.poll(logs, { timeout: 10_000 }).toContain("Replacement accepted");
+  expect(logs()).not.toContain("ABANDONED_REPLY");
+  expect(logs()).toContain("Noted.");
+  const journal = join(f.dataDir, "memory-journal", `${f.chief.id}.ndjson`);
+  await expect.poll(() => existsSync(journal) ? readFileSync(journal, "utf8") : "", { timeout: 10_000 }).toContain('"via":"rewind"');
+}), 90_000);
+
+it("takes back a note the dog saved during the dropped reply before the edited turn reads its notes", () => fixture(async (f) => {
+  const memory = () => readFileSync(join(f.dataDir, "workspaces", f.chief.id, "MEMORY.md"), "utf8");
+  await warmUp(f, "KEEP_CONTEXT: work only in the test workspace.");
+  f.plan[f.chief.id] = { reply: "Saved it", steps: [{ tool: "memory_update", arguments: { action: "append", text: "ABANDONED_FACT the person wants an auto-player" } }] };
+  await f.send("ABANDONED_REQUEST remember this");
+  await f.wait();
+  expect(memory()).toContain("ABANDONED_FACT");
+  const dropped = (await f.messages()).findLast((m: any) => m.role === "user");
+
+  f.plan[f.chief.id] = { reply: "Replacement accepted", steps: [{ tool: "memory_update", arguments: { action: "append", text: "KEPT_FACT the person plays a warrior" } }] };
+  f.save();
+  await f.cli("edit", "--bot", f.chief.id, "--message", dropped.id, "--task", f.thread, "--text", "REPLACEMENT_REQUEST");
+  await f.wait();
+  expect(memory()).not.toContain("ABANDONED_FACT");
+  expect(memory()).toContain("KEPT_FACT");
+  expect(f.prompt(f.turns().at(-1))).not.toContain("ABANDONED_");
 }), 90_000);
 
 it("leaves a plan set during the dropped reply out of the edited branch's context and off the screen", () => fixture(async (f) => {
