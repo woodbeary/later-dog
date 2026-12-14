@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -33,11 +31,10 @@ import {
 } from "@/lib/composer-attachments";
 import { cn } from "@/lib/cn";
 import { filePreviewType } from "@/lib/file-preview";
+import { requestFilePreview } from "@/lib/file-preview-request";
 import { t } from "@/lib/i18n";
 import { requestMessageFile, type MessageAttachmentContext } from "@/lib/message-file";
 import { useQuickLook } from "./QuickLookButton";
-
-const FilePreviewDialog = lazy(() => import("./FilePreviewDialog").then((module) => ({ default: module.FilePreviewDialog })));
 
 export type { MessageAttachmentContext };
 
@@ -853,21 +850,13 @@ export function MarkdownImagePreview({
 }
 
 export function useFilePreview(path: string, name: string, message?: MessageAttachmentContext) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLElement | null>(null);
   const quickLook = useQuickLook(path, name, message);
   const quickLookFirst = quickLook.way === "native" && filePreviewType(name).kind === "quicklook";
   const show = (from: HTMLElement) => {
-    trigger.current = from;
     if (quickLookFirst) void quickLook.open();
-    else setOpen(true);
+    else if (message) requestFilePreview({ path, name, message, returnFocus: from });
   };
-  const dialog = open && message ? (
-    <Suspense fallback={null}>
-      <FilePreviewDialog path={path} name={name} message={message} returnFocus={trigger.current} onClose={() => setOpen(false)} />
-    </Suspense>
-  ) : null;
-  return { show, dialog, opening: quickLook.state === "opening", quickLookFailed: quickLook.state === "failed" };
+  return { show, opening: quickLook.state === "opening", quickLookFailed: quickLook.state === "failed" };
 }
 
 export function AttachedFileChip({ file, message, linked = false, className }: {
@@ -948,7 +937,6 @@ export function AttachedFileChip({ file, message, linked = false, className }: {
           )}
         </div>
       )}
-      {preview.dialog}
     </div>
   );
 }

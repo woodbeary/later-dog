@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,7 @@ vi.mock("@/lib/message-file", () => ({ requestMessageFile: fixture.request }));
 
 const { FilePreviewDialog } = await import("./FilePreviewDialog");
 const { AttachedFileChip } = await import("./AttachmentPreview");
+const { FilePreviewHost } = await import("./FilePreviewHost");
 
 let root: Root;
 let host: HTMLDivElement;
@@ -109,10 +110,14 @@ describe("previewing a file in the app", () => {
     const onClose = vi.fn();
     act(() => root.render(createElement(FilePreviewDialog, { path: "/work/notes.txt", name: "notes.txt", message, returnFocus: null, onClose })));
     await settle();
-    act(() => { dialog()!.querySelector("h2")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    const inside = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => { dialog()!.querySelector("h2")!.dispatchEvent(inside); });
     expect(onClose).not.toHaveBeenCalled();
-    act(() => { dialog()!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(inside.defaultPrevented).toBe(false);
+    const outside = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => { dialog()!.dispatchEvent(outside); });
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(outside.defaultPrevented).toBe(true);
   });
 
   it("says when the file can't be fetched, and tries again", async () => {
@@ -132,19 +137,24 @@ describe("clicking a file in the chat", () => {
 
   it("opens the preview instead of downloading", async () => {
     fixture.request.mockResolvedValue(new Response("# Plan"));
-    act(() => root.render(createElement(AttachedFileChip, { file, message })));
-    act(() => host.querySelector<HTMLButtonElement>("[data-file-preview]")!.click());
+    act(() => root.render(createElement(Fragment, null, createElement(AttachedFileChip, { file, message }), createElement(FilePreviewHost))));
+    const chip = host.querySelector<HTMLButtonElement>("[data-file-preview]")!;
+    act(() => chip.click());
     await settle();
     await settle();
     expect(dialog()?.querySelector("h1")?.textContent).toBe("Plan");
     expect(fixture.request).toHaveBeenCalledTimes(1);
+    act(() => button("Close preview")!.click());
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(chip);
   });
 
   it("hands a document only the Mac can show straight to Quick Look", async () => {
     const previewFile = vi.fn(async () => true);
     (window as { laterdog?: unknown }).laterdog = { previewFile };
     fixture.request.mockResolvedValue(new Response(new Uint8Array([80, 75, 3, 4])));
-    act(() => root.render(createElement(AttachedFileChip, { file: { name: "deck.key", path: "/work/deck.key", private: true }, message })));
+    act(() => root.render(createElement(Fragment, null, createElement(AttachedFileChip, { file: { name: "deck.key", path: "/work/deck.key", private: true }, message }), createElement(FilePreviewHost))));
     act(() => host.querySelector<HTMLButtonElement>("[data-file-preview]")!.click());
     await settle();
     expect(previewFile).toHaveBeenCalledWith("deck.key", new Uint8Array([80, 75, 3, 4]));

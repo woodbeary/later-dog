@@ -62,7 +62,9 @@ const keepInside = (event: SyntheticEvent) => event.stopPropagation();
 function closeFromOutside(onClose: () => void) {
   return (event: SyntheticEvent) => {
     event.stopPropagation();
-    if (event.target === event.currentTarget) onClose();
+    if (event.target !== event.currentTarget) return;
+    event.preventDefault();
+    onClose();
   };
 }
 

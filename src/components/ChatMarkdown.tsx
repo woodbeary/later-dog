@@ -648,7 +648,6 @@ function LocalFileLink({ filePath, children, message }: { filePath: string; chil
         </span>
       )}
       {save.folder && <MessageFolderFiles folderPath={filePath} listing={save.folder} message={message} />}
-      {preview.dialog}
     </span>
   );
 }
