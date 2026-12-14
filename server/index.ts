@@ -515,7 +515,6 @@ import {
   memorySystemPrompt,
   syncMemoryIndexFrom,
   readMemoryFromSnapshot,
-  memoryDocsOrNull,
   readMemoryFiles,
   memoryTrimmed,
   memorySourceLabel,
@@ -10806,6 +10805,8 @@ async function startTurn(
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the computer woke");
         if (!mountedFoldersActive()) await ensureWorkspaceReady(bot.id);
         if (bot.memoryEnabled !== false && (folders === "waited" || await mountedFolderGate.answers(workspaceDir(bot.id)))) memoryHead = taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS).then(() => beginMemoryTurnInBackground(bot.id, threadId));
+      } else if (bot.memoryEnabled !== false && (!mountedFoldersActive() || await mountedFolderGate.answers(workspaceDir(bot.id)))) {
+        memoryHead = taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS).then(() => beginMemoryTurnInBackground(bot.id, threadId));
       }
       const privateWorkspace = worksInWorkspace ? (poolTurn || mountedFoldersActive() ? taskWorkspacePath(bot.id, threadId) : await ensureTaskWorkspaceReady(bot.id, threadId)) : undefined;
       const skillInstructions = renderSkillInstructions(selectedSkills, {
@@ -13256,8 +13257,8 @@ async function runGroupMemberTurn(
   const workspace = worksInWorkspace ? await ensureWorkspaceReady(bot.id) : undefined;
   await taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS);
   const roomDocs = bot.memoryEnabled === false ? null
-    : promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, workspace ? beginMemoryTurnInBackground(bot.id, threadId) : null)
-    : await memoryDocsSoon(bot.id, workspace ? beginMemoryTurnInBackground(bot.id, threadId) : memoryDocsOrNull(bot.id));
+    : promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, beginMemoryTurnInBackground(bot.id, threadId))
+    : await memoryDocsSoon(bot.id, beginMemoryTurnInBackground(bot.id, threadId));
   const cwd = assignedCwd(mountedFolderLayout, DATA_DIR, bot.id, workspace && cloudGuestOpened(threadId)
     ? await ensureTaskWorkspaceReady(bot.id, threadId)
     : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId)));

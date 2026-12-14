@@ -223,15 +223,6 @@ export function withMemoryFiles<T>(botId: string, files: ReadonlyMap<string, Mem
   }
 }
 
-export async function memoryDocsOrNull(botId: string): Promise<Map<string, string> | null> {
-  try {
-    return new Map([...await memoryFilesReady(botId)].map(([path, file]) => [path, file.text]));
-  } catch (error) {
-    console.error(`memory: could not read ${botId}'s notes:`, error instanceof Error ? error.message : error);
-    return null;
-  }
-}
-
 export async function readMemoryFiles<T>(botId: string, read: () => T): Promise<T> {
   return withMemoryFiles(botId, await memoryFilesReady(botId), read);
 }
