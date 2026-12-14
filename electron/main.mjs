@@ -84,6 +84,8 @@ import { devSessionItems, quitWithCode } from "./dev-session-menu.mjs";
 import { computerName as sharedComputerName, createComputerSharing, validateSharedFolders } from "./computer-sharing.mjs";
 import { createMacEgress } from "./mac-egress.mjs";
 import { createMacScreen } from "./mac-screen.mjs";
+import { createWindowCapture } from "./mac-screen-capture.mjs";
+import { createMacScreenEngine } from "./mac-screen-engine.mjs";
 import { primeHomeFolders } from "./shared-computer-access.mjs";
 import { acquireDataDirLease } from "./data-dir-lease.mjs";
 import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDesktopStore, managedPortalOrigin } from "./managed-desktop.mjs";
@@ -1377,7 +1379,10 @@ function sharingController() {
   computerSharing ??= createComputerSharing({
     file: path.join(app.getPath("userData"), "computer-sharing.json"),
     egress: createMacEgress({ cookie: lendingCookie }),
-    macScreen: createMacScreen({ headers: async origin => { const cookie = await lendingCookie(origin); return cookie ? { cookie } : {}; } }),
+    macScreen: createMacScreen({
+      headers: async origin => { const cookie = await lendingCookie(origin); return cookie ? { cookie } : {}; },
+      engine: createMacScreenEngine({ capture: createWindowCapture({ BrowserWindow, session, desktopCapturer, screen }) }),
+    }),
     protectedPaths: [desktopDataDir(), profilesDataRoot()],
     fetch: (...args) => session.defaultSession.fetch(...args),
     environments: () => environmentsState.environments,

@@ -74,7 +74,7 @@ describe("Your Macs in Settings", () => {
 describe("See the screen in Your Macs", () => {
   const LINK = `/api/computer-screens/desktop/4f0e2b8a-3c1d-4e5f-8a9b-0c1d2e3f4a5b/1999999999.${"A".repeat(43)}/`;
   const studio = { id: "mac-studio", name: "Studio", online: false, mode: "always" as const };
-  const SCREEN_OFF = "Screen Sharing is off on this Mac. Turn it on in System Settings → General → Sharing → Screen Sharing.";
+  const NEED_SCREEN = "later.dog needs permission to see this Mac's screen. On the Mac, open System Settings → Privacy & Security → Screen & System Audio Recording and turn on later.dog.";
 
   async function showScreens(join: () => Promise<unknown>, screens: () => Promise<unknown> = async () => ({ macs: [{ id: air.id, online: true }, { id: studio.id, online: false }] })) {
     fixture.api.mockImplementation(async (path: string) => {
@@ -87,12 +87,12 @@ describe("See the screen in Your Macs", () => {
   }
 
   const screenButton = () => host.querySelector<HTMLButtonElement>(`[data-mac-screen="${air.id}"]`);
-  const viewerUrl = `${location.origin}/desktop-viewer#${new URLSearchParams({ screen: LINK, user: "jo", name: air.name })}`;
+  const viewerUrl = `${location.origin}/desktop-viewer#${new URLSearchParams({ screen: LINK, name: air.name })}`;
 
   it("offers it only for a connected Mac and opens it in the app's screen window", async () => {
     const openMac = vi.fn(async () => true);
     vi.stubGlobal("laterdog", { desktopViewer: { openMac } });
-    await showScreens(async () => ({ joinUrl: `${location.origin}${LINK}#user=jo`, user: "jo" }));
+    await showScreens(async () => ({ joinUrl: `${location.origin}${LINK}` }));
     expect(screenButton()!.textContent).toBe("See the screen");
     expect(screenButton()!.getAttribute("aria-label")).toBe("See Jo's MacBook Air's screen");
     expect(host.querySelector(`[data-mac-screen="${studio.id}"]`)).toBeNull();
@@ -106,17 +106,17 @@ describe("See the screen in Your Macs", () => {
     const tab = { opener: {} as unknown, location: { replace: vi.fn() }, close: vi.fn() };
     const open = vi.fn(() => tab);
     vi.stubGlobal("open", open);
-    let answer: () => Promise<unknown> = async () => ({ joinUrl: `${location.origin}${LINK}#user=jo` });
+    let answer: () => Promise<unknown> = async () => ({ joinUrl: `${location.origin}${LINK}` });
     await showScreens(() => answer());
     await act(async () => screenButton()!.click());
     expect(open).toHaveBeenCalledWith("", "_blank");
     expect(tab.opener).toBeNull();
     expect(tab.location.replace).toHaveBeenCalledWith(viewerUrl);
 
-    answer = async () => { throw new ApiError(SCREEN_OFF, 409, { error: SCREEN_OFF, screen: false }); };
+    answer = async () => { throw new ApiError(NEED_SCREEN, 409, { error: NEED_SCREEN, screen: false, need: "screen" }); };
     await act(async () => screenButton()!.click());
     expect(tab.close).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe(SCREEN_OFF);
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(NEED_SCREEN);
   });
 
   it("offers no screen for the Mac this app runs on", async () => {
@@ -133,7 +133,7 @@ describe("See the screen in Your Macs", () => {
   it("opens the screen on this page's own address when the link names the Cloud's, as later.dog Dev's local page gets it", async () => {
     const openMac = vi.fn(async () => true);
     vi.stubGlobal("laterdog", { desktopViewer: { openMac } });
-    await showScreens(async () => ({ joinUrl: `https://jo-home.later.dog${LINK}#user=jo` }));
+    await showScreens(async () => ({ joinUrl: `https://jo-home.later.dog${LINK}` }));
     await act(async () => screenButton()!.click());
     expect(openMac).toHaveBeenCalledWith(viewerUrl, air.name);
   });

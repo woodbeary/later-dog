@@ -33,7 +33,7 @@ test("refuses anything that is not a Mac screen page", () => {
     page(new URLSearchParams({ screen: `https://evil.example${LINK}` }).toString()),
     page(new URLSearchParams({ screen: LINK.replace(/\/$/, "/websockify") }).toString()),
     page(new URLSearchParams({ screen: LINK.replace(MAC, "not-a-mac") }).toString()),
-    page("user=jo"),
+    page("name=jo"),
   ];
   for (const url of bad) assert.throws(() => macScreenViewerTarget(url, `${HOME}/`), /not a Mac screen link/, url);
   assert.throws(() => macScreenViewerTarget(`http://jo-home.later.dog/desktop-viewer#${screen}`, "http://jo-home.later.dog/"), /HTTPS/);

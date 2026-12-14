@@ -4,7 +4,6 @@ import { cn } from "@/lib/cn";
 import RFB from "@novnc/novnc";
 import { t } from "@/lib/i18n";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
-import { MacPasswordForm } from "./MacPasswordForm";
 import { macScreenGoneSoon, macScreenPage, macScreenSocket, type MacScreenGone } from "./mac-screen-join";
 
 function subscribeLocation(listener: () => void) {
@@ -24,10 +23,6 @@ export function DesktopViewer() {
   const [expanded, setExpanded] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [controlError, setControlError] = useState("");
-  const [asking, setAsking] = useState<string | null>(null);
-  const [wrong, setWrong] = useState(false);
-  const sentPassword = useRef(false);
-  const [problem, setProblem] = useState("");
   const [gone, setGone] = useState<MacScreenGone | null>(null);
   const [clipboard, setClipboard] = useState("");
   const panelMotion = useHeldMenuMotion(panel);
@@ -42,20 +37,13 @@ export function DesktopViewer() {
   const threadId = params.get("threadId");
   const mac = macScreenPage(params);
   const macLink = mac?.link ?? null;
-  const macUser = mac?.user ?? "";
   const macName = mac?.name ?? "";
 
   useEffect(() => {
     setClipboard("");
     setText("");
     setPanel(null);
-    setWrong(false);
   }, [target, threadId, macLink]);
-
-  useEffect(() => {
-    setAsking(null);
-    setProblem("");
-  }, [target, threadId, macLink, attempt]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,30 +56,15 @@ export function DesktopViewer() {
     const connect = async () => {
       try {
         if (macLink) {
-          let refused = false;
-          sentPassword.current = false;
           client = new RFB(screen.current!, macScreenSocket(macLink), { shared: true });
           rfb.current = client;
           client.scaleViewport = true;
           client.background = "var(--color-inset)";
           client.focusOnClick = panelRef.current === null;
           client.addEventListener("clipboard", event => { if (!controller.signal.aborted) setClipboard(event.detail.text); });
-          client.addEventListener("credentialsrequired", () => { if (!controller.signal.aborted) setAsking(macUser); });
-          client.addEventListener("securityfailure", () => {
-            if (controller.signal.aborted) return;
-            refused = true;
-            if (sentPassword.current) setWrong(true);
-            else setProblem(t("desktopViewer.macWrongPassword"));
-          });
-          client.addEventListener("connect", () => { if (!controller.signal.aborted) { setAsking(null); setProblem(""); setGone(null); setWrong(false); setConnection("connected"); } });
+          client.addEventListener("connect", () => { if (!controller.signal.aborted) { setGone(null); setConnection("connected"); } });
           client.addEventListener("disconnect", () => {
             if (controller.signal.aborted) return;
-            setAsking(null);
-            if (refused) {
-              setConnection("disconnected");
-              if (sentPassword.current) setAttempt(value => value + 1);
-              return;
-            }
             setConnection("connecting");
             void macScreenGoneSoon(macLink, t("desktopViewer.macAway"), controller.signal)
               .then(found => { if (found.words && !controller.signal.aborted) setGone(found); }, () => {})
@@ -162,7 +135,7 @@ export function DesktopViewer() {
       window.removeEventListener("pageshow", restore);
       document.title = oldTitle;
     };
-  }, [target, threadId, macLink, macUser, macName, attempt]);
+  }, [target, threadId, macLink, macName, attempt]);
 
   useEffect(() => {
     if (rfb.current) {
@@ -218,7 +191,7 @@ export function DesktopViewer() {
       <main className={cn("relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-inset", !fullscreen && "my-2 mr-2 rounded-2xl border border-hairline", !fullscreen && !expanded && "ml-2")}>
         <div id="screen" ref={screen} role="application" aria-label={t("desktopViewer.title")} className={cn("overflow-hidden", fullscreen ? "h-full w-full" : "h-[95%] w-[95%]")} />
         <div className={connected ? "sr-only" : "pointer-events-none absolute inset-x-3 top-3 flex justify-center"}>
-          {!gone && (problem || asking === null) && <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{problem || status}</span>}
+          {!gone && <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{status}</span>}
         </div>
         {gone && <section aria-labelledby="mac-gone-title" className="absolute inset-x-3 top-1/2 z-20 mx-auto w-[min(340px,calc(100%-24px))] -translate-y-1/2 rounded-2xl border border-hairline bg-panel p-4 shadow-2xl">
           <h1 id="mac-gone-title" className="font-medium">{macName ? t("desktopViewer.macCantReach", { name: macName }) : t("desktopViewer.macCantReachThis")}</h1>
@@ -226,12 +199,6 @@ export function DesktopViewer() {
           {!gone.ended && <button id="mac-try-again" type="button" onClick={() => { setClipboard(""); setAttempt(value => value + 1); }} className="mt-3 flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-3 font-medium text-accent-ink transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-focus">{t("desktopViewer.tryAgain")}</button>}
         </section>}
         {controlError && <p role="alert" className="absolute inset-x-3 bottom-3 rounded-xl border border-hairline bg-panel p-3 text-ink">{controlError}</p>}
-        {asking !== null && <MacPasswordForm user={asking} wrong={wrong} onSend={password => {
-          sentPassword.current = true;
-          setAsking(null);
-          setProblem("");
-          rfb.current?.sendCredentials({ username: asking, password, target: "" });
-        }} />}
       </main>
 
       <a id="viewer-notice" href="/novnc-NOTICE.txt" target="_blank" rel="license noopener noreferrer" title={t("desktopViewer.notice")} aria-label={t("desktopViewer.notice")} className="absolute bottom-2 right-2 z-10 flex min-h-6 w-11 items-center justify-center rounded-lg bg-app/80 text-[10px] text-ink-secondary hover:text-ink hover:underline" style={{ marginRight: "env(safe-area-inset-right)", marginBottom: "env(safe-area-inset-bottom)" }}>noVNC</a>

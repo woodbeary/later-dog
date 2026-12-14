@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { createComputerSharing } from "../electron/computer-sharing.mjs";
 import { createMacScreen } from "../electron/mac-screen.mjs";
+import { createHelperEngine } from "../electron/mac-screen-engine.mjs";
 
 const run = promisify(execFile);
 export const APP_SHARING_FILE = join(homedir(), "Library", "Application Support", "later.dog", "computer-sharing.json");
@@ -105,7 +106,7 @@ export function startDevMac({
         log(linkWords(host, now, downSince));
         downSince = now ? null : Date.now();
       },
-      macScreen: createMacScreen({ headers: async () => ({ authorization: `Bearer ${session.token}` }) }),
+      macScreen: createMacScreen({ headers: async () => ({ authorization: `Bearer ${session.token}` }), engine: createHelperEngine({ app: "node", log }) }),
     });
     sharing = created;
     log(`connecting this Mac to ${host} from later.dog Dev`);

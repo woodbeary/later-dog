@@ -12,7 +12,7 @@ import { resolveRequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { attachUpgrades } from "../routes/upgrades.ts";
 import { SessionRegistry } from "../sessions.ts";
-import { createComputerScreens, MAC_AWAY_WORDS, readSaid, SCREEN_CLOSE, SCREEN_OFF_WORDS } from "./computer-screens.ts";
+import { createComputerScreens, MAC_AWAY_WORDS, readSaid, SCREEN_CLOSE, screenNeedWords } from "./computer-screens.ts";
 
 const GRANT = randomUUID();
 const SECRET = "c".repeat(64);
@@ -34,7 +34,9 @@ const sockets = new Set<WebSocket>();
 
 interface FakeMac { ws: WebSocket; said: Array<Record<string, unknown>>; bytes: Buffer[]; closed: Promise<number> }
 
-function relay(screen: boolean | ((probe: number) => boolean | undefined), headers: Record<string, string> = {}): Promise<FakeMac> {
+const facts = (screen: boolean, hello: Record<string, unknown>) => ({ screen, need: screen ? null : "screen", ...hello });
+
+function relay(screen: boolean | ((probe: number) => boolean | undefined), headers: Record<string, string> = {}, hello: Record<string, unknown> = { engine: 1 }): Promise<FakeMac> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/computer-screens/${GRANT}/relay`, {
     headers: { ...HOME, cookie: `test_session=${mac.token}`, "x-laterdog-lending": "1", "x-laterdog-computer-secret": SECRET, ...headers },
   });
@@ -46,10 +48,10 @@ function relay(screen: boolean | ((probe: number) => boolean | undefined), heade
     const said = JSON.parse(data.toString()) as Record<string, unknown>;
     line.said.push(said);
     const answer = said.t === "probe" ? (typeof screen === "function" ? screen(++probes) : screen) : undefined;
-    if (answer !== undefined) ws.send(JSON.stringify({ t: "state", screen: answer }));
+    if (answer !== undefined) ws.send(JSON.stringify({ t: "state", ...facts(answer, hello) }));
   });
   return new Promise((resolve, reject) => {
-    ws.once("open", () => { ws.send(JSON.stringify({ t: "hello", user: "jo", screen: typeof screen === "function" ? screen(0) : screen })); resolve(line); });
+    ws.once("open", () => { ws.send(JSON.stringify({ t: "hello", ...facts(Boolean(typeof screen === "function" ? screen(0) : screen), hello) })); resolve(line); });
     ws.once("unexpected-response", (req, res) => { sockets.delete(ws); ws.on("error", () => {}); req.destroy(); reject(Object.assign(new Error("refused"), { status: res.statusCode })); });
     ws.once("error", reject);
   });
@@ -134,13 +136,13 @@ afterEach(async () => {
 });
 
 describe("seeing a lent Mac's screen from the person's own devices", () => {
-  it("joins the phone to the Mac's Screen Sharing and carries the bytes both ways", async () => {
+  it("joins the phone to the Mac's screen and carries the bytes both ways", async () => {
     const line = await relay(true);
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
     expect(joined.status).toBe(200);
-    expect(joined.body).toMatchObject({ user: "jo", name: "Jo's Mac mini", screen: true });
+    expect(joined.body).toEqual({ joinUrl: expect.any(String), name: "Jo's Mac mini", screen: true });
     const joinUrl = String(joined.body.joinUrl);
-    expect(joinUrl).toMatch(new RegExp(`^https://home\\.example/api/computer-screens/desktop/${GRANT}/\\d{10}\\.[A-Za-z0-9_-]{43}/#user=jo$`));
+    expect(joinUrl).toMatch(new RegExp(`^https://home\\.example/api/computer-screens/desktop/${GRANT}/\\d{10}\\.[A-Za-z0-9_-]{43}/$`));
     expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "running" } });
 
     const view = await viewer(joinUrl);
@@ -158,35 +160,54 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect(await line.closed).toBe(1000);
   });
 
-  it("says Screen Sharing is off instead of handing out a link, and how to turn it on", async () => {
+  it("says what later.dog still needs on the Mac instead of handing out a link", async () => {
     await relay(false);
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
-    expect(joined).toEqual({ status: 409, body: { error: SCREEN_OFF_WORDS, online: true, screen: false } });
-    expect(SCREEN_OFF_WORDS).toContain("System Settings → General → Sharing → Screen Sharing");
+    expect(joined).toEqual({ status: 409, body: { error: screenNeedWords("screen"), online: true, screen: false, need: "screen" } });
+    expect(screenNeedWords("screen")).toBe("later.dog needs permission to see this Mac's screen. On the Mac, open System Settings → Privacy & Security → Screen & System Audio Recording and turn on later.dog.");
     const listed = await call("GET", "/api/computer-screens");
-    expect(listed.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: false, user: "jo" }] });
+    expect(listed.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: false, need: "screen", app: "later.dog" }] });
+  });
+
+  it("names the app to turn on, so later.dog Dev's Mac points at node", async () => {
+    await relay(false, {}, { engine: 1, need: "screen-and-control", app: "node" });
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined.body.error).toBe("later.dog needs permission to see and control this Mac. On the Mac, open System Settings → Privacy & Security and turn on node under Screen & System Audio Recording and under Accessibility.");
+    expect(screenNeedWords("control")).toBe("later.dog needs permission to control this Mac. On the Mac, open System Settings → Privacy & Security → Accessibility and turn on later.dog.");
+  });
+
+  it("says a locked Mac is locked, since no one can unlock it from here", async () => {
+    await relay(false, {}, { engine: 1, need: "locked" });
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined).toEqual({ status: 409, body: { error: "This Mac is locked. Unlock it, then try again.", online: true, screen: false, need: "locked" } });
+  });
+
+  it("asks a Mac whose later.dog predates its own screen stream to update, whatever it says about its screen", async () => {
+    await relay(true, {}, { user: "jo" });
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined).toEqual({ status: 409, body: { error: "Update later.dog on this Mac to see its screen here.", online: true, screen: false, need: "update" } });
   });
 
   it("marks the Mac that is asking as here, so a Mac's own app doesn't offer it its own screen", async () => {
     await relay(true);
     const own = await call("GET", "/api/computer-screens", mac.token);
-    expect(own.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, user: "jo", here: true }] });
+    expect(own.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, need: null, app: "later.dog", here: true }] });
     const fromPhone = await call("GET", "/api/computer-screens");
-    expect(fromPhone.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, user: "jo" }] });
+    expect(fromPhone.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, need: null, app: "later.dog" }] });
   });
 
-  it("closes the phone's screen when Screen Sharing was turned off after the link was made", async () => {
+  it("closes the phone's screen when the Mac can no longer show it after the link was made", async () => {
     const line = await relay(true);
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
     const view = await viewer(String(joined.body.joinUrl));
     await until(() => opened(line));
-    line.ws.send(JSON.stringify({ t: "refused", screen: false }));
-    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.screenOff);
+    line.ws.send(JSON.stringify({ t: "refused", screen: false, need: "screen" }));
+    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.notReady);
     const status = await call("GET", `${new URL(String(joined.body.joinUrl)).pathname}status`, "none");
     expect(status.body).toMatchObject({ state: "error" });
   });
 
-  it("asks the Mac afresh for a screen's status, so one that closed because Screen Sharing was turned off says so", async () => {
+  it("asks the Mac afresh for a screen's status, so one that closed because a permission was turned off says so", async () => {
     const first = await relay(true);
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
     const view = await viewer(String(joined.body.joinUrl));
@@ -196,7 +217,7 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     first.ws.close();
     await view.closed;
     const status = await call("GET", `${new URL(String(joined.body.joinUrl)).pathname}status`, "none");
-    expect(status.body).toEqual({ state: "error", problem: SCREEN_OFF_WORDS });
+    expect(status.body).toEqual({ state: "error", problem: screenNeedWords("screen") });
   });
 
   it("tells the phone the Mac is away when it has no line to the Cloud", async () => {
@@ -280,7 +301,8 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     const first = await relay(true);
     await relay(true);
     expect(await first.closed).toBe(SCREEN_CLOSE.replaced);
-    expect(readSaid("{\"t\":\"hello\",\"user\":\"jo; rm -rf\",\"screen\":true}")).toEqual({ t: "hello", user: "", screen: true });
+    expect(readSaid("{\"t\":\"hello\",\"engine\":1,\"screen\":true,\"need\":null,\"app\":\"jo; rm -rf\"}")).toEqual({ t: "hello", engine: true, screen: true, need: null, app: "later.dog" });
+    expect(readSaid("{\"t\":\"state\",\"screen\":false,\"need\":\"anything\"}")).toEqual({ t: "state", screen: false, need: "screen", app: "later.dog" });
     expect(readSaid("not json")).toBeNull();
     expect(readSaid("{\"t\":\"open\"}")).toBeNull();
   });
@@ -362,6 +384,6 @@ describe("a Mac that goes quiet with its line still up, as when its lid closes",
     const view = await viewer(String(joined.body.joinUrl));
     await until(() => opened(first));
     await relay(true);
-    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.screenOff);
+    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.notReady);
   });
 });

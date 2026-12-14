@@ -13,7 +13,18 @@ const JOIN = new RegExp(`^${SCREENS_PATH}/${MAC_ID}/join$`, "i");
 const LINK = new RegExp(`^${SCREENS_PATH}/desktop/${MAC_ID}/(\\d{1,12})\\.([A-Za-z0-9_-]{43})/(websockify|status)$`, "i");
 
 export const SCREEN_LINK_SECONDS = 30 * 60;
-export const SCREEN_OFF_WORDS = "Screen Sharing is off on this Mac. Turn it on in System Settings → General → Sharing → Screen Sharing.";
+export type ScreenNeed = "update" | "screen" | "control" | "screen-and-control" | "locked";
+const NEEDS: ReadonlySet<string> = new Set<ScreenNeed>(["update", "screen", "control", "screen-and-control", "locked"]);
+export const MAC_ENGINE = 1;
+const DEFAULT_APP = "later.dog";
+
+export function screenNeedWords(need: ScreenNeed | null, app = DEFAULT_APP): string {
+  if (need === "update") return "Update later.dog on this Mac to see its screen here.";
+  if (need === "locked") return "This Mac is locked. Unlock it, then try again.";
+  if (need === "control") return `later.dog needs permission to control this Mac. On the Mac, open System Settings → Privacy & Security → Accessibility and turn on ${app}.`;
+  if (need === "screen-and-control") return `later.dog needs permission to see and control this Mac. On the Mac, open System Settings → Privacy & Security and turn on ${app} under Screen & System Audio Recording and under Accessibility.`;
+  return `later.dog needs permission to see this Mac's screen. On the Mac, open System Settings → Privacy & Security → Screen & System Audio Recording and turn on ${app}.`;
+}
 export const MAC_AWAY_WORDS = "This Mac isn't connected to your later.dog Cloud right now. Wake it and keep later.dog open on it.";
 const OPEN_MS = 8_000;
 const RENEW_MS = 10_000;
@@ -25,7 +36,7 @@ const MAX_MESSAGE = 4 << 20;
 const MAX_WAITING_BYTES = 1 << 20;
 const MAX_LINKS = 64;
 const OPEN = 1;
-export const SCREEN_CLOSE = Object.freeze({ notAllowed: 1008, replaced: 4000, screenOff: 4001, macAway: 4002 });
+export const SCREEN_CLOSE = Object.freeze({ notAllowed: 1008, replaced: 4000, notReady: 4001, macAway: 4002 });
 
 export interface ScreenMac { id: string; name: string }
 
@@ -40,13 +51,15 @@ export interface ComputerScreensDeps {
   probeMs?: number;
 }
 
-export interface MacScreenState { id: string; name: string; online: boolean; screen: boolean | null; user: string }
+export interface MacScreenState { id: string; name: string; online: boolean; screen: boolean | null; need: ScreenNeed | null; app: string }
 
-type Said = { t: "hello"; user: string; screen: boolean } | { t: "state"; screen: boolean } | { t: "opened" } | { t: "refused"; screen: boolean };
+interface ScreenFacts { screen: boolean; need: ScreenNeed | null; app: string }
+type Said = ({ t: "hello"; engine: boolean } & ScreenFacts) | ({ t: "state" } & ScreenFacts) | { t: "opened" } | ({ t: "refused" } & ScreenFacts);
 
 interface MacLine {
   ws: WebSocket;
   mac: ScreenMac;
+  engine: boolean;
   allowed: () => boolean;
   alive: boolean;
   silent: boolean;
@@ -65,20 +78,26 @@ const header = (req: IncomingMessage, name: string) => {
 
 const asBuffer = (data: RawData): Buffer => Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
 
-export function plainMacUser(value: unknown): string {
-  return typeof value === "string" && /^[a-z0-9_][a-z0-9_.-]{0,63}$/i.test(value) ? value : "";
+const plainApp = (value: unknown): string => typeof value === "string" && /^[\w][\w .-]{0,39}$/.test(value) ? value : DEFAULT_APP;
+
+function readFacts(said: Record<string, unknown>): ScreenFacts {
+  const need = typeof said.need === "string" && NEEDS.has(said.need) ? said.need as ScreenNeed : null;
+  return { screen: said.screen === true && need === null, need: said.screen === true ? need : need ?? "screen", app: plainApp(said.app) };
 }
 
 export function readSaid(text: string): Said | null {
   let said: unknown;
   try { said = JSON.parse(text); } catch { return null; }
   if (!said || typeof said !== "object") return null;
-  const { t, user, screen } = said as Record<string, unknown>;
-  if (t === "hello") return { t, user: plainMacUser(user), screen: screen === true };
-  if (t === "state" || t === "refused") return { t, screen: screen === true };
+  const fields = said as Record<string, unknown>;
+  const { t } = fields;
+  if (t === "hello") return fields.engine === MAC_ENGINE ? { t, engine: true, ...readFacts(fields) } : { t, engine: false, screen: false, need: "update", app: DEFAULT_APP };
+  if (t === "state" || t === "refused") return { t, ...readFacts(fields) };
   if (t === "opened") return { t };
   return null;
 }
+
+const OUTDATED: ScreenFacts = Object.freeze({ screen: false, need: "update", app: DEFAULT_APP });
 
 export function screenLinkPath(macId: string, expires: number, token: string): string {
   return `${SCREENS_PATH}/desktop/${macId}/${Math.floor(expires / 1000)}.${token}/`;
@@ -92,7 +111,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const pending = new Map<IncomingMessage, PendingUpgrade>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const waiting = new Map<string, MacLine>();
-  const facts = new Map<string, { user: string; screen: boolean | null }>();
+  const facts = new Map<string, { screen: boolean | null; need: ScreenNeed | null; app: string }>();
   const links = new Map<string, ScreenLink>();
   const sessions = new Set<() => void>();
   const renewing = new Map<string, number>();
@@ -101,22 +120,23 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   let stopped = false;
 
   const send = (ws: WebSocket, said: { t: string }) => { if (ws.readyState === OPEN) ws.send(JSON.stringify(said)); };
-  const note = (macId: string, change: { user?: string; screen?: boolean | null }) => {
-    const before = facts.get(macId) ?? { user: "", screen: null };
-    facts.set(macId, { user: change.user || before.user, screen: change.screen === undefined ? before.screen : change.screen });
+  const note = (macId: string, change: { screen: boolean | null; need?: ScreenNeed | null; app?: string }) => {
+    const before = facts.get(macId) ?? { screen: null, need: null, app: DEFAULT_APP };
+    facts.set(macId, { screen: change.screen, need: change.need === undefined ? before.need : change.need, app: change.app ?? before.app });
   };
+  const factsOf = (line: MacLine, said: ScreenFacts): ScreenFacts => line.engine ? said : OUTDATED;
 
   const takeMac = (ws: WebSocket, mac: ScreenMac, allowed: () => boolean) => {
     const line: MacLine = {
-      ws, mac, allowed, alive: true, silent: false, heardTimes: 0,
+      ws, mac, allowed, engine: false, alive: true, silent: false, heardTimes: 0,
       ping: setInterval(() => {
         if (!line.alive || !allowed()) { ws.terminate(); return; }
         line.alive = false;
         ws.ping();
       }, PING_MS),
       heard: (said) => {
-        if (said.t === "hello") note(mac.id, { user: said.user, screen: said.screen });
-        else if (said.t === "state") note(mac.id, { screen: said.screen });
+        if (said.t === "hello") line.engine = said.engine;
+        if (said.t === "hello" || said.t === "state") note(mac.id, factsOf(line, said));
       },
       bytes: () => {},
     };
@@ -147,21 +167,23 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const renewedLately = (macId: string) => now() - (renewing.get(macId) ?? -Infinity) < RENEW_MS;
   const lineReady = (macId: string) => answering(waiting.get(macId)) || renewedLately(macId);
 
-  const probe = (macId: string): Promise<boolean | null> => {
+  const known = (macId: string) => facts.get(macId) ?? { screen: null, need: null, app: DEFAULT_APP };
+
+  const probe = (macId: string): Promise<{ screen: boolean | null; need: ScreenNeed | null; app: string }> => {
     const line = waiting.get(macId);
-    if (!line || line.ws.readyState !== OPEN || line.silent) return Promise.resolve(facts.get(macId)?.screen ?? null);
+    if (!line || line.ws.readyState !== OPEN || line.silent) return Promise.resolve(known(macId));
     return new Promise(resolve => {
       const heard = line.heard;
       const heardBefore = line.heardTimes;
-      const done = (screen: boolean | null) => { clearTimeout(timer); line.heard = heard; resolve(screen); };
+      const done = () => { clearTimeout(timer); line.heard = heard; resolve(known(macId)); };
       const timer = setTimeout(() => {
         if (line.heardTimes === heardBefore) line.silent = true;
-        done(facts.get(macId)?.screen ?? null);
+        done();
       }, probeMs);
       timer.unref();
       line.heard = (said) => {
         heard(said);
-        if (said.t === "state") done(said.screen);
+        if (said.t === "state") done();
       };
       send(line.ws, { t: "probe" });
     });
@@ -170,8 +192,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const view = async (macId: string): Promise<MacScreenState | null> => {
     const mac = deps.known().find(entry => entry.id === macId) ?? (waiting.has(macId) ? { ...waiting.get(macId)!.mac, online: true } : null);
     if (!mac) return null;
-    const screen = waiting.has(macId) ? await probe(macId) : facts.get(macId)?.screen ?? null;
-    return { id: mac.id, name: mac.name, online: online(macId), screen, user: facts.get(macId)?.user ?? "" };
+    const found = waiting.has(macId) ? await probe(macId) : known(macId);
+    return { id: mac.id, name: mac.name, online: online(macId), screen: found.screen, need: found.need, app: found.app };
   };
 
   const issue = (macId: string, sessionId: string): { token: string; expires: number } => {
@@ -246,7 +268,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const stop = () => end(1001, "later.dog is restarting");
     sessions.add(stop);
     const opening = setTimeout(() => {
-      if (waiting.get(link.macId)?.ws.readyState === OPEN) { end(SCREEN_CLOSE.screenOff, "This Mac did not open its screen"); return; }
+      if (waiting.get(link.macId)?.ws.readyState === OPEN) { end(SCREEN_CLOSE.notReady, "This Mac did not open its screen"); return; }
       if (renewing.get(link.macId) === pairedAt) renewing.delete(link.macId);
       end(SCREEN_CLOSE.macAway, "This Mac is not answering");
     }, openMs);
@@ -261,12 +283,13 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       if (said.t === "opened" && !joined) {
         joined = true;
         clearTimeout(opening);
-        note(link.macId, { screen: true });
+        note(link.macId, { screen: true, need: null });
         for (const chunk of held) mac.send(chunk);
         held.length = 0;
       } else if (said.t === "refused") {
-        note(link.macId, { screen: said.screen });
-        end(SCREEN_CLOSE.screenOff, said.screen ? "This Mac could not open its screen" : "Screen Sharing is off");
+        const found = factsOf(line, said);
+        note(link.macId, found);
+        end(SCREEN_CLOSE.notReady, found.screen ? "This Mac could not open its screen" : "This Mac's screen isn't ready");
       }
     };
     line.bytes = (data) => { if (joined && viewer.readyState === OPEN) viewer.send(data); };
@@ -330,11 +353,11 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       const state = await view(macId);
       if (!state) return json(res, 404, { error: "later.dog doesn't know this Mac." });
       if (!lineReady(macId)) return json(res, 409, { error: MAC_AWAY_WORDS, online: state.online, screen: state.screen });
-      if (state.screen === false) return json(res, 409, { error: SCREEN_OFF_WORDS, online: true, screen: false });
+      if (state.screen === false) return json(res, 409, { error: screenNeedWords(state.need, state.app), online: true, screen: false, need: state.need });
       const { token, expires } = issue(macId, sessionId);
-      const relative = `${screenLinkPath(macId, expires, token)}${state.user ? `#user=${encodeURIComponent(state.user)}` : ""}`;
+      const relative = screenLinkPath(macId, expires, token);
       const origin = requestOrigin(req);
-      return json(res, 200, { joinUrl: origin ? `${origin}${relative}` : relative, user: state.user, name: state.name, screen: state.screen });
+      return json(res, 200, { joinUrl: origin ? `${origin}${relative}` : relative, name: state.name, screen: state.screen });
     }
     return json(res, 404, { error: "not found" });
   };
@@ -349,9 +372,9 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const link = linkFor(macId, match[2]!, match[3]!);
     if (!link) { json(res, 404, { error: "This screen link ended. Open the Mac again from later.dog." }); return true; }
     if (match[4] === "status") {
-      const screen = lineReady(macId) ? await probe(macId) : null;
-      const state = !lineReady(macId) ? "sleeping" : screen === false ? "error" : "running";
-      json(res, 200, { state, ...(state === "error" ? { problem: SCREEN_OFF_WORDS } : {}) });
+      const found = lineReady(macId) ? await probe(macId) : null;
+      const state = !found || !lineReady(macId) ? "sleeping" : found.screen === false ? "error" : "running";
+      json(res, 200, { state, ...(found && state === "error" ? { problem: screenNeedWords(found.need, found.app) } : {}) });
       return true;
     }
     const upgrade = pending.get(req);

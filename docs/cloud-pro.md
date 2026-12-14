@@ -722,30 +722,50 @@ A lent Mac can show its screen to the person's own devices: the phone
 (Settings → Devices → the Mac → See the screen), or the later.dog app on
 another computer (Settings → Your Macs → See the screen; the Mac the app runs on is not offered its own
 screen: `GET /api/computer-screens` marks `here: true` on the Mac whose screen line is signed in as the
-asking session). It uses the Mac's own Screen Sharing, so the
-Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
-`electron/mac-screen.mjs`).
+asking session). It opens the way a cloud computer's screen opens: the link is
+the key, and there is no Mac password and nothing to turn on in Sharing.
+later.dog streams the screen itself (`server/laterdog/computer-screens.ts`,
+`electron/mac-screen.mjs`, `electron/mac-screen-engine.mjs`).
 
-- **One step on the Mac.** System Settings → General → Sharing → Screen
-  Sharing on. Nothing else is set up, and later.dog never turns it on.
+- **One step on the Mac.** later.dog needs macOS's permission to record the
+  screen (Privacy & Security → Screen & System Audio Recording) and to control
+  the Mac (Privacy & Security → Accessibility). The first time someone opens
+  the screen while one is missing, the Mac shows macOS's own prompt for it
+  (once each time later.dog starts) and the viewer says which switch to turn
+  on; later.dog never changes either setting. later.dog Dev runs under `node`,
+  so on a Mac that runs Dev those two switches belong to `node`.
 - **Outbound only.** While the Mac is lent to its Cloud home, it keeps one
   WebSocket line open to `/api/computer-screens/<computer id>/relay`, signed in
   as the Mac's own session with the grant's secret, exactly as the internet
-  tunnel is. Only when someone opens the screen does the Mac connect to Screen
-  Sharing on `127.0.0.1:5900` and carry its bytes; it then opens a fresh line
-  for the next viewer. A viewer that comes while that fresh line is on its
-  way waits up to 5 seconds for it instead of hearing the Mac is away, and a
-  join in those 10 seconds after a line was given out is let in. When the Mac
-  wakes from sleep (its clock jumped more than 30 seconds between two checks 5
-  seconds apart), it ends the screens it had open and dials a fresh line at
-  once, since a line from before sleep can be dead without either end hearing
-  it close. Nothing on the Mac listens to the internet.
+  tunnel is. Its first message says whether the screen is ready and, when not,
+  what it needs (`screen`, `control`, `screen-and-control` or `locked`) and the
+  app to turn on. Only when someone opens the screen does the Mac start its
+  stream on that line, and it then opens a fresh line for the next viewer. A
+  viewer that comes while that fresh line is on its way waits up to 5 seconds
+  for it instead of hearing the Mac is away, and a join in those 10 seconds
+  after a line was given out is let in. When the Mac wakes from sleep (its
+  clock jumped more than 30 seconds between two checks 5 seconds apart), it
+  ends the screens it had open and dials a fresh line at once, since a line
+  from before sleep can be dead without either end hearing it close. Nothing
+  on the Mac listens to the internet.
+- **The stream.** The Mac app speaks the same screen protocol a cloud
+  computer's screen does, so the phone and the desktop viewer open both with
+  the same viewer. A hidden window captures the main display at up to 30
+  frames a second; each time the viewer asks for more, the Mac sends only the
+  64-pixel squares that changed since its last answer, as JPEG pieces, and a
+  new screen size when the display changes. The viewer's pointer and keys
+  become the Mac's own mouse and keyboard events: clicks, double-clicks,
+  drags, right-clicks, scrolling, typed text in any language as the text
+  itself, and Command and Control shortcuts as the keys under them. Text
+  copied on either side reaches the other. The display stays awake while a
+  screen is open. later.dog Dev runs the capture in its own Electron helper
+  and passes on why a screen stopped.
 - **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
   session of the owner's own devices (admin scope, same origin), never a
   guest, a dog or a process on the home. It returns a link
-  `/api/computer-screens/desktop/<id>/<expiry>.<token>/#user=<Mac account>` that the phone and the
+  `/api/computer-screens/desktop/<id>/<expiry>.<token>/` that the phone and the
   desktop viewer open like a cloud computer's. The desktop app opens it as
-  `/desktop-viewer#screen=<link path>&user=<account>&name=<Mac>` on the origin
+  `/desktop-viewer#screen=<link path>&name=<Mac>` on the origin
   of the page that asked, whatever address the link names (later.dog Dev's page
   is served by this checkout and reaches the home through its proxy, so the link
   names the home while the page is local), in its viewer window
@@ -755,56 +775,54 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   of these link paths: `websockify` carries the screen,
   `status` says `running`, `sleeping` (the Mac has no screen line and none is on
   its way: asleep, app closed, offline; it says so as soon as the line closes,
-  even while the Mac's lending still counts it online) or `error` (Screen
-  Sharing off). The desktop viewer asks `status` when a screen closes and, while
-  it still says `running`, asks again up to three more times 1.5 seconds apart,
-  because the line a viewer used can close a moment before the Mac's waiting
-  line does. The token is 32 random bytes kept
+  even while the Mac's lending still counts it online) or `error` with the
+  words for what the Mac needs. The desktop viewer asks `status` when a screen
+  closes and, while it still says `running`, asks again up to three more times
+  1.5 seconds apart, because the line a viewer used can close a moment before
+  the Mac's waiting line does. The token is 32 random bytes kept
   only in the home's memory; it ends after 30 minutes, when the session that
   asked for it ends, or when the home restarts. An open screen closes within 5
   seconds of the session ending or lending stopping.
-- **The Mac checks the password.** The Mac asks for the password of its
-  account with Apple's encrypted sign-in. The Mac reports the account's name,
-  and the link carries it after `#`, which never leaves the device. The Mac app
-  sends the password once and keeps nothing; the phone keeps it only in the
-  open screen's memory, to reconnect after switching apps, and forgets it when
-  the screen closes. Nothing writes it to disk. A wrong password closes the
-  connection; the phone and the desktop viewer open it again at once and ask
-  "That password didn't work".
-- **Plain words when it can't open.** The join answers 409 with
-  "Screen Sharing is off on this Mac. Turn it on in System Settings → General →
-  Sharing → Screen Sharing." or "This Mac isn't connected to your later.dog
+- **Plain words when it can't open.** The join answers 409 with what the Mac
+  needs: "later.dog needs permission to see this Mac's screen. On the Mac,
+  open System Settings → Privacy & Security → Screen & System Audio Recording
+  and turn on later.dog.", the same for Accessibility ("…to control this
+  Mac…") or for both, "This Mac is locked. Unlock it, then try again.",
+  "Update later.dog on this Mac to see its screen here." (a Mac whose later.dog
+  is older than its own stream), or "This Mac isn't connected to your later.dog
   Cloud right now. Wake it and keep later.dog open on it." When an open
   screen closes, the phone and the desktop viewer read `status` and say which
   of these it was, or that the 30-minute link ended. `status` asks the Mac's
-  waiting line afresh, as the join does, so a screen closed by turning Screen
-  Sharing off says so. A Mac whose line stays up but does not answer that
-  question within 2.5 s, as when its lid closes, counts as away in the join,
-  in `status` and to a viewer until anything is heard from it again; an answer
-  that arrives late still counts. The desktop viewer reads "Connecting to the
-  desktop…" while it asks, then puts the reason in a card titled "Can't reach
-  <Mac>'s screen" with Try again, as the phone does; an ended link gets no Try
-  again, and a Mac that is still there leaves "Desktop disconnected". A Mac whose lid just closed
-  keeps its line up until the Cloud's ping misses (25 to 50 seconds); a screen
-  opened then gets no answer, so after 8 seconds the Cloud closes it as away
-  (4002) and stops counting the Mac as renewing its line, and `status` and the
-  next join say "isn't connected" at once. A viewer that came while the Mac
-  was meant to be renewing its line (later.dog Dev's desktop viewer connects
-  twice) waits 5 seconds for the fresh line; when none came, the Cloud drops
-  the renewing mark too. Only a Mac that dialed a fresh line but never opened
-  its screen gets the Screen Sharing words.
+  waiting line afresh, as the join does, so a screen closed because the Mac
+  locked or a permission was turned off says so. An open screen closes within
+  a second of the Mac locking. A Mac whose line stays up but does not answer
+  that question within 2.5 s, as when its lid closes, counts as away in the
+  join, in `status` and to a viewer until anything is heard from it again; an
+  answer that arrives late still counts. The desktop viewer reads "Connecting
+  to the desktop…" while it asks, then puts the reason in a card titled "Can't
+  reach <Mac>'s screen" with Try again, as the phone does; an ended link gets
+  no Try again, and a Mac that is still there leaves "Desktop disconnected". A
+  Mac whose lid just closed keeps its line up until the Cloud's ping misses
+  (25 to 50 seconds); a screen opened then gets no answer, so after 8 seconds
+  the Cloud closes it as away (4002) and stops counting the Mac as renewing
+  its line, and `status` and the next join say "isn't connected" at once. A
+  viewer that came while the Mac was meant to be renewing its line (later.dog
+  Dev's desktop viewer connects twice) waits 5 seconds for the fresh line;
+  when none came, the Cloud drops the renewing mark too. A Mac that dialed a
+  fresh line but never opened its screen closes the viewer as not ready
+  (4001).
 - `GET /api/computer-screens` lists the owner's lent Macs with `online`,
-  `screen` (true, false or null when unknown) and `user`.
+  `screen` (true, false or null when unknown), `need` and `app`.
 
 Limits: the Mac must be awake with later.dog (or later.dog Dev) open; a closed
-lid without an external display sleeps it. The screen is for clicking and
-reading, not for video. Turning on Screen Sharing also lets Macs on the same
-network ask for the screen, and they too need the Mac's password. Verified on
-an isolated fixture (a test relay, the real Mac-side line and a fake Screen
-Sharing that does Apple's encrypted sign-in) on 2026-12-13, and the desktop
-screens (Settings, password, wrong password, screen, Mac away, Screen Sharing
-off, light and dark) were looked at against it; a real Mac's Screen Sharing
-through a live Cloud home is not yet observed.
+lid without an external display sleeps it. A locked Mac can't be unlocked from
+the viewer. Only the main display is shown. The screen is for clicking and
+reading, not for video. Emoji can't be typed from the viewer's keyboard; paste
+them through the clipboard. Verified on this Mac on 2026-12-13: the real
+stream from later.dog Dev's helper through the viewer showed the screen, and
+clicks, a double-click, a drag, a right-click, scrolling, typed text with
+accents and Japanese, Command shortcuts and the clipboard both ways all
+reached the Mac.
 
 ## The person's iPhone
 

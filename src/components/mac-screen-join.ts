@@ -3,7 +3,6 @@ const SCREEN_LINK_PATH = /^\/api\/computer-screens\/desktop\/([0-9a-f]{8}-[0-9a-
 export interface MacScreenPage {
   link: string;
   macId: string;
-  user: string;
   name: string;
 }
 
@@ -17,7 +16,7 @@ export function macScreenPage(params: URLSearchParams): MacScreenPage | null {
   const link = params.get("screen") ?? "";
   const match = SCREEN_LINK_PATH.exec(link);
   if (!match) return null;
-  return { link, macId: match[1]!, user: params.get("user") ?? "", name: params.get("name") ?? "" };
+  return { link, macId: match[1]!, name: params.get("name") ?? "" };
 }
 
 export function macScreenViewerUrl(joinUrl: string, name: string, base = location.href): string | null {
@@ -28,13 +27,7 @@ export function macScreenViewerUrl(joinUrl: string, name: string, base = locatio
     return null;
   }
   if (!SCREEN_LINK_PATH.test(link.pathname)) return null;
-  let user = "";
-  try {
-    user = decodeURIComponent(/^#user=([^&]*)/.exec(link.hash)?.[1] ?? "");
-  } catch {
-    user = "";
-  }
-  return `${new URL(base).origin}/desktop-viewer#${new URLSearchParams({ screen: link.pathname, user, name })}`;
+  return `${new URL(base).origin}/desktop-viewer#${new URLSearchParams({ screen: link.pathname, name })}`;
 }
 
 export const GONE_TRIES = 4;
