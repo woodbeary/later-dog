@@ -119,6 +119,13 @@ describe("what the dog's computer card shows", () => {
     expect(computerCardFor(bot, box(null))).toEqual({ kind: "asleep", fresh: true, canWake: true });
   });
 
+  it("says a dog on the personal box isn't using its browser when its screen there is closed, and shows the screen while it is open", () => {
+    const onBox = (state: string): ComputerStatus => ({ surface: "cloud", configured: true, backend: "box", place: "box", box: { state } });
+    expect(computerCardFor({ computer: "cloud" }, onBox("closed"))).toEqual({ kind: "idle" });
+    expect(computerCardFor({ computer: "cloud" }, onBox("running"))).toEqual({ kind: "awake" });
+    expect(computerCardFor({ computer: "cloud" }, box("closed"))).toEqual({ kind: "waking", fresh: false, polling: true });
+  });
+
   it("only offers Wake when the dog itself owns a cloud computer", () => {
     expect(computerCardFor({}, box("stopped"))).toEqual({ kind: "asleep", fresh: false, canWake: false });
   });
@@ -136,6 +143,29 @@ describe("what the dog's computer card shows", () => {
 });
 
 describe("the Computer tab", () => {
+  it("waits calmly while a box dog's browser is closed, with nothing to wake, and shows its screen once it opens", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const onBox = (state: string): ComputerStatus => ({ surface: "cloud", configured: true, backend: "box", place: "box", box: { state } });
+    reply(STATUS, () => onBox("closed"), () => onBox("closed"), () => onBox("running"));
+    reply(SHOT, () => ({ png: "AAAA", format: "png" }));
+    reply(CONTROL, () => ({ held: false, helpReason: null }));
+    await show(scout());
+    expect(panel().dataset.simpleComputer).toBe("idle");
+    expect(host.textContent).toContain("Scout isn't using its browser right now");
+    expect(host.textContent).toContain("Its screen shows up here as soon as it does.");
+    expect(host.textContent).not.toContain("Can't reach");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
+    expect(calls(WAKE)).toHaveLength(0);
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    await settle();
+    expect(panel().dataset.simpleComputer).toBe("idle");
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    await settle();
+    expect(panel().dataset.simpleComputer).toBe("awake");
+    expect(calls(WAKE)).toHaveLength(0);
+    expect(calls(STATUS)).toHaveLength(3);
+  });
+
   it("sleeps until woken, then shows the dog's screen to watch, with Take control", async () => {
     reply(STATUS, () => box("stopped"), () => box("running"));
     reply(WAKE, () => ({ ready: true }));
@@ -404,6 +434,24 @@ describe("watching and taking control of the dog's computer", () => {
     await settle();
     expect(sent(CONTROL_CHANGE)).toEqual([{ action: "take" }, { action: "release" }]);
     expect(host.querySelector("[data-computer-hands]")!.getAttribute("data-computer-hands")).toBe("watching");
+  });
+
+  it("opens a box dog's screen in later.dog's own viewer window, named for the dog", async () => {
+    reply(STATUS, () => ({ surface: "cloud", configured: true, backend: "box", place: "box", box: { state: "running" } }));
+    reply(SHOT, () => ({ png: "AAAA", format: "png" }));
+    reply(CONTROL, () => ({ held: false, helpReason: null }));
+    reply(CONTROL_CHANGE, (init) => ({ held: JSON.parse(String(init!.body)).action === "take", helpReason: null }));
+    const link = `/api/box-screens/desktop/scout/1999999999.${"B".repeat(43)}/`;
+    reply(JOIN, () => ({ joinUrl: `${location.origin}${link}`, state: "running", place: "box" }));
+    const viewer = Object.assign(stubViewer(), { openMac: vi.fn(async () => true) });
+    await show(scout());
+    expect(panel().querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+
+    await press(button("Take control"));
+    await settle();
+    expect(viewer.openMac).toHaveBeenCalledWith(`${location.origin}/desktop-viewer#${new URLSearchParams({ screen: link, name: "Scout" })}`, "Scout's live desktop");
+    expect(viewer.open).not.toHaveBeenCalled();
+    expect(host.querySelector("[data-computer-hands]")!.getAttribute("data-computer-hands")).toBe("held");
   });
 
   it("hands the step back from the tab's I'm done, closing the desktop", async () => {

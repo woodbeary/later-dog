@@ -5,6 +5,7 @@ import { api, useStore, type Bot } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { transitionComputerControlLease, type ComputerControlAction } from "@/lib/computer-control";
 import { plainClientError } from "@/lib/plain-client-error";
+import { macScreenViewerUrl } from "../mac-screen-join";
 
 export const TAKEOVER_INTENT_MS = 60_000;
 
@@ -92,9 +93,13 @@ export function useComputerHands(bot: Pick<Bot, "id" | "name" | "threadId">, awa
         tookHere = true;
       }
       const joined = await api<{ joinUrl?: unknown }>(`/api/bots/${id}/computer/join?threadId=${encodeURIComponent(threadId)}`, { method: "POST" });
-      const url = typeof joined.joinUrl === "string" && joined.joinUrl ? joined.joinUrl : null;
-      if (!url) throw new Error(t("computer.err.noDesktopLink"));
-      if (desktop?.desktopViewer) {
+      const joinUrl = typeof joined.joinUrl === "string" && joined.joinUrl ? joined.joinUrl : null;
+      if (!joinUrl) throw new Error(t("computer.err.noDesktopLink"));
+      const screenPage = macScreenViewerUrl(joinUrl, name);
+      const url = screenPage ?? joinUrl;
+      if (screenPage && desktop?.desktopViewer?.openMac) {
+        if (!(await desktop.desktopViewer.openMac(screenPage, t("computer.viewerTitle", { name })).catch(() => false))) throw new Error(t("computer.err.openDesktop"));
+      } else if (desktop?.desktopViewer) {
         const opened = await desktop.desktopViewer.open(url, t("computer.viewerTitle", { name }), id, {
           label: t("takeover.inControl"),
           done: t("computer.handBack"),

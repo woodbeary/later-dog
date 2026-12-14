@@ -994,6 +994,7 @@ import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createEgressRoutes } from "./routes/egress.ts";
 import { createMacEgressTunnel, isMacEgressTunnelPath } from "./routes/mac-egress.ts";
 import { createComputerScreens } from "./laterdog/computer-screens.ts";
+import { createBoxDogScreens } from "./laterdog/box-dog-screens.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
 import { egressAnnouncer, egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
@@ -12664,6 +12665,11 @@ const macEgressTunnel = createMacEgressTunnel({
   lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
   accept: (ws, mac, allowed) => macEgress.accept(ws, mac, allowed),
 });
+const boxDogScreens = createBoxDogScreens({
+  cloudHome: Boolean(CLOUD_HOME),
+  onBox: (dog) => screensOnBox(BOX_SCREENS_FILE, dog),
+  live: (id) => sessions.isLive(id),
+});
 const computerScreens = createComputerScreens({
   cloudHome: Boolean(CLOUD_HOME),
   live: (id) => sessions.isLive(id),
@@ -16877,6 +16883,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       });
     }
     if (await computerScreens.serveLink(req, res, method, path, json)) return;
+    if (await boxDogScreens.serveLink(req, res, method, path, json)) return;
     const replayed = edgeReplaySession(req);
     const gate = replayed
       ? { auth: { kind: "session" as const, session: replayed, via: "bearer" as const, scopes: replayed.scopes }, status: 401 as const, error: "" }
@@ -23975,6 +23982,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!bot) return json(res, 404, { error: "no such bot" });
       const surface = url.searchParams.has("threadId") ? await computerPreviewSurface(bot, bot.threadId) : "cloud";
       if (surface !== "cloud") return json(res, 200, { surface, configured: false, backend: bot.cloudBackend === "vps" ? "vps" : "box" });
+      if (bot.cloudBackend !== "vps" && boxDogScreens.onBox(bot.id)) return json(res, 200, { surface, backend: "box", ...(await boxDogScreens.status(bot.id)) });
       return bot.cloudBackend === "vps"
         ? json(res, 200, { surface, backend: "vps", ...(await vps.vpsComputerStatus(cfg, bot.id)) })
         : json(res, 200, { surface, backend: "box", ...(await boat.boatStatus(cfg, bot.id)) });
@@ -24053,6 +24061,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
+      }
+      const boxOp = m[2];
+      if (bot.cloudBackend !== "vps" && boxDogScreens.onBox(botId) && (boxOp === "join" || boxOp === "screenshot" || boxOp === "provision")) {
+        if (boxOp === "screenshot") res.setHeader("cache-control", "private, no-store");
+        const answered = await boxDogScreens.answer(boxOp, { dog: botId, name: bot.name, auth, req });
+        return json(res, answered.status, answered.body);
       }
       if (m[2] === "join" && bot.cloudBackend === "vps") {
         for (let pending; (pending = vpsJoinRequests.get(botId));) await pending;
@@ -24183,7 +24197,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 
 startPhases.mark("boot", "routines and turn handling");
 const server = createServer(handleRequest);
-attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades, computerScreens.upgrades]);
+attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades, computerScreens.upgrades, boxDogScreens.upgrades]);
 
 calendarCalls.start();
 
@@ -24580,6 +24594,7 @@ const gracefulShutdown = createGracefulShutdown({
       desktopViewer.closeAll();
       macEgressTunnel.close();
       computerScreens.close();
+      boxDogScreens.close();
       macEgress.close();
       computerEgress.close();
       for (const idle of localVmIdles.values()) idle.cancel();

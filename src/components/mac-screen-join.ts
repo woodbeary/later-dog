@@ -1,9 +1,11 @@
 const SCREEN_LINK_PATH = /^\/api\/computer-screens\/desktop\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/\d{1,12}\.[A-Za-z0-9_-]{43}\/$/;
+const BOX_LINK_PATH = /^\/api\/box-screens\/desktop\/([\w-]{1,64})\/\d{1,12}\.[A-Za-z0-9_-]{43}\/$/;
 
 export interface MacScreenPage {
   link: string;
   macId: string;
   name: string;
+  dog: boolean;
 }
 
 export function macScreenSocket(link: string, base = location.href): string {
@@ -14,9 +16,11 @@ export function macScreenSocket(link: string, base = location.href): string {
 
 export function macScreenPage(params: URLSearchParams): MacScreenPage | null {
   const link = params.get("screen") ?? "";
-  const match = SCREEN_LINK_PATH.exec(link);
+  const mac = SCREEN_LINK_PATH.exec(link);
+  const dog = mac ? null : BOX_LINK_PATH.exec(link);
+  const match = mac ?? dog;
   if (!match) return null;
-  return { link, macId: match[1]!, name: params.get("name") ?? "" };
+  return { link, macId: match[1]!, name: params.get("name") ?? "", dog: dog !== null };
 }
 
 export function macScreenViewerUrl(joinUrl: string, name: string, base = location.href): string | null {
@@ -26,7 +30,7 @@ export function macScreenViewerUrl(joinUrl: string, name: string, base = locatio
   } catch {
     return null;
   }
-  if (!SCREEN_LINK_PATH.test(link.pathname)) return null;
+  if (!SCREEN_LINK_PATH.test(link.pathname) && !BOX_LINK_PATH.test(link.pathname)) return null;
   return `${new URL(base).origin}/desktop-viewer#${new URLSearchParams({ screen: link.pathname, name })}`;
 }
 

@@ -1,7 +1,8 @@
 const { desktopViewerUrl } = require("./desktop-viewer.cjs");
 
 const SCREEN_LINK_PATH = /^\/api\/computer-screens\/desktop\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/\d{1,12}\.[A-Za-z0-9_-]{43}\/$/;
-const NOT_A_SCREEN = "This is not a Mac screen link from later.dog";
+const BOX_LINK_PATH = /^\/api\/box-screens\/desktop\/([\w-]{1,64})\/\d{1,12}\.[A-Za-z0-9_-]{43}\/$/;
+const NOT_A_SCREEN = "This is not a screen link from later.dog";
 
 function macScreenViewerTarget(rawUrl, pageUrl) {
   const url = desktopViewerUrl(rawUrl);
@@ -14,9 +15,11 @@ function macScreenViewerTarget(rawUrl, pageUrl) {
   if (url.origin !== page.origin) throw new Error("A Mac's screen opens only from the later.dog Cloud it is lent to");
   if (url.pathname !== "/desktop-viewer" || url.search) throw new Error(NOT_A_SCREEN);
   const params = new URLSearchParams(url.hash.slice(1));
-  const match = SCREEN_LINK_PATH.exec(params.get("screen") ?? "");
-  if (!match || params.has("target")) throw new Error(NOT_A_SCREEN);
-  return { url: url.toString(), contextId: `mac-screen:${match[1]}` };
+  const screen = params.get("screen") ?? "";
+  const mac = SCREEN_LINK_PATH.exec(screen);
+  const dog = mac ? null : BOX_LINK_PATH.exec(screen);
+  if ((!mac && !dog) || params.has("target")) throw new Error(NOT_A_SCREEN);
+  return { url: url.toString(), contextId: mac ? `mac-screen:${mac[1]}` : dog[1] };
 }
 
 module.exports = { macScreenViewerTarget };
