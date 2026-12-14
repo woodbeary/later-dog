@@ -160,6 +160,14 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect(listed.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: false, user: "jo" }] });
   });
 
+  it("marks the Mac that is asking as here, so a Mac's own app doesn't offer it its own screen", async () => {
+    await relay(true);
+    const own = await call("GET", "/api/computer-screens", mac.token);
+    expect(own.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, user: "jo", here: true }] });
+    const fromPhone = await call("GET", "/api/computer-screens");
+    expect(fromPhone.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: true, user: "jo" }] });
+  });
+
   it("closes the phone's screen when Screen Sharing was turned off after the link was made", async () => {
     const line = await relay(true);
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);

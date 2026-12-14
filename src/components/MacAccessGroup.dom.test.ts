@@ -119,6 +119,12 @@ describe("See the screen in Your Macs", () => {
     expect(host.querySelector('[role="alert"]')!.textContent).toBe(SCREEN_OFF);
   });
 
+  it("offers no screen for the Mac this app runs on", async () => {
+    await showScreens(async () => ({ joinUrl: `${location.origin}${LINK}` }), async () => ({ macs: [{ id: air.id, online: true, here: true }] }));
+    expect(screenButton()).toBeNull();
+    expect(host.textContent).toContain(air.name);
+  });
+
   it("offers nothing when the Cloud can't show screens", async () => {
     await showScreens(async () => ({ joinUrl: `${location.origin}${LINK}` }), async () => { throw new Error("not found"); });
     expect(screenButton()).toBeNull();

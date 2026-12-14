@@ -88,6 +88,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const links = new Map<string, ScreenLink>();
   const sessions = new Set<() => void>();
   const renewing = new Map<string, number>();
+  const lenders = new Map<string, string>();
   const awaiting = new Map<string, Set<() => void>>();
   let stopped = false;
 
@@ -285,6 +286,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       const secret = header(req, "x-laterdog-computer-secret");
       const mac = deps.lender(computerId, sessionId, secret);
       if (!mac) return json(res, 403, { error: "This Mac is not lent to your later.dog Cloud." });
+      lenders.set(mac.id, sessionId);
       if (header(req, "upgrade").toLowerCase() !== "websocket" || !header(req, "sec-websocket-key")) return json(res, 400, { error: "Invalid WebSocket handshake" });
       if (stopped || upgrade.socket.destroyed) return;
       const allowed = () => deps.live(sessionId) && deps.lender(computerId, sessionId, secret)?.id === mac.id;
@@ -299,8 +301,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     const sessionId = owner(auth);
     if (!sessionId || !isSameOrigin(req)) return json(res, 403, { error: "Only your own devices can see your Macs' screens." });
     if (method === "GET" && path === SCREENS_PATH) {
-      const macs = await Promise.all(deps.known().map(mac => view(mac.id)));
-      return json(res, 200, { macs: macs.filter(Boolean) });
+      const macs = (await Promise.all(deps.known().map(mac => view(mac.id)))).filter((mac): mac is MacScreenState => mac !== null);
+      return json(res, 200, { macs: macs.map(mac => lenders.get(mac.id) === sessionId ? { ...mac, here: true } : mac) });
     }
     const join = JOIN.exec(path);
     if (join) {

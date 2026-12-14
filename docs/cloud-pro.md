@@ -720,7 +720,9 @@ texts and email on the lent Mac with `read_texts`, `send_text` and
 
 A lent Mac can show its screen to the person's own devices: the phone
 (Settings → Devices → the Mac → See the screen), or the later.dog app on
-another computer (Settings → Your Macs → See the screen). It uses the Mac's own Screen Sharing, so the
+another computer (Settings → Your Macs → See the screen; the Mac the app runs on is not offered its own
+screen: `GET /api/computer-screens` marks `here: true` on the Mac whose screen line is signed in as the
+asking session). It uses the Mac's own Screen Sharing, so the
 Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
 `electron/mac-screen.mjs`).
 

@@ -28,7 +28,7 @@ export const MAC_CHOICES: ReadonlyArray<{ mode: MacChoice; label: LocaleKey }> =
 ];
 
 interface MacScreens {
-  macs?: Array<{ id: string; online: boolean }>;
+  macs?: Array<{ id: string; online: boolean; here?: boolean }>;
 }
 
 export function MacAccessGroup() {
@@ -43,7 +43,7 @@ export function MacAccessGroup() {
     let alive = true;
     void api<MacAccessView>("/api/mac-access", { timeoutMs: 5_000 }).then((next) => { if (alive) setView(next); }).catch(() => {});
     void api<MacScreens>("/api/computer-screens", { timeoutMs: 5_000 })
-      .then((next) => { if (alive) setScreens(new Set((next.macs ?? []).filter((mac) => mac.online).map((mac) => mac.id))); })
+      .then((next) => { if (alive) setScreens(new Set((next.macs ?? []).filter((mac) => mac.online && !mac.here).map((mac) => mac.id))); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
