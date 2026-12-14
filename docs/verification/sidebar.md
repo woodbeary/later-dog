@@ -50,7 +50,11 @@ Those paths are covered by the computer-section and server Boat inventory tests.
 - **Hidden dogs:** a collapsed **Hidden dogs N** group at the bottom. Hiding
   only filters the list.
 - **More unreads:** when unread rows are scrolled out of view, a pill above or
-  below the list says how many and jumps to the nearest.
+  below the list says how many and jumps to the nearest. A menu open in the
+  sidebar's top or bottom bar sits above the pill and the resize edge, and
+  neither takes a click under it: `scripts/testing/sidebar-menu-layer-ui.e2e.test.ts`
+  opens the account menu and its Support list over twenty unread dogs and
+  checks what a click there reaches.
 - **Footer:** your avatar (its menu has your plan usage, Get later.dog for
   iPhone, **Support** › Help Center, Send Feedback, Report a bug, Settings, and
   your AI accounts), the **Connect apps** pill, and the update button.
