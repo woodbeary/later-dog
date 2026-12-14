@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import { workFolderAuthority, workFolderBaseUrl, type WorkFolderHead } from "../shared/work-folder-store.ts";
 import { rememberProjectAccess, mountedWorkFolders, folderGrant, linkedProjects, projectLink, visibleAliases, visibleWorkspace, type FolderScope } from "./laterdog/work-folder-locations.ts";
 import { WorkFolderNamespace, folderError } from "./laterdog/work-folder-namespace.ts";
+import { folderSavedInStorage } from "./laterdog/work-folder-saved.ts";
 import { openGuestFolder, type FsRequest } from "./laterdog/work-folder-guest-fs.ts";
 import { WorkFolderMountRouter } from "./laterdog/work-folder-mount-router.ts";
 import { folderToolShell } from "./laterdog/engine-folder-process.ts";
@@ -97,11 +98,12 @@ async function main() {
     const committed = await call("/commit", { method: "POST", body: JSON.stringify({ parent: head.revision, manifest: null }) });
     if (!committed.ok) throw folderError(committed.status === 409 ? "EBUSY" : "EIO");
   };
+  const saved = async (scope: FolderScope) => folderSavedInStorage(await storage(scope));
   const coldView = coldViews(
     async (scope: FolderScope) => workOnBox(scope.owner) || readsFromStorage((await jobComputer(scope.owner)).state),
     async (scope: FolderScope) => new DurableFolderRead(workFolderBaseUrl(origin, scope.owner, scope.id), await workFolderAuthority(secret, scope.owner, scope.id), uid, gid),
   );
-  const router = new WorkFolderMountRouter(names, open, remove, uid, gid, say, coldView, (scope, inside, target) => projectLink(layout, dataDir, scope, inside, target), makeRoot);
+  const router = new WorkFolderMountRouter(names, open, remove, uid, gid, say, coldView, (scope, inside, target) => projectLink(layout, dataDir, scope, inside, target), makeRoot, saved);
   const http = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/fs") { response.writeHead(404).end(); return; }
     let operation: FsRequest | undefined;

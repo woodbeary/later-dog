@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkFolderLayout } from "../../shared/work-folder-layout.ts";
-import { assignedCwd, engineFolderScopes, linkedProjects, projectFolderId, projectLink, scopeForPath } from "./work-folder-locations.ts";
+import { assignedCwd, engineFolderScopes, linkedProjects, projectFolderId, projectLink, scopeForPath, type FolderScope } from "./work-folder-locations.ts";
 import { WorkFolderNamespace } from "./work-folder-namespace.ts";
 import { WorkFolderMountRouter } from "./work-folder-mount-router.ts";
 import { DurableFolderRead } from "./work-folder-durable-read.ts";
@@ -227,4 +227,92 @@ it("answers looks from storage while a dog folder is still opening on its comput
     expect(open).toHaveBeenCalledOnce();
     await router.close();
   } finally { vi.useRealTimers(); }
+});
+
+describe("a folder list that a home restart left behind", () => {
+  const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  const stored = {
+    lookup: vi.fn(async (inside: string) => {
+      if (inside === "" || inside === "memory") return { item: { kind: "dir" } };
+      if (inside === "MEMORY.md") return { item: { kind: "file", size: 12 } };
+      throw missing();
+    }),
+    attr: (item: { kind: string; size?: number }) => ({ ino: "1", mode: item.kind === "dir" ? 0o40700 : 0o100600, size: String(item.size ?? 0) }),
+    operate: vi.fn(async () => ({ ok: true, attr: { ino: "2", mode: 0o100600, size: "12" } })),
+  };
+  const home = () => {
+    const dir = mkdtempSync(join(tmpdir(), "folder-names-"));
+    folders.push(dir);
+    return dir;
+  };
+  const listed = (dir: string) => JSON.parse(readFileSync(join(dir, "work-folder-names.json"), "utf8")) as Pick<WorkFolderLayout, "dogs" | "tasks">;
+  const serve = (names: WorkFolderNamespace, saved: (scope: FolderScope) => Promise<boolean>) => {
+    const open = vi.fn(async () => { throw Error("unexpected computer start"); });
+    const create = vi.fn(async () => {});
+    const router = new WorkFolderMountRouter(names, open, vi.fn(async () => {}), 1000, 1000, () => {}, async () => stored as never, undefined, create, saved);
+    const look = (path: string) => router.dispatch({ op: "getattr", path, root: "work-folders" });
+    return { router, open, create, look };
+  };
+
+  it("finds a dog folder the list left out in storage, so its notes read after the restart without starting its computer", async () => {
+    const dir = home();
+    const saved = vi.fn(async (scope: FolderScope) => scope.owner === "zeph" && scope.id === "dog");
+    const { router, open, look } = serve(new WorkFolderNamespace(layout, dir, join(dir, "visible")), saved);
+    expect(await look("dogs/zeph/MEMORY.md")).toMatchObject({ ok: true, attr: { size: "12" } });
+    expect((await look("dogs/zeph")).ok).toBe(true);
+    expect(saved).toHaveBeenCalledOnce();
+    expect(saved.mock.calls[0]![0]).toMatchObject({ owner: "zeph", id: "dog", path: join(dir, "workspaces", "zeph") });
+    expect(open).not.toHaveBeenCalled();
+    expect(listed(dir).dogs).toEqual(["lab", "pup", "zeph"]);
+    await router.close();
+  });
+
+  it("finds a chat folder the list left out, under a dog the list also left out", async () => {
+    const dir = home();
+    const saved = vi.fn(async (scope: FolderScope) => scope.owner === "zeph" && (scope.id === "dog" || scope.id === "task-chat"));
+    const { router, look } = serve(new WorkFolderNamespace(layout, dir, join(dir, "visible")), saved);
+    expect((await look("tasks/zeph")).ok).toBe(true);
+    expect((await look("tasks/zeph/chat/MEMORY.md")).ok).toBe(true);
+    await expect(look("tasks/zeph/other")).rejects.toHaveProperty("code", "ENOENT");
+    expect(saved.mock.calls.map(([scope]) => scope.id)).toEqual(["dog", "task-chat", "task-other"]);
+    expect(listed(dir).tasks).toEqual({ lab: ["build"], zeph: ["chat"] });
+    await router.close();
+  });
+
+  it("answers a folder storage never saved as missing, asks storage once for a while, and still lets it be made", async () => {
+    const dir = home();
+    const saved = vi.fn(async () => false);
+    const { router, create, look } = serve(new WorkFolderNamespace(layout, dir, join(dir, "visible")), saved);
+    await expect(look("dogs/ghost/MEMORY.md")).rejects.toHaveProperty("code", "ENOENT");
+    await expect(look("dogs/ghost")).rejects.toHaveProperty("code", "ENOENT");
+    expect(saved).toHaveBeenCalledOnce();
+    expect((await router.dispatch({ op: "mkdir", path: "dogs/ghost", root: "work-folders" })).ok).toBe(true);
+    expect(create).toHaveBeenCalledOnce();
+    expect((await look("dogs/ghost")).ok).toBe(true);
+    await router.close();
+  });
+
+  it("does not call a folder missing when storage cannot say", async () => {
+    const dir = home();
+    const saved = vi.fn(async () => { throw Object.assign(new Error("storage unreachable"), { code: "EIO" }); });
+    const { router, look } = serve(new WorkFolderNamespace(layout, dir, join(dir, "visible")), saved);
+    await expect(look("dogs/zeph/MEMORY.md")).rejects.toHaveProperty("code", "EIO");
+    await expect(look("dogs/zeph/MEMORY.md")).rejects.toHaveProperty("code", "EIO");
+    expect(saved).toHaveBeenCalledTimes(2);
+    await router.close();
+  });
+
+  it("reads the list the restore brings back after the folder service started, and a later change keeps every folder in it", async () => {
+    const dir = home();
+    const names = new WorkFolderNamespace(layout, dir, join(dir, "visible"));
+    writeFileSync(join(dir, "work-folder-names.json"), JSON.stringify({ dogs: ["lab", "pup", "zeph", "wow"], tasks: { lab: ["build"], zeph: ["chat"] } }));
+    const saved = vi.fn(async () => false);
+    const { router, look } = serve(names, saved);
+    expect((await look("dogs/zeph/MEMORY.md")).ok).toBe(true);
+    expect((await look("tasks/zeph/chat")).ok).toBe(true);
+    expect(saved).not.toHaveBeenCalled();
+    expect((await router.dispatch({ op: "mkdir", path: "dogs/new", root: "work-folders" })).ok).toBe(true);
+    expect(listed(dir)).toEqual({ dogs: ["lab", "pup", "zeph", "wow", "new"], tasks: { lab: ["build"], zeph: ["chat"] } });
+    await router.close();
+  });
 });
