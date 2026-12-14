@@ -342,7 +342,7 @@ export class FolderStore extends FolderTreeReader {
   }
 }
 
-const PUBLISH_PAGES = 256;
+const PUBLISH_PAGES = 8;
 const PAGE_WRITES = 8;
 const RATE_LIMITED_TRIES = 8;
 const RATE_LIMITED_WAIT_MS = 65_000;

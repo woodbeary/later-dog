@@ -111,6 +111,7 @@ export class RemoteSession extends EventEmitter {
   #receiver: EngineFileReceiver | null = null;
   #skipping = false;
   #fileError: string | null = null;
+  #filePath = "";
   #pendingFileBytes = 0;
   #inventory: { resident: EngineFile[]; previous: EngineFile[] } | null = null;
   #proxies = new Map<string, ProxyHandle>();
@@ -457,16 +458,18 @@ export class RemoteSession extends EventEmitter {
       case "native_exit": this.#exit(Number.isInteger(frame.code) ? frame.code : null, typeof frame.signal === "string" ? frame.signal : null); return;
       case "file_begin":
         this.#fileError = null;
+        this.#filePath = String(frame.file?.path);
         try { await runFileWork(this.#receiver!.beginWork(frame.file, frame.prefix), this.#fileAbort.signal, this.#onFileProgress); this.#skipping = false; }
-        catch (error) { this.#skipping = true; this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${this.#fileError}`); this.emit("conflict", frame.file?.path, this.#fileError); }
+        catch (error) { this.#skipping = true; this.#fileError = (error as Error).message; this.conflicts.push(`${this.#filePath}: ${this.#fileError}`); this.emit("conflict", this.#filePath, this.#fileError); }
         return;
-      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data, frame.z)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } return;
-      case "file_end": if (!this.#skipping) try { await runFileWork(this.#receiver!.endWork(), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(this.#fileError); } this.#skipping = false; return;
+      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data, frame.z)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.conflicts.push(`${this.#filePath}: ${this.#fileError}`); } return;
+      case "file_end": if (!this.#skipping) try { await runFileWork(this.#receiver!.endWork(), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(`${this.#filePath}: ${this.#fileError}`); } this.#skipping = false; return;
+      case "file_abort": this.#receiver?.close(); this.#skipping = false; return;
       case "file_window": this.#send({ type: "ack", id: frame.id, ...(this.#fileError && frame.required ? { error: this.#fileError } : {}) }); return;
       case "file_remove": this.#fileError = null; try { await runFileWork(this.#receiver!.removeWork(frame.file), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${(error as Error).message}`); } return;
       case "checkpoint":
         if (this.#launch.requireCompleteCheckpoint && this.conflicts.length) {
-          this.emit("diagnostic", "The cloud computer's checkpoint could not be committed because files conflicted or failed to transfer.\n");
+          this.emit("diagnostic", `The cloud computer's checkpoint could not be committed because files conflicted or failed to transfer: ${this.conflicts.slice(0, 3).map(conflict => conflict.slice(0, 240)).join("; ")}\n`);
           this.#lost("incomplete checkpoint");
           this.#link.close();
           return;

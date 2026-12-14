@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { ENGINE_FILE_LIMIT, ENGINE_TRANSFER_LIMIT, ENGINE_WINDOW_BYTES, EngineFileReceiver, engineInventory, engineFilePath, homeWorkRefusal, streamedTree, workspaceRecovery, matchingTranscriptPrefix, type EngineFile } from "./engine-files.ts";
+import { ENGINE_FILE_LIMIT, ENGINE_TRANSFER_LIMIT, ENGINE_WINDOW_BYTES, EngineFileReceiver, engineInventory, engineFilePath, fileSnapshotWork, homeWorkRefusal, inventoryWork, streamedTree, workspaceRecovery, matchingTranscriptPrefix, type EngineFile } from "./engine-files.ts";
 import { useHomeWorkRoom } from "./volume-space.ts";
 
 const scratch: string[] = [];
@@ -308,4 +308,57 @@ it("brings back an edit to a working folder file the home already holds by what 
   expect(() => receiver.begin({ root: "workspace", path: "large.bin", size: grown.length, mode: 0o600, hash: createHash("sha256").update(grown).digest("hex") })).toThrow("stayed on the cloud computer");
   expect(readFileSync(join(path, "large.bin")).equals(edited)).toBe(true);
   expect(refused).toHaveLength(1);
+});
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+function drive<T>(work: Generator<void, T>, between: () => void): T {
+  let step = work.next();
+  while (!step.done) { between(); step = work.next(); }
+  return step.value;
+}
+
+it("takes a log the engine is still writing as the whole lines it held when the read began", () => {
+  const path = folder();
+  const root = { id: "sessions", path, writable: true };
+  const rows = Array.from({ length: 4000 }, (_, n) => `${JSON.stringify({ n, pad: "x".repeat(500) })}\n`).join("");
+  writeFileSync(join(path, "s.jsonl"), `${rows}{"half":`);
+  let appended = false;
+  const snapshot = drive(fileSnapshotWork(root, "s.jsonl"), () => { if (!appended) appendFileSync(join(path, "s.jsonl"), `"written"}\n{"next":1}\n`); appended = true; });
+  expect(appended).toBe(true);
+  expect(snapshot).toEqual({ size: Buffer.byteLength(rows), hash: sha(rows) });
+  writeFileSync(join(path, "quiet.jsonl"), `${rows}{"no newline at the end":true}`);
+  expect(drive(fileSnapshotWork(root, "quiet.jsonl"), () => {})).toEqual({ size: Buffer.byteLength(rows) + 30, hash: sha(`${rows}{"no newline at the end":true}`) });
+});
+
+it("reads a file rewritten during every read as still changing: an inventory for a save leaves it out, a strict one names it", () => {
+  const path = folder();
+  const root = { id: "workspace", path, writable: true };
+  writeFileSync(join(path, "steady.txt"), "steady");
+  let round = 0;
+  const rewrite = () => writeFileSync(join(path, "notes.md"), `${"draft ".repeat(300_000)}${++round}`);
+  rewrite();
+  expect(drive(fileSnapshotWork(root, "notes.md"), rewrite)).toBe("changing");
+  const changing: string[] = [];
+  const saved = drive(inventoryWork([root], file => changing.push(`${file.root}/${file.path}`)), rewrite);
+  expect(changing).toEqual(["workspace/notes.md"]);
+  expect(saved.map(file => file.path)).toEqual(["steady.txt"]);
+  expect(() => drive(inventoryWork([root]), rewrite)).toThrow("Engine file changed during transfer: notes.md");
+  expect(drive(inventoryWork([root]), () => {}).map(file => file.path).sort()).toEqual(["notes.md", "steady.txt"]);
+});
+
+it("records the size it hashed, so a log that grows while it is read arrives on the home as the lines it held", () => {
+  const path = folder();
+  const home = folder();
+  const root = { id: "sessions", path, writable: true };
+  writeFileSync(join(path, "s.jsonl"), `${"{}\n".repeat(400_000)}`);
+  let pauses = 0;
+  const [listed] = drive(inventoryWork([root]), () => { if (++pauses === 2) appendFileSync(join(path, "s.jsonl"), '{"grew":true}\n'); });
+  expect(pauses).toBeGreaterThan(2);
+  const receiver = new EngineFileReceiver([{ id: "sessions", path: home, writable: true }]);
+  receiver.begin(listed!);
+  const bytes = readFileSync(join(path, "s.jsonl")).subarray(0, listed!.size);
+  receiver.chunk(bytes);
+  receiver.end();
+  expect(readFileSync(join(home, "s.jsonl"))).toEqual(bytes);
+  expect(listed!.size).toBe(1_200_000);
 });

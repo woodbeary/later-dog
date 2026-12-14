@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { ATTACHMENT_ROOT } from "./engine-attachments.ts";
-import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, matchingTranscriptPrefix, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
+import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileMoved, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, transcriptPrefixHash, selectEngineTranscript, selectedTranscript, type ChangingFile, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
+import { RELAY_STOPPED } from "./engine-stop-words.ts";
 
 const TEST_ROOT = process.env.LATERDOG_ENGINE_TEST_ROOT ?? "";
 let homeRoots: string[] = [];
@@ -157,35 +158,45 @@ function saveWorkspaceReceipt() {
   for (const root of outputs.filter(streamedTree)) writeFileAtomic(workspaceReceiptFile(root), JSON.stringify([...baseline.values()].filter(file => file.root === root.id)), { mode: 0o600 });
 }
 
-async function inventory(roots: EngineFileRoot[]) {
+async function inventory(roots: EngineFileRoot[], changing?: ChangingFile) {
   let nextNotice = Date.now() + 5000;
-  return runFileWork(inventoryWork(roots), undefined, () => {
+  return runFileWork(inventoryWork(roots, changing), undefined, () => {
     if (Date.now() < nextNotice) return;
     nextNotice = Date.now() + 5000;
     void send({ type: "file_progress" }).catch(() => {});
   });
 }
 
-async function sendFile(file: EngineFile, before = baseline.get(engineFileKey(file)), recovery = false): Promise<void> {
+async function sendFile(file: EngineFile, before = baseline.get(engineFileKey(file)), recovery = false): Promise<boolean> {
   const root = roots.find(root => root.id === file.root)!;
   const required = recovery || selectedTranscript(root, file.path);
-  const prefix = matchingTranscriptPrefix(root, file, before);
-  await send({ type: "file_begin", file, prefix });
+  const kept = transcriptPrefixHash(root, file, before);
+  const sent = kept?.hash ?? createHash("sha256");
+  await send({ type: "file_begin", file, prefix: kept?.prefix });
   pendingFileBytes += 256 + Buffer.byteLength(file.path);
-  for (const bytes of engineFileChunks(root, file.path, ENGINE_FRAME_BYTES, prefix?.size, file.size)) {
-    const chunk = encodeEngineChunk(bytes, deflateChunks);
-    await send({ type: "file_chunk", ...chunk });
-    pendingFileBytes += wireBytes(chunk);
-    if (pendingFileBytes >= ENGINE_WINDOW_BYTES) {
-      await acknowledged("file_window", required);
-      pendingFileBytes = 0;
+  let intact = true;
+  try {
+    for (const bytes of engineFileChunks(root, file.path, ENGINE_FRAME_BYTES, kept?.prefix.size, file.size)) {
+      sent.update(bytes);
+      const chunk = encodeEngineChunk(bytes, deflateChunks);
+      await send({ type: "file_chunk", ...chunk });
+      pendingFileBytes += wireBytes(chunk);
+      if (pendingFileBytes >= ENGINE_WINDOW_BYTES) {
+        await acknowledged("file_window", required);
+        pendingFileBytes = 0;
+      }
     }
+  } catch (error) {
+    if (!(error instanceof EngineFileMoved)) throw error;
+    intact = false;
   }
-  await send({ type: "file_end" });
+  if (intact && sent.digest("hex") !== file.hash) intact = false;
+  await send({ type: intact ? "file_end" : "file_abort" });
   if (required || pendingFileBytes >= ENGINE_WINDOW_BYTES) {
     await acknowledged("file_window", required);
     pendingFileBytes = 0;
   }
+  return intact;
 }
 
 function afterCheckpoint(work: () => Promise<void>): Promise<void> {
@@ -196,9 +207,15 @@ function afterCheckpoint(work: () => Promise<void>): Promise<void> {
 function checkpoint(): Promise<void> {
   const run = checkpointWork.then(async () => {
     await syncWorkFolders("checkpoint");
-    const files = await inventory(outputs);
+    const changing = new Set<string>();
+    const files = await inventory(outputs, file => changing.add(engineFileKey(file)));
     const current = new Map(files.map(file => [engineFileKey(file), file]));
-    for (const file of files) if (!sameEngineFile(baseline.get(engineFileKey(file)), file)) await sendFile(file);
+    for (const file of files) if (!sameEngineFile(baseline.get(engineFileKey(file)), file) && !await sendFile(file)) changing.add(engineFileKey(file));
+    for (const key of changing) {
+      const before = baseline.get(key);
+      if (before) current.set(key, before);
+      else current.delete(key);
+    }
     for (const file of [...baseline.values()].reverse()) if (!current.has(engineFileKey(file))) {
       await send({ type: "file_remove", file });
       if (outputs.some(root => root.id === file.root && selectedTranscript(root, file.path))) await acknowledged("file_window", true);
@@ -219,7 +236,7 @@ function kill(signal: NodeJS.Signals = "SIGTERM"): void {
 }
 function fail(error?: unknown): void {
   if (transportLost) return;
-  if (error instanceof Error) process.stderr.write(`engine relay stopped: ${error.message}\n`);
+  if (error instanceof Error) process.stderr.write(`${RELAY_STOPPED}${error.message}\n`);
   transportLost = true;
   fileAbort.abort();
   receiver?.close();
@@ -476,7 +493,7 @@ async function handle(frame: any): Promise<void> {
         engineFilePath(workspace, item.path, true);
         const resident = receiver.baseline.get(engineFileKey(item));
         if (!sameEngineFile(resident, expected)) throw new Error("Working file changed before recovery");
-        if (resident) await sendFile(resident, undefined, true);
+        if (resident) { if (!await sendFile(resident, undefined, true)) throw new Error("Working file changed before recovery"); }
         else {
           if (lstatSync(engineFilePath(workspace, item.path, true), { throwIfNoEntry: false })) throw new Error("A new working file appeared before recovery");
           await send({ type: "file_remove", file: item });
@@ -491,7 +508,7 @@ async function handle(frame: any): Promise<void> {
       if (child || !root || !selectedTranscript(root, frame.path)) throw new Error("Invalid transcript recovery selection");
       const file = engineInventory([root]).find(file => file.path === frame.path);
       if (file?.hash !== frame.hash) throw new Error("Native transcript changed before recovery");
-      if (file) await sendFile(file, readTranscriptReceipts().find(item => item.root === root.id && item.path === frame.path)?.before ?? undefined);
+      if (file) { if (!await sendFile(file, readTranscriptReceipts().find(item => item.root === root.id && item.path === frame.path)?.before ?? undefined)) throw new Error("Native transcript changed before recovery"); }
       else { await send({ type: "file_remove", file: { root: root.id, path: frame.path } }); await acknowledged("file_window", true); }
       await reply(frame.id, { recovered: true });
       return;

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const PUBLISH_PAGES: usize = 256;
+const PUBLISH_PAGES: usize = 8;
 const PAGE_WRITES: usize = 8;
 const RATE_LIMITED_TRIES: u32 = 8;
 const RATE_LIMITED_WAIT_MS: f64 = 65_000.0;

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, readdirSync, readSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
@@ -135,38 +135,102 @@ export function decodeEngineChunk(data: unknown, z?: unknown): Buffer {
   return bytes;
 }
 
+export class EngineFileMoved extends Error {}
+
+const MOVED_CODES = new Set(["ENOENT", "ELOOP", "ENOTDIR"]);
+
+function movedOn<T>(read: () => T, name: string): T {
+  try { return read(); }
+  catch (error) {
+    if (MOVED_CODES.has((error as NodeJS.ErrnoException).code ?? "")) throw new EngineFileMoved(`Engine file moved during transfer: ${name}`);
+    throw error;
+  }
+}
+
 export function* engineFileChunks(root: EngineFileRoot, name: string, chunkSize = ENGINE_FRAME_BYTES, start = 0, end?: number): Generator<Buffer> {
   const path = engineFilePath(root, name, true);
-  if (streamedTree(root) && lstatSync(path).isDirectory()) {
-    if (start || (end !== undefined && end !== 0)) throw new Error("Working folder type changed during transfer");
+  if (streamedTree(root) && movedOn(() => lstatSync(path), name).isDirectory()) {
+    if (start || (end !== undefined && end !== 0)) throw new EngineFileMoved(`Working folder type changed during transfer: ${name}`);
     return;
   }
-  if (streamedTree(root) && lstatSync(path).isSymbolicLink()) {
+  if (streamedTree(root) && movedOn(() => lstatSync(path), name).isSymbolicLink()) {
     const bytes = Buffer.from(residentLink(root, name, path));
-    if (start || (end !== undefined && end !== bytes.length)) throw new Error("Working folder link changed during transfer");
+    if (start || (end !== undefined && end !== bytes.length)) throw new EngineFileMoved(`Working folder link changed during transfer: ${name}`);
     yield bytes;
     return;
   }
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = movedOn(() => openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW), name);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || !fileSizeAllowed(root, name, stat.size)) throw new Error("Engine file cannot be transferred safely");
+    if (!stat.isFile() || !fileSizeAllowed(root, name, stat.size)) throw new EngineFileMoved(`Engine file cannot be transferred safely: ${name}`);
     const limit = end ?? stat.size;
-    if (start < 0 || start > limit || limit > stat.size) throw new Error("Engine file no longer covers its checkpoint");
+    if (start < 0 || start > limit || limit > stat.size) throw new EngineFileMoved(`Engine file no longer covers its checkpoint: ${name}`);
     const buffer = Buffer.allocUnsafe(Math.min(chunkSize, limit - start));
     let offset = start;
     while (offset < limit) {
       const count = readSync(fd, buffer, 0, Math.min(buffer.length, limit - offset), offset);
-      if (!count) throw new Error("Engine file shortened during transfer");
+      if (!count) throw new EngineFileMoved(`Engine file shortened during transfer: ${name}`);
       offset += count;
       yield buffer.subarray(0, count);
     }
     const after = fstatSync(fd);
     if (end === undefined) {
-      const resident = lstatSync(path);
-      if (resident.ino !== stat.ino || resident.dev !== stat.dev || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) throw new Error("Engine file changed during transfer");
+      const resident = lstatSync(path, { throwIfNoEntry: false });
+      if (resident?.ino !== stat.ino || resident.dev !== stat.dev || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) throw new EngineFileMoved(`Engine file changed during transfer: ${name}`);
     }
   } finally { closeSync(fd); }
+}
+
+export type EngineFileSnapshot = { hash: string; size: number } | "gone" | "changing";
+const SNAPSHOT_READS = 3;
+const appendedLines = (name: string) => name.endsWith(".jsonl");
+
+function* snapshotOnce(root: EngineFileRoot, name: string): FileWork<EngineFileSnapshot> {
+  const path = engineFilePath(root, name, true);
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return "gone";
+    if (code === "ELOOP") return "changing";
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return "changing";
+    if (!fileSizeAllowed(root, name, stat.size)) throw new Error(`Engine file cannot be transferred safely: ${name}`);
+    const lines = appendedLines(name);
+    const hash = createHash("sha256");
+    let wholeLines: { hash: Hash; size: number } | null = null;
+    const buffer = Buffer.allocUnsafe(Math.max(1, Math.min(ENGINE_WINDOW_BYTES, stat.size)));
+    let offset = 0;
+    while (offset < stat.size) {
+      const count = readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - offset), offset);
+      if (!count) return "changing";
+      const bytes = buffer.subarray(0, count);
+      const lineEnd = lines ? bytes.lastIndexOf(0x0a) : -1;
+      if (lineEnd >= 0) {
+        hash.update(bytes.subarray(0, lineEnd + 1));
+        wholeLines = { hash: hash.copy(), size: offset + lineEnd + 1 };
+        hash.update(bytes.subarray(lineEnd + 1));
+      } else hash.update(bytes);
+      offset += count;
+      yield;
+    }
+    const after = fstatSync(fd);
+    const resident = lstatSync(path, { throwIfNoEntry: false });
+    if (resident?.ino !== stat.ino || resident.dev !== stat.dev) return "changing";
+    if (after.size === stat.size && after.mtimeMs === stat.mtimeMs && after.ctimeMs === stat.ctimeMs) return { hash: hash.digest("hex"), size: stat.size };
+    if (!lines || after.size < stat.size || !wholeLines) return "changing";
+    return { hash: wholeLines.hash.digest("hex"), size: wholeLines.size };
+  } finally { closeSync(fd); }
+}
+
+export function* fileSnapshotWork(root: EngineFileRoot, name: string): FileWork<EngineFileSnapshot> {
+  for (let read = 1; ; read++) {
+    const snapshot = yield* snapshotOnce(root, name);
+    if (snapshot !== "changing" || read >= SNAPSHOT_READS) return snapshot;
+  }
 }
 
 type FileWork<T> = Generator<void, T>;
@@ -202,16 +266,28 @@ export function matchingTranscriptPrefix(root: EngineFileRoot, file: EngineFile,
   return finishFileWork(transcriptPrefixWork(root, file, before));
 }
 
-export function* transcriptPrefixWork(root: EngineFileRoot, file: EngineFile, before?: EngineFile): FileWork<EngineFilePrefix | undefined> {
+export function transcriptPrefixHash(root: EngineFileRoot, file: EngineFile, before?: EngineFile): { prefix: EngineFilePrefix; hash: Hash } | undefined {
+  return finishFileWork(transcriptPrefixHashWork(root, file, before));
+}
+
+function* transcriptPrefixHashWork(root: EngineFileRoot, file: EngineFile, before?: EngineFile): FileWork<{ prefix: EngineFilePrefix; hash: Hash } | undefined> {
   if (!selectedTranscript(root, file.path) || file.size <= ENGINE_FILE_LIMIT || !before || !Number.isSafeInteger(before.size) || before.size <= 0 || before.size >= file.size) return;
-  if ((yield* fileHash(root, file.path, before.size)) === before.hash) return { size: before.size, hash: before.hash };
+  const hash = createHash("sha256");
+  for (const chunk of engineFileChunks(root, file.path, ENGINE_WINDOW_BYTES, 0, before.size)) { hash.update(chunk); yield; }
+  if (hash.copy().digest("hex") === before.hash) return { prefix: { size: before.size, hash: before.hash }, hash };
+}
+
+export function* transcriptPrefixWork(root: EngineFileRoot, file: EngineFile, before?: EngineFile): FileWork<EngineFilePrefix | undefined> {
+  return (yield* transcriptPrefixHashWork(root, file, before))?.prefix;
 }
 
 export function engineInventory(roots: readonly EngineFileRoot[]): EngineFile[] {
   return finishFileWork(inventoryWork(roots));
 }
 
-export function* inventoryWork(roots: readonly EngineFileRoot[]): FileWork<EngineFile[]> {
+export type ChangingFile = (file: Pick<EngineFile, "root" | "path">) => void;
+
+export function* inventoryWork(roots: readonly EngineFileRoot[], changing?: ChangingFile): FileWork<EngineFile[]> {
   const files: EngineFile[] = [];
   let total = 0;
   let rootTotal = 0;
@@ -232,7 +308,14 @@ export function* inventoryWork(roots: readonly EngineFileRoot[]): FileWork<Engin
     if (!stat.isFile()) throw new Error("Engine sync needs regular files");
     if (!selectedTranscript(root, path) && !streamedTree(root)) total += stat.size;
     if (!fileSizeAllowed(root, path, stat.size) || total > ENGINE_TRANSFER_LIMIT) throw new Error("Engine workspace is too large to transfer safely");
-    files.push({ root: root.id, path, hash: yield* fileHash(root, path), size: stat.size, mode: stat.mode & 0o777 });
+    const snapshot = yield* fileSnapshotWork(root, path);
+    if (snapshot === "gone") return;
+    if (snapshot === "changing") {
+      if (!changing) throw new Error(`Engine file changed during transfer: ${path}`);
+      changing({ root: root.id, path });
+      return;
+    }
+    files.push({ root: root.id, path, hash: snapshot.hash, size: snapshot.size, mode: stat.mode & 0o777 });
   }
   function* walk(root: EngineFileRoot, at: string): FileWork<void> {
     const full = at ? engineFilePath(root, at) : root.path;

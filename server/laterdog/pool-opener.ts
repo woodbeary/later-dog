@@ -12,6 +12,7 @@ import { noteDiagnostic } from "./diagnostics-journal.ts";
 import { notePlacement, REMOTE_ENGINE_BASE, REMOTE_ENGINES_FILE, type ClaudeRemotePlan, type EngineOpener } from "./engine-placement.ts";
 import type { EngineLink } from "./engine-remote.ts";
 import { sessionTail } from "./session-tail.ts";
+import { stopCause } from "./engine-stop-words.ts";
 
 export const POOL_RELAY = `${REMOTE_ENGINE_BASE}/cli/pool-relay`;
 export const POOL_ROOT = "/pool";
@@ -246,7 +247,7 @@ export function poolLink(first: WebSocket, stop: () => Promise<boolean>, timing:
     if (closed) return;
     closed = true;
     clearInterval(beat);
-    const lastLine = lastWords.trim().split("\n").at(-1)?.trim();
+    const lastLine = stopCause(lastWords);
     if (!CLEAN_CLOSES.includes(why)) {
       counts.lost += 1;
       onLost?.(why, lastLine || undefined);

@@ -191,6 +191,30 @@ describe("assigned working folders on guest computers", () => {
     expect(readFileSync(join(f.right, "reply-turn.txt"), "utf8")).toBe("made during the turn");
   });
 
+  it("saves a file added near the top of a large folder as small page uploads and one commit, so no single request carries the folder", async () => {
+    const f = await fixture();
+    for (let n = 0; n < 1200; n++) writeFileSync(join(f.src, `note-${String(n).padStart(4, "0")}.txt`), `note ${n}`);
+    await publishInitialWorkFolder(f.src, f.store);
+    await f.syncA();
+    writeFileSync(join(f.left, "0-first.txt"), "sorts ahead of every note");
+    const reach = globalThis.fetch;
+    const calls: { call: string; pages: number }[] = [];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const call = `${options?.method ?? "GET"} ${new URL(url).pathname.split("/").slice(-2).join("/")}`;
+      const pages = call.endsWith("/publish") && typeof options?.body === "string" ? JSON.parse(options.body).pages.length : 0;
+      calls.push({ call, pages });
+      return reach(url, options);
+    });
+    await f.syncA();
+    vi.stubGlobal("fetch", reach);
+    expect(calls.filter(({ call }) => call.endsWith("/publish"))).toEqual([]);
+    expect(calls.filter(({ call }) => call.startsWith("PUT manifests")).length).toBeGreaterThan(8);
+    expect(calls.filter(({ call }) => call.endsWith("/commit"))).toHaveLength(1);
+    await f.syncB();
+    expect(readFileSync(join(f.right, "0-first.txt"), "utf8")).toBe("sorts ahead of every note");
+    expect(readFileSync(join(f.right, "note-1199.txt"), "utf8")).toBe("note 1199");
+  });
+
   it("saves a folder at sleep without downloading durable files the computer never checked out", async () => {
     const f = await fixture();
     for (let n = 0; n < 20; n++) writeFileSync(join(f.src, `durable-${n}.txt`), `durable ${n}`);
