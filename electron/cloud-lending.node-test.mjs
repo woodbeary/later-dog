@@ -44,7 +44,7 @@ async function scratch(t) {
   return dir;
 }
 
-function cloudHome({ cloudHome = true, scopes = ["admin", "client"], paired = true, asleep = null, macEgress = false, holder = null, carrying = null } = {}) {
+function cloudHome({ cloudHome = true, scopes = ["admin", "client"], paired = true, asleep = null, macEgress = false, macScreen = false, holder = null, carrying = null } = {}) {
   const reply = (value, status = 200, headers = {}) => ({
     ok: status < 400, status, headers: { get: name => headers[name.toLowerCase()] ?? null },
     body: (async function* () { yield Buffer.from(JSON.stringify(value)); })(),
@@ -82,7 +82,7 @@ function cloudHome({ cloudHome = true, scopes = ["admin", "client"], paired = tr
       return reply({ ok: true });
     }
     if (route === "/api/auth/session") return state.paired ? reply({ kind: "session", id: state.sessionId, scopes, ...(cloudHome ? { cloudHome: true } : {}) }) : reply({ error: "unauthorized" }, 401);
-    if (route === "/.well-known/laterdog/environment") return reply({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(macEgress ? { macEgress: true } : {}) } });
+    if (route === "/.well-known/laterdog/environment") return reply({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(macEgress ? { macEgress: true } : {}), ...(macScreen ? { macScreen: true } : {}) } });
     if (route === "/api/shared-computers/connect") {
       state.connects.push(body); state.secrets.push(init.headers["x-laterdog-computer-secret"]); state.actions.push(init.headers["x-laterdog-computer-actions"]);
       return reply({ ok: true });
@@ -140,6 +140,7 @@ async function lendingFixture(t, options = {}) {
       onChange: summary => summaries.push(summary),
       ...(options.presence ? { presence: options.presence } : {}),
       ...(options.egress ? { egress: options.egress } : {}),
+      ...(options.macScreen ? { macScreen: options.macScreen } : {}),
     });
     t.after(() => sharing.close());
     return sharing;
@@ -631,4 +632,37 @@ test("the Mac says dogs' traffic leaves through it only while the home says so, 
   egress.setUp(true);
   server.carrying = false;
   await until(() => sharing.cloudState(env).egress === undefined, "the owner to turn it off again");
+});
+
+function screenLine() {
+  const calls = [];
+  return {
+    starts: () => calls.filter(call => call[0] === "start").map(call => call[1]),
+    stops: () => calls.filter(call => call[0] === "stop").length,
+    start: options => calls.push(["start", options]),
+    stop: () => calls.push(["stop"]),
+  };
+}
+
+test("the screen line starts once a home that offers it has the Mac connected, with the grant's own credentials, and stops with lending", async t => {
+  const macScreen = screenLine();
+  const { server, sharing, saved } = await lendingFixture(t, { macScreen, server: { macScreen: true } });
+  await connected(sharing, 1, server);
+  await until(() => macScreen.starts().length === 1, "the screen line to start");
+  const [started] = macScreen.starts();
+  const record = (await saved()).records[env.id];
+  assert.deepEqual([started.origin, started.grantId, started.secret], [ORIGIN, record.id, record.secret]);
+  assert.equal(started.live(), true, "it may open the screen while lending is connected");
+  await sharing.setHome(false);
+  assert.ok(macScreen.stops() >= 1, "turning lending off stops the screen line");
+  assert.equal(started.live(), false, "and any screen it would open");
+});
+
+test("a home that does not offer the screen never gets a line from this Mac", async t => {
+  const macScreen = screenLine();
+  const { server, sharing } = await lendingFixture(t, { macScreen });
+  await connected(sharing, 1, server);
+  server.push({ action: "read_file", folder_id: server.connects[0].folders[0].id, path: "plan.md" });
+  await until(() => server.results.length === 1, "a result");
+  assert.deepEqual(macScreen.starts(), []);
 });

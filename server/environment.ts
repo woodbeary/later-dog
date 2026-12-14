@@ -24,6 +24,7 @@ export interface EnvironmentDescriptor {
     sharedComputers?: true;
     cloudHome?: true;
     macEgress?: true;
+    macScreen?: true;
     selfUpdate: "desktop-managed" | "operator";
     emailSignIn?: boolean;
   };
@@ -100,7 +101,7 @@ export function serverVersion(): string {
   return "unknown";
 }
 
-export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; macEgress?: boolean }): EnvironmentDescriptor {
+export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; macEgress?: boolean; macScreen?: boolean }): EnvironmentDescriptor {
   return {
     environmentId: input.environmentId,
     label: process.env.LATERDOG_ENVIRONMENT_LABEL?.trim() || hostname(),
@@ -111,6 +112,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...(input.sharedComputers === true ? { sharedComputers: true as const } : {}),
       ...(input.cloudHome === true ? { cloudHome: true as const } : {}),
       ...(input.macEgress === true ? { macEgress: true as const } : {}),
+      ...(input.macScreen === true ? { macScreen: true as const } : {}),
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       emailSignIn: input.emailSignIn === true,
     },

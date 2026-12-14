@@ -716,6 +716,49 @@ the `list_shared_computers` and `shared_computer` tools, and read and send
 texts and email on the lent Mac with `read_texts`, `send_text` and
 `send_email` ([texts-and-email.md](texts-and-email.md)).
 
+### See this Mac's screen from your phone
+
+A lent Mac can show its screen to the person's own devices: the phone, or the
+later.dog app on another computer. It uses the Mac's own Screen Sharing, so the
+Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
+`electron/mac-screen.mjs`).
+
+- **One step on the Mac.** System Settings → General → Sharing → Screen
+  Sharing on. Nothing else is set up, and later.dog never turns it on.
+- **Outbound only.** While the Mac is lent to its Cloud home, it keeps one
+  WebSocket line open to `/api/computer-screens/<computer id>/relay`, signed in
+  as the Mac's own session with the grant's secret, exactly as the internet
+  tunnel is. Only when someone opens the screen does the Mac connect to Screen
+  Sharing on `127.0.0.1:5900` and carry its bytes; it then opens a fresh line
+  for the next viewer. Nothing on the Mac listens to the internet.
+- **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
+  session of the owner's own devices (admin scope, same origin), never a
+  guest, a dog or a process on the home. It returns a link
+  `/api/computer-screens/desktop/<id>/<expiry>.<token>/` that the phone and the
+  desktop viewer open like a cloud computer's: `websockify` carries the screen,
+  `status` says `running`, `sleeping` (the Mac has no line: asleep, app closed,
+  offline) or `error` (Screen Sharing off). The token is 32 random bytes kept
+  only in the home's memory; it ends after 30 minutes, when the session that
+  asked for it ends, or when the home restarts. An open screen closes within 5
+  seconds of the session ending or lending stopping.
+- **The Mac checks the password.** The Mac asks for the password of the account
+  shown (the Mac reports its user name) with Apple's encrypted sign-in; the
+  viewer sends it once and keeps nothing. A wrong password closes the screen.
+- **Plain words when it can't open.** The join answers 409 with
+  "Screen Sharing is off on this Mac. Turn it on in System Settings → General →
+  Sharing → Screen Sharing." or "This Mac isn't connected to your later.dog
+  Cloud right now. Wake it and keep later.dog open on it."
+- `GET /api/computer-screens` lists the owner's lent Macs with `online`,
+  `screen` (true, false or null when unknown) and `user`.
+
+Limits: the Mac must be awake with later.dog (or later.dog Dev) open; a closed
+lid without an external display sleeps it. The screen is for clicking and
+reading, not for video. Turning on Screen Sharing also lets Macs on the same
+network ask for the screen, and they too need the Mac's password. Verified on
+an isolated fixture (a test relay, the real Mac-side line and a fake Screen
+Sharing that does Apple's encrypted sign-in) on 2026-12-13; a real Mac's Screen
+Sharing through a live Cloud home is not yet observed.
+
 ## The person's iPhone
 
 While later.dog is open on the owner's iPhone, the app lends the phone to their

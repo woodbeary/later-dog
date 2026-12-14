@@ -4,6 +4,8 @@ import { cn } from "@/lib/cn";
 import RFB from "@novnc/novnc";
 import { t } from "@/lib/i18n";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
+import { MacPasswordForm } from "./MacPasswordForm";
+import { joinMacScreen, MAC_TARGET, MacScreenProblem } from "./mac-screen-join";
 
 function subscribeLocation(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -22,6 +24,8 @@ export function DesktopViewer() {
   const [expanded, setExpanded] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [controlError, setControlError] = useState("");
+  const [asking, setAsking] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
   const [clipboard, setClipboard] = useState("");
   const panelMotion = useHeldMenuMotion(panel);
   const handleMotion = useMenuMotion(!expanded);
@@ -41,6 +45,11 @@ export function DesktopViewer() {
   }, [target, threadId]);
 
   useEffect(() => {
+    setAsking(null);
+    setProblem("");
+  }, [target, threadId, attempt]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let client: RFB | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -49,8 +58,23 @@ export function DesktopViewer() {
     setConnection("connecting");
     const connect = async () => {
       try {
-        if (!target || !/^(local\/(shared|bot-[a-f0-9]{64}|pool-\d+)|vps\/[\w-]+)$/.test(target)) return setConnection("invalid");
+        if (!target || !(/^(local\/(shared|bot-[a-f0-9]{64}|pool-\d+)|vps\/[\w-]+)$/.test(target) || MAC_TARGET.test(target))) return setConnection("invalid");
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+        if (MAC_TARGET.test(target)) {
+          const mac = await joinMacScreen(target, signal);
+          if (controller.signal.aborted) return;
+          client = new RFB(screen.current!, mac.socket, { shared: true });
+          rfb.current = client;
+          client.scaleViewport = true;
+          client.background = "var(--color-inset)";
+          client.focusOnClick = panelRef.current === null;
+          client.addEventListener("clipboard", event => { if (!controller.signal.aborted) setClipboard(event.detail.text); });
+          client.addEventListener("credentialsrequired", () => { if (!controller.signal.aborted) setAsking(mac.user); });
+          client.addEventListener("securityfailure", () => { if (!controller.signal.aborted) setProblem(t("desktopViewer.macWrongPassword")); });
+          client.addEventListener("connect", () => { if (!controller.signal.aborted) { setAsking(null); setProblem(""); setConnection("connected"); } });
+          client.addEventListener("disconnect", () => { if (!controller.signal.aborted) { setAsking(null); setConnection("disconnected"); } });
+          return;
+        }
         if (target.startsWith("vps/")) {
           const query = threadId ? `?${new URLSearchParams({ threadId })}` : "";
           const joined = await fetch(`/api/bots/${target.slice(4)}/computer/join${query}`, {
@@ -91,8 +115,10 @@ export function DesktopViewer() {
           clearTimeout(deadline);
           setConnection("disconnected");
         });
-      } catch {
-        if (!controller.signal.aborted) setConnection("disconnected");
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof MacScreenProblem) setProblem(error.message);
+        setConnection("disconnected");
       }
     };
     void connect();
@@ -167,9 +193,14 @@ export function DesktopViewer() {
       <main className={cn("relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-inset", !fullscreen && "my-2 mr-2 rounded-2xl border border-hairline", !fullscreen && !expanded && "ml-2")}>
         <div id="screen" ref={screen} role="application" aria-label={t("desktopViewer.title")} className={cn("overflow-hidden", fullscreen ? "h-full w-full" : "h-[95%] w-[95%]")} />
         <div className={connected ? "sr-only" : "pointer-events-none absolute inset-x-3 top-3 flex justify-center"}>
-          <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{status}</span>
+          <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{problem || status}</span>
         </div>
         {controlError && <p role="alert" className="absolute inset-x-3 bottom-3 rounded-xl border border-hairline bg-panel p-3 text-ink">{controlError}</p>}
+        {asking !== null && <MacPasswordForm user={asking} onSend={password => {
+          setAsking(null);
+          setProblem("");
+          rfb.current?.sendCredentials({ username: asking, password, target: "" });
+        }} />}
       </main>
 
       <a id="viewer-notice" href="/novnc-NOTICE.txt" target="_blank" rel="license noopener noreferrer" title={t("desktopViewer.notice")} aria-label={t("desktopViewer.notice")} className="absolute bottom-2 right-2 z-10 flex min-h-6 w-11 items-center justify-center rounded-lg bg-app/80 text-[10px] text-ink-secondary hover:text-ink hover:underline" style={{ marginRight: "env(safe-area-inset-right)", marginBottom: "env(safe-area-inset-bottom)" }}>noVNC</a>

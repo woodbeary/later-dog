@@ -132,11 +132,12 @@ class Paused extends Error {}
 export function createComputerSharing({
   file, fetch: fetchImpl, environments, cuaConnection, hostControl, screenRecording, encodeFrame = async frame => frame, protectedPaths = [], enabled = async () => false, home = os.homedir(), activityFile,
   cloud = () => null, onChange = () => {}, presence = null, pairCloud = null, primeAccess = async () => {}, computerName: nameComputer = computerName, retryMs = RETRY_MS,
-  egress = null,
+  egress = null, macScreen = null,
 }) {
   const advertised = egress ? `${ADVERTISED_ACTIONS},${EGRESS_ACTION}` : ADVERTISED_ACTIONS;
   let egressEnv = null;
   let egressCarrying = false;
+  let screenEnv = null;
   const protectedRoots = [path.dirname(file), ...protectedPaths.filter(entry => typeof entry === "string" && entry), ...personalSecretPaths(home)];
   const activity = createLendingActivity(activityFile ?? path.join(path.dirname(file), "lending-activity.jsonl"));
   let records = {};
@@ -234,7 +235,7 @@ export function createComputerSharing({
     } catch (error) { throw error.status === 401 || error.status === 403 ? Object.assign(error, { problem: "connect-first" }) : error; }
     if (auth.kind !== "session" || !uuid(auth.id) || !uuid(descriptor.environmentId)) throw Object.assign(new Error("Complete server pairing or sign-in first"), { problem: "connect-first" });
     if (descriptor.capabilities?.sharedComputers !== true) throw new Error("Update this server to enable computer sharing");
-    return { auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, egress: descriptor.capabilities?.macEgress === true };
+    return { auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, egress: descriptor.capabilities?.macEgress === true, screen: descriptor.capabilities?.macScreen === true };
   };
   const identity = async env => {
     await requireEnabled();
@@ -243,9 +244,9 @@ export function createComputerSharing({
     return info;
   };
   const cloudIdentity = async env => {
-    const { auth, info, egress: offered } = await describe(env);
+    const { auth, info, egress: offered, screen: screenOffered } = await describe(env);
     if (auth.cloudHome !== true || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
-    return { info, offered };
+    return { info, offered, screenOffered };
   };
   const matches = (grant, info) => grant?.sessionId === info.sessionId && grant?.environmentId === info.environmentId;
   const stop = id => {
@@ -253,6 +254,7 @@ export function createComputerSharing({
     if (live) { live.abort.abort(); live.cua?.close(); running.delete(id); }
     if (running.size === 0) stopSharedCommands();
     if (egressEnv === id) { egressEnv = null; egressCarrying = false; egress?.stop(); }
+    if (screenEnv === id) { screenEnv = null; macScreen?.stop(); }
     status.set(id, { connected: false });
   };
   const pairQuietly = async (env, signal) => {
@@ -298,11 +300,13 @@ export function createComputerSharing({
       while (!signal.aborted) {
         let wait = retryMs;
         let egressOffered = false;
+        let screenOffered = false;
         try {
           await gate();
           if (grant.cloud) {
-            const { info, offered } = await cloudIdentity(env);
+            const { info, offered, screenOffered: screenHere } = await cloudIdentity(env);
             egressOffered = offered;
+            screenOffered = screenHere;
             pairAfter = 0; pairWait = PAIR_FIRST_MS;
             if (grant.environmentId && grant.environmentId !== info.environmentId) {
               endCloud(env, "machine-changed");
@@ -337,6 +341,10 @@ export function createComputerSharing({
             egressEnv = env.id;
             egress.start({ origin: env.origin, grantId: grant.id, secret: grant.secret, live: () => running.get(env.id) === live && status.get(env.id)?.connected === true });
           } else if (egressEnv === env.id) { egressEnv = null; egressCarrying = false; egress?.stop(); }
+          if (macScreen && grant.home && grant.cloud && screenOffered) {
+            screenEnv = env.id;
+            macScreen.start({ origin: env.origin, grantId: grant.id, secret: grant.secret, live: () => running.get(env.id) === live && status.get(env.id)?.connected === true });
+          } else if (screenEnv === env.id) { screenEnv = null; macScreen?.stop(); }
           const inflight = new Set();
           const runJob = async (job, polledAgain) => {
             const by = plainName(job.by).slice(0, 60);

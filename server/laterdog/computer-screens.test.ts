@@ -1,0 +1,220 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { json, readBody } from "../harness/http.ts";
+import { resolveRequestAuth } from "../request-auth.ts";
+import { dispatchRoutes } from "../routes/table.ts";
+import { attachUpgrades } from "../routes/upgrades.ts";
+import { SessionRegistry } from "../sessions.ts";
+import { createComputerScreens, MAC_AWAY_WORDS, readSaid, SCREEN_CLOSE, SCREEN_OFF_WORDS } from "./computer-screens.ts";
+
+const GRANT = randomUUID();
+const SECRET = "c".repeat(64);
+const HOME = { host: "home.example", origin: "https://home.example", "x-forwarded-proto": "https" };
+
+let dir: string;
+let sessions: SessionRegistry;
+let mac: ReturnType<SessionRegistry["issue"]>;
+let phone: ReturnType<SessionRegistry["issue"]>;
+let member: ReturnType<SessionRegistry["issue"]>;
+let lent: boolean;
+let app: Server;
+let port: number;
+let screens: ReturnType<typeof createComputerScreens>;
+const sockets = new Set<WebSocket>();
+
+interface FakeMac { ws: WebSocket; said: Array<Record<string, unknown>>; bytes: Buffer[]; closed: Promise<number> }
+
+function relay(screen: boolean | ((probe: number) => boolean), headers: Record<string, string> = {}): Promise<FakeMac> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/computer-screens/${GRANT}/relay`, {
+    headers: { ...HOME, cookie: `test_session=${mac.token}`, "x-laterdog-lending": "1", "x-laterdog-computer-secret": SECRET, ...headers },
+  });
+  sockets.add(ws);
+  const line: FakeMac = { ws, said: [], bytes: [], closed: once(ws, "close").then(([code]) => code as number) };
+  let probes = 0;
+  ws.on("message", (data, binary) => {
+    if (binary) { line.bytes.push(Buffer.from(data as Buffer)); return; }
+    const said = JSON.parse(data.toString()) as Record<string, unknown>;
+    line.said.push(said);
+    if (said.t === "probe") ws.send(JSON.stringify({ t: "state", screen: typeof screen === "function" ? screen(++probes) : screen }));
+  });
+  return new Promise((resolve, reject) => {
+    ws.once("open", () => { ws.send(JSON.stringify({ t: "hello", user: "jo", screen: typeof screen === "function" ? screen(0) : screen })); resolve(line); });
+    ws.once("unexpected-response", (req, res) => { sockets.delete(ws); ws.on("error", () => {}); req.destroy(); reject(Object.assign(new Error("refused"), { status: res.statusCode })); });
+    ws.once("error", reject);
+  });
+}
+
+function call(method: string, path: string, token = phone.token, headers: Record<string, string> = {}) {
+  return new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+    const req = request({ hostname: "127.0.0.1", port, path, method, headers: { ...HOME, authorization: `Bearer ${token}`, ...headers } }, (res) => {
+      let text = "";
+      res.on("data", (chunk) => { text += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode!, body: text ? JSON.parse(text) : {} }));
+    });
+    req.once("error", reject);
+    req.end();
+  });
+}
+
+function viewer(joinUrl: string, headers: Record<string, string> = {}): Promise<{ ws: WebSocket; got: Buffer[]; closed: Promise<[number, string]> }> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${new URL(joinUrl).pathname}websockify`, { headers: { ...HOME, ...headers } });
+  sockets.add(ws);
+  const got: Buffer[] = [];
+  ws.on("message", (data) => got.push(Buffer.from(data as Buffer)));
+  const closed = once(ws, "close").then(([code, reason]) => [code as number, String(reason)] as [number, string]);
+  return new Promise((resolve, reject) => {
+    ws.once("open", () => resolve({ ws, got, closed }));
+    ws.once("unexpected-response", (req, res) => { sockets.delete(ws); ws.on("error", () => {}); req.destroy(); reject(Object.assign(new Error("refused"), { status: res.statusCode })); });
+    ws.once("error", reject);
+  });
+}
+
+async function until<T>(check: () => T | undefined | false, ms = 4_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const opened = (line: FakeMac) => line.said.some((said) => said.t === "open");
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "laterdog-computer-screens-"));
+  sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+  mac = sessions.issue({ label: "Mac", scopes: ["admin", "client"] });
+  phone = sessions.issue({ label: "iPhone", scopes: ["admin", "client"] });
+  member = sessions.issue({ label: "Guest", scopes: ["client"] });
+  lent = true;
+  screens = createComputerScreens({
+    cloudHome: true,
+    live: (id) => sessions.isLive(id),
+    lender: (id, session, secret) => lent && id === GRANT && session === mac.session.id && secret === SECRET ? { id, name: "Jo's Mac mini" } : null,
+    known: () => [{ id: GRANT, name: "Jo's Mac mini", online: lent }],
+  });
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url!, "http://localhost");
+    if (await screens.serveLink(req, res, req.method!, url.pathname, json)) return;
+    const gate = resolveRequestAuth(req, { sessions, cookieName: "test_session", url, streamPath: "/api/events", loopbackTrust: "service" });
+    if (!gate.auth) return json(res, gate.status, { error: gate.error });
+    const handled = await dispatchRoutes([screens.route], { req, res, url, path: url.pathname, method: req.method!, auth: gate.auth, json, readBody });
+    if (!handled) json(res, 404, { error: "not found" });
+  };
+  app = createServer((req, res) => void handle(req, res));
+  attachUpgrades(app, handle, [screens.upgrades]);
+  await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+  port = (app.address() as AddressInfo).port;
+});
+
+afterEach(async () => {
+  screens.close();
+  for (const ws of sockets) {
+    ws.on("error", () => {});
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) ws.terminate();
+  }
+  sockets.clear();
+  await new Promise<void>((resolve) => { app.close(() => resolve()); app.closeAllConnections(); });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("seeing a lent Mac's screen from the person's own devices", () => {
+  it("joins the phone to the Mac's Screen Sharing and carries the bytes both ways", async () => {
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined.status).toBe(200);
+    expect(joined.body).toMatchObject({ user: "jo", name: "Jo's Mac mini", screen: true });
+    const joinUrl = String(joined.body.joinUrl);
+    expect(joinUrl).toMatch(new RegExp(`^https://home\\.example/api/computer-screens/desktop/${GRANT}/\\d{10}\\.[A-Za-z0-9_-]{43}/$`));
+    expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "running" } });
+
+    const view = await viewer(joinUrl);
+    view.ws.send(Buffer.from("too early"));
+    await until(() => opened(line));
+    line.ws.send(JSON.stringify({ t: "opened" }));
+    line.ws.send(Buffer.from("RFB 003.889\n"));
+    await until(() => view.got.length > 0);
+    expect(Buffer.concat(view.got).toString()).toBe("RFB 003.889\n");
+    view.ws.send(Buffer.from("RFB 003.008\n"));
+    await until(() => line.bytes.length >= 2);
+    expect(Buffer.concat(line.bytes).toString()).toBe("too earlyRFB 003.008\n");
+
+    view.ws.close();
+    expect(await line.closed).toBe(1000);
+  });
+
+  it("says Screen Sharing is off instead of handing out a link, and how to turn it on", async () => {
+    await relay(false);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    expect(joined).toEqual({ status: 409, body: { error: SCREEN_OFF_WORDS, online: true, screen: false } });
+    expect(SCREEN_OFF_WORDS).toContain("System Settings → General → Sharing → Screen Sharing");
+    const listed = await call("GET", "/api/computer-screens");
+    expect(listed.body).toEqual({ macs: [{ id: GRANT, name: "Jo's Mac mini", online: true, screen: false, user: "jo" }] });
+  });
+
+  it("closes the phone's screen when Screen Sharing was turned off after the link was made", async () => {
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const view = await viewer(String(joined.body.joinUrl));
+    await until(() => opened(line));
+    line.ws.send(JSON.stringify({ t: "refused", screen: false }));
+    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.screenOff);
+    const status = await call("GET", `${new URL(String(joined.body.joinUrl)).pathname}status`, "none");
+    expect(status.body).toMatchObject({ state: "error" });
+  });
+
+  it("tells the phone the Mac is away when it has no line to the Cloud", async () => {
+    expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toEqual({ status: 409, body: { error: MAC_AWAY_WORDS, online: true, screen: null } });
+    expect((await call("POST", `/api/computer-screens/${randomUUID()}/join`)).status).toBe(404);
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    line.ws.close();
+    await line.closed;
+    lent = false;
+    const linkPath = new URL(String(joined.body.joinUrl)).pathname;
+    expect((await call("GET", `${linkPath}status`, "none")).body).toEqual({ state: "sleeping" });
+    const view = await viewer(String(joined.body.joinUrl));
+    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.macAway);
+  });
+
+  it("lets only the owner's own devices in, and only the lent Mac carry its screen", async () => {
+    await expect(relay(true, { "x-laterdog-computer-secret": "d".repeat(64) })).rejects.toMatchObject({ status: 403 });
+    await expect(relay(true, { cookie: `test_session=${member.token}` })).rejects.toMatchObject({ status: 403 });
+    await expect(relay(true, { origin: "https://evil.example" })).rejects.toMatchObject({ status: 403 });
+    await relay(true);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`, member.token)).status).toBe(403);
+    expect((await call("GET", "/api/computer-screens", member.token)).status).toBe(403);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`, phone.token, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`, "laterdog_sess_wrong")).status).toBe(401);
+  });
+
+  it("ends a link with the phone's session, and never opens a made-up one", async () => {
+    await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const linkPath = new URL(String(joined.body.joinUrl)).pathname;
+    const forged = linkPath.replace(/\.[A-Za-z0-9_-]{43}\/$/, `.${"A".repeat(43)}/`);
+    expect((await call("GET", `${forged}status`, "none")).status).toBe(404);
+    await expect(viewer(`https://home.example${forged}`)).rejects.toMatchObject({ status: 404 });
+    await expect(viewer(String(joined.body.joinUrl), { origin: "https://evil.example" })).rejects.toMatchObject({ status: 403 });
+    sessions.revoke(phone.session.id);
+    expect((await call("GET", `${linkPath}status`, "none")).status).toBe(404);
+    await expect(viewer(String(joined.body.joinUrl))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("keeps one waiting line per Mac and reads only plain messages from it", async () => {
+    const first = await relay(true);
+    await relay(true);
+    expect(await first.closed).toBe(SCREEN_CLOSE.replaced);
+    expect(readSaid("{\"t\":\"hello\",\"user\":\"jo; rm -rf\",\"screen\":true}")).toEqual({ t: "hello", user: "", screen: true });
+    expect(readSaid("not json")).toBeNull();
+    expect(readSaid("{\"t\":\"open\"}")).toBeNull();
+  });
+});

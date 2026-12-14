@@ -990,6 +990,7 @@ import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createEgressRoutes } from "./routes/egress.ts";
 import { createMacEgressTunnel, isMacEgressTunnelPath } from "./routes/mac-egress.ts";
+import { createComputerScreens } from "./laterdog/computer-screens.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
 import { egressAnnouncer, egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
@@ -12626,6 +12627,12 @@ const macEgressTunnel = createMacEgressTunnel({
   lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
   accept: (ws, mac, allowed) => macEgress.accept(ws, mac, allowed),
 });
+const computerScreens = createComputerScreens({
+  cloudHome: Boolean(CLOUD_HOME),
+  live: (id) => sessions.isLive(id),
+  lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
+  known: () => sharedComputers.known(CLOUD_HOME_LENDER),
+});
 function macEgressView() {
   return egressView({
     setting: egressSetting(DATA_DIR),
@@ -15884,6 +15891,7 @@ ROUTES.push(createEgressRoutes({
   view: () => macEgressView(),
 }));
 ROUTES.push(macEgressTunnel.route);
+ROUTES.push(computerScreens.route);
 ROUTES.push(createRecentlyDeletedRoutes({
   mayRestore: (auth) => !CLOUD_HOME || cloudOwnerSession(auth),
   list: () => dogRests.list().filter((rest) => store.bot(rest.botId)).map((rest) => ({ id: rest.botId, name: rest.name, at: rest.at, purgeAt: rest.at + DOG_PURGE_AFTER_MS })),
@@ -16711,7 +16719,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && serveStatic(res, path)) return;
     if (method === "GET" && path === "/.well-known/laterdog/environment") {
-      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), macEgress: Boolean(CLOUD_HOME) && lendingEnabled() }));
+      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), macEgress: Boolean(CLOUD_HOME) && lendingEnabled(), macScreen: Boolean(CLOUD_HOME) && lendingEnabled() }));
     }
     const domainCheck = /^\/\.well-known\/laterdog\/domain-check\/([a-f0-9]{64})$/.exec(path);
     if (method === "GET" && domainCheck) {
@@ -16795,7 +16803,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { error: result.error });
       }
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), macEgress: Boolean(CLOUD_HOME) && lendingEnabled() });
+      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), macEgress: Boolean(CLOUD_HOME) && lendingEnabled(), macScreen: Boolean(CLOUD_HOME) && lendingEnabled() });
       if (wantsCookie) {
         const previous = browser ? sessions.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE)) : null;
         if (previous && previous.id !== result.session.id) sessions.revoke(previous.id);
@@ -16829,6 +16837,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         serverName: environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED }).label,
       });
     }
+    if (await computerScreens.serveLink(req, res, method, path, json)) return;
     const replayed = edgeReplaySession(req);
     const gate = replayed
       ? { auth: { kind: "session" as const, session: replayed, via: "bearer" as const, scopes: replayed.scopes }, status: 401 as const, error: "" }
@@ -24133,7 +24142,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 
 startPhases.mark("boot", "routines and turn handling");
 const server = createServer(handleRequest);
-attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades]);
+attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades, computerScreens.upgrades]);
 
 calendarCalls.start();
 
@@ -24529,6 +24538,7 @@ const gracefulShutdown = createGracefulShutdown({
       browserLive.closeAll();
       desktopViewer.closeAll();
       macEgressTunnel.close();
+      computerScreens.close();
       macEgress.close();
       computerEgress.close();
       for (const idle of localVmIdles.values()) idle.cancel();
