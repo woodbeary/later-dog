@@ -6,6 +6,7 @@
 - **Clicking a file in a chat opens it in a preview.** PDFs, pictures, video, tables, Markdown, web pages, code and folders open in later.dog instead of downloading, Office files open in Quick Look, and a press outside the preview closes it.
 - **Editing or rewinding a message takes back what the dropped reply noted.** Notes, daily-log lines and search entries a dog saved in a reply you edited or rewound no longer come back later, on every engine.
 - **See the screen asks for what a Mac is missing.** A tap on See the screen for a Mac that lacks a permission makes later.dog on that Mac ask macOS for it.
+- **The account menu opens cleanly.** The account menu and its Support list sit above the unread pill and the sidebar's resize edge, which no longer show through them or take their clicks.
 
 ## 0.3.49 — 2026-12-14
 
