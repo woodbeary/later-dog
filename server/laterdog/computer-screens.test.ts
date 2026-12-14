@@ -185,6 +185,27 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect((await view.closed)[0]).toBe(SCREEN_CLOSE.macAway);
   });
 
+  it("says the Mac is away as soon as its screen line closes, while its lending still counts it online", async () => {
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const linkPath = new URL(String(joined.body.joinUrl)).pathname;
+    line.ws.close();
+    await line.closed;
+    expect(lent).toBe(true);
+    expect((await call("GET", `${linkPath}status`, "none")).body).toEqual({ state: "sleeping" });
+    expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toEqual({ status: 409, body: { error: MAC_AWAY_WORDS, online: true, screen: true } });
+  });
+
+  it("keeps a Mac that is renewing its line reachable: its status says running and a new join is let in", async () => {
+    const first = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    await viewer(String(joined.body.joinUrl));
+    await until(() => opened(first));
+    const linkPath = new URL(String(joined.body.joinUrl)).pathname;
+    expect((await call("GET", `${linkPath}status`, "none")).body).toEqual({ state: "running" });
+    expect((await call("POST", `/api/computer-screens/${GRANT}/join`)).status).toBe(200);
+  });
+
   it("holds a viewer that comes while the Mac renews its waiting line, and pairs it with the next one", async () => {
     const first = await relay(true);
     const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);

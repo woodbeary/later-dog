@@ -732,7 +732,8 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   tunnel is. Only when someone opens the screen does the Mac connect to Screen
   Sharing on `127.0.0.1:5900` and carry its bytes; it then opens a fresh line
   for the next viewer. A viewer that comes while that fresh line is on its
-  way waits up to 5 seconds for it instead of hearing the Mac is away.
+  way waits up to 5 seconds for it instead of hearing the Mac is away, and a
+  join in those 10 seconds after a line was given out is let in.
   Nothing on the Mac listens to the internet.
 - **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
   session of the owner's own devices (admin scope, same origin), never a
@@ -744,8 +745,10 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   that page on the page's own origin) or in a new browser tab; that page needs
   no sign-in, since the link is the key, and refuses a `screen` that is not one
   of these link paths: `websockify` carries the screen,
-  `status` says `running`, `sleeping` (the Mac has no line: asleep, app closed,
-  offline) or `error` (Screen Sharing off). The token is 32 random bytes kept
+  `status` says `running`, `sleeping` (the Mac has no screen line and none is on
+  its way: asleep, app closed, offline; it says so as soon as the line closes,
+  even while the Mac's lending still counts it online) or `error` (Screen
+  Sharing off). The token is 32 random bytes kept
   only in the home's memory; it ends after 30 minutes, when the session that
   asked for it ends, or when the home restarts. An open screen closes within 5
   seconds of the session ending or lending stopping.
@@ -761,8 +764,8 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   "Screen Sharing is off on this Mac. Turn it on in System Settings → General →
   Sharing → Screen Sharing." or "This Mac isn't connected to your later.dog
   Cloud right now. Wake it and keep later.dog open on it." When an open
-  screen closes, the desktop viewer reads `status` and says which of these it
-  was, or that the 30-minute link ended.
+  screen closes, the phone and the desktop viewer read `status` and say which
+  of these it was, or that the 30-minute link ended.
 - `GET /api/computer-screens` lists the owner's lent Macs with `online`,
   `screen` (true, false or null when unknown) and `user`.
 

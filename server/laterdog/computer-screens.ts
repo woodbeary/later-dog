@@ -133,6 +133,8 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   };
 
   const online = (macId: string) => waiting.get(macId)?.ws.readyState === OPEN || deps.known().some(mac => mac.id === macId && mac.online);
+  const renewedLately = (macId: string) => now() - (renewing.get(macId) ?? -Infinity) < RENEW_MS;
+  const lineReady = (macId: string) => waiting.get(macId)?.ws.readyState === OPEN || renewedLately(macId);
 
   const probe = (macId: string): Promise<boolean | null> => {
     const line = waiting.get(macId);
@@ -203,7 +205,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const pair = (viewer: WebSocket, link: ScreenLink, until = 0) => {
     const line = waiting.get(link.macId);
     if (!line || line.ws.readyState !== OPEN || !line.allowed()) {
-      const deadline = until || (now() - (renewing.get(link.macId) ?? -Infinity) < RENEW_MS ? now() + LINE_WAIT_MS : 0);
+      const deadline = until || (renewedLately(link.macId) ? now() + LINE_WAIT_MS : 0);
       if (deadline > now() && !stopped && viewer.readyState === OPEN) { awaitLine(viewer, link, deadline); return; }
       viewer.close(SCREEN_CLOSE.macAway, "This Mac is not connected");
       return;
@@ -306,7 +308,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       const macId = join[1]!.toLowerCase();
       const state = await view(macId);
       if (!state) return json(res, 404, { error: "later.dog doesn't know this Mac." });
-      if (!waiting.has(macId)) return json(res, 409, { error: MAC_AWAY_WORDS, online: state.online, screen: state.screen });
+      if (!lineReady(macId)) return json(res, 409, { error: MAC_AWAY_WORDS, online: state.online, screen: state.screen });
       if (state.screen === false) return json(res, 409, { error: SCREEN_OFF_WORDS, online: true, screen: false });
       const { token, expires } = issue(macId, sessionId);
       const relative = `${screenLinkPath(macId, expires, token)}${state.user ? `#user=${encodeURIComponent(state.user)}` : ""}`;
@@ -327,7 +329,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     if (!link) { json(res, 404, { error: "This screen link ended. Open the Mac again from later.dog." }); return true; }
     if (match[4] === "status") {
       const fact = facts.get(macId);
-      const state = !online(macId) ? "sleeping" : fact?.screen === false ? "error" : "running";
+      const state = !lineReady(macId) ? "sleeping" : fact?.screen === false ? "error" : "running";
       json(res, 200, { state, ...(state === "error" ? { problem: SCREEN_OFF_WORDS } : {}) });
       return true;
     }
