@@ -734,16 +734,20 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
 - **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
   session of the owner's own devices (admin scope, same origin), never a
   guest, a dog or a process on the home. It returns a link
-  `/api/computer-screens/desktop/<id>/<expiry>.<token>/` that the phone and the
+  `/api/computer-screens/desktop/<id>/<expiry>.<token>/#user=<Mac account>` that the phone and the
   desktop viewer open like a cloud computer's: `websockify` carries the screen,
   `status` says `running`, `sleeping` (the Mac has no line: asleep, app closed,
   offline) or `error` (Screen Sharing off). The token is 32 random bytes kept
   only in the home's memory; it ends after 30 minutes, when the session that
   asked for it ends, or when the home restarts. An open screen closes within 5
   seconds of the session ending or lending stopping.
-- **The Mac checks the password.** The Mac asks for the password of the account
-  shown (the Mac reports its user name) with Apple's encrypted sign-in; the
-  viewer sends it once and keeps nothing. A wrong password closes the screen.
+- **The Mac checks the password.** The Mac asks for the password of its
+  account with Apple's encrypted sign-in. The Mac reports the account's name,
+  and the link carries it after `#`, which never leaves the device. The Mac app
+  sends the password once and keeps nothing; the phone keeps it only in the
+  open screen's memory, to reconnect after switching apps, and forgets it when
+  the screen closes. Nothing writes it to disk. A wrong password closes the
+  screen.
 - **Plain words when it can't open.** The join answers 409 with
   "Screen Sharing is off on this Mac. Turn it on in System Settings → General →
   Sharing → Screen Sharing." or "This Mac isn't connected to your later.dog

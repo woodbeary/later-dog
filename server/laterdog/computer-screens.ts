@@ -125,7 +125,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     ws.on("error", () => ws.terminate());
   };
 
-  const online = (macId: string) => waiting.has(macId) || deps.known().some(mac => mac.id === macId && mac.online);
+  const online = (macId: string) => waiting.get(macId)?.ws.readyState === OPEN || deps.known().some(mac => mac.id === macId && mac.online);
 
   const probe = (macId: string): Promise<boolean | null> => {
     const line = waiting.get(macId);
@@ -274,7 +274,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
       if (!waiting.has(macId)) return json(res, 409, { error: MAC_AWAY_WORDS, online: state.online, screen: state.screen });
       if (state.screen === false) return json(res, 409, { error: SCREEN_OFF_WORDS, online: true, screen: false });
       const { token, expires } = issue(macId, sessionId);
-      const relative = screenLinkPath(macId, expires, token);
+      const relative = `${screenLinkPath(macId, expires, token)}${state.user ? `#user=${encodeURIComponent(state.user)}` : ""}`;
       const origin = requestOrigin(req);
       return json(res, 200, { joinUrl: origin ? `${origin}${relative}` : relative, user: state.user, name: state.name, screen: state.screen });
     }

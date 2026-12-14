@@ -133,7 +133,7 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     expect(joined.status).toBe(200);
     expect(joined.body).toMatchObject({ user: "jo", name: "Jo's Mac mini", screen: true });
     const joinUrl = String(joined.body.joinUrl);
-    expect(joinUrl).toMatch(new RegExp(`^https://home\\.example/api/computer-screens/desktop/${GRANT}/\\d{10}\\.[A-Za-z0-9_-]{43}/$`));
+    expect(joinUrl).toMatch(new RegExp(`^https://home\\.example/api/computer-screens/desktop/${GRANT}/\\d{10}\\.[A-Za-z0-9_-]{43}/#user=jo$`));
     expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "running" } });
 
     const view = await viewer(joinUrl);
