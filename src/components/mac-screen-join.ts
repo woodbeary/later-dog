@@ -27,14 +27,28 @@ export function macScreenViewerUrl(joinUrl: string, name: string, base = locatio
   } catch {
     return null;
   }
-  if (link.origin !== new URL(base).origin || !SCREEN_LINK_PATH.test(link.pathname)) return null;
+  if (!SCREEN_LINK_PATH.test(link.pathname)) return null;
   let user = "";
   try {
     user = decodeURIComponent(/^#user=([^&]*)/.exec(link.hash)?.[1] ?? "");
   } catch {
     user = "";
   }
-  return `${link.origin}/desktop-viewer#${new URLSearchParams({ screen: link.pathname, user, name })}`;
+  return `${new URL(base).origin}/desktop-viewer#${new URLSearchParams({ screen: link.pathname, user, name })}`;
+}
+
+export const GONE_TRIES = 4;
+export const GONE_WAIT_MS = 1500;
+
+export async function macScreenGoneSoon(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    const words = await macScreenGone(link, away, signal, request);
+    if (words || attempt >= GONE_TRIES || signal.aborted) return words;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, GONE_WAIT_MS);
+      signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+  }
 }
 
 export async function macScreenGone(link: string, away: string, signal: AbortSignal, request: typeof fetch = fetch): Promise<string> {

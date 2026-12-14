@@ -119,14 +119,23 @@ describe("See the screen in Your Macs", () => {
     expect(host.querySelector('[role="alert"]')!.textContent).toBe(SCREEN_OFF);
   });
 
-  it("offers nothing when the Cloud can't show screens or hands back a link that isn't its own", async () => {
-    await showScreens(async () => ({ joinUrl: `https://evil.example${LINK}` }), async () => { throw new Error("not found"); });
+  it("offers nothing when the Cloud can't show screens", async () => {
+    await showScreens(async () => ({ joinUrl: `${location.origin}${LINK}` }), async () => { throw new Error("not found"); });
     expect(screenButton()).toBeNull();
-    await act(async () => root.unmount());
-    root = createRoot(host);
+  });
+
+  it("opens the screen on this page's own address when the link names the Cloud's, as later.dog Dev's local page gets it", async () => {
     const openMac = vi.fn(async () => true);
     vi.stubGlobal("laterdog", { desktopViewer: { openMac } });
-    await showScreens(async () => ({ joinUrl: `https://evil.example${LINK}` }));
+    await showScreens(async () => ({ joinUrl: `https://jo-home.later.dog${LINK}#user=jo` }));
+    await act(async () => screenButton()!.click());
+    expect(openMac).toHaveBeenCalledWith(viewerUrl, air.name);
+  });
+
+  it("refuses an answer that isn't a screen link", async () => {
+    const openMac = vi.fn(async () => true);
+    vi.stubGlobal("laterdog", { desktopViewer: { openMac } });
+    await showScreens(async () => ({ joinUrl: "https://jo-home.later.dog/api/computer-screens/desktop/elsewhere/" }));
     await act(async () => screenButton()!.click());
     expect(openMac).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')!.textContent).toBe("Couldn't open this Mac's screen. Try again.");

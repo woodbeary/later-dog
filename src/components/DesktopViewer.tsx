@@ -5,7 +5,7 @@ import RFB from "@novnc/novnc";
 import { t } from "@/lib/i18n";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
 import { MacPasswordForm } from "./MacPasswordForm";
-import { macScreenGone, macScreenPage, macScreenSocket } from "./mac-screen-join";
+import { macScreenGoneSoon, macScreenPage, macScreenSocket } from "./mac-screen-join";
 
 function subscribeLocation(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -88,7 +88,7 @@ export function DesktopViewer() {
             setConnection("disconnected");
             if (refused && sentPassword.current) { setAttempt(value => value + 1); return; }
             if (refused) return;
-            void macScreenGone(macLink, t("desktopViewer.macAway"), controller.signal)
+            void macScreenGoneSoon(macLink, t("desktopViewer.macAway"), controller.signal)
               .then(words => { if (words && !controller.signal.aborted) setProblem(words); })
               .catch(() => {});
           });

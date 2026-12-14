@@ -24,6 +24,7 @@ vi.mock("@novnc/novnc", () => ({
 }));
 
 const { DesktopViewer } = await import("./DesktopViewer");
+const { GONE_TRIES, GONE_WAIT_MS } = await import("./mac-screen-join");
 
 const MAC = "4f0e2b8a-3c1d-4e5f-8a9b-0c1d2e3f4a5b";
 const LINK = `/api/computer-screens/desktop/${MAC}/1999999999.${"A".repeat(43)}/`;
@@ -31,6 +32,7 @@ const SCREEN_OFF = "Screen Sharing is off on this Mac. Turn it on in System Sett
 let root: Root;
 let host: HTMLDivElement;
 let status: { status: number; body: Record<string, unknown> };
+let later: Array<{ status: number; body: Record<string, unknown> }>;
 const asked: Array<{ url: string; credentials?: RequestCredentials }> = [];
 
 async function settle() {
@@ -45,9 +47,11 @@ beforeEach(async () => {
   viewers.length = 0;
   asked.length = 0;
   status = { status: 200, body: { state: "running" } };
+  later = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     asked.push({ url, credentials: init?.credentials });
-    return new Response(JSON.stringify(status.body), { status: status.status, headers: { "content-type": "application/json" } });
+    const answer = asked.length > 1 && later.length > 0 ? later.shift()! : status;
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
   }));
   openPage(new URLSearchParams({ screen: LINK, user: "jo", name: "Jo's Mac mini" }).toString());
   host = document.createElement("div");
@@ -119,7 +123,6 @@ it.each([
   ["Screen Sharing is off", { status: 200, body: { state: "error", problem: SCREEN_OFF } }, SCREEN_OFF],
   ["the Mac is away", { status: 200, body: { state: "sleeping" } }, "This Mac isn't connected to your later.dog Cloud right now. Wake it and keep later.dog open on it."],
   ["the link ended", { status: 404, body: { error: "This screen link ended. Open the Mac again from later.dog." } }, "This screen link ended. Open the Mac again from later.dog."],
-  ["the Mac is still there", { status: 200, body: { state: "running" } }, "Desktop disconnected. Reconnect to try again."],
 ])("says why the screen closed when %s", async (_case, answer, words) => {
   status = answer;
   await act(async () => root.render(createElement(DesktopViewer)));
@@ -128,6 +131,39 @@ it.each([
   await settle();
   expect(asked).toEqual([{ url: `${LINK}status`, credentials: "omit" }]);
   expect(document.querySelector("#status")!.textContent).toBe(words);
+});
+
+it("keeps asking for a few seconds while the Cloud still counts the Mac's line, then says the Mac is away", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    later = [{ status: 200, body: { state: "running" } }, { status: 200, body: { state: "sleeping" } }];
+    await act(async () => root.render(createElement(DesktopViewer)));
+    await settle();
+    await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
+    await settle();
+    expect(document.querySelector("#status")!.textContent).toBe("Desktop disconnected. Reconnect to try again.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(GONE_WAIT_MS * 2); });
+    await settle();
+    expect(asked).toHaveLength(3);
+    expect(document.querySelector("#status")!.textContent).toBe("This Mac isn't connected to your later.dog Cloud right now. Wake it and keep later.dog open on it.");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("says only that the screen closed when the Mac is still there after every check", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => root.render(createElement(DesktopViewer)));
+    await settle();
+    await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(GONE_WAIT_MS * GONE_TRIES); });
+    await settle();
+    expect(asked).toEqual(Array.from({ length: GONE_TRIES }, () => ({ url: `${LINK}status`, credentials: "omit" })));
+    expect(document.querySelector("#status")!.textContent).toBe("Desktop disconnected. Reconnect to try again.");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("refuses a screen that is not this later.dog's own Mac link", async () => {

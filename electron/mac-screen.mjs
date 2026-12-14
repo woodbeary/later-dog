@@ -9,6 +9,8 @@ const OPEN = 1;
 const PAUSE_ABOVE = 8 << 20;
 const RESUME_BELOW = 1 << 20;
 const DRAIN_MS = 30;
+export const WAKE_CHECK_MS = 5000;
+export const SLEPT_AFTER_MS = 30_000;
 
 const macUser = value => (typeof value === "string" && /^[a-z0-9_][a-z0-9_.-]{0,63}$/i.test(value) ? value : "");
 
@@ -35,6 +37,7 @@ export function createMacScreen({
   headers = async () => ({}), WebSocket: Socket = globalThis.WebSocket, dial = options => net.connect(options),
   port = SCREEN_PORT, clock = globalThis, user = () => os.userInfo().username, retryMs = SCREEN_RETRY_MS,
   probe = () => screenSharingOn({ port, dial, clock }),
+  now = () => Date.now(), wakeCheckMs = WAKE_CHECK_MS, sleptAfterMs = SLEPT_AFTER_MS,
 } = {}) {
   let run = null;
   const views = new Set();
@@ -124,10 +127,32 @@ export function createMacScreen({
     socket.addEventListener("error", () => {});
   };
 
+  const redialAfterSleep = current => {
+    const socket = current.socket;
+    current.socket = null;
+    if (current.timer) { clock.clearTimeout(current.timer); current.timer = null; }
+    current.failures = 0;
+    for (const entry of views) entry.end();
+    try { socket?.close(1000, "this Mac woke up"); } catch {}
+    void standBy(current);
+  };
+
+  const watchSleep = current => {
+    let last = now();
+    current.wake = clock.setInterval(() => {
+      const at = now();
+      const slept = at - last > sleptAfterMs;
+      last = at;
+      if (slept && run === current && !current.dialing) redialAfterSleep(current);
+    }, wakeCheckMs);
+    current.wake?.unref?.();
+  };
+
   const stop = () => {
     const current = run;
     run = null;
     if (!current) return;
+    clock.clearInterval(current.wake);
     if (current.timer) clock.clearTimeout(current.timer);
     if (current.socket?.readyState === OPEN) current.socket.close(1000, "lending stopped");
     else current.socket?.close?.();
@@ -138,7 +163,8 @@ export function createMacScreen({
     start({ origin, grantId, secret, live }) {
       if (run && run.origin === origin && run.grantId === grantId && run.secret === secret) { run.live = live; return; }
       stop();
-      run = { origin, grantId, secret, live, socket: null, timer: null, failures: 0, dialing: false };
+      run = { origin, grantId, secret, live, socket: null, timer: null, wake: null, failures: 0, dialing: false };
+      watchSleep(run);
       void standBy(run);
     },
     stop,

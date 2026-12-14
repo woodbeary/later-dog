@@ -733,22 +733,31 @@ Mac's own password stays the lock (`server/laterdog/computer-screens.ts`,
   Sharing on `127.0.0.1:5900` and carry its bytes; it then opens a fresh line
   for the next viewer. A viewer that comes while that fresh line is on its
   way waits up to 5 seconds for it instead of hearing the Mac is away, and a
-  join in those 10 seconds after a line was given out is let in.
-  Nothing on the Mac listens to the internet.
+  join in those 10 seconds after a line was given out is let in. When the Mac
+  wakes from sleep (its clock jumped more than 30 seconds between two checks 5
+  seconds apart), it ends the screens it had open and dials a fresh line at
+  once, since a line from before sleep can be dead without either end hearing
+  it close. Nothing on the Mac listens to the internet.
 - **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
   session of the owner's own devices (admin scope, same origin), never a
   guest, a dog or a process on the home. It returns a link
   `/api/computer-screens/desktop/<id>/<expiry>.<token>/#user=<Mac account>` that the phone and the
   desktop viewer open like a cloud computer's. The desktop app opens it as
-  `/desktop-viewer#screen=<link path>&user=<account>&name=<Mac>` on the home's
-  own origin, in its viewer window (`desktop-viewer:open-mac`, which takes only
-  that page on the page's own origin) or in a new browser tab; that page needs
+  `/desktop-viewer#screen=<link path>&user=<account>&name=<Mac>` on the origin
+  of the page that asked, whatever address the link names (later.dog Dev's page
+  is served by this checkout and reaches the home through its proxy, so the link
+  names the home while the page is local), in its viewer window
+  (`desktop-viewer:open-mac`, which takes only that page on the page's own
+  origin) or in a new browser tab; that page needs
   no sign-in, since the link is the key, and refuses a `screen` that is not one
   of these link paths: `websockify` carries the screen,
   `status` says `running`, `sleeping` (the Mac has no screen line and none is on
   its way: asleep, app closed, offline; it says so as soon as the line closes,
   even while the Mac's lending still counts it online) or `error` (Screen
-  Sharing off). The token is 32 random bytes kept
+  Sharing off). The desktop viewer asks `status` when a screen closes and, while
+  it still says `running`, asks again up to three more times 1.5 seconds apart,
+  because the line a viewer used can close a moment before the Mac's waiting
+  line does. The token is 32 random bytes kept
   only in the home's memory; it ends after 30 minutes, when the session that
   asked for it ends, or when the home restarts. An open screen closes within 5
   seconds of the session ending or lending stopping.

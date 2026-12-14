@@ -158,6 +158,32 @@ test("the line comes back after the Cloud drops it, and stopping ends every open
   assert.equal(screen.connected(), false);
 });
 
+test("a Mac that wakes from sleep dials a fresh line and ends the screens it had open, since a line from before sleep can be dead without saying so", async t => {
+  const sharing = await fakeScreenSharing();
+  const home = await fakeHome();
+  let slept = 0;
+  const screen = createMacScreen({ port: sharing.port, user: () => "jo", now: () => Date.now() + slept, wakeCheckMs: 20, sleptAfterMs: 1000 });
+  t.after(async () => { screen.stop(); await home.close(); await sharing.close(); });
+  screen.start({ origin: home.origin, grantId: GRANT, secret: SECRET, live: () => true });
+  const before = await until(() => home.lines[0]);
+  await until(() => said(before, "hello"));
+  before.ws.send(JSON.stringify({ t: "open" }));
+  await until(() => screen.viewing() === 1);
+  const standing = await until(() => home.lines[1]);
+  await until(() => said(standing, "hello"));
+  await delay(100);
+  assert.equal(home.lines.length, 2);
+  slept = 60_000;
+  const woke = await until(() => home.lines[2]);
+  assert.deepEqual(await until(() => said(woke, "hello")), { t: "hello", user: "jo", screen: true });
+  await standing.closed;
+  await before.closed;
+  assert.equal(screen.viewing(), 0);
+  assert.equal(screen.connected(), true);
+  await delay(100);
+  assert.equal(home.lines.length, 3);
+});
+
 test("only a real Screen Sharing answer counts as on", async t => {
   const sharing = await fakeScreenSharing();
   const other = await fakeScreenSharing("HTTP/1.1 400 Bad Request\r\n\r\n");
