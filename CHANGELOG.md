@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.50 — 2026-12-14
+
+- **A dog's Computer tab shows the screen it really uses, and never opens on an error.** A dog on your personal box shows its browser live in the tab, and Take control opens it in its own window. While the dog isn't using its browser, the tab says so and turns into the live screen by itself as soon as it does.
+- **Clicking a file in a chat opens it in a preview.** PDFs, pictures, video, tables, Markdown, web pages, code and folders open in later.dog instead of downloading, Office files open in Quick Look, and a press outside the preview closes it.
+- **Editing or rewinding a message takes back what the dropped reply noted.** Notes, daily-log lines and search entries a dog saved in a reply you edited or rewound no longer come back later, on every engine.
+- **See the screen asks for what a Mac is missing.** A tap on See the screen for a Mac that lacks a permission makes later.dog on that Mac ask macOS for it.
+- **The account menu opens cleanly.** The account menu and its Support list sit above the unread pill and the sidebar's resize edge, which no longer show through them or take their clicks.
+
 ## 0.3.49 — 2026-12-14
 
 - **You can see and use your own Mac from your phone, the same way as a dog's cloud computer.** later.dog on the Mac streams its screen itself, so there is no Mac password to type and no Screen Sharing to turn on. Tap, type and select on the Mac's screen; Copy to Phone and Paste from Phone use the Mac's Command keys. later.dog needs Screen & System Audio Recording and Accessibility on that Mac, and macOS asks for them once. When the Mac sleeps, closes its lid or goes offline, the viewer says so and offers Try again.
