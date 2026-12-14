@@ -12,6 +12,7 @@ type Channel = { scope: FolderScope; access: Promise<GuestFolderAccess>; stop: A
 type ColdCursor = { view: DurableFolderRead; leaf: Awaited<ReturnType<DurableFolderRead["lookup"]>> };
 type Cursor = ColdCursor | { names: string[]; path: string } | { remote: string; channel: Channel; path: string; writable: boolean };
 export const IDLE_CHANNEL_KEPT_MS = 10 * 60_000;
+export const MISSING_FOLDER_KEPT_MS = 60_000;
 const changed = new Set(["write", "mkdir", "create", "unlink", "rmdir", "rename", "link", "symlink", "setattr"]);
 
 export class WorkFolderMountRouter {
@@ -33,6 +34,9 @@ export class WorkFolderMountRouter {
   private readonly report: (message: string) => void;
   private readonly coldView?: (scope: FolderScope, look?: ColdLook) => Promise<DurableFolderRead | null>;
   private readonly projectedLink?: (scope: FolderScope, inside: string, target: string) => string | null;
+  private readonly saved?: (scope: FolderScope) => Promise<boolean>;
+  private recalling = new Map<string, Promise<boolean>>();
+  private missing = new Map<string, number>();
   constructor(
     names: WorkFolderMountRouter["names"],
     open: WorkFolderMountRouter["open"],
@@ -43,6 +47,7 @@ export class WorkFolderMountRouter {
     coldView?: WorkFolderMountRouter["coldView"],
     projectedLink?: WorkFolderMountRouter["projectedLink"],
     makeRoot?: WorkFolderMountRouter["makeRoot"],
+    saved?: WorkFolderMountRouter["saved"],
   ) {
     this.names = names;
     this.open = open;
@@ -53,6 +58,7 @@ export class WorkFolderMountRouter {
     this.coldView = coldView;
     this.projectedLink = projectedLink;
     this.makeRoot = makeRoot;
+    this.saved = saved;
   }
   private attr(path: string) { return directoryAttr(this.names.resolve(path)?.scope.path ?? path, this.uid, this.gid); }
   private readlink(scope: FolderScope, path: string, target: string, local?: string | null): FsReply {
@@ -73,6 +79,27 @@ export class WorkFolderMountRouter {
       return { ok: true, attr: this.attr(request.path), handle };
     }
     throw folderError(request.op === "open" ? "EISDIR" : "EPERM");
+  }
+  private recall(path: string): Promise<boolean> {
+    const lost = this.saved ? this.names.lostRoot(path) : null;
+    if (!lost) return Promise.resolve(false);
+    const now = Date.now();
+    for (const [root, until] of this.missing) if (until <= now) this.missing.delete(root);
+    if (this.missing.has(lost.root)) return Promise.resolve(false);
+    let asking = this.recalling.get(lost.root);
+    if (!asking) {
+      asking = this.saved!(lost.scope).then(saved => {
+        if (!saved) {
+          this.missing.set(lost.root, Date.now() + MISSING_FOLDER_KEPT_MS);
+          return false;
+        }
+        this.names.remember(lost.root);
+        this.report(`Work folder ${lost.scope.path} was missing from the folder list; storage has it, so it is listed again`);
+        return true;
+      }).finally(() => this.recalling.delete(lost.root));
+      this.recalling.set(lost.root, asking);
+    }
+    return asking;
   }
   private storageIsCurrent(path: string): boolean {
     const channel = this.channels.get(path);
@@ -229,10 +256,14 @@ export class WorkFolderMountRouter {
       const entries = cursor.names.slice(index, index + 64).map(name => ({ name, ...this.attr(posix.join(cursor.path, name)) }));
       return { ok: true, entries, ...(index + entries.length < cursor.names.length ? { next: String(index + entries.length) } : {}) };
     }
-    const names = this.names.list(request.path);
+    let names = this.names.list(request.path);
+    let location = names ? null : this.names.resolve(request.path);
+    if (!names && !location && !cursor && request.op !== "mkdir" && await this.recall(request.path)) {
+      names = this.names.list(request.path);
+      location = names ? null : this.names.resolve(request.path);
+    }
     if (names && request.op === "mkdir") throw folderError("EEXIST");
     if (names && !(request.op === "rmdir" && request.path.startsWith("tasks/"))) return this.virtual(request, names);
-    const location = this.names.resolve(request.path);
     if (!location && !cursor) {
       if (request.op === "mkdir" || request.op === "rmdir") {
         const scope = request.op === "mkdir" ? this.names.newRoot(request.path) : null;
