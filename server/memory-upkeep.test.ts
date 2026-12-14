@@ -262,6 +262,59 @@ describe("the upkeep loop", () => {
     expect(aboutMeAdded).toEqual(["The person is vegetarian"]);
   });
 
+  const rewindAware = (dropped: ReadonlySet<string>, taught?: (asks: (string | undefined)[], paths: string[]) => void) => createMemoryUpkeep({
+    bots: () => [BOT],
+    bot: (id) => (id === BOT.id ? BOT : undefined),
+    engine: () => engine,
+    busy: () => false,
+    addToAboutMe: () => 0,
+    sourceLabel: () => 'chat "Plans"',
+    quietMs: () => 60_000,
+    tidyHour: () => 3,
+    now: () => clock,
+    shows: (_threadId, ask) => !dropped.has(ask),
+    taught: (batch, changes) => taught?.(batch.turns.map((turn) => turn.ask), changes.map((change) => change.path)),
+  });
+
+  it("leaves rewound turns out of capture and says which notes each capture wrote", async () => {
+    await ensureWorkspaceReady(BOT.id);
+    const taught: Array<{ asks: (string | undefined)[]; paths: string[] }> = [];
+    const loop = rewindAware(new Set(["ask-dropped"]), (asks, paths) => taught.push({ asks, paths }));
+    answers.push(JSON.stringify([
+      { text: "The person is vegetarian", kind: "preference", confidence: 0.9 },
+      { text: "Asha lives in Delhi", kind: "fact", topic: "family", confidence: 0.9 },
+    ]));
+    const report = await loop.capture({ botId: BOT.id, threadId: "t1", turns: [
+      { person: "Build me an auto-player", bot: "No.", ask: "ask-dropped" },
+      { person: "I'm vegetarian; Asha lives in Delhi", bot: "Noted.", ask: "ask-kept" },
+    ] });
+    expect(report).toMatchObject({ added: 1, topics: 1 });
+    expect(prompts[0]).not.toContain("auto-player");
+    expect(prompts[0]).toContain("I'm vegetarian");
+    expect(taught).toEqual([{ asks: ["ask-kept"], paths: ["MEMORY.md", "memory/family.md"] }]);
+    expect(await loop.capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "auto-player again", bot: "No.", ask: "ask-dropped" }] }))
+      .toMatchObject({ added: 0, note: "the turns were rewound before capture" });
+    expect(prompts).toHaveLength(1);
+  });
+
+  it("writes nothing when a turn is rewound while the capture call runs", async () => {
+    await ensureWorkspaceReady(BOT.id);
+    const dropped = new Set<string>();
+    const loop = rewindAware(dropped);
+    engine = {
+      generateText: async (prompt) => {
+        if (prompt.includes(ORGANIZE_MARKER)) return organizeAnswer;
+        dropped.add("ask1");
+        return JSON.stringify([{ text: "The person declined the plan", kind: "fact", confidence: 0.9 }]);
+      },
+    };
+    const before = memory();
+    const report = await loop.capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "a", bot: "b", ask: "ask1" }, { person: "c", bot: "d", ask: "ask2" }] });
+    expect(report.note).toContain("rewound during capture");
+    expect(memory()).toBe(before);
+    loop.dropBot(BOT.id);
+  });
+
   it("captures onto a full MEMORY.md: every fact lands, the oldest entries move to the archive, both journaled", async () => {
     const old = Array.from({ length: 200 }, (_, i) => `- 2026-08-01 · old fact ${i}`);
     await writeMemoryFile(BOT.id, `${old.join("\n")}\n`);

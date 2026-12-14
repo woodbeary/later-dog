@@ -174,6 +174,7 @@ const offThreadLookups: RecallLookups = {
 export interface BackgroundRecallInput extends RecallInput {
   docs?: ReadonlyMap<string, string>;
   mayShow?: (threadId: string) => boolean;
+  kept?: (threadId: string, messageId: string) => boolean;
   lookups?: RecallLookups;
 }
 
@@ -211,7 +212,7 @@ export async function buildRecallInBackground(input: BackgroundRecallInput): Pro
     .filter((hit) => recalled(hit.file) && enoughMatches(query, hit.snippet) && !named.has(hit.file))
     .map((hit) => ({ source: "memory" as const, label: hit.file, at: hit.at, snippet: plain(hit.snippet) }));
   const conversations = conversationHits
-    .filter((hit) => enoughMatches(query, hit.snippet) && (input.mayShow?.(hit.threadId) ?? true))
+    .filter((hit) => enoughMatches(query, hit.snippet) && (input.mayShow?.(hit.threadId) ?? true) && (input.kept?.(hit.threadId, hit.messageId) ?? true))
     .slice(0, CONVERSATION_HITS)
     .map((hit) => ({
       source: "conversation" as const,

@@ -48,6 +48,14 @@ export interface UpkeepDeps {
   now?: () => Date;
   log?: (line: string) => void;
   captureRetryMs?: readonly number[];
+  shows?: (threadId: string, ask: string) => boolean;
+  taught?: (batch: CaptureBatch, changes: readonly MemoryTextChange[]) => void;
+}
+
+export interface MemoryTextChange {
+  path: string;
+  before: string | null;
+  after: string | null;
 }
 
 export interface TidyReport {
@@ -183,11 +191,15 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     return promise;
   };
 
-  async function capture(batch: CaptureBatch): Promise<CaptureReport> {
-    const bot = deps.bot(batch.botId);
+  const shown = (batch: CaptureBatch) => batch.turns.filter((turn) => !turn.ask || (deps.shows?.(batch.threadId, turn.ask) ?? true));
+
+  async function capture(whole: CaptureBatch): Promise<CaptureReport> {
+    const bot = deps.bot(whole.botId);
     const at = now().getTime();
     const off: CaptureReport = { at, added: 0, topics: 0, aboutMe: 0, note: "upkeep is off" };
     if (!upkeepEnabled(bot)) return off;
+    const batch = { ...whole, turns: shown(whole) };
+    if (!batch.turns.length) return { at, added: 0, topics: 0, aboutMe: 0, note: "the turns were rewound before capture" };
     const engine = deps.engine(bot.id);
     if (!engine?.generateText) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: NO_TEXT_ENGINE };
@@ -213,6 +225,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return { at, added: 0, topics: 0, aboutMe: 0, note: "deferred until the backup finishes" };
     }
     if (!upkeepEnabled(deps.bot(bot.id))) return off;
+    const still = shown(batch);
+    if (still.length < batch.turns.length) {
+      for (const turn of still) buffer.add(batch.botId, batch.threadId, turn);
+      return { at, added: 0, topics: 0, aboutMe: 0, note: "a turn was rewound during capture; the kept turns wait for the next capture" };
+    }
+    const changes: MemoryTextChange[] = [];
     const before = await readRaw(bot.id, "MEMORY.md");
     const archiveBefore = await readRaw(bot.id, ARCHIVE_PATH);
     const parsed = parseCandidates(answer, today);
@@ -227,8 +245,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       }
       if ((await updateMemory(bot.id, { action: "append", text: candidate.text, ...(candidate.until ? { until: candidate.until } : {}) }, { source, now: now() })).ok) added += 1;
     }
-    recordMemoryChange(bot.id, { path: ARCHIVE_PATH, actor: "upkeep", via: "capture", threadId: batch.threadId, before: archiveBefore, after: await readRaw(bot.id, ARCHIVE_PATH) });
-    if (added) recordMemoryChange(bot.id, { path: "MEMORY.md", actor: "upkeep", via: "capture", threadId: batch.threadId, before, after: await readRaw(bot.id, "MEMORY.md") });
+    const archiveAfter = await readRaw(bot.id, ARCHIVE_PATH);
+    recordMemoryChange(bot.id, { path: ARCHIVE_PATH, actor: "upkeep", via: "capture", threadId: batch.threadId, before: archiveBefore, after: archiveAfter });
+    changes.push({ path: ARCHIVE_PATH, before: archiveBefore, after: archiveAfter });
+    if (added) {
+      const after = await readRaw(bot.id, "MEMORY.md");
+      recordMemoryChange(bot.id, { path: "MEMORY.md", actor: "upkeep", via: "capture", threadId: batch.threadId, before, after });
+      changes.push({ path: "MEMORY.md", before, after });
+    }
     const existing = new Map((await listMemoryTopicsReady(bot.id)).map((topic) => [topic.name.toLowerCase(), topic.name]));
     let topics = 0;
     for (const [wanted, candidates] of byTopic) {
@@ -248,10 +272,13 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       } catch {
         continue;
       }
-      recordMemoryChange(bot.id, { path, actor: "upkeep", via: "capture", threadId: batch.threadId, before: current, after: await readRaw(bot.id, path) });
+      const after = await readRaw(bot.id, path);
+      recordMemoryChange(bot.id, { path, actor: "upkeep", via: "capture", threadId: batch.threadId, before: current, after });
+      changes.push({ path, before: current, after });
       existing.set(name.toLowerCase(), name);
       topics += lines.length;
     }
+    deps.taught?.(batch, changes.filter((change) => change.before !== change.after));
     const owner = batch.turns.every((turn) => turn.owner !== false);
     const aboutMe = owner ? deps.addToAboutMe({ botId: bot.id, botName: bot.name }, parsed.filter((c) => c.aboutUser).map((c) => c.text)) : 0;
     const organized = await organize(bot.id);

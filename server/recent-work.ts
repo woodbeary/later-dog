@@ -70,17 +70,18 @@ export function recentWorkLines(threads: readonly BotThread[], latest: readonly 
 export function recentWork(
   store: RecentWorkStore,
   bot: Pick<BotRecord, "id" | "threadId" | "tasks">,
-  opts: { userName: string; currentThreadId?: string; now?: number; windowMs?: number; include?: (threadId: string) => boolean },
+  opts: { userName: string; currentThreadId?: string; now?: number; windowMs?: number; include?: (threadId: string) => boolean; kept?: (threadId: string, messageId: string) => boolean },
 ): RecentWorkLine[] {
   const threads = botThreads(store, bot, opts.userName).filter((thread) => thread.threadId !== opts.currentThreadId);
   if (!threads.length) return [];
   const since = (opts.now ?? Date.now()) - (opts.windowMs ?? RECENT_WORK_WINDOW_MS);
-  const latest = latestSaidByBot(threads.map((thread) => thread.threadId), bot.id, since, opts.include ? threads.length : RECENT_WORK_MAX_LINES);
-  if (!opts.include) return recentWorkLines(threads, latest);
+  const filtered = Boolean(opts.include || opts.kept);
+  const latest = latestSaidByBot(threads.map((thread) => thread.threadId), bot.id, since, filtered ? threads.length : RECENT_WORK_MAX_LINES);
+  if (!filtered) return recentWorkLines(threads, latest);
   const shown: ThreadLatest[] = [];
   for (const entry of latest) {
     if (shown.length >= RECENT_WORK_MAX_LINES) break;
-    if (entry.head && opts.include(entry.threadId)) shown.push(entry);
+    if (entry.head && (opts.include?.(entry.threadId) ?? true) && (opts.kept?.(entry.threadId, entry.messageId) ?? true)) shown.push(entry);
   }
   return recentWorkLines(threads, shown);
 }
