@@ -59,8 +59,13 @@ export function boxScreenLinkPath(dog: string, expires: number, token: string): 
 }
 
 class BoxScreenError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  readonly status: number;
+  readonly code: string | undefined;
+
+  constructor(message: string, status: number, code?: string) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
