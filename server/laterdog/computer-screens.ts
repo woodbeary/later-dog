@@ -36,6 +36,7 @@ export interface ComputerScreensDeps {
   known(): ReadonlyArray<{ id: string; name: string; online: boolean }>;
   now?: () => number;
   openMs?: number;
+  lineWaitMs?: number;
 }
 
 export interface MacScreenState { id: string; name: string; online: boolean; screen: boolean | null; user: string }
@@ -83,6 +84,7 @@ export function screenLinkPath(macId: string, expires: number, token: string): s
 export function createComputerScreens(deps: ComputerScreensDeps) {
   const now = deps.now ?? Date.now;
   const openMs = deps.openMs ?? OPEN_MS;
+  const lineWaitMs = deps.lineWaitMs ?? LINE_WAIT_MS;
   const pending = new Map<IncomingMessage, PendingUpgrade>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const waiting = new Map<string, MacLine>();
@@ -208,8 +210,9 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const pair = (viewer: WebSocket, link: ScreenLink, until = 0) => {
     const line = waiting.get(link.macId);
     if (!line || line.ws.readyState !== OPEN || !line.allowed()) {
-      const deadline = until || (renewedLately(link.macId) ? now() + LINE_WAIT_MS : 0);
+      const deadline = until || (renewedLately(link.macId) ? now() + lineWaitMs : 0);
       if (deadline > now() && !stopped && viewer.readyState === OPEN) { awaitLine(viewer, link, deadline); return; }
+      if (until && now() - (renewing.get(link.macId) ?? now()) >= lineWaitMs) renewing.delete(link.macId);
       viewer.close(SCREEN_CLOSE.macAway, "This Mac is not connected");
       return;
     }

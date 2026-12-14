@@ -25,6 +25,7 @@ let phone: ReturnType<SessionRegistry["issue"]>;
 let member: ReturnType<SessionRegistry["issue"]>;
 let lent: boolean;
 let openMs: number | undefined;
+let lineWaitMs: number | undefined;
 let app: Server;
 let port: number;
 let screens: ReturnType<typeof createComputerScreens>;
@@ -102,6 +103,7 @@ beforeEach(async () => {
     lender: (id, session, secret) => lent && id === GRANT && session === mac.session.id && secret === SECRET ? { id, name: "Jo's Mac mini" } : null,
     known: () => [{ id: GRANT, name: "Jo's Mac mini", online: lent }],
     openMs,
+    lineWaitMs,
   });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url!, "http://localhost");
@@ -269,8 +271,8 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
 });
 
 describe("a Mac that goes quiet with its line still up, as when its lid closes", () => {
-  beforeAll(() => { openMs = 300; });
-  afterAll(() => { openMs = undefined; });
+  beforeAll(() => { openMs = 300; lineWaitMs = 300; });
+  afterAll(() => { openMs = undefined; lineWaitMs = undefined; });
 
   it("calls the Mac away when it never answers the open, and the next status and join say so at once", async () => {
     const line = await relay(true);
@@ -281,6 +283,19 @@ describe("a Mac that goes quiet with its line still up, as when its lid closes",
     const linkPath = new URL(String(joined.body.joinUrl)).pathname;
     expect((await call("GET", `${linkPath}status`, "none")).body).toEqual({ state: "sleeping" });
     expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toMatchObject({ status: 409, body: { error: MAC_AWAY_WORDS } });
+  });
+
+  it("tells a viewer that waited for the quiet Mac's fresh line that it is away, and status says so at once", async () => {
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const joinUrl = String(joined.body.joinUrl);
+    const first = await viewer(joinUrl);
+    await until(() => opened(line));
+    first.ws.close();
+    await first.closed;
+    const second = await viewer(joinUrl);
+    expect((await second.closed)[0]).toBe(SCREEN_CLOSE.macAway);
+    expect((await call("GET", `${new URL(joinUrl).pathname}status`, "none")).body).toEqual({ state: "sleeping" });
   });
 
   it("keeps the screen words for a Mac that dialed a fresh line but never opened its screen", async () => {
