@@ -18,6 +18,15 @@ test("opens a Mac's screen page from the Cloud page that asked, named for that M
   });
 });
 
+test("opens a dog's screen on the personal box from the Cloud page that asked, as that dog's own viewer", () => {
+  const DOG = "68c2e89e-6ee5-42cd-b989-14281015611c";
+  const box = new URLSearchParams({ screen: `/api/box-screens/desktop/${DOG}/1999999999.${"B".repeat(43)}/`, name: "heloc" }).toString();
+  assert.deepEqual(macScreenViewerTarget(page(box), `${HOME}/chat/heloc`), { url: page(box), contextId: DOG });
+  assert.throws(() => macScreenViewerTarget(page(box, "https://other.later.dog"), `${HOME}/`), /opens only from the later.dog Cloud/);
+  const wrong = new URLSearchParams({ screen: `/api/box-screens/desktop/${DOG}/1999999999.short/` }).toString();
+  assert.throws(() => macScreenViewerTarget(page(wrong), `${HOME}/`), /not a screen link/);
+});
+
 test("refuses a screen page on any other origin than the page asking", () => {
   assert.throws(() => macScreenViewerTarget(page(screen, "https://other.later.dog"), `${HOME}/`), /opens only from the later.dog Cloud/);
   assert.throws(() => macScreenViewerTarget(page(screen, "https://jo-home.later.dog.evil"), `${HOME}/`), /opens only from the later.dog Cloud/);
@@ -35,6 +44,6 @@ test("refuses anything that is not a Mac screen page", () => {
     page(new URLSearchParams({ screen: LINK.replace(MAC, "not-a-mac") }).toString()),
     page("name=jo"),
   ];
-  for (const url of bad) assert.throws(() => macScreenViewerTarget(url, `${HOME}/`), /not a Mac screen link/, url);
+  for (const url of bad) assert.throws(() => macScreenViewerTarget(url, `${HOME}/`), /not a screen link/, url);
   assert.throws(() => macScreenViewerTarget(`http://jo-home.later.dog/desktop-viewer#${screen}`, "http://jo-home.later.dog/"), /HTTPS/);
 });

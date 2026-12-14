@@ -19,6 +19,7 @@ export interface ComputerStatus {
   surface?: Surface;
   configured?: boolean;
   backend?: "box" | "vps";
+  place?: string;
   box?: { state?: string | null } | null;
   ready?: boolean;
   container?: "running" | "stopped" | "missing";
@@ -30,6 +31,7 @@ export type ComputerCard =
   | { kind: "asleep"; fresh: boolean; canWake: boolean }
   | { kind: "waking"; fresh: boolean; polling: boolean; held?: boolean }
   | { kind: "awake" }
+  | { kind: "idle" }
   | { kind: "unreachable" }
   | { kind: "wakeFailed"; fresh: boolean; problem: string }
   | { kind: "elsewhere"; surface: "local" | "vm" | "browser" }
@@ -38,6 +40,7 @@ export type ComputerCard =
 
 const SLEEPING_STATES = new Set(["archived", "stopped"]);
 const WAKING_POLL_MS = 3000;
+const IDLE_POLL_MS = 5000;
 const IDLE_SHOT_MS = 30_000;
 const BUSY_SHOT_MS = 5000;
 
@@ -51,6 +54,7 @@ export function computerCardFor(bot: Pick<Bot, "computer" | "autoStartVps">, sta
     return { kind: "asleep", fresh: status.container === "missing", canWake: bot.computer === "cloud" || bot.autoStartVps === true };
   }
   const state = status.box?.state ?? null;
+  if (status.place === "box" && state === "closed") return { kind: "idle" };
   if (isReadyBoatState(state)) return { kind: "awake" };
   if (!state || SLEEPING_STATES.has(state)) {
     return { kind: "asleep", fresh: !state, canWake: bot.computer === "cloud" };
@@ -128,12 +132,13 @@ export function ComputerTab({ bot }: { bot: Bot }) {
     return () => controller.abort();
   }, [id, query, computer, autoStartVps, cloudBackend, round, starting, working]);
 
-  const polling = card.kind === "waking" && card.polling;
+  const idle = card.kind === "idle";
+  const polling = (card.kind === "waking" && card.polling) || idle;
   useEffect(() => {
     if (!polling) return;
-    const timer = setTimeout(() => setRound((value) => value + 1), WAKING_POLL_MS);
+    const timer = setTimeout(() => setRound((value) => value + 1), idle ? IDLE_POLL_MS : WAKING_POLL_MS);
     return () => clearTimeout(timer);
-  }, [polling, round]);
+  }, [polling, idle, round]);
 
   const awake = card.kind === "awake";
   useEffect(() => {
@@ -266,6 +271,15 @@ export function ComputerTab({ bot }: { bot: Bot }) {
             <Loader2 size={18} className="animate-spin text-ink-secondary" aria-hidden="true" />
           )}
         </div>
+      );
+      break;
+    case "idle":
+      body = (
+        <Middle status>
+          <Monitor size={22} className="text-ink-secondary" aria-hidden="true" />
+          <div className={headline}>{t("botSettings.computer.idle", { name: bot.name })}</div>
+          <p className={line}>{t("botSettings.computer.idleLine")}</p>
+        </Middle>
       );
       break;
     case "unreachable":

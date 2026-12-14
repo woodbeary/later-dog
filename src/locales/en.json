@@ -1835,6 +1835,8 @@
   "botSettings.computer.firstStart": "The first start takes about a minute.",
   "botSettings.computer.wakeWhenFree": "{name} is in the middle of something. Its computer wakes as soon as {name} is free.",
   "botSettings.computer.unreachable": "Can't reach {name}'s screen",
+  "botSettings.computer.idle": "{name} isn't using its browser right now",
+  "botSettings.computer.idleLine": "Its screen shows up here as soon as it does.",
   "botSettings.computer.wakeFailed": "Couldn't wake {name}'s screen",
   "botSettings.computer.tryAgain": "Try again",
   "botSettings.computer.noScreen": "No screen to show",

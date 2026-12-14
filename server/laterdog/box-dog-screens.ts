@@ -1,0 +1,296 @@
+import { randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import WebSocket, { WebSocketServer, type RawData } from "ws";
+import type { json as sendJson } from "../harness/http.ts";
+import { isSameOrigin, requestOrigin, type RequestAuth } from "../request-auth.ts";
+import type { PendingUpgrade, UpgradeOwner } from "../routes/upgrades.ts";
+import { boxGuestId } from "./box-machine.ts";
+import { computersConnection, computersKey } from "./cloud-computers.ts";
+
+export const BOX_SCREENS_PATH = "/api/box-screens";
+const LINK = new RegExp(`^${BOX_SCREENS_PATH}/desktop/([\\w-]{1,64})/(\\d{1,12})\\.([A-Za-z0-9_-]{43})/(websockify|status)$`);
+export const BOX_LINK_SECONDS = 30 * 60;
+export const SCREEN_CLOSED = "screen_closed";
+const MAX_LINKS = 64;
+const RECHECK_MS = 5_000;
+const PING_MS = 30_000;
+const CALL_MS = 15_000;
+const SHOT_MS = 30_000;
+const SEEN_MS = 3_000;
+const MAX_MESSAGE = 16 * 1024 * 1024;
+const { OPEN, CONNECTING } = WebSocket;
+
+export const screenClosedWords = (name: string): string => `${name} isn't using its browser right now. Its screen shows up here as soon as it does.`;
+const NOT_SET_UP = "later.dog's own cloud computers are not set up on this installation.";
+const BOX_SILENT = "The personal box did not answer. Try again in a moment.";
+const LINK_ENDED = "This screen link ended. Open the screen again from later.dog.";
+
+export interface BoxService { api: string; key: string }
+
+export interface BoxDogScreensDeps {
+  cloudHome: boolean;
+  onBox(dog: string): boolean;
+  live(sessionId: string): boolean;
+  service?: () => BoxService | null;
+  now?: () => number;
+  send?: typeof fetch;
+  dial?: (url: string, headers: Record<string, string>) => WebSocket;
+}
+
+export interface BoxDogStatus {
+  configured: true;
+  place: "box";
+  box: { boxId: string; state: "running" | "closed"; desktopAvailable: boolean };
+}
+
+export interface BoxDogAnswer { status: number; body: Record<string, unknown> }
+
+export type BoxDogOp = "join" | "screenshot" | "provision";
+
+interface BoxLink { dog: string; sessionId: string; expires: number }
+
+export function boxServiceHere(): BoxService | null {
+  const connection = computersConnection();
+  return connection ? { api: connection.api.replace(/\/+$/, ""), key: computersKey(connection) } : null;
+}
+
+export function boxScreenLinkPath(dog: string, expires: number, token: string): string {
+  return `${BOX_SCREENS_PATH}/desktop/${dog}/${Math.floor(expires / 1000)}.${token}/`;
+}
+
+class BoxScreenError extends Error {
+  readonly status: number;
+  readonly code: string | undefined;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const asBuffer = (data: RawData): Buffer => Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+
+const header = (req: IncomingMessage, name: string) => {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : "";
+};
+
+function closeQuietly(socket: WebSocket, code: number, reason: string): void {
+  try {
+    if (socket.readyState === OPEN) socket.close(code, reason);
+    else if (socket.readyState === CONNECTING) socket.terminate();
+  } catch {}
+}
+
+function desktopsIn(view: unknown): string[] {
+  const shards = view && typeof view === "object" ? (view as { shards?: unknown }).shards : undefined;
+  if (!Array.isArray(shards)) return [];
+  return shards.flatMap((shard) => {
+    const desktops = (shard as { status?: { desktops?: unknown } | null } | null)?.status?.desktops;
+    return Array.isArray(desktops) ? desktops.map((desktop) => (desktop as { dog?: unknown } | null)?.dog).filter((dog): dog is string => typeof dog === "string") : [];
+  });
+}
+
+export function createBoxDogScreens(deps: BoxDogScreensDeps) {
+  const now = deps.now ?? Date.now;
+  const send = deps.send ?? fetch;
+  const dial = deps.dial ?? ((url, headers) => new WebSocket(url, { headers, perMessageDeflate: false, maxPayload: MAX_MESSAGE, handshakeTimeout: CALL_MS }));
+  const pending = new Map<IncomingMessage, PendingUpgrade>();
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
+  const links = new Map<string, BoxLink>();
+  const sessions = new Set<() => void>();
+  let stopped = false;
+
+  const service = (): BoxService => {
+    let found: BoxService | null = null;
+    try { found = (deps.service ?? boxServiceHere)(); } catch {}
+    if (!found) throw new BoxScreenError(NOT_SET_UP, 503);
+    return found;
+  };
+
+  let seen: { at: number; dogs: Promise<string[]> } | null = null;
+  const openDesktops = async (): Promise<string[]> => {
+    const box = service();
+    let response: Response;
+    try {
+      response = await send(`${box.api}/box`, { headers: { authorization: `Bearer ${box.key}`, accept: "application/json" }, signal: AbortSignal.timeout(CALL_MS) });
+    } catch {
+      throw new BoxScreenError(BOX_SILENT, 502);
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new BoxScreenError(BOX_SILENT, 502);
+    }
+    return desktopsIn(await response.json().catch(() => null));
+  };
+  const desktopOpen = async (dog: string, fresh = false): Promise<boolean> => {
+    const at = now();
+    let current = seen;
+    if (fresh || !current || at - current.at >= SEEN_MS) {
+      const dogs = openDesktops();
+      current = { at, dogs };
+      seen = current;
+      dogs.catch(() => { if (seen?.dogs === dogs) seen = null; });
+    }
+    return (await current.dogs).includes(dog);
+  };
+
+  const status = async (dog: string): Promise<BoxDogStatus> => {
+    const open = await desktopOpen(dog);
+    return { configured: true, place: "box", box: { boxId: boxGuestId(dog), state: open ? "running" : "closed", desktopAvailable: open } };
+  };
+
+  const issue = (dog: string, sessionId: string): { token: string; expires: number } => {
+    const at = now();
+    for (const [token, link] of links) if (link.expires <= at) links.delete(token);
+    while (links.size >= MAX_LINKS) links.delete(links.keys().next().value!);
+    const token = randomBytes(32).toString("base64url");
+    const expires = at + BOX_LINK_SECONDS * 1000;
+    links.set(token, { dog, sessionId, expires });
+    return { token, expires };
+  };
+
+  const linkFor = (dog: string, expires: string, token: string): BoxLink | null => {
+    const link = links.get(token);
+    if (!link || link.dog !== dog || Math.floor(link.expires / 1000) !== Number(expires)) return null;
+    if (link.expires <= now() || !deps.live(link.sessionId)) { links.delete(token); return null; }
+    return link;
+  };
+
+  const screenshot = async (dog: string, name: string): Promise<{ png: string; format: "png" }> => {
+    const box = service();
+    let response: Response;
+    try {
+      response = await send(`${box.api}/box/desktops/${encodeURIComponent(dog)}/screenshot`, { headers: { authorization: `Bearer ${box.key}` }, signal: AbortSignal.timeout(SHOT_MS) });
+    } catch {
+      throw new BoxScreenError(BOX_SILENT, 502);
+    }
+    if (response.status === 404 || response.status === 503) {
+      await response.body?.cancel();
+      throw new BoxScreenError(screenClosedWords(name), 409, SCREEN_CLOSED);
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new BoxScreenError(BOX_SILENT, 502);
+    }
+    return { png: Buffer.from(await response.arrayBuffer()).toString("base64"), format: "png" };
+  };
+
+  const answer = async (op: BoxDogOp, ask: { dog: string; name: string; auth: RequestAuth; req: IncomingMessage }): Promise<BoxDogAnswer> => {
+    try {
+      if (op === "screenshot") return { status: 200, body: await screenshot(ask.dog, ask.name) };
+      const open = await desktopOpen(ask.dog, true);
+      if (!open) return { status: 409, body: { error: screenClosedWords(ask.name), code: SCREEN_CLOSED } };
+      if (op === "provision") return { status: 200, body: { ready: true, place: "box" } };
+      const sessionId = ask.auth.kind === "session" && deps.live(ask.auth.session.id) ? ask.auth.session.id : null;
+      if (!sessionId || !isSameOrigin(ask.req)) return { status: 403, body: { error: "Open this screen from the later.dog app." } };
+      const { token, expires } = issue(ask.dog, sessionId);
+      const relative = boxScreenLinkPath(ask.dog, expires, token);
+      const origin = requestOrigin(ask.req);
+      return { status: 200, body: { joinUrl: origin ? `${origin}${relative}` : relative, state: "running", place: "box" } };
+    } catch (error) {
+      if (error instanceof BoxScreenError) return { status: error.status, body: { error: error.message, ...(error.code ? { code: error.code } : {}) } };
+      throw error;
+    }
+  };
+
+  const proxy = (viewer: WebSocket, link: BoxLink) => {
+    let box: WebSocket;
+    try {
+      const reach = service();
+      box = dial(`${reach.api.replace(/^http/i, "ws")}/box/desktops/${encodeURIComponent(link.dog)}/viewer`, { authorization: `Bearer ${reach.key}` });
+    } catch {
+      closeQuietly(viewer, 1011, "The personal box is not set up");
+      return;
+    }
+    const held: Array<{ data: Buffer; binary: boolean }> = [];
+    let ended = false;
+    const end = (code: number, reason: string) => {
+      if (ended) return;
+      ended = true;
+      clearInterval(recheck);
+      sessions.delete(stop);
+      closeQuietly(viewer, code, reason);
+      closeQuietly(box, 1000, "done");
+    };
+    const stop = () => end(1001, "later.dog is restarting");
+    sessions.add(stop);
+    let ticks = 0;
+    const recheck = setInterval(() => {
+      if (!deps.live(link.sessionId)) { end(4003, "Viewer access ended"); return; }
+      if (++ticks % Math.round(PING_MS / RECHECK_MS) !== 0) return;
+      if (viewer.readyState === OPEN) viewer.ping();
+      if (box.readyState === OPEN) box.ping();
+    }, RECHECK_MS);
+    recheck.unref();
+    viewer.on("message", (data, binary) => {
+      const bytes = asBuffer(data);
+      if (box.readyState === OPEN) box.send(bytes, { binary });
+      else if (box.readyState === CONNECTING) held.push({ data: bytes, binary });
+    });
+    box.on("open", () => {
+      for (const message of held.splice(0)) box.send(message.data, { binary: message.binary });
+    });
+    box.on("message", (data, binary) => {
+      if (viewer.readyState === OPEN) viewer.send(asBuffer(data), { binary });
+    });
+    box.on("error", () => end(1011, "The personal box did not answer"));
+    box.on("close", () => end(1000, "The screen closed"));
+    viewer.on("error", () => end(1011, "viewer error"));
+    viewer.on("close", () => end(1000, "done"));
+  };
+
+  const serveLink = async (req: IncomingMessage, res: ServerResponse, method: string, path: string, json: typeof sendJson): Promise<boolean> => {
+    const match = deps.cloudHome ? LINK.exec(path) : null;
+    if (!match) return false;
+    res.setHeader("cache-control", "private, no-store");
+    res.setHeader("referrer-policy", "no-referrer");
+    if (method !== "GET") { json(res, 405, { error: "method not allowed" }); return true; }
+    const link = linkFor(match[1]!, match[2]!, match[3]!);
+    if (!link) { json(res, 404, { error: LINK_ENDED }); return true; }
+    if (match[4] === "status") {
+      try {
+        json(res, 200, { state: (await desktopOpen(link.dog, true)) ? "running" : "sleeping" });
+      } catch (error) {
+        json(res, error instanceof BoxScreenError ? error.status : 502, { error: error instanceof Error ? error.message : BOX_SILENT });
+      }
+      return true;
+    }
+    const upgrade = pending.get(req);
+    if (!upgrade) { json(res, 426, { error: "WebSocket upgrade required" }); return true; }
+    if (!isSameOrigin(req)) { json(res, 403, { error: "forbidden" }); return true; }
+    if (header(req, "upgrade").toLowerCase() !== "websocket" || !header(req, "sec-websocket-key")) {
+      json(res, 400, { error: "Invalid WebSocket handshake" });
+      return true;
+    }
+    if (stopped || upgrade.socket.destroyed) return true;
+    upgrade.release();
+    pending.delete(req);
+    res.detachSocket(upgrade.socket);
+    const head = upgrade.head;
+    upgrade.head = Buffer.alloc(0);
+    sockets.handleUpgrade(req, upgrade.socket, head, (ws) => proxy(ws, link));
+    return true;
+  };
+
+  const upgrades: UpgradeOwner = {
+    owns: (path) => deps.cloudHome && LINK.test(path),
+    stopped: () => stopped,
+    pending,
+  };
+
+  return {
+    onBox: (dog: string) => deps.cloudHome && deps.onBox(dog),
+    status,
+    answer,
+    serveLink,
+    upgrades,
+    close() {
+      stopped = true;
+      for (const stop of sessions) stop();
+      for (const upgrade of pending.values()) upgrade.close();
+      sockets.close();
+    },
+  };
+}

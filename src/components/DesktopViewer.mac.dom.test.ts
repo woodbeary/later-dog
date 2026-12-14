@@ -111,6 +111,23 @@ it.each([
   expect(document.querySelector("#status")!.textContent).toBe(words);
 });
 
+it("says calmly that a dog on the personal box isn't using its browser when its screen closes there", async () => {
+  const link = `/api/box-screens/desktop/68c2e89e-6ee5-42cd-b989-14281015611c/1999999999.${"B".repeat(43)}/`;
+  openPage(new URLSearchParams({ screen: link, name: "heloc" }).toString());
+  status = { status: 200, body: { state: "sleeping" } };
+  await act(async () => root.render(createElement(DesktopViewer)));
+  await settle();
+  const socket = new URL(`${link}websockify`, location.href);
+  socket.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  expect(viewers[0]!.url).toBe(socket.href);
+  await act(async () => { viewers[0]!.dispatchEvent(new Event("disconnect")); });
+  await settle();
+  expect(asked).toEqual([{ url: `${link}status`, credentials: "omit" }]);
+  expect(document.querySelector("#mac-gone-title")!.textContent).toBe("heloc isn't using its browser right now");
+  expect(document.querySelector("#status")!.textContent).toBe("Its screen shows up here as soon as it does.");
+  expect(document.querySelector("#mac-try-again")).not.toBeNull();
+});
+
 it("puts why the screen closed in a card with Try again, and Try again opens the screen afresh", async () => {
   status = { status: 200, body: { state: "sleeping" } };
   await act(async () => root.render(createElement(DesktopViewer)));
