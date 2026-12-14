@@ -59,6 +59,13 @@ function TextView({ text, lang }: { text: string; lang: string }) {
 
 const keepInside = (event: SyntheticEvent) => event.stopPropagation();
 
+function closeFromOutside(onClose: () => void) {
+  return (event: SyntheticEvent) => {
+    event.stopPropagation();
+    if (event.target === event.currentTarget) onClose();
+  };
+}
+
 const actionButton = "rounded-lg border border-hairline px-3 py-2 text-[13px] text-ink hover:bg-raised disabled:cursor-wait";
 
 export function FilePreviewDialog({ path, name, message, onClose, returnFocus }: {
@@ -209,7 +216,7 @@ export function FilePreviewDialog({ path, name, message, onClose, returnFocus }:
       onKeyDown={keepInside}
       onClick={keepInside}
       onDoubleClick={keepInside}
-      onMouseDown={keepInside}
+      onMouseDown={closeFromOutside(onClose)}
       onPointerDown={keepInside}
       onContextMenu={keepInside}
       className="m-auto flex h-[min(90dvh,960px)] w-[min(96vw,1100px)] max-w-none flex-col overflow-hidden rounded-2xl border border-hairline bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/55"

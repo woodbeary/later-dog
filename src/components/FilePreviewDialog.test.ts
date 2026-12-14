@@ -104,6 +104,17 @@ describe("previewing a file in the app", () => {
     expect(button("Save a copy of bundle.zip")).toBeTruthy();
   });
 
+  it("closes when the person presses outside it, and stays open for a press inside", async () => {
+    fixture.request.mockResolvedValue(new Response("some notes"));
+    const onClose = vi.fn();
+    act(() => root.render(createElement(FilePreviewDialog, { path: "/work/notes.txt", name: "notes.txt", message, returnFocus: null, onClose })));
+    await settle();
+    act(() => { dialog()!.querySelector("h2")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => { dialog()!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("says when the file can't be fetched, and tries again", async () => {
     fixture.request.mockRejectedValueOnce(new Error("That file could not be downloaded"));
     fixture.request.mockResolvedValueOnce(new Response("back again"));
