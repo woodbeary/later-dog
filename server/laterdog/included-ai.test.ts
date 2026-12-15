@@ -7,6 +7,7 @@ import { buildTurnContext, replaysTranscript } from "../turn-context.ts";
 import { recordEvents } from "../testing/events.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { ensureDirs, instanceConfigs, NATIVE_DIR } from "../config.ts";
+import { offeredEffortLevels } from "./effort-levels.ts";
 import { INCLUDED_AI_INSTANCE, IncludedAiDriver, includedAiError, includedAiLimit, servedNote } from "./included-ai.ts";
 
 const KEY = `ldt_${"b".repeat(43)}`;
@@ -145,6 +146,38 @@ describe("when later.dog AI can't answer", () => {
   it("offers every free model in one later.dog account, naming Grok without a version the service may not run", () => {
     expect(IncludedAiDriver.metadata.displayName).toBe("later.dog");
     expect(IncludedAiDriver.models.options.map((option) => option.label)).toEqual(["DeepSeek V4.1 Flash", "GLM 5.3", "GPT-OSS 120B", "Qwen 3.8 27B", "Grok"]);
+  });
+
+  it("offers each free model the thinking it takes, keeps today's as the default, and offers none for Grok", async () => {
+    const instance = await create();
+    expect(instance.adapter.capabilities.effortLevels).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
+    const offered = Object.fromEntries(instance.models.options.map((option) => [option.label, { levels: offeredEffortLevels(instance, option.id), start: option.defaultEffort }]));
+    expect(offered).toEqual({
+      "DeepSeek V4.1 Flash": { levels: ["none", "low", "high", "max"], start: "none" },
+      "GLM 5.3": { levels: ["low", "high", "max"], start: "max" },
+      "GPT-OSS 120B": { levels: ["low", "medium", "high"], start: "medium" },
+      "Qwen 3.8 27B": { levels: ["none", "low", "medium", "xhigh"], start: "xhigh" },
+      Grok: { levels: [], start: undefined },
+    });
+    await instance.dispose();
+  });
+
+  it.each([["high", { reasoning_effort: "high" }], ["none", { reasoning_effort: "none" }], [undefined, {}]] as const)("asks the free model for the thinking a dog has (%s)", async (effort, expected) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response('data: {"choices":[{"delta":{"reasoning_content":"counting","content":"ok"}}]}\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\ndata: [DONE]\n',
+        { status: 200, headers: { "content-type": "text/event-stream" } });
+    }));
+    startTrial();
+    const instance = await create();
+    const recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "t", text: "How many?", model: "kimi-k2.6", ...(effort ? { effort } : {}) });
+    await recorder.until((event) => event.type === "turn.completed");
+    recorder.stop();
+    const { messages: _messages, model: _model, stream: _stream, tools: _tools, ...extra } = bodies[0]!;
+    expect(extra).toEqual(expected);
+    await instance.dispose();
   });
 
   it("says the trial has ended instead of offering one that's gone", async () => {

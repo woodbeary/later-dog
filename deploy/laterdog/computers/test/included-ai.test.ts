@@ -154,6 +154,46 @@ describe("the included AI", () => {
     expect(await used()).toBe(true);
   });
 
+  it.each([
+    ["kimi-k2.6", undefined, { chat_template_kwargs: { thinking: false } }],
+    ["kimi-k2.6", "none", { chat_template_kwargs: { thinking: false } }],
+    ["kimi-k2.6", "high", { reasoning_effort: "high" }],
+    ["kimi-k2.6", "medium", { chat_template_kwargs: { thinking: false } }],
+    ["glm-5.3", undefined, {}],
+    ["glm-5.3", "low", { reasoning_effort: "low" }],
+    ["glm-5.3", "none", {}],
+    ["gpt-oss-120b", "high", { reasoning_effort: "high" }],
+    ["qwen3.8-27b", undefined, {}],
+    ["qwen3.8-27b", "none", { chat_template_kwargs: { enable_thinking: false } }],
+    ["qwen3.8-27b", "xhigh", { reasoning_effort: "xhigh" }],
+  ] as const)("asks %s for the thinking a person chose (%s) in the words that model takes", async (model, effort, thinking) => {
+    const { w, key, run } = await ai({});
+    const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model, ...(effort ? { reasoning_effort: effort } : {}) }) }));
+    expect(response.status).toBe(200);
+    const sent = run.mock.calls[0]![1] as Record<string, unknown>;
+    const { messages: _messages, max_tokens: _max, stream: _stream, ...extra } = sent;
+    expect(extra).toEqual(thinking);
+  });
+
+  it("gives GPT-OSS an empty text for a tool step that said nothing, since it refuses a missing one", async () => {
+    const { w, key, run } = await ai({});
+    const messages = [
+      { role: "user", content: "Read it." },
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: "done" },
+    ];
+    for (const model of ["gpt-oss-120b", "glm-5.3"]) expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model, messages }) }))).status).toBe(200);
+    const sent = run.mock.calls.map((call) => (call[1] as { messages: Array<{ content: unknown }> }).messages[1]!.content);
+    expect(sent).toEqual(["", null]);
+  });
+
+  it("never sends the chosen thinking to Grok when it stands in for a free model", async () => {
+    const { w, key, gatewayRun } = await ai({ XAI_API_KEY: "xai-test" }, "ok", "down");
+    const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "kimi-k2.6", reasoning_effort: "max" }) }));
+    expect(response.status).toBe(200);
+    expect(gatewayRun.mock.calls[0]![0].query).not.toHaveProperty("reasoning_effort");
+  });
+
   it("turns the Workers AI stream into plain OpenAI chunks with one final usage, and charges it", async () => {
     const { w, key, used } = await ai({});
     const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(true) }));

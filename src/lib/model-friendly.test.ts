@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EffortLevel } from "../../shared/wire";
 import type { InstanceInfo } from "@/state/store";
-import { effortLevelsFor, effortName, effortNote, modelBlurb, recommendedEffort, simpleEffortLevels } from "./model-friendly";
+import { effortLevelsFor, effortName, effortNote, listsEffortOff, modelBlurb, recommendedEffort, simpleEffortLevels } from "./model-friendly";
 
 const ALL: EffortLevel[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 
@@ -21,6 +21,14 @@ describe("simple effort levels", () => {
   it("never hides the level a bot is already using", () => {
     expect(simpleEffortLevels(["none", "low", "medium", "high", "xhigh", "max"], "xhigh")).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(simpleEffortLevels(["none", "low", "medium", "high"], "none")).toEqual(["none", "low", "medium", "high"]);
+  });
+
+  it("keeps Off in reach for a model that lists it, whatever level it is on", () => {
+    const instance = { capabilities: { effortLevels: ["none", "low", "medium", "high", "xhigh", "max"] },
+      models: { default: "deepseek", options: [{ id: "deepseek", label: "DeepSeek", effortLevels: ["none", "low", "high", "max"] }, { id: "other", label: "Other" }] } } as unknown as InstanceInfo;
+    expect(listsEffortOff(instance, "deepseek")).toBe(true);
+    expect(listsEffortOff(instance, "other")).toBe(false);
+    expect(simpleEffortLevels(effortLevelsFor(instance, "deepseek"), "max", true)).toEqual(["none", "low", "high", "max"]);
   });
 
   it("ignores a stale current level the engine no longer offers", () => {

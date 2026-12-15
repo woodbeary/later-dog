@@ -1,5 +1,6 @@
 import type {
   DriverCreateInput,
+  EffortLevel,
   ModelCatalog,
   ProviderInstance,
   RuntimeEvent,
@@ -118,7 +119,8 @@ interface RuntimeOptions<Config> {
   apiKey: string | (() => string);
   apiUrl: string;
   models: () => ModelCatalog;
-  requestBody(model: string, messages: OpenAIChatMessage[], stream: boolean): Record<string, unknown>;
+  effortLevels?: readonly EffortLevel[];
+  requestBody(model: string, messages: OpenAIChatMessage[], stream: boolean, effort?: EffortLevel): Record<string, unknown>;
   httpErrorLabel: string;
   errorText?: (status: number, body: string) => string | undefined;
   limitOf?: (status: number, body: string) => UsageLimit | undefined;
@@ -265,6 +267,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     onDelta?: (delta: string, kind: "assistant_text" | "reasoning_text") => void,
     tools: ChatToolDefinition[] = [],
     onUsage?: TextGenerationOptions["onUsage"],
+    effort?: EffortLevel,
   ): Promise<Completion> => {
     const timeoutController = new AbortController();
     const splitsReasoning = (options.reasoningInContent ?? reasonsInContent)(model);
@@ -288,7 +291,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         ...(messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url")) ? { redirect: "error" as const } : {}),
         headers: { authorization: `Bearer ${apiKeyOf(options)}`, "content-type": "application/json" },
         body: JSON.stringify({
-          ...options.requestBody(model, messages, stream),
+          ...options.requestBody(model, messages, stream, effort),
           ...(tools.length ? { tools } : {}),
         }),
         signal: activeSignal,
@@ -589,7 +592,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 streamed = true;
                 if (streamKind === "assistant_text") answerStreamed = true;
                 delta(text, streamKind);
-              }, tools.definitions);
+              }, tools.definitions, undefined, turn.effort);
               delta("", "assistant_text", true);
               delta("", "reasoning_text", true);
               break;
@@ -828,6 +831,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         sessionModelSwitch: "in-session", customMcp: options.tools !== false, agentsMcp: options.tools !== false, composioMcp: options.tools !== false,
         queueing: true,
         replaysTranscript: true,
+        ...(options.effortLevels ? { effortLevels: options.effortLevels } : {}),
         guestTurns: "confined" },
       sendTurn,
       interruptTurn: async (threadId, turnId) => {

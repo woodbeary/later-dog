@@ -1,7 +1,7 @@
 import { CircleHelp } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { declaredEffort, effortLevelsFor, effortName, effortNote, recommendedEffort } from "@/lib/model-friendly";
+import { declaredEffort, effortLevelsFor, effortName, effortNote, listsEffortOff, recommendedEffort } from "@/lib/model-friendly";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStore, type Bot, type InstanceInfo } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
@@ -10,7 +10,7 @@ import { fastModeFits } from "@/lib/fast-mode";
 import { Switch } from "./SettingsPrimitives";
 
 export function effortChoices(instance: InstanceInfo | undefined, model: string): EffortLevel[] {
-  return effortLevelsFor(instance, model).filter((level) => level !== "none");
+  return effortLevelsFor(instance, model).filter((level) => level !== "none" || listsEffortOff(instance, model));
 }
 
 export function chosenEffort(instance: InstanceInfo | undefined, model: string, effort: EffortLevel | undefined): EffortLevel | undefined {

@@ -959,7 +959,7 @@ async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata:
 async function workersAnswer(env: Env, request: ChatRequest, asked: string, metadata: GatewayMetadata): Promise<ChatResult> {
   const model = workersModelFor(asked, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
   try {
-    const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request), { ...gatewayOptions(env, metadata), extraHeaders: { "x-session-affinity": sessionAffinity(metadata) } });
+    const result: unknown = await (env.AI.run as (model: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>)(model, workersInput(request, asked), { ...gatewayOptions(env, metadata), extraHeaders: { "x-session-affinity": sessionAffinity(metadata) } });
     if (result instanceof ReadableStream) {
       const stream = await usableStream(openAiStream(result as ReadableStream<Uint8Array>));
       if (stream) return { stream };
