@@ -11,7 +11,7 @@ import { resolveRequestAuth } from "../request-auth.ts";
 import { attachUpgrades } from "../routes/upgrades.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { boxGuestId } from "./box-machine.ts";
-import { createBoxDogScreens, SCREEN_CLOSED, screenClosedWords } from "./box-dog-screens.ts";
+import { BOX_FULL, BOX_FULL_WORDS, BOX_OPENING, createBoxDogScreens, SCREEN_CLOSED, screenClosedWords, screenOpeningWords, type BoxScreenTiming } from "./box-dog-screens.ts";
 
 const DOG = "f76928b3-a72b-4e6f-989a-7c41e33b11fb";
 const NAME = "Ziggy";
@@ -25,7 +25,11 @@ interface FakeBox {
   open: Set<string>;
   failing: boolean;
   asleep: boolean;
+  full: boolean;
+  startingFor: number;
+  openMs: number;
   calls: string[];
+  ran: Array<{ dog: string; command: string }>;
   keys: Set<string>;
   heard: Buffer[];
   viewers: Set<WebSocket>;
@@ -41,7 +45,7 @@ let screens: ReturnType<typeof createBoxDogScreens>;
 const sockets = new Set<WebSocket>();
 
 async function fakeBox(): Promise<FakeBox> {
-  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), failing: false, asleep: false, calls: [], keys: new Set(), heard: [], viewers: new Set() };
+  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], ran: [], keys: new Set(), heard: [], viewers: new Set() };
   const viewers = new WebSocketServer({ noServer: true });
   const server = fake.server;
   server.on("request", (req, res) => {
@@ -51,6 +55,25 @@ async function fakeBox(): Promise<FakeBox> {
     if (req.method === "GET" && req.url === "/v1/box") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ box: null, maxDesktops: 6, perBox: 20, shards: [{ shard: 0, dogs: 3, status: { box: { uptimeMs: 1 }, desktops: [...fake.open].map((dog, display) => ({ dog, display, viewerPort: 6100 + display, openedAt: 1, idleMs: 0, restarts: 0 })) } }] }));
+      return;
+    }
+    const opens = /^\/v1\/box\/desktops\/([\w-]+)$/.exec(req.url ?? "");
+    if (req.method === "POST" && opens) {
+      const answer = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+      if (fake.startingFor > 0) { fake.startingFor -= 1; answer(503, { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } }); return; }
+      if (fake.full && !fake.open.has(opens[1]!)) { answer(429, { error: { code: "box_full", message: "The box already shows 6 desktops." } }); return; }
+      setTimeout(() => { fake.open.add(opens[1]!); answer(200, { desktop: { dog: opens[1], display: 11 }, profile: "present" }); }, fake.openMs);
+      return;
+    }
+    const runs = /^\/v1\/box\/desktops\/([\w-]+)\/run$/.exec(req.url ?? "");
+    if (req.method === "POST" && runs) {
+      let text = "";
+      req.on("data", (chunk) => { text += chunk; });
+      req.on("end", () => {
+        fake.ran.push({ dog: runs[1]!, command: String((JSON.parse(text) as { command: unknown }).command) });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, exitCode: 0, stdout: "", stderr: "" }));
+      });
       return;
     }
     const shot = /^\/v1\/box\/desktops\/([\w-]+)\/screenshot$/.exec(req.url ?? "");
@@ -116,16 +139,25 @@ async function until<T>(check: () => T | undefined | false, ms = 4_000): Promise
   }
 }
 
-beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "laterdog-box-dog-screens-"));
-  sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
-  phone = sessions.issue({ label: "iPhone", scopes: ["admin", "client"] });
-  box = await fakeBox();
+const opens = (): number => box.calls.filter((line) => line === `POST /v1/box/desktops/${DOG}`).length;
+
+async function stopApp(): Promise<void> {
+  screens.close();
+  for (const ws of [...sockets, ...box.viewers]) {
+    ws.on("error", () => {});
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) ws.terminate();
+  }
+  sockets.clear();
+  await new Promise<void>((resolve) => { app.close(() => resolve()); app.closeAllConnections(); });
+}
+
+async function startApp(timing: Partial<BoxScreenTiming> = {}): Promise<void> {
   screens = createBoxDogScreens({
     cloudHome: true,
     onBox: (dog) => dog === DOG,
     live: (id) => sessions.isLive(id),
     service: () => ({ api: `http://127.0.0.1:${box.port}/v1`, key: KEY }),
+    timing: { waitMs: 3_000, openMs: 3_000, retryMs: 10, ...timing },
   });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url!, "http://localhost");
@@ -145,16 +177,18 @@ beforeEach(async () => {
   attachUpgrades(app, handle, [screens.upgrades]);
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
   port = (app.address() as AddressInfo).port;
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "laterdog-box-dog-screens-"));
+  sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+  phone = sessions.issue({ label: "iPhone", scopes: ["admin", "client"] });
+  box = await fakeBox();
+  await startApp();
 });
 
 afterEach(async () => {
-  screens.close();
-  for (const ws of [...sockets, ...box.viewers]) {
-    ws.on("error", () => {});
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) ws.terminate();
-  }
-  sockets.clear();
-  await new Promise<void>((resolve) => { app.close(() => resolve()); app.closeAllConnections(); });
+  await stopApp();
   await new Promise<void>((resolve) => { box.server.close(() => resolve()); box.server.closeAllConnections(); });
   rmSync(dir, { recursive: true, force: true });
 });
@@ -183,15 +217,75 @@ describe("a dog whose screen lives on the personal box", () => {
     expect([...box.keys]).toEqual([`Bearer ${KEY}`]);
   });
 
-  it("says plainly that the dog isn't using its browser when its desktop is closed, and opens or wakes nothing", async () => {
-    const words = screenClosedWords(NAME);
-    expect(words).toBe("Ziggy isn't using its browser right now. Its screen shows up here as soon as it does.");
-    expect((await call("GET", `/api/bots/${DOG}/computer`)).body).toEqual({
-      surface: "cloud", backend: "box", configured: true, place: "box", box: { boxId: boxGuestId(DOG), state: "closed", desktopAvailable: false },
-    });
-    for (const op of ["join", "provision", "screenshot"]) {
-      expect(await call("POST", `/api/bots/${DOG}/computer/${op}`)).toEqual({ status: 409, body: { error: words, code: SCREEN_CLOSED } });
-    }
+  it("opens the screen for whoever asks for it, whether or not the dog is using its browser", async () => {
+    expect((await call("GET", `/api/bots/${DOG}/computer`)).body).toMatchObject({ place: "box", box: { state: "stopped", desktopAvailable: false } });
+    expect(opens()).toBe(0);
+
+    const joined = await call("POST", `/api/bots/${DOG}/computer/join`);
+    expect(joined.status).toBe(200);
+    expect(opens()).toBe(1);
+    expect((await call("GET", `/api/bots/${DOG}/computer`)).body).toMatchObject({ box: { state: "running", desktopAvailable: true } });
+    const view = await viewer(String(joined.body.joinUrl));
+    await until(() => view.got.length > 0);
+
+    box.open.delete(DOG);
+    expect(await call("POST", `/api/bots/${DOG}/computer/provision`)).toEqual({ status: 200, body: { ready: true, place: "box" } });
+    expect(opens()).toBe(2);
+    expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
+    expect(opens()).toBe(2);
+    expect([...box.keys]).toEqual([`Bearer ${KEY}`]);
+  });
+
+  it("gives a screen it just opened the keyboard, so typing works before any tap, and leaves one already open alone", async () => {
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    await until(() => box.ran.length > 0);
+    expect(box.ran).toEqual([{ dog: DOG, command: expect.stringMatching(/--class chromium windowactivate; xdotool getactivewindow && exit 0;/) }]);
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
+    expect(box.ran).toHaveLength(1);
+  });
+
+  it("opens it once for several people asking at the same time, and says it is starting meanwhile", async () => {
+    box.openMs = 150;
+    const asks = [1, 2, 3].map(() => call("POST", `/api/bots/${DOG}/computer/join`));
+    await until(() => opens() > 0);
+    expect((await call("GET", `/api/bots/${DOG}/computer`)).body).toMatchObject({ box: { state: "starting", desktopAvailable: false } });
+    expect((await Promise.all(asks)).map((answer) => answer.status)).toEqual([200, 200, 200]);
+    expect(opens()).toBe(1);
+  });
+
+  it("waits for a cloud computer that is itself starting", async () => {
+    box.startingFor = 2;
+    expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
+    expect(opens()).toBe(3);
+  });
+
+  it("says the screen is still opening when it takes long, then hands it over", async () => {
+    await stopApp();
+    await startApp({ waitMs: 30 });
+    box.openMs = 200;
+    expect(await call("POST", `/api/bots/${DOG}/computer/join`)).toEqual({ status: 503, body: { error: screenOpeningWords(NAME), code: BOX_OPENING } });
+    await until(() => box.open.has(DOG));
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    expect(opens()).toBe(1);
+  });
+
+  it("says so when every screen of the cloud computer is taken", async () => {
+    box.full = true;
+    expect(BOX_FULL_WORDS).toBe("All the cloud computer's screens are in use right now. Try again in a few minutes.");
+    for (const op of ["join", "provision"]) expect(await call("POST", `/api/bots/${DOG}/computer/${op}`)).toEqual({ status: 503, body: { error: BOX_FULL_WORDS, code: BOX_FULL } });
+    box.full = false;
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+  });
+
+  it("refuses a join without a signed-in device before opening anything", async () => {
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`, phone.token, { origin: "https://elsewhere.example" })).status).toBe(403);
+    expect(opens()).toBe(0);
+  });
+
+  it("calls a closed screen closed when only a picture was asked for, and opens nothing", async () => {
+    expect(screenClosedWords(NAME)).toBe("Ziggy's screen is closed right now.");
+    expect(await call("POST", `/api/bots/${DOG}/computer/screenshot`)).toEqual({ status: 409, body: { error: screenClosedWords(NAME), code: SCREEN_CLOSED } });
     expect(box.calls.every((line) => line.startsWith("GET "))).toBe(true);
   });
 
@@ -200,7 +294,7 @@ describe("a dog whose screen lives on the personal box", () => {
     expect(await call("POST", `/api/bots/${DOG}/computer/screenshot`)).toEqual({ status: 200, body: { png: PICTURE.toString("base64"), format: "png" } });
   });
 
-  it("ends the live screen when the dog's desktop closes, and the link then says the screen is asleep", async () => {
+  it("ends the live screen when the dog's desktop closes, says it is asleep, and opens it again for whoever comes back", async () => {
     box.open.add(DOG);
     const joinUrl = String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl);
     const view = await viewer(joinUrl);
@@ -209,7 +303,35 @@ describe("a dog whose screen lives on the personal box", () => {
     far.close(1000, "desktop closed");
     expect(await view.closed).toBe(1000);
     expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "sleeping" } });
-    await expect(viewer(joinUrl)).resolves.toBeDefined();
+    expect(opens()).toBe(0);
+    const back = await viewer(joinUrl);
+    await until(() => back.got.length > 0);
+    expect(opens()).toBe(1);
+  });
+
+  it("tells a viewer why its screen could not open again", async () => {
+    box.open.add(DOG);
+    const joinUrl = String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl);
+    box.open.delete(DOG);
+    box.full = true;
+    const view = await viewer(joinUrl);
+    expect(await view.closed).toBe(1011);
+    expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "error", problem: BOX_FULL_WORDS } });
+  });
+
+  it("keeps a watched screen open, and stops once the viewer leaves", async () => {
+    await stopApp();
+    await startApp({ touchMs: 20 });
+    box.open.add(DOG);
+    const joinUrl = String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl);
+    const view = await viewer(joinUrl);
+    await until(() => opens() >= 2);
+    view.ws.close();
+    await view.closed;
+    await until(() => box.viewers.size === 0);
+    const after = opens();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(opens() - after).toBeLessThanOrEqual(1);
   });
 
   it("stops honouring a link once its device is signed out, and refuses a viewer from another site", async () => {
@@ -235,8 +357,9 @@ describe("a dog whose screen lives on the personal box", () => {
     for (let i = 0; i < 4; i++) expect((await call("GET", `/api/bots/${DOG}/computer`)).body).toMatchObject({ box: { state: "running" } });
     expect(box.calls.filter((line) => line === "GET /v1/box")).toHaveLength(1);
     box.open.delete(DOG);
-    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(409);
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
     expect(box.calls.filter((line) => line === "GET /v1/box")).toHaveLength(2);
+    expect(opens()).toBe(1);
   });
 
   it("calls a screen closed while the box itself is asleep", async () => {

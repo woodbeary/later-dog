@@ -48,22 +48,22 @@ export function WakeDog({ color, bodyId, size = 76, label, hint, busy = false, o
   const hintId = `${id}-hint`;
   const describedBy = [children ? aboutId : null, hint ? hintId : null].filter(Boolean).join(" ") || undefined;
   return (
-    <div data-wake-dog={busy ? "waking" : "asleep"} className="flex flex-col items-center gap-2.5">
+    <div
+      data-wake-dog={busy ? "waking" : "asleep"}
+      onClick={() => {
+        if (!busy) onWake();
+      }}
+      className={cn("flex flex-col items-center gap-2.5", busy ? "cursor-progress" : "group cursor-pointer")}
+    >
       <button
         type="button"
         aria-label={label}
         aria-describedby={describedBy}
         aria-disabled={busy || undefined}
         aria-busy={busy || undefined}
-        onClick={() => {
-          if (!busy) onWake();
-        }}
-        className={cn(
-          "group cursor-pointer rounded-2xl p-2 transition-colors hover:bg-control/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none",
-          "aria-disabled:cursor-progress aria-disabled:hover:bg-transparent",
-        )}
+        className="cursor-[inherit] rounded-2xl p-2 transition-colors group-hover:bg-control/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none"
       >
-        <span className="block transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-active:translate-y-0 group-aria-disabled:translate-y-0 motion-reduce:transition-none motion-reduce:group-hover:translate-y-0">
+        <span className="block transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-active:translate-y-0 motion-reduce:transition-none motion-reduce:group-hover:translate-y-0">
           <WakingDog color={color} bodyId={bodyId} size={size} waking={busy} />
         </span>
       </button>

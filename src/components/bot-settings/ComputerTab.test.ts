@@ -40,6 +40,7 @@ const scout = (patch: Partial<Bot> = {}) => ({
   id: "scout", threadId: "thread-scout", name: "Scout", color: "green", computer: "cloud", busy: false, ...patch,
 }) as unknown as Bot;
 const box = (state: string | null): ComputerStatus => ({ surface: "cloud", configured: true, backend: "box", box: state ? { state } : null });
+const onBox = (state: string | null): ComputerStatus => ({ surface: "cloud", configured: true, backend: "box", place: "box", box: state ? { state } : null });
 const reply = (key: string, ...answers: Reply[]) => { replies[key] = [...(replies[key] ?? []), ...answers]; };
 const calls = (key: string) => fixture.api.mock.calls.filter(([path, init]) =>
   `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(path).split("?")[0]}` === key);
@@ -119,9 +120,10 @@ describe("what the dog's computer card shows", () => {
     expect(computerCardFor(bot, box(null))).toEqual({ kind: "asleep", fresh: true, canWake: true });
   });
 
-  it("says a dog on the personal box isn't using its browser when its screen there is closed, and shows the screen while it is open", () => {
-    const onBox = (state: string): ComputerStatus => ({ surface: "cloud", configured: true, backend: "box", place: "box", box: { state } });
-    expect(computerCardFor({ computer: "cloud" }, onBox("closed"))).toEqual({ kind: "idle" });
+  it("can always open a box dog's closed screen, and shows it once it is open", () => {
+    const closed = { kind: "asleep", fresh: false, canWake: true, onBox: true };
+    for (const state of ["stopped", "closed", null]) expect(computerCardFor({}, onBox(state))).toEqual(closed);
+    expect(computerCardFor({ computer: "cloud" }, onBox("starting"))).toEqual({ kind: "waking", fresh: false, polling: true, onBox: true });
     expect(computerCardFor({ computer: "cloud" }, onBox("running"))).toEqual({ kind: "awake" });
     expect(computerCardFor({ computer: "cloud" }, box("closed"))).toEqual({ kind: "waking", fresh: false, polling: true });
   });
@@ -143,26 +145,73 @@ describe("what the dog's computer card shows", () => {
 });
 
 describe("the Computer tab", () => {
-  it("waits calmly while a box dog's browser is closed, with nothing to wake, and shows its screen once it opens", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const onBox = (state: string): ComputerStatus => ({ surface: "cloud", configured: true, backend: "box", place: "box", box: { state } });
-    reply(STATUS, () => onBox("closed"), () => onBox("closed"), () => onBox("running"));
+  it("opens a box dog's closed screen by itself, then shows it with Take control", async () => {
+    reply(STATUS, () => onBox("stopped"), () => onBox("running"));
+    reply(WAKE, () => ({ ready: true, place: "box" }));
     reply(SHOT, () => ({ png: "AAAA", format: "png" }));
     reply(CONTROL, () => ({ held: false, helpReason: null }));
     await show(scout());
-    expect(panel().dataset.simpleComputer).toBe("idle");
-    expect(host.textContent).toContain("Scout isn't using its browser right now");
-    expect(host.textContent).toContain("Its screen shows up here as soon as it does.");
-    expect(host.textContent).not.toContain("Can't reach");
-    expect(host.querySelectorAll("button")).toHaveLength(0);
-    expect(calls(WAKE)).toHaveLength(0);
-    await act(async () => { vi.advanceTimersByTime(5000); });
-    await settle();
-    expect(panel().dataset.simpleComputer).toBe("idle");
-    await act(async () => { vi.advanceTimersByTime(5000); });
-    await settle();
+    expect(calls(WAKE)).toHaveLength(1);
     expect(panel().dataset.simpleComputer).toBe("awake");
-    expect(calls(WAKE)).toHaveLength(0);
+    expect(panel().querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(button("Take control")).toBeDefined();
+    expect(host.textContent).not.toContain("isn't using its browser");
+  });
+
+  it("says the screen is opening while it opens, and waits for a slow one instead of calling it failed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let opened!: (value: unknown) => void;
+    reply(STATUS, () => onBox("stopped"), () => onBox("starting"), () => onBox("running"));
+    reply(WAKE, () => new Promise((resolve) => { opened = resolve; }));
+    reply(SHOT, () => ({ png: "AAAA", format: "png" }));
+    reply(CONTROL, () => ({ held: false, helpReason: null }));
+    await show(scout());
+    expect(panel().dataset.simpleComputer).toBe("waking");
+    expect(panel().textContent).toContain("Opening Scout's screen…");
+    expect(dogButton("Open Scout's screen")!.getAttribute("aria-busy")).toBe("true");
+    await act(async () => { opened(Promise.reject(new ApiError("Scout's screen is still opening. It takes a few seconds.", 503, { code: "box_opening" }))); });
+    await settle();
+    expect(panel().dataset.simpleComputer).toBe("waking");
+    for (let poll = 0; poll < 2; poll++) {
+      await act(async () => { vi.advanceTimersByTime(3000); });
+      await settle();
+    }
+    expect(calls(WAKE)).toHaveLength(1);
+    expect(panel().dataset.simpleComputer).toBe("awake");
+  });
+
+  it("says why a screen could not open, and opens it from the same place", async () => {
+    const words = "All the cloud computer's screens are in use right now. Try again in a few minutes.";
+    reply(STATUS, () => onBox("stopped"), () => onBox("running"));
+    reply(WAKE, () => { throw new ApiError(words, 503, { code: "box_full" }); }, () => ({ ready: true }));
+    reply(SHOT, () => ({ png: "AAAA", format: "png" }));
+    await show(scout());
+    const alert = panel().querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("Couldn't open Scout's screen");
+    expect(alert.textContent).toContain(words);
+    await press(dogButton("Open Scout's screen")!);
+    await settle();
+    expect(calls(WAKE)).toHaveLength(2);
+    expect(panel().dataset.simpleComputer).toBe("awake");
+  });
+
+  it("opens a screen by itself once per visit, and offers a tap when it closes again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    reply(STATUS, () => onBox("stopped"), () => onBox("running"), () => onBox("stopped"));
+    reply(WAKE, () => ({ ready: true }));
+    reply(SHOT, () => ({ png: "AAAA", format: "png" }), () => { throw new ApiError("Scout's screen is closed right now.", 409, { code: "screen_closed" }); });
+    reply(CONTROL, () => ({ held: false, helpReason: null }));
+    await show(scout());
+    expect(panel().dataset.simpleComputer).toBe("awake");
+    await act(async () => { vi.advanceTimersByTime(30_000); });
+    await settle();
+    expect(calls(WAKE)).toHaveLength(1);
+    expect(panel().dataset.simpleComputer).toBe("asleep");
+    expect(panel().textContent).toContain("Scout's screen is closed");
+    expect(panel().textContent).toContain("Tap to open");
+    expect(panel().textContent).not.toContain("Can't reach");
+    expect(panel().querySelector("img")).toBeNull();
+    expect(calls(SHOT)).toHaveLength(2);
     expect(calls(STATUS)).toHaveLength(3);
   });
 

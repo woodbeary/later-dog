@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Globe, Hand, Laptop, Loader2, Monitor, MonitorOff } from "lucide-react";
 
-import { api, useStore, type Bot } from "@/state/store";
+import { api, ApiError, useStore, type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -28,19 +28,19 @@ export interface ComputerStatus {
 
 export type ComputerCard =
   | { kind: "checking" }
-  | { kind: "asleep"; fresh: boolean; canWake: boolean }
-  | { kind: "waking"; fresh: boolean; polling: boolean; held?: boolean }
+  | { kind: "asleep"; fresh: boolean; canWake: boolean; onBox?: true }
+  | { kind: "waking"; fresh: boolean; polling: boolean; held?: boolean; onBox?: true }
   | { kind: "awake" }
-  | { kind: "idle" }
   | { kind: "unreachable" }
-  | { kind: "wakeFailed"; fresh: boolean; problem: string }
+  | { kind: "wakeFailed"; fresh: boolean; problem: string; onBox?: true }
   | { kind: "elsewhere"; surface: "local" | "vm" | "browser" }
   | { kind: "unset" }
   | { kind: "off" };
 
 const SLEEPING_STATES = new Set(["archived", "stopped"]);
 const WAKING_POLL_MS = 3000;
-const IDLE_POLL_MS = 5000;
+const SCREEN_CLOSED = "screen_closed";
+const SCREEN_OPENING = "box_opening";
 const IDLE_SHOT_MS = 30_000;
 const BUSY_SHOT_MS = 5000;
 
@@ -54,8 +54,12 @@ export function computerCardFor(bot: Pick<Bot, "computer" | "autoStartVps">, sta
     return { kind: "asleep", fresh: status.container === "missing", canWake: bot.computer === "cloud" || bot.autoStartVps === true };
   }
   const state = status.box?.state ?? null;
-  if (status.place === "box" && state === "closed") return { kind: "idle" };
   if (isReadyBoatState(state)) return { kind: "awake" };
+  if (status.place === "box") {
+    return state === "starting"
+      ? { kind: "waking", fresh: false, polling: true, onBox: true }
+      : { kind: "asleep", fresh: false, canWake: true, onBox: true };
+  }
   if (!state || SLEEPING_STATES.has(state)) {
     return { kind: "asleep", fresh: !state, canWake: bot.computer === "cloud" };
   }
@@ -66,6 +70,8 @@ const strongPill = "inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py
 const pill = "rounded-full bg-control px-4 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-control-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-45";
 const headline = "text-[14px] font-medium text-ink";
 const line = "max-w-[17rem] text-[12px] leading-relaxed text-ink-secondary";
+
+const answeredWith = (error: unknown, code: string): boolean => error instanceof ApiError && error.body?.code === code;
 
 function Middle({ children, status = false }: { children: ReactNode; status?: boolean }) {
   return (
@@ -84,6 +90,7 @@ export function ComputerTab({ bot }: { bot: Bot }) {
   const alive = useRef(true);
   const wakeNext = useRef(false);
   const wakeWhenFree = useRef(false);
+  const openedOnce = useRef(false);
   const busy = useRef(Boolean(bot.busy));
   busy.current = Boolean(bot.busy);
   const flush = useRef(flushBotPatches);
@@ -97,6 +104,8 @@ export function ComputerTab({ bot }: { bot: Bot }) {
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
+
+  useEffect(() => { openedOnce.current = false; }, [id]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,7 +131,12 @@ export function ComputerTab({ bot }: { bot: Bot }) {
           return;
         }
         wakeWhenFree.current = false;
-        setCard(starting && next.kind === "asleep" ? { kind: "waking", fresh: next.fresh, polling: true } : next);
+        if (next.kind === "asleep" && next.onBox && !openedOnce.current) {
+          openedOnce.current = true;
+          void wake(next.fresh, true);
+          return;
+        }
+        setCard(starting && next.kind === "asleep" ? { kind: "waking", fresh: next.fresh, polling: true, onBox: next.onBox } : next);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -132,13 +146,12 @@ export function ComputerTab({ bot }: { bot: Bot }) {
     return () => controller.abort();
   }, [id, query, computer, autoStartVps, cloudBackend, round, starting, working]);
 
-  const idle = card.kind === "idle";
-  const polling = (card.kind === "waking" && card.polling) || idle;
+  const polling = card.kind === "waking" && card.polling;
   useEffect(() => {
     if (!polling) return;
-    const timer = setTimeout(() => setRound((value) => value + 1), idle ? IDLE_POLL_MS : WAKING_POLL_MS);
+    const timer = setTimeout(() => setRound((value) => value + 1), WAKING_POLL_MS);
     return () => clearTimeout(timer);
-  }, [polling, idle, round]);
+  }, [polling, round]);
 
   const awake = card.kind === "awake";
   useEffect(() => {
@@ -163,8 +176,14 @@ export function ComputerTab({ bot }: { bot: Bot }) {
           } else if (!seen) {
             setShotFailed(true);
           }
-        } catch {
+        } catch (error) {
           if (controller.signal.aborted) return;
+          if (answeredWith(error, SCREEN_CLOSED)) {
+            setFrame(null);
+            setCard({ kind: "checking" });
+            setRound((value) => value + 1);
+            return;
+          }
           if (!seen) setShotFailed(true);
         }
       }
@@ -192,13 +211,13 @@ export function ComputerTab({ bot }: { bot: Bot }) {
     setCard({ kind: "checking" });
     setRound((value) => value + 1);
   };
-  const wake = async (fresh: boolean) => {
-    setCard({ kind: "waking", fresh, polling: false });
+  const wake = async (fresh: boolean, onBox?: true) => {
+    setCard({ kind: "waking", fresh, polling: false, onBox });
     try {
       const result = await api<{ ready?: boolean; problem?: string | null }>(`/api/bots/${id}/computer/provision`, { method: "POST" });
       if (!alive.current) return;
       if (result.ready === false) {
-        setCard({ kind: "wakeFailed", fresh, problem: result.problem ?? "" });
+        setCard({ kind: "wakeFailed", fresh, problem: result.problem ?? "", onBox });
         return;
       }
       setRound((value) => value + 1);
@@ -209,7 +228,11 @@ export function ComputerTab({ bot }: { bot: Bot }) {
         setCard({ kind: "waking", fresh, polling: true, held: true });
         return;
       }
-      setCard({ kind: "wakeFailed", fresh, problem: plainClientError(error) });
+      if (answeredWith(error, SCREEN_OPENING)) {
+        setCard({ kind: "waking", fresh, polling: true, onBox });
+        return;
+      }
+      setCard({ kind: "wakeFailed", fresh, problem: plainClientError(error), onBox });
     }
   };
   const turnOn = () => {
@@ -220,7 +243,7 @@ export function ComputerTab({ bot }: { bot: Bot }) {
   };
 
   const dog = { color: bot.color, bodyId: bot.mascotBody ?? undefined };
-  const wakeLabel = t("computer.wakeDog", { name: bot.name });
+  const wakeLabel = (onBox?: true) => t(onBox ? "botSettings.computer.openScreen" : "computer.wakeDog", { name: bot.name });
 
   let body: ReactNode;
   switch (card.kind) {
@@ -235,8 +258,8 @@ export function ComputerTab({ bot }: { bot: Bot }) {
     case "asleep":
       body = (
         <Middle>
-          <WakeDog {...dog} label={wakeLabel} hint={t("computer.wakeHint")} onWake={card.canWake ? () => void wake(card.fresh) : turnOn}>
-            <div className={headline}>{t("botSettings.computer.asleep")}</div>
+          <WakeDog {...dog} label={wakeLabel(card.onBox)} hint={t(card.onBox ? "botSettings.computer.openHint" : "computer.wakeHint")} onWake={card.canWake ? () => void wake(card.fresh, card.onBox) : turnOn}>
+            <div className={headline}>{card.onBox ? t("botSettings.computer.closed", { name: bot.name }) : t("botSettings.computer.asleep")}</div>
           </WakeDog>
         </Middle>
       );
@@ -247,11 +270,11 @@ export function ComputerTab({ bot }: { bot: Bot }) {
           <WakeDog
             {...dog}
             busy
-            label={wakeLabel}
+            label={wakeLabel(card.onBox)}
             hint={card.held ? t("botSettings.computer.wakeWhenFree", { name: bot.name }) : card.fresh ? t("botSettings.computer.firstStart") : undefined}
-            onWake={() => void wake(card.fresh)}
+            onWake={() => void wake(card.fresh, card.onBox)}
           >
-            <div className={headline}>{t("botSettings.computer.waking")}</div>
+            <div className={headline}>{card.onBox ? t("botSettings.computer.opening", { name: bot.name }) : t("botSettings.computer.waking")}</div>
           </WakeDog>
         </Middle>
       );
@@ -273,15 +296,6 @@ export function ComputerTab({ bot }: { bot: Bot }) {
         </div>
       );
       break;
-    case "idle":
-      body = (
-        <Middle status>
-          <Monitor size={22} className="text-ink-secondary" aria-hidden="true" />
-          <div className={headline}>{t("botSettings.computer.idle", { name: bot.name })}</div>
-          <p className={line}>{t("botSettings.computer.idleLine")}</p>
-        </Middle>
-      );
-      break;
     case "unreachable":
       body = (
         <Middle>
@@ -294,9 +308,9 @@ export function ComputerTab({ bot }: { bot: Bot }) {
     case "wakeFailed":
       body = (
         <Middle>
-          <WakeDog {...dog} label={wakeLabel} hint={t("computer.retryHint")} onWake={() => void wake(card.fresh)}>
+          <WakeDog {...dog} label={wakeLabel(card.onBox)} hint={t("computer.retryHint")} onWake={() => void wake(card.fresh, card.onBox)}>
             <div role="alert" className="flex flex-col items-center gap-1">
-              <div className={headline}>{t("botSettings.computer.wakeFailed", { name: bot.name })}</div>
+              <div className={headline}>{t(card.onBox ? "botSettings.computer.openFailed" : "botSettings.computer.wakeFailed", { name: bot.name })}</div>
               {card.problem && <p className={cn(line, "line-clamp-3")}>{card.problem}</p>}
             </div>
           </WakeDog>
