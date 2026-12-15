@@ -994,6 +994,7 @@ import { createEgressRoutes } from "./routes/egress.ts";
 import { createMacEgressTunnel, isMacEgressTunnelPath } from "./routes/mac-egress.ts";
 import { createComputerScreens } from "./laterdog/computer-screens.ts";
 import { createBoxDogScreens } from "./laterdog/box-dog-screens.ts";
+import { atRest, createBoxRoom } from "./laterdog/box-room.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
 import { egressAnnouncer, egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
@@ -12666,10 +12667,18 @@ const macEgressTunnel = createMacEgressTunnel({
   lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
   accept: (ws, mac, allowed) => macEgress.accept(ws, mac, allowed),
 });
+const boxRoom = createBoxRoom({
+  inUse: (dog) => {
+    const bot = store.bot(dog);
+    const hands = botComputerControlSnapshot(dog);
+    return boxDogScreens.watching(dog) || hands.held || hands.helpReason !== null || (bot !== null && !atRest(wireBot(bot)));
+  },
+});
 const boxDogScreens = createBoxDogScreens({
   cloudHome: Boolean(CLOUD_HOME),
   onBox: (dog) => screensOnBox(BOX_SCREENS_FILE, dog),
   live: (id) => sessions.isLive(id),
+  room: boxRoom,
 });
 const computerScreens = createComputerScreens({
   cloudHome: Boolean(CLOUD_HOME),
@@ -17367,7 +17376,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (method === "POST" && path === "/api/internal/computer/mcp") {
         const body = await readInternalBody();
-        const screen = screensOnBox(BOX_SCREENS_FILE, internalSender.id) ? boxScreenExec(internalSender.id) : undefined;
+        const screen = screensOnBox(BOX_SCREENS_FILE, internalSender.id) ? boxScreenExec(internalSender.id, fetch, boxRoom) : undefined;
         if (internalCapability.boxId === undefined && !screen) return json(res, 403, { error: "this turn has no cloud computer" });
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });

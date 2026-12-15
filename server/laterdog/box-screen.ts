@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { writeFileAtomic } from "../atomic.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
+import { ROOM_TRIES, saysBoxFull, type BoxRoom } from "./box-room.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
 import type { RemoteExec } from "./page-tools.ts";
 
@@ -80,26 +81,30 @@ export function workOnBox(dog: string): boolean {
   return DOG.test(dog) && Boolean(currentPlaces()?.work.has(dog));
 }
 
-export function boxScreenExec(dog: string, send: typeof fetch = fetch): RemoteExec {
+export function boxScreenExec(dog: string, send: typeof fetch = fetch, room?: BoxRoom): RemoteExec {
   if (!DOG.test(dog)) throw new Error("invalid dog id");
   return async (command, signal) => {
     const connection = computersConnection();
     if (!connection) return { ok: false, exitCode: null, stdout: "", stderr: "later.dog's own cloud computers are not set up on this installation" };
     let response: Response;
-    try {
-      response = await send(`${connection.api}/box/desktops/${encodeURIComponent(dog)}/run`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${computersKey(connection)}` },
-        body: JSON.stringify({ command, timeoutMs: 300_000 }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(RUN_TIMEOUT_MS)]),
-      });
-    } catch (error) {
-      if (signal.aborted) throw error;
-      return { ok: false, exitCode: null, stdout: "", stderr: "The personal box did not answer." };
-    }
-    const text = (await response.text()).slice(0, RESULT_LIMIT);
-    let body: Record<string, unknown> = {};
-    try { body = JSON.parse(text) as Record<string, unknown>; } catch {}
+    let body: Record<string, unknown>;
+    let roomTries = ROOM_TRIES;
+    do {
+      try {
+        response = await send(`${connection.api}/box/desktops/${encodeURIComponent(dog)}/run`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${computersKey(connection)}` },
+          body: JSON.stringify({ command, timeoutMs: 300_000 }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(RUN_TIMEOUT_MS)]),
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { ok: false, exitCode: null, stdout: "", stderr: "The personal box did not answer." };
+      }
+      const text = (await response.text()).slice(0, RESULT_LIMIT);
+      body = {};
+      try { body = JSON.parse(text) as Record<string, unknown>; } catch {}
+    } while (saysBoxFull(response.status, body) && roomTries-- > 0 && !signal.aborted && await room?.make());
     if (!response.ok) {
       const error = body.error && typeof body.error === "object" ? (body.error as { message?: unknown }).message : undefined;
       return { ok: false, exitCode: null, stdout: "", stderr: typeof error === "string" ? error : `The personal box answered ${response.status}.` };

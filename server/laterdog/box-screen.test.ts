@@ -68,6 +68,36 @@ it("runs a screen command on the dog's own desktop in the box", async () => {
   delete process.env.LATERDOG_COMPUTERS_KEY_FILE;
 });
 
+it("makes room for a dog's own step on a full box, and says the box is full when none can be made", async () => {
+  const dir = folder();
+  process.env.LATERDOG_COMPUTERS_API = "https://computers.example.test/v1";
+  process.env.LATERDOG_COMPUTERS_KEY_FILE = join(dir, "key");
+  writeFileSync(join(dir, "key"), "ldc_stand_in_key_for_tests_only_000000000000000");
+  try {
+    let full = true;
+    let calls = 0;
+    const send = (async () => {
+      calls += 1;
+      return full
+        ? new Response(JSON.stringify({ error: { code: "box_full", message: "The box already shows 6 desktops." } }), { status: 429 })
+        : new Response(JSON.stringify({ ok: true, exitCode: 0, stdout: "done", stderr: "" }), { status: 200 });
+    }) as typeof fetch;
+    const signal = new AbortController().signal;
+    expect(await boxScreenExec("dog-1", send, { make: async () => { full = false; return true; } })("scrot x", signal)).toEqual({ ok: true, exitCode: 0, stdout: "done", stderr: "" });
+    expect(calls).toBe(2);
+    full = true;
+    calls = 0;
+    for (const room of [undefined, { make: async () => false }]) expect(await boxScreenExec("dog-1", send, room)("scrot x", signal)).toMatchObject({ ok: false, stderr: "The box already shows 6 desktops." });
+    expect(calls).toBe(2);
+    let asked = 0;
+    expect(await boxScreenExec("dog-1", send, { make: async () => { asked += 1; return true; } })("scrot x", signal)).toMatchObject({ ok: false });
+    expect(asked).toBe(4);
+  } finally {
+    delete process.env.LATERDOG_COMPUTERS_API;
+    delete process.env.LATERDOG_COMPUTERS_KEY_FILE;
+  }
+});
+
 it("sends the screen tools and commands of a dog whose commands are on the box to its box desktop, never waking its own computer", async () => {
   const commands: string[] = [];
   const screen = async (command: string) => { commands.push(command); return { ok: true, exitCode: 0, stdout: "here", stderr: "" }; };
