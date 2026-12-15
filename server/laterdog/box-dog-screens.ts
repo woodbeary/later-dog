@@ -22,7 +22,7 @@ const SEEN_MS = 3_000;
 const FAILURE_MS = 30_000;
 const OPEN_CALL_MS = 180_000;
 const MAX_MESSAGE = 16 * 1024 * 1024;
-const FOCUS_BROWSER = JSON.stringify({ command: "xdotool search --sync --onlyvisible --class chromium windowactivate --sync", timeoutMs: 8_000 });
+const FOCUS_BROWSER = JSON.stringify({ command: "for try in $(seq 40); do xdotool search --onlyvisible --class chromium windowactivate; xdotool getactivewindow && exit 0; sleep 0.25; done; exit 1", timeoutMs: 13_000 });
 const { OPEN, CONNECTING } = WebSocket;
 
 export interface BoxScreenTiming {

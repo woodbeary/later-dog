@@ -239,7 +239,7 @@ describe("a dog whose screen lives on the personal box", () => {
   it("gives a screen it just opened the keyboard, so typing works before any tap, and leaves one already open alone", async () => {
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
     await until(() => box.ran.length > 0);
-    expect(box.ran).toEqual([{ dog: DOG, command: "xdotool search --sync --onlyvisible --class chromium windowactivate --sync" }]);
+    expect(box.ran).toEqual([{ dog: DOG, command: expect.stringMatching(/--class chromium windowactivate; xdotool getactivewindow && exit 0;/) }]);
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
     expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
     expect(box.ran).toHaveLength(1);
