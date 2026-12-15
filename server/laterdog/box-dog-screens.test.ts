@@ -11,7 +11,7 @@ import { resolveRequestAuth } from "../request-auth.ts";
 import { attachUpgrades } from "../routes/upgrades.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { boxGuestId } from "./box-machine.ts";
-import { BOX_FULL, BOX_OPENING, boxFullWords, createBoxDogScreens, SCREEN_CLOSED, screenClosedWords, screenOpeningWords, type BoxScreenTiming } from "./box-dog-screens.ts";
+import { BOX_FULL, BOX_FULL_WORDS, BOX_OPENING, createBoxDogScreens, SCREEN_CLOSED, screenClosedWords, screenOpeningWords, type BoxScreenTiming } from "./box-dog-screens.ts";
 
 const DOG = "f76928b3-a72b-4e6f-989a-7c41e33b11fb";
 const NAME = "Ziggy";
@@ -272,9 +272,8 @@ describe("a dog whose screen lives on the personal box", () => {
 
   it("says so when every screen of the cloud computer is taken", async () => {
     box.full = true;
-    const words = boxFullWords(NAME);
-    expect(words).toBe("The cloud computer already shows as many screens as it can. Ziggy's opens as soon as one of them closes.");
-    for (const op of ["join", "provision"]) expect(await call("POST", `/api/bots/${DOG}/computer/${op}`)).toEqual({ status: 503, body: { error: words, code: BOX_FULL } });
+    expect(BOX_FULL_WORDS).toBe("All the cloud computer's screens are in use right now. Try again in a few minutes.");
+    for (const op of ["join", "provision"]) expect(await call("POST", `/api/bots/${DOG}/computer/${op}`)).toEqual({ status: 503, body: { error: BOX_FULL_WORDS, code: BOX_FULL } });
     box.full = false;
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
   });
@@ -317,7 +316,7 @@ describe("a dog whose screen lives on the personal box", () => {
     box.full = true;
     const view = await viewer(joinUrl);
     expect(await view.closed).toBe(1011);
-    expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "error", problem: boxFullWords(NAME) } });
+    expect(await call("GET", `${new URL(joinUrl).pathname}status`, "none")).toEqual({ status: 200, body: { state: "error", problem: BOX_FULL_WORDS } });
   });
 
   it("keeps a watched screen open, and stops once the viewer leaves", async () => {

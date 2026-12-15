@@ -36,7 +36,7 @@ const TIMING: BoxScreenTiming = { waitMs: 45_000, openMs: 120_000, retryMs: 2_00
 
 export const screenClosedWords = (name: string): string => `${name}'s screen is closed right now.`;
 export const screenOpeningWords = (name: string): string => `${name}'s screen is still opening. It takes a few seconds.`;
-export const boxFullWords = (name: string): string => `The cloud computer already shows as many screens as it can. ${name}'s opens as soon as one of them closes.`;
+export const BOX_FULL_WORDS = "All the cloud computer's screens are in use right now. Try again in a few minutes.";
 const NOT_SET_UP = "later.dog's own cloud computers are not set up on this installation.";
 const BOX_SILENT = "The personal box did not answer. Try again in a moment.";
 const LINK_ENDED = "This screen link ended. Open the screen again from later.dog.";
@@ -178,7 +178,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     } catch {}
   };
 
-  const openDesktop = async (dog: string, name: string): Promise<void> => {
+  const openDesktop = async (dog: string): Promise<void> => {
     const until = now() + timing.openMs;
     for (;;) {
       let response: Response;
@@ -194,7 +194,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       }
       if (response.status === 429) {
         await response.body?.cancel();
-        throw new BoxScreenError(boxFullWords(name), 503, BOX_FULL);
+        throw new BoxScreenError(BOX_FULL_WORDS, 503, BOX_FULL);
       }
       if (response.status !== 503 || now() >= until) throw new BoxScreenError(await refusalWords(response), 502);
       await response.body?.cancel();
@@ -202,10 +202,10 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     }
   };
 
-  const openOnce = (dog: string, name: string): Promise<void> => {
+  const openOnce = (dog: string): Promise<void> => {
     const already = opening.get(dog);
     if (already) return already;
-    const running = openDesktop(dog, name)
+    const running = openDesktop(dog)
       .then(() => { failures.delete(dog); }, (error: unknown) => {
         failures.set(dog, { at: now(), words: error instanceof BoxScreenError ? error.message : BOX_SILENT });
         throw error;
@@ -223,7 +223,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       timer = setTimeout(() => reject(new BoxScreenError(screenOpeningWords(name), 503, BOX_OPENING)), timing.waitMs);
     });
     try {
-      await Promise.race([openOnce(dog, name), late]);
+      await Promise.race([openOnce(dog), late]);
     } finally {
       clearTimeout(timer);
     }

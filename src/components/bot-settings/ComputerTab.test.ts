@@ -181,7 +181,7 @@ describe("the Computer tab", () => {
   });
 
   it("says why a screen could not open, and opens it from the same place", async () => {
-    const words = "The cloud computer already shows as many screens as it can. Scout's opens as soon as one of them closes.";
+    const words = "All the cloud computer's screens are in use right now. Try again in a few minutes.";
     reply(STATUS, () => onBox("stopped"), () => onBox("running"));
     reply(WAKE, () => { throw new ApiError(words, 503, { code: "box_full" }); }, () => ({ ready: true }));
     reply(SHOT, () => ({ png: "AAAA", format: "png" }));

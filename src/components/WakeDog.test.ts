@@ -51,6 +51,18 @@ describe("the sleeping dog you tap to wake", () => {
     expect(onWake).toHaveBeenCalledTimes(1);
   });
 
+  it("takes a tap on its words as well as on the dog, once each, and none while it is waking", async () => {
+    const words = () => [...host.querySelectorAll<HTMLElement>("p, strong")];
+    await show({ hint: "Tap to open", children: createElement("strong", null, "Scout's screen is closed") });
+    expect(words().map((line) => line.textContent)).toEqual(["Scout's screen is closed", "Tap to open"]);
+    for (const line of words()) await act(async () => line.click());
+    expect(onWake).toHaveBeenCalledTimes(2);
+
+    await show({ busy: true, hint: "Tap to open", children: createElement("strong", null, "Opening Scout's screen…") });
+    for (const line of words()) await act(async () => line.click());
+    expect(onWake).toHaveBeenCalledTimes(2);
+  });
+
   it("stays the same focused button while waking, ignores more taps, and shows the dog stirring then busy", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await show({ hint: "Tap to wake" });
