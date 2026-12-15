@@ -10,7 +10,9 @@ import { json } from "../harness/http.ts";
 import { resolveRequestAuth } from "../request-auth.ts";
 import { attachUpgrades } from "../routes/upgrades.ts";
 import { SessionRegistry } from "../sessions.ts";
+import { SHOW_BROWSER } from "./box-browser.ts";
 import { boxGuestId } from "./box-machine.ts";
+import type { BoxRoom } from "./box-room.ts";
 import { BOX_FULL, BOX_FULL_WORDS, BOX_OPENING, createBoxDogScreens, SCREEN_CLOSED, screenClosedWords, screenOpeningWords, type BoxScreenTiming } from "./box-dog-screens.ts";
 
 const DOG = "f76928b3-a72b-4e6f-989a-7c41e33b11fb";
@@ -23,6 +25,10 @@ interface FakeBox {
   server: Server;
   port: number;
   open: Set<string>;
+  broken: Set<string>;
+  hangsUp: boolean;
+  opensBroken: number;
+  closeMs: number;
   failing: boolean;
   asleep: boolean;
   full: boolean;
@@ -42,10 +48,11 @@ let box: FakeBox;
 let app: Server;
 let port: number;
 let screens: ReturnType<typeof createBoxDogScreens>;
+let makeRoom: BoxRoom["make"] | undefined;
 const sockets = new Set<WebSocket>();
 
 async function fakeBox(): Promise<FakeBox> {
-  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], ran: [], keys: new Set(), heard: [], viewers: new Set() };
+  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), broken: new Set(), hangsUp: false, opensBroken: 0, closeMs: 0, failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], ran: [], keys: new Set(), heard: [], viewers: new Set() };
   const viewers = new WebSocketServer({ noServer: true });
   const server = fake.server;
   server.on("request", (req, res) => {
@@ -54,7 +61,7 @@ async function fakeBox(): Promise<FakeBox> {
     if (fake.failing) { res.writeHead(500, { "content-type": "application/json" }); res.end("{}"); return; }
     if (req.method === "GET" && req.url === "/v1/box") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ box: null, maxDesktops: 6, perBox: 20, shards: [{ shard: 0, dogs: 3, status: { box: { uptimeMs: 1 }, desktops: [...fake.open].map((dog, display) => ({ dog, display, viewerPort: 6100 + display, openedAt: 1, idleMs: 0, restarts: 0 })) } }] }));
+      res.end(JSON.stringify({ box: null, maxDesktops: 6, perBox: 20, shards: [{ shard: 0, dogs: 3, status: { box: { uptimeMs: 1 }, desktops: [...fake.open].map((dog, display) => ({ dog, display, viewerPort: 6100 + display, openedAt: 1, idleMs: 0, restarts: fake.broken.has(dog) ? 5 : 0 })) } }] }));
       return;
     }
     const opens = /^\/v1\/box\/desktops\/([\w-]+)$/.exec(req.url ?? "");
@@ -62,7 +69,21 @@ async function fakeBox(): Promise<FakeBox> {
       const answer = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
       if (fake.startingFor > 0) { fake.startingFor -= 1; answer(503, { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } }); return; }
       if (fake.full && !fake.open.has(opens[1]!)) { answer(429, { error: { code: "box_full", message: "The box already shows 6 desktops." } }); return; }
-      setTimeout(() => { fake.open.add(opens[1]!); answer(200, { desktop: { dog: opens[1], display: 11 }, profile: "present" }); }, fake.openMs);
+      setTimeout(() => {
+        if (!fake.open.has(opens[1]!) && fake.opensBroken > 0) { fake.opensBroken -= 1; fake.broken.add(opens[1]!); }
+        fake.open.add(opens[1]!);
+        answer(200, { desktop: { dog: opens[1], display: 11, restarts: fake.broken.has(opens[1]!) ? 1 : 0 }, profile: "present" });
+      }, fake.openMs);
+      return;
+    }
+    if (req.method === "DELETE" && opens) {
+      fake.open.delete(opens[1]!);
+      setTimeout(() => {
+        fake.broken.delete(opens[1]!);
+        fake.calls.push(`CLOSED ${opens[1]}`);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ closed: true }));
+      }, fake.closeMs);
       return;
     }
     const runs = /^\/v1\/box\/desktops\/([\w-]+)\/run$/.exec(req.url ?? "");
@@ -91,8 +112,10 @@ async function fakeBox(): Promise<FakeBox> {
     fake.calls.push(`UPGRADE ${req.url}`);
     fake.keys.add(String(req.headers.authorization));
     const viewer = /^\/v1\/box\/desktops\/([\w-]+)\/viewer$/.exec(req.url ?? "");
-    if (!viewer || !fake.open.has(viewer[1]!)) { socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
+    const broken = fake.broken.has(viewer?.[1] ?? "");
+    if (!viewer || !fake.open.has(viewer[1]!) || (broken && !fake.hangsUp)) { socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
     viewers.handleUpgrade(req, socket, head, (ws) => {
+      if (broken) { ws.close(1000); return; }
       fake.viewers.add(ws);
       ws.on("message", (data) => fake.heard.push(Buffer.from(data as Buffer)));
       ws.on("close", () => fake.viewers.delete(ws));
@@ -157,7 +180,8 @@ async function startApp(timing: Partial<BoxScreenTiming> = {}): Promise<void> {
     onBox: (dog) => dog === DOG,
     live: (id) => sessions.isLive(id),
     service: () => ({ api: `http://127.0.0.1:${box.port}/v1`, key: KEY }),
-    timing: { waitMs: 3_000, openMs: 3_000, retryMs: 10, ...timing },
+    timing: { waitMs: 3_000, openMs: 3_000, retryMs: 10, settleMs: 10, ...timing },
+    room: { make: async () => makeRoom ? makeRoom() : false },
   });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url!, "http://localhost");
@@ -184,6 +208,7 @@ beforeEach(async () => {
   sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
   phone = sessions.issue({ label: "iPhone", scopes: ["admin", "client"] });
   box = await fakeBox();
+  makeRoom = undefined;
   await startApp();
 });
 
@@ -236,13 +261,76 @@ describe("a dog whose screen lives on the personal box", () => {
     expect([...box.keys]).toEqual([`Bearer ${KEY}`]);
   });
 
-  it("gives a screen it just opened the keyboard, so typing works before any tap, and leaves one already open alone", async () => {
+  it("brings the browser up front for whoever opens the screen, so there is always something to use and typing works before any tap", async () => {
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
-    await until(() => box.ran.length > 0);
-    expect(box.ran).toEqual([{ dog: DOG, command: expect.stringMatching(/--class chromium windowactivate; xdotool getactivewindow && exit 0;/) }]);
+    await until(() => box.ran.length === 1);
+    expect(box.ran).toEqual([{ dog: DOG, command: SHOW_BROWSER }]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
-    expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
+    await until(() => box.ran.length === 2);
+    expect(opens()).toBe(1);
+  });
+
+  it("looks after the browser once a press settles, so closing or minimising it never leaves a black screen", async () => {
+    box.open.add(DOG);
+    const view = await viewer(String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl));
+    await until(() => view.got.length > 0 && box.ran.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const hover = Buffer.from([5, 0, 0, 10, 0, 10]);
+    const press = Buffer.from([5, 1, 0, 10, 0, 10]);
+    view.ws.send(hover);
+    await until(() => box.heard.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 60));
     expect(box.ran).toHaveLength(1);
+
+    for (const message of [press, hover, press, hover]) view.ws.send(message);
+    await until(() => box.ran.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(box.ran).toHaveLength(2);
+
+    view.ws.send(Buffer.from([4, 1, 0, 0, 0, 0, 0xff, 0x0d]));
+    await until(() => box.ran.length === 3);
+    expect(box.heard).toHaveLength(6);
+  });
+
+  it("closes a screen that opened without its display all the way, and opens it again before handing it over", async () => {
+    box.opensBroken = 1;
+    box.closeMs = 60;
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    expect(box.calls.filter((line) => line.includes(DOG) && !line.endsWith("/run"))).toEqual([
+      `POST /v1/box/desktops/${DOG}`, `DELETE /v1/box/desktops/${DOG}`, `CLOSED ${DOG}`, `POST /v1/box/desktops/${DOG}`,
+    ]);
+    expect(box.broken.has(DOG)).toBe(false);
+  });
+
+  it.each([["refuses the viewer", false], ["hangs up before any picture", true]])("replaces an open screen that %s, and gives up after one new screen", async (_, hangsUp) => {
+    box.hangsUp = hangsUp;
+    box.open.add(DOG);
+    box.broken.add(DOG);
+    const joinUrl = String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl);
+    const view = await viewer(joinUrl);
+    await until(() => view.got.length > 0);
+    expect(box.calls.filter((line) => line.startsWith("DELETE"))).toHaveLength(1);
+    expect(opens()).toBe(1);
+    view.ws.close();
+    await view.closed;
+
+    box.broken.add(DOG);
+    box.opensBroken = 5;
+    const again = await viewer(joinUrl);
+    expect(await again.closed).toBe(1011);
+    expect(box.calls.filter((line) => line.startsWith("DELETE"))).toHaveLength(2);
+  });
+
+  it("knows which dogs somebody is watching", async () => {
+    box.open.add(DOG);
+    expect(screens.watching(DOG)).toBe(false);
+    const view = await viewer(String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl));
+    expect(screens.watching(DOG)).toBe(true);
+    expect(screens.watching("bbbc74dc-af4a-4d39-b438-75c65ad534bc")).toBe(false);
+    view.ws.close();
+    await until(() => !screens.watching(DOG));
   });
 
   it("opens it once for several people asking at the same time, and says it is starting meanwhile", async () => {
@@ -276,6 +364,23 @@ describe("a dog whose screen lives on the personal box", () => {
     for (const op of ["join", "provision"]) expect(await call("POST", `/api/bots/${DOG}/computer/${op}`)).toEqual({ status: 503, body: { error: BOX_FULL_WORDS, code: BOX_FULL } });
     box.full = false;
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+  });
+
+  it("opens on a full cloud computer once another dog's unused screen has made room", async () => {
+    box.full = true;
+    let asked = 0;
+    makeRoom = async () => { asked += 1; box.full = asked < 2; return true; };
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    expect(asked).toBe(2);
+    expect(opens()).toBe(3);
+  });
+
+  it("stops asking for room when somebody else keeps taking it", async () => {
+    box.full = true;
+    let asked = 0;
+    makeRoom = async () => { asked += 1; return true; };
+    expect(await call("POST", `/api/bots/${DOG}/computer/join`)).toEqual({ status: 503, body: { error: BOX_FULL_WORDS, code: BOX_FULL } });
+    expect(asked).toBe(4);
   });
 
   it("refuses a join without a signed-in device before opening anything", async () => {
