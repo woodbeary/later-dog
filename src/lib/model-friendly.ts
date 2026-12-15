@@ -31,6 +31,10 @@ export function effortLevelsFor(instance: InstanceInfo | undefined, model: strin
   return modelEffortLevels(instance?.capabilities?.effortLevels ?? [], instance?.models?.options.find((option) => option.id === model));
 }
 
+export function listsEffortOff(instance: InstanceInfo | undefined, model: string): boolean {
+  return instance?.models?.options.find((option) => option.id === model)?.effortLevels?.includes("none") === true;
+}
+
 export function declaredEffort(levels: readonly EffortLevel[], declared?: EffortLevel): EffortLevel | undefined {
   return declared && levels.includes(declared) ? declared : undefined;
 }
@@ -40,9 +44,9 @@ export function recommendedEffort(levels: readonly EffortLevel[], preferred?: Ef
   return levels.includes("medium") ? "medium" : undefined;
 }
 
-export function simpleEffortLevels(levels: readonly EffortLevel[], current: EffortLevel | undefined): EffortLevel[] {
+export function simpleEffortLevels(levels: readonly EffortLevel[], current: EffortLevel | undefined, withOff = false): EffortLevel[] {
   const top: EffortLevel = levels.includes("max") ? "max" : "xhigh";
-  const preferred: EffortLevel[] = ["low", "medium", "high", top, "ultra"];
+  const preferred: EffortLevel[] = [...(withOff ? ["none" as const] : []), "low", "medium", "high", top, "ultra"];
   let shown = preferred.filter((level) => levels.includes(level));
   if (shown.length === 0) shown = levels.slice(0, 4);
   if (current && levels.includes(current) && !shown.includes(current)) {

@@ -22,7 +22,7 @@ import { fastModeFits } from "@/lib/fast-mode";
 import { ACCOUNT_MENU_WIDTH, AccountMenu, type AccountMenuRow } from "./AccountMenu";
 import { modelForAccount } from "./account-switch";
 import { ModelMenu, type ModelMenuGroup } from "./ModelMenu";
-import { declaredEffort, effortLevelsFor, effortName, effortNote, simpleEffortLevels } from "@/lib/model-friendly";
+import { declaredEffort, effortLevelsFor, effortName, effortNote, listsEffortOff, simpleEffortLevels } from "@/lib/model-friendly";
 import { t } from "@/lib/i18n";
 import { modelName } from "../../shared/model-names";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
@@ -776,9 +776,9 @@ export function ModelPicker({
   const activeLevels = effortLevelsFor(active, selection.model);
   const shownEffort = fitEffort(activeLevels, selection.effort)
     ?? declaredEffort(activeLevels, active?.models?.options.find((option) => option.id === selection.model)?.defaultEffort);
-  const shownEffortName = shownEffort ? effortName(shownEffort, active?.driverKind) : undefined;
+  const shownEffortName = shownEffort && shownEffort !== "none" ? effortName(shownEffort, active?.driverKind) : undefined;
   const simpleEffort = activeLevels.length > 0 ? {
-    levels: simpleEffortLevels(activeLevels, shownEffort),
+    levels: simpleEffortLevels(activeLevels, shownEffort, listsEffortOff(active, selection.model)),
     current: shownEffort,
     driverKind: active?.driverKind,
     onPick: (level: EffortLevel) => dispatch({ type: "setModel", botId: bot.id, threadId,

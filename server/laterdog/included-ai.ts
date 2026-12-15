@@ -1,5 +1,7 @@
-import type { ProviderDriver } from "../contracts.ts";
+import type { EffortLevel, ProviderDriver } from "../contracts.ts";
 import { createOpenAIChatRuntime, type ChatServedBy, type ChatServedNote } from "../drivers/openai-chat.ts";
+import { STANDARD_EFFORT_LEVELS } from "../../shared/effort.ts";
+import { FREE_MODEL_EFFORT, STANDING_FREE_MODEL } from "../../shared/free-models.ts";
 import { modelName } from "../../shared/model-names.ts";
 import { modelBackNotice } from "./model-change.ts";
 import { savedTrial } from "./cloud-computers.ts";
@@ -15,7 +17,7 @@ export const INCLUDED_AI_INSTANCES: readonly string[] = [INCLUDED_AI_INSTANCE];
 export const FREE_ACCOUNT_NAME = "later.dog";
 const FALLBACK_URL = "https://cloud.later.dog/v1/ai";
 const INCLUDED_CONTEXT_WINDOW = 100_000;
-export const FREE_MODEL_ID = "kimi-k2.6";
+export const FREE_MODEL_ID = STANDING_FREE_MODEL;
 const FREE_CHOICES = [
   { id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", servedAs: "deepseek-v4.1-flash" },
   { id: "glm-5.3", label: "GLM 5.3", servedAs: "glm-5.3" },
@@ -24,14 +26,14 @@ const FREE_CHOICES = [
 ] as const;
 interface IncludedModels {
   default: string;
-  options: Array<{ id: string; label: string; contextWindow: number }>;
+  options: Array<{ id: string; label: string; contextWindow: number; effortLevels: readonly EffortLevel[]; defaultEffort?: EffortLevel }>;
 }
 export const FREE_GROK_MODEL = "grok-4.3";
 const FREE_MODELS: IncludedModels = {
   default: FREE_MODEL_ID,
   options: [
-    ...FREE_CHOICES.map(({ id, label }) => ({ id, label, contextWindow: INCLUDED_CONTEXT_WINDOW })),
-    { id: FREE_GROK_MODEL, label: "Grok", contextWindow: INCLUDED_CONTEXT_WINDOW },
+    ...FREE_CHOICES.map(({ id, label }) => ({ id, label, contextWindow: INCLUDED_CONTEXT_WINDOW, effortLevels: FREE_MODEL_EFFORT[id].levels, defaultEffort: FREE_MODEL_EFFORT[id].standing })),
+    { id: FREE_GROK_MODEL, label: "Grok", contextWindow: INCLUDED_CONTEXT_WINDOW, effortLevels: [] },
   ],
 };
 const asksGrok = (model: string) => model.toLowerCase().startsWith("grok");
@@ -135,7 +137,8 @@ function includedDriver(driverKind: string, account = trialAi): ProviderDriver<R
         apiKey: () => account()?.token ?? "",
         apiUrl: account()?.api ?? FALLBACK_URL,
         models: () => models,
-        requestBody: (model, messages, stream) => ({ model, messages, stream }),
+        effortLevels: STANDARD_EFFORT_LEVELS,
+        requestBody: (model, messages, stream, effort) => ({ model, messages, stream, ...(effort ? { reasoning_effort: effort } : {}) }),
         httpErrorLabel: displayName,
         errorText: includedAiError,
         limitOf: includedAiLimit,

@@ -616,6 +616,12 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   compacts a chat at 80% of the free models' 100,000-token window, so a chat compacts well before it reaches the cap. The
   reservation keeps the stricter divide-by-3. Output is capped at 32,000 tokens on the Workers AI models, enough to
   write a large file in one step, and at 8,000 tokens on Grok and Claude.
+- Each free model thinks as much as the person chose. `reasoning_effort` on the request is passed on when that model
+  takes the level (`shared/free-models.ts`, checked against Cloudflare's catalog): DeepSeek V4.1 Flash takes `none`,
+  `low`, `high` and `max`, GLM 5.3 `low`, `high` and `max`, GPT-OSS 120B `low`, `medium` and `high`, and Qwen 3.8 27B
+  `none`, `low`, `medium` and `xhigh`. Without one, DeepSeek answers without thinking and the others at their own
+  default (GLM `max`, GPT-OSS `medium`, Qwen `xhigh`); GLM and GPT-OSS cannot stop thinking. Grok answering in their
+  place is never sent the level.
 - Message content is text or inline images: `image_url` parts whose URL is a base64 `data:` URL of a PNG, JPEG, WebP
   or GIF, which is all the desktop sends. Image links (`https://…`), audio, files and other part types get 400
   `invalid_request`, so no model fetches anything the estimate did not count. Every image counts as 2,000 tokens, so
