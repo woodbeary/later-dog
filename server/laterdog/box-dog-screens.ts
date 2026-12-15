@@ -22,6 +22,7 @@ const SEEN_MS = 3_000;
 const FAILURE_MS = 30_000;
 const OPEN_CALL_MS = 180_000;
 const MAX_MESSAGE = 16 * 1024 * 1024;
+const FOCUS_BROWSER = JSON.stringify({ command: "xdotool search --sync --onlyvisible --class chromium windowactivate --sync", timeoutMs: 8_000 });
 const { OPEN, CONNECTING } = WebSocket;
 
 export interface BoxScreenTiming {
@@ -169,6 +170,14 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     return send(`${box.api}/box/desktops/${encodeURIComponent(dog)}`, { method: "POST", headers: { authorization: `Bearer ${box.key}`, accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
   };
 
+  const focusBrowser = async (dog: string): Promise<void> => {
+    try {
+      const box = service();
+      const response = await send(`${box.api}/box/desktops/${encodeURIComponent(dog)}/run`, { method: "POST", headers: { authorization: `Bearer ${box.key}`, accept: "application/json", "content-type": "application/json" }, body: FOCUS_BROWSER, signal: AbortSignal.timeout(CALL_MS) });
+      await response.body?.cancel();
+    } catch {}
+  };
+
   const openDesktop = async (dog: string, name: string): Promise<void> => {
     const until = now() + timing.openMs;
     for (;;) {
@@ -180,6 +189,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       }
       if (response.ok) {
         await response.body?.cancel();
+        void focusBrowser(dog);
         return;
       }
       if (response.status === 429) {

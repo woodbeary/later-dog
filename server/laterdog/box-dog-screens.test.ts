@@ -29,6 +29,7 @@ interface FakeBox {
   startingFor: number;
   openMs: number;
   calls: string[];
+  ran: Array<{ dog: string; command: string }>;
   keys: Set<string>;
   heard: Buffer[];
   viewers: Set<WebSocket>;
@@ -44,7 +45,7 @@ let screens: ReturnType<typeof createBoxDogScreens>;
 const sockets = new Set<WebSocket>();
 
 async function fakeBox(): Promise<FakeBox> {
-  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], keys: new Set(), heard: [], viewers: new Set() };
+  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], ran: [], keys: new Set(), heard: [], viewers: new Set() };
   const viewers = new WebSocketServer({ noServer: true });
   const server = fake.server;
   server.on("request", (req, res) => {
@@ -62,6 +63,17 @@ async function fakeBox(): Promise<FakeBox> {
       if (fake.startingFor > 0) { fake.startingFor -= 1; answer(503, { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } }); return; }
       if (fake.full && !fake.open.has(opens[1]!)) { answer(429, { error: { code: "box_full", message: "The box already shows 6 desktops." } }); return; }
       setTimeout(() => { fake.open.add(opens[1]!); answer(200, { desktop: { dog: opens[1], display: 11 }, profile: "present" }); }, fake.openMs);
+      return;
+    }
+    const runs = /^\/v1\/box\/desktops\/([\w-]+)\/run$/.exec(req.url ?? "");
+    if (req.method === "POST" && runs) {
+      let text = "";
+      req.on("data", (chunk) => { text += chunk; });
+      req.on("end", () => {
+        fake.ran.push({ dog: runs[1]!, command: String((JSON.parse(text) as { command: unknown }).command) });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, exitCode: 0, stdout: "", stderr: "" }));
+      });
       return;
     }
     const shot = /^\/v1\/box\/desktops\/([\w-]+)\/screenshot$/.exec(req.url ?? "");
@@ -222,6 +234,15 @@ describe("a dog whose screen lives on the personal box", () => {
     expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
     expect(opens()).toBe(2);
     expect([...box.keys]).toEqual([`Bearer ${KEY}`]);
+  });
+
+  it("gives a screen it just opened the keyboard, so typing works before any tap, and leaves one already open alone", async () => {
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    await until(() => box.ran.length > 0);
+    expect(box.ran).toEqual([{ dog: DOG, command: "xdotool search --sync --onlyvisible --class chromium windowactivate --sync" }]);
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).status).toBe(200);
+    expect(box.ran).toHaveLength(1);
   });
 
   it("opens it once for several people asking at the same time, and says it is starting meanwhile", async () => {
