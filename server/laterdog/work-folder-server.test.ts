@@ -183,7 +183,7 @@ await import(${JSON.stringify(new URL("../testing/fake-claude-cli.ts", import.me
         throw error;
       }
       expect(statSync(join(dir, "result.txt")).mode & 0o777).toBe(0o640);
-      expect(JSON.parse(readFileSync(dump, "utf8")).cwd).toBe(dir);
+      await expect.poll(() => JSON.parse(readFileSync(dump, "utf8")).cwd, { timeout: 30_000 }).toBe(dir);
       expect(JSON.parse(readFileSync(recordPath, "utf8"))[`${bot.id}/${threadId}`]).toBeUndefined();
       await expect.poll(async () => (await request<{ bots: Bot[] }>("GET", "/api/bots")).bots.find(value => value.id === bot.id)?.tasks.some(value => value.busy), { timeout: 30_000 }).toBe(false);
       await expect.poll(async () => (await request<{ groups: Group[] }>("GET", "/api/bots?messages=0")).groups.find(value => value.id === group.id)?.working, { timeout: 30_000 }).toBe(false);
