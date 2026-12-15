@@ -11,16 +11,31 @@ export const BOX_SCREENS_PATH = "/api/box-screens";
 const LINK = new RegExp(`^${BOX_SCREENS_PATH}/desktop/([\\w-]{1,64})/(\\d{1,12})\\.([A-Za-z0-9_-]{43})/(websockify|status)$`);
 export const BOX_LINK_SECONDS = 30 * 60;
 export const SCREEN_CLOSED = "screen_closed";
+export const BOX_OPENING = "box_opening";
+export const BOX_FULL = "box_full";
 const MAX_LINKS = 64;
 const RECHECK_MS = 5_000;
 const PING_MS = 30_000;
 const CALL_MS = 15_000;
 const SHOT_MS = 30_000;
 const SEEN_MS = 3_000;
+const FAILURE_MS = 30_000;
+const OPEN_CALL_MS = 180_000;
 const MAX_MESSAGE = 16 * 1024 * 1024;
 const { OPEN, CONNECTING } = WebSocket;
 
-export const screenClosedWords = (name: string): string => `${name} isn't using its browser right now. Its screen shows up here as soon as it does.`;
+export interface BoxScreenTiming {
+  waitMs: number;
+  openMs: number;
+  retryMs: number;
+  touchMs: number;
+}
+
+const TIMING: BoxScreenTiming = { waitMs: 45_000, openMs: 120_000, retryMs: 2_000, touchMs: 4 * 60_000 };
+
+export const screenClosedWords = (name: string): string => `${name}'s screen is closed right now.`;
+export const screenOpeningWords = (name: string): string => `${name}'s screen is still opening. It takes a few seconds.`;
+export const boxFullWords = (name: string): string => `The cloud computer already shows as many screens as it can. ${name}'s opens as soon as one of them closes.`;
 const NOT_SET_UP = "later.dog's own cloud computers are not set up on this installation.";
 const BOX_SILENT = "The personal box did not answer. Try again in a moment.";
 const LINK_ENDED = "This screen link ended. Open the screen again from later.dog.";
@@ -35,19 +50,20 @@ export interface BoxDogScreensDeps {
   now?: () => number;
   send?: typeof fetch;
   dial?: (url: string, headers: Record<string, string>) => WebSocket;
+  timing?: Partial<BoxScreenTiming>;
 }
 
 export interface BoxDogStatus {
   configured: true;
   place: "box";
-  box: { boxId: string; state: "running" | "closed"; desktopAvailable: boolean };
+  box: { boxId: string; state: "running" | "starting" | "stopped"; desktopAvailable: boolean };
 }
 
 export interface BoxDogAnswer { status: number; body: Record<string, unknown> }
 
 export type BoxDogOp = "join" | "screenshot" | "provision";
 
-interface BoxLink { dog: string; sessionId: string; expires: number }
+interface BoxLink { dog: string; name: string; sessionId: string; expires: number }
 
 export function boxServiceHere(): BoxService | null {
   const connection = computersConnection();
@@ -83,6 +99,15 @@ function closeQuietly(socket: WebSocket, code: number, reason: string): void {
   } catch {}
 }
 
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function refusalWords(response: Response): Promise<string> {
+  const answer: unknown = await response.json().catch(() => null);
+  const error = answer && typeof answer === "object" ? (answer as { error?: unknown }).error : undefined;
+  const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+  return typeof message === "string" && message ? message : BOX_SILENT;
+}
+
 function desktopsIn(view: unknown): string[] {
   const shards = view && typeof view === "object" ? (view as { shards?: unknown }).shards : undefined;
   if (!Array.isArray(shards)) return [];
@@ -100,6 +125,9 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const links = new Map<string, BoxLink>();
   const sessions = new Set<() => void>();
+  const opening = new Map<string, Promise<void>>();
+  const failures = new Map<string, { at: number; words: string }>();
+  const timing: BoxScreenTiming = { ...TIMING, ...deps.timing };
   let stopped = false;
 
   const service = (): BoxService => {
@@ -136,18 +164,82 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     return (await current.dogs).includes(dog);
   };
 
-  const status = async (dog: string): Promise<BoxDogStatus> => {
-    const open = await desktopOpen(dog);
-    return { configured: true, place: "box", box: { boxId: boxGuestId(dog), state: open ? "running" : "closed", desktopAvailable: open } };
+  const askToOpen = (dog: string, timeoutMs: number): Promise<Response> => {
+    const box = service();
+    return send(`${box.api}/box/desktops/${encodeURIComponent(dog)}`, { method: "POST", headers: { authorization: `Bearer ${box.key}`, accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
   };
 
-  const issue = (dog: string, sessionId: string): { token: string; expires: number } => {
+  const openDesktop = async (dog: string, name: string): Promise<void> => {
+    const until = now() + timing.openMs;
+    for (;;) {
+      let response: Response;
+      try {
+        response = await askToOpen(dog, OPEN_CALL_MS);
+      } catch (error) {
+        throw error instanceof BoxScreenError ? error : new BoxScreenError(BOX_SILENT, 502);
+      }
+      if (response.ok) {
+        await response.body?.cancel();
+        return;
+      }
+      if (response.status === 429) {
+        await response.body?.cancel();
+        throw new BoxScreenError(boxFullWords(name), 503, BOX_FULL);
+      }
+      if (response.status !== 503 || now() >= until) throw new BoxScreenError(await refusalWords(response), 502);
+      await response.body?.cancel();
+      await wait(timing.retryMs);
+    }
+  };
+
+  const openOnce = (dog: string, name: string): Promise<void> => {
+    const already = opening.get(dog);
+    if (already) return already;
+    const running = openDesktop(dog, name)
+      .then(() => { failures.delete(dog); }, (error: unknown) => {
+        failures.set(dog, { at: now(), words: error instanceof BoxScreenError ? error.message : BOX_SILENT });
+        throw error;
+      })
+      .finally(() => { opening.delete(dog); seen = null; });
+    running.catch(() => {});
+    opening.set(dog, running);
+    return running;
+  };
+
+  const ensureOpen = async (dog: string, name: string): Promise<void> => {
+    if (!opening.has(dog) && await desktopOpen(dog, true)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new BoxScreenError(screenOpeningWords(name), 503, BOX_OPENING)), timing.waitMs);
+    });
+    try {
+      await Promise.race([openOnce(dog, name), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const keepOpen = async (dog: string): Promise<void> => {
+    try {
+      const response = await askToOpen(dog, CALL_MS);
+      await response.body?.cancel();
+    } catch {}
+  };
+
+  const status = async (dog: string): Promise<BoxDogStatus> => {
+    const boxId = boxGuestId(dog);
+    if (opening.has(dog)) return { configured: true, place: "box", box: { boxId, state: "starting", desktopAvailable: false } };
+    const open = await desktopOpen(dog);
+    return { configured: true, place: "box", box: { boxId, state: open ? "running" : "stopped", desktopAvailable: open } };
+  };
+
+  const issue = (dog: string, name: string, sessionId: string): { token: string; expires: number } => {
     const at = now();
     for (const [token, link] of links) if (link.expires <= at) links.delete(token);
     while (links.size >= MAX_LINKS) links.delete(links.keys().next().value!);
     const token = randomBytes(32).toString("base64url");
     const expires = at + BOX_LINK_SECONDS * 1000;
-    links.set(token, { dog, sessionId, expires });
+    links.set(token, { dog, name, sessionId, expires });
     return { token, expires };
   };
 
@@ -180,12 +272,14 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const answer = async (op: BoxDogOp, ask: { dog: string; name: string; auth: RequestAuth; req: IncomingMessage }): Promise<BoxDogAnswer> => {
     try {
       if (op === "screenshot") return { status: 200, body: await screenshot(ask.dog, ask.name) };
-      const open = await desktopOpen(ask.dog, true);
-      if (!open) return { status: 409, body: { error: screenClosedWords(ask.name), code: SCREEN_CLOSED } };
-      if (op === "provision") return { status: 200, body: { ready: true, place: "box" } };
+      if (op === "provision") {
+        await ensureOpen(ask.dog, ask.name);
+        return { status: 200, body: { ready: true, place: "box" } };
+      }
       const sessionId = ask.auth.kind === "session" && deps.live(ask.auth.session.id) ? ask.auth.session.id : null;
       if (!sessionId || !isSameOrigin(ask.req)) return { status: 403, body: { error: "Open this screen from the later.dog app." } };
-      const { token, expires } = issue(ask.dog, sessionId);
+      await ensureOpen(ask.dog, ask.name);
+      const { token, expires } = issue(ask.dog, ask.name, sessionId);
       const relative = boxScreenLinkPath(ask.dog, expires, token);
       const origin = requestOrigin(ask.req);
       return { status: 200, body: { joinUrl: origin ? `${origin}${relative}` : relative, state: "running", place: "box" } };
@@ -196,15 +290,8 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   };
 
   const proxy = (viewer: WebSocket, link: BoxLink) => {
-    let box: WebSocket;
-    try {
-      const reach = service();
-      box = dial(`${reach.api.replace(/^http/i, "ws")}/box/desktops/${encodeURIComponent(link.dog)}/viewer`, { authorization: `Bearer ${reach.key}` });
-    } catch {
-      closeQuietly(viewer, 1011, "The personal box is not set up");
-      return;
-    }
     const held: Array<{ data: Buffer; binary: boolean }> = [];
+    let box: WebSocket | null = null;
     let ended = false;
     const end = (code: number, reason: string) => {
       if (ended) return;
@@ -212,33 +299,65 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       clearInterval(recheck);
       sessions.delete(stop);
       closeQuietly(viewer, code, reason);
-      closeQuietly(box, 1000, "done");
+      if (box) closeQuietly(box, 1000, "done");
     };
     const stop = () => end(1001, "later.dog is restarting");
     sessions.add(stop);
+    let touchedAt = now();
     let ticks = 0;
     const recheck = setInterval(() => {
       if (!deps.live(link.sessionId)) { end(4003, "Viewer access ended"); return; }
+      if (now() - touchedAt >= timing.touchMs && box?.readyState === OPEN) {
+        touchedAt = now();
+        void keepOpen(link.dog);
+      }
       if (++ticks % Math.round(PING_MS / RECHECK_MS) !== 0) return;
       if (viewer.readyState === OPEN) viewer.ping();
-      if (box.readyState === OPEN) box.ping();
-    }, RECHECK_MS);
+      if (box?.readyState === OPEN) box.ping();
+    }, Math.min(RECHECK_MS, timing.touchMs));
     recheck.unref();
+    const connect = (mayOpen: boolean) => {
+      let socket: WebSocket;
+      try {
+        const reach = service();
+        socket = dial(`${reach.api.replace(/^http/i, "ws")}/box/desktops/${encodeURIComponent(link.dog)}/viewer`, { authorization: `Bearer ${reach.key}` });
+      } catch {
+        end(1011, "The personal box is not set up");
+        return;
+      }
+      box = socket;
+      let reached = false;
+      socket.on("open", () => {
+        reached = true;
+        touchedAt = now();
+        for (const message of held.splice(0)) socket.send(message.data, { binary: message.binary });
+      });
+      socket.on("message", (data, binary) => {
+        if (viewer.readyState === OPEN) viewer.send(asBuffer(data), { binary });
+      });
+      socket.on("error", () => {
+        if (ended || box !== socket) return;
+        if (reached || !mayOpen) { end(1011, "The personal box did not answer"); return; }
+        box = null;
+        void ensureOpen(link.dog, link.name).then(() => { if (!ended) connect(false); }, () => end(1011, "The screen did not open"));
+      });
+      socket.on("close", () => { if (box === socket) end(1000, "The screen closed"); });
+    };
     viewer.on("message", (data, binary) => {
       const bytes = asBuffer(data);
-      if (box.readyState === OPEN) box.send(bytes, { binary });
-      else if (box.readyState === CONNECTING) held.push({ data: bytes, binary });
+      if (box?.readyState === OPEN) box.send(bytes, { binary });
+      else if (!ended) held.push({ data: bytes, binary });
     });
-    box.on("open", () => {
-      for (const message of held.splice(0)) box.send(message.data, { binary: message.binary });
-    });
-    box.on("message", (data, binary) => {
-      if (viewer.readyState === OPEN) viewer.send(asBuffer(data), { binary });
-    });
-    box.on("error", () => end(1011, "The personal box did not answer"));
-    box.on("close", () => end(1000, "The screen closed"));
     viewer.on("error", () => end(1011, "viewer error"));
     viewer.on("close", () => end(1000, "done"));
+    connect(true);
+  };
+
+  const linkState = async (dog: string): Promise<{ state: string; problem?: string }> => {
+    if (opening.has(dog)) return { state: "starting" };
+    if (await desktopOpen(dog, true)) return { state: "running" };
+    const failed = failures.get(dog);
+    return failed && now() - failed.at < FAILURE_MS ? { state: "error", problem: failed.words } : { state: "sleeping" };
   };
 
   const serveLink = async (req: IncomingMessage, res: ServerResponse, method: string, path: string, json: typeof sendJson): Promise<boolean> => {
@@ -251,7 +370,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     if (!link) { json(res, 404, { error: LINK_ENDED }); return true; }
     if (match[4] === "status") {
       try {
-        json(res, 200, { state: (await desktopOpen(link.dog, true)) ? "running" : "sleeping" });
+        json(res, 200, await linkState(link.dog));
       } catch (error) {
         json(res, error instanceof BoxScreenError ? error.status : 502, { error: error instanceof Error ? error.message : BOX_SILENT });
       }

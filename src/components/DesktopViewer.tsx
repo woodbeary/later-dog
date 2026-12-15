@@ -39,7 +39,7 @@ export function DesktopViewer() {
   const macLink = mac?.link ?? null;
   const macName = mac?.name ?? "";
   const dogScreen = mac?.dog === true;
-  const away = dogScreen ? t("botSettings.computer.idleLine") : t("desktopViewer.macAway");
+  const away = dogScreen ? t("desktopViewer.dogClosedLine") : t("desktopViewer.macAway");
 
   useEffect(() => {
     setClipboard("");
@@ -196,7 +196,7 @@ export function DesktopViewer() {
           {!gone && <span id="status" role="status" className="max-w-full rounded-full border border-hairline bg-panel/95 px-3 py-1.5 text-center text-xs text-ink-secondary shadow-sm">{status}</span>}
         </div>
         {gone && <section aria-labelledby="mac-gone-title" className="absolute inset-x-3 top-1/2 z-20 mx-auto w-[min(340px,calc(100%-24px))] -translate-y-1/2 rounded-2xl border border-hairline bg-panel p-4 shadow-2xl">
-          <h1 id="mac-gone-title" className="font-medium">{dogScreen && gone.words === away ? t("botSettings.computer.idle", { name: macName }) : macName ? t("desktopViewer.macCantReach", { name: macName }) : t("desktopViewer.macCantReachThis")}</h1>
+          <h1 id="mac-gone-title" className="font-medium">{dogScreen && gone.words === away ? t("desktopViewer.dogClosed", { name: macName }) : macName ? t("desktopViewer.macCantReach", { name: macName }) : t("desktopViewer.macCantReachThis")}</h1>
           <p id="status" role="status" className="mt-1 text-xs leading-relaxed text-ink-secondary">{gone.words}</p>
           {!gone.ended && <button id="mac-try-again" type="button" onClick={() => { setClipboard(""); setAttempt(value => value + 1); }} className="mt-3 flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-3 font-medium text-accent-ink transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-focus">{t("desktopViewer.tryAgain")}</button>}
         </section>}
