@@ -1,3 +1,4 @@
+import { FREE_MODEL_EFFORT, STANDING_FREE_MODEL } from "../../../../shared/free-models";
 import type { Refusal } from "./auth";
 
 export const AI_MAX_BODY_BYTES = 1024 * 1024;
@@ -110,10 +111,26 @@ export async function streamedTokens(stream: ReadableStream<Uint8Array>): Promis
 export const outputCapped = (request: ChatRequest, cap: number): ChatRequest =>
   typeof request.max_tokens === "number" && request.max_tokens > cap ? { ...request, max_tokens: cap } : request;
 
-export function workersInput(request: ChatRequest): Record<string, unknown> {
-  const input: Record<string, unknown> = { ...request, chat_template_kwargs: { thinking: false } };
+const QWEN = "qwen3.8-27b";
+const GPT_OSS = "gpt-oss-120b";
+
+export function workersThinking(asked: string, effort: unknown): Record<string, unknown> {
+  const id = choosesWorkersModel(asked) ? asked : STANDING_FREE_MODEL;
+  const offered: readonly string[] = FREE_MODEL_EFFORT[id].levels;
+  if (typeof effort === "string" && effort !== "none" && offered.includes(effort)) return { reasoning_effort: effort };
+  if (id === STANDING_FREE_MODEL) return { chat_template_kwargs: { thinking: false } };
+  return id === QWEN && effort === "none" ? { chat_template_kwargs: { enable_thinking: false } } : {};
+}
+
+const withWrittenContent = (messages: unknown): unknown =>
+  Array.isArray(messages) ? messages.map((message: unknown) => (isRecord(message) && message.content === null ? { ...message, content: "" } : message)) : messages;
+
+export function workersInput(request: ChatRequest, asked = ""): Record<string, unknown> {
+  const input: Record<string, unknown> = { ...request };
   delete input.model;
-  return input;
+  delete input.reasoning_effort;
+  if (asked === GPT_OSS) input.messages = withWrittenContent(request.messages);
+  return { ...input, ...workersThinking(asked, request.reasoning_effort) };
 }
 
 
@@ -333,6 +350,13 @@ export function grokTools(tools: unknown): unknown {
   });
 }
 
+function grokQuery(request: ChatRequest): ChatRequest {
+  const query: ChatRequest = { ...request };
+  delete query.reasoning_effort;
+  if (query.tools !== undefined) query.tools = grokTools(query.tools);
+  return query;
+}
+
 export function grokRequest(asked: ChatRequest, key: string) {
   const request = outputCapped(asked, AI_MAX_OUTPUT_TOKENS);
   return {
@@ -344,21 +368,23 @@ export function grokRequest(asked: ChatRequest, key: string) {
       "cf-aig-collect-log": false,
       "cf-aig-request-timeout": 120_000,
     },
-    query: request.tools === undefined ? request : { ...request, tools: grokTools(request.tools) },
+    query: grokQuery(request),
   };
 }
 
 export type ChatFailure = { failed: string; busy: boolean };
 
-export const WORKERS_CHOICES: Readonly<Record<string, string>> = {
+type WorkersChoice = Exclude<keyof typeof FREE_MODEL_EFFORT, typeof STANDING_FREE_MODEL>;
+
+export const WORKERS_CHOICES: Readonly<Record<WorkersChoice, string>> = {
   "glm-5.3": "@cf/zai-org/glm-5.3",
-  "gpt-oss-120b": "@cf/openai/gpt-oss-120b",
-  "qwen3.8-27b": "@cf/qwen/qwen3.8-27b",
+  [GPT_OSS]: "@cf/openai/gpt-oss-120b",
+  [QWEN]: "@cf/qwen/qwen3.8-27b",
 };
 
-export const choosesWorkersModel = (asked: string) => Object.hasOwn(WORKERS_CHOICES, asked);
+export const choosesWorkersModel = (asked: string): asked is WorkersChoice => Object.hasOwn(WORKERS_CHOICES, asked);
 
-export const workersModelFor = (asked: string, standing: string) => (choosesWorkersModel(asked) ? WORKERS_CHOICES[asked]! : standing);
+export const workersModelFor = (asked: string, standing: string) => (choosesWorkersModel(asked) ? WORKERS_CHOICES[asked] : standing);
 
 export const asksWorkers = (asked: string) => asked.startsWith("kimi") || asked.startsWith("deepseek") || choosesWorkersModel(asked);
 
