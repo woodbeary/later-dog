@@ -5,6 +5,7 @@ export const ROOM_TRIES = 4;
 const JUST_USED_MS = 45_000;
 const VIEW_MS = 15_000;
 const CLOSE_AND_SAVE_MS = 10 * 60_000;
+const SLOW_CLOSE_MS = 15_000;
 
 export interface BoxService { api: string; key: string }
 
@@ -35,14 +36,28 @@ export function openScreensIn(view: unknown): OpenScreen[] {
 
 export const saysBoxFull = (status: number, body: unknown): boolean => status === 429 && record(record(body).error).code === "box_full";
 
-export async function closeBoxScreen(box: BoxService, dog: string, send: typeof fetch = fetch): Promise<boolean> {
+async function openScreens(box: BoxService, send: typeof fetch): Promise<OpenScreen[] | null> {
+  try {
+    const response = await send(`${box.api}/box`, { headers: { authorization: `Bearer ${box.key}`, accept: "application/json" }, signal: AbortSignal.timeout(VIEW_MS) });
+    return response.ok ? openScreensIn(await response.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function closeBoxScreen(box: BoxService, dog: string, send: typeof fetch = fetch, slowMs = SLOW_CLOSE_MS): Promise<boolean> {
+  let status: number;
   try {
     const response = await send(`${box.api}/box/desktops/${encodeURIComponent(dog)}`, { method: "DELETE", headers: { authorization: `Bearer ${box.key}`, accept: "application/json" }, signal: AbortSignal.timeout(CLOSE_AND_SAVE_MS) });
     await response.body?.cancel();
-    return response.ok;
+    status = response.status;
   } catch {
     return false;
   }
+  if (status !== 503) return status === 200;
+  await new Promise((resolve) => setTimeout(resolve, slowMs));
+  const left = await openScreens(box, send);
+  return left !== null && !left.some((screen) => screen.dog === dog);
 }
 
 const RESTING: ReadonlySet<WorkKind> = new Set(["idle", "stopped"]);
@@ -52,7 +67,7 @@ export const atRest = (dog: { work?: WorkState; tasks?: Array<{ work?: WorkState
 
 export interface BoxRoom { make(): Promise<boolean> }
 
-export function createBoxRoom(deps: { inUse(dog: string): boolean; service?: () => BoxService | null; send?: typeof fetch }): BoxRoom {
+export function createBoxRoom(deps: { inUse(dog: string): boolean; service?: () => BoxService | null; send?: typeof fetch; slowMs?: number }): BoxRoom {
   const send = deps.send ?? fetch;
   const closing = new Set<string>();
 
@@ -63,22 +78,15 @@ export function createBoxRoom(deps: { inUse(dog: string): boolean; service?: () 
   return {
     async make() {
       let box: BoxService | null = null;
-      let screens: OpenScreen[] = [];
-      try {
-        box = (deps.service ?? boxServiceHere)();
-        if (!box) return false;
-        const response = await send(`${box.api}/box`, { headers: { authorization: `Bearer ${box.key}`, accept: "application/json" }, signal: AbortSignal.timeout(VIEW_MS) });
-        if (!response.ok) return false;
-        screens = openScreensIn(await response.json());
-      } catch {
-        return false;
-      }
+      try { box = (deps.service ?? boxServiceHere)(); } catch {}
+      const screens = box && await openScreens(box, send);
+      if (!box || !screens) return false;
       if (!screens.some((screen) => screen.crowded)) return true;
       const unused = longestUnused(screens);
       if (!unused) return false;
       closing.add(unused.dog);
       try {
-        return await closeBoxScreen(box, unused.dog, send);
+        return await closeBoxScreen(box, unused.dog, send, deps.slowMs);
       } finally {
         closing.delete(unused.dog);
       }

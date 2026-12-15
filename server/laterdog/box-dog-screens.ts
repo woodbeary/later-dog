@@ -118,7 +118,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const links = new Map<string, BoxLink>();
   const sessions = new Map<() => void, string>();
   const opening = new Map<string, Promise<void>>();
-  const showing = new Map<string, { again: boolean }>();
+  const showing = new Map<string, { again: boolean; done: Promise<void> }>();
   const failures = new Map<string, { at: number; words: string }>();
   const timing: BoxScreenTiming = { ...TIMING, ...deps.timing };
   let stopped = false;
@@ -170,26 +170,33 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     } catch {}
   };
 
-  const showBrowser = async (dog: string): Promise<void> => {
+  const showBrowser = (dog: string): void => {
     const current = showing.get(dog);
     if (current) {
       current.again = true;
       return;
     }
-    const turn = { again: true };
+    const turn = { again: true, done: Promise.resolve() };
+    const look = async (): Promise<void> => {
+      while (turn.again && !stopped && !opening.has(dog)) {
+        turn.again = false;
+        await askForBrowser(dog);
+      }
+    };
+    turn.done = look().finally(() => { showing.delete(dog); });
     showing.set(dog, turn);
-    while (turn.again && !stopped) {
-      turn.again = false;
-      await askForBrowser(dog);
-    }
-    showing.delete(dog);
+  };
+
+  const closeBroken = async (dog: string): Promise<void> => {
+    await showing.get(dog)?.done;
+    await closeBoxScreen(service(), dog, send);
   };
 
   const openDesktop = async (dog: string, broken: boolean): Promise<void> => {
     const until = now() + timing.openMs;
     let roomTries = ROOM_TRIES;
     let replaced = broken;
-    if (broken) await closeBoxScreen(service(), dog, send);
+    if (broken) await closeBroken(dog);
     for (;;) {
       let response: Response;
       try {
@@ -201,7 +208,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       if (response.ok) {
         if (replaced || !openedBroken(answer)) return;
         replaced = true;
-        await closeBoxScreen(service(), dog, send);
+        await closeBroken(dog);
         continue;
       }
       if (saysBoxFull(response.status, answer)) {
@@ -216,23 +223,20 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const openOnce = (dog: string, broken = false): Promise<void> => {
     const already = opening.get(dog);
     if (already) return already;
-    const running = openDesktop(dog, broken)
-      .then(() => {
-        failures.delete(dog);
-        void showBrowser(dog);
-      }, (error: unknown) => {
-        failures.set(dog, { at: now(), words: error instanceof BoxScreenError ? error.message : BOX_SILENT });
-        throw error;
-      })
-      .finally(() => { opening.delete(dog); seen = null; });
-    running.catch(() => {});
+    const running = openDesktop(dog, broken).finally(() => { opening.delete(dog); seen = null; });
+    running.then(() => {
+      failures.delete(dog);
+      showBrowser(dog);
+    }, (error: unknown) => {
+      failures.set(dog, { at: now(), words: error instanceof BoxScreenError ? error.message : BOX_SILENT });
+    });
     opening.set(dog, running);
     return running;
   };
 
   const ensureOpen = async (dog: string, name: string): Promise<void> => {
     if (!opening.has(dog) && await desktopOpen(dog, true)) {
-      void showBrowser(dog);
+      showBrowser(dog);
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -391,7 +395,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       const bytes = asBuffer(data);
       if (pressed(bytes)) {
         clearTimeout(settled);
-        settled = setTimeout(() => void showBrowser(link.dog), timing.settleMs);
+        settled = setTimeout(() => showBrowser(link.dog), timing.settleMs);
         settled.unref();
       }
       if (box?.readyState === OPEN) box.send(bytes, { binary });

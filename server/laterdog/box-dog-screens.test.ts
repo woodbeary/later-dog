@@ -29,6 +29,7 @@ interface FakeBox {
   hangsUp: boolean;
   opensBroken: number;
   closeMs: number;
+  runMs: number;
   failing: boolean;
   asleep: boolean;
   full: boolean;
@@ -52,7 +53,7 @@ let makeRoom: BoxRoom["make"] | undefined;
 const sockets = new Set<WebSocket>();
 
 async function fakeBox(): Promise<FakeBox> {
-  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), broken: new Set(), hangsUp: false, opensBroken: 0, closeMs: 0, failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], ran: [], keys: new Set(), heard: [], viewers: new Set() };
+  const fake: FakeBox = { server: createServer(), port: 0, open: new Set(), broken: new Set(), hangsUp: false, opensBroken: 0, closeMs: 0, runMs: 0, failing: false, asleep: false, full: false, startingFor: 0, openMs: 0, calls: [], ran: [], keys: new Set(), heard: [], viewers: new Set() };
   const viewers = new WebSocketServer({ noServer: true });
   const server = fake.server;
   server.on("request", (req, res) => {
@@ -92,8 +93,11 @@ async function fakeBox(): Promise<FakeBox> {
       req.on("data", (chunk) => { text += chunk; });
       req.on("end", () => {
         fake.ran.push({ dog: runs[1]!, command: String((JSON.parse(text) as { command: unknown }).command) });
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, exitCode: 0, stdout: "", stderr: "" }));
+        setTimeout(() => {
+          fake.calls.push(`RAN ${runs[1]}`);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, exitCode: 0, stdout: "", stderr: "" }));
+        }, fake.runMs);
       });
       return;
     }
@@ -298,7 +302,7 @@ describe("a dog whose screen lives on the personal box", () => {
     box.opensBroken = 1;
     box.closeMs = 60;
     expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
-    expect(box.calls.filter((line) => line.includes(DOG) && !line.endsWith("/run"))).toEqual([
+    expect(box.calls.filter((line) => /^(POST|DELETE|CLOSED) (\/v1\/box\/desktops\/)?[\w-]+$/.test(line))).toEqual([
       `POST /v1/box/desktops/${DOG}`, `DELETE /v1/box/desktops/${DOG}`, `CLOSED ${DOG}`, `POST /v1/box/desktops/${DOG}`,
     ]);
     expect(box.broken.has(DOG)).toBe(false);
@@ -321,6 +325,23 @@ describe("a dog whose screen lives on the personal box", () => {
     const again = await viewer(joinUrl);
     expect(await again.closed).toBe(1011);
     expect(box.calls.filter((line) => line.startsWith("DELETE"))).toHaveLength(2);
+  });
+
+  it("waits for its own browser check before it replaces a screen, and starts none until the new one is open", async () => {
+    box.open.add(DOG);
+    box.broken.add(DOG);
+    box.runMs = 120;
+    box.closeMs = 40;
+    const view = await viewer(String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl));
+    await until(() => view.got.length > 0);
+    await until(() => box.calls.filter((line) => line === `RAN ${DOG}`).length >= 2);
+    const steps = box.calls.filter((line) => line.includes(DOG) && !line.startsWith("UPGRADE"));
+    const running = `POST /v1/box/desktops/${DOG}/run`;
+    const closing = steps.indexOf(`DELETE /v1/box/desktops/${DOG}`);
+    const opened = steps.indexOf(`POST /v1/box/desktops/${DOG}`);
+    expect(steps.slice(0, closing).filter((line) => line === running)).toHaveLength(steps.slice(0, closing).filter((line) => line === `RAN ${DOG}`).length);
+    expect(steps.slice(closing, opened)).toEqual([`DELETE /v1/box/desktops/${DOG}`, `CLOSED ${DOG}`]);
+    expect(steps.slice(opened)).toEqual([`POST /v1/box/desktops/${DOG}`, running, `RAN ${DOG}`]);
   });
 
   it("knows which dogs somebody is watching", async () => {

@@ -7,8 +7,8 @@ const MINUTE = 60_000;
 
 interface Screen { dog: string; idleMs: number }
 
-function box(shards: Screen[][], options: { most?: number; closes?: (dog: string) => Promise<void>; silent?: boolean } = {}) {
-  const { most = 2, closes = async () => {}, silent = false } = options;
+function box(shards: Screen[][], options: { most?: number; closes?: (dog: string) => Promise<void>; silent?: boolean; stopsWaiting?: boolean; keeps?: boolean } = {}) {
+  const { most = 2, closes = async () => {}, silent = false, stopsWaiting = false, keeps = false } = options;
   const calls: string[] = [];
   const send = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -18,16 +18,16 @@ function box(shards: Screen[][], options: { most?: number; closes?: (dog: string
     if (method === "GET") return Response.json({ maxDesktops: most, shards: shards.map((desktops, shard) => ({ shard, status: { box: { maxDesktops: most }, desktops: desktops.map((desktop) => ({ ...desktop, restarts: 0 })) } })) });
     const dog = url.split("/").at(-1)!;
     await closes(dog);
-    for (const desktops of shards) {
+    for (const desktops of keeps ? [] : shards) {
       const at = desktops.findIndex((desktop) => desktop.dog === dog);
       if (at >= 0) desktops.splice(at, 1);
     }
-    return Response.json({ closed: true });
+    return stopsWaiting ? Response.json({ error: { code: "box_starting" } }, { status: 503 }) : Response.json({ closed: true });
   }) as typeof fetch;
   return { calls, send, closed: () => calls.filter((line) => line.startsWith("DELETE ")).map((line) => line.split("/").at(-1)) };
 }
 
-const roomIn = (there: ReturnType<typeof box>, busy: string[] = []) => createBoxRoom({ inUse: (dog) => busy.includes(dog), service: () => BOX, send: there.send });
+const roomIn = (there: ReturnType<typeof box>, busy: string[] = []) => createBoxRoom({ inUse: (dog) => busy.includes(dog), service: () => BOX, send: there.send, slowMs: 30 });
 
 describe("room on a full cloud computer", () => {
   it("comes from the screen nobody has used for the longest", async () => {
@@ -53,6 +53,17 @@ describe("room on a full cloud computer", () => {
     finish();
     await making;
     expect(ready).toBe(true);
+  });
+
+  it("gives a close that outlasts the service's own wait more time, and is there once that screen is off the list", async () => {
+    const screens = () => [[{ dog: "rex", idleMs: 2 * MINUTE }, { dog: "fig", idleMs: 9 * MINUTE }]];
+    const slow = box(screens(), { stopsWaiting: true });
+    const started = Date.now();
+    expect(await roomIn(slow).make()).toBe(true);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+    expect(slow.closed()).toEqual(["fig"]);
+    const stuck = box(screens(), { stopsWaiting: true, keeps: true });
+    expect(await roomIn(stuck).make()).toBe(false);
   });
 
   it("gives two dogs asking at once a place each", async () => {

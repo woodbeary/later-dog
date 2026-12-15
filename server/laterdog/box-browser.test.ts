@@ -10,6 +10,7 @@ const CONTAINER = fileURLToPath(new URL("../../deploy/laterdog/computers/contain
 
 const PROGRAMS = {
   xdotool: `case "$*" in
+    getdisplaygeometry) [ ! -e dark ] ;;
     "search --onlyvisible --class chromium") [ -e visible ] ;;
     "search --onlyvisible --class chromium windowactivate") echo "keyboard" >> log; touch active ;;
     getactivewindow) [ -e active ] ;;
@@ -18,6 +19,7 @@ const PROGRAMS = {
   xprop: `[ -e minimised ] && echo "_NET_CLIENT_LIST(WINDOW): window id # 0x1200004"; true`,
   pgrep: `echo "$*" > asked
   if [ -e quitting ]; then left=$(cat quitting); if [ "$left" -gt 0 ]; then echo $((left - 1)) > quitting; exit 0; fi; rm quitting; fi
+  if [ -e arriving ]; then left=$(cat arriving); if [ "$left" -gt 0 ]; then echo $((left - 1)) > arriving; exit 1; fi; rm arriving; touch process visible active; fi
   [ -e process ]`,
   chromium: `echo "start $*" >> log; touch process visible active`,
   sleep: `/bin/sleep 0.02`,
@@ -26,7 +28,8 @@ const PROGRAMS = {
 let box: string;
 let home: string;
 
-const is = (...states: string[]) => { for (const state of states) writeFileSync(join(box, state), state === "quitting" ? "3" : ""); };
+const LOOKS: Record<string, string> = { quitting: "3", arriving: "2" };
+const is = (...states: string[]) => { for (const state of states) writeFileSync(join(box, state), LOOKS[state] ?? ""); };
 const log = () => existsSync(join(box, "log")) ? readFileSync(join(box, "log"), "utf8").trim().split("\n") : [];
 const show = () => spawnSync("bash", ["-c", SHOW_BROWSER], { cwd: box, env: { PATH: `${join(box, "bin")}:/usr/bin:/bin`, HOME: home, LATERDOG_PAGE_CDP_PORT: "9304" }, encoding: "utf8" });
 
@@ -68,6 +71,18 @@ describe("the browser on a dog's cloud screen", () => {
     const profile = join(box, "dogs", "scout", "chromium");
     expect(log()).toEqual([`start --user-data-dir=${profile} --start-maximized --remote-debugging-port=9304 --remote-debugging-address=127.0.0.1`]);
     expect(readFileSync(join(box, "asked"), "utf8").trim()).toBe(`-f -- --user-data-dir=${profile}`);
+  });
+
+  it("is not started a second time while the box itself is just starting it", () => {
+    is("arriving");
+    expect(show().status).toBe(0);
+    expect(log()).toEqual([]);
+  });
+
+  it("is left to the box on a screen whose display is gone", () => {
+    is("dark");
+    expect(show().status).toBe(1);
+    expect(log()).toEqual([]);
   });
 
   it("opens a window when the browser keeps running without one", () => {
