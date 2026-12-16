@@ -17,6 +17,7 @@ export interface TabKeeperDeps {
   control(botId: string): PersonAtScreen;
   screen?(boxId: string): DogScreen | null;
   gone?(boxId: string): boolean;
+  openScreens?(): Promise<string[]>;
   upkeep?(boxId: string): string | null;
   log?(line: string): void;
   now?(): number;
@@ -50,6 +51,7 @@ export class TabKeeper {
   readonly #stuck = new Map<string, Set<string>>();
   readonly #leaving = new Set<string>();
   #sweeping = false;
+  #lookedAround = false;
 
   constructor(deps: TabKeeperDeps) {
     this.#deps = deps;
@@ -206,9 +208,9 @@ export class TabKeeper {
 
   async tidy(boxId: string, moment: ScreenMoment): Promise<number> {
     if (moment === "left" && !(await this.#leftAlone(boxId))) return 0;
-    const inHand = this.#person(boxId).using;
-    const asked = this.#epochs(boxId);
     const justOpened = moment === "opened";
+    const inHand = !justOpened && this.#person(boxId).using;
+    const asked = this.#epochs(boxId);
     return this.#queue(boxId, async () => {
       if (!(await this.#look(boxId, asked, justOpened)) || inHand) return 0;
       let closed = 0;
@@ -280,6 +282,16 @@ export class TabKeeper {
     } finally {
       this.#sweeping = false;
     }
+    return closed;
+  }
+
+  async lookAround(): Promise<number> {
+    if (this.#lookedAround || !this.#deps.openScreens) return 0;
+    const open = await this.#deps.openScreens().catch(() => null);
+    if (!open || this.#lookedAround) return 0;
+    this.#lookedAround = true;
+    let closed = 0;
+    for (const boxId of open) closed += await this.tidy(boxId, "joined");
     return closed;
   }
 

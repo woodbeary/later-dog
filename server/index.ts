@@ -670,7 +670,7 @@ import { TurnToolkits, connectorAllowKey, connectorSendDecision, toolkitOf } fro
 import { bindThreadLogCapProvider } from "./thread-log-rotation.ts";
 import { CLOUD_NATIVE_LIMITS, limitNativeLog } from "./drivers/native.ts";
 import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, diskUse, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
-import { TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
+import { TAB_FIRST_LOOK_MS, TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
 import { TabKeeper, type ScreenMoment } from "./laterdog/tab-keeper.ts";
 import { boxTabsDog, boxTabsKey, runBesideScreen } from "./laterdog/box-tabs.ts";
 import { computerUpkeepScript } from "./laterdog/computer-upkeep.ts";
@@ -4042,7 +4042,7 @@ const computerControl = new ComputerControl((key, snapshot, ended) => {
       postDesktopPrivateMessage({ type: "laterdog:browser-control", botId, held: true });
     }
     broadcast({ kind: "computer-control", botId, held: snapshot.held, helpReason: snapshot.helpReason });
-    if (ended && boxDogScreens.onBox(botId)) tidyBoxScreen(botId, "left");
+    if (ended && boxDogScreens.onBox(botId)) void tidyBoxScreen(botId, "left");
   }
   const carded = new Set(takeoverWaits.waiting(key).map((wait) => wait.threadId));
   settleTakeoverWaits(key, snapshot);
@@ -24448,6 +24448,7 @@ const cloudTabs = new TabKeeper({
     const dog = boxTabsDog(boxId);
     return dog !== null && !screensOnBox(BOX_SCREENS_FILE, dog);
   },
+  openScreens: async () => readBoxScreens(BOX_SCREENS_FILE).size ? (await boxDogScreens.openNow()).map(boxTabsKey) : [],
   control: (botId) => {
     const snapshot = botComputerControlSnapshot(botId);
     const helpOpen = snapshot.helpReason !== null;
@@ -24458,8 +24459,8 @@ const cloudTabs = new TabKeeper({
   log: (line) => console.log(line),
 });
 
-function tidyBoxScreen(dog: string, moment: ScreenMoment): void {
-  void cloudTabs.tidy(boxTabsKey(dog), moment).catch(() => undefined);
+function tidyBoxScreen(dog: string, moment: ScreenMoment): Promise<number> {
+  return cloudTabs.tidy(boxTabsKey(dog), moment).catch(() => 0);
 }
 
 bus.subscribe((event: RuntimeEvent) => {
@@ -24471,7 +24472,8 @@ bus.subscribe((event: RuntimeEvent) => {
   }, () => undefined);
 });
 
-setInterval(() => { if (Object.keys(cloudTabs.ledger).length) void cloudTabs.sweep(); }, TAB_SWEEP_MS).unref();
+setTimeout(() => void cloudTabs.lookAround(), TAB_FIRST_LOOK_MS).unref();
+setInterval(() => void cloudTabs.lookAround().then(() => Object.keys(cloudTabs.ledger).length ? cloudTabs.sweep() : 0), TAB_SWEEP_MS).unref();
 
 function homeSpaceState() {
   const space = CLOUD_HOME ? homeSpace() : null;

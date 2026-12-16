@@ -7,6 +7,7 @@ export const CLOUD_TABS_CDP_PORT = 9339;
 export const TAB_IDLE_HOURS = 6;
 export const TAB_UNUSED_DAYS = 7;
 export const TAB_SWEEP_MS = 5 * 60 * 1000;
+export const TAB_FIRST_LOOK_MS = 20 * 1000;
 export const MAX_TABS_PER_COMPUTER = 4;
 export const MAX_KEPT_TABS = 8;
 export const TABS_MARKER = "<<laterdog-tabs>>";

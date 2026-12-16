@@ -51,6 +51,7 @@ let port: number;
 let screens: ReturnType<typeof createBoxDogScreens>;
 let makeRoom: BoxRoom["make"] | undefined;
 let tidied: string[];
+let tidyGate: Promise<void> | undefined;
 const sockets = new Set<WebSocket>();
 
 async function fakeBox(): Promise<FakeBox> {
@@ -187,7 +188,10 @@ async function startApp(timing: Partial<BoxScreenTiming> = {}): Promise<void> {
     service: () => ({ api: `http://127.0.0.1:${box.port}/v1`, key: KEY }),
     timing: { waitMs: 3_000, openMs: 3_000, retryMs: 10, settleMs: 10, ...timing },
     room: { make: async () => makeRoom ? makeRoom() : false },
-    tidy: (dog, moment) => { tidied.push(`${dog} ${moment} after ${box.calls.filter((line) => line === `RAN ${dog}`).length}`); },
+    tidy: async (dog, moment) => {
+      await tidyGate;
+      tidied.push(`${dog} ${moment} after ${box.calls.filter((line) => line === `RAN ${dog}`).length}`);
+    },
   });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url!, "http://localhost");
@@ -216,6 +220,7 @@ beforeEach(async () => {
   box = await fakeBox();
   makeRoom = undefined;
   tidied = [];
+  tidyGate = undefined;
   await startApp();
 });
 
@@ -461,6 +466,35 @@ describe("a dog whose screen lives on the personal box", () => {
   it("hands back a picture of the open desktop", async () => {
     box.open.add(DOG);
     expect(await call("POST", `/api/bots/${DOG}/computer/screenshot`)).toEqual({ status: 200, body: { png: PICTURE.toString("base64"), format: "png" } });
+  });
+
+  it("takes the picture of a screen that just opened once its tabs are tidied, and does not wait for ever", async () => {
+    await stopApp();
+    await startApp({ tidyMs: 400 });
+    const pictures = () => box.calls.filter((line) => line.endsWith("/screenshot")).length;
+    let tidy = () => {};
+    tidyGate = new Promise((resolve) => { tidy = resolve; });
+    expect((await call("POST", `/api/bots/${DOG}/computer/provision`)).body).toEqual({ ready: true, place: "box" });
+    const picture = call("POST", `/api/bots/${DOG}/computer/screenshot`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(pictures()).toBe(0);
+    tidy();
+    expect((await picture).status).toBe(200);
+    expect(tidied).toHaveLength(1);
+    expect(pictures()).toBe(1);
+
+    tidyGate = new Promise(() => {});
+    await call("POST", `/api/bots/${DOG}/computer/join`);
+    const asked = Date.now();
+    expect((await call("POST", `/api/bots/${DOG}/computer/screenshot`)).status).toBe(200);
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(350);
+    expect(tidied).toHaveLength(1);
+  });
+
+  it("knows which of its dogs' screens are open right now", async () => {
+    box.open.add(DOG);
+    box.open.add("bbbc74dc-af4a-4d39-b438-75c65ad534bc");
+    expect(await screens.openNow()).toEqual([DOG]);
   });
 
   it("ends the live screen when the dog's desktop closes, says it is asleep, and opens it again for whoever comes back", async () => {

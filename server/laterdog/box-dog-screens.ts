@@ -36,9 +36,10 @@ export interface BoxScreenTiming {
   retryMs: number;
   touchMs: number;
   settleMs: number;
+  tidyMs: number;
 }
 
-const TIMING: BoxScreenTiming = { waitMs: 45_000, openMs: 120_000, retryMs: 2_000, touchMs: 4 * 60_000, settleMs: 1_000 };
+const TIMING: BoxScreenTiming = { waitMs: 45_000, openMs: 120_000, retryMs: 2_000, touchMs: 4 * 60_000, settleMs: 1_000, tidyMs: 5_000 };
 
 export const screenClosedWords = (name: string): string => `${name}'s screen is closed right now.`;
 export const screenOpeningWords = (name: string): string => `${name}'s screen is still opening. It takes a few seconds.`;
@@ -57,7 +58,7 @@ export interface BoxDogScreensDeps {
   dial?: (url: string, headers: Record<string, string>) => WebSocket;
   timing?: Partial<BoxScreenTiming>;
   room?: BoxRoom;
-  tidy?(dog: string, moment: ScreenMoment): void;
+  tidy?(dog: string, moment: ScreenMoment): Promise<unknown>;
 }
 
 export interface BoxDogStatus {
@@ -123,6 +124,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const presses = new Map<string, number>();
   const opening = new Map<string, Promise<void>>();
   const showing = new Map<string, { again: boolean; done: Promise<void> }>();
+  const tidying = new Map<string, Promise<void>>();
   const failures = new Map<string, { at: number; words: string }>();
   const timing: BoxScreenTiming = { ...TIMING, ...deps.timing };
   const pressesFrom = now();
@@ -192,9 +194,15 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     showing.set(dog, turn);
   };
 
+  const tidy = async (dog: string, moment: ScreenMoment): Promise<void> => {
+    if (!stopped) await deps.tidy?.(dog, moment).catch(() => undefined);
+  };
+
   const showTo = (dog: string, moment: ScreenMoment): void => {
     showBrowser(dog);
-    void showing.get(dog)?.done.then(() => { if (!stopped) deps.tidy?.(dog, moment); });
+    const shown = showing.get(dog)?.done ?? Promise.resolve();
+    const tidied = shown.then(() => tidy(dog, moment)).finally(() => { if (tidying.get(dog) === tidied) tidying.delete(dog); });
+    tidying.set(dog, tidied);
   };
 
   const closeBroken = async (dog: string): Promise<void> => {
@@ -300,6 +308,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
 
   const screenshot = async (dog: string, name: string): Promise<{ png: string; format: "png" }> => {
     const box = service();
+    if (tidying.has(dog)) await Promise.race([tidying.get(dog), wait(timing.tidyMs)]);
     let response: Response;
     try {
       response = await send(`${box.api}/box/desktops/${encodeURIComponent(dog)}/screenshot`, { headers: { authorization: `Bearer ${box.key}` }, signal: AbortSignal.timeout(SHOT_MS) });
@@ -349,7 +358,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       sessions.delete(stop);
       closeQuietly(viewer, code, reason);
       if (box) closeQuietly(box, 1000, "done");
-      if (viewing.used && !stopped) deps.tidy?.(link.dog, "left");
+      if (viewing.used) void tidy(link.dog, "left");
     };
     const stop = () => end(1001, "later.dog is restarting");
     sessions.set(stop, viewing);
@@ -468,6 +477,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
 
   return {
     onBox: (dog: string) => deps.cloudHome && deps.onBox(dog),
+    openNow: async (): Promise<string[]> => (await openDesktops()).map((screen) => screen.dog).filter(deps.onBox),
     watching: (dog: string) => [...sessions.values()].some((viewing) => viewing.dog === dog),
     using: (dog: string) => [...sessions.values()].some((viewing) => viewing.dog === dog && viewing.used),
     presses: (dog: string) => pressesFrom + (presses.get(dog) ?? 0),

@@ -316,6 +316,7 @@ describe("a dog's own screen on the shared cloud computer", () => {
   it("clears the pile for somebody who is already pressing by the time it looks, and never the tab they switch to", async () => {
     const { keeper, computer, press } = shared();
     pileUp(computer, 5);
+    press();
     const tidying = keeper.tidy(SCREEN, "opened");
     press();
     computer.beforeClosing = () => { const picked = computer.tabs[3]!; computer.navigate(picked.id, picked.url); computer.beforeClosing = undefined; };
@@ -533,6 +534,20 @@ describe("a dog's own screen on the shared cloud computer", () => {
     state.later = 8 * DAY;
     expect(await keeper.sweep()).toBe(2);
     expect(urls(computer)).toEqual(["https://dog.test/"]);
+  });
+
+  it("looks over every screen that is open when the server starts, once it can reach them, and never again", async () => {
+    let reachable = false;
+    let asked = 0;
+    const { keeper, computer } = shared({ openScreens: async () => { asked += 1; if (!reachable) throw new Error("The personal box did not answer."); return [SCREEN]; } });
+    pileUp(computer, 12);
+    expect(await keeper.lookAround()).toBe(0);
+    expect(computer.tabs).toHaveLength(13);
+    reachable = true;
+    expect(await keeper.lookAround()).toBe(12);
+    expect(urls(computer)).toEqual(["http://127.0.0.1:8800/12.jpg"]);
+    expect(await keeper.lookAround()).toBe(0);
+    expect(asked).toBe(2);
   });
 
   it("forgets a dog that left the shared computer", async () => {
