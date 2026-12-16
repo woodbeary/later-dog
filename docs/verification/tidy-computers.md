@@ -89,6 +89,35 @@ The image change, checked on the same Chromium by putting the same policy in its
 it: `chrome://policy` showed `DiskCacheSize 104857600`, Machine, Mandatory, Status OK (without it: Not set). The
 check's policy file was removed afterwards.
 
+### A dog's screen on the shared computer
+
+Live, on 2026-12-15, test home `test-prove1`, a dog of its own (`Tabs test`, a free model) whose screen is on that
+home's shared computer (13.26 GB for all its dogs). The pages were local ones with large pictures. "Without" is the
+release before this change; "with" is this branch on the same home. "Chromium" is the proportional memory (`Pss`) of
+all its processes. A person is a script that joins the screen as the phone does and sends real key and mouse presses.
+
+| Step | Code | Tabs | Chromium processes | Chromium memory |
+| --- | --- | ---: | ---: | ---: |
+| a real turn with 6 × `open_url`, after it ended | without | 6 | not measured | not measured |
+| 73 tabs, all loaded | without | 73 | 86 | 3,585 MB |
+| that screen closed, opened again, 60 s later | without | 73 | 32 | 1,098 MB |
+| 73 tabs, all loaded (opened by a script) | with | 73 | 84 | 3,133 MB |
+| that screen closed, opened by a person, 60 s later | with | 1 | 12 | 480 MB |
+| the same, with a press the moment it opened | with | 1 | 12 | 481 MB |
+| a real turn with 6 × `open_url`, during and after | with | 1 | not measured | not measured |
+| a real turn with 7 × `new_tab`, one kept, after it ended | with | 2 | not measured | not measured |
+
+- The 73 tabs were down to one 1.0 s after the person's first picture.
+- During the turn with seven new tabs there were at most four, and a fifth for under a second while a new one opened.
+- A tab the person opened by hand stayed while they were there, after they left, and after the screen closed and opened
+  again. The dog's leftover tab closed within 14 s of their leaving. The same held through the Mac app's calls (take
+  control, join, release).
+- A turn that ended while the person was using the screen closed nothing until they left.
+- Five tabs opened by a command of the dog's own closed when its turn ended, except the one on screen, and the screen's
+  idle time kept counting through it.
+- The server was restarted over an open screen with 40 tabs nobody had listed: 38 closed 16 s after it was up.
+- In the app's Computer tab, waking that screen with 60 old tabs showed a picture with only what stays.
+
 ## Not proven
 
 - A real dog's turn on a live home running this code. The live check ran this change's commands through the owner
