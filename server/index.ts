@@ -12682,6 +12682,7 @@ const boxDogScreens = createBoxDogScreens({
   live: (id) => sessions.isLive(id),
   room: boxRoom,
   tidy: (dog, moment) => tidyBoxScreen(dog, moment),
+  pressed: (dog) => cloudTabs.pressed(boxTabsKey(dog)),
 });
 const computerScreens = createComputerScreens({
   cloudHome: Boolean(CLOUD_HOME),

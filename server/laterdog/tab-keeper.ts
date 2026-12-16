@@ -27,6 +27,7 @@ export interface TabKeeperDeps {
 }
 
 type Epochs = Record<string, number>;
+interface Asked { epochs: Epochs; pressed: boolean }
 
 const SETTLE_MS = 60_000;
 const SETTLE_POLL_MS = 250;
@@ -80,16 +81,24 @@ export class TabKeeper {
     return person.held || person.using;
   }
 
+  #ask(boxId: string, also?: Owner): Asked {
+    return { epochs: this.#epochs(boxId, also), pressed: this.ledger[boxId]?.pressed === true };
+  }
+
   #epochs(boxId: string, also?: Owner): Epochs {
     return Object.fromEntries(this.#bots(boxId, also).map((botId) => [botId, this.#deps.control(botId).epoch]));
   }
 
-  #record(boxId: string, owner: Owner | null, after: readonly Target[], options: RecordOptions = {}, asked: Epochs = this.#epochs(boxId, owner ?? undefined)): void {
-    recordTabs(this.ledger, boxId, owner, after, this.#now(), { ...options, person: options.person ?? epochsDiffer(this.ledger[boxId]?.control, asked) });
-    this.ledger[boxId]!.control = asked;
+  #record(boxId: string, owner: Owner | null, after: readonly Target[], options: RecordOptions = {}, asked: Asked = this.#ask(boxId, owner ?? undefined)): void {
+    const shared = this.#screen(boxId) !== null;
+    const person = options.person ?? (shared ? asked.pressed : epochsDiffer(this.ledger[boxId]?.control, asked.epochs));
+    recordTabs(this.ledger, boxId, owner, after, this.#now(), { ...options, person });
+    const box = this.ledger[boxId]!;
+    if (!shared) box.control = asked.epochs;
+    else if (!this.#personThere(boxId) && !epochsDiffer(asked.epochs, this.#epochs(boxId))) delete box.pressed;
   }
 
-  async #look(boxId: string, asked: Epochs, justOpened = false): Promise<boolean> {
+  async #look(boxId: string, asked: Asked, justOpened = false): Promise<boolean> {
     const listed = await this.#deps.run(boxId, listTabsScript).catch(() => null);
     if (!listed?.ok) return false;
     const targets = parseTargets(listed.stdout);
@@ -115,6 +124,13 @@ export class TabKeeper {
     return next;
   }
 
+  pressed(boxId: string): void {
+    const box = (this.ledger[boxId] ??= { tabs: {}, users: {} });
+    if (box.pressed) return;
+    box.pressed = true;
+    this.#save();
+  }
+
   used(owner: Owner, boxId: string): void {
     const boxes = this.#touched.get(owner.threadId) ?? new Map<string, Owner>();
     boxes.set(boxId, owner);
@@ -123,7 +139,7 @@ export class TabKeeper {
 
   watch(owner: Owner, boxId: string, tool?: string): TabWatch {
     if (tool === undefined || TURN_TIDY_TOOLS.has(tool)) this.used(owner, boxId);
-    const asked = this.#epochs(boxId, owner);
+    const asked = this.#ask(boxId, owner);
     return {
       choose: () => tabToReuse(this.ledger[boxId], owner, this.#deps.thread, this.#person(boxId, owner).using),
       seen: ({ before, after }, opened) => {
@@ -132,7 +148,7 @@ export class TabKeeper {
           this.#save();
           return [];
         }
-        const personMeanwhile = this.#screen(boxId) !== null && epochsDiffer(asked, this.#epochs(boxId, owner));
+        const personMeanwhile = this.#screen(boxId) !== null && epochsDiffer(asked.epochs, this.#epochs(boxId, owner));
         this.#record(boxId, owner, after, { before, opened, personMeanwhile }, asked);
         this.#stuck.delete(boxId);
         this.#save();
@@ -178,7 +194,7 @@ export class TabKeeper {
   async #afterTurn(boxId: string, owner: Owner): Promise<AfterTurn | null> {
     if (this.#deps.thread(owner.botId, owner.threadId).busy || this.#personThere(boxId, owner)) return null;
     const upkeep = this.#deps.upkeep?.(boxId) ?? null;
-    const asked = this.#epochs(boxId, owner);
+    const asked = this.#ask(boxId, owner);
     const command = upkeep ? `${listTabsScript}; printf '\\n%s\\n' '${UPKEEP_REPORT}-start'\n${upkeep}` : listTabsScript;
     const listed = await this.#deps.run(boxId, command).catch(() => null);
     if (!listed || (!listed.ok && !listed.stdout.trim())) return null;
@@ -210,7 +226,7 @@ export class TabKeeper {
     if (moment === "left" && !(await this.#leftAlone(boxId))) return 0;
     const justOpened = moment === "opened";
     const inHand = !justOpened && this.#person(boxId).using;
-    const asked = this.#epochs(boxId);
+    const asked = this.#ask(boxId);
     return this.#queue(boxId, async () => {
       if (!(await this.#look(boxId, asked, justOpened)) || inHand) return 0;
       let closed = 0;
@@ -234,7 +250,7 @@ export class TabKeeper {
   }
 
   async #close(boxId: string, ids: string[]): Promise<number> {
-    const asked = this.#epochs(boxId);
+    const asked = this.#ask(boxId);
     const result = await this.#deps.run(boxId, this.#screen(boxId) ? closeAroundFrontScript(ids) : closeTabsScript(ids)).catch(() => null);
     if (!result?.ok) {
       this.#save();
@@ -297,7 +313,7 @@ export class TabKeeper {
 
   async #sweepScreen(boxId: string): Promise<number> {
     const due = () => this.#personThere(boxId) ? [] : this.#leftBehind(boxId).filter((id) => !this.#stuck.get(boxId)?.has(id));
-    if (!due().length || !(await this.#look(boxId, this.#epochs(boxId)))) return 0;
+    if (!due().length || !(await this.#look(boxId, this.#ask(boxId)))) return 0;
     const doomed = due();
     const shut = doomed.length ? await this.#close(boxId, doomed) : 0;
     if (shut) this.#deps.log?.(`[tabs] closed ${shut} tab(s) left behind on cloud computer ${boxId} (sweep)`);

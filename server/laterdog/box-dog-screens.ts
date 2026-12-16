@@ -59,6 +59,7 @@ export interface BoxDogScreensDeps {
   timing?: Partial<BoxScreenTiming>;
   room?: BoxRoom;
   tidy?(dog: string, moment: ScreenMoment): Promise<unknown>;
+  pressed?(dog: string): void;
 }
 
 export interface BoxDogStatus {
@@ -127,7 +128,6 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const tidying = new Map<string, Promise<void>>();
   const failures = new Map<string, { at: number; words: string }>();
   const timing: BoxScreenTiming = { ...TIMING, ...deps.timing };
-  const pressesFrom = now();
   let stopped = false;
 
   const service = (): BoxService => {
@@ -417,6 +417,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       if (pressed(bytes)) {
         viewing.used = true;
         presses.set(link.dog, (presses.get(link.dog) ?? 0) + 1);
+        deps.pressed?.(link.dog);
         clearTimeout(settled);
         settled = setTimeout(() => showBrowser(link.dog), timing.settleMs);
         settled.unref();
@@ -480,7 +481,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     openNow: async (): Promise<string[]> => (await openDesktops()).map((screen) => screen.dog).filter(deps.onBox),
     watching: (dog: string) => [...sessions.values()].some((viewing) => viewing.dog === dog),
     using: (dog: string) => [...sessions.values()].some((viewing) => viewing.dog === dog && viewing.used),
-    presses: (dog: string) => pressesFrom + (presses.get(dog) ?? 0),
+    presses: (dog: string) => presses.get(dog) ?? 0,
     isOpen: (dog: string) => desktopOpen(dog, true),
     status,
     answer,

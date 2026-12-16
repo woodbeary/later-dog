@@ -29,6 +29,7 @@ export interface BoxTabs {
   users: Record<string, Owner>;
   focused?: string;
   control?: Record<string, number>;
+  pressed?: true;
   browserDown?: true;
 }
 export type TabLedger = Record<string, BoxTabs>;

@@ -297,7 +297,7 @@ describe("a dog's own screen on the shared cloud computer", () => {
       computer.navigate(target, url);
       return target;
     });
-    const press = () => { person.using = true; person.epoch += 1; };
+    const press = () => { person.using = true; person.epoch += 1; keeper.pressed(SCREEN); };
     const leave = () => { person.using = false; return keeper.tidy(SCREEN, "left"); };
     return { ...made, person, state, turn, ends, call, openShared, press, leave };
   }
@@ -435,19 +435,47 @@ describe("a dog's own screen on the shared cloud computer", () => {
     expect(urls(computer)).toEqual(["https://dog.test/", "https://bank.test/", "https://kept.test/"]);
   });
 
-  it("counts a tab opened just before the server restarted as the person's, so it is never lost", async () => {
+  const restart = (computer: Computer) => new TabKeeper({
+    file: join(dirs.at(-1)!, "cloud-tabs.json"), run: (_boxId, command) => computer.run(command), leaveMs: 0,
+    control: () => ({ held: false, using: false, epoch: 0 }), screen: () => ({ dog: "dog", working: false }), openScreens: async () => [SCREEN], now: () => 1_001 * HOUR,
+    thread: (): ThreadState => ({ exists: true, busy: false, closed: false, lastActiveAt: null }),
+  });
+
+  it("counts a tab the person opened just before the server restarted as theirs, so it is never lost", async () => {
     const { keeper, computer, press } = shared();
     await keeper.tidy(SCREEN, "joined");
     press();
     computer.open("https://bank.test/");
     computer.open("https://mail.test/");
-    const restarted = new TabKeeper({
-      file: join(dirs.at(-1)!, "cloud-tabs.json"), run: (_boxId, command) => computer.run(command), leaveMs: 0,
-      control: () => ({ held: false, using: false, epoch: 5_000 }), screen: () => ({ dog: "dog", working: false }),
-      thread: (): ThreadState => ({ exists: true, busy: false, closed: false, lastActiveAt: null }),
-    });
-    expect(await restarted.tidy(SCREEN, "joined")).toBe(1);
+    const restarted = restart(computer);
+    expect(await restarted.lookAround()).toBe(1);
     expect(urls(computer)).toEqual(["https://mail.test/", "https://bank.test/"]);
+    computer.open("https://left.test/1");
+    computer.open("https://left.test/2");
+    expect(await restarted.tidy(SCREEN, "joined")).toBe(1);
+    expect(urls(computer)).toEqual(["https://left.test/2", "https://mail.test/", "https://bank.test/"]);
+  });
+
+  it("does not take tabs nobody listed for the person's just because the server restarted", async () => {
+    const { keeper, computer, press, leave } = shared();
+    await keeper.tidy(SCREEN, "joined");
+    press();
+    computer.open("https://bank.test/");
+    await leave();
+    pileUp(computer, 30);
+    expect(await restart(computer).lookAround()).toBe(29);
+    expect(urls(computer)).toEqual(["http://127.0.0.1:8800/30.jpg", "https://bank.test/"]);
+  });
+
+  it("gives the person every tab that shows up while they are still there, however long after their last press", async () => {
+    const { keeper, computer, press, leave } = shared();
+    press();
+    await keeper.tidy(SCREEN, "joined");
+    await keeper.tidy(SCREEN, "joined");
+    computer.open("https://slow-popup.test/");
+    computer.open("https://mine.test/");
+    expect(await leave()).toBe(0);
+    expect(urls(computer)).toEqual(["https://mine.test/", "https://slow-popup.test/", "about:blank"]);
   });
 
   it("never takes what an old browser brings back for the person's, even after the server restarted", async () => {
@@ -455,7 +483,7 @@ describe("a dog's own screen on the shared cloud computer", () => {
     turn(A);
     call(A, () => computer.open("https://dog.test/start"));
     await ends(A);
-    person.epoch = 5_000;
+    person.epoch = 0;
     computer.tabs = [{ id: "NEWID0001", url: "https://dog.test/moved-on" }, { id: "NEWID0002", url: "https://left.test/" }];
     expect(await keeper.tidy(SCREEN, "opened")).toBe(1);
     turn(B);
