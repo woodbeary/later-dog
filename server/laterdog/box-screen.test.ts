@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { AppConfig } from "../config.ts";
 import { cloudComputerRpc } from "../cloud-computer-tools.ts";
+import type { TabWatch } from "./tab-keeper.ts";
 import { boxScreenExec, readBoxPlaces, readBoxScreens, screensOnBox, setBoxScreen, setBoxWork, workOnBoxIn } from "./box-screen.ts";
 
 const scratch: string[] = [];
@@ -111,6 +112,30 @@ it("sends the screen tools and commands of a dog whose commands are on the box t
   expect(commands).toHaveLength(2);
   expect(commands[1]).toContain("ls");
   expect(folderAsked).toBe(false);
+});
+
+it("keeps the tabs of a dog on the box as tidy as those of a dog with its own computer", async () => {
+  const commands: string[] = [];
+  const after = JSON.stringify([{ id: "MINE0001", type: "page", url: "https://shop.test/" }, { id: "OLDTAB01", type: "page", url: "https://old.test/" }]);
+  const answer = JSON.stringify({ ok: true, text: "Page: Shop (https://shop.test/)", tab: "MINE0001", opened: false });
+  const screen = async (command: string) => {
+    commands.push(command);
+    return { ok: true, exitCode: 0, stdout: command.includes("/json/close/") ? "[]" : `[]\n<<laterdog-tabs-before>>\n${answer}\n<<laterdog-tabs>>\n${after}`, stderr: "" };
+  };
+  const watched: string[] = [];
+  const recorded: unknown[] = [];
+  const tabs = (boxId: string, tool: string, onScreen: boolean): TabWatch => {
+    watched.push(`${boxId} ${tool} ${onScreen ? "on the box" : "elsewhere"}`);
+    return { choose: () => ({ target: "MINE0001", avoid: [] }), seen: (listing, opened) => { recorded.push(listing.after?.length, opened); return ["OLDTAB01"]; }, closed: (left) => { recorded.push(left); } };
+  };
+  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: false }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen, screenCommands: true, tabs };
+  const opened = await cloudComputerRpc({ method: "tools/call", params: { name: "open_url", arguments: { url: "https://shop.test/" } } }, deps);
+  expect(opened).toEqual({ content: [{ type: "text", text: "Page: Shop (https://shop.test/). Opened in your tab; take a screenshot to see it before acting." }] });
+  expect(recorded).toEqual([2, { id: "MINE0001", keep: false }, []]);
+  expect(commands).toHaveLength(2);
+  expect(commands[1]).toContain("/json/close/OLDTAB01");
+  await cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "ls" } } }, deps);
+  expect(watched).toEqual(["personal-box open_url on the box", "personal-box exec on the box"]);
 });
 
 it("runs exec on the dog's own computer while only its browser is on the box", async () => {

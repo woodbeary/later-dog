@@ -227,7 +227,7 @@ export async function cloudComputerRpc(
     assertActive(): void;
     signal: AbortSignal;
     secureForms?: SecureFormDesk;
-    tabs?: (boxId: string, tool: string) => TabWatch;
+    tabs?: (boxId: string, tool: string, onScreen: boolean) => TabWatch;
     vault?: VaultItems;
     workingFolder?(boxId: string): Promise<{ cwd: string; save(): Promise<void> }>;
     attachments?(boxId: string, command: string): Promise<string>;
@@ -294,7 +294,7 @@ export async function cloudComputerRpc(
     const proxy = deps.egress && usesEgressProxy(params.name as string, Boolean(onScreen)) ? await deps.egress(boxId).catch(() => undefined) : undefined;
     if (proxy) deps.assertActive();
     const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
-      onScreen ? undefined : deps.tabs?.(boxId, params.name as string), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy);
+      deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy);
     deps.assertActive();
     return result;
   } finally {

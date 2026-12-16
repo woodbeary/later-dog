@@ -61,7 +61,7 @@ function tabInput(choice: TabChoice | undefined, fresh: boolean): Record<string,
   return {
     ...(choice?.target ? { target: choice.target } : {}),
     ...(choice?.avoid.length ? { avoid: choice.avoid } : {}),
-    ...(fresh ? { fresh: true } : {}),
+    ...(fresh || choice?.fresh ? { fresh: true } : {}),
   };
 }
 
