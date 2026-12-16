@@ -7,6 +7,7 @@ import type { PendingUpgrade, UpgradeOwner } from "../routes/upgrades.ts";
 import { SHOW_BROWSER, SHOW_BROWSER_MS } from "./box-browser.ts";
 import { boxGuestId } from "./box-machine.ts";
 import { boxServiceHere, closeBoxScreen, openedBroken, openScreensIn, ROOM_TRIES, saysBoxFull, type BoxRoom, type BoxService, type OpenScreen } from "./box-room.ts";
+import type { ScreenMoment } from "./tab-keeper.ts";
 
 export const BOX_SCREENS_PATH = "/api/box-screens";
 const LINK = new RegExp(`^${BOX_SCREENS_PATH}/desktop/([\\w-]{1,64})/(\\d{1,12})\\.([A-Za-z0-9_-]{43})/(websockify|status)$`);
@@ -56,6 +57,7 @@ export interface BoxDogScreensDeps {
   dial?: (url: string, headers: Record<string, string>) => WebSocket;
   timing?: Partial<BoxScreenTiming>;
   room?: BoxRoom;
+  tidy?(dog: string, moment: ScreenMoment): void;
 }
 
 export interface BoxDogStatus {
@@ -69,6 +71,7 @@ export interface BoxDogAnswer { status: number; body: Record<string, unknown> }
 export type BoxDogOp = "join" | "screenshot" | "provision";
 
 interface BoxLink { dog: string; name: string; sessionId: string; expires: number }
+interface Viewing { dog: string; used: boolean }
 
 export function boxScreenLinkPath(dog: string, expires: number, token: string): string {
   return `${BOX_SCREENS_PATH}/desktop/${dog}/${Math.floor(expires / 1000)}.${token}/`;
@@ -116,11 +119,13 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
   const pending = new Map<IncomingMessage, PendingUpgrade>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false });
   const links = new Map<string, BoxLink>();
-  const sessions = new Map<() => void, string>();
+  const sessions = new Map<() => void, Viewing>();
+  const presses = new Map<string, number>();
   const opening = new Map<string, Promise<void>>();
   const showing = new Map<string, { again: boolean; done: Promise<void> }>();
   const failures = new Map<string, { at: number; words: string }>();
   const timing: BoxScreenTiming = { ...TIMING, ...deps.timing };
+  const pressesFrom = now();
   let stopped = false;
 
   const service = (): BoxService => {
@@ -187,6 +192,11 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     showing.set(dog, turn);
   };
 
+  const showTo = (dog: string, moment: ScreenMoment): void => {
+    showBrowser(dog);
+    void showing.get(dog)?.done.then(() => { if (!stopped) deps.tidy?.(dog, moment); });
+  };
+
   const closeBroken = async (dog: string): Promise<void> => {
     await showing.get(dog)?.done;
     await closeBoxScreen(service(), dog, send);
@@ -226,7 +236,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     const running = openDesktop(dog, broken).finally(() => { opening.delete(dog); seen = null; });
     running.then(() => {
       failures.delete(dog);
-      showBrowser(dog);
+      showTo(dog, "opened");
     }, (error: unknown) => {
       failures.set(dog, { at: now(), words: error instanceof BoxScreenError ? error.message : BOX_SILENT });
     });
@@ -236,7 +246,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
 
   const ensureOpen = async (dog: string, name: string): Promise<void> => {
     if (!opening.has(dog) && await desktopOpen(dog, true)) {
-      showBrowser(dog);
+      showTo(dog, "joined");
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -331,6 +341,7 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     const held: Array<{ data: Buffer; binary: boolean }> = [];
     let box: WebSocket | null = null;
     let ended = false;
+    const viewing: Viewing = { dog: link.dog, used: false };
     const end = (code: number, reason: string) => {
       if (ended) return;
       ended = true;
@@ -338,9 +349,10 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
       sessions.delete(stop);
       closeQuietly(viewer, code, reason);
       if (box) closeQuietly(box, 1000, "done");
+      if (viewing.used && !stopped) deps.tidy?.(link.dog, "left");
     };
     const stop = () => end(1001, "later.dog is restarting");
-    sessions.set(stop, link.dog);
+    sessions.set(stop, viewing);
     let settled: ReturnType<typeof setTimeout> | undefined;
     let touchedAt = now();
     let ticks = 0;
@@ -394,6 +406,8 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     viewer.on("message", (data, binary) => {
       const bytes = asBuffer(data);
       if (pressed(bytes)) {
+        viewing.used = true;
+        presses.set(link.dog, (presses.get(link.dog) ?? 0) + 1);
         clearTimeout(settled);
         settled = setTimeout(() => showBrowser(link.dog), timing.settleMs);
         settled.unref();
@@ -454,7 +468,10 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
 
   return {
     onBox: (dog: string) => deps.cloudHome && deps.onBox(dog),
-    watching: (dog: string) => [...sessions.values()].includes(dog),
+    watching: (dog: string) => [...sessions.values()].some((viewing) => viewing.dog === dog),
+    using: (dog: string) => [...sessions.values()].some((viewing) => viewing.dog === dog && viewing.used),
+    presses: (dog: string) => pressesFrom + (presses.get(dog) ?? 0),
+    isOpen: (dog: string) => desktopOpen(dog, true),
     status,
     answer,
     serveLink,

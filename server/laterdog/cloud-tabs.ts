@@ -5,8 +5,10 @@ import type { ThreadState } from "./process-reaper.ts";
 const HOUR_MS = 60 * 60 * 1000;
 export const CLOUD_TABS_CDP_PORT = 9339;
 export const TAB_IDLE_HOURS = 6;
+export const TAB_UNUSED_DAYS = 7;
 export const TAB_SWEEP_MS = 5 * 60 * 1000;
 export const MAX_TABS_PER_COMPUTER = 4;
+export const MAX_KEPT_TABS = 8;
 export const TABS_MARKER = "<<laterdog-tabs>>";
 export const TABS_BEFORE_MARKER = "<<laterdog-tabs-before>>";
 export const TAB_TRACKED_TOOLS: ReadonlySet<string> = new Set(["click", "drag", "key_press", "type_text", "open_url"]);
@@ -30,14 +32,17 @@ export interface BoxTabs {
 }
 export type TabLedger = Record<string, BoxTabs>;
 export type TabCloseReason = "task closed" | "task gone" | "task idle" | "turn over" | "too many tabs";
+export type ThreadLookup = (botId: string, threadId: string) => ThreadState;
 export interface Opened { id: string; keep?: boolean }
-export interface TabChoice { target?: string; avoid: string[] }
+export interface TabChoice { target?: string; avoid: string[]; fresh?: true }
 
 export const listTabsScript = `curl -s -m 2 ${DEVTOOLS}/list 2>/dev/null || true`;
 const userKey = (owner: Owner) => `${owner.botId}/${owner.threadId}`;
 export const isDogTab = (tab: TrackedTab): tab is DogTab => "botId" in tab;
 export const isPersonTab = (tab: TrackedTab): tab is PersonTab => "person" in tab;
+const isKeptTab = (tab: TrackedTab): tab is DogTab => isDogTab(tab) && tab.keep === true;
 const lastUsed = (tab: TrackedTab) => tab.usedAt ?? tab.openedAt;
+const unusedForDays = (tab: TrackedTab, now: number) => lastUsed(tab) < now - TAB_UNUSED_DAYS * 24 * HOUR_MS;
 const sameOwner = (tab: TrackedTab, owner: Owner) => isDogTab(tab) && tab.botId === owner.botId && tab.threadId === owner.threadId;
 
 export function withTabListing(command: string): string {
@@ -78,6 +83,7 @@ export interface RecordOptions {
   opened?: Opened | null;
   adopt?: Owner | null;
   person?: boolean;
+  personMeanwhile?: boolean;
 }
 
 export function recordTabs(ledger: TabLedger, boxId: string, owner: Owner | null, targets: readonly Target[], now = Date.now(), options: RecordOptions = {}): void {
@@ -90,9 +96,9 @@ export function recordTabs(ledger: TabLedger, boxId: string, owner: Owner | null
   const earlier = options.before ? new Set(options.before.map((target) => target.id)) : null;
   const finder = options.adopt === undefined ? owner : options.adopt;
   const newcomer = (target: Target): TrackedTab => {
-    const opener = owner && (earlier === null || !earlier.has(target.id)) ? owner : null;
-    if (opener) return { botId: opener.botId, threadId: opener.threadId, url: target.url, openedAt: now };
-    if (options.person) return { person: true, url: target.url, openedAt: now };
+    const inCall = owner && (earlier === null || !earlier.has(target.id)) ? owner : null;
+    if (inCall && (!options.personMeanwhile || target.id === options.opened?.id)) return { botId: inCall.botId, threadId: inCall.threadId, url: target.url, openedAt: now };
+    if (inCall || options.person) return { person: true, url: target.url, openedAt: now };
     return finder ? { botId: finder.botId, threadId: finder.threadId, url: target.url, openedAt: now } : { url: target.url, openedAt: now };
   };
   const tabs: Record<string, TrackedTab> = {};
@@ -117,12 +123,15 @@ export function recordTabs(ledger: TabLedger, boxId: string, owner: Owner | null
     const stays = isPersonTab(front) || (isDogTab(front) && front.keep === true);
     tabs[focused] = stays ? { ...front, usedAt: now } : { url: front.url, openedAt: front.openedAt, botId: owner.botId, threadId: owner.threadId, usedAt: now };
   }
+  if (focused && !owner && options.person && tabs[focused]) tabs[focused] = { ...tabs[focused]!, usedAt: now };
   const opened = options.opened;
   const prior = opened && owner ? tabs[opened.id] : undefined;
   if (opened && owner && prior) {
     const keep = opened.keep === true || (sameOwner(prior, owner) && (prior as DogTab).keep === true);
     tabs[opened.id] = { url: prior.url, openedAt: prior.openedAt, botId: owner.botId, threadId: owner.threadId, usedAt: now, ...(keep ? { keep: true as const } : {}) };
   }
+  const kept = Object.entries(tabs).filter(([, tab]) => isKeptTab(tab)).sort(([, a], [, b]) => lastUsed(b) - lastUsed(a));
+  for (const [id, tab] of kept.slice(MAX_KEPT_TABS)) tabs[id] = { ...tab, keep: undefined };
   box.tabs = tabs;
   box.focused = focused;
 }
@@ -132,13 +141,14 @@ export function noteBrowserDown(ledger: TabLedger, boxId: string): void {
   if (box) box.browserDown = true;
 }
 
-export function tabToReuse(box: BoxTabs | undefined, owner: Owner, thread: (botId: string, threadId: string) => ThreadState): TabChoice {
-  if (!box) return { avoid: [] };
+export function tabToReuse(box: BoxTabs | undefined, owner: Owner, thread: ThreadLookup, personAtScreen = false): TabChoice {
+  if (!box) return personAtScreen ? { avoid: [], fresh: true } : { avoid: [] };
   const entries = Object.entries(box.tabs);
   const busyElsewhere = (tab: TrackedTab) => isDogTab(tab) && !sameOwner(tab, owner) && thread(tab.botId, tab.threadId).busy;
   const avoid = entries.filter(([, tab]) => isPersonTab(tab) || (isDogTab(tab) && tab.keep === true) || busyElsewhere(tab)).map(([id]) => id);
   const own = entries.filter(([, tab]) => sameOwner(tab, owner) && !(tab as DogTab).keep).sort(([, a], [, b]) => lastUsed(b) - lastUsed(a));
   if (own[0]) return { target: own[0][0], avoid };
+  if (personAtScreen) return { avoid, fresh: true };
   const front = box.focused ? box.tabs[box.focused] : undefined;
   if (front && box.focused && !avoid.includes(box.focused)) return { target: box.focused, avoid };
   return { avoid };
@@ -158,6 +168,18 @@ export function tabsAfterTurn(box: BoxTabs, owner: Owner): string[] {
     .map(([id]) => id);
 }
 
+export interface InUse { helpOpen?: boolean; foundTabs?: boolean }
+
+export function tabsLeftBehind(box: BoxTabs, thread: ThreadLookup, now: number, inUse: InUse = {}): string[] {
+  const stays = (tab: TrackedTab) => {
+    if (isPersonTab(tab)) return !unusedForDays(tab, now);
+    if (!isDogTab(tab)) return inUse.foundTabs === true;
+    const state = thread(tab.botId, tab.threadId);
+    return state.busy || inUse.helpOpen === true || (isKeptTab(tab) && state.exists && !state.closed && !unusedForDays(tab, now));
+  };
+  return Object.entries(box.tabs).filter(([id, tab]) => id !== box.focused && !stays(tab)).map(([id]) => id);
+}
+
 export function tabsOverCap(box: BoxTabs, cap = MAX_TABS_PER_COMPUTER, closing: readonly string[] = []): string[] {
   const entries = Object.entries(box.tabs);
   const extra = entries.length - closing.filter((id) => box.tabs[id]).length - cap;
@@ -171,7 +193,7 @@ export function tabsOverCap(box: BoxTabs, cap = MAX_TABS_PER_COMPUTER, closing: 
     .map(({ id }) => id);
 }
 
-export function tabsToClose(box: BoxTabs, thread: (botId: string, threadId: string) => ThreadState, now = Date.now(), cap = MAX_TABS_PER_COMPUTER): { id: string; url: string; reason: TabCloseReason }[] {
+export function tabsToClose(box: BoxTabs, thread: ThreadLookup, now = Date.now(), cap = MAX_TABS_PER_COMPUTER): { id: string; url: string; reason: TabCloseReason }[] {
   const boxInUse = Object.values(box.users).some((user) => thread(user.botId, user.threadId).busy);
   const doomed = Object.entries(box.tabs).flatMap(([id, tab]) => {
     if (!isDogTab(tab)) return [];
@@ -187,6 +209,18 @@ export function tabsToClose(box: BoxTabs, thread: (botId: string, threadId: stri
 export function closeTabsScript(ids: readonly string[]): string {
   const safe = ids.filter((id) => TARGET_ID.test(id));
   return [...safe.map((id) => `curl -s -m 2 ${DEVTOOLS}/close/${id} >/dev/null 2>&1`), "sleep 0.3", listTabsScript].join("; ");
+}
+
+export function closeAroundFrontScript(ids: readonly string[]): string {
+  const safe = ids.filter((id) => TARGET_ID.test(id));
+  return [
+    `front=$(curl -s -m 2 ${DEVTOOLS}/list 2>/dev/null | awk -F'"' '/^ *"id": /{id=$4} /^ *"type": "page"/{print id; exit}')`,
+    "doomed=",
+    `for id in ${safe.join(" ")}; do [ "$id" = "$front" ] || doomed="$doomed ${DEVTOOLS}/close/$id"; done`,
+    '[ -z "$doomed" ] || curl -s -m 20 $doomed >/dev/null 2>&1',
+    "sleep 0.3",
+    listTabsScript,
+  ].join("\n");
 }
 
 export function forgetTabs(ledger: TabLedger, boxId: string, ids: readonly string[]): void {

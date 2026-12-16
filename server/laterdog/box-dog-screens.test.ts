@@ -50,6 +50,7 @@ let app: Server;
 let port: number;
 let screens: ReturnType<typeof createBoxDogScreens>;
 let makeRoom: BoxRoom["make"] | undefined;
+let tidied: string[];
 const sockets = new Set<WebSocket>();
 
 async function fakeBox(): Promise<FakeBox> {
@@ -186,6 +187,7 @@ async function startApp(timing: Partial<BoxScreenTiming> = {}): Promise<void> {
     service: () => ({ api: `http://127.0.0.1:${box.port}/v1`, key: KEY }),
     timing: { waitMs: 3_000, openMs: 3_000, retryMs: 10, settleMs: 10, ...timing },
     room: { make: async () => makeRoom ? makeRoom() : false },
+    tidy: (dog, moment) => { tidied.push(`${dog} ${moment} after ${box.calls.filter((line) => line === `RAN ${dog}`).length}`); },
   });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url!, "http://localhost");
@@ -213,6 +215,7 @@ beforeEach(async () => {
   phone = sessions.issue({ label: "iPhone", scopes: ["admin", "client"] });
   box = await fakeBox();
   makeRoom = undefined;
+  tidied = [];
   await startApp();
 });
 
@@ -342,6 +345,46 @@ describe("a dog whose screen lives on the personal box", () => {
     expect(steps.slice(0, closing).filter((line) => line === running)).toHaveLength(steps.slice(0, closing).filter((line) => line === `RAN ${DOG}`).length);
     expect(steps.slice(closing, opened)).toEqual([`DELETE /v1/box/desktops/${DOG}`, `CLOSED ${DOG}`]);
     expect(steps.slice(opened)).toEqual([`POST /v1/box/desktops/${DOG}`, running, `RAN ${DOG}`]);
+  });
+
+  it("has the browser's tabs tidied once it is up, for a screen it opened and for one that was open already", async () => {
+    box.runMs = 60;
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    expect(tidied).toEqual([]);
+    await until(() => tidied.length === 1);
+    expect((await call("POST", `/api/bots/${DOG}/computer/join`)).status).toBe(200);
+    await until(() => tidied.length === 2);
+    expect(tidied).toEqual([`${DOG} opened after 1`, `${DOG} joined after 2`]);
+    expect(await screens.isOpen(DOG)).toBe(true);
+    box.open.delete(DOG);
+    expect(await screens.isOpen(DOG)).toBe(false);
+  });
+
+  it("knows when somebody is using the screen, not just watching it, and has it tidied when they leave", async () => {
+    box.open.add(DOG);
+    const joinUrl = String((await call("POST", `/api/bots/${DOG}/computer/join`)).body.joinUrl);
+    await until(() => tidied.length === 1);
+    const start = screens.presses(DOG);
+    expect(start).toBeGreaterThan(Date.now() - 60_000);
+    const watching = await viewer(joinUrl);
+    await until(() => watching.got.length > 0);
+    watching.ws.send(Buffer.from([5, 0, 0, 10, 0, 10]));
+    await until(() => box.heard.length === 1);
+    expect([screens.using(DOG), screens.presses(DOG)]).toEqual([false, start]);
+    watching.ws.close();
+    await until(() => !screens.watching(DOG));
+    expect(tidied).toHaveLength(1);
+
+    const using = await viewer(joinUrl);
+    await until(() => using.got.length > 0);
+    for (const message of [Buffer.from([5, 1, 0, 10, 0, 10]), Buffer.from([5, 0, 0, 10, 0, 10]), Buffer.from([4, 1, 0, 0, 0, 0, 0xff, 0x0d])]) using.ws.send(message);
+    await until(() => box.heard.length === 4);
+    expect([screens.using(DOG), screens.presses(DOG)]).toEqual([true, start + 2]);
+    expect(tidied).toHaveLength(1);
+    using.ws.close();
+    await until(() => tidied.length === 2);
+    expect(tidied[1]).toMatch(`${DOG} left`);
+    expect([screens.using(DOG), screens.presses(DOG)]).toEqual([false, start + 2]);
   });
 
   it("knows which dogs somebody is watching", async () => {

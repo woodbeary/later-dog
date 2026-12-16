@@ -20,7 +20,9 @@ const sleep = (ms: number) => new Promise((settle) => setTimeout(settle, ms));
 
 interface Receipt { scenario: string; tabsBefore: number; tabsMostDuringTurn: number; tabsAfterTurn: number; browserKbDuringTurn: number; browserKbAfterTurn: number; replies: string[] }
 
-describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () => {
+const PLACES = [{ place: "its own computer", shared: false }, { place: "the shared computer", shared: true }];
+
+describe.skipIf(!CHROMIUM).each(PLACES)("a dog's browser on $place stays tidy", ({ shared }) => {
   let home = "";
   let base = "";
   let finishFile = "";
@@ -31,9 +33,12 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
   let browser: ChildProcess | null = null;
   let relay: Server;
   let site: Server;
+  let computers: Server;
   let origin = "";
   const receipts: Receipt[] = [];
   const boxes: Array<{ id: string; state: string; name?: string }> = [];
+  const screens = new Set<string>();
+  const besideScreen: string[] = [];
 
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(base + path, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -89,6 +94,7 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
   const cloudBot = async (name: string) => {
     const { bot } = await api("POST", "/api/bots", { name });
     await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, browser: false, computer: "cloud" });
+    if (shared) expect(await api("PUT", `/api/laterdog/box-screens/${bot.id}`, { box: true })).toEqual({ dog: bot.id, box: true, work: false });
     return bot as { id: string };
   };
   let dog: { id: string } | null = null;
@@ -122,16 +128,45 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
 
     home = mkdtempSync(join(tmpdir(), "laterdog-tidy-tabs-"));
     const data = join(home, "data");
-    const computerHome = join(home, "computer");
+    const computerHome = join(home, "computer", "home");
     const bin = join(home, "bin");
     for (const dir of [data, computerHome, bin]) mkdirSync(dir, { recursive: true });
     dumpFile = join(home, "dump.json");
     finishFile = join(home, "finish");
     cdpPort = await leasePort();
-    browser = spawn(CHROMIUM!, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${join(home, "profile")}`, "--window-size=1280,800", "about:blank"], { stdio: "ignore" });
+    browser = spawn(CHROMIUM!, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${join(home, "computer", "chromium")}`, "--window-size=1280,800", "about:blank"], { stdio: "ignore" });
     await until(() => fetch(`http://127.0.0.1:${cdpPort}/json/version`).then((response) => response.ok, () => false), Boolean, 20_000);
     writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nexec curl -s -X PUT "http://127.0.0.1:$LATERDOG_PAGE_CDP_PORT/json/new?$1" >/dev/null\n`);
     chmodSync(join(bin, "xdg-open"), 0o755);
+
+    const runHere = (command: string, env: Record<string, string>, answer: (ran: { exitCode: number | null; stdout: string; stderr: string }) => void) => {
+      const child = spawn("bash", ["-c", command], { env: { HOME: computerHome, PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH ?? ""}`, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += chunk; });
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      child.on("close", (exitCode) => answer({ exitCode, stdout, stderr }));
+    };
+    const browserCommand = /\/json\/(list|close)|--input-type=module/;
+
+    const computersKey = join(home, "computers-key");
+    writeFileSync(computersKey, `ldc_${"a".repeat(32)}`);
+    computers = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        const send = (status: number, payload: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(payload)); };
+        if (req.url === "/v1/box" && req.method === "GET") return send(200, { shards: [{ status: { desktops: [...screens].map((dog) => ({ dog, display: 1, idleMs: 0, restarts: 0 })) } }] });
+        const [, dog = "", verb = ""] = /^\/v1\/box\/desktops\/([\w-]+)\/(run|exec)$/.exec(req.url ?? "") ?? [];
+        if (!dog || req.method !== "POST") return send(404, { error: { code: "not_found", message: "Not here." } });
+        const command = String((JSON.parse(raw) as { command?: unknown }).command ?? "");
+        if (verb === "run") screens.add(dog);
+        else besideScreen.push(command);
+        if (!browserCommand.test(command)) return send(200, { ok: true, exitCode: 0, stdout: "captured", stderr: "" });
+        runHere(command, verb === "run" ? { LATERDOG_PAGE_CDP_PORT: String(cdpPort) } : {}, (ran) => send(200, { ok: ran.exitCode === 0, ...ran }));
+      });
+    });
+    await new Promise<void>((settle) => computers.listen(0, "127.0.0.1", settle));
 
     relay = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://relay.test");
@@ -160,16 +195,11 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
         if (verb === "desktop" && req.method === "POST") return send(200, { desktopUrl: `https://desktop.invalid/${row.id}` });
         if (verb === "commands" && req.method === "POST") {
           const asked = String((raw ? JSON.parse(raw) : {}).command ?? "");
-          if (!/\/json\/(list|close)|--input-type=module/.test(asked)) return send(200, { exitCode: 0, stdout: "captured", stderr: "" });
+          if (!browserCommand.test(asked)) return send(200, { exitCode: 0, stdout: "captured", stderr: "" });
           const command = asked
             .replace("exec env -i", `exec env -i LATERDOG_PAGE_CDP_PORT=${cdpPort}`)
             .replace('PATH="/usr/local/sbin', `PATH="${bin}:${dirname(process.execPath)}:/usr/local/sbin`);
-          const child = spawn("bash", ["-c", command], { env: { HOME: computerHome, PATH: process.env.PATH ?? "" }, stdio: ["ignore", "pipe", "pipe"] });
-          let stdout = "";
-          let stderr = "";
-          child.stdout.on("data", (chunk) => { stdout += chunk; });
-          child.stderr.on("data", (chunk) => { stderr += chunk; });
-          child.on("close", (code) => send(200, { exitCode: code, stdout, stderr }));
+          runHere(command, {}, (ran) => send(200, ran));
           return;
         }
         if (verb === "artifacts" && req.method === "GET") {
@@ -196,6 +226,7 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
         LATERDOG_BOX_API: `${relayBase}/own-key-must-not-be-used`,
         LATERDOG_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`,
         LATERDOG_CLOUD_BOAT_TOKEN: INCLUDED,
+        ...(shared ? { LATERDOG_COMPUTERS_API: `http://127.0.0.1:${(computers.address() as { port: number }).port}/v1`, LATERDOG_COMPUTERS_KEY_FILE: computersKey } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -209,10 +240,11 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
   }, 90_000);
 
   afterAll(async () => {
-    if (process.env.LATERDOG_TIDY_TABS_RECEIPT) writeFileSync(process.env.LATERDOG_TIDY_TABS_RECEIPT, `${JSON.stringify(receipts, null, 2)}\n`);
+    if (process.env.LATERDOG_TIDY_TABS_RECEIPT) writeFileSync(`${process.env.LATERDOG_TIDY_TABS_RECEIPT}${shared ? ".shared" : ""}`, `${JSON.stringify(receipts, null, 2)}\n`);
     if (server) await waitForExit(server, { signal: "SIGTERM" });
     browser?.kill("SIGTERM");
     if (relay) await new Promise<void>((settle) => { relay.closeAllConnections(); relay.close(() => settle()); });
+    if (computers) await new Promise<void>((settle) => { computers.closeAllConnections(); computers.close(() => settle()); });
     if (site) await new Promise<void>((settle) => { site.closeAllConnections(); site.close(() => settle()); });
     await sleep(500);
     if (home) await removeTempDir(home);
@@ -233,6 +265,22 @@ describe.skipIf(!CHROMIUM)("a dog's cloud computer keeps one tidy browser", () =
     expect(receipt.tabsAfterTurn).toBe(1);
     expect(await tabs()).toEqual([`${origin}/page/5`]);
     expect(receipt.replies.at(-1)).toContain("Opened in your tab");
+  }, 90_000);
+
+  it.runIf(shared)("clears a pile of tabs left from before, down to the page the turn left on screen", async () => {
+    for (let n = 1; n <= 20; n++) expect((await fetch(`http://127.0.0.1:${cdpPort}/json/new?${encodeURIComponent(`${origin}/old/${n}`)}`, { method: "PUT" })).ok).toBe(true);
+    expect(await tabs()).toHaveLength(21);
+    const { receipt } = await scenario("an old pile", 1, async (call, seen) => {
+      const result = await call("open_url", { url: `${origin}/fresh` });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      await seen();
+      expect((await tabs()).length).toBeLessThanOrEqual(MAX_TABS_PER_COMPUTER);
+      return [result.content[0]?.text ?? ""];
+    });
+    expect(receipt.tabsBefore).toBe(21);
+    expect(await tabs()).toEqual([`${origin}/fresh`]);
+    expect(boxes).toEqual([]);
+    expect(besideScreen.length).toBeGreaterThan(0);
   }, 90_000);
 
   it("opens a second tab only to compare two pages, and closes it when the turn ends", async () => {

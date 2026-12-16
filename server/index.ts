@@ -671,7 +671,8 @@ import { bindThreadLogCapProvider } from "./thread-log-rotation.ts";
 import { CLOUD_NATIVE_LIMITS, limitNativeLog } from "./drivers/native.ts";
 import { CLOUD_THREAD_LOG_MAX_BYTES, CLOUD_THREAD_LOG_RETENTION_DAYS, diskUse, JANITOR_EVERY_MS, runJanitor, runJanitorInSlices, workspaceTasksInSlices, type JanitorDeps, type JanitorRun, type WorkspaceTask } from "./laterdog/janitor.ts";
 import { TAB_SWEEP_MS } from "./laterdog/cloud-tabs.ts";
-import { TabKeeper } from "./laterdog/tab-keeper.ts";
+import { TabKeeper, type ScreenMoment } from "./laterdog/tab-keeper.ts";
+import { boxTabsDog, boxTabsKey, runBesideScreen } from "./laterdog/box-tabs.ts";
 import { computerUpkeepScript } from "./laterdog/computer-upkeep.ts";
 import { MEMORY_CHECK_MS, orphanIdleHours, readMemoryPressure, reapStrays, underMemoryPressure, type ThreadState as ReaperThreadState } from "./laterdog/process-reaper.ts";
 import { startHomeUpkeep } from "./laterdog/home-upkeep.ts";
@@ -4041,6 +4042,7 @@ const computerControl = new ComputerControl((key, snapshot, ended) => {
       postDesktopPrivateMessage({ type: "laterdog:browser-control", botId, held: true });
     }
     broadcast({ kind: "computer-control", botId, held: snapshot.held, helpReason: snapshot.helpReason });
+    if (ended && boxDogScreens.onBox(botId)) tidyBoxScreen(botId, "left");
   }
   const carded = new Set(takeoverWaits.waiting(key).map((wait) => wait.threadId));
   settleTakeoverWaits(key, snapshot);
@@ -12679,6 +12681,7 @@ const boxDogScreens = createBoxDogScreens({
   onBox: (dog) => screensOnBox(BOX_SCREENS_FILE, dog),
   live: (id) => sessions.isLive(id),
   room: boxRoom,
+  tidy: (dog, moment) => tidyBoxScreen(dog, moment),
 });
 const computerScreens = createComputerScreens({
   cloudHome: Boolean(CLOUD_HOME),
@@ -17402,7 +17405,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return computer.state === "running" && computer.box.computerId === boxId ? computer.box : null;
           })),
           secureForms: secureForms.desk(internalSender.id, internalCapability.threadId),
-          tabs: (boxId, tool) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, boxId, tool),
+          tabs: (boxId, tool, onScreen) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, onScreen ? boxTabsKey(internalSender.id) : boxId, tool),
           vault: vaultItemsFor(internalCapability),
           screen,
           screenCommands: workOnBox(internalSender.id),
@@ -24432,18 +24435,37 @@ if (CLOUD_HOME) {
 
 const cloudTabs = new TabKeeper({
   file: join(DATA_DIR, "cloud-tabs.json"),
-  run: (boxId, command) => boat.runCommand(cfg, boxId, boat.isolatedRemoteCommand(command), { timeoutMs: 60_000 }),
-  thread: janitorThread,
+  run: (boxId, command) => {
+    const dog = boxTabsDog(boxId);
+    return dog ? runBesideScreen(dog, command, boxDogScreens) : boat.runCommand(cfg, boxId, boat.isolatedRemoteCommand(command), { timeoutMs: 60_000 });
+  },
+  thread: (botId, threadId) => threadAtWork(threadId) ? { exists: true, busy: true, closed: false, lastActiveAt: null } : janitorThread(botId, threadId),
+  screen: (boxId) => {
+    const dog = boxTabsDog(boxId);
+    return dog ? { dog, working: botHasActiveTurn(dog) } : null;
+  },
+  gone: (boxId) => {
+    const dog = boxTabsDog(boxId);
+    return dog !== null && !screensOnBox(BOX_SCREENS_FILE, dog);
+  },
   control: (botId) => {
     const snapshot = botComputerControlSnapshot(botId);
-    return { held: snapshot.held || snapshot.helpReason !== null, epoch: computerControlRevision.get(botId) ?? 0 };
+    const helpOpen = snapshot.helpReason !== null;
+    const onBox = boxDogScreens.onBox(botId);
+    return { held: snapshot.held || helpOpen, helpOpen, using: onBox && boxDogScreens.using(botId), epoch: onBox ? boxDogScreens.presses(botId) : computerControlRevision.get(botId) ?? 0 };
   },
   upkeep: (boxId) => (boat.servedByComputers(boxId) ? computerUpkeepScript() : null),
   log: (line) => console.log(line),
 });
 
+function tidyBoxScreen(dog: string, moment: ScreenMoment): void {
+  void cloudTabs.tidy(boxTabsKey(dog), moment).catch(() => undefined);
+}
+
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event) || (event.type !== "turn.completed" && event.type !== "session.exited")) return;
+  const dog = store.botByThread(event.threadId)?.id;
+  if (dog && workOnBox(dog)) cloudTabs.used({ botId: dog, threadId: event.threadId }, boxTabsKey(dog));
   void cloudTabs.turnEnded(event.threadId).then((done) => {
     if (done.freedBytes >= 1024 * 1024 || done.stopped) console.log(`[upkeep] cloud computer after a turn: freed ${Math.round(done.freedBytes / 1024 / 1024)} MB, stopped ${done.stopped} runaway process(es)`);
   }, () => undefined);

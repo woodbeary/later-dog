@@ -584,6 +584,26 @@ Chromium's disk cache.
   the next image: a new computer, or `POST /computers/:id/update` for an existing one. A computer on an older image
   keeps the end-of-turn trim.
 
+A dog's screen on the shared computer follows the same tab rules, under its own entry (`screen:<dog>`) in the server's
+tab ledger (`server/laterdog/box-tabs.ts`). Its browser restores its last session each time the screen opens, so a tab
+left open there would come back every time. These rules are added:
+
+- **Beside the screen.** The server looks at the browser and closes tabs with `POST /box/desktops/:dog/exec`, which runs
+  next to the screen. It asks only for a screen that is already open, so tidying never opens one, keeps one awake or
+  uses one of the screens everyone shares. The browser's port is read from the browser's own command line.
+- **When it opens.** The moment a screen opens, everything left from before closes except the tab on screen, the
+  person's tabs and pages kept open. The same look happens when the person joins an open screen and ten seconds after
+  they leave one.
+- **The person's tabs.** The server counts the person's key and mouse presses as they pass through. A tab that appears
+  while they are pressing is theirs: it stays, for up to a week unused. Nothing closes while they are using the screen.
+  The tab on screen is read again on the computer in the same command that closes the others, so a tab the person has
+  just switched to never closes.
+- **Pages kept open.** At most eight, only while their conversation is there and open, for up to a week unused.
+- **Scripts.** A turn of a dog that works on the shared computer is always followed by a look, so tabs its own scripts
+  opened close too.
+
+The upkeep command (downloads, `/tmp`, busy processes) does not run there.
+
 ## The idle policy (cost is the point)
 
 Activity is any API call that uses the computer (exec, files, screenshot, desktop link, wake) and any traffic from an open

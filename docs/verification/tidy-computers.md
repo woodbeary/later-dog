@@ -1,15 +1,15 @@
 # A tidy cloud computer
 
 What a dog's cloud computer should look like whenever the person opens it: one browser window, the page the dog
-left on screen, and nothing else it opened. How it works is in "A tidy computer" in
-`deploy/laterdog/computers/README.md`.
+left on screen, and nothing else it opened. The same goes for a dog's own screen on the shared computer. How it works
+is in "A tidy computer" in `deploy/laterdog/computers/README.md`.
 
 ## Run
 
 Unit and behaviour tests, no browser:
 
 ```sh
-pnpm exec vitest run server/laterdog/cloud-tabs.test.ts server/laterdog/tab-keeper.test.ts server/laterdog/computer-upkeep.test.ts server/cloud-computer-tools.test.ts server/laterdog/page-tools.test.ts server/system-prompt.test.ts
+pnpm exec vitest run server/laterdog/cloud-tabs.test.ts server/laterdog/tab-keeper.test.ts server/laterdog/box-tabs.test.ts server/laterdog/box-dog-screens.test.ts server/laterdog/computer-upkeep.test.ts server/cloud-computer-tools.test.ts server/laterdog/page-tools.test.ts server/system-prompt.test.ts
 ```
 
 With a real Chromium (any Chromium or Chrome binary; on a Mac, Google Chrome's):
@@ -35,6 +35,10 @@ waits on the keychain and pages never load (this is also why `scripts/browser-st
   answer and is never run. An `xdg-open` stand-in opens a
   new tab through DevTools, as `xdg-open` does on a computer, so the same test also runs against code from before the
   change. `LATERDOG_TIDY_TABS_RECEIPT` writes the counts as JSON.
+- The same file then runs the same turns for a dog whose screen is on the shared computer, through a stand-in for the
+  computers service (`/v1/box`, `run` and `exec`) over the same browser, and adds a pile of 20 old tabs that one turn
+  clears. The stand-in gives `exec` no browser port, so the server has to find the dog's browser by its profile. The
+  counts go to the receipt's name with `.shared` added.
 
 ## Results
 

@@ -1,10 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  closeTabsScript, forgetUsers, isDogTab, isPersonTab, loadTabLedger, MAX_TABS_PER_COMPUTER, parseTargets, recordTabs, saveTabLedger, splitTabListing,
-  tabCloseReason, tabsAfterTurn, tabsOverCap, tabsToClose, tabToReuse, TABS_BEFORE_MARKER, TABS_MARKER, withTabListing, type DogTab, type TabLedger,
+  closeAroundFrontScript, closeTabsScript, forgetUsers, isDogTab, isPersonTab, loadTabLedger, MAX_TABS_PER_COMPUTER, parseTargets, recordTabs, saveTabLedger, splitTabListing,
+  tabCloseReason, tabsAfterTurn, tabsLeftBehind, tabsOverCap, tabsToClose, tabToReuse, TABS_BEFORE_MARKER, TABS_MARKER, withTabListing, type DogTab, type PersonTab, type TabLedger,
 } from "./cloud-tabs.ts";
 import type { ThreadState } from "./process-reaper.ts";
 
@@ -138,6 +139,15 @@ describe("which tab a dog opens a page in", () => {
     expect(reuse(ledger.box, A, resting)).toEqual({ avoid: ["A1", "A2"] });
     expect(reuse(undefined, A, resting)).toEqual({ avoid: [] });
   });
+
+  it("opens its own tab beside the person's while they are using the screen, and goes on using a tab it already has", () => {
+    const ledger: TabLedger = {};
+    expect(tabToReuse(undefined, A, resting, true)).toEqual({ avoid: [], fresh: true });
+    recordTabs(ledger, "box", A, [page("A1", "https://a.test/")], now - HOUR);
+    expect(tabToReuse(ledger.box, B, resting)).toEqual({ target: "A1", avoid: [] });
+    expect(tabToReuse(ledger.box, B, resting, true)).toEqual({ avoid: [], fresh: true });
+    expect(tabToReuse(ledger.box, A, resting, true)).toEqual({ target: "A1", avoid: [] });
+  });
 });
 
 describe("which tabs close", () => {
@@ -158,6 +168,32 @@ describe("which tabs close", () => {
     recordTabs(ledger, "box", A, [...pages, page("P1", "https://person.test/")], now);
     expect(tabsAfterTurn(ledger.box!, A).sort()).toEqual(["T1", "T2", "T4"]);
     expect(tabsAfterTurn(ledger.box!, B)).toEqual([]);
+  });
+
+  it("closes everything earlier work left behind, except the tab on screen, the person's, kept pages and a working task's", () => {
+    const ledger: TabLedger = {};
+    const all = [page("F0", "https://front.test/"), page("U1", "https://unknown.test/"), page("A1", "https://a.test/"), page("B1", "https://b.test/"), page("K1", "https://kept.test/"), page("P1", "https://person.test/")];
+    recordTabs(ledger, "box", null, all.slice(0, 2), now - HOUR, { adopt: null });
+    recordTabs(ledger, "box", A, [all[2]!, ...all.slice(0, 2)], now - HOUR, { before: all.slice(0, 2) });
+    recordTabs(ledger, "box", B, [all[3]!, all[2]!, ...all.slice(0, 2)], now - HOUR, { before: all.slice(0, 3) });
+    recordTabs(ledger, "box", A, [all[4]!, ...all.slice(0, 4)], now - HOUR, { before: all.slice(0, 4), opened: { id: "K1", keep: true } });
+    recordTabs(ledger, "box", null, all, now, { adopt: null, person: true });
+    expect(ledger.box!.focused).toBe("F0");
+    const busyB = (_bot: string, thread: string): ThreadState => ({ ...live, busy: thread === "b" });
+    expect(tabsLeftBehind(ledger.box!, busyB, now).sort()).toEqual(["A1", "U1"]);
+    expect(tabsLeftBehind(ledger.box!, resting, now).sort()).toEqual(["A1", "B1", "U1"]);
+    expect(tabsLeftBehind(ledger.box!, resting, now, { foundTabs: true }).sort()).toEqual(["A1", "B1"]);
+    expect(tabsLeftBehind(ledger.box!, resting, now, { helpOpen: true })).toEqual(["U1"]);
+    expect(tabsLeftBehind(ledger.box!, resting, now + 8 * 24 * HOUR).sort()).toEqual(["A1", "B1", "K1", "P1", "U1"]);
+  });
+
+  it("counts a person's tab as used while it is the one they are looking at", () => {
+    const ledger: TabLedger = {};
+    recordTabs(ledger, "box", null, [page("P1", "https://person.test/")], now - 9 * 24 * HOUR, { person: true });
+    recordTabs(ledger, "box", null, [page("P1", "https://person.test/")], now - HOUR, { adopt: null, person: true });
+    recordTabs(ledger, "box", A, [page("D1", "https://dog.test/"), page("P1", "https://person.test/")], now);
+    expect((ledger.box!.tabs.P1 as PersonTab).usedAt).toBe(now - HOUR);
+    expect(tabsLeftBehind(ledger.box!, resting, now)).toEqual([]);
   });
 
   it("past the cap, closes the oldest idle tab the dog opened first, then tabs nobody opened, never the person's, a kept one or the one on screen", () => {
@@ -209,6 +245,35 @@ describe("which tabs close", () => {
     const ledger: TabLedger = { box: { tabs: {}, users: { "dog/a": A, "dog/b": B } } };
     forgetUsers(ledger, (user) => user.threadId === "b");
     expect(Object.keys(ledger.box!.users)).toEqual(["dog/b"]);
+  });
+});
+
+describe("closing tabs around the one on screen", () => {
+  const CURL = `#!/bin/sh
+for arg; do case "$arg" in
+  */json/list) cat "$BROWSER/list" ;;
+  */json/close/*) echo "\${arg%%/json/*} \${arg##*/}" >> "$BROWSER/closed" ;;
+esac; done
+`;
+  const target = (id: string, type: string, title: string) => ["{", '   "description": "",', `   "id": "${id}",`, `   "title": ${JSON.stringify(title)},`, `   "type": "${type}",`, `   "url": "https://${id.toLowerCase()}.test/",`, `   "webSocketDebuggerUrl": "ws://127.0.0.1:9301/devtools/page/${id}"`, "}"].join("\n");
+  const closedBy = (ids: string[], listed: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-close-around-"));
+    try {
+      writeFileSync(join(dir, "curl"), CURL, { mode: 0o755 });
+      writeFileSync(join(dir, "list"), `[ ${listed.join(", ")} ]\n`);
+      const ran = spawnSync("bash", ["-c", closeAroundFrontScript(ids)], { encoding: "utf8", env: { PATH: `${dir}:/usr/bin:/bin`, BROWSER: dir, LATERDOG_PAGE_CDP_PORT: "9301" } });
+      let closed: string[] = [];
+      try { closed = readFileSync(join(dir, "closed"), "utf8").trim().split("\n"); } catch {}
+      return { closed, left: parseTargets(ran.stdout)?.map((tab) => tab.id), status: ran.status };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("leaves the page that is on screen at that moment, whatever it was asked to close", () => {
+    const listed = [target("POPUP001", "browser_ui", "Omnibox Popup"), target("FRONT001", "page", '"type": "page"'), target("BACK0001", "page", "Old"), target("BACK0002", "page", "Older")];
+    expect(closedBy(["BACK0001", "FRONT001", "BACK0002", "x; rm -rf /"], listed)).toEqual({ closed: ["http://127.0.0.1:9301 BACK0001", "http://127.0.0.1:9301 BACK0002"], left: ["FRONT001", "BACK0001", "BACK0002"], status: 0 });
+    expect(closedBy(["FRONT001"], listed)).toMatchObject({ closed: [], status: 0 });
   });
 });
 
