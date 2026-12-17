@@ -50,7 +50,8 @@ export function steadyItem<T>(rules: SteadyRules<T>, before: Steady<T> | null, r
   const pausing = rules.pausing(raw);
   if (!before) return { steady: { shown: raw, shownAt: now, latest: raw, pausedAt: pausing ? now : null, saying: rules.words(raw), sayingSince: now, changes: [] }, recheckAt: null };
   const pausedAt = pausing ? before.pausedAt ?? now : null;
-  const pauseShowsAt = pausedAt !== null && !rules.pausing(before.latest) && now < pausedAt + STEADY_LINE.pauseMs ? pausedAt + STEADY_LINE.pauseMs : null;
+  const pauseWaits = pausedAt !== null && !rules.pausing(before.latest) && !rules.urgent(before.latest) && now < pausedAt + STEADY_LINE.pauseMs;
+  const pauseShowsAt = pauseWaits ? pausedAt + STEADY_LINE.pauseMs : null;
   const latest = pauseShowsAt === null ? raw : before.latest;
   const saying = rules.words(latest);
   const changed = saying !== before.saying;

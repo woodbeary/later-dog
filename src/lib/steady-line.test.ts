@@ -73,6 +73,16 @@ describe("the steady work line", () => {
     expect(play(WORK_RULES, beats, WORKING, T0 + 3 * SEC, phrase).map(each => each.words)).toEqual(["Reading files", "Otis needs your answer", "Trying again", "Running a command"]);
   });
 
+  it("drops a line that needed the person as soon as the dog thinks again", () => {
+    const asks: ShownWork = { line: { kind: "helpers", text: "Otis needs your answer", needsYou: true, open: "otis" }, look: { state: "curious", doing: null } };
+    const beats = [{ at: T0, item: step("Reading files", "reading") }, { at: T0 + SEC, item: asks }, { at: T0 + 5 * SEC, item: step("Thinking", "thinking") }];
+    expect(play(WORK_RULES, beats, WORKING, T0 + 9 * SEC, phrase)).toEqual([
+      { at: 0, words: "Reading files" },
+      { at: SEC, words: "Otis needs your answer" },
+      { at: 5 * SEC, words: "Thinking" },
+    ]);
+  });
+
   it("keeps the same object while nothing it says has changed, and starts over when the turn ends", () => {
     const first = steadyItem(WORK_RULES, null, step("Reading files", "reading"), WORKING, T0).steady!;
     expect(steadyItem(WORK_RULES, first, step("Reading files", "reading"), WORKING, T0 + SEC).steady).toBe(first);
