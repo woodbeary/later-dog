@@ -4,6 +4,18 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rmdir, unlink, write
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const FOLDER_READ_BYTES = 256 * 1024;
+export const FOLDER_PICTURE_BYTES = 3_500_000;
+
+export interface FolderPicture { mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
+
+export function pictureKind(bytes: Buffer): FolderPicture["mimeType"] | null {
+  const starts = (...head: number[]) => head.every((byte, at) => bytes[at] === byte);
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (starts(0x47, 0x49, 0x46, 0x38)) return "image/gif";
+  if (starts(0x52, 0x49, 0x46, 0x46) && bytes.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return null;
+}
 export const FOLDER_WRITE_BYTES = 2 * 1024 * 1024;
 export const FOLDER_EDIT_BYTES = 8 * 1024 * 1024;
 export const FOLDER_LIST_ENTRIES = 500;
@@ -41,7 +53,9 @@ export interface FolderRequest {
   length?: unknown;
 }
 
-export interface FolderAnswer { status: number; text?: string; error?: string }
+export interface FolderAnswer { status: number; text?: string; error?: string; picture?: FolderPicture }
+
+interface Shown { text: string; picture?: FolderPicture }
 
 class FolderRefusal extends Error {
   readonly status: number;
@@ -68,7 +82,8 @@ export function folderGlob(glob: string): RegExp {
 
 export async function folderAction(request: FolderRequest, roots: readonly string[], run: FolderRun): Promise<FolderAnswer> {
   try {
-    return { status: 200, text: await act(request, roots.map((root) => resolve(root)), run) };
+    const shown = await act(request, roots.map((root) => resolve(root)), run);
+    return typeof shown === "string" ? { status: 200, text: shown } : { status: 200, ...shown };
   } catch (error) {
     if (error instanceof FolderRefusal) return { status: error.status, error: `${CHANGES.has(String(request.action)) ? "Not saved: " : ""}${error.message}` };
     const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -80,7 +95,7 @@ export async function folderAction(request: FolderRequest, roots: readonly strin
   }
 }
 
-async function act(request: FolderRequest, roots: string[], run: FolderRun): Promise<string> {
+async function act(request: FolderRequest, roots: string[], run: FolderRun): Promise<string | Shown> {
   const working = roots[0];
   if (!working) throw new FolderRefusal(409, "This conversation has no working folder.");
   const action = text(request.action);
@@ -132,8 +147,13 @@ async function list(target: string, shown: (path: string) => string, run: Folder
   return `${shown(target)} (${entries.length} entries)\n${lines.join("\n")}${more}${target === roots[0] ? others : ""}`;
 }
 
-async function read(target: string, shown: (path: string) => string, request: FolderRequest, run: FolderRun): Promise<string> {
+async function read(target: string, shown: (path: string) => string, request: FolderRequest, run: FolderRun): Promise<string | Shown> {
   const bytes = await run(target, () => readFile(target));
+  const kind = pictureKind(bytes);
+  if (kind) {
+    const facts = `${shown(target)} is a picture (${bytes.length} bytes, sha256 ${sha(bytes)})`;
+    return bytes.length > FOLDER_PICTURE_BYTES ? `${facts}, too big to show: the most is ${FOLDER_PICTURE_BYTES} bytes.` : { text: `${facts}, shown below.`, picture: { mimeType: kind, data: bytes.toString("base64") } };
+  }
   const offset = Number.isInteger(request.offset) && (request.offset as number) > 0 ? request.offset as number : 0;
   const length = Number.isInteger(request.length) && (request.length as number) > 0 ? Math.min(request.length as number, FOLDER_READ_BYTES) : FOLDER_READ_BYTES;
   const part = bytes.subarray(offset, offset + length);

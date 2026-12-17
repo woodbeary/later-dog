@@ -40,7 +40,7 @@ export interface PoolEngineLink extends EngineLink { rest(resting: boolean): voi
 const poolThreads = new Map<string, PoolEngineLink>();
 export const onPool = (threadId: string): boolean => poolThreads.has(threadId);
 export const restOnPool = (threadId: string, resting: boolean): void => poolThreads.get(threadId)?.rest(resting);
-export const POOL_NOTE = "\n\nWhere you work: this chat runs on a shared engine machine. Your built-in file, search and shell tools act on a scratch folder there. Scratch is not your working folder: it is not saved and can be cleared at any time, so never tell the person a file you made in scratch is saved. For your own files use the folder tool (list, read, search, write, edit, delete); if it says a change was not saved, tell the person it was not saved. For builds, tests, installs and long or heavy commands use run_on_computer.\n";
+export const POOL_NOTE = "\n\nWhere you work: this chat runs on a shared engine machine. Your built-in file, search and shell tools act on a scratch folder there. Scratch is not your working folder: it is not saved and can be cleared at any time, so never tell the person a file you made in scratch is saved. For your own files, pictures you saved included, use the folder tool (list, read, search, write, edit, delete); if it says a change was not saved, tell the person it was not saved. For builds, tests, installs and long or heavy commands use run_on_computer.\n";
 const poolLosses = new Map<string, { at: number; why: string; taken: boolean; memory: boolean; avoid: boolean }>();
 const CLEAN_CLOSES = ["closed by the home", "pool relay exited 0", "pool closed the engine: idle", "pool closed the engine: closed"];
 const MEMORY_CLOSE = "pool closed the engine: memory";
@@ -213,7 +213,7 @@ export function attachPool(socket: WebSocket, signal?: AbortSignal): Promise<Web
 export const POOL_REATTACH_TRIES = 3;
 export const POOL_REATTACH_PAUSE_MS = 1_000;
 export const POOL_ACK_BYTES = 256 * 1024;
-export const POOL_INPUT_KEPT_BYTES = 32 * 1024 * 1024;
+export const POOL_INPUT_KEPT_BYTES = 96 * 1024 * 1024;
 
 const numberBytes = (seq: number) => {
   const head = Buffer.alloc(8);

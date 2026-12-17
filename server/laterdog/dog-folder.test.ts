@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { FOLDER_NOT_SAVED, folderAction, folderGlob, type FolderRun } from "./dog-folder.ts";
+import { FOLDER_NOT_SAVED, FOLDER_PICTURE_BYTES, folderAction, folderGlob, pictureKind, type FolderRun } from "./dog-folder.ts";
 import { createMountGuard, MountDown } from "./mount-guard.ts";
 
 const dirs: string[] = [];
@@ -40,6 +40,35 @@ it("lists, reads and searches the dog's own folder, every call through the guard
   expect(found.text).toBe("src/app.ts:1: export const answer = 41;");
   expect((await folderAction({ action: "search", pattern: "milk", glob: "*.ts" }, f.roots, f.run)).text).toBe("No matches.");
   expect(f.ran.every((path) => path.startsWith(f.work))).toBe(true);
+});
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0]);
+const GIF = Buffer.from("GIF89a\u0001\u0000\u0001\u0000", "latin1");
+const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([4, 0, 0, 0]), Buffer.from("WEBPVP8 ")]);
+
+it("shows a picture kept in the dog's folder as a picture, whatever its name says", async () => {
+  const f = folder();
+  mkdirSync(join(f.work, "screenshots"));
+  writeFileSync(join(f.work, "screenshots", "1-home.png"), PNG);
+  writeFileSync(join(f.work, "photo.txt"), JPEG);
+  const shown = await folderAction({ action: "read", path: "screenshots/1-home.png" }, f.roots, f.run);
+  expect(shown).toEqual({ status: 200, text: `screenshots/1-home.png is a picture (${PNG.length} bytes, sha256 ${createHash("sha256").update(PNG).digest("hex")}), shown below.`, picture: { mimeType: "image/png", data: PNG.toString("base64") } });
+  expect((await folderAction({ action: "read", path: "photo.txt" }, f.roots, f.run)).picture?.mimeType).toBe("image/jpeg");
+  expect([PNG, JPEG, GIF, WEBP, Buffer.from("# Notes\n"), Buffer.from([0, 1, 2, 3]), Buffer.alloc(0)].map(pictureKind)).toEqual(["image/png", "image/jpeg", "image/gif", "image/webp", null, null, null]);
+});
+
+it("names a picture too big to show and still says a file that is neither text nor a picture is binary", async () => {
+  const f = folder();
+  const big = Buffer.concat([PNG, Buffer.alloc(FOLDER_PICTURE_BYTES)]);
+  writeFileSync(join(f.work, "big.png"), big);
+  writeFileSync(join(f.work, "app.bin"), Buffer.from([1, 0, 2, 0]));
+  const refused = await folderAction({ action: "read", path: "big.png" }, f.roots, f.run);
+  expect(refused.picture).toBeUndefined();
+  expect(refused.text).toBe(`big.png is a picture (${big.length} bytes, sha256 ${createHash("sha256").update(big).digest("hex")}), too big to show: the most is ${FOLDER_PICTURE_BYTES} bytes.`);
+  const binary = await folderAction({ action: "read", path: "app.bin" }, f.roots, f.run);
+  expect(binary.text).toContain("app.bin is a binary file (4 bytes");
+  expect(binary.picture).toBeUndefined();
 });
 
 it("writes new files, refuses to overwrite blind, edits exactly and deletes", async () => {

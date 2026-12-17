@@ -158,6 +158,20 @@ it("runs a turn on the computer with home-held tools, hooks and authority, and r
   expect(w.launches()).toHaveLength(1);
 }, 60_000);
 
+it("delivers a message longer than one relay line whole, as one with several pictures is", async () => {
+  const w = world();
+  const { engine, placed } = w.start(w.plan());
+  const pictures = "p".repeat(3 * 1024 * 1024);
+  const result = await turn(engine, pictures);
+  expect(placed).toEqual(["computer"]);
+  expect(result.cwd).toBe(w.mirror(w.cwd));
+  const arrived = readFileSync(join(w.cwd, "turn-1.txt"), "utf8");
+  expect({ length: arrived.length, same: arrived === pictures }).toEqual({ length: pictures.length, same: true });
+  engine.stdin.end();
+  expect(await closed(engine)).toBe(0);
+  expect(w.launches()).toHaveLength(1);
+}, 60_000);
+
 it("brings files the engine wrote after its result to the home once a saved checkpoint is asked for", async () => {
   const w = world();
   const { engine } = w.start(w.plan());

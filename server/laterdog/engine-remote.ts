@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileReceiver, sameEngineFile, streamedTree, workspaceRecovery, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, inventoryWork, runFileWork, transcriptPrefixWork, fileHash, selectEngineTranscript, selectedTranscript, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
+import { byteFrames, inputPieces, type ByteFrame } from "./engine-input.ts";
 import { createHash } from "node:crypto";
 import { inProcessProxy, type ProxyHandle } from "./in-process-proxies.ts";
 import { answerHook, hookBudget, laterdogHookTarget } from "../hooks/hook-answer.ts";
@@ -355,12 +356,16 @@ export class RemoteSession extends EventEmitter {
     this.#pushTimer.unref();
   }
 
+  #sendBytes(type: ByteFrame["type"], bytes: Buffer, id?: string): void {
+    for (const frame of byteFrames(type, bytes, id)) this.#send(frame);
+  }
+
   write(bytes: Buffer): void {
     if (!this.#started || this.#closed) return;
     const managed = Boolean(this.#launch.workFolders?.length);
     const direct = !this.#launch.acknowledgedInput && !managed;
     const carry = this.#placedAttachments === null ? [] : attachmentNames(bytes.toString("latin1"), latin1(this.#launch.attachments!));
-    if (direct && !carry.length && this.#queuedWrites === 0) { this.#send({ type: "stdin", data: bytes.toString("base64") }); return; }
+    if (direct && !carry.length && this.#queuedWrites === 0) { this.#sendBytes("stdin", bytes); return; }
     this.#queuedWrites += 1;
     this.#written = this.#written.then(async () => {
       if (managed) {
@@ -372,10 +377,8 @@ export class RemoteSession extends EventEmitter {
         }
       }
       const input = carry.length ? await this.#carryAttachments(bytes, carry) : bytes;
-      if (direct) { this.#send({ type: "stdin", data: input.toString("base64") }); return; }
-      for (let offset = 0; offset < input.length; offset += 256 * 1024) {
-        await this.#request({ type: "stdin", data: input.subarray(offset, offset + 256 * 1024).toString("base64") }, SYNC_REPLY_MS);
-      }
+      if (direct) { this.#sendBytes("stdin", input); return; }
+      for (const piece of inputPieces(input)) await this.#request({ type: "stdin", data: piece.toString("base64") }, SYNC_REPLY_MS);
     }).catch(error => { this.#lost(managed && error instanceof Error ? error.message : "engine input interrupted"); this.#link.close(); })
       .finally(() => { this.#queuedWrites -= 1; });
   }
@@ -491,7 +494,7 @@ export class RemoteSession extends EventEmitter {
     const spec = Object.hasOwn(this.#launch.mcp, name) ? this.#launch.mcp[name] : undefined;
     if (!spec) { this.#send({ type: "proxy_exit", id, code: 1 }); return; }
     const env = { ...(this.#launch.proxyEnv ?? this.#launch.hookEnv), ...spec.env };
-    const served: ProxyHandle | null = inProcessProxy(spec, env, (bytes) => { if (!this.#closed) this.#send({ type: "proxy_stdout", id, data: bytes.toString("base64") }); }, (code) => {
+    const served: ProxyHandle | null = inProcessProxy(spec, env, (bytes) => { if (!this.#closed) this.#sendBytes("proxy_stdout", bytes, id); }, (code) => {
       if (this.#proxies.get(id) === served) this.#proxies.delete(id);
       if (!this.#closed) this.#send({ type: "proxy_exit", id, code });
     });
@@ -500,8 +503,8 @@ export class RemoteSession extends EventEmitter {
     const handle: ProxyHandle = { write: (bytes) => { child.stdin?.write(bytes); }, end: () => { child.stdin?.end(); }, kill: () => { child.kill(); } };
     this.#proxies.set(id, handle);
     child.stdin.on("error", () => {});
-    child.stdout.on("data", (bytes) => this.#send({ type: "proxy_stdout", id, data: Buffer.from(bytes).toString("base64") }));
-    child.stderr.on("data", (bytes) => this.#send({ type: "proxy_stderr", id, data: Buffer.from(bytes).toString("base64") }));
+    child.stdout.on("data", (bytes) => this.#sendBytes("proxy_stdout", Buffer.from(bytes), id));
+    child.stderr.on("data", (bytes) => this.#sendBytes("proxy_stderr", Buffer.from(bytes), id));
     child.on("error", () => { this.#proxies.delete(id); this.#send({ type: "proxy_exit", id, code: 1 }); });
     child.on("close", (code) => { if (this.#proxies.get(id) === handle) this.#proxies.delete(id); if (!this.#closed) this.#send({ type: "proxy_exit", id, code: code ?? 1 }); });
   }

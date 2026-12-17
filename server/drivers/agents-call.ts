@@ -29,6 +29,13 @@ export interface ToolCallResult {
   passthrough?: Json;
 }
 
+export function folderToolResult(body: Json): ToolCallResult {
+  const text = String(body.text ?? "");
+  const picture = body.picture as Json | undefined;
+  if (typeof picture?.data !== "string" || typeof picture.mimeType !== "string") return { text };
+  return { text, passthrough: { content: [{ type: "text", text }, { type: "image", mimeType: picture.mimeType, data: picture.data }] } };
+}
+
 export function toolCallContextFromEnv(env: NodeJS.ProcessEnv): ToolCallContext {
   const profile = catalogProfileFromEnv(env);
   return {
@@ -366,7 +373,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   if (name === "folder") {
     const { ok, body } = await apiResponse("/api/internal/dog-folder", { method: "POST", body: JSON.stringify(args) });
     if (!ok) return { text: String(body.error ?? "The folder could not do that."), isError: true };
-    return { text: String(body.text ?? "") };
+    return folderToolResult(body);
   }
   if (name === "attach_file") {
     const { ok, body } = await apiResponse("/api/internal/attach-file", {

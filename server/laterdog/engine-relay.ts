@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { ATTACHMENT_ROOT } from "./engine-attachments.ts";
 import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileMoved, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, transcriptPrefixHash, selectEngineTranscript, selectedTranscript, type ChangingFile, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
+import { overlongLine } from "./engine-input.ts";
 import { RELAY_STOPPED } from "./engine-stop-words.ts";
 
 const TEST_ROOT = process.env.LATERDOG_ENGINE_TEST_ROOT ?? "";
@@ -584,7 +585,8 @@ async function handle(frame: any): Promise<void> {
 const lines = createInterface({ input: process.stdin });
 lines.on("error", fail);
 lines.on("line", line => {
-  if (line.length > 2 * 1024 * 1024) { fail(); return; }
+  const overlong = overlongLine(line);
+  if (overlong) { fail(overlong); return; }
   homeHeardAt = Date.now();
   try { void handle(JSON.parse(line)).catch(fail); } catch (error) { fail(error); }
 });
