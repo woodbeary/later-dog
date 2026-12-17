@@ -3,6 +3,7 @@ import type { Message } from "./store.ts";
 
 import type { DigestFiles, DigestTool, HookCoverage, TurnDigest } from "../shared/digest.ts";
 import { toolIdentity } from "../shared/tool-name.ts";
+import { heldBack } from "./laterdog/held-step.ts";
 export type { DigestFiles, DigestTool, HookCoverage, TurnDigest } from "../shared/digest.ts";
 
 export function coverageForDriver(_driverKind: string | undefined, fullResults = false, observedTools = false): HookCoverage {
@@ -41,7 +42,7 @@ export function buildTurnDigest(input: DigestInput): TurnDigest {
     const identity = toolIdentity(m.tool.name);
     const entry = byName.get(identity) ?? { name: fitBytes(identity, 160), count: 0, failed: 0 };
     entry.count += 1;
-    if (m.tool.ok === false) entry.failed += 1;
+    if (m.tool.ok === false && !heldBack(m.tool.output)) entry.failed += 1;
     if (entry.sample === undefined && m.tool.summary) entry.sample = fitBytes(m.tool.summary.replace(/\s+/g, " "), 300);
     byName.set(identity, entry);
   }

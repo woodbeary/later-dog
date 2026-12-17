@@ -278,6 +278,18 @@ describe("what a Claude step is about", () => {
     expect(f.activities().at(-1)).toMatchObject({ label: "Bash", state: "done", subject: "Run the order form tests" });
   });
 
+  it("marks a step that ran and failed as failed, and a step later.dog held back as not failed", () => {
+    const f = fixture();
+    f.native.receive(assistant("two", [
+      { type: "tool_use", id: "missing", name: "Read", input: { file_path: "/work/missing.md" } },
+      { type: "tool_use", id: "held", name: "Read", input: { file_path: "/work/notes.md" } },
+    ]));
+    f.native.receive({ type: "user", uuid: "missing-result", message: { content: [{ type: "tool_result", tool_use_id: "missing", is_error: true, content: "File does not exist." }] } });
+    expect(f.activities().at(-1)).toMatchObject({ label: "Read", state: "failed" });
+    f.native.receive({ type: "user", uuid: "held-result", message: { content: [{ type: "tool_result", tool_use_id: "held", is_error: true, content: "PreToolUse:Read hook error: Not run yet: the person has not heard from you in this turn. Send them one short line now, the answer or what you are doing, then call this tool again." }] } });
+    expect(f.activities().at(-1)).toMatchObject({ label: "Read", state: "done" });
+  });
+
   it("says what kind of step each call is from its whole input, and when it ran on the person's Mac", () => {
     const f = fixture();
     f.native.receive(assistant("kinds", [

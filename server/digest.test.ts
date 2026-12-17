@@ -29,6 +29,12 @@ const base = {
 };
 
 describe("buildTurnDigest", () => {
+  it("does not count a step later.dog held back as a failed one", () => {
+    const held = { ...activity("Read", false, "src/a.ts"), tool: { name: "Read", ok: false, itemId: "tool-held", output: "PreToolUse:Read hook error: Not run yet: the person has not heard from you in this turn." } };
+    const d = buildTurnDigest({ ...base, activities: [held, activity("Read", false, "src/missing.ts"), activity("Read", true, "src/a.ts")], memory: [] });
+    expect(d.tools).toEqual([{ name: "Read", count: 3, failed: 1, sample: "src/missing.ts" }]);
+  });
+
   it("counts tool calls by name with failures, keeping one sample per tool", () => {
     const d = buildTurnDigest({
       ...base,
