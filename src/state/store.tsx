@@ -56,7 +56,7 @@ import { speaker } from "@/lib/tts";
 import { createBotPatchQueue, type BotUpdatePatch } from "./bot-patch-queue";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import { openLiveEvents, publishLiveFrame, publishMissedFrames } from "@/lib/live-events";
-import { windowRefresh } from "@/lib/window-refresh";
+import { windowRefresh } from "@/lib/window-refresh-live";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import {

@@ -1,5 +1,3 @@
-import { reloadsHeld } from "./reload-guard";
-
 export const OUT_OF_SIGHT_MS = 30_000;
 export const OUT_OF_FOCUS_MS = 2 * 60_000;
 export const UNTOUCHED_MS = 10 * 60_000;
@@ -105,7 +103,7 @@ export function howLong(now: () => number): (so: boolean) => number | null {
   };
 }
 
-function browserPlatform(win: Window, doc: Document): WindowRefreshPlatform {
+export function browserPlatform(win: Window, doc: Document, held: () => boolean): WindowRefreshPlatform {
   const now = () => Date.now();
   let touchedAt = now();
   const hiddenFor = howLong(now);
@@ -120,7 +118,7 @@ function browserPlatform(win: Window, doc: Document): WindowRefreshPlatform {
   win.addEventListener("focus", unfocused);
   return {
     loaded: loadedWindow(doc, win.location.origin),
-    use: () => ({ hiddenForMs: hidden(), unfocusedForMs: unfocused(), untouchedForMs: now() - touchedAt, held: reloadsHeld(), filling: fillingAForm(doc) }),
+    use: () => ({ hiddenForMs: hidden(), unfocusedForMs: unfocused(), untouchedForMs: now() - touchedAt, held: held(), filling: fillingAForm(doc) }),
     reload: () => win.location.reload(),
     tried: {
       get: () => { try { return win.sessionStorage.getItem(TRIED_KEY); } catch { return null; } },
@@ -131,12 +129,4 @@ function browserPlatform(win: Window, doc: Document): WindowRefreshPlatform {
       return () => win.clearInterval(timer);
     },
   };
-}
-
-let own: WindowRefresh | null | undefined;
-
-export function windowRefresh(): WindowRefresh | null {
-  if (own !== undefined) return own;
-  own = typeof window === "undefined" || typeof document === "undefined" ? null : createWindowRefresh(browserPlatform(window, document));
-  return own;
 }
