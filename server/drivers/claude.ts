@@ -97,7 +97,7 @@ import { agentsServerLaunch } from "../laterdog/tool-loading.ts";
 import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
-import { helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
+import { engineLossTold, helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
 import { claudeApiErrorFrame } from "../laterdog/claude-api-error.ts";
 import { APPROVAL_REVIEW_MODEL } from "../laterdog/dog-writer.ts";
 import { RESUME_REJECTED } from "../../shared/resume-pickup.ts";
@@ -2303,6 +2303,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         session.helperTimer = null;
         const lostWhy = botId ? poolLossCause(botId, threadId) : null;
         const helpersStopped = helpersStoppedEvent(session.helpers.stopAll(), session.stopAsked === true && lostWhy === null, lostWhy === null ? undefined : whenPoolLost(lostWhy));
+        const lossTold = engineLossTold(helpersStopped, lostWhy);
         session.nativeActivity.stopAll();
         if (helpersStopped) emit({ ...base(threadId, currentTurnId()), ...helpersStopped });
         if (session.turn?.stopRequested && !session.turn.settled) {
@@ -2348,7 +2349,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           if (session.turn.continuationGrace) {
             settleResult(held);
           } else {
-            emit({
+            if (!lossTold) emit({
               ...base(threadId, currentTurnId()),
               type: "runtime.error",
               message: `claude exited ${code} before result${session.stderr ? `: ${session.stderr.trim().slice(-300)}` : ""}`,

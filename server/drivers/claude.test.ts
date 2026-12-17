@@ -2637,7 +2637,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const [engine] = readFileSync(starts, "utf8").trim().split("\n").map(Number);
     process.kill(engine!, "SIGKILL");
     expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "exit_before_result" });
-    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "2 helpers stopped when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest." }));
+    expect(recorder.events.filter(e => e.type === "runtime.error").map(e => e.message)).toEqual(["2 helpers stopped when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest."]);
     expect(poolAvoided("bot-pool-helpers", "t-pool-helpers")).toBe(true);
   });
 

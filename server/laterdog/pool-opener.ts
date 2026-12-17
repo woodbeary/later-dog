@@ -61,7 +61,7 @@ const LOSS_WHEN: Record<string, string> = {
 };
 
 export function whenPoolLost(why: string): string {
-  return LOSS_WHEN[why] ?? "when this chat's engine on the shared engine machine stopped";
+  return LOSS_WHEN[why] ?? "when the engine running this chat stopped";
 }
 
 export function poolAvoided(botId: string, threadId: string, now = Date.now()): boolean {
