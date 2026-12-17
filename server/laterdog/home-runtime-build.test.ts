@@ -36,5 +36,8 @@ it("names the release a pushed bundle carries, and ignores one that does not say
     expect((await homeRuntimeBuild(pathToFileURL(entry).href))?.release).toEqual({ label: "aaaaaaaaa+local", commit });
     await writeFile(join(folder, RELEASE_FILE), JSON.stringify({ id: "rel-x", label: "x", commit: "short" }));
     expect(await homeRuntimeBuild(pathToFileURL(entry).href)).toEqual({ serverSha256: createHash("sha256").update("pushed").digest("hex"), bundlePrefix });
+    expect((await homeRuntimeBuild(pathToFileURL(entry).href, join(folder, "window")))?.window).toBe("release");
+    expect((await homeRuntimeBuild(pathToFileURL(entry).href, "/app/dist"))?.window).toBe("image");
+    expect(await homeRuntimeBuild(pathToFileURL(entry).href, null)).not.toHaveProperty("window");
   } finally { await rm(root, { recursive: true, force: true }); }
 });

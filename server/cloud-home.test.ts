@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
@@ -461,6 +461,23 @@ it("hands the server the connected-apps broker: its address in the environment, 
   expect(secrets.LATERDOG_COMPOSIO_BROKER_TOKEN).toBe(brokerToken);
   expect(JSON.stringify(server)).not.toContain(brokerToken);
   expect(JSON.stringify(edge)).not.toContain(brokerToken);
+});
+
+it("serves the window its release carries beside the server, and the image's window when the release came without one", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const env = { ...contract(), PATH: "/usr/bin", LATERDOG_STATIC_DIR: "/app/dist" };
+  const withWindow = mkdtempSync(join(tmpdir(), "laterdog-release-window-"));
+  const without = mkdtempSync(join(tmpdir(), "laterdog-release-plain-"));
+  try {
+    mkdirSync(join(withWindow, "window"));
+    writeFileSync(join(withWindow, "window", "index.html"), "<!doctype html>");
+    expect(cloudHomeChildEnvironments(config, env, "/data", withWindow).server.LATERDOG_STATIC_DIR).toBe(join(withWindow, "window"));
+    expect(cloudHomeChildEnvironments(config, env, "/data", without).server.LATERDOG_STATIC_DIR).toBe("/app/dist");
+    expect(cloudHomeChildEnvironments(config, env, "/data").server.LATERDOG_STATIC_DIR).toBe("/app/dist");
+  } finally {
+    rmSync(withWindow, { recursive: true, force: true });
+    rmSync(without, { recursive: true, force: true });
+  }
 });
 
 it("hands the server how long its person counts as here, so a test home can be told its person left sooner", () => {

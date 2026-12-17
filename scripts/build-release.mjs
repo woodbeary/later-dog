@@ -6,6 +6,7 @@ import { HOME_BUCKET, holdsLiveCode, packServer, POINTER_KEY, uploadBundle } fro
 import { describePointer, pointerStore } from "./home-pointer.mjs";
 import { withRemoteBucket } from "./remote-bucket.mjs";
 import { isRepeat, releaseId, releaseLabel, releasePointer } from "./release.mjs";
+import { windowBuild } from "./release-window.mjs";
 
 const exec = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -68,7 +69,9 @@ async function contains(older) {
 
 async function buildHere(release) {
   await exec(process.execPath, [join(root, "scripts", "bundle-server.mjs")], { cwd: root, maxBuffer: 64 << 20 });
-  return packServer(root, release);
+  const [node, ...build] = windowBuild(root);
+  await exec(node, build, { cwd: root, maxBuffer: 64 << 20 });
+  return packServer(root, release, { window: true });
 }
 
 export async function main(env = process.env, log = (line) => process.stdout.write(`release on merge: ${line}\n`)) {
