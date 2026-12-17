@@ -205,6 +205,44 @@ posixOnly("engine hooks e2e: a summary forged while the engine is not compacting
   }, 90_000);
 });
 
+const helperHoldDir = mkdtempSync(join(tmpdir(), "laterdog-hooks-helper-"));
+const releaseHelperTurn = join(helperHoldDir, "release");
+
+posixOnly("engine hooks e2e: a helper compacts its own context", () => {
+  const h = harness("helper-compact", {}, { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: releaseHelperTurn, FAKE_CLAUDE_VERSION: "2.1.316" });
+  afterAll(async () => { await removeTempDir(helperHoldDir); });
+
+  it("leaves the chat's transcript and work line alone, and hands the helper none of the chat's digests", async () => {
+    const created = (await h.api("POST", "/api/bots")).body.bot;
+    expect((await h.api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claude", model: "fake-model" } })).status).toBe(200);
+    expect((await h.api("POST", `/api/bots/${created.id}/messages`, { text: "hold this turn open while a helper works" })).status).toBe(202);
+    const tokens = join(h.home(), ".laterdog", "hook-tokens");
+    await h.waitFor(async () => existsSync(tokens) && readdirSync(tokens).length > 0 && (await h.getBot(created.id)).busy === true,
+      "the turn to be running with its hooks token written");
+    const token = readFileSync(join(tokens, readdirSync(tokens)[0]!), "utf8").trim();
+    const hook = async (event: string, payload: Record<string, unknown>) => {
+      const res = await h.api("POST", "/api/internal/hook", { event, payload: { session_id: "fake-session", ...payload } }, { authorization: `Bearer ${token}` });
+      return { status: res.status, ...res.body };
+    };
+    const compactionRows = async () => (await h.getBot(created.id)).messages.filter((m: Msg) => m.kind === "activity" && m.tool?.compaction === true);
+    const helper = { agent_id: "a90189604ec048b48", agent_type: "general-purpose" };
+    const ignored = { status: 200, ok: true, ignored: "helper-compaction" };
+
+    expect(await hook("PreCompact", { ...helper, trigger: "auto" })).toEqual(ignored);
+    expect(await hook("SessionStart", { ...helper, source: "compact" })).toEqual(ignored);
+    expect(await hook("PostCompact", { ...helper, trigger: "auto", compact_summary: "What the helper did so far." })).toEqual(ignored);
+    expect(await compactionRows()).toEqual([]);
+    expect(JSON.stringify(await h.getBot(created.id))).not.toContain("Compacting the conversation");
+
+    expect(await hook("PreCompact", { trigger: "auto" })).toEqual({ status: 200, ok: true });
+    await h.waitFor(async () => (await compactionRows()).length === 1, "the row for the chat's own compaction");
+    expect(JSON.stringify(await h.getBot(created.id))).toContain("Compacting the conversation");
+
+    writeFileSync(releaseHelperTurn, "go");
+    await h.waitFor(async () => (await h.getBot(created.id)).busy === false, "the held turn to finish");
+  }, 90_000);
+});
+
 async function holdCompactingChat(h: ReturnType<typeof harness>, probe: string) {
   const created = (await h.api("POST", "/api/bots")).body.bot;
   expect((await h.api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claude", model: "fake-model" } })).status).toBe(200);

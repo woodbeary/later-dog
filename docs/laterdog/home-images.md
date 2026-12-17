@@ -59,7 +59,7 @@ restarts only when every one of these holds:
 | Condition | Read from |
 |---|---|
 | Its person is away: `present: false` | the home server's `/api/cloud/activity` (20 minutes since the person last sent, typed, answered a card or posted; `server/laterdog/person-around.ts`) |
-| No dog is working: `busy: false` | the same answer |
+| No work a restart would cut: `restartCuts: false` | the same answer (a turn, a running routine, or a job on a computer that does not outlive the home's server; a home server from before December 17 reports only `busy`, which also counts a server a dog left running on its own computer) |
 | No routine is due within the clearance | `nextAt` in the same answer (`clearToRestart`) |
 | The last save is clean | `/run/laterdog-save-status.json` read with `ctx.container.exec`: state `saved`, written in the last 3 minutes, nothing deferred or unsaved |
 
