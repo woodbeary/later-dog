@@ -2,7 +2,8 @@
 
 A merge to `main` builds the Cloud home image on Cloudflare (Workers Builds), and each home moves onto it by itself:
 only once its person is away, no dog is working, no routine is due, and its last save is clean. Nobody's Mac builds,
-pushes or deploys an image, and no deploy restarts a home.
+pushes or deploys an image, and no deploy restarts a home. The server and the window do not wait for that move: a
+release carries both ([releases](releases.md)), and the image's own copies serve only a home with no release.
 
 ## Before this change
 

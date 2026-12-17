@@ -10,6 +10,7 @@ import { create as createTar, list as listTar } from "tar";
 import { DEV_CODE_HAND_OVER_MS, DEV_CODE_LAUNCHER } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { RELEASE_FILE } from "../server/laterdog/home-runtime-build.ts";
 import { ABSENT, pointerStore } from "./home-pointer.mjs";
+import { inWindow, WINDOW_PAGE } from "./release-window.mjs";
 import { withRemoteBucket } from "./remote-bucket.mjs";
 
 const run = promisify(execFile);
@@ -143,13 +144,13 @@ export async function waitForNewServer({ read, before, since, timeoutMs = READY_
   return null;
 }
 
-export async function packServer(root, release) {
+export async function packServer(root, release, { window = false } = {}) {
   const releaseFile = join(root, "dist-server", RELEASE_FILE);
   if (release) writeFileSync(releaseFile, JSON.stringify(release));
   else rmSync(releaseFile, { force: true });
   const archive = join(await mkdtemp(join(tmpdir(), "laterdog-dev-code-")), "server.tgz");
-  await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._"), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory", entry.type === "File" && startsWithShebang(entry.absolute)); } }, ["."]);
-  const problems = await archiveProblems(archive);
+  await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._") && (window || !inWindow(path)), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory", entry.type === "File" && startsWithShebang(entry.absolute)); } }, ["."]);
+  const problems = await archiveProblems(archive, window ? [...SERVER_ENTRIES, WINDOW_PAGE] : SERVER_ENTRIES);
   if (problems.length > 0) throw new Error(`the server bundle would not start on a home: ${problems.join("; ")}`);
   const bytes = await readFile(archive);
   return { archive, bytes, hash: createHash("sha256").update(bytes).digest("hex") };
@@ -171,7 +172,7 @@ export function startsWithShebang(path) {
   }
 }
 
-export async function archiveProblems(archive) {
+export async function archiveProblems(archive, entries = SERVER_ENTRIES) {
   const problems = [];
   const names = new Set();
   await listTar({ file: archive, onReadEntry: (entry) => {
@@ -181,7 +182,7 @@ export async function archiveProblems(archive) {
     if ((entry.mode & needed) !== needed) problems.push(`${name} has mode ${entry.mode.toString(8)}, which the home's server user cannot ${entry.type === "Directory" ? "enter" : "read"}`);
     if (entry.mode & 0o022) problems.push(`${name} has mode ${entry.mode.toString(8)}, which others than root can change`);
   } });
-  for (const entry of SERVER_ENTRIES) if (!names.has(entry)) problems.push(`${entry} is missing`);
+  for (const entry of entries) if (!names.has(entry)) problems.push(`${entry} is missing`);
   return problems;
 }
 

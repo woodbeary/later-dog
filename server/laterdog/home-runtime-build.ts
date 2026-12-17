@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { windowFrom, type WindowFrom } from "./pushed-window.ts";
 
 export const RELEASE_FILE = "release.json";
 
@@ -16,6 +17,7 @@ export interface HomeRuntimeBuild {
   serverSha256: string;
   bundlePrefix?: string;
   release?: BundleRelease;
+  window?: WindowFrom;
 }
 
 export function bundleRelease(value: unknown): BundleRelease | null {
@@ -34,7 +36,7 @@ async function releaseBeside(entry: string): Promise<BundleRelease | null> {
   }
 }
 
-export async function homeRuntimeBuild(moduleUrl: string): Promise<HomeRuntimeBuild | null> {
+export async function homeRuntimeBuild(moduleUrl: string, staticDir?: string | null): Promise<HomeRuntimeBuild | null> {
   const path = fileURLToPath(moduleUrl);
   if (basename(path) !== "index.js") return null;
   const hash = createHash("sha256");
@@ -45,5 +47,6 @@ export async function homeRuntimeBuild(moduleUrl: string): Promise<HomeRuntimeBu
   const prefix = basename(parent);
   const bundle = basename(dirname(parent)) === "laterdog-dev-server" && /^[a-f0-9]{16}$/.test(prefix);
   const release = bundle ? await releaseBeside(path) : null;
-  return { serverSha256: hash.digest("hex"), ...(bundle ? { bundlePrefix: prefix } : {}), ...(release ? { release } : {}) };
+  const window = windowFrom(parent, staticDir);
+  return { serverSha256: hash.digest("hex"), ...(bundle ? { bundlePrefix: prefix } : {}), ...(release ? { release } : {}), ...(window ? { window } : {}) };
 }

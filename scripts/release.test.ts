@@ -3,7 +3,7 @@ import { devCodeWatcher } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { createHttpStore } from "../deploy/laterdog/home/runtime/sync.mjs";
 import { pointerFor, POINTER_KEY } from "./dev-home.mjs";
 import { historyKey, historyPrefix, PointerMoved, pointerStore } from "./home-pointer.mjs";
-import { awaitSwitch, checksOutcome, isRepeat, parseArgs, pointerKeyFor, releaseId, releaseLabel, releasePointer, rollbackPointer, rollbackPlan, runningCode, statusLines, switchPointer } from "./release.mjs";
+import { awaitSwitch, checksOutcome, isRepeat, parseArgs, pointerKeyFor, releaseId, releaseLabel, releasePointer, rollbackPointer, rollbackPlan, runningCode, runsLine, statusLines, switchPointer } from "./release.mjs";
 
 type Stored = { body: string; etag: string };
 type Conditions = { etagMatches?: string; etagDoesNotMatch?: string };
@@ -219,10 +219,19 @@ describe("switching and taking it back", () => {
 });
 
 describe("what the home says it runs", () => {
+  it("says whether the window comes from the release or from the image", () => {
+    const release = { id: "rel-aaaaaaaaaaaa", label: "main aaaaaaaaa first", commit: commitA };
+    const build = { serverSha256: "f".repeat(64), bundlePrefix: hashA.slice(0, 16), release };
+    expect(runsLine(runningCode({ pid: 12, cloudHomeBuild: { ...build, window: "release" } })))
+      .toBe(`runs bundle ${hashA.slice(0, 16)}, rel-aaaaaaaaaaaa (main aaaaaaaaa first, aaaaaaaaaaaa), its window from that bundle, server pid 12`);
+    expect(runsLine(runningCode({ pid: 12, cloudHomeBuild: { ...build, window: "image" } })))
+      .toBe(`runs bundle ${hashA.slice(0, 16)}, rel-aaaaaaaaaaaa (main aaaaaaaaa first, aaaaaaaaaaaa), its window from its image, server pid 12`);
+  });
+
   it("reads the release a bundle names from the home's health", () => {
     const release = { id: "rel-aaaaaaaaaaaa", label: "main aaaaaaaaa first", commit: commitA };
     const seen = runningCode({ pid: 12, cloudHomeBuild: { serverSha256: "f".repeat(64), bundlePrefix: hashA.slice(0, 16), release } });
-    expect(seen).toEqual({ refused: [], pid: 12, bundlePrefix: hashA.slice(0, 16), release });
+    expect(seen).toEqual({ refused: [], pid: 12, bundlePrefix: hashA.slice(0, 16), release, window: null });
     expect(runningCode({ pid: 12, refusedBundles: [hashB.slice(0, 16)] }).refused).toEqual([hashB.slice(0, 16)]);
     expect(statusLines({ name: "test-desk4", pointer: { ...A, replaces: null }, seen })).toEqual([
       `pointer: rel-aaaaaaaaaaaa (111111111111), commit ${commitA}, written 2026-12-08T10:00:00.000Z`,

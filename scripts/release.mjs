@@ -11,6 +11,7 @@ import { bucketFor, HOME_BUCKET, holdsLiveCode, packServer, POINTER_KEY, READY_T
 import { describePointer, pointerStore } from "./home-pointer.mjs";
 import { withRemoteBucket } from "./remote-bucket.mjs";
 import { rollbackPlan, runningCode } from "./release-rules.mjs";
+import { windowBuild } from "./release-window.mjs";
 
 export { rollbackPlan, runningCode };
 import { wrapperFrom } from "./merge-gate.mjs";
@@ -115,7 +116,8 @@ export function runsLine(seen) {
   if (!seen) return "did not answer its health check";
   const code = seen.bundlePrefix ? `bundle ${seen.bundlePrefix}` : "its image's own server";
   const release = seen.release ? `, ${seen.release.id ?? "no release id"} (${seen.release.label}, ${seen.release.commit.slice(0, 12)})` : seen.bundlePrefix ? ", a bundle that does not name its release" : "";
-  return `runs ${code}${release}, server pid ${seen.pid ?? "unknown"}`;
+  const window = seen.window === "release" ? ", its window from that bundle" : seen.window === "image" ? ", its window from its image" : "";
+  return `runs ${code}${release}${window}, server pid ${seen.pid ?? "unknown"}`;
 }
 
 export function statusLines({ name, pointer, seen }) {
@@ -191,7 +193,8 @@ export async function buildAt(commit, release, { log }) {
   try {
     await preparePackages(dir, commit, { log });
     await wrapped([process.execPath, join(dir, "scripts", "bundle-server.mjs")], dir);
-    return await packServer(dir, release);
+    await wrapped(windowBuild(dir), dir);
+    return await packServer(dir, release, { window: true });
   } finally {
     await git(["worktree", "remove", "--force", dir]).catch((error) => log(`could not remove ${dir}: ${error.message}`));
   }

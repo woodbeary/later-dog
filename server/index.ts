@@ -1236,7 +1236,7 @@ const CLOUD_SECRETS = BOOT_CLOUD_SECRETS;
 const CLOUD_ENV: NodeJS.ProcessEnv = { ...process.env, ...CLOUD_SECRETS };
 const deliverOwnerEmail = cloudEmailDelivery(CLOUD_ENV.LATERDOG_CLOUD_EMAIL_URL, CLOUD_ENV.LATERDOG_CLOUD_EMAIL_TOKEN);
 const CLOUD_HOME = cloudHomeConfiguration(CLOUD_ENV);
-const cloudHomeBuild = CLOUD_HOME ? homeRuntimeBuild(import.meta.url) : null;
+const cloudHomeBuild = CLOUD_HOME ? homeRuntimeBuild(import.meta.url, STATIC_DIR) : null;
 if (CLOUD_HOME) installHomeServerLog({ dir: join(DATA_DIR, HOME_SERVER_LOG_DIR) });
 if (CLOUD_HOME) startHomeHealthLog({ file: join(DATA_DIR, HOME_HEALTH_FILE) });
 if (CLOUD_HOME) startIncludedModelWatch();

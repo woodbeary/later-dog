@@ -2,7 +2,7 @@ import { describePointer } from "./home-pointer.mjs";
 
 export function runningCode(body) {
   const build = body?.cloudHomeBuild ?? null;
-  return { refused: Array.isArray(body?.refusedBundles) ? body.refusedBundles : [], pid: typeof body?.pid === "number" ? body.pid : null, bundlePrefix: build?.bundlePrefix ?? null, release: build?.release ?? null };
+  return { refused: Array.isArray(body?.refusedBundles) ? body.refusedBundles : [], pid: typeof body?.pid === "number" ? body.pid : null, bundlePrefix: build?.bundlePrefix ?? null, release: build?.release ?? null, window: build?.window ?? null };
 }
 
 export function rollbackPlan(pointer) {
