@@ -352,3 +352,52 @@ describe("when a Claude helper last moved", () => {
     expect(f.helper("agent-a").lastActivityAt).toBe(11_000);
   });
 });
+
+describe("a tool call the model is still writing", () => {
+  const frame = (f: ReturnType<typeof fixture>, event: Record<string, unknown>, extra: Record<string, unknown> = {}) => f.native.receive({ type: "stream_event", event, ...extra });
+  const begins = (f: ReturnType<typeof fixture>, toolId: string, name: string, extra: Record<string, unknown> = {}) =>
+    frame(f, { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: toolId, name, input: {} } }, extra);
+
+  it("opens the step when the call starts in the stream, and keeps that start when the whole call and its result arrive", () => {
+    let at = 100;
+    const f = fixture(() => at);
+    frame(f, { type: "message_start", message: { id: "m1" } });
+    begins(f, "toolu_1", "Write");
+    const opened = f.activities().at(-1)!;
+    expect(opened).toMatchObject({ actorId: "parent", kind: "tool", label: "Write", outcome: "wrote", state: "running", startedAt: 100 });
+    at = 9_000;
+    f.native.receive(assistant("a1", [{ type: "tool_use", id: "toolu_1", name: "Write", input: { file_path: "/site/menu.html", content: "<h1>Menu</h1>" } }]));
+    const whole = f.activities().at(-1)!;
+    expect(whole).toMatchObject({ id: opened.id, state: "running", startedAt: 100 });
+    expect(whole.input).toContain("menu.html");
+    at = 9_500;
+    f.native.receive({ type: "user", uuid: "u1", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "saved" }] } });
+    expect(f.activities().at(-1)).toMatchObject({ id: opened.id, state: "done", startedAt: 100, endedAt: 9_500 });
+    frame(f, { type: "message_start", message: { id: "m2" } });
+    expect(f.activities().at(-1)).toMatchObject({ id: opened.id, state: "done" });
+  });
+
+  it("knows a web search from its first frame", () => {
+    const f = fixture();
+    begins(f, "toolu_2", "WebSearch");
+    expect(f.activities().at(-1)).toMatchObject({ kind: "search", label: "WebSearch", outcome: "web", state: "running" });
+  });
+
+  it("puts away, out of the step list, a call that never arrived when the next message starts or the turn ends", () => {
+    const f = fixture();
+    begins(f, "toolu_3", "Bash");
+    const opened = f.activities().at(-1)!;
+    frame(f, { type: "message_start", message: { id: "m2" } });
+    expect(f.activities().at(-1)).toMatchObject({ id: opened.id, outcome: "quiet", state: "stopped", endedAt: 100 });
+    begins(f, "toolu_4", "Bash");
+    const second = f.activities().at(-1)!;
+    f.native.receive({ type: "result", uuid: "r1", subtype: "success", is_error: false });
+    expect(f.activities().at(-1)).toMatchObject({ id: second.id, outcome: "quiet", state: "stopped" });
+  });
+
+  it("leaves a helper's stream to the helper's own finished blocks", () => {
+    const f = fixture();
+    begins(f, "toolu_5", "Read", { parent_tool_use_id: "spawn-1" });
+    expect(f.activities()).toEqual([]);
+  });
+});

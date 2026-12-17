@@ -27,6 +27,7 @@ export interface ChatUsageButtonProps {
   resting: AccountRest | undefined;
   now: number;
   background?: ChatBackground;
+  below?: boolean;
   onOpen(): void;
   onSeeAll(): void;
   onSignIn?: () => void;
@@ -40,7 +41,7 @@ export function chatUsageRingShown(provider: PlanProvider | undefined, resting: 
   return Math.max(windowUsed(provider.weekly), windowUsed(provider.fiveHour)) >= USAGE_NOTICE_FROM;
 }
 
-export function ChatUsageButton({ mark, title, reading, threadId, chat, accountName, provider, resting, now, background, onOpen, onSeeAll, onSignIn }: ChatUsageButtonProps) {
+export function ChatUsageButton({ mark, title, reading, threadId, chat, accountName, provider, resting, now, background, below = false, onOpen, onSeeAll, onSignIn }: ChatUsageButtonProps) {
   const [open, setOpen] = useState(false);
   const breakdown = useContextBreakdown(threadId, open);
   const contextShown = contextRowShown(reading, breakdown);
@@ -84,7 +85,6 @@ export function ChatUsageButton({ mark, title, reading, threadId, chat, accountN
         className={cn("relative flex size-8 items-center justify-center rounded-full hover:bg-control", open && "bg-control")}
       >
         {mark}
-        {going > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-2 rounded-full bg-accent" />}
       </button>
       {motion.shown && (
         <div
@@ -93,7 +93,7 @@ export function ChatUsageButton({ mark, title, reading, threadId, chat, accountN
           aria-label={t("model.usage.title")}
           {...motion.exitProps}
           style={{ width: CHAT_USAGE_WIDTH }}
-          className={cn("absolute bottom-full left-0 z-30 mb-2 flex max-w-[calc(100vw-2rem)] origin-bottom-left flex-col overflow-hidden rounded-menu border border-hairline/50 bg-card shadow-popover", motion.className)}
+          className={cn("absolute z-30 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-menu border border-hairline/50 bg-card shadow-popover", below ? "right-0 top-full mt-2 origin-top-right" : "bottom-full left-0 mb-2 origin-bottom-left", motion.className)}
         >
           {contextShown && <ChatContextBreakdown reading={reading} view={breakdown} now={now} chat={chat} />}
           {background && backgroundShown && (

@@ -6,7 +6,7 @@ import { stepInputPart, stepOutputPart, type StepPart } from "../../shared/step-
 import { activityOutcome, activityStep, ageWords, foldedSteps, goingWords, hiddenStep, lastMovedWords, stepLabel, stepNow, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
 import type { WorkPanelPage } from "./work-panel";
 import { t } from "./i18n";
-import { BUSY_WORDS, stepLinePhrase } from "./line-words";
+import { activityLineKind, BUSY_WORDS, linePhrase, stepLinePhrase } from "./line-words";
 import { ofThisTurn } from "./work-line";
 import type { TurnNote } from "./left-running";
 import type { LocaleKey } from "@/locales";
@@ -35,6 +35,8 @@ export const PANEL_WORDS = {
   get stopConfirm() { return t("workPanel.stopConfirm"); },
   get loading() { return t("workPanel.loading"); },
   get noSteps() { return t("workPanel.noSteps"); },
+  get asked() { return t("workPanel.asked"); },
+  get showAll() { return t("workPanel.showAll"); },
 };
 
 export const helpingWords = (name: string) => t("workPanel.helping", { name });
@@ -47,7 +49,7 @@ export type StepGlyphKind = "spinner" | "play" | "pencil" | "page" | "magnifier"
 export interface StepRow { id: string; runId: string; label: string; time: string; glyph: StepGlyphKind; live: boolean; failed: boolean; stepIds: string[] }
 export interface TodoRow { text: string; mark: "done" | "working" | "current" | "next" }
 export interface HelperRow { botId: string; name: string; threadId?: string; phrase: string; needsYou: boolean }
-export interface SideJobCard { id: string; title: string; meta: string; glyph: StepGlyphKind; canStop: boolean; startedAt: number; lastActivityAt: number; doing?: string; finished: boolean }
+export interface SideJobCard { id: string; title: string; meta: string; glyph: StepGlyphKind; canStop: boolean; startedAt: number; lastActivityAt: number; doing?: string; finished: boolean; actorId?: string; asked?: string; cameBack?: string }
 export interface HelpingDog { botId: string; name: string; threadId?: string; state?: "queued" | "running" | "needsYou"; step?: LiveStep | null }
 
 const GLYPHS: Partial<Record<OutcomeKind, StepGlyphKind>> = {
@@ -67,6 +69,32 @@ function ownActors(run: NativeRun): Set<string> | null {
   return roots.length ? new Set(roots) : null;
 }
 
+function foldedRows(run: NativeRun, newestFirst: readonly NativeActivity[], now: number): StepRow[] {
+  return foldedSteps(newestFirst, activityStep).map(group => {
+    const first = group.steps.at(-1)!;
+    return { id: first.id, runId: run.id, label: group.label, time: stepTime(first.startedAt, now), glyph: first.label.endsWith("cloud_job") ? "cloud" : glyphOf(outcomeOf(first)), live: false, failed: group.failed, stepIds: group.steps.map(member => member.id) };
+  });
+}
+
+const shownStep = (activity: NativeActivity) => STEP_KINDS.has(activity.kind) && !hiddenStep(outcomeOf(activity));
+
+function actorTree(run: NativeRun, rootId: string): Set<string> {
+  const tree = new Set([rootId]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const actor of run.actors) if (actor.parentId && tree.has(actor.parentId) && !tree.has(actor.id)) { tree.add(actor.id); grew = true; }
+  }
+  return tree;
+}
+
+export function sideJobSteps(run: NativeRun | undefined, activities: readonly NativeActivity[], card: Pick<SideJobCard, "actorId">, now: number): StepRow[] {
+  if (!run || !card.actorId) return [];
+  const tree = actorTree(run, card.actorId);
+  const own = activities.filter(activity => tree.has(activity.actorId) && shownStep(activity)).sort((a, b) => b.startedAt - a.startedAt);
+  const going = own.filter(activity => !FINISHED.has(activity.state)).map((activity): StepRow => ({ id: activity.id, runId: run.id, label: linePhrase(activityLineKind(activity)), time: ageWords(now - activity.startedAt) ?? "now", glyph: "spinner", live: true, failed: false, stepIds: [activity.id] }));
+  return [...going, ...foldedRows(run, own.filter(activity => FINISHED.has(activity.state)), now)];
+}
+
 export function stepRows(run: NativeRun | undefined, activities: readonly NativeActivity[], now: number, reported: LiveStep | null = null, notes: readonly TurnNote[] = []): { rows: StepRow[]; trimmed: boolean } {
   if (!run) return { rows: [], trimmed: false };
   const own = ownActors(run);
@@ -77,19 +105,14 @@ export function stepRows(run: NativeRun | undefined, activities: readonly Native
     rows.push({ id: step.id, runId: run.id, label: stepLinePhrase(step, run), time: age ?? "now", glyph: "spinner", live: true, failed: false, stepIds: [step.id] });
   }
   const finished = activities
-    .filter(activity => STEP_KINDS.has(activity.kind) && FINISHED.has(activity.state) && activity.id !== step?.id && (!own || own.has(activity.actorId)))
-    .filter(activity => !hiddenStep(outcomeOf(activity)));
+    .filter(activity => shownStep(activity) && FINISHED.has(activity.state) && activity.id !== step?.id && (!own || own.has(activity.actorId)));
   const entries: Array<{ at: number; activity?: NativeActivity; note?: TurnNote }> = [
     ...finished.map(activity => ({ at: activity.startedAt, activity })),
     ...notes.map(note => ({ at: note.at, note })),
   ].sort((a, b) => b.at - a.at);
   let together: NativeActivity[] = [];
   const settle = () => {
-    for (const group of foldedSteps(together, activityStep)) {
-      const first = group.steps.at(-1)!;
-      const failed = first.state === "failed";
-      rows.push({ id: first.id, runId: run.id, label: group.label, time: stepTime(first.startedAt, now), glyph: first.label.endsWith("cloud_job") ? "cloud" : glyphOf(outcomeOf(first)), live: false, failed, stepIds: group.steps.map(member => member.id) });
-    }
+    rows.push(...foldedRows(run, together, now));
     together = [];
   };
   for (const entry of entries) {
@@ -137,9 +160,11 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
     if (!sideActor(actor)) continue;
     const lastActivityAt = actor.lastActivityAt ?? actor.startedAt;
     const finished = FINISHED.has(actor.state);
-    const doing = actor.activity ?? actor.summary ?? actor.task;
+    const asked = actor.task?.trim() && actor.task.trim() !== actor.label.trim() ? actor.task.trim() : undefined;
+    const cameBack = actor.summary?.trim() || undefined;
+    const doing = finished ? undefined : actor.activity?.trim() || (asked || cameBack ? undefined : actor.task?.trim());
     const note = finished ? null : helperNoteLine(actor.note, now);
-    cards.push({ id: `actor:${actor.id}`, title: actor.label, meta: finished ? lastMovedLine(now - lastActivityAt) : note ?? sideJobMeta(actor.startedAt, lastActivityAt, now), glyph: actor.kind === "subagent" ? "paw" : "play", canStop: false, startedAt: actor.startedAt, lastActivityAt, finished, ...(doing ? { doing } : {}) });
+    cards.push({ id: `actor:${actor.id}`, title: actor.label, meta: finished ? lastMovedLine(now - lastActivityAt) : note ?? sideJobMeta(actor.startedAt, lastActivityAt, now), glyph: actor.kind === "subagent" ? "paw" : "play", canStop: false, startedAt: actor.startedAt, lastActivityAt, finished, actorId: actor.id, ...(doing && doing !== cameBack ? { doing } : {}), ...(asked ? { asked } : {}), ...(cameBack ? { cameBack } : {}) });
   }
   const today = startOfToday(now);
   return {

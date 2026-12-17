@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native-runs";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
-import { helperRows, panelTitle, sideJobCards, stepDetail, stepRows, todoRows } from "./work-panel-model";
+import { helperRows, panelTitle, sideJobCards, sideJobSteps, stepDetail, stepRows, todoRows } from "./work-panel-model";
 
 const at = (h: number, m: number) => new Date(2026, 10, 17, h, m).getTime();
 const NOW = at(9, 41);
@@ -187,5 +187,61 @@ describe("step glyphs", () => {
 describe("the title once the dog has finished", () => {
   it("says what the dog did when it is no longer working", () => {
     expect(panelTitle({ kind: "work", threadId: "t1" }, "Juniper", undefined, false)).toBe("What Juniper did");
+  });
+});
+
+describe("a puppy's own page", () => {
+  const asked = "Find three interpreting portals and compare how each one takes a booking.";
+  const puppy = { id: "p1", parentId: "parent", kind: "subagent", label: "Research interpreting portals", state: "running", startedAt: at(9, 30), lastActivityAt: at(9, 40), background: true, task: asked, activity: "Comparing the booking steps" } as NativeActor;
+  const nested = { id: "p2", parentId: "p1", kind: "subagent", label: "Check one portal", state: "done", startedAt: at(9, 33) } as NativeActor;
+  const live = run({ actors: [main, puppy, nested] });
+  const steps = [
+    act("s1", "WebSearch", 9, 31, { actorId: "p1", kind: "search", subject: "interpreting portals" }),
+    act("s2", "Read", 9, 32, { actorId: "p1", subject: "notes" }),
+    act("s3", "Read", 9, 33, { actorId: "p2", subject: "225229c3 8c5f 46d4 b599 5afb40980655" }),
+    act("s4", "Read", 9, 34, { actorId: "p1", subject: "price list" }),
+    act("s5", "WebFetch", 9, 40, { actorId: "p1", kind: "search", state: "running", endedAt: undefined }),
+    act("own", "Bash", 9, 35, { subject: "Run the tests" }),
+  ];
+
+  it("says what it was asked and what it is doing, and lists its own steps and its helpers', never the dog's", () => {
+    const [card] = sideJobCards(live, [], NOW).running;
+    expect(card).toMatchObject({ actorId: "p1", asked, doing: "Comparing the booking steps" });
+    expect(card?.cameBack).toBeUndefined();
+    expect(sideJobSteps(live, steps, card!, NOW).map(row => [row.label, row.live, row.stepIds.length])).toEqual([
+      ["Reading a web page", true, 1],
+      ["Read 3 files", false, 3],
+      ["Looked up interpreting portals", false, 1],
+    ]);
+  });
+
+  it("says what came back once it has finished, and no longer what it is doing", () => {
+    const done = { ...puppy, state: "done", endedAt: at(9, 40), summary: "The second portal is the quickest to book on." } as NativeActor;
+    const [card] = sideJobCards(run({ actors: [main, done] }), [], NOW).finished;
+    expect(card).toMatchObject({ asked, cameBack: "The second portal is the quickest to book on." });
+    expect(card?.doing).toBeUndefined();
+  });
+
+  it("does not repeat the title as what it was asked", () => {
+    const plain = { ...puppy, task: puppy.label, activity: undefined } as NativeActor;
+    const [card] = sideJobCards(run({ actors: [main, plain] }), [], NOW).running;
+    expect(card?.asked).toBeUndefined();
+    expect(card?.doing).toBe(puppy.label);
+  });
+
+  it("has no steps for a cloud job, which is not one of the run's helpers", () => {
+    expect(sideJobSteps(live, steps, {}, NOW)).toEqual([]);
+  });
+});
+
+describe("a step tried again", () => {
+  const ask = (id: string, m: number, state: "done" | "failed") => act(id, "Task", 9, m, { subject: "Research the portal", state });
+  it("shows one row with no Didn't work when the same named step worked on the next try", () => {
+    const { rows } = stepRows(run(), [ask("t1", 30, "failed"), ask("t2", 31, "done")], NOW);
+    expect(rows.filter(row => !row.live).map(row => [row.label, row.failed, row.stepIds])).toEqual([["Asked a puppy to research the portal", false, ["t2", "t1"]]]);
+  });
+  it("still says Didn't work when nothing made up for it", () => {
+    const { rows } = stepRows(run(), [ask("t1", 30, "failed")], NOW);
+    expect(rows.filter(row => !row.live).map(row => row.failed)).toEqual([true]);
   });
 });

@@ -72,6 +72,40 @@ export function partitionSidebarBots<T extends SidebarBot>(bots: T[]) {
   return { pinnedBots, sectionedBots, unsectionedBots, hiddenBots };
 }
 
+export const PINNED_TILES = { tilePx: 92, gapPx: 4, mostRows: 4 } as const;
+
+export function pinnedTilesMaxHeight(): string {
+  const rowPx = PINNED_TILES.tilePx + PINNED_TILES.gapPx;
+  return `round(down, min(40vh, ${rowPx * PINNED_TILES.mostRows}px), ${rowPx}px)`;
+}
+
+export type SidebarChat = {
+  tasks?: ReadonlyArray<{ createdAt: number; updatedAt?: number }>;
+  messages?: ReadonlyArray<{ at: number }>;
+};
+
+export function chatActivityAt(chat: SidebarChat): number {
+  const stamps = (chat.tasks ?? []).map((task) => task.updatedAt ?? task.createdAt);
+  return Math.max(0, chat.messages?.at(-1)?.at ?? 0, ...stamps);
+}
+
+export function recentFirst<T>(rows: readonly T[], chatOf: (row: T) => SidebarChat): T[] {
+  return rows
+    .map((row, index) => ({ row, index, at: chatActivityAt(chatOf(row)) }))
+    .sort((a, b) => b.at - a.at || a.index - b.index)
+    .map(({ row }) => row);
+}
+
+export type SectionChat<Room, Dog> = { kind: "room"; chat: Room } | { kind: "dog"; chat: Dog };
+
+export function sectionChats<Room extends SidebarChat, Dog extends SidebarChat>(rooms: readonly Room[], dogs: readonly Dog[]): Array<SectionChat<Room, Dog>> {
+  const rows: Array<SectionChat<Room, Dog>> = [
+    ...rooms.map((chat) => ({ kind: "room" as const, chat })),
+    ...dogs.map((chat) => ({ kind: "dog" as const, chat })),
+  ];
+  return recentFirst(rows, (row) => row.chat);
+}
+
 export function partitionSidebarGroups<T extends SidebarGroup>(groups: T[]) {
   const rooms = groups.filter((group) => !group.dm);
   const sectionedRooms = rooms.filter((group) => Boolean(group.section));

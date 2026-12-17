@@ -28,11 +28,11 @@ import { modelName } from "../../shared/model-names";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
 import { subscriptionAccounts, useCarryOn } from "./AccountsPanel";
 import { COMPOSER_KEY, restNeedsSignIn, SignInMark, SleepingDog } from "./AccountCharge";
-import { AccountSwitcher, accountUsageLines, activeRest, shownAccounts, UsageRing, usageRingFor } from "./AccountSwitcher";
+import { AccountSwitcher, accountInitials, accountUsageLines, activeRest, shownAccounts, UsageRing, usageRingFor } from "./AccountSwitcher";
 import { restingFor } from "@/lib/account-rests";
 import { usePlanUsage, useRefreshAfterTurn, warmPlanUsage } from "./PlanUsage";
 import { chatContextFigure, chatContextReading, type ChatContextLevel } from "@/lib/chat-context";
-import { ChatUsageButton } from "./ChatUsageButton";
+import { ChatUsageButton, chatUsageRingShown } from "./ChatUsageButton";
 import { useChatBackgroundWork } from "./ChatBackgroundWork";
 import { crossEngine, routedLine, withEngine } from "@/lib/routed-line";
 import { EffortPanel, effortIsDefault } from "./EffortPanel";
@@ -438,7 +438,6 @@ export function ModelPicker({
   above = false,
   part,
   label,
-  onOpenChange,
 }: {
   bot: Bot;
   threadId?: string;
@@ -447,7 +446,6 @@ export function ModelPicker({
   above?: boolean;
   part?: "chat";
   label?: ReactNode;
-  onOpenChange?: (open: boolean) => void;
 }) {
   const { dispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions();
   const instances = useStoreSelector((state) => state.instances);
@@ -567,9 +565,6 @@ export function ModelPicker({
   useEffect(() => {
     if (open) refreshLocalInstances();
   }, [open, refreshLocalInstances]);
-  useEffect(() => {
-    onOpenChange?.(open);
-  }, [open, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -815,8 +810,7 @@ export function ModelPicker({
   const otherEngine = crossEngine(active, inUse);
   const chosenFree = Boolean(active && active.enabled !== false && signedInNow(active) && !activeRest(restsForModel, active.instanceId, usage.now));
   const routedWords = routed ? routedLine(active, inUse, routed !== runningRoute || routed.from !== selection.instanceId, chosenFree) : null;
-  const chatAccountName = inUse && otherEngine ? withEngine(inUse) : inUse && (accountRows.length > 1 || routed)
-    && !shownModel.toLowerCase().startsWith(inUse.displayName.trim().toLowerCase()) ? inUse.displayName : null;
+  const chatAccountName = inUse && otherEngine ? withEngine(inUse) : null;
   const chatEffortName = selectedVariantLabel
     ?? (shownEffortName && !effortIsDefault(active, selection.model, selection.effort) ? shownEffortName : null);
   const chatFast = Boolean(selection.fast) && fastModeFits(active, selection.model);
@@ -838,17 +832,23 @@ export function ModelPicker({
     });
   };
   const triggerTitle = [routedWords ?? summary, ...activeUsage].join("\n");
+  const inChat = part === "chat";
+  const accountName = (inUse ?? active)?.displayName ?? "";
+  const accountLetters = <span data-account-initials className="text-[9.5px] font-semibold leading-none tracking-tight text-ink">{accountInitials(accountName)}</span>;
+  const accountMark = active && (inChat ? accountLetters : <InstanceProviderMark instance={inUse ?? active} size={14} />);
+  const accountCircle = <span data-account-circle className="flex size-6 shrink-0 items-center justify-center rounded-full bg-control">{accountLetters}</span>;
   const triggerMark = active && (ring ? (
-    <UsageRing {...ring}>{ring.charging || ring.sleeping ? <SleepingDog size={16} /> : <InstanceProviderMark instance={inUse ?? active} size={14} />}</UsageRing>
-  ) : <InstanceProviderMark instance={inUse ?? active} size={14} />);
+    <UsageRing {...ring} large={inChat}>{ring.charging || ring.sleeping ? <SleepingDog size={16} /> : accountMark}</UsageRing>
+  ) : inChat ? accountCircle : accountMark);
 
   const contextMark = !ring && active && contextReading?.percent != null ? (
-    <UsageRing level={100 - contextReading.percent} tone={CONTEXT_RING_TONE[contextReading.level]}>
-      <InstanceProviderMark instance={inUse ?? active} size={14} />
+    <UsageRing level={100 - contextReading.percent} tone={CONTEXT_RING_TONE[contextReading.level]} large>
+      {accountLetters}
     </UsageRing>
   ) : null;
   const signInNow = inUse && restNeedsSignIn(activeRestNow) ? inUse : null;
   const usageMark = ring ? triggerMark : signInNow ? <SignInMark {...COMPOSER_KEY} className="text-ink" /> : contextMark ?? (background.going > 0 ? triggerMark : null);
+  const usageShown = Boolean(usageMark) && chatUsageRingShown(activeProvider, activeRestNow, contextReading, background.going);
 
   const chatTrigger = (
     <button data-tour="model"
@@ -859,12 +859,12 @@ export function ModelPicker({
       onFocus={() => { if (usageWanted) warmPlanUsage(); }}
       aria-expanded={open}
       aria-haspopup="dialog"
-      aria-label={[shownModel, chatAccountName, chatEffortName, chatFast ? t("model.fast") : null, otherEngine ? routedWords : null].filter(Boolean).join(", ")}
-      className={cn("flex h-8 min-w-0 max-w-[360px] items-center gap-1.5 rounded-full pr-2 text-[13px] text-ink hover:bg-control", usageMark ? "pl-2" : "pl-1.5", open && "bg-control")}
+      aria-label={[shownModel, chatAccountName ?? accountName, chatEffortName, chatFast ? t("model.fast") : null, otherEngine ? routedWords : null].filter(Boolean).join(", ")}
+      className={cn("flex h-8 min-w-0 max-w-[300px] items-center gap-1.5 rounded-full pr-2 text-[13px] text-ink hover:bg-control @max-2xl/chathead:gap-1 @max-2xl/chathead:pr-1.5", usageShown ? "pl-2 @max-2xl/chathead:pl-1.5" : "pl-1", open && "bg-control")}
       title={triggerTitle}
     >
-      {!usageMark && triggerMark && <span className="flex size-5 shrink-0 items-center justify-center">{triggerMark}</span>}
-      <span className="flex min-w-0 items-baseline">
+      {!usageShown && active && accountCircle}
+      <span data-model-words className="flex min-w-0 items-baseline @max-2xl/chathead:hidden">
         <span className="min-w-[4ch] shrink truncate font-medium">{shownModel}</span>
         {chatAccountName && (
           <span data-model-account className="flex min-w-[3ch] max-w-[150px] shrink-[2] items-baseline text-ink-secondary">
@@ -879,7 +879,7 @@ export function ModelPicker({
     </button>
   );
 
-  const chatUsage = part === "chat" && usageMark ? (
+  const chatUsage = part === "chat" && usageShown ? (
     <ChatUsageButton
       mark={usageMark}
       title={[contextReading ? chatContextFigure(contextReading) : null, ...activeUsage].filter(Boolean).join("\n")}
@@ -891,6 +891,7 @@ export function ModelPicker({
       resting={activeRestNow}
       now={usage.now}
       background={background}
+      below={!above}
       onOpen={() => {
         setOpen(false);
         warmPlanUsage();

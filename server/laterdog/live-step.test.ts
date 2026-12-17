@@ -59,8 +59,8 @@ describe("the live step sent with a dog and a task", () => {
     ["tool", "Read", "reading"],
     ["tool", "Edit", "editing"],
     ["tool", "mcp__computer__screenshot", "screen"],
-    ["search", "WebSearch: pickup times", "searching"],
-    ["message", "Message", "working"],
+    ["search", "WebSearch: pickup times", "web"],
+    ["message", "Message", "replying"],
   ] as Array<[NativeActivity["kind"], string, string]>)("reads a %s step labelled %s as %s", (kind, label, expected) => {
     const f = fixture();
     f.step(1_000, "current", { kind, label });
