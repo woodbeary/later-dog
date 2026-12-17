@@ -1,5 +1,6 @@
 import "./laterdog/file-threads.ts";
 import { homeRuntimeBuild } from "./laterdog/home-runtime-build.ts";
+import { windowEntry } from "./laterdog/window-entry.ts";
 import { cardNeed, forwardNeedsYou } from "./laterdog/delegated-needs-you.ts";
 import { digestLine, digestTurnText, FYI_DETAIL, FYI_IN_GROUP, FYI_SENT, fyiBusy, heldFyi, unreadFyis, withFyis, inboxBusy, needsYouReal, proxyStatus, sentFyi, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
 import { createExecutionReceiptsRoute } from "./routes/execution-receipts.ts";
@@ -1181,6 +1182,10 @@ const PORT = Number(process.env.LATERDOG_SERVER_PORT || 8799);
 const WEBHOOK_PORT = Number(process.env.LATERDOG_WEBHOOK_PORT || PORT + 1);
 const WEBHOOK_PUBLIC_URL = process.env.LATERDOG_WEBHOOK_PUBLIC_URL || undefined;
 const STATIC_DIR = process.env.LATERDOG_STATIC_DIR || null;
+const servedWindow = (): { window?: string } => {
+  const entry = windowEntry(STATIC_DIR);
+  return entry ? { window: entry } : {};
+};
 const MIME: Record<string, string> = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -19013,6 +19018,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           kind: "hello",
           cursor: `${STREAM_ID}:${lastSeq}`,
           resumed,
+          ...servedWindow(),
           ...(client.watchId ? { watch: client.watchId } : {}),
         })}\n\n`,
       );

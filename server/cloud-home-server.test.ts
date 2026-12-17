@@ -10,6 +10,7 @@ import { cloudHomePrompt } from "./system-prompt.ts";
 import { DESK_BRAIN_PATH, deskSignature, sha256Hex } from "./laterdog/desk-brain.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { leasePortBlock } from "./testing/ports.ts";
+import { openSse } from "./testing/sse.ts";
 import { agentsToken } from "./testing/comms-token.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -426,4 +427,18 @@ it("records a reply its Worker signed while it slept as the dog's answer, withou
   const nudges = async () => ((await api("GET", "/api/diagnostics?kind=nudge&since=1h")).body.entries as Array<{ botId?: string; fields?: Record<string, unknown> }>).filter((entry) => entry.botId === botId);
   await expect.poll(async () => (await nudges()).map((entry) => entry.fields?.words).sort(), { timeout: 10_000 }).toEqual(["hello?", "well?"]);
   expect((await nudges()).find((entry) => entry.fields?.words === "well?")).toMatchObject({ botId, fields: { ask: "status", words: "well?" } });
+});
+
+it("tells a window that connects which window code it serves, read at that moment", async () => {
+  const owner = { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", authorization: `Bearer ${ownerToken}` };
+  const page = (entry: string) => `<!doctype html><title>later.dog</title><script type="module" crossorigin src="${entry}"></script>`;
+  const hello = async () => {
+    const stream = await openSse(`${base}/api/events?screens=off`, owner);
+    try { return await stream.until((frame) => frame.kind === "hello"); } finally { stream.close(); }
+  };
+  expect(await hello()).not.toHaveProperty("window");
+  writeFileSync(join(home, "web", "index.html"), page("/assets/index-A.js"));
+  expect((await hello()).window).toBe("/assets/index-A.js");
+  writeFileSync(join(home, "web", "index.html"), page("/assets/index-B.js"));
+  expect((await hello()).window).toBe("/assets/index-B.js");
 });

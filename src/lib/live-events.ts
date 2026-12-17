@@ -9,6 +9,7 @@ export interface LiveFrame {
   kind: string;
   cursor?: string;
   resumed?: boolean;
+  window?: string;
   event?: unknown;
 }
 
@@ -42,6 +43,7 @@ export interface LiveEventsHandlers {
   onFrame: (frame: LiveFrame) => void;
   onSnapshotRequired: () => Promise<boolean>;
   onOpen?: () => void;
+  onHello?: (frame: LiveFrame) => void;
   onError?: () => void;
   staleMs?: number;
   retryMinMs?: number;
@@ -101,11 +103,13 @@ function parseLiveFrame(data: string): LiveFrame | null {
     kind?: unknown;
     cursor?: unknown;
     resumed?: unknown;
+    window?: unknown;
     event?: unknown;
   };
   if (candidate.kind !== String(candidate.kind)) return null;
   if (candidate.cursor !== undefined && candidate.cursor !== String(candidate.cursor)) return null;
   if (candidate.resumed !== undefined && candidate.resumed !== Boolean(candidate.resumed)) return null;
+  if (candidate.window !== undefined && candidate.window !== String(candidate.window)) return null;
   return candidate as LiveFrame;
 }
 
@@ -265,6 +269,7 @@ export function openLiveEvents(
       }
 
       if (frame.kind === "hello") {
+        handlers.onHello?.(frame);
         if (frame.resumed === false) {
           const generation = ++snapshotGeneration;
           pendingSnapshot = {
