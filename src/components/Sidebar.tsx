@@ -32,7 +32,6 @@ import {
 } from "lucide-react";
 import { api, formatTime, visibleMessages, openNotificationTarget, currentTaskBot, type Action, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { dogIn, sameFields, sameItems, useDogsApartFromMessages, useRoomsApartFromMessages, useStoreDispatch, useStoreReader, useStoreSelector } from "@/state/store-selectors";
-import { avatarCropRadius, botAvatarProfile } from "../../shared/bot-avatar";
 import { isPersistentQuestionCard } from "../../shared/ask-question";
 import { peerLine } from "@/lib/peer-message";
 
@@ -75,6 +74,8 @@ import {
   orderPinnedBots,
   hasLoosePins,
   partitionSidebarBots,
+  pinnedTilesMaxHeight,
+  sectionChats,
   partitionSidebarGroups,
   placeSection,
   sidebarConnectorPreview,
@@ -830,7 +831,6 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
   const { working, unread } = facts;
   const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, [], false);
-  const radius = avatarCropRadius(botAvatarProfile(bot).avatarCrop);
   return (
     <button
       type="button"
@@ -859,12 +859,12 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
       onClick={() => dispatch({ type: "select", id: bot.id })}
       onContextMenu={(event) => openBotContextMenu(onMenu, bot.id, event)}
       className={cn(
-        "flex min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-1 text-center outline-none focus-visible:ring-1 focus-visible:ring-accent/60 transition-colors",
+        "flex h-[92px] min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-1 text-center outline-none focus-visible:ring-1 focus-visible:ring-accent/60 transition-colors",
         selected ? "bg-card" : "hover:bg-card",
       )}
     >
       <span className="relative">
-        <span className="flex size-16 items-center justify-center overflow-hidden" style={{ borderRadius: radius }}>
+        <span data-pinned-face className="flex size-16 items-center justify-center">
           <BotAvatar
             bot={bot}
             state={look.state}
@@ -1258,9 +1258,10 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
     const name = userSectionName(id);
     return name === null ? unsectionedBots : sectionedBots.filter((bot) => bot.section === name);
   };
+  const chatsOf = (id: string) => sectionChats(sectionRooms(id), sectionBots(id));
   const visibleOrder = [
     ...pinnedBots.map((bot) => bot.id),
-    ...sectionIds.flatMap((id) => sectionCollapsed(id) ? [] : [...sectionRooms(id).map((group) => group.id), ...sectionBots(id).map((bot) => bot.id)]),
+    ...sectionIds.flatMap((id) => sectionCollapsed(id) ? [] : chatsOf(id).map((row) => row.chat.id)),
   ];
   const visibleOrderKey = visibleOrder.join("\n");
   useEffect(() => {
@@ -1423,9 +1424,15 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
       {pinnedBots.length > 0 && (
         <div
           data-sidebar-pins=""
-          className="max-h-[min(40vh,280px)] shrink-0 overflow-y-auto border-b border-hairline/40 px-2 pb-2"
+          className="shrink-0 border-b border-hairline/40 px-2 pb-2"
         >
-          <PinnedBotRoster bots={pinnedBots} density={density} row={dogRow} onPinDrop={dropPin} />
+          <div
+            data-sidebar-pins-scroll=""
+            className={cn("overflow-y-auto", density === "icons" && "max-h-[min(40vh,280px)]")}
+            style={density === "icons" ? undefined : { maxHeight: pinnedTilesMaxHeight() }}
+          >
+            <PinnedBotRoster bots={pinnedBots} density={density} row={dogRow} onPinDrop={dropPin} />
+          </div>
         </div>
       )}
 
@@ -1560,17 +1567,16 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
                   className="mx-3 mb-1 self-start rounded bg-raised/50 px-2 py-0.5 text-[10px] text-ink-secondary hover:text-ink">{t("task.queued")} · {queued.length}</button>}
                 <Collapsible open={!collapsed} className="flex flex-col gap-0.5">
                   <>
-                    {sectionGroupItems.map((group) => (
+                    {chatsOf(id).map((row) => row.kind === "room" ? (
                       <SidebarRoom
-                        key={group.id}
-                        groupId={group.id}
+                        key={row.chat.id}
+                        groupId={row.chat.id}
                         locale={locale}
                         density={density}
                         onMenu={setRoomMenu}
                         draggableToSection={layoutInteractive && sectionNames.length > 0}
                       />
-                    ))}
-                    {sectionBotItems.map((bot) => <SidebarDog key={bot.id} botId={bot.id} {...dogRow} draggableToSection={layoutInteractive && sectionNames.length > 0} />)}
+                    ) : <SidebarDog key={row.chat.id} botId={row.chat.id} {...dogRow} draggableToSection={layoutInteractive && sectionNames.length > 0} />)}
                     {showHeader && layoutInteractive && sectionBotItems.length === 0 && sectionGroupItems.length === 0 && (
                       <p data-section-empty className="mx-3 my-1 rounded-md border border-dashed border-hairline/50 px-2 py-2 text-center text-[12px] text-ink-tertiary">
                         {t("sidebar.section.dropHere")}

@@ -34,13 +34,13 @@ export function accountUsageLines(provider: PlanProvider | undefined, rest: Acco
   return rest ? [restSummary(rest, now), ...(credits ? [credits] : [])] : usageLines(provider, now);
 }
 
-export function UsageRing({ level, tone, charging = false, children }: UsageRingLevel & { children: ReactNode }) {
+export function UsageRing({ level, tone, charging = false, large = false, children }: UsageRingLevel & { large?: boolean; children: ReactNode }) {
   const clamped = level === null ? null : Math.min(100, Math.max(0, level));
   const radius = 9;
   const length = 2 * Math.PI * radius;
   return (
-    <span data-usage-ring={clamped === null ? "unknown" : Math.round(clamped)} data-charging={charging || undefined} className="relative flex size-5 shrink-0 items-center justify-center">
-      <svg aria-hidden="true" viewBox="0 0 20 20" className="absolute inset-0 size-5 -rotate-90">
+    <span data-usage-ring={clamped === null ? "unknown" : Math.round(clamped)} data-charging={charging || undefined} className={cn("relative flex shrink-0 items-center justify-center", large ? "size-6" : "size-5")}>
+      <svg aria-hidden="true" viewBox="0 0 20 20" className="absolute inset-0 size-full -rotate-90">
         <circle cx="10" cy="10" r={radius} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-control" />
         {(clamped === null || clamped > 0) && (
           <circle cx="10" cy="10" r={radius} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"

@@ -320,6 +320,29 @@ describe("folding like steps together", () => {
     expect(fold([facts("read"), facts("read"), facts("edit")])).toEqual([["Read 2 files", 2], ["Changed a file", 1]]);
   });
 
+  it("counts a batch of three or more reads, searches or changes even when each has a name, and keeps two named ones apart", () => {
+    const read = (subject: string) => facts("read", { subject });
+    expect(fold([read("order form"), read("price list"), read("menu page")])).toEqual([["Read 3 files", 3]]);
+    expect(fold([read("order form"), read("price list")])).toEqual([["Read the order form", 1], ["Read the price list", 1]]);
+    expect(fold([facts("edit", { subject: "order form" }), facts("edit"), facts("edit", { subject: "menu page" })])).toEqual([["Changed 3 files", 3]]);
+  });
+
+  it("reads a file named only by a machine id as a file, so it counts with its neighbours", () => {
+    expect(stepLabel(facts("read", { subject: "225229c3 8c5f 46d4 b599 5afb40980655" }))).toBe("Read a file");
+    expect(stepLabel(facts("read", { subject: "a1b2c3d4-e5f6-7890-abcd-ef1234567890" }))).toBe("Read a file");
+    expect(stepLabel(facts("read", { subject: "order form 2026" }))).toBe("Read the order form 2026");
+    expect(fold([facts("read", { subject: "225229c3 8c5f 46d4 b599 5afb40980655" }), facts("read")])).toEqual([["Read 2 files", 2]]);
+  });
+
+  it("joins a failed try to the same named step that worked right after it, and keeps a failure nothing made up for", () => {
+    const ask = (state: "done" | "failed") => facts("help", { subject: "Research the portal", state });
+    const rows = foldedSteps([ask("done"), ask("failed")], step => step);
+    expect(rows.map(row => [row.label, row.steps.length, row.failed])).toEqual([["Asked a puppy to research the portal", 2, false]]);
+    expect(foldedSteps([ask("failed"), ask("done")], step => step).map(row => row.failed)).toEqual([true, false]);
+    expect(foldedSteps([ask("failed")], step => step).map(row => row.failed)).toEqual([true]);
+    expect(foldedSteps([facts("command"), facts("command", { state: "failed" })], step => step).map(row => [row.label, row.failed])).toEqual([["Ran a command", false], ["Ran a command", true]]);
+  });
+
   it("keeps a step with a subject, and a failed step, on a row of its own", () => {
     expect(fold([facts("command"), facts("command", { subject: "Run the tests" }), facts("command")])).toEqual([["Ran a command", 1], ["Ran the tests", 1], ["Ran a command", 1]]);
     expect(fold([facts("command"), facts("command", { state: "failed" }), facts("command")])).toEqual([["Ran a command", 1], ["Ran a command", 1], ["Ran a command", 1]]);
@@ -401,11 +424,12 @@ describe("the live step", () => {
 
   it.each([
     ["reasoning", "Thinking", "thinking"],
-    ["search", "WebSearch: pickup", "searching"],
+    ["search", "WebSearch: pickup", "web"],
+    ["search", "https://example.com/menu", "page"],
     ["tool", "Read", "reading"],
     ["tool", "mcp__agents__shared_computer", "computer"],
     ["tool", "npm test", "working"],
-    ["message", "Reply", "working"],
+    ["message", "Reply", "replying"],
     ["request", "Approval needed", "working"],
     ["notice", "Retrying", "working"],
   ] as Array<[NonNullable<NativeRun["currentActivity"]>["kind"], string, ActivityKind]>)("reads a %s step labelled %s as %s", (kind, label, expected) => {

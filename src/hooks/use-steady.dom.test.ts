@@ -30,13 +30,24 @@ const draw = (next: DogRowFacts) => act(() => root.render(createElement(Probe, {
 
 it("keeps a sidebar row on Working while its dog switches steps quickly, and lets a dog that stopped show at once", () => {
   draw(facts("Searching the web", "web"));
-  for (const [index, next] of [facts("Thinking", "thinking"), facts("Reading a web page", "page"), facts("Thinking", "thinking")].entries()) {
+  for (const [index, next] of [facts("Reading files", "reading"), facts("Running a command", "running"), facts("Reading a web page", "page")].entries()) {
     act(() => { vi.advanceTimersByTime(1_000); });
     draw(next);
-    expect(seen?.step).toBe(["Searching the web", "Searching the web", "Reading a web page"][index]);
+    expect(seen?.step).toBe(["Searching the web", "Searching the web", "Running a command"][index]);
   }
   act(() => { vi.advanceTimersByTime(STEADY_LINE.holdMs); });
   expect(seen).toMatchObject({ step: "Working", doing: null });
   draw(facts(null, null, false));
   expect(seen).toMatchObject({ working: false, step: null, doing: null });
+});
+
+it("keeps a sidebar row's words through the short pauses between steps, and says Thinking once a pause lasts", () => {
+  draw(facts("Searching the web", "web"));
+  for (const next of [facts("Thinking", "thinking"), facts("Searching the web", "web"), facts("Thinking", "thinking")]) {
+    act(() => { vi.advanceTimersByTime(1_000); });
+    draw(next);
+    expect(seen).toMatchObject({ step: "Searching the web", doing: "web" });
+  }
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.pauseMs); });
+  expect(seen).toMatchObject({ step: "Thinking", doing: "thinking" });
 });

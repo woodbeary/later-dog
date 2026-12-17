@@ -10,7 +10,7 @@ import { useNativeRuns } from "@/lib/native-runs-state";
 import { ofThisTurn } from "@/lib/work-line";
 import { dogCloudTasks, refreshCloudTask, stopCloudTask } from "@/lib/cloud-tasks";
 import { backWorkPanel, closeWorkPanel, openWorkPanel, useWorkPanel, workPanelCanGoBack, type WorkPanelPage } from "@/lib/work-panel";
-import { helperRows, helpingWords, panelTitle, PANEL_WORDS, sideJobCards, stepDetail, stepRows, todoRows, type HelpingDog, type HelperRow, type SideJobCard } from "@/lib/work-panel-model";
+import { helperRows, helpingWords, panelTitle, PANEL_WORDS, sideJobCards, sideJobSteps, stepDetail, stepRows, todoRows, type HelpingDog, type HelperRow, type SideJobCard, type StepRow } from "@/lib/work-panel-model";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
 import type { Message } from "@/state/store";
 import { turnNotes, type TurnNote } from "@/lib/left-running";
@@ -126,9 +126,13 @@ export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { p
   const helpers = helperRows(data.helpers, data.now);
   const activity = page.kind === "step" ? data.activities.find(item => item.id === page.activityId) : undefined;
   const note = page.kind === "step" ? data.notes?.find(item => item.id === page.activityId) : undefined;
-  const fold = page.kind === "step" ? steps.rows.find(row => row.id === page.activityId && row.stepIds.length > 1) : undefined;
+  const cards = [...sideJobs.running, ...sideJobs.finished];
+  const job = page.kind === "side-job" ? cards.find(card => card.id === page.jobId) : undefined;
+  const jobSteps = job ? sideJobSteps(data.run, data.activities, job, data.now) : [];
+  const folds = (rows: readonly StepRow[]) => page.kind === "step" ? rows.find(row => row.id === page.activityId && row.stepIds.length > 1) : undefined;
+  const fold = folds(steps.rows) ?? (page.kind === "step" ? cards.map(card => folds(sideJobSteps(data.run, data.activities, card, data.now))).find(Boolean) : undefined);
   const folded = fold ? data.activities.filter(item => fold.stepIds.includes(item.id)) : [];
-  const job = page.kind === "side-job" ? [...sideJobs.running, ...sideJobs.finished].find(card => card.id === page.jobId) : undefined;
+  const openStep = (row: StepRow) => openWorkPanel({ kind: "step", threadId: page.threadId, runId: row.runId, activityId: row.id });
   const pushedTitle = page.kind === "step" ? (note ? note.title : fold ? fold.label : activity ? stepDetail(activity).title : "") : page.kind === "side-job" ? job?.title : undefined;
   const title = panelTitle(page, botName, pushedTitle, data.working);
   const back = workPanelCanGoBack();
@@ -154,7 +158,7 @@ export function WorkPanelView({ page, botName, data, actions, hoveredStep }: { p
         )}
         {page.kind === "side-jobs" && <SideJobs running={sideJobs.running} finished={sideJobs.finished} onOpen={card => openWorkPanel({ kind: "side-job", threadId: page.threadId, jobId: card.id })} />}
         {page.kind === "step" && (note ? <NotePage note={note} /> : fold ? <StepsPage activities={folded} now={data.now} /> : <StepPage activity={activity} />)}
-        {page.kind === "side-job" && <SideJobPage key={page.jobId} card={job} botName={botName} now={data.now} onStop={actions.stopJob} />}
+        {page.kind === "side-job" && <SideJobPage key={page.jobId} card={job} steps={jobSteps} botName={botName} now={data.now} onStop={actions.stopJob} onOpenStep={openStep} />}
       </div>
     </aside>
   );

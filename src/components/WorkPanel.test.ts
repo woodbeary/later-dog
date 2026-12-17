@@ -136,7 +136,7 @@ it("offers Stop only on a coding job, asks first, and says when it could not sto
   expect(host.querySelector("[data-stop-failed]")!.textContent).toBe("Couldn't stop. Try again.");
 });
 
-it("follows the step list past its first page, so the newest of 250 steps shows", async () => {
+it("follows the step list past its first page, so all 250 steps are counted", async () => {
   const all = Array.from({ length: 250 }, (_, index) => activity(`e${index}`, "Edit", 250 - index, { subject: `file ${index}` }));
   state.runs = [{ ...run, activityCount: 250 }];
   state.pages = (path: string) => {
@@ -146,7 +146,7 @@ it("follows the step list past its first page, so the newest of 250 steps shows"
   };
   await mount({ kind: "work", threadId: "t1" });
   await settle(); await settle();
-  expect(host.textContent).toContain("file 249");
+  expect(host.textContent).toContain("Changed 250 files");
   expect(state.requests.length).toBe(2);
 });
 

@@ -13,6 +13,10 @@ import {
   sidebarSectionNames,
   userSectionId,
   userSectionName,
+  sectionChats,
+  chatActivityAt,
+  pinnedTilesMaxHeight,
+  PINNED_TILES,
 } from "./sidebar-layout";
 
 describe("sidebar virtual sections", () => {
@@ -125,5 +129,38 @@ describe("sidebar section ordering", () => {
     expect(placeSection(names, "Side", "Work", "before")).toEqual(["Side", "Work", "Home"]);
     expect(placeSection(names, "Work", "Side", "after")).toEqual(["Home", "Side", "Work"]);
     expect(placeSection(names, "Work", "Work", "after")).toBe(names);
+  });
+});
+
+describe("the order of chats in a list", () => {
+  const chat = (id: string, tasks: Array<{ createdAt: number; updatedAt?: number }>, messages: Array<{ at: number }> = []) => ({ id, tasks, messages });
+
+  it("puts the chat with the newest activity first, so an old dog moves up when it is messaged", () => {
+    const anchor = chat("anchor", [{ createdAt: 100 }]);
+    const newer = chat("newer", [{ createdAt: 500, updatedAt: 600 }]);
+    expect(sectionChats([], [anchor, newer]).map(each => each.chat.id)).toEqual(["newer", "anchor"]);
+    const messaged = { ...anchor, messages: [{ at: 50 }, { at: 900 }] };
+    expect(sectionChats([], [newer, messaged]).map(each => each.chat.id)).toEqual(["anchor", "newer"]);
+  });
+
+  it("reads activity from any of a dog's tasks, and keeps the given order between chats that tie", () => {
+    expect(chatActivityAt(chat("a", [{ createdAt: 10 }, { createdAt: 20, updatedAt: 700 }], [{ at: 300 }]))).toBe(700);
+    expect(chatActivityAt({})).toBe(0);
+    expect(sectionChats([], [chat("first", [{ createdAt: 5 }]), chat("second", [{ createdAt: 5 }])]).map(each => each.chat.id)).toEqual(["first", "second"]);
+  });
+
+  it("ranks group chats and dogs together, and lists group chats first between chats that tie", () => {
+    const room = chat("room", [{ createdAt: 300 }]);
+    const quiet = chat("quiet", [{ createdAt: 100 }]);
+    const busy = chat("busy", [{ createdAt: 100, updatedAt: 800 }]);
+    expect(sectionChats([room], [quiet, busy]).map(each => `${each.kind}:${each.chat.id}`)).toEqual(["dog:busy", "room:room", "dog:quiet"]);
+    expect(sectionChats([chat("room", [])], [chat("dog", [])]).map(each => each.kind)).toEqual(["room", "dog"]);
+  });
+});
+
+describe("the pinned dogs' height", () => {
+  it("stops at whole rows of tiles, at most four, so no row of dogs is cut through", () => {
+    expect(PINNED_TILES.tilePx + PINNED_TILES.gapPx).toBe(96);
+    expect(pinnedTilesMaxHeight()).toBe("round(down, min(40vh, 384px), 96px)");
   });
 });

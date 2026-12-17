@@ -247,7 +247,7 @@ describe("control-laterdog ui drives the real renderer", () => {
     const models = await runControlLaterDog(["models", "--url", info.url]) as any;
     const options = models.instances.find((instance: any) => instance.instanceId === originalBot.modelSelection.instanceId).models.options;
     const rows = "[...document.querySelectorAll('[data-model-picker-content] [data-model-menu] [data-model-option]')]";
-    const trigger = "document.querySelector('[data-tour=composer] [data-tour=model]')";
+    const trigger = "document.querySelector('[data-chathead-controls] [data-tour=model]')";
     const openPicker = async () => {
       await expect.poll(async () => (await ui("eval", info.ui, "--js", `!document.querySelector('[data-model-picker-content]') && !!${trigger}`)).result, { timeout: 10_000 }).toBe(true);
       await ui("eval", info.ui, "--js", `${trigger}.click(); true`);
