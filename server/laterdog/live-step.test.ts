@@ -60,7 +60,7 @@ describe("the live step sent with a dog and a task", () => {
     ["tool", "Edit", "editing"],
     ["tool", "mcp__computer__screenshot", "screen"],
     ["search", "WebSearch: pickup times", "web"],
-    ["message", "Message", "replying"],
+    ["message", "Message", "working"],
   ] as Array<[NativeActivity["kind"], string, string]>)("reads a %s step labelled %s as %s", (kind, label, expected) => {
     const f = fixture();
     f.step(1_000, "current", { kind, label });
@@ -116,6 +116,16 @@ describe("the live step sent with a dog and a task", () => {
     expect(f.steps.due("chat")).toBe(true);
     expect(f.steps.step("chat")).toBeNull();
     expect(f.steps.due("chat")).toBe(false);
+  });
+
+  it("says replying only under the reply's own id, so a message the engine has opened but not written is still working", () => {
+    const f = fixture();
+    f.step(1_000, "block", { kind: "message", label: "Message" });
+    expect(liveStep(f.run())).toMatchObject({ id: "block", kind: "replying" });
+    expect(f.steps.step("chat")).toEqual({ id: "block", kind: "working", startedAt: 1_000, lastActivityAt: 1_000 });
+    f.words(1_200, "Here is ");
+    expect(f.steps.due("chat")).toBe(true);
+    expect(f.steps.step("chat")).toEqual({ id: "reply:chat:1200", kind: "replying", startedAt: 1_200, lastActivityAt: 1_200 });
   });
 
   it("says the dog is replying from its first written words, under the reply's own id, at once", () => {

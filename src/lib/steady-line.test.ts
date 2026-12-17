@@ -87,11 +87,22 @@ describe("the steady work line", () => {
     ]);
   });
 
-  it("says Typing two seconds into a reply even in a quick turn, and skips a remark shorter than that", () => {
-    const quick = [step("Reading files", "reading"), step("Running a command", "running"), step("Editing files", "editing"), step("Typing", "replying"), step("Running a command", "running")]
+  it("says Typing only once the reply has lasted two seconds, so a remark before a step never takes the line", () => {
+    const remark = [
+      { at: T0, item: step("Thinking", "thinking") },
+      { at: T0 + 10 * SEC, item: step("Typing", "replying") },
+      { at: T0 + 10 * SEC + 800, item: step("Searching the web", "web") },
+    ];
+    expect(play(WORK_RULES, remark, WORKING, T0 + 20 * SEC, phrase)).toEqual([{ at: 0, words: "Thinking" }, { at: 10 * SEC + 800, words: "Searching the web" }]);
+    const reply = [{ at: T0, item: step("Reading files", "reading") }, { at: T0 + 10 * SEC, item: step("Typing", "replying") }];
+    expect(play(WORK_RULES, reply, WORKING, T0 + 20 * SEC, phrase)).toEqual([{ at: 0, words: "Reading files" }, { at: 10 * SEC + STEADY_LINE.pauseMs, words: "Typing" }]);
+  });
+
+  it("says Typing in a quick spell as soon as the reply has lasted two seconds", () => {
+    const quick = [step("Reading files", "reading"), step("Running a command", "running"), step("Editing files", "editing"), step("Searching the web", "web"), step("Typing", "replying")]
       .map((item, second) => ({ at: T0 + second * SEC, item }));
-    const seen = play(WORK_RULES, [...quick, { at: T0 + 6 * SEC, item: step("Typing", "replying") }], WORKING, T0 + 12 * SEC, phrase);
-    expect(seen).toEqual([{ at: 0, words: "Reading files" }, { at: STEADY_LINE.holdMs, words: "Working" }, { at: 6 * SEC + STEADY_LINE.replyMs, words: "Typing" }]);
+    expect(play(WORK_RULES, quick, WORKING, T0 + 12 * SEC, phrase))
+      .toEqual([{ at: 0, words: "Reading files" }, { at: STEADY_LINE.holdMs, words: "Working" }, { at: 4 * SEC + STEADY_LINE.pauseMs, words: "Typing" }]);
   });
 
   it("does not count a change of face alone as a change of words", () => {
