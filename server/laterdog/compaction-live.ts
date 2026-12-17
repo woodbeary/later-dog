@@ -4,6 +4,8 @@ import { computerWaitDuration } from "../computer-wait.ts";
 import { fileListLedger, type ListLedger } from "./list-ledger.ts";
 
 export const COMPACTING_LINE = "Compacting the conversation";
+export const HOOK_AHEAD_OF_STREAM_MS = 5_000;
+export const OWN_AFTER_COMPACTED_MS = 10_000;
 const ERROR_CHARS = 2_000;
 
 export type CompactionTrigger = "auto" | "manual";
@@ -115,6 +117,24 @@ export function createCompactionLive(host: CompactionHost) {
   const now = host.now ?? Date.now;
   const latest = new Map<string, Compaction>();
   const streaming = new Set<string>();
+  const announced = new Map<string, number | undefined>();
+  const aheadOfStream = new Map<string, { trigger?: CompactionTrigger; at: number }>();
+
+  const own = (threadId: string): boolean => {
+    if (!announced.has(threadId)) return false;
+    const closesAt = announced.get(threadId);
+    if (closesAt === undefined || now() <= closesAt) return true;
+    announced.delete(threadId);
+    return false;
+  };
+
+  const compactingNow = (threadId: string): boolean => announced.has(threadId) && announced.get(threadId) === undefined;
+
+  const heldTrigger = (threadId: string): CompactionTrigger | undefined => {
+    const held = aheadOfStream.get(threadId);
+    aheadOfStream.delete(threadId);
+    return held && now() - held.at <= HOOK_AHEAD_OF_STREAM_MS ? held.trigger : undefined;
+  };
 
   const changed = (threadId: string) => {
     try { host.changed?.(threadId); } catch (error) {
@@ -168,25 +188,36 @@ export function createCompactionLive(host: CompactionHost) {
   return {
     started(threadId: string, start: CompactionStart = {}): void {
       if (start.stream) {
+        announced.set(threadId, undefined);
         if (streaming.has(threadId)) return;
         streaming.add(threadId);
+      } else if (!compactingNow(threadId)) {
+        aheadOfStream.set(threadId, { at: now(), ...(start.trigger ? { trigger: start.trigger } : {}) });
+        return;
       }
+      const trigger = start.trigger ?? heldTrigger(threadId);
       const open = latest.get(threadId);
       if (open?.status === "open") {
-        if (start.trigger && start.trigger !== open.trigger) {
-          open.trigger = start.trigger;
+        if (trigger && trigger !== open.trigger) {
+          open.trigger = trigger;
           show(threadId, open);
           remember();
         }
         return;
       }
-      if (!add(threadId, { status: "open", startedAt: now(), ...(start.turnId ? { turnId: start.turnId } : {}), ...(start.trigger ? { trigger: start.trigger } : {}) })) return;
+      if (!add(threadId, { status: "open", startedAt: now(), ...(start.turnId ? { turnId: start.turnId } : {}), ...(trigger ? { trigger } : {}) })) return;
       remember();
       changed(threadId);
     },
 
     finished(threadId: string, outcome: CompactionOutcome): void {
-      if (outcome.stream) streaming.delete(threadId);
+      if (outcome.stream) {
+        streaming.delete(threadId);
+        announced.set(threadId, now() + OWN_AFTER_COMPACTED_MS);
+      } else if (!own(threadId)) {
+        aheadOfStream.delete(threadId);
+        return;
+      }
       const last = latest.get(threadId);
       if (last?.status === "open") {
         absorb(last, outcome);
@@ -209,10 +240,14 @@ export function createCompactionLive(host: CompactionHost) {
 
     settle(threadId: string): void {
       streaming.delete(threadId);
+      announced.delete(threadId);
+      aheadOfStream.delete(threadId);
       const last = latest.get(threadId);
       latest.delete(threadId);
       if (last?.status === "open") close(threadId, last, "stopped");
     },
+
+    own,
 
     current(threadId: string): string | undefined {
       return latest.get(threadId)?.status === "open" ? COMPACTING_LINE : undefined;

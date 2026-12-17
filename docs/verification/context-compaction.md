@@ -73,6 +73,26 @@ bytes=<n>` when one arrives. Not yet proven on a real engine: that Claude Code
 runs these hooks alongside the person's own, and that a slow or failing hook
 never holds up its compaction. The fake engine cannot show either.
 
+The engine's stream decides whether a chat itself is compacting. The compaction
+row and the "Compacting the conversation" work line open only when the stream
+says `status: compacting` for the chat's own session. The hooks add the trigger
+and the digests re-sent to a compaction the stream announced, until ten seconds
+after the stream says it ended. A helper that compacts its own context fires
+the same three hooks with the chat's session id while the stream stays silent,
+so nothing is shown, the helper is handed none of the chat's digests
+(`ignored: unannounced-compaction`), and its summary is refused
+(`reason=not-compacting`). An engine that names the helper in those hooks
+(`agent_id`) is answered `ignored: helper-compaction` at once.
+
+Seen on real engines on 2026-12-17, each made to compact early
+(`CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40`)
+while one helper read five 36 KB files: Claude Code 2.1.316 names the helper in
+its tool hooks and not in `PreCompact`, `SessionStart` or `PostCompact`;
+2.1.347 names it in all of them. With 2.1.316's three compaction hooks sent to
+a fixture's `/api/internal/hook`, three helper compactions left no row and no
+work line. When the chat's own session compacted, the stream said
+`status: compacting` 50 ms before its `PreCompact` hook started.
+
 ```sh
 pnpm exec vitest run server/laterdog/native-compaction.test.ts server/laterdog/native-compaction.e2e.test.ts
 pnpm exec vitest run server/laterdog/rebuild-summary.test.ts server/laterdog/engine-summaries.test.ts server/laterdog/cache-lifetime.test.ts

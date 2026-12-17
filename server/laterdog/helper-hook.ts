@@ -1,6 +1,7 @@
 const COMPACTION_EVENTS: ReadonlySet<string> = new Set(["PreCompact", "PostCompact"]);
 
 export const HELPER_COMPACTION = "helper-compaction";
+export const UNANNOUNCED_COMPACTION = "unannounced-compaction";
 
 export function fromHelper(payload: Record<string, unknown>): boolean {
   return typeof payload.agent_id === "string" && payload.agent_id.length > 0;

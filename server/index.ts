@@ -953,7 +953,7 @@ import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
-import { HELPER_COMPACTION, helperCompaction } from "./laterdog/helper-hook.ts";
+import { HELPER_COMPACTION, UNANNOUNCED_COMPACTION, helperCompaction } from "./laterdog/helper-hook.ts";
 import { engineWillCompact, HARNESS_COMPACTING_DRIVERS, rebuildNeedsSummary } from "./laterdog/native-compaction.ts";
 import { compactIdleChat, IDLE_COMPACT_SMALLEST, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
 import { pickedConversationBackUp, RESUME_REJECTED } from "../shared/resume-pickup.ts";
@@ -7608,6 +7608,10 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
   }
   if (name === "SessionStart") {
     if (payload.source !== "compact") return { ok: true, ignored: `SessionStart ${String(payload.source ?? "")}` };
+    if (!compactionLive.own(threadId)) {
+      compactionLive.finished(threadId, { ok: true });
+      return { ok: true, ignored: UNANNOUNCED_COMPACTION };
+    }
     const bot = store.bot(capability.botId);
     const digests = store.activePath(threadId).filter((m) => m.kind === "digest" && m.digest).slice(-DIGESTS_AFTER_COMPACTION);
     compactionLive.finished(threadId, { ok: true, digests: digests.length, turnId: liveTurnByThread.get(threadId) });
