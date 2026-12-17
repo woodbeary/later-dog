@@ -111,10 +111,10 @@ describe("the Cloud home wakes for a waiting conversation", () => {
   });
 
   it("asks the home to wake for the earlier of a routine and a waiting conversation, and leaves a busy home alone", () => {
-    expect(withWaitingRuns({ busy: false, nextAt: null }, NOW + MINUTE)).toEqual({ busy: false, nextAt: NOW + MINUTE });
-    expect(withWaitingRuns({ busy: false, nextAt: NOW + 5 * MINUTE }, NOW + MINUTE)).toEqual({ busy: false, nextAt: NOW + MINUTE });
-    expect(withWaitingRuns({ busy: false, nextAt: NOW + MINUTE }, NOW + 5 * MINUTE)).toEqual({ busy: false, nextAt: NOW + MINUTE });
-    expect(withWaitingRuns({ busy: true, nextAt: null }, NOW + MINUTE)).toEqual({ busy: true, nextAt: null });
-    expect(withWaitingRuns({ busy: false, nextAt: null }, undefined)).toEqual({ busy: false, nextAt: null });
+    expect(withWaitingRuns({ busy: false, restartCuts: false, nextAt: null }, NOW + MINUTE)).toEqual({ busy: false, restartCuts: false, nextAt: NOW + MINUTE });
+    expect(withWaitingRuns({ busy: false, restartCuts: false, nextAt: NOW + 5 * MINUTE }, NOW + MINUTE)).toEqual({ busy: false, restartCuts: false, nextAt: NOW + MINUTE });
+    expect(withWaitingRuns({ busy: false, restartCuts: false, nextAt: NOW + MINUTE }, NOW + 5 * MINUTE)).toEqual({ busy: false, restartCuts: false, nextAt: NOW + MINUTE });
+    expect(withWaitingRuns({ busy: true, restartCuts: true, nextAt: null }, NOW + MINUTE)).toEqual({ busy: true, restartCuts: true, nextAt: null });
+    expect(withWaitingRuns({ busy: false, restartCuts: false, nextAt: null }, undefined)).toEqual({ busy: false, restartCuts: false, nextAt: null });
   });
 });

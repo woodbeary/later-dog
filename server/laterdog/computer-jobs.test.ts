@@ -370,4 +370,18 @@ describe("jobs a dog left running on its computer", () => {
     expect(long.length).toBe(COMMAND_WORDS_MAX);
     expect(long.endsWith("…")).toBe(true);
   });
+
+  it("counts as work a restart cuts only a job that does not outlive the home's server", () => {
+    const jobs = new ComputerJobs(null, { now: () => 5_000 });
+    expect(jobs.hasWorkARestartCuts()).toBe(false);
+    jobs.started(job({ id: "server01", command: "python3 -m http.server 8787", durable: true }));
+    expect(jobs.hasActiveWork()).toBe(true);
+    expect(jobs.hasWorkARestartCuts()).toBe(false);
+    jobs.started(job({ id: "shared01", durable: false }));
+    expect(jobs.hasWorkARestartCuts()).toBe(true);
+    jobs.finished("shared01", { how: "finished", exitCode: 0, at: 6_000 });
+    expect(jobs.hasWorkARestartCuts()).toBe(false);
+    jobs.started(job({ id: "legacy01" }));
+    expect(jobs.hasWorkARestartCuts()).toBe(true);
+  });
 });

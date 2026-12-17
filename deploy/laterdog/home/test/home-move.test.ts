@@ -30,6 +30,8 @@ describe("when a home may be taken from its old computer", () => {
   it("waits for work the old computer holds, a dog working, and its person", () => {
     expect(takeOverHeld([report({ quiet: false })], NOW)).toBe("work-waiting");
     expect(takeOverHeld([report({ activity: { ...AWAY, busy: true } })], NOW)).toBe("busy");
+    expect(takeOverHeld([report({ activity: { ...AWAY, busy: true, restartCuts: true } })], NOW)).toBe("busy");
+    expect(takeOverHeld([report({ activity: { ...AWAY, busy: true, restartCuts: false } })], NOW)).toBeNull();
     expect(takeOverHeld([report({ activity: { busy: false, nextAt: null, present: true } })], NOW)).toBe("person-here");
     expect(takeOverHeld([report({ activity: { busy: false, nextAt: null } })], NOW)).toBe("person-here");
     expect(takeOverHeld([report()], NOW)).toBeNull();

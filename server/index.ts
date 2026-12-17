@@ -1270,7 +1270,7 @@ const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootst
 const personAround = createPersonAround({ awayMs: personAwayMs(process.env.LATERDOG_PERSON_AWAY_MS) });
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
-  activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork() }), limitHold.nextAt()),
+  activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork(), jobsARestartCuts: computerJobs.hasWorkARestartCuts() }), limitHold.nextAt()),
   present: () => personAround.around(),
 })) : null;
 const turnPhases = createTurnPhases({ log: (line) => console.log(line) });

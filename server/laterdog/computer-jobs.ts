@@ -152,6 +152,11 @@ export class ComputerJobs implements ComputerJobLedger {
     return false;
   }
 
+  hasWorkARestartCuts(): boolean {
+    for (const job of this.#jobs.values()) if (!job.end && job.durable !== true) return true;
+    return false;
+  }
+
   has(id: string): boolean {
     return this.#jobs.has(id);
   }
