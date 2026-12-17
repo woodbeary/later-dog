@@ -147,8 +147,7 @@ file, checks a 2.5-minute command finishes after the call that started it return
 - **Engine placement (chosen dogs, Claude).** A dog listed in `<data>/remote-engines.json` runs its Claude engine on
   its own cloud computer through `server/laterdog/engine-relay.ts`, over the computer's `process` stream. Paths,
   account, model, effort and the native session are mirrored. MCP servers and hooks stay on the home, and files come
-  back before each result. The engine runs on the home only when the remote launch surely never started. Evidence is
-  in `docs/verification/engine-scaling-2026-11-08.md`.
+  back before each result. The engine runs on the home only when the remote launch surely never started.
 - **Shell guard (Claude and Codex engines).** On a Cloud home with cloud computers set up, a Claude engine's shell commands pass a
   `PreToolUse` hook first. An install, build, typecheck, full test script, container build or media command
   (`server/laterdog/heavy-commands.ts`) is refused once per chat with the reason to use `run_on_computer`; running the
@@ -180,5 +179,4 @@ saved environment per repository and builds it once:
 
 Snapshots keep files, not processes, so nothing started by the setup script is running on a restored computer. Not in
 this change: private repositories (the build clones over anonymous HTTPS; a clone credential would have to be injected
-by the Worker on egress, not written into the snapshot), and an R2 mount for caches shared across computers. Evidence:
-[saved-environments-2026-11-09](../verification/saved-environments-2026-11-09.md).
+by the Worker on egress, not written into the snapshot), and an R2 mount for caches shared across computers.

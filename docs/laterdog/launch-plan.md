@@ -1,7 +1,6 @@
 # Launch plan
 
-What has to be true before later.dog is announced widely, written 2026-10-19. The detailed lane map for the app itself
-is [finalize-plan-2026-10-18.md](finalize-plan-2026-10-18.md); this page covers the launch around it.
+What has to be true before later.dog is announced widely, written 2026-10-19.
 
 ## Goals
 
