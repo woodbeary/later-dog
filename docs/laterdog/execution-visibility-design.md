@@ -1,6 +1,6 @@
 # Execution visibility and a smaller shared contract
 
-The durable native projection and compact desktop/phone surfaces below are implemented and merged. The final server image passed its production activation and ten-minute functional window; the phone beta is published. Storage headroom and large live capacity remain unqualified. Publication does not prove installed-device behavior; see [release evidence](../verification/consolidation-release-2026-11-08.md).
+The durable native projection and compact desktop/phone surfaces below are implemented and merged. The final server image passed its production activation and ten-minute functional window; the phone beta is published. Storage headroom and large live capacity remain unqualified. Publication does not prove installed-device behavior; see release evidence.
 
 ## Current owners
 

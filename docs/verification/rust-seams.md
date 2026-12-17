@@ -47,7 +47,7 @@ Every number below is one of these, and each table says which:
 
 - **Measured**: on the Linux cloud computer (x64, 4 cores of an AMD EPYC 9684X, 12 GB, Node 24.22.2, rustc 1.99.1), against a synthetic fixture, with the run count shown. Timed runs held `~/heavy.lock` exclusively. Other lanes used the machine between runs, and it restarted twice, so compare rows inside one table, not across tables.
 - **Release**: read off the published 0.3.46 release's file list on 2026-11-11.
-- **Observed on the real home**: taken from [the save headroom note](sync-snapshot-headroom-2026-11-10.md), read-only.
+- **Observed on the real home**: read-only.
 - **Read in code**: a file says so; nothing was run.
 - **Not measured**: named, with the reason. Nothing here was measured on a Mac or an iPhone. Jacob's Mac was offline on the 10th and busy with other work on the 11th, and this lane did not use it.
 
@@ -130,7 +130,7 @@ Measured. Home fixture, 7 runs each, a fresh process per run. Each row adds one 
 
 A fourth row, with a store that answers each request after 30 ms, was cut off by a restart of the machine and is not reported.
 
-The database copy is about 3.0 s of the 5.5 s and the store about 0.8 s. The step Rust could replace is the first row. A whole save with the Rust step in it was not run: taking the 1.3 s it saves off the last row gives about 4.2 s, by subtraction. On the real home the copy alone holds the disk for 20 to 25 s of every minute ([the save headroom note](sync-snapshot-headroom-2026-11-10.md), observed).
+The database copy is about 3.0 s of the 5.5 s and the store about 0.8 s. The step Rust could replace is the first row. A whole save with the Rust step in it was not run: taking the 1.3 s it saves off the last row gives about 4.2 s, by subtraction. On the real home the copy alone holds the disk for 20 to 25 s of every minute (the save headroom note, observed).
 
 ### Decision: keep Node
 

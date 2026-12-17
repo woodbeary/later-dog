@@ -52,8 +52,7 @@ Four kinds of evidence are kept apart in this note.
    (`server/decider/relay.ts`), the 1,500 ms deadline and the 0.6 threshold
    (`server/decider/room-routing.ts`), and what a room does on a fallback (it
    uses the responders it would have used without routing, `server/index.ts`).
-   Prices are the listed input rates recorded in
-   [consolidation-release-2026-11-08.md](consolidation-release-2026-11-08.md):
+   Prices are the listed input rates:
    Clef $0.24, Clef-flash $0.038, Clairic $0.10 per million input tokens. Cost
    per decision is that rate times the input tokens each receipt reports; every
    receipt reports zero output tokens. No bill was read.

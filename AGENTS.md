@@ -19,8 +19,6 @@ tests, docs, commit messages and pull requests. `scripts/brand-links.test.ts` ke
 names out; the attribution the licence requires stays in NOTICE.
 
 
-Releases, live versions and how to resume a lane: [`docs/laterdog/finish-line.md`](docs/laterdog/finish-line.md).
-
 Nothing merges to `main` until `pnpm gate`, or `pnpm gate --remote <branch>` which keeps the Mac
 free, ends with `VERDICT: PASS` and exits 0 on a clean checkout of the branch with `origin/main`
 merged in. The gate prints what it ran and names every gap. `PASS WITH GAPS` qualifies only

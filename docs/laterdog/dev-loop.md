@@ -84,7 +84,7 @@ memory.
 
 ## Limits
 
-- A server change on your own home still needs an image deploy (handoff-2026-10-19.md, "How images ship now").
+- A server change on your own home still needs an image deploy.
 - Native behaviour (keyboard, push, the computer viewer's native parts, a TestFlight-only crash) shows only on the
   phone; Expo Go and the web build cannot prove it.
 - The probe reaches the phone only while Expo Go is open in front.
