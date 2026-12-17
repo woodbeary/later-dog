@@ -308,6 +308,7 @@ import { createVaultSecretRoute } from "./routes/vault-secret.ts";
 import { createVaultCardRoute } from "./routes/vault-card.ts";
 import { vaultInput, withoutSecret } from "./laterdog/vault-input.ts";
 import { finishMacVault, prepareMacVault, type VaultItems } from "./laterdog/vault-commands.ts";
+import { maskRunOutput } from "./laterdog/run-vault.ts";
 import { CommandSecrets } from "./laterdog/vault-refs.ts";
 import { createDogQueueRoute, type QueuedMessageRow } from "./routes/dog-queue.ts";
 import { SAFE_STOP_GRACE_MS, safeStopWords, stoppedByLine } from "./laterdog/safe-stop.ts";
@@ -16443,6 +16444,7 @@ function chatAttachments(threadId: string, computer: () => Promise<AttachmentCom
 const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), {
   syncFolder: assignedJobFolders?.sync,
   bringBackRoom: () => CLOUD_HOME ? bringBackRoom(homeSpace()) : ROOM_FOR_EVERYTHING,
+  mask: maskRunOutput((name) => vaultStore.secret(name)),
 });
 const checkComputerJobs = () => void computerJobs.check({
   computer: (botId) => boat.jobComputer(botId),
@@ -16465,6 +16467,7 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   maxWaitMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
   personWrote: (_botId, threadId, since) => store.activePath(threadId).some((message) => message.role === "user" && message.at >= since),
+  vaultItems: (capability) => vaultItemsFor(capability as InternalCapability),
 }));
 INTERNAL_ROUTES.push(createDogFolderRoute({
   owns: (botId, threadId) => connectorThread(botId, threadId) !== null,

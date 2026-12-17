@@ -1,4 +1,5 @@
 import { handleComputerRun, type ComputerRunDeps } from "../laterdog/computer-run-route.ts";
+import type { VaultItems } from "../laterdog/vault-commands.ts";
 import type { InternalRouteHandler } from "./internal.ts";
 import { PASS } from "./table.ts";
 
@@ -10,6 +11,7 @@ export interface ComputerRunRouteDeps extends ComputerRunDeps {
   active?(capability: unknown): boolean;
   maxWaitMs?(threadId: string): number;
   personWrote?(botId: string, threadId: string, since: number): boolean;
+  vaultItems?(capability: unknown): VaultItems;
 }
 
 export function createComputerRunRoute(deps: ComputerRunRouteDeps): InternalRouteHandler {
@@ -23,7 +25,7 @@ export function createComputerRunRoute(deps: ComputerRunRouteDeps): InternalRout
     const since = Date.now();
     const active = () => !callerGone && (!deps.active || deps.active(capability));
     const interrupted = deps.personWrote ? () => deps.personWrote!(sender.id, threadId, since) : undefined;
-    const answer = await handleComputerRun({ botId: sender.id, body: body && typeof body === "object" ? body : {}, workingFolder: roots[0] ?? null, allowedRoots: roots, threadId, ...(deps.maxWaitMs ? { maxWaitMs: deps.maxWaitMs(threadId) } : {}), active, ...(interrupted ? { interrupted } : {}) }, deps);
+    const answer = await handleComputerRun({ botId: sender.id, body: body && typeof body === "object" ? body : {}, workingFolder: roots[0] ?? null, allowedRoots: roots, threadId, ...(deps.maxWaitMs ? { maxWaitMs: deps.maxWaitMs(threadId) } : {}), active, ...(interrupted ? { interrupted } : {}), ...(deps.vaultItems ? { vault: deps.vaultItems(capability) } : {}) }, deps);
     if (callerGone) return;
     return json(res, answer.status, answer.error ? { error: answer.error } : { text: answer.text, failed: answer.failed });
   };

@@ -74,12 +74,30 @@ const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const decoded = (value: string) => `printf %s ${quote(Buffer.from(value, "utf8").toString("base64"))} | base64 --decode`;
 const shellPath = (path: string) => path === "~" ? '"$HOME"' : path.startsWith("~/") ? `"$HOME"/${quote(path.slice(2))}` : quote(path);
 
+const envLine = (use: ResolvedUse) => `export ${use.env}="$(${decoded(use.value)})"`;
+const fileLine = (use: ResolvedUse) => `( umask 077; ${decoded(use.value)} > ${shellPath(use.path!)} ) && chmod 600 ${shellPath(use.path!)}`;
+
+export interface VaultHandOver {
+  env: string[];
+  files: string[];
+  stdin: string | null;
+}
+
+export function vaultHandOver(uses: readonly ResolvedUse[]): VaultHandOver {
+  const stdin = uses.find((use) => use.as === "stdin");
+  return {
+    env: uses.filter((use) => use.as === "env").map(envLine),
+    files: uses.filter((use) => use.as === "file").map(fileLine),
+    stdin: stdin ? decoded(stdin.value) : null,
+  };
+}
+
 export function wrapVaultCommand(command: string, uses: readonly ResolvedUse[], captureTo?: string): string {
   if (!uses.length && captureTo === undefined) return command;
   const lines: string[] = [];
   for (const use of uses) {
-    if (use.as === "env") lines.push(`export ${use.env}="$(${decoded(use.value)})"`);
-    if (use.as === "file") lines.push(`( umask 077; ${decoded(use.value)} > ${shellPath(use.path!)} ) && chmod 600 ${shellPath(use.path!)}`);
+    if (use.as === "env") lines.push(envLine(use));
+    if (use.as === "file") lines.push(fileLine(use));
   }
   const stdin = uses.find((use) => use.as === "stdin");
   const body = `{\n${command}\n}`;
