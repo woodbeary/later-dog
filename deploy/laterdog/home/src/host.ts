@@ -6,7 +6,7 @@ import { handleWorkFolder } from "./work-folder-store.ts";
 import { WORK_FOLDER_ROUTE } from "../../../../shared/work-folder-store.ts";
 import { Container } from "@cloudflare/containers";
 import type { DurableObject } from "cloudflare:workers";
-import { parseActivity, signedActivityRequest, sleepDecision, type HomeActivity } from "./activity.ts";
+import { parseActivity, restartCutsWork, signedActivityRequest, sleepDecision, type HomeActivity } from "./activity.ts";
 import { clearToRestart, personActs, settingsFingerprint, settingsWaiting } from "./settings-restart.ts";
 import { grantRequest, granted, includedKeyDue, ownerAccount } from "./included.ts";
 import { hex, randomToken, sha256 } from "./encoding.ts";
@@ -452,7 +452,7 @@ abstract class HomeHost extends base {
     if (!this.ctx.container?.running) return;
     if ((await this.ctx.storage.get<string>(STARTED_KEY)) === (record.includedKey ?? "")) return;
     const activity = await this.activity(record).catch(() => null);
-    if (activity && !activity.busy) await this.stop();
+    if (activity && !restartCutsWork(activity)) await this.stop();
   }
 
   async keepUp(): Promise<void> {
@@ -538,7 +538,7 @@ abstract class HomeHost extends base {
     if (!this.record) return { running, busy: null, why: "the home has no record" };
     const activity = await this.activity(this.record).catch(() => null);
     if (!activity) return { running, busy: null, why: "the home did not report its activity" };
-    return { running, busy: activity.busy || this.answering.size > 0 || Boolean(this.delivering) };
+    return { running, busy: restartCutsWork(activity) || this.answering.size > 0 || Boolean(this.delivering) };
   }
 
   async summary(): Promise<HomeSummary | null> {

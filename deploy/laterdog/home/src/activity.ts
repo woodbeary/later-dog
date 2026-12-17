@@ -6,8 +6,13 @@ export const MIN_WAKE_DELAY_MS = 60_000;
 
 export interface HomeActivity {
   busy: boolean;
+  restartCuts?: boolean;
   nextAt: number | null;
   present?: boolean;
+}
+
+export function restartCutsWork(activity: HomeActivity): boolean {
+  return activity.restartCuts ?? activity.busy;
 }
 
 export type SleepDecision = { stay: true } | { stay: false; wakeAt: number | null };
@@ -30,10 +35,10 @@ export async function signedActivityRequest(origin: string, secret: string, now 
 
 export function parseActivity(input: unknown): HomeActivity | null {
   if (!input || typeof input !== "object") return null;
-  const { busy, nextAt, present } = input as Record<string, unknown>;
+  const { busy, restartCuts, nextAt, present } = input as Record<string, unknown>;
   if (typeof busy !== "boolean") return null;
   if (nextAt !== null && (typeof nextAt !== "number" || !Number.isSafeInteger(nextAt) || nextAt <= 0)) return null;
-  return typeof present === "boolean" ? { busy, nextAt, present } : { busy, nextAt };
+  return { busy, ...(typeof restartCuts === "boolean" ? { restartCuts } : {}), nextAt, ...(typeof present === "boolean" ? { present } : {}) };
 }
 
 export function sleepDecision(activity: HomeActivity | null, now: number): SleepDecision {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIN_WAKE_DELAY_MS, parseActivity, signedActivityRequest, sleepDecision, WAKE_EARLY_MS } from "../src/activity.ts";
+import { MIN_WAKE_DELAY_MS, parseActivity, restartCutsWork, signedActivityRequest, sleepDecision, WAKE_EARLY_MS } from "../src/activity.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -24,6 +24,19 @@ describe("whether a home may sleep", () => {
     expect(parseActivity({ busy: "no", nextAt: null })).toBeNull();
     expect(parseActivity({ busy: false, nextAt: -1 })).toBeNull();
     expect(parseActivity(null)).toBeNull();
+  });
+
+  it("reads whether a restart would cut work, and takes an older server's busy for it", () => {
+    expect(parseActivity({ busy: true, restartCuts: false, nextAt: null, present: false })).toEqual({ busy: true, restartCuts: false, nextAt: null, present: false });
+    expect(parseActivity({ busy: true, restartCuts: "no", nextAt: null })).toEqual({ busy: true, nextAt: null });
+    expect(restartCutsWork({ busy: true, restartCuts: false, nextAt: null })).toBe(false);
+    expect(restartCutsWork({ busy: false, restartCuts: true, nextAt: null })).toBe(true);
+    expect(restartCutsWork({ busy: true, nextAt: null })).toBe(true);
+    expect(restartCutsWork({ busy: false, nextAt: null })).toBe(false);
+  });
+
+  it("stays awake for a server a dog left running, though a restart would cut nothing", () => {
+    expect(sleepDecision({ busy: true, restartCuts: false, nextAt: null }, NOW)).toEqual({ stay: true });
   });
 
   it("keeps whether the person is around only when the server says so, so an older server never counts as away", () => {

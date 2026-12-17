@@ -425,6 +425,10 @@ describe("server code pushed to a test home", () => {
       expect(await homeActivity({ secret: "someone-else", port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 200, body: { busy: false, nextAt: null } };
       expect(await homeActivity({ secret, port: home.port }), "a server from before it said whether its person is around").toEqual({ idle: true, away: false });
+      answer = { status: 200, body: { busy: true, restartCuts: false, nextAt: null, present: false } };
+      expect(await homeActivity({ secret, port: home.port }), "a server a dog left running on its computer holds no release").toEqual({ idle: true, away: true });
+      answer = { status: 200, body: { busy: true, restartCuts: true, nextAt: null, present: false } };
+      expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: true });
       answer = { status: 503, body: { error: "busy" } };
       expect(await homeActivity({ secret, port: home.port })).toEqual({ idle: false, away: false });
       answer = { status: 200, body: "not activity" };

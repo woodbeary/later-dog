@@ -1,4 +1,4 @@
-import type { HomeActivity } from "./activity.ts";
+import { restartCutsWork, type HomeActivity } from "./activity.ts";
 import { hex, sha256 } from "./encoding.ts";
 
 export const PERSON_QUIET_MS = 30 * 60_000;
@@ -19,6 +19,6 @@ export function settingsWaiting(startedWith: string | undefined, current: string
 }
 
 export function clearToRestart(activity: HomeActivity | null, now: number): boolean {
-  if (!activity || activity.busy) return false;
+  if (!activity || restartCutsWork(activity)) return false;
   return activity.nextAt === null || activity.nextAt - now > ROUTINE_CLEARANCE_MS;
 }

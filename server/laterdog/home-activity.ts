@@ -7,6 +7,7 @@ const MAX_NONCES = 2_000;
 
 export interface HomeActivity {
   busy: boolean;
+  restartCuts: boolean;
   nextAt: number | null;
 }
 
@@ -33,7 +34,7 @@ export function createHomeActivity(options: { secret: string; activity: () => Ho
       if (nonces.size >= MAX_NONCES) return { status: 503, body: { error: "busy" } };
       nonces.set(nonce, at + NONCE_MS);
       const activity = options.activity();
-      return { status: 200, body: { busy: activity.busy, nextAt: activity.nextAt, present: options.present() } };
+      return { status: 200, body: { busy: activity.busy, restartCuts: activity.restartCuts, nextAt: activity.nextAt, present: options.present() } };
     },
   };
 }
@@ -43,8 +44,10 @@ export const HOME_ACTIVITY_HORIZON_MS = 30 * 24 * 60 * 60_000;
 export interface HomeWork {
   turns: boolean;
   computerJobs: boolean;
+  jobsARestartCuts: boolean;
 }
 
 export function homeActivityFrom(hold: { hold: boolean; reason?: "running" | "due"; at?: number }, working: HomeWork): HomeActivity {
-  return { busy: working.turns || working.computerJobs || hold.reason === "running", nextAt: hold.reason === "due" && typeof hold.at === "number" ? hold.at : null };
+  const running = working.turns || hold.reason === "running";
+  return { busy: running || working.computerJobs, restartCuts: running || working.jobsARestartCuts, nextAt: hold.reason === "due" && typeof hold.at === "number" ? hold.at : null };
 }

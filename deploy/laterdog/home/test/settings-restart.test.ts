@@ -87,6 +87,8 @@ describe("deciding to restart into new settings", () => {
   it("is clear only with no dog working, no routine due soon, and an answer it could read", () => {
     expect(clearToRestart({ busy: false, nextAt: null }, T0)).toBe(true);
     expect(clearToRestart({ busy: true, nextAt: null }, T0)).toBe(false);
+    expect(clearToRestart({ busy: true, restartCuts: false, nextAt: null }, T0)).toBe(true);
+    expect(clearToRestart({ busy: true, restartCuts: true, nextAt: null }, T0)).toBe(false);
     expect(clearToRestart(null, T0)).toBe(false);
     expect(clearToRestart({ busy: false, nextAt: T0 + ROUTINE_CLEARANCE_MS }, T0)).toBe(false);
     expect(clearToRestart({ busy: false, nextAt: T0 + ROUTINE_CLEARANCE_MS + 1 }, T0)).toBe(true);

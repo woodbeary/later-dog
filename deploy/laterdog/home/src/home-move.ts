@@ -1,4 +1,4 @@
-import type { HomeActivity } from "./activity.ts";
+import { restartCutsWork, type HomeActivity } from "./activity.ts";
 import type { DeskBrain } from "./desk-answer.ts";
 import type { DroppedSend, QueuedSend } from "./desk.ts";
 import type { MachineStart } from "./machine-host.ts";
@@ -37,7 +37,7 @@ export function personAway(activity: HomeActivity | null): boolean {
 
 export function moveHeld(activity: HomeActivity | null, now: number): MoveHeld | null {
   if (!activity) return "no-activity";
-  if (activity.busy) return "busy";
+  if (restartCutsWork(activity)) return "busy";
   if (!personAway(activity)) return "person-here";
   return clearToRestart(activity, now) ? null : "routine-soon";
 }

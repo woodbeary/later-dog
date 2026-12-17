@@ -69,7 +69,7 @@ export async function homeActivity({ secret, port, timeoutMs = HOME_ACTIVITY_TIM
   if (response.status === 404) return { idle: true, away: false };
   if (!response.ok) return { idle: false, away: false };
   const activity = await response.json().catch(() => null);
-  return { idle: activity?.busy === false, away: activity?.present === false };
+  return { idle: (activity?.restartCuts ?? activity?.busy) === false, away: activity?.present === false };
 }
 
 export function switchRule(when) {
