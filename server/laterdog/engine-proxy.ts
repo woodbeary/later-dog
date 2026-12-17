@@ -1,6 +1,10 @@
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 
+import { hookBody } from "../hooks/hook-answer.ts";
+
+const HOOK_INPUT_MAX_BYTES = 64 * 1024 * 1024;
+
 const mode = process.argv[2] === "mcp" ? "mcp" : "hook";
 const socketPath = mode === "mcp" ? process.argv[3] : process.env.LATERDOG_ENGINE_SOCKET;
 const name = mode === "mcp" ? process.argv[4] ?? "" : "";
@@ -44,13 +48,20 @@ socket.on("connect", () => {
     process.stdin.on("error", () => finish(1));
   } else {
     let text = "";
+    let bytes = 0;
     process.stdin.setEncoding("utf8");
-    process.stdin.on("data", chunk => {
+    process.stdin.on("data", (chunk: string) => {
       text += chunk;
-      if (Buffer.byteLength(text) > 1024 * 1024) finish(0);
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > HOOK_INPUT_MAX_BYTES) finish(0);
     });
     process.stdin.on("end", () => {
-      try { write({ type: "hook", index: Number.isSafeInteger(hookIndex) ? hookIndex : 0, payload: JSON.parse(text) }); } catch { finish(0); }
+      try {
+        const read = JSON.parse(text) as Record<string, unknown>;
+        const body = hookBody(String(read.hook_event_name ?? ""), read);
+        if (!body) return finish(0);
+        write({ type: "hook", index: Number.isSafeInteger(hookIndex) ? hookIndex : 0, payload: (JSON.parse(body) as { payload: unknown }).payload });
+      } catch { finish(0); }
     });
     process.stdin.on("error", () => finish(0));
   }

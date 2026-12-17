@@ -185,7 +185,9 @@ export function createAccountKeeper(options: AccountKeeperOptions): AccountKeepe
   const publish = (next: SignInStatus, ran = false) => {
     const before = statuses.get(next.instanceId);
     const changed = before?.state !== next.state || before.setAside !== next.setAside;
-    if (changed && next.setAside) noteAccount("benched", next.instanceId, { cause: "sign-in-checks-failed", failures: next.failures, restMinutes: null, errorClass: null });
+    const lastTry = failed.get(next.instanceId);
+    const setAsideBeforeThisStart = before === undefined && !ran && lastTry !== undefined && lastTry.expiresAt !== null && lastTry.expiresAt <= lastTry.triedAt;
+    if (changed && next.setAside && !setAsideBeforeThisStart) noteAccount("benched", next.instanceId, { cause: "sign-in-checks-failed", failures: next.failures, restMinutes: null, errorClass: null });
     if (ran || changed) {
       noteAccount("sign-in-checked", next.instanceId, {
         by: "account-keeper", engine: next.kind, ok: next.state === "fresh" || next.state === "renewed", found: next.state, ran, failures: next.failures, setAside: next.setAside,

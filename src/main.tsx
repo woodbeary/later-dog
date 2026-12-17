@@ -15,14 +15,14 @@ import { BrowserSignInPage } from "./pair/BrowserSignInPage";
 import { PairPage } from "./pair/PairPage";
 import { macScreenPage } from "./components/mac-screen-join";
 import { startWindowRefresh } from "./lib/window-refresh";
-import { reloadWouldCut } from "./lib/window-refresh-live";
+import { reloadWouldCut, reportRefreshed } from "./lib/window-refresh-live";
 import "katex/dist/katex.min.css";
 import "./styles.css";
 
 applyTheme(readTheme());
 applyFont(readFont());
 installPressFeedback();
-startWindowRefresh(reloadWouldCut);
+startWindowRefresh(reloadWouldCut, reportRefreshed);
 const reportError = installDesktopErrorReports();
 
 const root = createRoot(document.getElementById("root")!, {

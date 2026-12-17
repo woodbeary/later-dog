@@ -3,6 +3,7 @@ export const OUT_OF_FOCUS_MS = 2 * 60_000;
 export const UNTOUCHED_MS = 10 * 60_000;
 export const LOOK_EVERY_MS = 15_000;
 export const TRIED_KEY = "laterdog-window-refresh";
+export const LEFT_KEY = "laterdog-window-refresh-left";
 
 const TOUCHES = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
@@ -14,11 +15,42 @@ export interface WindowUse {
   filling: boolean;
 }
 
+export type NobodyWhy = "out-of-sight" | "out-of-focus" | "untouched";
+
+export function whyNobodyIsUsing(use: WindowUse): NobodyWhy | null {
+  if (use.held || use.filling) return null;
+  if (use.hiddenForMs !== null && use.hiddenForMs >= OUT_OF_SIGHT_MS) return "out-of-sight";
+  if (use.unfocusedForMs !== null && use.unfocusedForMs >= OUT_OF_FOCUS_MS) return "out-of-focus";
+  return use.untouchedForMs >= UNTOUCHED_MS ? "untouched" : null;
+}
+
 export function nobodyIsUsing(use: WindowUse): boolean {
-  if (use.held || use.filling) return false;
-  if (use.hiddenForMs !== null && use.hiddenForMs >= OUT_OF_SIGHT_MS) return true;
-  if (use.unfocusedForMs !== null && use.unfocusedForMs >= OUT_OF_FOCUS_MS) return true;
-  return use.untouchedForMs >= UNTOUCHED_MS;
+  return whyNobodyIsUsing(use) !== null;
+}
+
+export interface WindowLeft {
+  from: string;
+  to: string;
+  why: NobodyWhy;
+  waitedMs: number;
+}
+
+export interface WindowArrival extends WindowLeft {
+  reached: boolean;
+}
+
+const WHYS: readonly string[] = ["out-of-sight", "out-of-focus", "untouched"];
+
+export function readLeft(saved: string | null): WindowLeft | null {
+  if (!saved) return null;
+  try {
+    const left = JSON.parse(saved) as Partial<WindowLeft> | null;
+    if (!left || typeof left.from !== "string" || typeof left.to !== "string" || typeof left.waitedMs !== "number" || !Number.isFinite(left.waitedMs)) return null;
+    if (typeof left.why !== "string" || !WHYS.includes(left.why)) return null;
+    return { from: left.from, to: left.to, why: left.why, waitedMs: Math.max(0, left.waitedMs) };
+  } catch {
+    return null;
+  }
 }
 
 export function loadedWindow(doc: Pick<Document, "querySelector">, origin: string): string | null {
@@ -52,6 +84,8 @@ export interface WindowRefreshPlatform {
   use: () => WindowUse;
   reload: () => void;
   tried: { get: () => string | null; set: (entry: string) => void };
+  left: { take: () => WindowLeft | null; leave: (left: WindowLeft) => void };
+  now: () => number;
   every: (ms: number, look: () => void) => () => void;
 }
 
@@ -61,9 +95,12 @@ export interface WindowRefresh {
   behind: () => boolean;
 }
 
-export function createWindowRefresh(platform: WindowRefreshPlatform): WindowRefresh {
+export function createWindowRefresh(platform: WindowRefreshPlatform, arrived: (arrival: WindowArrival) => void = () => {}): WindowRefresh {
   let served: string | null = null;
+  let behindSince: number | null = null;
   let stop: (() => void) | null = null;
+  const left = platform.left.take();
+  if (left && platform.loaded) arrived({ ...left, reached: platform.loaded === left.to });
   const behind = () => Boolean(served && platform.loaded && served !== platform.loaded && platform.tried.get() !== served);
   const rest = () => {
     stop?.();
@@ -74,8 +111,10 @@ export function createWindowRefresh(platform: WindowRefreshPlatform): WindowRefr
       rest();
       return false;
     }
-    if (!nobodyIsUsing(platform.use())) return false;
+    const why = whyNobodyIsUsing(platform.use());
+    if (!why) return false;
     platform.tried.set(served!);
+    platform.left.leave({ from: platform.loaded!, to: served!, why, waitedMs: platform.now() - (behindSince ?? platform.now()) });
     rest();
     platform.reload();
     return true;
@@ -83,7 +122,11 @@ export function createWindowRefresh(platform: WindowRefreshPlatform): WindowRefr
   return {
     serves(entry) {
       served = entry ?? null;
-      if (!behind()) return rest();
+      if (!behind()) {
+        behindSince = null;
+        return rest();
+      }
+      behindSince ??= platform.now();
       stop ??= platform.every(LOOK_EVERY_MS, look);
     },
     look,
@@ -124,6 +167,19 @@ export function browserPlatform(win: Window, doc: Document, held: () => boolean)
       get: () => { try { return win.sessionStorage.getItem(TRIED_KEY); } catch { return null; } },
       set: (entry) => { try { win.sessionStorage.setItem(TRIED_KEY, entry); } catch {} },
     },
+    left: {
+      take: () => {
+        try {
+          const saved = win.sessionStorage.getItem(LEFT_KEY);
+          win.sessionStorage.removeItem(LEFT_KEY);
+          return readLeft(saved);
+        } catch {
+          return null;
+        }
+      },
+      leave: (left) => { try { win.sessionStorage.setItem(LEFT_KEY, JSON.stringify(left)); } catch {} },
+    },
+    now,
     every: (ms, look) => {
       const timer = win.setInterval(look, ms);
       return () => win.clearInterval(timer);
@@ -133,9 +189,9 @@ export function browserPlatform(win: Window, doc: Document, held: () => boolean)
 
 let own: WindowRefresh | null = null;
 
-export function startWindowRefresh(reloadWouldCut: () => boolean): WindowRefresh | null {
+export function startWindowRefresh(reloadWouldCut: () => boolean, arrived?: (arrival: WindowArrival) => void): WindowRefresh | null {
   if (typeof window === "undefined" || typeof document === "undefined") return null;
-  own ??= createWindowRefresh(browserPlatform(window, document, reloadWouldCut));
+  own ??= createWindowRefresh(browserPlatform(window, document, reloadWouldCut), arrived);
   return own;
 }
 
