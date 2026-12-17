@@ -1,7 +1,7 @@
 import type { DogDoing } from "@/components/dog-motion";
 import type { WorkLine, WorkLineFace } from "./work-line";
 
-export const STEADY_LINE = { holdMs: 3_000, windowMs: 12_000, quickAfter: 3, pauseMs: 2_000, replyMs: 2_000 } as const;
+export const STEADY_LINE = { holdMs: 3_000, windowMs: 12_000, quickAfter: 3, calmMs: 30_000, longStepMs: 15_000, pauseMs: 2_000, replyMs: 2_000 } as const;
 
 export interface SteadyRules<T> {
   says(item: T): string;
@@ -20,6 +20,7 @@ export interface Steady<T> {
   saying: string;
   sayingSince: number;
   changes: readonly number[];
+  quickUntil: number | null;
 }
 
 export interface SteadyTurn<T> {
@@ -41,14 +42,14 @@ function settle<T>(rules: SteadyRules<T>, before: Steady<T>, next: Steady<T>): S
   const latest = rules.same(before.latest, next.latest) ? before.latest : next.latest;
   const changes = sameTimes(before.changes, next.changes) ? before.changes : next.changes;
   const same = shown === before.shown && latest === before.latest && changes === before.changes && next.shownAt === before.shownAt
-    && next.pausedAt === before.pausedAt && next.saying === before.saying && next.sayingSince === before.sayingSince;
+    && next.pausedAt === before.pausedAt && next.saying === before.saying && next.sayingSince === before.sayingSince && next.quickUntil === before.quickUntil;
   return same ? before : { ...next, shown, latest, changes };
 }
 
 export function steadyItem<T>(rules: SteadyRules<T>, before: Steady<T> | null, raw: T | null, working: T | null, now: number): SteadyTurn<T> {
   if (raw === null) return { steady: null, recheckAt: null };
   const pausing = rules.pausing(raw);
-  if (!before) return { steady: { shown: raw, shownAt: now, latest: raw, pausedAt: pausing ? now : null, saying: rules.words(raw), sayingSince: now, changes: [] }, recheckAt: null };
+  if (!before) return { steady: { shown: raw, shownAt: now, latest: raw, pausedAt: pausing ? now : null, saying: rules.words(raw), sayingSince: now, changes: [], quickUntil: null }, recheckAt: null };
   const pausedAt = pausing ? before.pausedAt ?? now : null;
   const pauseWaits = pausedAt !== null && !rules.pausing(before.latest) && !rules.urgent(before.latest) && now < pausedAt + STEADY_LINE.pauseMs;
   const pauseShowsAt = pauseWaits ? pausedAt + STEADY_LINE.pauseMs : null;
@@ -57,16 +58,17 @@ export function steadyItem<T>(rules: SteadyRules<T>, before: Steady<T> | null, r
   const changed = saying !== before.saying;
   const sayingSince = changed ? now : before.sayingSince;
   const changes = (changed ? [...before.changes, now] : before.changes).filter(at => now - at < STEADY_LINE.windowMs);
-  const kept = { latest, pausedAt, saying, sayingSince, changes };
+  const burst = changed && changes.length >= STEADY_LINE.quickAfter;
+  const quickUntil = burst ? now + STEADY_LINE.calmMs : before.quickUntil !== null && now < before.quickUntil ? before.quickUntil : null;
+  const kept = { latest, pausedAt, saying, sayingSince, changes, quickUntil };
   const shownSays = rules.says(before.shown);
   if (rules.urgent(latest) || rules.urgent(before.shown)) {
     return { steady: settle(rules, before, { ...kept, shown: latest, shownAt: rules.says(latest) === shownSays ? before.shownAt : now }), recheckAt: pauseShowsAt };
   }
-  const quickUntil = changes.length >= STEADY_LINE.quickAfter ? changes.at(-STEADY_LINE.quickAfter)! + STEADY_LINE.windowMs : null;
-  const replyShowsAt = rules.replying(latest) ? sayingSince + STEADY_LINE.replyMs : null;
-  const brief = quickUntil !== null && working !== null && (replyShowsAt === null || now < replyShowsAt);
+  const namedAt = Math.min(sayingSince + (rules.replying(latest) ? STEADY_LINE.replyMs : STEADY_LINE.longStepMs), quickUntil ?? now);
+  const brief = working !== null && now < namedAt;
   const want = brief ? working : latest;
-  const recheckAt = soonest(pauseShowsAt, brief ? quickUntil : null, brief ? replyShowsAt : null);
+  const recheckAt = soonest(pauseShowsAt, brief ? namedAt : null);
   if (rules.says(want) === shownSays) {
     return { steady: settle(rules, before, { ...kept, shown: want, shownAt: before.shownAt }), recheckAt };
   }

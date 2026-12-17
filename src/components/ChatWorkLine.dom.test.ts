@@ -152,7 +152,7 @@ it("types its reply with its face and says so as soon as the home reports it wri
   expect(face()?.getAttribute("data-mood")).toBe("think");
 });
 
-it("holds still through short pauses, says Working while the dog switches steps quickly, and names the steps again once it slows", () => {
+it("holds still through short pauses, says Working while the dog switches steps quickly, names a step that lasts, and names steps again once it has been calm", () => {
   const face = () => host.querySelector("[data-work-line] svg");
   const line = () => host.querySelector("[data-work-line]")?.textContent;
   const actors: NativeRun["actors"] = [
@@ -190,14 +190,16 @@ it("holds still through short pauses, says Working while the dog switches steps 
     expect(line()).toBe("Working · 2 side jobs");
     expect(face()?.getAttribute("data-mood")).toBe(settled);
   }
-  act(() => { vi.advanceTimersByTime(STEADY_LINE.windowMs); });
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.longStepMs - 100); });
+  expect(line()).toBe("Working · 2 side jobs");
+  act(() => { vi.advanceTimersByTime(200); });
   expect(line()).toBe("Reading files · 2 side jobs");
-  act(() => { vi.advanceTimersByTime(STEADY_LINE.holdMs); });
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.calmMs); });
   step(undefined);
   act(() => { vi.advanceTimersByTime(STEADY_LINE.pauseMs - 100); });
   expect(line()).toBe("Reading files · 2 side jobs");
   act(() => { vi.advanceTimersByTime(200); });
-  expect(line()).toBe("Thinking · 2 side jobs");
+  expect(line()).toBe("Thinking · for 1 min · 2 side jobs");
 });
 
 it("keeps the words beside a photo, which cannot act the thinking out", () => {

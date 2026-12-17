@@ -37,13 +37,53 @@ describe("the steady work line", () => {
       .toEqual([{ at: 0, words: "Reading a web page" }, { at: 20 * SEC + STEADY_LINE.pauseMs, words: "Thinking" }]);
   });
 
-  it("says Working while the dog switches steps quickly, and names the step again once it has slowed for the window", () => {
-    const kinds = [step("Reading files", "reading"), step("Running a command", "running"), step("Editing files", "editing"), step("Searching the web", "web"), step("Running a command", "running")];
-    const beats = kinds.map((item, second) => ({ at: T0 + second * SEC, item }));
-    expect(play(WORK_RULES, beats, WORKING, T0 + 40 * SEC, phrase)).toEqual([
+  const quickKinds = [step("Reading files", "reading"), step("Running a command", "running"), step("Editing files", "editing"), step("Searching the web", "web"), step("Running a command", "running")];
+  const quickBeats = quickKinds.map((item, second) => ({ at: T0 + second * SEC, item }));
+
+  it("says Working while the dog switches steps quickly, and names a step once it has lasted fifteen seconds", () => {
+    expect(play(WORK_RULES, quickBeats, WORKING, T0 + 30 * SEC, phrase)).toEqual([
       { at: 0, words: "Reading files" },
       { at: STEADY_LINE.holdMs, words: "Working" },
-      { at: 2 * SEC + STEADY_LINE.windowMs, words: "Running a command" },
+      { at: 4 * SEC + STEADY_LINE.longStepMs, words: "Running a command" },
+    ]);
+  });
+
+  it("keeps a quick spell until thirty calm seconds have passed, then names a new step at once", () => {
+    const within = play(WORK_RULES, [...quickBeats, { at: T0 + 25 * SEC, item: step("Editing files", "editing") }], WORKING, T0 + 40 * SEC, phrase);
+    expect(within.slice(2)).toEqual([
+      { at: 4 * SEC + STEADY_LINE.longStepMs, words: "Running a command" },
+      { at: 25 * SEC, words: "Working" },
+      { at: 4 * SEC + STEADY_LINE.calmMs, words: "Editing files" },
+    ]);
+    const after = play(WORK_RULES, [...quickBeats, { at: T0 + 40 * SEC, item: step("Editing files", "editing") }], WORKING, T0 + 50 * SEC, phrase);
+    expect(after.at(-1)).toEqual({ at: 40 * SEC, words: "Editing files" });
+  });
+
+  it("turns three minutes of a dog reading pages between short thoughts from 31 changes into 8", () => {
+    const reading = (site: string) => step(`Reading ${site}`, "page");
+    const thinking = step("Thinking", "thinking");
+    const searching = (words: string) => step(`Searching the web for “${words}”`, "web");
+    const command = step("Running a command", "running");
+    const steps: Array<[number, ShownWork]> = [
+      [0, reading("a.com")], [28.9, thinking], [34.5, reading("a.com")], [48.5, thinking], [52.7, reading("a.com")], [77.2, thinking],
+      [81.2, searching("lenders")], [82.7, reading("a.com")], [88.2, thinking], [99.2, searching("rates")],
+      [100.8, searching("terms")], [104.9, thinking], [107.6, reading("b.com")], [109, reading("c.com")], [110.3, reading("b.com")],
+      [114.4, thinking], [115.7, command], [117, reading("d.com")], [118.4, reading("e.com")], [119.9, reading("d.com")],
+      [126.6, command], [128, reading("b.com")], [137.6, thinking], [140.2, reading("b.com")], [141.6, searching("minimums")],
+      [145.7, reading("b.com")], [151, thinking], [155.1, reading("f.com")], [156.4, reading("g.com")], [157.8, reading("h.com")], [168.8, thinking], [173, reading("i.com")],
+    ];
+    const beats = steps.map(([second, item]) => ({ at: T0 + Math.round(second * SEC), item }));
+    const seen = play(WORK_RULES, beats, WORKING, T0 + 183 * SEC, phrase);
+    expect(beats.length - 1).toBe(31);
+    expect(seen.map(each => `${each.at / SEC} ${each.words}`)).toEqual([
+      "0 Reading a.com",
+      "30.9 Thinking",
+      "34.5 Reading a.com",
+      "50.5 Thinking",
+      "53.5 Reading a.com",
+      "79.2 Thinking",
+      "82.2 Searching the web for “lenders”",
+      "85.2 Working",
     ]);
   });
 
