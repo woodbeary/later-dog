@@ -1,25 +1,78 @@
 import { describe, expect, it } from "vitest";
-import { createWindowRefresh, fillingAForm, howLong, loadedWindow, LOOK_EVERY_MS, nobodyIsUsing, OUT_OF_FOCUS_MS, OUT_OF_SIGHT_MS, UNTOUCHED_MS, type WindowUse } from "./window-refresh";
+import { createWindowRefresh, fillingAForm, howLong, loadedWindow, LOOK_EVERY_MS, nobodyIsUsing, OUT_OF_FOCUS_MS, OUT_OF_SIGHT_MS, readLeft, UNTOUCHED_MS, whyNobodyIsUsing, type WindowArrival, type WindowLeft, type WindowUse } from "./window-refresh";
 
 const inUse: WindowUse = { hiddenForMs: null, unfocusedForMs: null, untouchedForMs: 0, held: false, filling: false };
 
-function harness(loaded: string | null = "/assets/index-A.js") {
-  const seen = { reloads: 0, tried: null as string | null, looking: 0, use: { ...inUse } };
+function harness(loaded: string | null = "/assets/index-A.js", leftBefore: WindowLeft | null = null) {
+  const seen = { reloads: 0, tried: null as string | null, looking: 0, use: { ...inUse }, now: 1_000_000, left: null as WindowLeft | null, arrivals: [] as WindowArrival[] };
   let tick: (() => void) | null = null;
   const refresh = createWindowRefresh({
     loaded,
     use: () => seen.use,
     reload: () => { seen.reloads += 1; },
     tried: { get: () => seen.tried, set: (entry) => { seen.tried = entry; } },
+    left: { take: () => leftBefore, leave: (left) => { seen.left = left; } },
+    now: () => seen.now,
     every: (ms, look) => {
       expect(ms).toBe(LOOK_EVERY_MS);
       seen.looking += 1;
       tick = look;
       return () => { seen.looking -= 1; tick = null; };
     },
-  });
+  }, (arrival) => { seen.arrivals.push(arrival); });
   return { refresh, seen, tick: () => tick?.() };
 }
+
+describe("the word a window leaves when it reloads itself", () => {
+  it("says which code it left, which it went for, why nobody was using it and how long it had been behind", () => {
+    const h = harness();
+    h.refresh.serves("/assets/index-B.js");
+    h.seen.now += 95_000;
+    h.refresh.serves("/assets/index-B.js");
+    h.seen.now += 40_000;
+    h.seen.use = { ...inUse, unfocusedForMs: OUT_OF_FOCUS_MS };
+    expect(h.refresh.look()).toBe(true);
+    expect(h.seen.left).toEqual({ from: "/assets/index-A.js", to: "/assets/index-B.js", why: "out-of-focus", waitedMs: 135_000 });
+    expect(h.seen.arrivals).toEqual([]);
+  });
+
+  it("starts the wait again when the home goes back to the code the window runs", () => {
+    const h = harness();
+    h.refresh.serves("/assets/index-B.js");
+    h.seen.now += 60_000;
+    h.refresh.serves("/assets/index-A.js");
+    h.seen.now += 60_000;
+    h.refresh.serves("/assets/index-C.js");
+    h.seen.now += 5_000;
+    h.seen.use = { ...inUse, hiddenForMs: OUT_OF_SIGHT_MS };
+    expect(h.refresh.look()).toBe(true);
+    expect(h.seen.left).toMatchObject({ to: "/assets/index-C.js", why: "out-of-sight", waitedMs: 5_000 });
+  });
+
+  it("is read once on the next load, which says whether the newer code was reached", () => {
+    const left: WindowLeft = { from: "/assets/index-A.js", to: "/assets/index-B.js", why: "untouched", waitedMs: 600_000 };
+    expect(harness("/assets/index-B.js", left).seen.arrivals).toEqual([{ ...left, reached: true }]);
+    expect(harness("/assets/index-A.js", left).seen.arrivals).toEqual([{ ...left, reached: false }]);
+    expect(harness("/assets/index-B.js").seen.arrivals).toEqual([]);
+    expect(harness(null, left).seen.arrivals).toEqual([]);
+  });
+
+  it("is ignored when it is not what a window writes", () => {
+    const left = { from: "/assets/index-A.js", to: "/assets/index-B.js", why: "untouched", waitedMs: 12 };
+    expect(readLeft(JSON.stringify(left))).toEqual(left);
+    expect(readLeft(JSON.stringify({ ...left, waitedMs: -4 }))).toEqual({ ...left, waitedMs: 0 });
+    for (const junk of [null, "", "{", "null", "[]", JSON.stringify({ ...left, why: "bored" }), JSON.stringify({ ...left, to: 7 }), JSON.stringify({ ...left, waitedMs: "long" })]) expect(readLeft(junk)).toBeNull();
+  });
+
+  it("names the first reason that holds: out of sight, then out of focus, then untouched", () => {
+    expect(whyNobodyIsUsing(inUse)).toBeNull();
+    expect(whyNobodyIsUsing({ ...inUse, hiddenForMs: OUT_OF_SIGHT_MS, unfocusedForMs: OUT_OF_FOCUS_MS, untouchedForMs: UNTOUCHED_MS })).toBe("out-of-sight");
+    expect(whyNobodyIsUsing({ ...inUse, unfocusedForMs: OUT_OF_FOCUS_MS, untouchedForMs: UNTOUCHED_MS })).toBe("out-of-focus");
+    expect(whyNobodyIsUsing({ ...inUse, untouchedForMs: UNTOUCHED_MS })).toBe("untouched");
+    expect(whyNobodyIsUsing({ ...inUse, untouchedForMs: UNTOUCHED_MS, held: true })).toBeNull();
+    expect(whyNobodyIsUsing({ ...inUse, hiddenForMs: OUT_OF_SIGHT_MS, filling: true })).toBeNull();
+  });
+});
 
 describe("when nobody is using the window", () => {
   it("is once it has been out of sight, out of focus or untouched for a while", () => {

@@ -106,6 +106,30 @@ it("keeps a failed renewal across a restart: signed out at once, and no try befo
   expect(JSON.parse(readFileSync(failuresFile, "utf8")).a).toMatchObject({ failures: 2, failedSince: 1_000_000_000_000 });
 });
 
+it("journals a set-aside account once, and not again each time later.dog starts", async () => {
+  const dir = folder();
+  const failuresFile = join(dir, "account-keeper-failures.json");
+  bindDiagnostics(dir);
+  try {
+    let now = 1_000_000_000_000;
+    const { box, account } = fake({ expiresAt: now - 1, refreshable: true }, () => {}, { kind: "grok" });
+    await createAccountKeeper({ accounts: () => [account], now: () => now, failuresFile }).check();
+    now += 60_000;
+    const restarted = createAccountKeeper({ accounts: () => [account], now: () => now, failuresFile });
+    await restarted.check();
+    expect(box.calls).toBe(1);
+    expect(restarted.status()[0]).toMatchObject({ state: "signed-out", setAside: true, failures: 1 });
+    now += KEEPER_RETRY_MIN_MS;
+    await restarted.check();
+    expect(box.calls).toBe(2);
+    await flushDiagnostics(dir);
+    const benched = await readDiagnostics(dir, { since: 0, limit: 50, kind: "account.benched" });
+    expect(benched.map(entry => entry.fields?.failures)).toEqual([1]);
+  } finally {
+    bindDiagnostics(null);
+  }
+});
+
 it("clears a signed-out account when a retry renews it or the person signs in, and journals each bench once", async () => {
   const dir = folder();
   const failuresFile = join(dir, "account-keeper-failures.json");
