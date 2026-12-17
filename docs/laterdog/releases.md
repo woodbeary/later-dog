@@ -5,7 +5,10 @@ bucket, and the pointer `dev-code/current.json` names it. A release (`pnpm relea
 the window from the same commit into the bundle's `window/` folder (about 18 s and 4 MB more, 10 MB in all), and the
 bundle's launcher serves that folder in place of the image's (`server/laterdog/pushed-window.ts`). A bundle saved from
 a checkout by the Dev app carries no window, so the home serves its image's window while that bundle runs. A window
-already open keeps the code it loaded until it is reloaded. `pnpm release status` says which window a home serves:
+already open learns which window code its home serves each time its live stream connects, and reloads itself onto
+newer code once nobody is using it: out of sight for 30 s, out of focus for 2 min or untouched for 10 min, and never
+during dictation, an upload, a voice note, speech or a call, with a dialog open, or with text in a field outside the
+composer (`src/lib/window-refresh.ts`). The open chat, its last messages, drafts and unsent messages come back. `pnpm release status` says which window a home serves:
 `its window from that bundle` or `its window from its image`. The home's runtime (`deploy/laterdog/home/runtime/dev-code.mjs`) reads the
 pointer every 3 s, waits until no dog is working, and restarts only its server process on the new code. While it
 waits it holds no turns and cuts no work: a turn cut by a restart starts again from its last saved step, and a helper an

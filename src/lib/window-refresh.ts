@@ -130,3 +130,15 @@ export function browserPlatform(win: Window, doc: Document, held: () => boolean)
     },
   };
 }
+
+let own: WindowRefresh | null = null;
+
+export function startWindowRefresh(reloadWouldCut: () => boolean): WindowRefresh | null {
+  if (typeof window === "undefined" || typeof document === "undefined") return null;
+  own ??= createWindowRefresh(browserPlatform(window, document, reloadWouldCut));
+  return own;
+}
+
+export function windowRefresh(): WindowRefresh | null {
+  return own;
+}
