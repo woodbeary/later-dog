@@ -182,7 +182,7 @@ describe("the release watch", () => {
       return new Response(JSON.stringify({ entries: url.includes("kind=turn.failed") ? [{ at: "2026-12-09T13:10:00.000Z", kind: "turn.failed", source: "home" }] : [] }));
     };
     const reader = homeReader({ url: "https://home.example/some/path", key: "hr_key", fetchImpl: fetchImpl as never });
-    expect(await reader.health()).toEqual({ refused: ["def"], pid: 4, bundlePrefix: "abc", release: null });
+    expect(await reader.health()).toEqual({ refused: ["def"], pid: 4, bundlePrefix: "abc", release: null, window: null });
     const checks = await reader.checks({ since: "2026-12-09T13:00:00.000Z", now: t("2026-12-09T13:30:00Z") });
     expect(checks.failed).toContain("turns");
     expect(seen.every((call) => call.authorization === "Health hr_key" && call.url.startsWith("https://home.example/api/"))).toBe(true);

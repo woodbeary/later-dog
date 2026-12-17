@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { list } from "tar";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { archiveProblems, packServer, bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, runsThisCode, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
@@ -199,6 +199,7 @@ describe("packing the server bundle a home unpacks and starts as its service use
     mkdirSync(join(dist, "laterdog"), { recursive: true });
     for (const file of files) {
       const script = file === "mcp-server.js";
+      mkdirSync(dirname(join(dist, file)), { recursive: true });
       writeFileSync(join(dist, file), script ? "#!/usr/bin/env node\nexport {};\n" : "export {};\n");
       chmodSync(join(dist, file), script ? scriptMode : fileMode);
     }
@@ -261,6 +262,39 @@ describe("packing the server bundle a home unpacks and starts as its service use
     const { root } = builtServer(["cloud-home-start.js"]);
     try {
       await expect(packServer(root, undefined)).rejects.toThrow("index.js is missing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ships a release's window beside its server, readable by the service user", async () => {
+    const { root } = builtServer(["cloud-home-start.js", "index.js", "window/index.html", "window/assets/app.js"]);
+    try {
+      const packed = await packServer(root, { id: "rel-test", label: "test", commit: "a".repeat(40) }, { window: true });
+      const seen = await modes(packed.archive);
+      expect(seen["./window/"]).toBe(0o755);
+      expect(seen["./window/index.html"]).toBe(0o644);
+      expect(seen["./window/assets/app.js"]).toBe(0o644);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a window folder out of a bundle that is not a release, so a save from a checkout never ships a stale window", async () => {
+    const { root } = builtServer(["cloud-home-start.js", "index.js", "window/index.html", "window/assets/app.js", "windows-notes.js"]);
+    try {
+      const seen = await modes((await packServer(root, undefined)).archive);
+      expect(Object.keys(seen).filter((name) => name.startsWith("./window/"))).toEqual([]);
+      expect(seen["./windows-notes.js"]).toBe(0o644);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a release whose window was not built before anything is uploaded", async () => {
+    const { root } = builtServer(["cloud-home-start.js", "index.js"]);
+    try {
+      await expect(packServer(root, { id: "rel-test", label: "test", commit: "a".repeat(40) }, { window: true })).rejects.toThrow("window/index.html is missing");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

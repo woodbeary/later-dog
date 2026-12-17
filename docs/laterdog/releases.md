@@ -1,7 +1,12 @@
 # Releases, trains and rollback
 
-Server code reaches a Cloud home without a new image: a bundle of `dist-server` goes to the home's bucket, and the
-pointer `dev-code/current.json` names it. The home's runtime (`deploy/laterdog/home/runtime/dev-code.mjs`) reads the
+Server code and the window reach a Cloud home without a new image: a bundle of `dist-server` goes to the home's
+bucket, and the pointer `dev-code/current.json` names it. A release (`pnpm release`, or a merge that releases) builds
+the window from the same commit into the bundle's `window/` folder (about 18 s and 4 MB more, 10 MB in all), and the
+bundle's launcher serves that folder in place of the image's (`server/laterdog/pushed-window.ts`). A bundle saved from
+a checkout by the Dev app carries no window, so the home serves its image's window while that bundle runs. A window
+already open keeps the code it loaded until it is reloaded. `pnpm release status` says which window a home serves:
+`its window from that bundle` or `its window from its image`. The home's runtime (`deploy/laterdog/home/runtime/dev-code.mjs`) reads the
 pointer every 3 s, waits until no dog is working, and restarts only its server process on the new code. While it
 waits it holds no turns and cuts no work: a turn cut by a restart starts again from its last saved step, and a helper an
 hour into a job loses everything since. A pointer marked `when: "away"` also waits until its person has been away a

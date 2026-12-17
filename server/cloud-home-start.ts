@@ -11,6 +11,7 @@ import {
   readSystemFile,
 } from "./laterdog/home-health-log.ts";
 import { listenForArchiveOwnership } from "./laterdog/archive-descriptors.ts";
+import { windowDir } from "./laterdog/pushed-window.ts";
 import { keepRunningPolicy } from "./restart.ts";
 
 const SERVICE_USER = "dog";
@@ -60,13 +61,14 @@ export function serverEnvironmentAllowed(name: string): boolean {
   return SERVER_ENV_NAMES.has(name) || name.startsWith("LC_");
 }
 
-export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.ProcessEnv, home: string) {
+export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.ProcessEnv, home: string, serverDir?: string) {
   const offered = withoutCloudSecrets(withoutIgnoredCloudKeys(env));
   const allowed = Object.fromEntries(Object.entries(offered).filter(([name, value]) => value !== undefined && serverEnvironmentAllowed(name)));
   const dropped = Object.keys(offered).filter((name) => !serverEnvironmentAllowed(name) && name !== "HOME").sort();
   const dataDir = env.LATERDOG_HOME || posix.join(home, ".laterdog");
+  const window = serverDir ? windowDir(serverDir, allowed.LATERDOG_STATIC_DIR) : allowed.LATERDOG_STATIC_DIR;
   const server: NodeJS.ProcessEnv = {
-    ...allowed, GIT_TERMINAL_PROMPT: "0", HOME: home, LATERDOG_HOME: dataDir,
+    ...allowed, ...(window ? { LATERDOG_STATIC_DIR: window } : {}), GIT_TERMINAL_PROMPT: "0", HOME: home, LATERDOG_HOME: dataDir,
     LATERDOG_SERVER_PORT: "8799", LATERDOG_WEBHOOK_PORT: "8800", LATERDOG_PUBLIC_URL: config.publicOrigin,
     LATERDOG_WEBHOOK_PUBLIC_URL: env.LATERDOG_WEBHOOK_PUBLIC_URL || config.publicOrigin,
     [CLOUD_SECRETS_FD_ENV]: String(SECRETS_FD),
@@ -125,7 +127,7 @@ export function startCloudHome(env: NodeJS.ProcessEnv = process.env) {
     const problem = codeTrustProblem([process.execPath, fileURLToPath(import.meta.url), join(here, "index.js"), edgeBin, edgeConfig], home);
     if (problem) throw new Error(`This image's code is not safe to run as root: ${problem}. Rebuild it with docker build --target cloud-home.`);
   }
-  const { server, edge, secrets, dropped, dataDir } = cloudHomeChildEnvironments(config, env, home);
+  const { server, edge, secrets, dropped, dataDir } = cloudHomeChildEnvironments(config, env, home, here);
   if (dropped.length) console.log(`cloud home: not passed to the server: ${dropped.join(", ")}`);
   const healthFile = join(dataDir, HOME_HEALTH_FILE);
   const reports = join(dataDir, HOME_FATAL_REPORTS_DIR);
