@@ -32,7 +32,6 @@ Repository: https://github.com/woodbeary/later-dog
 - [docs/verification/README.md](docs/verification/README.md): how each change is proven on an isolated fixture, never on a person's live app.
 - [docs/laterdog/verification.md](docs/laterdog/verification.md): what each fixture proves and the live acceptance records.
 - [docs/laterdog/launch-plan.md](docs/laterdog/launch-plan.md): the launch plan: abuse limits, credits, website, phone, repository.
-- [docs/laterdog/finalize-plan-2026-10-18.md](docs/laterdog/finalize-plan-2026-10-18.md): the finalize lanes and what needs the person.
 - [docs/laterdog/roadmap.md](docs/laterdog/roadmap.md): the longer direction.
 
 ## Code map

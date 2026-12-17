@@ -69,7 +69,7 @@ Cover nested helpers, native resumption with a new generation, parent/child inte
 
 The phone repository has separate decoding, reducer, contract and UI checks. Physical Expo Go acceptance and acceptance of the exact new TestFlight binary are distinct gates. Both apps must resolve the same Cloud home and matching dogs, groups, threads and representative messages. Include older history, attachments, drafts, unread state, background/foreground, relaunch, connection loss and sends in both directions.
 
-Cloud home is the canonical workspace; no companion or Mac-routing restoration is part of this release. Native Projects, native fork operations and after-parent execution lifetimes are separate capabilities, not implied by the activity view. Keep raw account screenshots and traces private. Record final evidence and pending gates in [finish-line.md](../laterdog/finish-line.md).
+Cloud home is the canonical workspace; no companion or Mac-routing restoration is part of this release. Native Projects, native fork operations and after-parent execution lifetimes are separate capabilities, not implied by the activity view. Keep raw account screenshots and traces private.
 
 ## Compatibility boundaries
 
@@ -82,5 +82,4 @@ an optional capability on the canonical ProviderAdapter contract.
 `GET /api/helpers` remains a compatibility view of the in-memory helper board.
 The durable projection owns the new activity row and receipts, live-helper count
 and watchdog checks. Engines lacking native coverage keep the existing progress
-presentation. Exact limits and release evidence are in
-[the consolidation record](consolidation-release-2026-11-08.md).
+presentation.

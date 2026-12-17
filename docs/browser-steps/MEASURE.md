@@ -55,7 +55,6 @@ Measured on my cloud computer, a Linux machine with 4 cores. The fixture site is
 
 **What these numbers do not contradict:** on every task the structured path needs fewer turns and 3 to 6 times fewer re-read tokens, and no image. Even counting its larger tool list, it costs 1.3 to 2.6 times less. Structured snapshots never cost more than a capped screenshot here: the biggest structured result (1,932 bytes, about 490 tokens) is smaller than a 794x496 screenshot.
 
-Per-step tables: `docs/browser-steps/fixture-run-2026-11-15.md`.
 
 ## 3. What dogs really reached for, from the last week of chats
 

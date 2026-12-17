@@ -1,7 +1,5 @@
 # Verifying later.dog
 
-The [hosted checks audit](hosted-checks-audit-2026-11-25.md) records how much time each check took. The [desktop launch timeline](launch-timeline-2026-11-25.md) tracks startup through the first usable message box.
-
 Before any merge to `main`, run `pnpm gate` on the branch with `main` merged in and paste its verdict; see `scripts/merge-gate.mjs` for the steps and `LATERDOG_GATE_WRAP` to queue them. `deploy/laterdog/home`, `deploy/laterdog/computers` and `deploy/laterdog/cloudflare` (the supervisor) are outside the pnpm workspace, so set each up once with `pnpm install --ignore-workspace --frozen-lockfile` inside it; a plain `pnpm install` there does nothing. Each Worker package's `<name> types` step runs that package's own `check` script (`wrangler types`, then `tsc`), so a type error in a Worker fails the gate, and `pnpm pr-check` runs the same check for every Worker package the branch touches.
 
 The home tests include the four native tools the home image ships: the Rust crates `deploy/laterdog/home-restore`, `home-save` and `work-folder-tool`, and the Go module `deploy/laterdog/work-folder-mount`. Next to the `edge` step (the vitest suite in `deploy/laterdog/home`, which builds the restore and save engines), the `edge native` step (`scripts/native-tests.mjs`) checks that `rustc` and `go` are exactly the versions the image builds with, runs `cargo test --locked` in each crate and `go test -count=1 -v ./...` in the module, builds the folder tool with `cargo build --release --locked`, and runs `server/laterdog/folder-tool-parity.test.ts` and `server/laterdog/engine-folder-sync.native.test.ts` against that binary. `--only edge` runs both steps. The step passes only when all three crates and the Go module ran tests with none failed or ignored, and both folder tool files ran with none skipped; its verdict line shows the counts. The one Go test it may leave out is `TestActualKernelMount`, which mounts a real FUSE file system: it runs where this run can mount FUSE (`/dev/fuse` plus `CAP_SYS_ADMIN`, or a setuid `fusermount` the bounding set allows), and otherwise the go count names it and why. Any other skip fails the step. The native tools build and test on Linux only, so on a Mac the step is not run and the verdict is `PASS WITH GAPS` with `test sets not run: edge native (needs Linux, this is macOS)`; on Linux without the toolchains it fails, or names the gap when `LATERDOG_GATE_UNAVAILABLE` names `edge native`.
@@ -64,7 +62,6 @@ Use only mapped, tested commands:
 - [OpenAI-compatible structured tools](openai-tools.md)
 - [Per-bot tool selection and local-model checks](tool-selection.md)
 - [Bot setup, model scope, and file continuity](bot-continuity.md)
-- [Helper working folders and guest conversations](helper-folders-2026-11-25.md)
 - [The main dog](main-dog.md)
 - [Profile proposal and credential-card lifecycle](proposal-cards.md)
 - [Desktop progress and teammate names](desktop-polish.md)
@@ -75,11 +72,6 @@ Use only mapped, tested commands:
 - [A tidy cloud computer: one tab, closed at turn end, a cap, a lean machine](tidy-computers.md)
 - [Chat UI, driven headlessly](chat-ui.md)
 - [Desktop performance, measured against a fixture](desktop-performance.md)
-- [Desktop work panels in narrow windows](desktop-work-panel-fit-2026-11-25.md)
-- [Composer controls at enlarged text](desktop-composer-bounds-2026-11-25.md)
-- [Conversation End shortcut scope](desktop-end-key-2026-11-25.md)
-- [Desktop pasted text files](desktop-pasted-text-2026-11-25.md)
-- [Login-shell PATH probe lifecycle](login-shell-path-lifecycle-2026-11-25.md)
 - [Welcome flow](onboarding.md)
 - [Channels](channels.md)
 - [In-chat team coordination](room-coordination.md)
@@ -101,40 +93,16 @@ Use only mapped, tested commands:
 - [Shared-workspace trust: loopback, card answerers, decision log](shared-workspace-trust.md)
 - [Shared-workspace governance: bot visibility and admin activity](shared-workspace-governance.md)
 - [Usage ledger](usage-ledger.md)
-- [Account allowance, credits and context reporting, November 10](account-usage-2026-11-10.md)
 - [Account choice: the account on screen is the one in use, November 12](account-choice.md)
 - [Compiled supervisor bundle](supervisor-bundle.md)
-- [Supervisor rollout and dog resume, November 9](dog-resume-2026-11-09.md)
 - [Execution advice under concurrent work](execution-advisor-scale.md)
 - [Bounded built-in tool results](tool-results.md)
 - [Memory: recall, upkeep and the tidy-up](memory-layer.md)
 - [Spend cap and sell prices](spend-cap.md)
 - [Stability sweep: sends, approvals, updates, errors and a full disk](stability-sweep.md)
-- [Cloud computer start budget for dog turns](cloud-start-budget-2026-11-09.md)
-- [Source checkpoints from failed cloud implementations](failed-cloud-checkpoint-2026-11-09.md)
-- [Fresh scratch directories for isolated checks and publishing](fresh-scratch-guidance-2026-11-09.md)
-- [Generated transfer exclusions and remote package PATH](generated-transfer-path-2026-11-09.md)
-- [run_on_computer waits out a cloud computer's boot](heavy-command-start-2026-11-09.md)
-- [Idle generated build output: .open-next and .wrangler/tmp (2026-11-09)](home-cache-cleanup-2026-11-09.md)
 - [What uses a home's disk (2026-11-13)](disk-breakdown.md)
 - [Home upkeep: what a home cleans up by itself, and what a real home must show first](home-upkeep.md)
-- [Job write scopes: trailing `/**` as a directory prefix](job-scope-prefixes-2026-11-09.md)
-- [Remote Claude account handoff](remote-account-handoff-2026-11-09.md)
-- [Saved repository environments, 2026-11-09](saved-environments-2026-11-09.md)
-- [Engine session archive, 2026-11-09](session-archive-2026-11-09.md)
-- [Session archive production release, 2026-11-09](session-archive-release-2026-11-09.md)
-- [Archive untracked engine sessions (2026-11-10)](session-archive-untracked-2026-11-10.md)
-- [Stored conversation folders and recovery (2026-11-25)](stored-work-folders-2026-11-25.md)
-- [Conversation stall repair, November 9](stall-recovery-2026-11-09.md)
-- [Home save: database copy headroom and scratch cleanup (2026-11-10)](sync-snapshot-headroom-2026-11-10.md)
-- [Home reliability release, November 10](home-reliability-release-2026-11-10.md)
-- [Dog tapbacks, November 10](tapbacks-2026-11-10.md)
-- [Phone chat performance, November 10](phone-chat-performance-2026-11-10.md)
-- [Workspace coverage, November 12](workspace-coverage-2026-11-12.md)
-- [Shared dictation language, November 10](dictation-language-2026-11-10.md)
 - [Google connector](google-connector.md)
-- [Pinned account routing, November 10](pinned-account-routing-2026-11-10.md)
-- [One model's limit and the real account limit, November 14](account-limits-2026-11-14.md)
 - [Rust, measured seam by seam, November 10](rust-seams.md)
 - [Decision and extraction model evaluation, November 10](decision-eval.md)
 - [Messages held while the home wakes, November 11](queue-held-sends.md)
@@ -144,7 +112,6 @@ Use only mapped, tested commands:
 - [A device sign-in waits for the person, November 20](device-sign-in-waits.md)
 - [A turn stuck on the same answer ends, November 20](same-answer-ends-turn.md)
 - [An edit forks the engine's own session, November 20](rewind-native-fork.md)
-- [Workspace release, November 13: what went live, how it was checked, how to undo it](workspace-release-2026-11-13.md)
 
 `control-laterdog ui` ([Chat UI, driven headlessly](chat-ui.md)) drives the real
 renderer in a headless Chrome by accessible name, so composer sends, transcript
@@ -279,8 +246,6 @@ flow, credential rotation, account ownership, and native Responses routing.
 The [mention fixture](mentions.md) checks candidate selection, composer highlighting,
 sent mentions, multiline scrolling and responsive wrapping in real chat views.
 
-The [account recovery recipe](recovery-2026-11-08.md) covers isolated account handoff checks.
-
 The [optional execution advisor](execution-advisor.md) checks read-only advice,
 private history, selected versus executing models, ledger evidence and expired
 capabilities in an isolated fake-engine server.
@@ -352,21 +317,6 @@ XFCE glyph rendering in disposable managed desktops, including fresh recreation.
 The [Podman Firefox sandbox recipe](podman-firefox.md) checks the capability set a
 managed desktop keeps so Firefox can start, with before/after acceptance evidence.
 
-The [Hetzner launch record](hetzner-launch-2026-09-07.md) is a dated self-hosting
-run on a disposable VPS: what passed, what was corrected, and what it does not prove.
-The [installed release record](installed-release-2026-10-12.md) does the same for the
-macOS builds people download, run sealed with `scripts/sealed-installed-app.sh`; the
-[0.3.28 record](installed-release-2026-10-14.md) adds voice and the in-place update.
-
-The [archive fixture record](cloud-archive-2026-11-08.md) and
-[archive production record](log-archive-2026-11-08.md) distinguish restoration
-proof from cumulative uploads and free-disk readings. The
-[cloud setup release](cloud-scaling-2026-11-08.md) records package reuse and its
-engine-placement limits. The [consolidation release](consolidation-release-2026-11-08.md)
-joins native work, optional advice, phone publication and production monitoring. The
-[next engine-scaling record](engine-scaling-2026-11-08.md) separates native Codex
-hook qualification and baseline-fixture triage from unfinished engine relocation.
-
 Keep the JSON from `wait` and `messages`, the exact command sequence, and the
 fixture's printed log path. Evidence must show both the action and the resulting
 state. A green unit test alone does not prove a user workflow.
@@ -377,8 +327,3 @@ Interrupt the `launch` process with Ctrl-C. It stops the exact child it owns and
 removes only its temporary data directory. The server log remains at the
 printed path. Never kill processes by name and never delete a broad temp root.
 
-The [Mac dog-report check](mac-dog-reports-2026-11-25.md) records conversation
-authority, the failing command regression and retained human boundaries.
-
-- [Hosted check audit](hosted-checks-audit-2026-11-25.md)
-- [Launch timeline](launch-timeline-2026-11-25.md)

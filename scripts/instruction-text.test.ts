@@ -1,15 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canonical, canonicalSkills, exportedSkill, targets } from "./laterdog-skill-exports.ts";
 
-const alwaysLoadedCeilingBytes = 2_800;
-const datedDocsCeiling = 52;
+const alwaysLoadedCeilingBytes = 2_700;
 
 const tracked = (...paths: string[]) => execFileSync("git", ["ls-files", "--", ...paths], { encoding: "utf8" }).split("\n").filter(Boolean);
 const isAlwaysLoaded = (file: string) => /(^|\/)(AGENTS|CLAUDE)\.md$/.test(file);
 const isDated = (file: string) => /20\d\d-\d\d-\d\d[^/]*\.md$/.test(file);
+const relativeLink = /\]\(([^)\s#]+)(?:#[^)]*)?\)/g;
 const differs = (exported: string, expected: string) => !existsSync(exported) || readFileSync(exported, "utf8") !== expected;
 
 describe("the text every agent is made to read stays small", () => {
@@ -21,11 +21,8 @@ describe("the text every agent is made to read stays small", () => {
     ).toBeLessThanOrEqual(alwaysLoadedCeilingBytes);
   });
 
-  it("adds no dated handoff or plan to docs", () => {
-    const dated = tracked("docs").filter(isDated);
-    expect(dated.length, "A dated handoff or plan is history and belongs in its pull request. Lower the ceiling when one is deleted.").toBeLessThanOrEqual(
-      datedDocsCeiling,
-    );
+  it("keeps dated handoffs, plans and run records out of docs", () => {
+    expect(tracked("docs").filter(isDated), "A dated handoff, plan or run record is history and belongs in its pull request.").toEqual([]);
   });
 });
 
@@ -45,5 +42,20 @@ describe("exported skills match the canonical ones", () => {
       }
     }
     expect(drifted, "Edit skills/laterdog and run pnpm laterdog:skills. Exports are never edited by hand.").toEqual([]);
+  });
+});
+
+describe("docs point only at files that exist", () => {
+  it("has every relative link in tracked markdown resolve", () => {
+    const broken = tracked("*.md")
+      .filter((file) => !file.startsWith("third_party/"))
+      .flatMap((file) =>
+        [...readFileSync(file, "utf8").matchAll(relativeLink)]
+          .map((match) => match[1])
+          .filter((target) => !/^[a-z]+:/i.test(target) && !target.startsWith("/"))
+          .filter((target) => !existsSync(join(dirname(file), target)))
+          .map((target) => `${file} -> ${target}`),
+      );
+    expect(broken, "Fix or remove the link in the same change that moves or deletes its target.").toEqual([]);
   });
 });

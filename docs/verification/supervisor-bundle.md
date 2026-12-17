@@ -62,8 +62,4 @@ separately.
 The current pin is layered image `9de367a3`, not a full Dockerfile rebuild: five
 canonical `dist-server/laterdog` files from `0609ec0b` replace `/app/laterdog` as
 one opaque Linux layer over the prior production image. Full Worker deployment
-`f7be1fac` activated it. The dedicated native checks and completed 21-sample
-production retention window are in
-[failed-source checkpoint qualification](failed-cloud-checkpoint-2026-11-09.md).
-The [earlier rollout record](dog-resume-2026-11-09.md) retains the initial bundle
-activation and automated-verification limitation.
+`f7be1fac` activated it.

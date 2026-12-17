@@ -2,8 +2,7 @@
 
 The owner chose **B** on 2026-12-01; see [Decision: B](#decision-b) at the end. The rest of this page is the comparison as it
 was written before the choice. Numbers come from the computers README
-([deploy/laterdog/computers](../../deploy/laterdog/computers/README.md)) and
-[handoff-2026-11-30.md](handoff-2026-11-30.md); a figure measured on stand-in dogs is labelled as such.
+([deploy/laterdog/computers](../../deploy/laterdog/computers/README.md)); a figure measured on stand-in dogs is labelled as such.
 
 ## How it works today
 

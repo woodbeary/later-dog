@@ -93,8 +93,7 @@ historical task-quality label, and legacy rows without evidence never match.
 It is not a semantic quality judgment. Native engine versions and verified outcome receipts are not yet joined.
 
 The fixture proves the tool contract and evidence collection, not provider quality
-or cross-model savings. Production rollout and functional observations are recorded
-separately in [the release record](consolidation-release-2026-11-08.md). Existing
+or cross-model savings. Existing
 engine sessions need a fresh tool catalog to advertise the new tool.
 
 ## Real-provider tool observation, 2026-11-09
