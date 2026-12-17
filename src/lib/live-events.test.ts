@@ -127,6 +127,22 @@ describe("live events supervisor", () => {
     stop();
   });
 
+  it("hands each hello to its listener, with the window code the server serves, and never as a frame", () => {
+    const test = harness();
+    const frames: unknown[] = [];
+    const hellos: Array<string | undefined> = [];
+    const stop = openLiveEvents(
+      { onFrame: (frame) => frames.push(frame), onHello: (frame) => hellos.push(frame.window), onSnapshotRequired: async () => true },
+      test.platform,
+    );
+    test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:1", window: "/assets/index-B.js" });
+    test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:1" });
+    test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:1", window: 7 });
+    expect(hellos).toEqual(["/assets/index-B.js", undefined]);
+    expect(frames).toEqual([]);
+    stop();
+  });
+
   it("ignores frames from a stream generation after replacing it", () => {
     const test = harness();
     const onFrame = vi.fn();

@@ -46,6 +46,10 @@ export class Speaker {
     for (const watcher of Array.from(this.watchers)) watcher(next);
   }
 
+  get voiceInUse(): boolean {
+    return this.snapshot.status !== "idle" || this.externalClaim !== null;
+  }
+
   isSpeaking(messageId?: string): boolean {
     if (this.snapshot.status === "idle") return false;
     return messageId ? this.snapshot.messageId === messageId : true;

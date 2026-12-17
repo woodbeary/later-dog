@@ -410,6 +410,10 @@ function subscribeToAttachmentPending(id: string, listener: () => void): () => v
   };
 }
 
+export function anyDraftAttachmentPending(): boolean {
+  return attachmentPendingCounts.size > 0;
+}
+
 export function isDraftAttachmentPending(id: string): boolean {
   return (attachmentPendingCounts.get(id) ?? 0) > 0;
 }
