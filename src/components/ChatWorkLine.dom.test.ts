@@ -152,7 +152,7 @@ it("types its reply with its face and says so as soon as the home reports it wri
   expect(face()?.getAttribute("data-mood")).toBe("think");
 });
 
-it("holds still while the dog switches steps quickly: one Working line with its side jobs, and a face that stops acting out each step", () => {
+it("holds still through short pauses, says Working while the dog switches steps quickly, names a step that lasts, and names steps again once it has been calm", () => {
   const face = () => host.querySelector("[data-work-line] svg");
   const line = () => host.querySelector("[data-work-line]")?.textContent;
   const actors: NativeRun["actors"] = [
@@ -160,31 +160,46 @@ it("holds still while the dog switches steps quickly: one Working line with its 
     { id: "bg1", parentId: "parent", kind: "subagent", label: "Check the rates", state: "running", startedAt: 0, background: true },
     { id: "bg2", parentId: "parent", kind: "subagent", label: "Check the terms", state: "running", startedAt: 0, background: true },
   ];
-  const step = (revision: number, activity: NativeRun["currentActivity"]) => {
-    receiveNativeRun(run({ revision, actors, currentActivity: activity }));
+  let revision = 0;
+  const step = (activity: NativeRun["currentActivity"]) => {
+    receiveNativeRun(run({ revision: ++revision, actors, currentActivity: activity }));
     draw({ face: "working" });
   };
-  const fetch = (id: string): NativeRun["currentActivity"] => ({ id, actorId: "parent", kind: "search", label: "WebFetch: https://example.com", state: "running", startedAt: Date.now() });
-  step(1, fetch("f1"));
+  const open = (id: string, kind: "search" | "tool", label: string): NativeRun["currentActivity"] => ({ id, actorId: "parent", kind, label, state: "running", startedAt: Date.now() });
+  const fetch = (id: string) => open(id, "search", "WebFetch: https://example.com");
+  step(fetch("f1"));
   expect(line()).toBe("Reading a web page · 2 side jobs");
   const moods = new Set<string | null | undefined>();
-  for (const [index, activity] of [undefined, fetch("f2"), undefined, fetch("f3"), undefined, fetch("f4")].entries()) {
+  for (const activity of [undefined, fetch("f2"), undefined, fetch("f3"), undefined, fetch("f4")]) {
     act(() => { vi.advanceTimersByTime(1_000); });
-    step(index + 2, activity);
+    step(activity);
+    expect(line()).toBe("Reading a web page · 2 side jobs");
     moods.add(face()?.getAttribute("data-mood"));
+  }
+  expect(moods.size).toBe(1);
+  for (const activity of [open("r1", "tool", "Read"), open("b1", "tool", "Bash"), open("e1", "tool", "Edit"), open("r2", "tool", "Read")]) {
+    act(() => { vi.advanceTimersByTime(1_000); });
+    step(activity);
   }
   act(() => { vi.advanceTimersByTime(STEADY_LINE.holdMs); });
   expect(line()).toBe("Working · 2 side jobs");
   const settled = face()?.getAttribute("data-mood");
-  for (const [index, activity] of [undefined, fetch("f5"), undefined].entries()) {
+  for (const activity of [open("b2", "tool", "Bash"), open("r3", "tool", "Read")]) {
     act(() => { vi.advanceTimersByTime(2_000); });
-    step(index + 8, activity);
+    step(activity);
     expect(line()).toBe("Working · 2 side jobs");
     expect(face()?.getAttribute("data-mood")).toBe(settled);
   }
-  expect(moods.size).toBeLessThanOrEqual(2);
-  act(() => { vi.advanceTimersByTime(STEADY_LINE.longStepMs); });
-  expect(line()).toBe("Thinking · 2 side jobs");
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.longStepMs - 100); });
+  expect(line()).toBe("Working · 2 side jobs");
+  act(() => { vi.advanceTimersByTime(200); });
+  expect(line()).toBe("Reading files · 2 side jobs");
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.calmMs); });
+  step(undefined);
+  act(() => { vi.advanceTimersByTime(STEADY_LINE.pauseMs - 100); });
+  expect(line()).toBe("Reading files · 2 side jobs");
+  act(() => { vi.advanceTimersByTime(200); });
+  expect(line()).toBe("Thinking · for 1 min · 2 side jobs");
 });
 
 it("keeps the words beside a photo, which cannot act the thinking out", () => {

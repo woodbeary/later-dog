@@ -438,7 +438,6 @@
   "composer.placeholder.attaching": "正在附加文件…",
   "composer.placeholder.listening": "正在聆听…",
   "composer.placeholder.steer": "在 {name} 工作时给它发消息",
-  "composer.placeholder.steerQueued": "{name} 正在工作。再按一次回车，立即发送排队中的消息",
   "composer.placeholder.queueGroup": "{name} 正在工作。回车会把消息排队",
   "composer.placeholder.queue": "{name} 正在工作。完成后就会发送你的消息",
   "composer.placeholder.group": "给 {name} 发消息 — {hint}",

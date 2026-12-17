@@ -347,28 +347,58 @@ function wordsOf(step: Pick<StepFacts, "outcome" | "tool" | "onMac">): Words {
 
 const folding = (step: StepFacts): StepFacts => ({ ...step, outcome: FOLD_AS[step.outcome] ?? step.outcome });
 
+const MACHINE_NAME = /^(?:[0-9a-f]{4,}[\s._-]*){3,}$/i;
+const NAMED_ROWS_KEPT = 2;
+const COUNTED_BY_THE_BATCH: ReadonlySet<OutcomeKind> = new Set(["read", "list", "files", "search", "chats", "web", "page", "open", "edit", "wrote", "delete"]);
+
+export function spokenSubject(subject: string | undefined): string | undefined {
+  const words = subject?.trim();
+  return words && !(MACHINE_NAME.test(words) && /\d/.test(words)) ? words : undefined;
+}
+
 function foldKey(step: StepFacts): string | null {
-  if (step.state !== "done" || step.subject?.trim() || hiddenStep(step.outcome)) return null;
+  if (step.state !== "done" || hiddenStep(step.outcome)) return null;
+  if (spokenSubject(step.subject) && !COUNTED_BY_THE_BATCH.has(step.outcome)) return null;
   return wordsOf(folding(step)).one;
 }
 
-export function foldedSteps<T>(steps: readonly T[], facts: (step: T) => StepFacts): Array<{ steps: T[]; label: string }> {
-  const groups: Array<{ steps: T[]; key: string | null; first: StepFacts }> = [];
-  for (const step of steps) {
+interface Attempted<T> { tries: T[]; fact: StepFacts }
+export interface FoldedSteps<T> { steps: T[]; label: string; failed: boolean }
+
+function attempts<T>(newestFirst: readonly T[], facts: (step: T) => StepFacts): Array<Attempted<T>> {
+  const rows: Array<Attempted<T>> = [];
+  for (const step of newestFirst) {
     const fact = facts(step);
-    const key = foldKey(fact);
-    const last = groups.at(-1);
-    if (key !== null && last?.key === key) last.steps.push(step);
-    else groups.push({ steps: [step], key, first: fact });
+    const later = rows.at(-1);
+    if (fact.state === "failed" && spokenSubject(fact.subject) && later?.fact.state === "done" && stepLabel(later.fact) === stepLabel(fact)) later.tries.push(step);
+    else rows.push({ tries: [step], fact });
   }
-  return groups.map(({ steps: members, first }) => ({
-    steps: members,
-    label: members.length > 1 ? capitalised(counted(wordsOf(folding(first)).several, members.length)) : stepLabel(first),
-  }));
+  return rows;
+}
+
+const oneRow = <T>(row: Attempted<T>): FoldedSteps<T> => ({ steps: row.tries, label: stepLabel(row.fact), failed: row.fact.state === "failed" });
+
+function foldedRun<T>(run: Array<Attempted<T>>): Array<FoldedSteps<T>> {
+  const first = run[0]!.fact;
+  const named = run.filter(row => spokenSubject(row.fact.subject)).length;
+  const together = run.length > 1 && (named === 0 || run.length > NAMED_ROWS_KEPT);
+  if (!together) return run.map(oneRow);
+  return [{ steps: run.flatMap(row => row.tries), label: capitalised(counted(wordsOf(folding(first)).several, run.length)), failed: false }];
+}
+
+export function foldedSteps<T>(newestFirst: readonly T[], facts: (step: T) => StepFacts): Array<FoldedSteps<T>> {
+  const runs: Array<{ key: string | null; rows: Array<Attempted<T>> }> = [];
+  for (const row of attempts(newestFirst, facts)) {
+    const key = foldKey(row.fact);
+    const last = runs.at(-1);
+    if (key !== null && last?.key === key) last.rows.push(row);
+    else runs.push({ key, rows: [row] });
+  }
+  return runs.flatMap(run => foldedRun(run.rows));
 }
 
 export function stepLabel(step: StepFacts): string {
-  const subject = step.subject?.trim();
+  const subject = spokenSubject(step.subject);
   const plain = capitalised(wordsOf(step).one);
   if (!subject || step.outcome === "screen" || step.outcome === "computer") return plain;
   const label = subjectLabel(step, subject, plain);
@@ -430,7 +460,7 @@ export function liveStep(run: NativeRun | undefined): LiveStep | null {
     const startedAt = run.lastActivityAt ?? run.startedAt;
     return { id: `${run.id}:thinking:${run.activityCount}`, kind: "thinking", startedAt, lastActivityAt: run.lastActivityAt ?? startedAt };
   }
-  const kind: ActivityKind = current.kind === "reasoning" ? "thinking" : current.kind === "search" ? "searching" : current.kind === "tool" ? ACTIVITIES[activityOutcome(current)] ?? "working" : "working";
+  const kind: ActivityKind = current.kind === "reasoning" ? "thinking" : current.kind === "message" ? "replying" : current.kind === "search" ? (activityOutcome(current) === "page" ? "page" : "web") : current.kind === "tool" ? ACTIVITIES[activityOutcome(current)] ?? "working" : "working";
   const startedAt = current.startedAt ?? run.lastActivityAt ?? run.startedAt;
   return { id: current.id, kind, startedAt, lastActivityAt: run.lastActivityAt ?? startedAt };
 }

@@ -116,5 +116,5 @@ export function workLineFace(line: WorkLine, work: WorkState | undefined, busy: 
     if (work?.kind === "retrying") return { state: busy, doing: "retrying" };
     return { state: work?.kind === "waiting-for-usage" ? "drowsy" : "waiting", doing: null };
   }
-  return { state: busy, doing: step?.kind ?? null };
+  return { state: busy, doing: step?.kind ?? (line === SENT_LINE ? "thinking" : null) };
 }

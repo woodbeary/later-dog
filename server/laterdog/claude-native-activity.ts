@@ -72,6 +72,7 @@ export class ClaudeNativeActivity {
   private published = new Set<string>();
   private streams = new Map<string, StreamRecord>();
   private streamMessage?: string;
+  private readonly beingWritten = new Set<string>();
   private sequence = 0;
   private liveBackground = new Set<string>();
   private limitations = new Set<string>();
@@ -89,6 +90,7 @@ export class ClaudeNativeActivity {
     this.published.clear();
     this.streams.clear();
     this.streamMessage = undefined;
+    this.beingWritten.clear();
     this.pendingThinking = undefined;
     this.pendingRetry = undefined;
     this.limit("Native background work stays inside the owning turn; individual native tasks cannot be stopped separately.");
@@ -236,12 +238,13 @@ export class ClaudeNativeActivity {
   private stream(event: Fields): void {
     if (claudeChildMessage(event)) return;
     const frame = fields(event.event);
-    if (frame.type === "message_start") { this.streamMessage = string(fields(frame.message).id) ?? `stream-${++this.sequence}`; return; }
+    if (frame.type === "message_start") { this.dropUnsentTools(); this.streamMessage = string(fields(frame.message).id) ?? `stream-${++this.sequence}`; return; }
     const index = count(frame.index) ?? 0;
     const messageId = this.streamMessage ?? (this.streamMessage = `stream-${++this.sequence}`);
     const key = `${messageId}:${index}`;
     if (frame.type === "content_block_start") {
       const block = fields(frame.content_block);
+      if (block.type === "tool_use") { this.toolBeingWritten(block); return; }
       if (block.type !== "text" && block.type !== "thinking") return;
       this.streams.set(key, { messageId, index, blockType: block.type, raw: "", activity: { id: `claude-block-${id(this.sessionId, messageId, String(index))}`, actorId: "parent", kind: block.type === "thinking" ? "reasoning" : "message", label: block.type === "thinking" ? "Thinking" : "Message", state: "running", startedAt: this.now(), text: "" } });
     } else if (frame.type === "content_block_delta") {
@@ -271,6 +274,26 @@ export class ClaudeNativeActivity {
     }
   }
 
+  private toolBeingWritten(block: Fields): void {
+    const toolId = string(block.id);
+    const tool = string(block.name);
+    if (!toolId || !tool || this.tools.has(toolId)) return;
+    const search = tool === "WebSearch" || tool === "WebFetch";
+    const activity: NativeActivity = { id: `claude-tool-${id(this.sessionId, toolId)}`, actorId: "parent", kind: search ? "search" : "tool", label: tool, outcome: stepOutcome(tool, {}), state: "running", startedAt: this.now() };
+    this.tools.set(toolId, { actorId: "parent", activity });
+    this.beingWritten.add(toolId);
+    this.activity(activity);
+  }
+
+  private dropUnsentTools(): void {
+    for (const toolId of this.beingWritten) {
+      const unsent = this.tools.get(toolId);
+      this.tools.delete(toolId);
+      if (unsent) this.activity({ ...unsent.activity, outcome: "quiet", state: "stopped", endedAt: this.now() });
+    }
+    this.beingWritten.clear();
+  }
+
   private message(event: Fields): void {
     if (event.isReplay === true) return;
     const message = fields(event.message);
@@ -288,7 +311,8 @@ export class ClaudeNativeActivity {
         const search = tool === "WebSearch" || tool === "WebFetch";
         const outcome = stepOutcome(tool, block.input);
         const subject = stepSubject(tool, block.input, outcome);
-        const activity: NativeActivity = { id: `claude-tool-${id(this.sessionId, toolId)}`, actorId, kind: search ? "search" : "tool", label: search ? `${tool}: ${text(input.query ?? input.url, 300) ?? ""}`.trim() : tool, outcome, ...(stepOnMac(tool, block.input) ? { onMac: true } : {}), ...(subject ? { subject } : {}), state: "running", startedAt: this.now(), input: toolDetailPreview(block.input), ...(search ? { links: claudeSearchLinks(block.input) } : {}) };
+        const activity: NativeActivity = { id: `claude-tool-${id(this.sessionId, toolId)}`, actorId, kind: search ? "search" : "tool", label: search ? `${tool}: ${text(input.query ?? input.url, 300) ?? ""}`.trim() : tool, outcome, ...(stepOnMac(tool, block.input) ? { onMac: true } : {}), ...(subject ? { subject } : {}), state: "running", startedAt: this.beingWritten.has(toolId) ? this.tools.get(toolId)?.activity.startedAt ?? this.now() : this.now(), input: toolDetailPreview(block.input), ...(search ? { links: claudeSearchLinks(block.input) } : {}) };
+        this.beingWritten.delete(toolId);
         this.tools.set(toolId, { actorId, activity });
         if (this.tools.size > 2_048) this.tools.delete(this.tools.keys().next().value!);
         this.activity(activity);
@@ -326,6 +350,7 @@ export class ClaudeNativeActivity {
       this.activity({ ...this.pendingRetry, state: event.type === "result" && event.is_error === true ? "failed" : "done", endedAt: this.now() });
       this.pendingRetry = undefined;
     }
+    if (event.type === "result" && !claudeChildMessage(event)) this.dropUnsentTools();
     if (event.type === "assistant" || event.type === "user") { this.message(event); return; }
     if (event.type === "stream_event") { this.stream(event); return; }
     if (event.type === "tool_progress") {

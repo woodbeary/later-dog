@@ -1101,16 +1101,15 @@ describe("the message field's one AI menu", () => {
     }
   });
 
-  it("names the account in use on the button once there is more than one, and never repeats the model's own name", () => {
+  it("shows the account in use by its initials in the circle, reads its name out, and never prints the name beside the model", () => {
     fixture.instances = [claude(), work()];
     const named = renderPart(bot(undefined, "claude-work", "claude-sonnet-5-5"));
-    expect(named.html).toContain("data-model-account");
-    expect(named.html).toContain(">Work Plan</span>");
-    expect(named.html).not.toContain("data-account-initials");
+    expect(named.html).toMatch(/data-account-initials[^>]*>WP</);
+    expect(named.html).toMatch(/aria-label="[^"]*Work Plan/);
+    expect(named.html).not.toContain("data-model-account");
+    expect(named.html).not.toContain(">Work Plan</span>");
     fixture.instances = [claude()];
-    expect(renderPart(bot()).html).not.toContain("data-model-account");
-    fixture.instances = [{ ...claude(), displayName: "Opus" }, work()];
-    expect(renderPart(bot()).html).not.toContain("data-model-account");
+    expect(renderPart(bot()).html).toMatch(/data-account-initials[^>]*>[A-Z?]{1,2}</);
   });
 
   it("keeps accounts, models and effort in the one menu, and the effort shows on the button only when it is not the usual one", () => {
@@ -1183,7 +1182,7 @@ describe("the message field's one AI menu", () => {
     const closed = renderPart(bot(undefined, "claude-work", "claude-opus-5-5"));
     expect(closed.html).toContain('title="From the next message"');
     expect(closed.html).toContain("Sonnet 5.5");
-    expect(closed.html).toMatch(/data-model-account[^>]*>.*jacob/);
+    expect(closed.html).toMatch(/data-account-initials[^>]*>J</);
     const opened = openPart(bot(undefined, "claude-work", "claude-opus-5-5"));
     expect(opened.html).toMatch(/data-model-routed[^>]*>From the next message</);
     const rows = accountMenu(opened)!.props.rows;

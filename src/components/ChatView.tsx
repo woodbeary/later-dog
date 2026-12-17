@@ -104,6 +104,7 @@ import { CallOverlay } from "./CallView";
 import { LiveCallBar } from "./LiveCallBar";
 import { LiveCallChip } from "./LiveCallPill";
 import { ChatHeaderMenu } from "./ChatHeaderTasks";
+import { ModelPicker } from "./ModelPicker";
 import { cn } from "@/lib/cn";
 import { chatPane } from "@/state/pane-errors";
 import { PaneErrorLine } from "./PaneErrorLine";
@@ -1175,6 +1176,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
           className="col-start-3 flex shrink-0 items-center gap-2 justify-self-end"
           style={controlsShiftStyle}
         >
+          {!bot.awaitingThreadSnapshot && <ModelPicker key={`ai:${bot.threadId}`} bot={bot} threadId={bot.threadId} part="chat" />}
           <LiveCallChip currentBotId={bot.id} onOpen={(botId, threadId) => openNotificationTarget(dispatch, { botId, threadId }, readStore())} />
           <ChatHeaderMenu key={`menu:${bot.threadId}`} bot={bot} messages={messages} onFind={openFind} />
         </div>

@@ -7047,7 +7047,7 @@ bus.subscribe((event: RuntimeEvent) => {
   nativeRuns.observe(event);
   if (event.type === "native.observed") {
     watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId));
-    if (nativeRuns.runningCount(event.threadId) !== nativeBefore) announceHelpersChanged(event.threadId);
+    if (nativeRuns.runningCount(event.threadId) !== nativeBefore || liveSteps.due(event.threadId)) announceHelpersChanged(event.threadId);
   }
   if (event.type === "turn.started") helperBoard.start(event.threadId);
   if (event.type === "helper.updated") {

@@ -29,7 +29,9 @@ export class LiveSteps {
 
   private next(threadId: string): LiveStep | null {
     const since = this.replyingSince(threadId);
-    return since === undefined ? liveStep(this.runOf(threadId)) : replyingStep(threadId, since);
+    if (since !== undefined) return replyingStep(threadId, since);
+    const step = liveStep(this.runOf(threadId));
+    return step?.kind === "replying" ? { ...step, kind: "working" } : step;
   }
 
   step(threadId: string): LiveStep | null {

@@ -3,7 +3,6 @@ import { draftKey, guardAfterEdit, isRepeatSend, type LastSend } from "@/lib/rep
 import { shortcutLabel } from "./ShortcutHint";
 import type { SendDelivery } from "../../shared/send-delivery";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
-import { ModelPicker } from "./ModelPicker";
 import { ArrowUp, Check, Loader2, Mic, Pencil, Plus, Users, X } from "lucide-react";
 import { visibleMessages, currentTaskBot, type Bot, type Group, type Message } from "@/state/store";
 import { useDrawnDogs, useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
@@ -65,7 +64,6 @@ import {
 } from "@/lib/composer-attachments";
 import { admitPictures, joinNotices, PICTURES_PER_MESSAGE } from "@/lib/picture-limit";
 import { useTextWrapped } from "@/lib/composer-expand";
-import { leavesComposer, showsModelPill } from "@/lib/composer-engaged";
 import { groupComposerHint, jevRoomRoutingOn, roomRespondersForComposer } from "@/lib/group-routing";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
@@ -248,20 +246,6 @@ export function Composer({
   const textWrapped = useTextWrapped(inputRef, text);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
-  const [engagedIn, setEngagedIn] = useState<string | null>(null);
-  const [modelOpen, setModelOpen] = useState(false);
-  const engage = useCallback(() => setEngagedIn(draftIdRef.current), []);
-  const pillShown = showsModelPill({ engaged: engagedIn === draftId, menuOpen: modelOpen });
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (engagedIn === null) return;
-    const letGo = (event: PointerEvent) => {
-      const surface = surfaceRef.current;
-      if (surface && leavesComposer(surface, event.target)) setEngagedIn(null);
-    };
-    document.addEventListener("pointerdown", letGo, true);
-    return () => document.removeEventListener("pointerdown", letGo, true);
-  }, [engagedIn]);
   const caretRef = useRef(0);
   caretRef.current = caret;
   const refocusInput = useCallback(() => {
@@ -1120,16 +1104,9 @@ export function Composer({
           />
         <div
           data-tour="composer"
-          ref={surfaceRef}
           data-composer-surface
           data-expanded={expanded || undefined}
           className="@container/composer relative z-[1]"
-          onPointerDownCapture={engage}
-          onKeyDownCapture={engage}
-          onBlurCapture={(event) => {
-            if (!leavesComposer(event.currentTarget, event.relatedTarget)) return;
-            setEngagedIn(null);
-          }}
         >
         {!locked && bot && !group && (
           <ComposerUsageNotice
@@ -1203,7 +1180,6 @@ export function Composer({
           onFocus={() => { if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId); }}
           onChange={(e) => {
             if (!group && !busy) chatWarmer.intent(bot?.id, bot?.threadId);
-            engage();
             editText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
             setDismissedAt(null);
@@ -1305,21 +1281,10 @@ export function Composer({
                 : t("composer.placeholder.bot", { name: bot?.name ?? "" })
           }
           aria-label={t("composer.placeholder.bot", { name: group ? group.name : (bot?.name ?? "") })}
-            className="block max-h-[9rem] min-h-6 w-full resize-none overflow-y-auto bg-transparent px-1 py-[3px] text-[16px] leading-6 placeholder:text-ink-secondary focus:outline-none"
+            className="block max-h-[9rem] min-h-6 w-full resize-none overflow-y-auto bg-transparent px-1 py-[3px] text-[16px] leading-6 placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-ink-secondary focus:outline-none"
           />
           <TypingGhostAnnouncement text={suggestion.ghost} />
           <div data-composer-actions className="ml-auto flex items-center gap-1">
-          {!locked && bot && !group && (
-            <span
-              data-model-pill
-              data-shown={pillShown || undefined}
-              aria-hidden={!pillShown || undefined}
-              inert={!pillShown}
-              className={cn("flex transition-opacity duration-150 ease-out motion-reduce:transition-none", pillShown ? "opacity-100" : "pointer-events-none opacity-0")}
-            >
-              <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} above part="chat" onOpenChange={setModelOpen} />
-            </span>
-          )}
         {!locked && micRecordingSupported() && (recording || !retryingNote) && (!hasContent || recording || sharpening > 0) && (
           <button
             type="button"
