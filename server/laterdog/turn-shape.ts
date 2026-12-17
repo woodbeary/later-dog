@@ -1,3 +1,5 @@
+import { fromHelper } from "./helper-hook.ts";
+
 export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean };
 
 export type PreToolDenial = { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
@@ -50,10 +52,6 @@ const FREE_TOOLS = /(?:^|__)(?:react|send_message|attach_file|AskUserQuestion|To
 type Turn = TurnShapeStart & { replied: boolean; rounds: number; resultSince: boolean; handedOff: boolean; held: number };
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-
-function fromHelper(payload: Record<string, unknown>): boolean {
-  return typeof payload.agent_id === "string" && payload.agent_id.length > 0;
-}
 
 function toolName(payload: Record<string, unknown>): string {
   return typeof payload.tool_name === "string" ? payload.tool_name : "";

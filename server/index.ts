@@ -952,6 +952,7 @@ import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
+import { HELPER_COMPACTION, helperCompaction } from "./laterdog/helper-hook.ts";
 import { engineWillCompact, HARNESS_COMPACTING_DRIVERS, rebuildNeedsSummary } from "./laterdog/native-compaction.ts";
 import { compactIdleChat, IDLE_COMPACT_SMALLEST, IdleCompactions, idleCompactionLine } from "./laterdog/idle-compaction.ts";
 import { pickedConversationBackUp, RESUME_REJECTED } from "../shared/resume-pickup.ts";
@@ -7580,6 +7581,7 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
   const name = typeof event.event === "string" ? event.event : "";
   const payload = event.payload && typeof event.payload === "object" ? (event.payload as Record<string, unknown>) : {};
   const threadId = capability.threadId;
+  if (helperCompaction(name, payload)) return { ok: true, ignored: HELPER_COMPACTION };
   if (name === "PostCompact") {
     const through = store.activePath(threadId).filter(isContextMessage).at(-1)?.id;
     if (typeof payload.compact_summary === "string" && through) {
