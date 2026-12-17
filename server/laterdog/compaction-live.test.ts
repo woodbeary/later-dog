@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WireMessage } from "../../shared/wire.ts";
 import {
   COMPACTING_LINE,
+  HOOK_AHEAD_OF_STREAM_MS,
+  OWN_AFTER_COMPACTED_MS,
   compactionTool,
   createCompactionLive,
   fileCompactionLedger,
@@ -117,6 +119,72 @@ describe("the engine's own compaction, live in the chat", () => {
     expect(streamFirst.tool()).toMatchObject({ name: "context compaction (manual)", ok: true, output: "Re-sent the last 1 digest" });
   });
 
+  it("shows nothing for a compaction the engine's stream never announced, which is a helper's", () => {
+    const f = fixture();
+    f.live.started(THREAD, { turnId: "turn-1", trigger: "auto" });
+    expect(f.live.own(THREAD)).toBe(false);
+    expect(f.live.current(THREAD)).toBeUndefined();
+    f.advance(9_000);
+    f.live.finished(THREAD, { ok: true, digests: 3, turnId: "turn-1" });
+    expect(f.rows()).toEqual([]);
+    expect(f.changes).toEqual([]);
+    expect(f.ledger()).toEqual([]);
+  });
+
+  it("keeps a helper's compaction out of the row of the chat's own earlier one", () => {
+    const f = fixture();
+    f.live.started(THREAD, { turnId: "turn-1", stream: true });
+    f.live.finished(THREAD, { ok: true, preTokens: 90_000, postTokens: 12_000, turnId: "turn-1", stream: true });
+    f.advance(OWN_AFTER_COMPACTED_MS + 1);
+    expect(f.live.own(THREAD)).toBe(false);
+    f.live.started(THREAD, { turnId: "turn-1", trigger: "auto" });
+    f.live.finished(THREAD, { ok: true, digests: 2, turnId: "turn-1" });
+    expect(f.rows()).toHaveLength(1);
+    expect(f.tool()).toMatchObject({ ok: true, output: "Before: 90,000 tokens\nAfter: 12,000 tokens" });
+  });
+
+  it("counts the engine's hooks as the chat's own from the stream's first word until ten seconds after its last", () => {
+    const f = fixture();
+    expect(f.live.own(THREAD)).toBe(false);
+    f.live.started(THREAD, { turnId: "turn-1", stream: true });
+    f.advance(600_000);
+    expect(f.live.own(THREAD)).toBe(true);
+    f.live.finished(THREAD, { ok: true, turnId: "turn-1", stream: true });
+    f.advance(OWN_AFTER_COMPACTED_MS);
+    expect(f.live.own(THREAD)).toBe(true);
+    f.live.finished(THREAD, { ok: true, digests: 1, turnId: "turn-1" });
+    expect(f.tool()).toMatchObject({ ok: true, output: "Re-sent the last 1 digest" });
+    f.advance(1);
+    expect(f.live.own(THREAD)).toBe(false);
+  });
+
+  it("opens no row for a hook that starts after the chat's own compaction ended", () => {
+    const f = fixture();
+    f.live.started(THREAD, { turnId: "turn-1", stream: true });
+    f.live.finished(THREAD, { ok: true, turnId: "turn-1", stream: true });
+    f.live.started(THREAD, { turnId: "turn-1", trigger: "auto" });
+    expect(f.rows()).toHaveLength(1);
+    expect(f.live.current(THREAD)).toBeUndefined();
+  });
+
+  it("drops the trigger of a hook the stream follows too late", () => {
+    const f = fixture();
+    f.live.started(THREAD, { turnId: "turn-1", trigger: "manual" });
+    f.advance(HOOK_AHEAD_OF_STREAM_MS + 1);
+    f.live.started(THREAD, { turnId: "turn-1", stream: true });
+    expect(f.tool()?.name).toBe("context compaction (auto)");
+  });
+
+  it("forgets what the stream said when the turn ends", () => {
+    const f = fixture();
+    f.live.started(THREAD, { turnId: "turn-1", stream: true });
+    f.live.settle(THREAD);
+    expect(f.live.own(THREAD)).toBe(false);
+    f.live.finished(THREAD, { ok: true, digests: 2, turnId: "turn-2" });
+    expect(f.rows()).toHaveLength(1);
+    expect(f.tool()?.spoken).toBe("Stopped compacting the conversation");
+  });
+
   it("never lets a later report hide a failed compaction", () => {
     const f = fixture();
     f.live.started(THREAD, { turnId: "turn-1", stream: true });
@@ -139,6 +207,7 @@ describe("the engine's own compaction, live in the chat", () => {
 
   it("turns a compaction that looked done into a failure when the engine reports one", () => {
     const f = fixture();
+    f.live.started(THREAD, { turnId: "turn-1", stream: true });
     f.live.started(THREAD, { turnId: "turn-1" });
     f.live.finished(THREAD, { ok: true, digests: 1, turnId: "turn-1" });
     f.live.finished(THREAD, { ok: false, error: "Compaction interrupted", turnId: "turn-1", stream: true });
@@ -163,7 +232,7 @@ describe("the engine's own compaction, live in the chat", () => {
 
   it("keeps a secret out of the error and cuts a long one short", () => {
     const f = fixture();
-    f.live.finished(THREAD, { ok: false, error: `AKIAABCDEFGHIJKLMNOP ${"x".repeat(5_000)}`, turnId: "turn-1" });
+    f.live.finished(THREAD, { ok: false, error: `AKIAABCDEFGHIJKLMNOP ${"x".repeat(5_000)}`, turnId: "turn-1", stream: true });
     const output = f.tool()!.output!;
     expect(output).not.toContain("AKIAABCDEFGHIJKLMNOP");
     expect(output.startsWith("«redacted 20 chars» xxx")).toBe(true);

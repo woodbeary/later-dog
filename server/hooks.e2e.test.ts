@@ -212,7 +212,7 @@ posixOnly("engine hooks e2e: a helper compacts its own context", () => {
   const h = harness("helper-compact", {}, { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: releaseHelperTurn, FAKE_CLAUDE_VERSION: "2.1.316" });
   afterAll(async () => { await removeTempDir(helperHoldDir); });
 
-  it("leaves the chat's transcript and work line alone, and hands the helper none of the chat's digests", async () => {
+  it("leaves the chat's transcript and work line alone, and hands the helper none of the chat's digests, whether or not the engine names the helper", async () => {
     const created = (await h.api("POST", "/api/bots")).body.bot;
     expect((await h.api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claude", model: "fake-model" } })).status).toBe(200);
     expect((await h.api("POST", `/api/bots/${created.id}/messages`, { text: "hold this turn open while a helper works" })).status).toBe(202);
@@ -235,8 +235,10 @@ posixOnly("engine hooks e2e: a helper compacts its own context", () => {
     expect(JSON.stringify(await h.getBot(created.id))).not.toContain("Compacting the conversation");
 
     expect(await hook("PreCompact", { trigger: "auto" })).toEqual({ status: 200, ok: true });
-    await h.waitFor(async () => (await compactionRows()).length === 1, "the row for the chat's own compaction");
-    expect(JSON.stringify(await h.getBot(created.id))).toContain("Compacting the conversation");
+    expect(await hook("SessionStart", { source: "compact" })).toEqual({ status: 200, ok: true, ignored: "unannounced-compaction" });
+    expect(await hook("PostCompact", { trigger: "auto", compact_summary: "What the helper did so far." })).toEqual({ status: 200, ok: false, ignored: "not-compacting" });
+    expect(await compactionRows()).toEqual([]);
+    expect(JSON.stringify(await h.getBot(created.id))).not.toContain("Compacting the conversation");
 
     writeFileSync(releaseHelperTurn, "go");
     await h.waitFor(async () => (await h.getBot(created.id)).busy === false, "the held turn to finish");
