@@ -164,6 +164,20 @@ describe("react", () => {
   });
 });
 
+describe("folder", () => {
+  const answering = (body: Record<string, unknown>) => context({ client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 200, body }) } });
+
+  it("hands the engine a picture from the dog's folder as a picture, after the words about it", async () => {
+    const shown = await callTool("folder", { action: "read", path: "shot.png" }, answering({ text: "shot.png is a picture (11 bytes, sha256 ab), shown below.", picture: { mimeType: "image/png", data: "iVBORw0KGgo=" } }));
+    expect(shown.isError).toBeFalsy();
+    expect(shown.passthrough).toEqual({ content: [{ type: "text", text: "shot.png is a picture (11 bytes, sha256 ab), shown below." }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }] });
+  });
+
+  it("hands the engine plain words for anything that is not a picture", async () => {
+    expect(await callTool("folder", { action: "read", path: "a.txt" }, answering({ text: "a.txt · 2 bytes · sha256 cd\nhi" }))).toEqual({ text: "a.txt · 2 bytes · sha256 cd\nhi" });
+  });
+});
+
 describe("create_bot", () => {
   it("passes a working folder through to the internal create route", async () => {
     const calls: Array<{ path: string; body: any }> = [];

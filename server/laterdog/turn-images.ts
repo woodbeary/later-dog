@@ -5,7 +5,7 @@ import { TOOL_NAMESPACE, screenTouchingTool, toolSurfaceKind } from "../../share
 
 export type TurnImageMessage = Omit<Message, "id" | "at">;
 
-const LOOKING_TOOLS: ReadonlySet<string> = new Set(["read", "read_file", "read_media_file", "shared_computer"]);
+const LOOKING_TOOLS: ReadonlySet<string> = new Set(["read", "read_file", "read_media_file", "shared_computer", "folder"]);
 
 export function postTurnImage(data: string, turnId: string | undefined, post: (message: TurnImageMessage) => unknown): void {
   const decoded = decodeGeneratedImage(data);

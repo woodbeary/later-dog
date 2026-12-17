@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { NativeActivity, NativeActor, NativeActorState, NativeObservation } from "../../shared/native-runs.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
+import { heldBack } from "./held-step.ts";
 import { stepOnMac, stepOutcome, stepSubject } from "./step-subject.ts";
 
 type Fields = Record<string, unknown>;
@@ -321,7 +322,7 @@ export class ClaudeNativeActivity {
         if (!toolId) continue;
         const previous = this.tools.get(toolId);
         const links = claudeSearchLinks(event.tool_use_result ?? block.content);
-        const activity: NativeActivity = { ...previous?.activity, id: previous?.activity.id ?? `claude-tool-${id(this.sessionId, toolId)}`, actorId: previous?.actorId ?? actorId, kind: previous?.activity.kind ?? "tool", label: previous?.activity.label ?? "Tool result", state: block.is_error === true ? "failed" : "done", startedAt: previous?.activity.startedAt ?? this.now(), endedAt: this.now(), output: toolDetailPreview(event.tool_use_result ?? block.content), ...(links.length ? { links } : {}) };
+        const activity: NativeActivity = { ...previous?.activity, id: previous?.activity.id ?? `claude-tool-${id(this.sessionId, toolId)}`, actorId: previous?.actorId ?? actorId, kind: previous?.activity.kind ?? "tool", label: previous?.activity.label ?? "Tool result", state: block.is_error === true && !heldBack(toolDetailPreview(block.content)) ? "failed" : "done", startedAt: previous?.activity.startedAt ?? this.now(), endedAt: this.now(), output: toolDetailPreview(event.tool_use_result ?? block.content), ...(links.length ? { links } : {}) };
         this.tools.set(toolId, { actorId: activity.actorId, activity });
         this.activity(activity);
       } else if (event.type === "assistant" && (block.type === "text" || block.type === "thinking" || block.type === "redacted_thinking")) {

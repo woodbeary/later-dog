@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { FOLDER_NOT_SAVED, folderAction, type FolderRun } from "../laterdog/dog-folder.ts";
+import { FOLDER_NOT_SAVED, folderAction, type FolderAnswer, type FolderRun } from "../laterdog/dog-folder.ts";
 import type { InternalRouteHandler } from "./internal.ts";
 import { PASS } from "./table.ts";
 
@@ -14,6 +14,7 @@ export interface DogFolderRouteDeps {
 }
 
 const ATTACHMENT_READS = new Set(["read", "search"]);
+const said = (answer: FolderAnswer) => answer.error ? { error: answer.error } : { text: answer.text, ...(answer.picture ? { picture: answer.picture } : {}) };
 const local: FolderRun = (_path, op) => op();
 
 const CHANGES = new Set(["write", "edit", "delete"]);
@@ -30,9 +31,9 @@ export function createDogFolderRoute(deps: DogFolderRouteDeps): InternalRouteHan
     const attachment = ATTACHMENT_READS.has(String(body?.action)) ? deps.attachment?.(sender.id, threadId, body?.path) : null;
     if (attachment) {
       const answer = await folderAction({ ...body, path: attachment }, [dirname(attachment)], local);
-      return json(res, answer.status, answer.error ? { error: answer.error } : { text: answer.text });
+      return json(res, answer.status, said(answer));
     }
     const answer = await folderAction(body && typeof body === "object" ? body : {}, deps.folders(sender.id, threadId), deps.run);
-    return json(res, answer.status, answer.error ? { error: answer.error } : { text: answer.text });
+    return json(res, answer.status, said(answer));
   };
 }

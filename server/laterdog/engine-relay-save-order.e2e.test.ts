@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 const FOLDER_CLI = `
-import { appendFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 const [action, path, state] = process.argv.slice(2);
@@ -22,6 +22,14 @@ const log = process.env.FOLDER_LOG;
 for await (const _ of process.stdin) {}
 mkdirSync(path, { recursive: true });
 appendFileSync(log, action + "-start\\n");
+const nth = action + ":" + readFileSync(log, "utf8").split("\\n").filter(line => line === action + "-start").length;
+const refusal = (process.env.CHANGING ?? "").split(",").includes(nth) ? "Working folder changed while the durable checkout was arriving. Its current contents are retained.\\nWorking folder checkout did not complete"
+  : (process.env.BROKEN ?? "").split(",").includes(nth) ? "Working folder head disappeared" : null;
+if (refusal) {
+  appendFileSync(log, action + "-refused\\n");
+  process.stderr.write(refusal + "\\n");
+  process.exit(1);
+}
 if (action === "checkpoint") {
   await new Promise(done => setTimeout(done, Number(process.env.SAVE_MS)));
   cpSync(path, process.env.DURABLE, { recursive: true });
@@ -45,7 +53,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", ()
 });
 `;
 
-function fixture(saveMs: number, recordCheckout = false) {
+function fixture(saveMs: number, recordCheckout = false, refusals: { changing?: string; broken?: string } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "ldsave-")));
   scratch.push(base);
   const remote = join(base, "remote");
@@ -54,7 +62,7 @@ function fixture(saveMs: number, recordCheckout = false) {
   writeFileSync(cli, FOLDER_CLI);
   const log = join(base, "folder.log");
   const durable = join(base, "durable");
-  const env = { ...process.env, LATERDOG_ENGINE_TEST_ROOT: remote, LATERDOG_ENGINE_FOLDER_TEST_CLI: cli, FOLDER_LOG: log, SAVE_MS: String(saveMs), DURABLE: durable, RECORD_CHECKOUT: recordCheckout ? "1" : "0" };
+  const env = { ...process.env, LATERDOG_ENGINE_TEST_ROOT: remote, LATERDOG_ENGINE_FOLDER_TEST_CLI: cli, FOLDER_LOG: log, SAVE_MS: String(saveMs), DURABLE: durable, RECORD_CHECKOUT: recordCheckout ? "1" : "0", CHANGING: refusals.changing ?? "", BROKEN: refusals.broken ?? "" };
   const open = () => {
     const session = new RemoteSession(commandLink(process.execPath, [RELAY], env), {
       cli: process.execPath, args: ["-e", ENGINE], cwd: work, env: { PATH: process.env.PATH ?? "" },
@@ -129,4 +137,47 @@ it("skips the checkout before a prompt when the folder was checked out or saved 
   await until(() => f.steps().filter(step => step === "checkpoint-end").length === 2);
   expect(f.steps()).toEqual(["hydrate-start", "hydrate-end", "checkpoint-start", "checkpoint-end", "checkpoint-start", "checkpoint-end"]);
   expect(readFileSync(f.durableFile("turn-2.txt"), "utf8")).toBe("done 2");
+}, 60_000);
+
+it("keeps the engine when its folder changes during the save after a reply, and saves that work after the next reply", async () => {
+  const f = fixture(50, false, { changing: "checkpoint:1" });
+  const { session, results } = f.open();
+  let ended = "";
+  session.on("link-closed", (why: string) => { ended = why || "closed"; });
+  await session.start();
+  ask(session);
+  await until(() => results.includes(1) && f.steps().includes("checkpoint-refused"));
+  expect(existsSync(f.durableFile("turn-1.txt"))).toBe(false);
+  ask(session);
+  await until(() => results.includes(2));
+  await until(() => f.steps().filter(step => step === "checkpoint-end").length === 1);
+  expect(ended).toBe("");
+  expect(readFileSync(f.durableFile("turn-1.txt"), "utf8")).toBe("done 1");
+  expect(readFileSync(f.durableFile("turn-2.txt"), "utf8")).toBe("done 2");
+}, 60_000);
+
+it("starts the next turn on what is there when the folder changes during the checkout before it", async () => {
+  const f = fixture(50, false, { changing: "hydrate:3" });
+  const { session, results } = f.open();
+  let ended = "";
+  session.on("link-closed", (why: string) => { ended = why || "closed"; });
+  await session.start();
+  ask(session);
+  await until(() => results.includes(1) && f.steps().includes("checkpoint-end"));
+  ask(session);
+  await until(() => results.includes(2));
+  expect(f.steps()).toContain("hydrate-refused");
+  expect(ended).toBe("");
+}, 60_000);
+
+it("still ends the engine when a save after a reply fails for any other reason", async () => {
+  const f = fixture(50, false, { broken: "checkpoint:1" });
+  const { session, results } = f.open();
+  let ended = "";
+  session.on("link-closed", (why: string) => { ended = why || "closed"; });
+  await session.start();
+  ask(session);
+  await until(() => results.includes(1));
+  await until(() => ended !== "");
+  expect(f.steps()).toContain("checkpoint-refused");
 }, 60_000);

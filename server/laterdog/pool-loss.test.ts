@@ -144,7 +144,7 @@ it("remembers why a chat's pool engine was lost until the turn it cut short take
   expect(poolLossCause("bot-other", "thread-why", 2_000)).toBeNull();
   expect(whenPoolLost("pool closed the engine: disk_full")).toBe("when the shared engine machine ran short of disk space and closed this chat's engine, whose scratch folder was the largest");
   expect(whenPoolLost("pool closed the engine: memory")).toBe("when the shared engine machine closed this chat's engine to free memory");
-  expect(whenPoolLost("pool stream went silent")).toBe("when this chat's engine on the shared engine machine stopped");
+  expect(whenPoolLost("pool stream went silent")).toBe("when the engine running this chat stopped");
 });
 
 it("puts every dog on the pool except the ones it skips, so new dogs are included", () => {

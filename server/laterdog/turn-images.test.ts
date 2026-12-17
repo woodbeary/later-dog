@@ -66,6 +66,7 @@ describe("lookedAtImage", () => {
     ran("mcp__agents__shared_computer", "mac"),
     ran("shared_computer", "mac-bare"),
     ran("mcp__files__read_media_file", "files"),
+    ran("mcp__agents__folder", "folder"),
     ran("mcp__computer__screenshot", "shot"),
     ran("browser_take_screenshot", "browser"),
     ran("mcp__studio__generate_image", "made"),
@@ -73,7 +74,7 @@ describe("lookedAtImage", () => {
   ];
 
   it("keeps images the dog read from a file, a screen or the person's Mac out of the chat", () => {
-    for (const itemId of ["read", "mac", "mac-bare", "files", "shot", "browser"]) expect(lookedAtImage(steps, itemId), itemId).toBe(true);
+    for (const itemId of ["read", "mac", "mac-bare", "files", "folder", "shot", "browser"]) expect(lookedAtImage(steps, itemId), itemId).toBe(true);
   });
 
   it("shows images a tool made, and images that come with no tool", () => {

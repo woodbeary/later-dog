@@ -24,3 +24,7 @@ export function helpersStoppedEvent(stopped: StoppedWork, askedToStop: boolean, 
   if (message === null) return null;
   return askedToStop ? { type: "runtime.notice", message } : { type: "runtime.error", message };
 }
+
+export function engineLossTold(event: HelpersStoppedEvent | null, lostWhy: string | null): boolean {
+  return lostWhy !== null && event?.type === "runtime.error";
+}
