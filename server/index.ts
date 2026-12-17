@@ -1,5 +1,6 @@
 import "./laterdog/file-threads.ts";
 import { homeRuntimeBuild } from "./laterdog/home-runtime-build.ts";
+import { createHomeServer } from "./laterdog/request-time.ts";
 import { windowEntry } from "./laterdog/window-entry.ts";
 import { cardNeed, forwardNeedsYou } from "./laterdog/delegated-needs-you.ts";
 import { digestLine, digestTurnText, FYI_DETAIL, FYI_IN_GROUP, FYI_SENT, fyiBusy, heldFyi, unreadFyis, withFyis, inboxBusy, needsYouReal, proxyStatus, sentFyi, shownActivity, type InboxBusy } from "./laterdog/inbox-digest.ts";
@@ -15,7 +16,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, mkdirSync } from "
 import { homedir, tmpdir, totalmem } from "node:os";
 import { writeFileAtomic } from "./atomic.ts";
 import { rm as removeDirectory, stat } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
 import { extname, join } from "node:path";
 
@@ -24222,7 +24223,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 };
 
 startPhases.mark("boot", "routines and turn handling");
-const server = createServer(handleRequest);
+const server = createHomeServer(handleRequest);
 attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades, computerScreens.upgrades, boxDogScreens.upgrades]);
 
 calendarCalls.start();
