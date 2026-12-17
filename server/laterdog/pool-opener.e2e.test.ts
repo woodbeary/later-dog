@@ -238,6 +238,20 @@ it("runs a chat on a pool slot with home-held tools and credentials, keeps the w
   second.engine.stdin.end();
 }, 60_000);
 
+it("delivers a message with several pictures' worth of bytes to an engine on a pool slot, and the engine answers a second one after it", async () => {
+  const w = world();
+  const pool = fakePool(w.poolRoot);
+  const placed = await poolEngine(w, pool, false);
+  const pictures = "p".repeat(3 * 1024 * 1024);
+  const one = await turn(placed.engine, pictures);
+  const arrived = readFileSync(`${w.poolRoot}/slot-${placed.slot()}/tmp/m${w.cwd}/turn-1.txt`, "utf8");
+  expect({ length: arrived.length, same: arrived === pictures }).toEqual({ length: pictures.length, same: true });
+  expect(one.sessionLines).toBe(1);
+  expect((await turn(placed.engine, "and after")).sessionLines).toBe(2);
+  placed.engine.stdin.end();
+  await new Promise((resolve) => placed.engine.once("close", resolve));
+}, 60_000);
+
 it("fetches a returning chat's session from the chat instead of sending it from the home when it lands on a slot that does not hold it", async () => {
   const w = world();
   const pool = fakePool(w.poolRoot);
