@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../src/box";
+import { RESTART_RETRY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { FakeContainer, fakeState } from "./fakes";
 
@@ -34,8 +35,13 @@ class FakeBoxAgent {
   };
 }
 
+function everyDogChanged(cmd: string[]): { stdout: string } | undefined {
+  return /-newermt/.test(cmd[2] ?? "") ? { stdout: "dog-a\ndog-b\n" } : undefined;
+}
+
 function box() {
   const container = new FakeContainer();
+  container.reply = everyDogChanged;
   const env = { BOX_STATE: { get: async () => null } } as unknown as Env;
   const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
   const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
@@ -121,3 +127,92 @@ describe("the personal box keeps dogs apart", () => {
   });
 });
 
+describe("the personal box restarts without losing a dog's files", () => {
+  const signals = (container: FakeContainer) => container.execs.map((one) => one.cmd[2] ?? "").filter((script) => /pkill -(STOP|CONT)/.test(script));
+  const older = (instance: PersonalBox) => {
+    const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+    storage.kv.put("box", { person: "person-1", generation: 2, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:older", instance: BOX_INSTANCE });
+    return storage;
+  };
+
+  it("holds every dog's programs, saves only the dogs whose files changed since their last copy, then restarts", async () => {
+    const { container, instance } = box();
+    container.running = true;
+    container.reply = (cmd) => (/-newermt/.test(cmd[2] ?? "") ? { stdout: "dog-b\n" } : undefined);
+    older(instance);
+    const order: string[] = [];
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { order.push(`save ${dog} after ${signals(container).length} signals`); return { dog }; };
+    expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 3 });
+    expect(order).toEqual(["save dog-b after 1 signals"]);
+    expect(signals(container)).toEqual(["pkill -STOP -U 30001\npkill -STOP -U 30002\ntrue"]);
+    expect(container.starts).toHaveLength(1);
+  });
+
+  it("keeps running when a dog with changes cannot be saved, lets the dogs go on, and tries again only after half an hour", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-18T17:00:00Z"), toFake: ["Date"] });
+    try {
+      const { container, instance } = box();
+      container.running = true;
+      const storage = older(instance);
+      const tried: string[] = [];
+      let room = false;
+      (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { tried.push(dog); return dog === "dog-a" && !room ? undefined : { dog }; };
+      expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 2 });
+      expect(container.running).toBe(true);
+      expect(container.starts).toHaveLength(0);
+      expect(tried).toEqual(["dog-a", "dog-b"]);
+      expect(signals(container)).toEqual(["pkill -STOP -U 30001\npkill -STOP -U 30002\ntrue", "pkill -CONT -U 30001\npkill -CONT -U 30002\ntrue"]);
+      expect(storage.kv.get<{ image: string }>("box")!.image).toBe("laterdog-box:older");
+      vi.setSystemTime(Date.now() + RESTART_RETRY_MS - 1000);
+      expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 2 });
+      expect(tried).toHaveLength(2);
+      room = true;
+      vi.setSystemTime(Date.now() + 2000);
+      expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 3 });
+      expect(tried).toEqual(["dog-a", "dog-b", "dog-a", "dog-b"]);
+      expect(container.starts).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps running when the box does not say which dogs are on it", async () => {
+    const { container, instance, agent } = box();
+    container.running = true;
+    older(instance);
+    const answer = agent.fetch;
+    (agent as { fetch: typeof agent.fetch }).fetch = async (input, init) => (new URL(input).pathname === "/profiles" ? Response.json({ error: { code: "busy" } }, { status: 503 }) : answer(input, init));
+    expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 2 });
+    expect(container.running).toBe(true);
+    expect(container.starts).toHaveLength(0);
+    expect(signals(container)).toEqual([]);
+  });
+
+  it("packs one dog at a time, and its regular saves wait while a restart is saving", async () => {
+    const { instance, agent } = box();
+    await instance.ensure("person-1");
+    let packing = 0;
+    let most = 0;
+    const listed = () => agent.calls.filter((call) => call.path === "/profiles").length;
+    const answer = agent.fetch;
+    (agent as { fetch: typeof agent.fetch }).fetch = async (input, init) => {
+      if (!new URL(input).pathname.startsWith("/profiles/")) return answer(input, init);
+      packing += 1;
+      most = Math.max(most, packing);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      packing -= 1;
+      return Response.json({ error: { code: "no_profile" } }, { status: 404 });
+    };
+    await Promise.all([instance.save("dog-a"), instance.save("dog-b"), instance.save("dog-a")]);
+    expect(most).toBe(1);
+    const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+    storage.kv.put("box", { ...storage.kv.get<Record<string, unknown>>("box"), image: "laterdog-box:older" });
+    const before = listed();
+    const restarting = instance.ensure("person-1");
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await instance.alarm();
+    expect(await restarting).toEqual({ started: false, generation: 1 });
+    expect(listed() - before).toBe(1);
+    expect(most).toBe(1);
+  });
+});

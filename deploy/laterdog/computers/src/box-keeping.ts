@@ -3,6 +3,7 @@ import { profileKey } from "./box-routes";
 
 export const KEEP_DAYS = 7;
 export const ROUND_LIMIT_MS = 10 * 60_000;
+export const RESTART_RETRY_MS = 30 * 60_000;
 export const NOISE_DIRS = ["Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", ".cache", ".npm", "run", "locks"] as const;
 
 export type DogSaves = Record<string, number>;
@@ -16,6 +17,30 @@ export function changedScript(dogs: string[], saves: DogSaves): string {
     return `if [ -n "$(find '${BOX_PROFILES}/${dog}' -xdev \\( ${prune} \\) -prune -o -newermt @${since} -print -quit 2>/dev/null)" ]; then echo '${dog}'; fi`;
   });
   return ["set -u", ...checks].join("\n");
+}
+
+export function holdScript(uids: number[], hold: boolean): string {
+  const signal = hold ? "STOP" : "CONT";
+  return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
+}
+
+export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unlisted?: true }
+
+export function keptLine(keep: RestartKeep): string {
+  const unchanged = keep.present.length - keep.saved.length;
+  return `laterdog computers: [box] held ${keep.present.length} dogs and saved the ${keep.saved.length} with changes since their last copy before the restart${unchanged > 0 ? `; ${unchanged} had none` : ""}`;
+}
+
+export interface DiskUse { diskTotalBytes?: number; diskUsedBytes?: number }
+
+export function diskNote(disk: DiskUse): string {
+  const gb = (bytes: number) => (bytes / 1e9).toFixed(1);
+  return disk.diskTotalBytes && disk.diskUsedBytes !== undefined ? `; the box's disk holds ${gb(disk.diskUsedBytes)} of ${gb(disk.diskTotalBytes)} GB, and a save needs room for the packed copy` : "";
+}
+
+export function restartPutOffLine(generation: number, keep: RestartKeep, disk: DiskUse, retryMs = RESTART_RETRY_MS): string {
+  const why = keep.unlisted ? "the box did not say which dogs are on it, so none could be saved" : `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
+  return `laterdog computers: [box] generation ${generation} keeps running and does not restart: ${why}${diskNote(disk)}; it tries again after ${Math.round(retryMs / 60_000)} min`;
 }
 
 export function oldestSavedFirst(dogs: string[], saves: DogSaves): string[] {
@@ -81,7 +106,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 

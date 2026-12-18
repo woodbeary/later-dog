@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { KEEP_DAYS, changedDogs, changedScript, dailyKey, foundStoppedLine, journalKey, keepDailyCopy, notSavedLine, oldestSavedFirst, olderThanKept, restoredLine, roundLine, writeJournal } from "../src/box-keeping";
+import { KEEP_DAYS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, writeJournal } from "../src/box-keeping";
 import { profileKey } from "../src/box-routes";
 
 type Stored = { bytes: Uint8Array; customMetadata: Record<string, string>; uploaded: Date };
@@ -88,6 +88,28 @@ describe("keeping each dog's home on the box", () => {
     expect(restoredLine("dog-a", undefined, "started")).toBe("laterdog computers: [box] started dog-a: no saved copy");
     expect(foundStoppedLine(3, Date.parse("2026-12-10T01:52:00Z"), [{ dog: "dog-a", savedAt: "2026-12-07T05:59:00.000Z", bytes: 1 }])).toBe("laterdog computers: [box] generation 3 had stopped without saving (last seen running 2026-12-10T01:52:00.000Z); each dog comes back from its last saved copy, and work after that copy is gone: dog-a 2026-12-07T05:59:00.000Z");
     expect(roundLine(["dog-a"], [], 900, ["dog-b"])).toBe("laterdog computers: [box] save round: 1 saved (dog-a), 0 failed, 1 left for the next round (dog-b), 900 ms");
+  });
+});
+
+describe("a restart that keeps each dog's files", () => {
+  it("stops and continues the programs of each dog's own user and of nobody else", () => {
+    expect(holdScript([30001, 30002], true)).toBe("pkill -STOP -U 30001\npkill -STOP -U 30002\ntrue");
+    expect(holdScript([30001], false)).toBe("pkill -CONT -U 30001\ntrue");
+    expect(holdScript([0, -1, 1.5, Number.NaN], true)).toBe("true");
+  });
+
+  it("says how many dogs it held and saved, and why a restart was put off, with the disk's use", () => {
+    expect(keptLine({ present: ["dog-a", "dog-b", "dog-c"], saved: ["dog-b"], failed: [] })).toBe("laterdog computers: [box] held 3 dogs and saved the 1 with changes since their last copy before the restart; 2 had none");
+    expect(keptLine({ present: ["dog-a"], saved: ["dog-a"], failed: [] })).toBe("laterdog computers: [box] held 1 dogs and saved the 1 with changes since their last copy before the restart");
+    const disk = { diskTotalBytes: 20_000_000_000, diskUsedBytes: 18_900_000_000 };
+    expect(diskNote(disk)).toBe("; the box's disk holds 18.9 of 20.0 GB, and a save needs room for the packed copy");
+    expect(diskNote({})).toBe("");
+    expect(restartPutOffLine(4, { present: ["dog-a", "dog-b"], saved: ["dog-b"], failed: ["dog-a"] }, disk)).toBe(
+      "laterdog computers: [box] generation 4 keeps running and does not restart: 1 of its dogs with changes could not be saved (dog-a); the box's disk holds 18.9 of 20.0 GB, and a save needs room for the packed copy; it tries again after 30 min",
+    );
+    expect(restartPutOffLine(4, { present: [], saved: [], failed: [], unlisted: true }, {})).toBe(
+      "laterdog computers: [box] generation 4 keeps running and does not restart: the box did not say which dogs are on it, so none could be saved; it tries again after 30 min",
+    );
   });
 });
 
