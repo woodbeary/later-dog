@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 describe("the desktop device sign-in card", () => {
-  it("shows the code, a live countdown, Open, Approved and Dismiss while it waits", () => {
+  it("shows the code, a live countdown, Open, Done and Dismiss while it waits", () => {
     mount(approval());
     expect(state()).toBe("waiting");
     expect(text()).toContain("Approve Cloudflare sign-in");
@@ -66,7 +66,7 @@ describe("the desktop device sign-in card", () => {
     expect(button("Get a new code")).toBeUndefined();
     act(() => button("Open")!.click());
     expect(fixture.open).toHaveBeenCalledWith("https://dash.cloudflare.com/oauth2/device/verify");
-    expect(button("Approved")).toBeDefined();
+    expect(button("Done")).toBeDefined();
     expect(button("Dismiss")).toBeDefined();
   });
 
@@ -78,7 +78,7 @@ describe("the desktop device sign-in card", () => {
     expect(text()).toContain("This code ran out before it was used. Get a new one when you're ready.");
     expect(host.querySelector("[data-device-code]")).toBeNull();
     expect(button("Open")).toBeUndefined();
-    expect(button("Approved")).toBeUndefined();
+    expect(button("Done")).toBeUndefined();
     await act(async () => button("Get a new code")!.click());
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/bot-1/device-approvals/card-1/renew", { method: "POST", body: JSON.stringify({ threadId: "thread-1" }) });
   });

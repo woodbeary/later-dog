@@ -416,3 +416,33 @@ describe("session_search across dogs", () => {
     }
   });
 });
+
+describe("request_device_approval", () => {
+  const card = { service: "GitHub CLI", url: "https://github.com/login/device", code: "WXYZ-9876" };
+
+  it("refuses a card later.dog could not watch, without asking the home, and says how to pass a check or a pid", async () => {
+    const asked: string[] = [];
+    const result = await callTool("request_device_approval", card, context({
+      client: { api: async () => ({}), apiResponse: async (path) => { asked.push(path); return { ok: true, status: 201, body: { text: "shown" } }; } },
+    }));
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("needs check or pid");
+    expect(result.text).toContain("echo $!");
+    expect(asked).toEqual([]);
+  });
+
+  it("shows the card when the login's pid, a check or the tap-only mark comes with it", async () => {
+    for (const watch of [{ pid: 4242 }, { check: "gh auth status" }, { tapOnly: true }]) {
+      const sent: any[] = [];
+      const result = await callTool("request_device_approval", { ...card, ...watch }, context({
+        client: { api: async () => ({}), apiResponse: async (path, init) => { sent.push({ path, body: JSON.parse(String(init?.body)) }); return { ok: true, status: 201, body: { text: "The person now sees a card" } }; } },
+      }));
+      expect(result.isError, JSON.stringify(watch)).toBeUndefined();
+      expect(result.text).toContain("now sees a card");
+      expect(sent).toHaveLength(1);
+      expect(sent[0].path).toBe("/api/internal/device-approval");
+      const { tapOnly: _tapOnly, ...watched } = watch as { tapOnly?: boolean };
+      expect(sent[0].body).toMatchObject({ ...card, ...watched });
+    }
+  });
+});

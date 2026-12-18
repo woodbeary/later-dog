@@ -9,6 +9,7 @@ import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { boundedAgentResult } from "./agents-result.ts";
 import { parseTakeoverInput, takeoverRequestedText } from "../laterdog/takeover.ts";
+import { DEVICE_APPROVAL_NEEDS_WATCH, deviceApprovalEndNamed } from "../laterdog/device-approval.ts";
 import { groupChatMadeText, groupChatsText } from "../laterdog/group-chats.ts";
 import { LONGEST_WAIT_MINUTES } from "../laterdog/run-wait.ts";
 import { WAIT_IN_ONE_CALL_MS } from "../laterdog/computer-runs.ts";
@@ -692,6 +693,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return { text: mail ? readText("mail", JSON.stringify(body)) : JSON.stringify(body) };
   }
   if (name === "request_device_approval") {
+    if (!deviceApprovalEndNamed(args)) return { text: DEVICE_APPROVAL_NEEDS_WATCH, isError: true };
     const { ok, body } = await apiResponse("/api/internal/device-approval", {
       method: "POST",
       body: JSON.stringify({

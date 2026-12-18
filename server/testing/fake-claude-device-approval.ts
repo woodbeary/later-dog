@@ -42,6 +42,7 @@ export async function playDeviceApprovalTurn(options: {
     url: "https://device.example.test/verify",
     code: `C${String(now() % 1_000_000).padStart(6, "0")}`,
     expiresAt: String(now() + plan.expiresInMs),
+    tapOnly: true,
   };
   const id = nextId();
   out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "mcp__agents__request_device_approval", input: args }] } });
