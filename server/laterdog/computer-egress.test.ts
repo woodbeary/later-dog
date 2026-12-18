@@ -13,7 +13,7 @@ import {
   ComputerEgress, EGRESS_POLICY_FILE, EGRESS_SCRIPT_DIR, egressMachineWhenUsed, egressPacScript, egressPolicy, egressRoute, ensureCommand, installCommand,
   MAX_UNSENT, tidyCommand, type EgressMachine, type EgressTally, type EgressTunnel, type MacMode, type RouteFacts,
 } from "./computer-egress.ts";
-import { byteFrame, creditFrame, EGRESS_PROTOCOL, encodeFrame, Frame, FrameReader, openFrame, Route, STREAM_WINDOW, type EgressFrame } from "./egress-frames.ts";
+import { AttachState, byteFrame, creditFrame, EGRESS_PROTOCOL, encodeFrame, Frame, FrameReader, openFrame, Route, STREAM_WINDOW, type EgressFrame } from "./egress-frames.ts";
 import { directHost, egressCommand, egressProxyEnv, EGRESS_PROXY_URL, withEgressExports } from "./egress-command.ts";
 import { runAttach, startDaemon, type Daemon } from "./egress-local.ts";
 
@@ -599,6 +599,9 @@ class ScriptedStream extends EventEmitter {
   routeOf(id: number) {
     return this.toDaemon.find(frame => frame.type === Frame.route && frame.id === id)?.payload[0];
   }
+  states() {
+    return this.toDaemon.filter(frame => frame.type === Frame.state).map(frame => frame.payload[0]);
+  }
   closed(id: number) {
     return this.toDaemon.some(frame => frame.type === Frame.close && frame.id === id);
   }
@@ -611,17 +614,34 @@ class ScriptedStream extends EventEmitter {
 
 async function scriptedAttach(relay: ComputerEgress) {
   const streams: ScriptedStream[] = [];
-  const machine: EgressMachine = {
-    key: "cmp_own", personalBox: false,
-    box: { async exec() { return { exitCode: 0, stdout: "", stderr: "" }; }, async write() {} },
-    async stream() { const stream = new ScriptedStream(); streams.push(stream); return stream as unknown as WebSocket; },
-  };
+  const machine = scriptedMachine(streams);
   await relay.forTool("t1", "dog-1", machine);
   await expect.poll(() => streams.length).toBe(1);
   const stream = streams[0];
   stream.say(byteFrame(Frame.hello, 0, EGRESS_PROTOCOL));
-  return { stream, streams };
+  return { stream, streams, machine };
 }
+
+function scriptedMachine(streams: ScriptedStream[]): EgressMachine {
+  return {
+    key: "cmp_own", personalBox: false,
+    box: { async exec() { return { exitCode: 0, stdout: "", stderr: "" }; }, async write() {} },
+    async stream() { const stream = new ScriptedStream(); streams.push(stream); return stream as unknown as WebSocket; },
+  };
+}
+
+describe("a turn that starts while the last turn's link is still open", () => {
+  it("tells the computer at once that the Mac may be used again, without waiting for the next sweep", async () => {
+    const relay = egress(world(), 0, { lingerMs: 60_000, sweepMs: 60_000 });
+    const { stream, streams, machine } = await scriptedAttach(relay);
+    await expect.poll(() => stream.states()).toEqual([AttachState.ask]);
+    relay.endTurn("t1");
+    await expect.poll(() => stream.states()).toEqual([AttachState.ask, AttachState.direct]);
+    await relay.forTool("t1", "dog-1", machine);
+    await expect.poll(() => stream.states(), { timeout: 2_000 }).toEqual([AttachState.ask, AttachState.direct, AttachState.ask]);
+    expect(streams).toHaveLength(1);
+  });
+});
 
 async function throughMac(stream: ScriptedStream, id: number) {
   stream.say(openFrame(id, "shop.example.test", 443));

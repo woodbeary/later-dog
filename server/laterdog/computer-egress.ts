@@ -594,6 +594,7 @@ export class ComputerEgress {
     if (held.linger) { clearTimeout(held.linger); held.linger = null; }
     this.watch();
     this.connect(held);
+    held.link?.refresh();
     let released = false;
     return () => {
       if (released) return;
