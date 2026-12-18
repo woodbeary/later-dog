@@ -49,7 +49,9 @@ import { isOpenTakeover } from "../../shared/takeover";
 import { BotAvatar } from "./Avatar";
 import { ExchangeLine, ExchangeThreadContext, PlainNoteLine } from "./QuietLines";
 import { FailedSendLine, TeamBlock } from "./TeamBlock";
+import { TalkLine } from "./TalkLine";
 import { foldTeams } from "@/lib/team-block";
+import { foldTalk } from "@/lib/talk-runs";
 import { ExchangeViewHost } from "./ExchangeViewHost";
 import { foldExchanges, expandedExchange, quietTranscriptItemShown, shownToPerson } from "@/lib/quiet-lines";
 import { RecoveredLine } from "./RecoveredLine";
@@ -767,10 +769,10 @@ const MessagesList = memo(function MessagesList({
   const emerged = useRef(new Set<string>());
   if (emergingId) emerged.current.add(emergingId);
   const items = useMemo(
-    () => foldTeams(foldExchanges(groupTranscript(messages, plan), {
+    () => foldTalk(foldTeams(foldExchanges(groupTranscript(messages, plan), {
       renders: (item) => quietTranscriptItemShown(item, false),
       hasGroup: (groupId) => groupIds.split("|").includes(groupId),
-    }), (item) => quietTranscriptItemShown(item, false)),
+    }), (item) => quietTranscriptItemShown(item, false)), (item) => quietTranscriptItemShown(item, false)),
     [messages, plan, locale, groupIds],
   );
   const owner = bots.find(bot => bot.id === botId);
@@ -799,6 +801,22 @@ const MessagesList = memo(function MessagesList({
               {newDay && <DaySeparator at={first.at} today={today} />}
               {unreadDivider(item.messages)}
               <FailedSendLine item={item} />
+            </div>
+          );
+        }
+        if (item.kind === "talk") {
+          return (
+            <div key={item.id} className="contents" data-mid={item.messages[0]!.id} data-arriving={arriving(item.messages.at(-1)!.id) ? "" : undefined}>
+              {newDay && <DaySeparator at={first.at} today={today} />}
+              {unreadDivider(item.messages)}
+              <TalkLine
+                item={item}
+                waitingOn={owner?.waitingOn}
+                forceOpen={item.messages.some((message) => message.id === focusedId)}
+                renderPart={(part) => (part.kind === "team"
+                  ? <TeamBlock key={part.id} item={part} waitingOn={owner?.waitingOn} />
+                  : <ExchangeLine key={part.id} item={part} forceOpen={part.messages.some((message) => message.id === focusedId)} />)}
+              />
             </div>
           );
         }
@@ -924,7 +942,7 @@ const MessagesList = memo(function MessagesList({
   );
 });
 
-function bubbleSide(item: ReturnType<typeof foldTeams>[number] | undefined): string | undefined {
+function bubbleSide(item: ReturnType<typeof foldTalk>[number] | undefined): string | undefined {
   if (item?.kind !== "message") return undefined;
   const message = item.message;
   if (message.kind !== "text" || cloudWakeupOf(message)) return undefined;
