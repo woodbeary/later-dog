@@ -96,7 +96,7 @@ describe("the box image", () => {
   it("holds every module the box program imports, by either way the image is built", () => {
     const read = (path: string): string => readFileSync(join(cwd(), path), "utf8");
     const imported = [...read("container/box-agent.mjs").matchAll(/from "\.\/([\w-]+\.mjs)"/g)].map((found) => found[1]);
-    expect(imported).toEqual(expect.arrayContaining(["box-shared.mjs", "box-pack.mjs"]));
+    expect(imported).toEqual(expect.arrayContaining(["box-shared.mjs", "box-pack.mjs", "box-answer.mjs"]));
     const appended = read("../../../scripts/box-image.mjs");
     const copied = read("container/Dockerfile.box").split("\n").filter((line) => line.startsWith("COPY ")).join(" ");
     for (const file of imported) {
