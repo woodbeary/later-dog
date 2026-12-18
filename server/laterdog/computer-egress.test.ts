@@ -193,7 +193,7 @@ function egress(world: World, tunnelTarget: number | (() => Duplex | Promise<Dup
     script: () => Buffer.from("egress script"),
     record: join(dir, "computer-egress.json"),
     directHosts: ["home.example.test"],
-    timing: { lingerMs: 40, sweepMs: 20, ensureMs: 60_000, pingMs: 60_000, routeMs: 2_000, retryMs: [10], ...timing },
+    timing: { lingerMs: 40, sweepMs: 20, ensureMs: 60_000, pingMs: 60_000, routeMs: 2_000, reachMs: 400, retryMs: [10], ...timing },
     log: line => heard.lines?.push(line),
     tally: turn => heard.tallies?.push(turn),
   });
@@ -587,11 +587,16 @@ class ScriptedStream extends EventEmitter {
   bufferedAmount = 0;
   readonly sent: Array<{ channel: string; data?: string }> = [];
   readonly toDaemon: EgressFrame[] = [];
+  answers = true;
   private readonly reader = new FrameReader();
   send(text: string) {
     const frame = JSON.parse(text) as { channel: string; data?: string };
     this.sent.push(frame);
-    if (frame.channel === "stdin" && frame.data) this.toDaemon.push(...this.reader.push(Buffer.from(frame.data, "base64")));
+    if (frame.channel !== "stdin" || !frame.data) return;
+    const frames = this.reader.push(Buffer.from(frame.data, "base64"));
+    this.toDaemon.push(...frames);
+    if (!this.answers) return;
+    for (const each of frames) if (each.type === Frame.ping && each.id) queueMicrotask(() => this.say(encodeFrame(Frame.pong, each.id, each.payload)));
   }
   say(...frames: Buffer[]) {
     this.emit("message", Buffer.from(JSON.stringify({ channel: "stdout", data: Buffer.concat(frames).toString("base64") })));
@@ -615,10 +620,11 @@ class ScriptedStream extends EventEmitter {
 async function scriptedAttach(relay: ComputerEgress) {
   const streams: ScriptedStream[] = [];
   const machine = scriptedMachine(streams);
-  await relay.forTool("t1", "dog-1", machine);
+  const ready = relay.forTool("t1", "dog-1", machine);
   await expect.poll(() => streams.length).toBe(1);
   const stream = streams[0];
   stream.say(byteFrame(Frame.hello, 0, EGRESS_PROTOCOL));
+  await ready;
   return { stream, streams, machine };
 }
 
@@ -638,8 +644,58 @@ describe("a turn that starts while the last turn's link is still open", () => {
     relay.endTurn("t1");
     await expect.poll(() => stream.states()).toEqual([AttachState.ask, AttachState.direct]);
     await relay.forTool("t1", "dog-1", machine);
-    await expect.poll(() => stream.states(), { timeout: 2_000 }).toEqual([AttachState.ask, AttachState.direct, AttachState.ask]);
+    expect(stream.states()).toEqual([AttachState.ask, AttachState.direct, AttachState.ask]);
     expect(streams).toHaveLength(1);
+  });
+});
+
+describe("a step that needs the Mac route", () => {
+  it("waits until the computer has answered that it heard the route, then runs", async () => {
+    const lines: string[] = [];
+    const relay = egress(world(), 0, { reachMs: 5_000 }, { lines });
+    const streams: ScriptedStream[] = [];
+    const machine = scriptedMachine(streams);
+    let ran = false;
+    const step = relay.forTool("t1", "dog-1", machine).then(() => { ran = true; });
+    await expect.poll(() => streams.length).toBe(1);
+    streams[0].answers = false;
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(ran).toBe(false);
+    streams[0].say(byteFrame(Frame.hello, 0, EGRESS_PROTOCOL));
+    await expect.poll(() => streams[0].toDaemon.filter(frame => frame.type === Frame.ping && frame.id).length).toBe(1);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(ran).toBe(false);
+    const asked = streams[0].toDaemon.find(frame => frame.type === Frame.ping && frame.id)!;
+    expect(streams[0].toDaemon.findIndex(frame => frame.type === Frame.state)).toBeLessThan(streams[0].toDaemon.indexOf(asked));
+    streams[0].say(encodeFrame(Frame.pong, asked.id, asked.payload));
+    await step;
+    expect(ran).toBe(true);
+    const pings = streams[0].toDaemon.filter(frame => frame.type === Frame.ping && frame.id).length;
+    await relay.forTool("t1", "dog-1", machine);
+    expect(streams[0].toDaemon.filter(frame => frame.type === Frame.ping && frame.id)).toHaveLength(pings);
+    expect(lines).toEqual([]);
+  });
+
+  it("runs after a bounded wait when the computer never answers, and says so once", async () => {
+    const lines: string[] = [];
+    const relay = egress(world(), 0, { reachMs: 80 }, { lines });
+    const streams: ScriptedStream[] = [];
+    const machine = scriptedMachine(streams);
+    const started = Date.now();
+    await relay.forTool("t1", "dog-1", machine);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(70);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    await relay.forTool("t1", "dog-1", machine);
+    expect(lines).toEqual(["cmp_own did not confirm the Mac route in time; its steps may leave from later.dog Cloud until it does"]);
+  });
+
+  it("does not wait for a guest's turn, a Mac that is away or the setting off", async () => {
+    for (const change of [{ owner: false }, { connected: false }, { on: false }]) {
+      const relay = egress(world(change), 0, { reachMs: 5_000 });
+      const started = Date.now();
+      await relay.forTool("t1", "dog-1", scriptedMachine([]));
+      expect(Date.now() - started).toBeLessThan(1_000);
+    }
   });
 });
 
