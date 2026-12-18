@@ -418,7 +418,7 @@ describe("holding the attach stream for a turn", () => {
     await through(daemon.port, "home.example.test:443", "three").catch(() => "");
     expect(tallies).toEqual([]);
     relay.endTurn("t1");
-    expect(tallies).toEqual([{ threadId: "t1", botId: "dog-1", computer: "cmp_box1", mac: 2, direct: 1 }]);
+    expect(tallies).toEqual([{ threadId: "t1", botId: "dog-1", computer: "cmp_box1", mac: 2, direct: 1, rule: 1, noMac: 0, notOwner: 0, failed: 0 }]);
     relay.endTurn("t1");
     expect(tallies).toHaveLength(1);
   });

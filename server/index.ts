@@ -12749,7 +12749,7 @@ const computerEgress = new ComputerEgress({
     botId: turn.botId,
     threadId: turn.threadId,
     note: turn.mac ? "through the Mac" : "from later.dog Cloud",
-    fields: { computer: turn.computer, mac: turn.mac, direct: turn.direct },
+    fields: { computer: turn.computer, mac: turn.mac, direct: turn.direct, noMac: turn.noMac, notOwner: turn.notOwner, rule: turn.rule, failed: turn.failed },
   }),
 });
 macEgress.onChange(() => computerEgress.refresh());

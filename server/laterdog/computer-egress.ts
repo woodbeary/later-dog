@@ -69,6 +69,13 @@ export function egressRoute(facts: RouteFacts): EgressRoute {
   return host.includes(".") ? "mac" : "direct";
 }
 
+export type DirectReason = "noMac" | "notOwner" | "rule" | "failed";
+
+export function directReason(facts: RouteFacts): DirectReason {
+  if (!facts.on || !facts.mac || facts.macMode === "never") return "noMac";
+  return facts.ownerTurn ? "rule" : "notOwner";
+}
+
 export function egressPacScript(): string {
   return [
     "function FindProxyForURL(url, host) {",
@@ -460,12 +467,15 @@ export const EGRESS_TIMING: EgressTiming = {
   lingerMs: 30_000, sweepMs: 10_000, ensureMs: 60_000, pingMs: 20_000, routeMs: 8_000, reachMs: 6_000, retryMs: [2_000, 5_000, 15_000, 60_000],
 };
 
-export interface EgressTally {
+export interface EgressCounts extends Record<DirectReason, number> {
+  mac: number;
+  direct: number;
+}
+
+export interface EgressTally extends EgressCounts {
   threadId: string;
   botId: string;
   computer: string;
-  mac: number;
-  direct: number;
 }
 
 export interface ComputerEgressOptions {
@@ -503,7 +513,7 @@ export class ComputerEgress {
   private readonly ensured = new Map<string, { at: number; up: boolean }>();
   private readonly ensuring = new Map<string, Promise<boolean>>();
   private readonly tidying = new Map<string, Promise<void>>();
-  private readonly counted = new Map<string, { mac: number; direct: number }>();
+  private readonly counted = new Map<string, EgressCounts>();
   private readonly browserLeftOut = new Set<string>();
   private readonly direct: Set<string>;
   private touched: Set<string> | null = null;
@@ -527,11 +537,15 @@ export class ComputerEgress {
   }
 
   route(botId: string, host: string, port: number): EgressRoute {
+    return egressRoute(this.facts(botId, host, port));
+  }
+
+  private facts(botId: string, host: string, port: number): RouteFacts {
     const mac = this.options.tunnel.connected() ? this.options.tunnel.current() : null;
-    return egressRoute({
+    return {
       on: this.on(), mac, macMode: mac ? this.options.macMode(mac.id) : undefined, ownerTurn: this.options.ownerTurn(botId),
       host, port, direct: this.direct,
-    });
+    };
   }
 
   script(): { bytes: Buffer; sha: string; path: string } {
@@ -668,9 +682,10 @@ export class ComputerEgress {
     }
   }
 
-  private count(place: Place, way: EgressRoute): void {
-    const sent = this.counted.get(place.machine.key) ?? { mac: 0, direct: 0 };
+  private count(place: Place, way: "mac" | DirectReason): void {
+    const sent = this.counted.get(place.machine.key) ?? { mac: 0, direct: 0, noMac: 0, notOwner: 0, rule: 0, failed: 0 };
     sent[way] += 1;
+    if (way !== "mac") sent.direct += 1;
     this.counted.set(place.machine.key, sent);
   }
 
@@ -785,27 +800,32 @@ export class ComputerEgress {
   }
 
   private decide(place: Place, host: string, port: number): Promise<Duplex | null> {
-    return this.throughMac(place, host, port).then(duplex => {
-      this.count(place, duplex ? "mac" : "direct");
-      return duplex;
+    return this.throughMac(place, host, port).then(answer => {
+      const direct = typeof answer === "string";
+      this.count(place, direct ? answer : "mac");
+      return direct ? null : answer;
     });
   }
 
-  private throughMac(place: Place, host: string, port: number): Promise<Duplex | null> {
+  private throughMac(place: Place, host: string, port: number): Promise<Duplex | DirectReason> {
     const bots = [...new Set(place.holders.values())];
-    if (!bots.length || !bots.every(botId => this.route(botId, host, port) === "mac")) return Promise.resolve(null);
+    if (!bots.length) return Promise.resolve("notOwner");
+    for (const botId of bots) {
+      const facts = this.facts(botId, host, port);
+      if (egressRoute(facts) !== "mac") return Promise.resolve(directReason(facts));
+    }
     return new Promise(resolve => {
       let settled = false;
-      const timer = setTimeout(() => { settled = true; resolve(null); }, this.timing.routeMs);
+      const timer = setTimeout(() => { settled = true; resolve("failed"); }, this.timing.routeMs);
       timer.unref();
       this.options.tunnel.open(host, port).then(duplex => {
         clearTimeout(timer);
-        if (settled || (duplex && this.revoked(place))) { duplex?.destroy(); if (!settled) { settled = true; resolve(null); } return; }
+        if (settled || (duplex && this.revoked(place))) { duplex?.destroy(); if (!settled) { settled = true; resolve("failed"); } return; }
         settled = true;
-        resolve(duplex);
+        resolve(duplex ?? "failed");
       }, () => {
         clearTimeout(timer);
-        if (!settled) { settled = true; resolve(null); }
+        if (!settled) { settled = true; resolve("failed"); }
       });
     });
   }
