@@ -752,7 +752,7 @@ export class ComputerEgress {
   }
 
   private stir(place: Place): void {
-    for (const done of [...place.changed]) done();
+    for (const done of place.changed) done();
   }
 
   async forEngine(threadId: string, botId: string, machine: EgressMachine, launchEnv?: Record<string, string | undefined>): Promise<EngineEgress | null> {
