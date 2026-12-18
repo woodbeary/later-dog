@@ -8,7 +8,7 @@ import { resolveUses, VAULT_OWNER_ONLY, type VaultItems } from "./laterdog/vault
 import { capturedValue, maskValues, secretNameProblem, vaultFingerprint, VAULT_CAPTURE_SCHEMA, VAULT_USES_SCHEMA, wrapVaultCommand } from "./laterdog/vault-refs.ts";
 import { closeTabsScript, parseTargets, splitTabListing, TAB_TRACKED_TOOLS, withTabListing, type Opened } from "./laterdog/cloud-tabs.ts";
 import type { TabListing, TabWatch } from "./laterdog/tab-keeper.ts";
-import { fillSecureField, parseSecureFormInput, SECURE_FORM_TOOLS, secureFormRequestedText, type SecureFormDesk } from "./laterdog/secure-form.ts";
+import { asksForPassword, fillSecureField, parseSecureFormInput, SECURE_FORM_TOOLS, secureFormRequestedText, type SecureFormDesk } from "./laterdog/secure-form.ts";
 import type { SecureFormResult } from "../shared/secure-form.ts";
 import { imageFromOutput, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
 import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
@@ -227,6 +227,7 @@ export async function cloudComputerRpc(
     assertActive(): void;
     signal: AbortSignal;
     secureForms?: SecureFormDesk;
+    lookFirst?(asked: { label: string; site: string }): Promise<string | null>;
     tabs?: (boxId: string, tool: string, onScreen: boolean) => TabWatch;
     vault?: VaultItems;
     workingFolder?(boxId: string): Promise<{ cwd: string; save(): Promise<void> }>;
@@ -254,6 +255,12 @@ export async function cloudComputerRpc(
     const desk = deps.secureForms;
     if (!desk) return { isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] };
     const input = parseSecureFormInput(args as Record<string, unknown>);
+    const tried = String((args as { tried?: unknown }).tried ?? "").trim();
+    if (!("error" in input) && !tried && deps.lookFirst && asksForPassword(input.fields)) {
+      const first = await deps.lookFirst({ label: input.title, site: input.host });
+      deps.assertActive();
+      if (first) return { content: [{ type: "text", text: first }] };
+    }
     const opened = "error" in input ? input : desk.open(input);
     if ("error" in opened) return { isError: true, content: [{ type: "text", text: opened.error }] };
     const text = secureFormRequestedText(opened.formId);

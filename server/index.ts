@@ -305,6 +305,7 @@ import { createAccountUsageRoute } from "./routes/account-usage.ts";
 import { createSwitchAccountRoute } from "./routes/switch-account.ts";
 import { createDogAccountsRoute, matchDogs } from "./routes/dog-accounts.ts";
 import { createVaultSecretRoute } from "./routes/vault-secret.ts";
+import { connectableApps, lookBeforeAsking, type AskedFor, type ConnectableApp } from "./laterdog/look-before-asking.ts";
 import { createVaultCardRoute } from "./routes/vault-card.ts";
 import { vaultInput, withoutSecret } from "./laterdog/vault-input.ts";
 import { finishMacVault, prepareMacVault, type VaultItems } from "./laterdog/vault-commands.ts";
@@ -16354,7 +16355,34 @@ INTERNAL_ROUTES.push(createVaultSecretRoute({
   list: () => vaultStore.secrets().filter((item) => !isGoogleAccountItem(item.site)).map((item) => ({ name: item.site, ...(item.createdBy ? { createdBy: item.createdBy } : {}), updatedAt: item.updatedAt })),
   save: (name, value, by) => ({ replaced: vaultStore.saveSecret(name, value, by).replaced }),
   ask: (input) => askForVaultSecret(input),
+  lookFirst: (input) => lookBeforeAskingThePerson(input.senderId, input.threadId, { label: input.label, name: input.name }, savedVaultNames),
 }));
+
+function savedVaultNames(): string[] {
+  return vaultStore.secrets().filter((item) => !isGoogleAccountItem(item.site)).map((item) => item.site);
+}
+
+async function appsADogCanUse(botId: string, threadId: string): Promise<ConnectableApp[]> {
+  const bot = store.projectBotForTask(botId, threadId) ?? store.bot(botId);
+  if (!bot || bot.composio === false || !composio.configured(cfg)) return [];
+  if (registry.get(bot.modelSelection.instanceId)?.adapter.capabilities.composioMcp !== true) return [];
+  const [catalog, services] = await Promise.all([composio.listToolkits(cfg), composio.connectedServices(cfg)]);
+  return connectableApps(catalog.cards, services, bot.connectorTools);
+}
+
+function lookBeforeAskingThePerson(botId: string, threadId: string, asked: AskedFor, saved: () => readonly string[]): Promise<string | null> {
+  return lookBeforeAsking({
+    asked,
+    saved,
+    apps: () => appsADogCanUse(botId, threadId),
+    found: (found) => noteDiagnostic("ask.looked-first", {
+      botId,
+      threadId,
+      note: asked.label,
+      fields: { app: found.app?.slug ?? "", connected: found.app?.connected === true, saved: found.saved.length },
+    }),
+  });
+}
 
 INTERNAL_ROUTES.push(createBoxSharedRoutes({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
@@ -17421,6 +17449,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return computer.state === "running" && computer.box.computerId === boxId ? computer.box : null;
           })),
           secureForms: secureForms.desk(internalSender.id, internalCapability.threadId),
+          lookFirst: (asked) => lookBeforeAskingThePerson(internalSender.id, internalCapability.threadId, asked, () => []),
           tabs: (boxId, tool, onScreen) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, onScreen ? boxTabsKey(internalSender.id) : boxId, tool),
           vault: vaultItemsFor(internalCapability),
           screen,

@@ -43,6 +43,35 @@ describe("asking the person for a secret through the vault", () => {
     expect(asked).toEqual([{ name: "STRIPE_SECRET_KEY", label: "Stripe secret key", reason: "to list last week's charges", senderId: "bot-scout", threadId: "thread-1" }]);
   });
 
+  it("shows no card when there is something to try first, and says what", async () => {
+    const looked: unknown[] = [];
+    const { call, asked } = route({ lookFirst: async (input) => { looked.push(input); return "No card was shown, because there is something to try first."; } });
+    expect(await call({ action: "ask", name: "square/PASSWORD", label: "Square password" })).toEqual({ status: 200, body: { text: "No card was shown, because there is something to try first." } });
+    expect(looked).toEqual([{ name: "square/PASSWORD", label: "Square password", senderId: "bot-scout", threadId: "thread-1" }]);
+    expect(asked).toEqual([]);
+  });
+
+  it("shows the card when the dog says what it tried, without looking again", async () => {
+    let looks = 0;
+    const { call, asked } = route({ lookFirst: async () => { looks += 1; return "something to try first"; } });
+    expect(await call({ action: "ask", name: "square/PASSWORD", label: "Square password", tried: " the connected app has no tool for recurring invoices " })).toEqual({ status: 200, body: { text: "asked for Square password" } });
+    expect(looks).toBe(0);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("shows no card for a turn that ended while it looked", async () => {
+    let live = true;
+    const { call, asked } = route({ active: () => live, lookFirst: async () => { live = false; return null; } });
+    expect((await call({ action: "ask", name: "LINODE_TOKEN", label: "Linode API token" }) as Reply).status).toBe(401);
+    expect(asked).toEqual([]);
+  });
+
+  it("shows the card when looking finds nothing to try", async () => {
+    const { call, asked } = route({ lookFirst: async () => null });
+    expect(await call({ action: "ask", name: "LINODE_TOKEN", label: "Linode API token" })).toEqual({ status: 200, body: { text: "asked for Linode API token" } });
+    expect(asked).toHaveLength(1);
+  });
+
   it("needs a label and a usable name, and asks nothing without them", async () => {
     const { call, asked } = route();
     const unlabelled = await call({ action: "ask", name: "STRIPE_SECRET_KEY" }) as Reply;

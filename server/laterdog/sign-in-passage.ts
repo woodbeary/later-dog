@@ -2,7 +2,7 @@ import { DEVICE_APPROVAL_PROMPT } from "./device-approval.ts";
 import { TAKEOVER_PROMPT } from "./takeover.ts";
 
 export const EXISTING_ACCESS =
-  "Before any sign-in or credential card, check the access you already have for that service and account (vault_secret list, signed-in command-line tools, your signed-in browser, a lent Mac), reuse it through vault references, and ask only for the missing step. Respect a denied or disconnected Mac: do not work around it or require it.";
+  "Before any sign-in or credential card, check the access you already have for that service and account (a connected app or one the person can connect, vault_secret list, signed-in command-line tools, your signed-in browser, a lent Mac), reuse it through vault references, and ask only for the missing step. Respect a denied or disconnected Mac: do not work around it or require it.";
 
 export const SECURE_FORM_SIGN_IN =
   "When they ask you to sign in somewhere, do it straight away without asking why: open its sign-in page in the browser, call request_secure_form for only what they know (an email or username, a password, a one-time code) and end the turn. A Secure Form also fills their name, email, phone or address on a checkout or booking page; never ask them to sign in themselves when a form can do it.";
