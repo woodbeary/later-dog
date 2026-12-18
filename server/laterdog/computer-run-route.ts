@@ -8,6 +8,9 @@ import { runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-job
 import { completedRemoteRun, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
 import { noteLeftRunning, runLeftRunningNote } from "./left-running.ts";
+import { prepareRunVault, type RunVault } from "./run-vault.ts";
+import type { VaultItems } from "./vault-commands.ts";
+import { maskValues } from "./vault-refs.ts";
 
 export interface ComputerRunRequest {
   botId: string;
@@ -19,6 +22,7 @@ export interface ComputerRunRequest {
   threadId?: string;
   maxWaitMs?: number;
   interrupted?: () => boolean;
+  vault?: VaultItems;
 }
 
 export interface ComputerRunDeps {
@@ -103,6 +107,8 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
   if (record && outputs !== undefined && outputs !== (record.outputs ?? "home")) return { status: 409, error: "This run's output location was fixed when it started." };
   if (!record && !command) return { status: 400, error: "Give a command to run, or the run_id of a run that is still going." };
   if (command.length > COMPUTER_COMMAND_MAX_CHARS) return { status: 400, error: tooLongCommand(command.length) };
+  const handed: RunVault = record ? { ok: true, secrets: [] } : prepareRunVault(request.body, request.vault);
+  if (!handed.ok) return { status: handed.status, error: handed.error };
   const requested = typeof request.body.folder === "string" ? request.body.folder : "";
   const candidate = requested || request.workingFolder;
   const resolveAssigned = (path: string) => deps.managedPath?.(request.botId, resolve(path)) ?? resolve(path);
@@ -143,7 +149,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       const left = () => stopped() || wrote() ? 0 : started + windowMs - now();
       outcome = record
         ? await deps.runs.finish(computer.box, record, undefined, left)
-        : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command: deps.attachments && threadId ? await deps.attachments(computer.box, request.botId, threadId, command) : command, left, ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
+        : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command: deps.attachments && threadId ? await deps.attachments(computer.box, request.botId, threadId, command) : command, left, ...(handed.vault ? { vault: handed.vault } : {}), ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
       if (outcome.state === "finished" && !stopped()) {
         const processes = await deps.runs.leftBehind(computer.box, { id: outcome.id, computerId: record?.computerId ?? computer.box.computerId }).catch(() => []);
         if (processes.length) {
@@ -159,12 +165,12 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
     }
     if (stopped()) return { status: 409, error: stoppedWaitText(outcome) };
     const text = outcome.state === "running" && wrote() ? `${PERSON_WROTE_TEXT}\n${outcomeText(outcome)}` : outcomeText(outcome);
-    return { status: 200, text, failed: outcome.state === "failed" };
+    return { status: 200, text: maskValues(text, handed.secrets), failed: outcome.state === "failed" };
   } catch (error) {
     if ((error as { code?: unknown })?.code === "still_starting") return { status: 200, text: STILL_STARTING_TEXT };
     if ((error as { code?: unknown })?.code === "window_ended") return { status: 200, text: wrote() ? WROTE_BEFORE_START_TEXT : WINDOW_ENDED_TEXT };
     if ((error as { code?: unknown })?.code === "cancelled" || (request.active && !request.active())) return { status: 409, error: ENDED_TEXT };
-    return { status: 502, error: error instanceof Error ? error.message : String(error) };
+    return { status: 502, error: maskValues(error instanceof Error ? error.message : String(error), handed.secrets) };
   } finally {
     for (const release of releases) release();
   }

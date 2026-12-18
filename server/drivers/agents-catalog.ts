@@ -441,6 +441,7 @@ const TOOL_DEFINITIONS = [
       outputs: { type: "string", enum: ["home", "remote"], description: "Set on the first call. home (default) brings back changed files. remote keeps files on the cloud computer under its normal storage lifetime." },
       run_id: { type: "string", description: "Keep waiting for a run still going." },
       wait_minutes: { type: "integer", minimum: 1, maximum: 60, description: "How long this call may wait for the command to end. Default 4." },
+      vault: VAULT_USES_SCHEMA,
     } },
   },
   {
@@ -1028,8 +1029,7 @@ const MAC_COMMAND_PROPERTIES = {
   computer: { type: "string", enum: ["cloud", "mac"], description: "cloud (default): your own cloud computer. mac: the person's Mac, only for what only that Mac has." },
   computer_id: { type: "string", description: "computer mac: which Mac, when more than one is connected." },
   cwd: { type: "string", description: "computer mac: the folder on the Mac to run in." },
-  vault: VAULT_USES_SCHEMA,
-  vault_capture: VAULT_CAPTURE_SCHEMA,
+  vault_capture: { ...VAULT_CAPTURE_SCHEMA, description: `computer mac: ${VAULT_CAPTURE_SCHEMA.description}` },
 };
 
 const RUN_ON_MAC =

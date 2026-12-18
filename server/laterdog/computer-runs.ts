@@ -9,6 +9,7 @@ import type { HomeSpace } from "./disk-budget.ts";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
 import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
 import { roomToAdd, workSpaceLeft } from "./space-checks.ts";
+import type { VaultHandOver } from "./vault-refs.ts";
 
 export const PART_BYTES = 12 * 1024 * 1024;
 export const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
@@ -85,6 +86,7 @@ export interface RunRecord {
   marked?: boolean;
   outputs?: "remote";
   receipt?: RemoteRunReceipt;
+  vault?: string[];
 }
 
 export interface RunOutcome {
@@ -113,7 +115,11 @@ type RunInput = {
   active?: () => boolean;
   left?: () => number;
   started?: (record: RunRecord) => void;
+  vault?: { names: string[]; handOver: VaultHandOver };
 };
+
+export type MaskRunOutput = (vaultNames: readonly string[], output: string) => string;
+export const MASKED_TAIL_SPARE_CHARS = 8 * 1024;
 
 function remoteRunOutcome(record: RunRecord, receipt: RemoteRunReceipt, sent: Pick<RunOutcome, "sentFiles" | "sentBytes">): RunOutcome {
   return {
@@ -287,9 +293,11 @@ export class ComputerRuns {
   readonly #checkpoints = new Map<string, Promise<RemoteRunReceipt>>();
 
   readonly #bringBackRoom: (record: RunRecord) => BringBackRoom;
+  readonly #mask?: MaskRunOutput;
 
-  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom } = {}) {
+  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput } = {}) {
     this.#syncFolder = options.syncFolder;
+    this.#mask = options.mask;
     this.#bringBackRoom = options.bringBackRoom ?? (() => ROOM_FOR_EVERYTHING);
     this.#stateDir = stateDir;
     this.#now = options.now ?? Date.now;
@@ -389,9 +397,14 @@ export class ComputerRuns {
     const script = `export ${RUN_MARKER}=${id}; ps -o pgid= -p $$ | tr -cd 0-9 > "$HOME/runs/.logs/${id}.pgid"; export PATH="$HOME/.local/bin:$PATH"; command -v pnpm > /dev/null || npm install -g --prefix "$HOME/.local" pnpm > /dev/null 2>&1; ${enter} && touch "$HOME/runs/.logs/${id}.start" && ( . "$HOME/runs/.logs/${id}.command" ) > "$HOME/runs/.logs/${id}.log" 2>&1; rc=$?; ${remember}echo $rc > "$HOME/runs/.logs/${id}.exit"`;
     if (input.active && !input.active()) throw Object.assign(new Error("the turn ended before the command started, so nothing was run"), { code: "cancelled" });
     if (input.left && input.left() <= 0) throw Object.assign(new Error("the call's time ran out before the command started, so nothing was run"), { code: "window_ended" });
-    const detached = `nohup bash -lc ${quote(script)} > /dev/null 2>&1 < /dev/null &`;
-    must(await box.exec(`exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; if command -v setsid > /dev/null; then setsid ${detached} else set -m; ${detached} fi; echo started`, 30_000), "starting the command");
-    const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}) };
+    const hand = input.vault?.handOver;
+    const handed = hand ? [...hand.env.map((line) => `${line}; `), ...(hand.files.length ? [`( ${enter} && ${hand.files.join(" && ")} ) || exit 1; `] : [])].join("") : "";
+    const detached = (lead: string) => hand?.stdin
+      ? `${hand.stdin} | ${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 &`
+      : `${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 < /dev/null &`;
+    if (hand && !this.#mask) throw new Error("vault items need a mask for the command's output");
+    must(await box.exec(`exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`, 30_000), "starting the command");
+    const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), record);
     input.started?.(record);
     return { ...record, sentFiles, sentBytes };
@@ -409,10 +422,14 @@ export class ComputerRuns {
   }
 
   async poll(box: RunBox, record: RunRecord, timeoutMs = POLL_EXEC_MS): Promise<{ done: boolean; exitCode: number | null; output: string }> {
-    const result = await box.exec(`cat runs/.logs/${record.id}.exit 2>/dev/null; echo '<<<'; cd runs/.logs 2>/dev/null && tail -c ${OUTPUT_TAIL_CHARS} ${record.id}.log 2>/dev/null`, timeoutMs);
+    const names = record.vault ?? [];
+    const result = await box.exec(`cat runs/.logs/${record.id}.exit 2>/dev/null; echo '<<<'; cd runs/.logs 2>/dev/null && tail -c ${OUTPUT_TAIL_CHARS + (names.length ? MASKED_TAIL_SPARE_CHARS : 0)} ${record.id}.log 2>/dev/null`, timeoutMs);
     const [head, ...rest] = result.stdout.split("<<<\n");
     const code = head.trim();
-    return { done: code !== "", exitCode: code === "" ? null : Number(code), output: rest.join("<<<\n") };
+    const read = rest.join("<<<\n");
+    if (names.length && !this.#mask) throw new Error("this command was handed vault items, and its output cannot be shown without a mask");
+    const output = names.length ? this.#mask!(names, read).slice(-OUTPUT_TAIL_CHARS) : read;
+    return { done: code !== "", exitCode: code === "" ? null : Number(code), output };
   }
 
   async gone(box: RunBox, record: RunRecord): Promise<boolean> {
