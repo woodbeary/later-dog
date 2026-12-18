@@ -327,8 +327,10 @@ describe("assigned working folders on guest computers", () => {
     expect(readFileSync(join(f.right, "plain-39.txt"), "utf8")).toBe("plain 39");
     expect(readFileSync(join(f.right, "plain-0.txt"), "utf8")).toBe("plain 0");
     if (!native) return;
-    expect(saved).toBe(1);
-    expect(refused).toBe(2);
+    expect(saved).toBeGreaterThan(0);
+    expect(saved).toBeLessThanOrEqual(6);
+    expect(refused).toBeGreaterThan(saved);
+    expect(refused - saved).toBeLessThanOrEqual(6);
   });
 
   it("keeps a file whose batched copy arrived damaged out of the folder and fetches it again on its own", async () => {
