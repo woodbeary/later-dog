@@ -191,7 +191,8 @@ import { computerAttachmentNote, createAttachmentCarrier, type AttachmentCompute
 import { createStorageRoutes } from "./routes/storage.ts";
 import { createHomeLogRoutes } from "./routes/home-log.ts";
 import * as boat from "./computers.ts";
-import { cloudComputerRpc } from "./cloud-computer-tools.ts";
+import { cloudComputerRpc, computerToolsFor } from "./cloud-computer-tools.ts";
+import { asksOnlyWhichComputerToolsExist } from "./laterdog/tool-list-ahead.ts";
 import { pageToolsEnabled } from "./laterdog/page-tools.ts";
 import { TeamComputers, teamComputerAssignment, teamComputerCreate, teamComputerOwner, type TeamComputerRecord } from "./team-computers.ts";
 import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SecretRequestCardData, type SteerQueueReason, type WireBot, type WireComputerCommand, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
@@ -17203,6 +17204,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (path.startsWith("/api/internal/")) {
       const internalCapability = authorizedInternalCapability(req.headers.authorization);
       if (!internalCapability) {
+        if (await asksOnlyWhichComputerToolsExist({ method, path, req, readBody })) {
+          console.log("[computer] tool list given to an engine with no turn yet");
+          return json(res, 200, { result: { tools: computerToolsFor(cfg) } });
+        }
         return json(res, 401, { error: "unauthorized" });
       }
       const internalSender = store.bot(internalCapability.botId);
