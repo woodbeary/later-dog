@@ -89,7 +89,7 @@ export function egressPolicy(): string {
 const daemonPattern = (name: string) => `^[^ ]*node [^ ]*/egress/${name}\\.js daemon$`;
 const ANY_DAEMON = daemonPattern("[0-9a-f]{16}");
 
-export function ensureCommand(path: string, sha: string, browser: boolean): string {
+export function ensureCommand(path: string, sha: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1, -".js".length);
   const policy = Buffer.from(egressPolicy()).toString("base64");
   return [
@@ -100,10 +100,8 @@ export function ensureCommand(path: string, sha: string, browser: boolean): stri
     `  if pkill -u "$(id -u)" -f ${shellQuote(ANY_DAEMON)}; then for _ in $(seq 1 30); do ${EGRESS_LISTENING} || break; sleep 0.1; done; fi`,
     `  ${startEgressDaemon(path)}`,
     "fi",
-    ...(browser ? [
-      `policy=$(printf %s ${shellQuote(policy)} | base64 -d)`,
-      `printf '%s\\n' "$policy" | cmp -s - ${shellQuote(EGRESS_POLICY_FILE)} || printf '%s\\n' "$policy" | sudo -n install -D -m 644 /dev/stdin ${shellQuote(EGRESS_POLICY_FILE)} || echo policy-unwritten`,
-    ] : []),
+    `policy=$(printf %s ${shellQuote(policy)} | base64 -d)`,
+    `printf '%s\\n' "$policy" | cmp -s - ${shellQuote(EGRESS_POLICY_FILE)} || printf '%s\\n' "$policy" | sudo -n install -D -m 644 /dev/stdin ${shellQuote(EGRESS_POLICY_FILE)} || echo policy-unwritten`,
     `for _ in $(seq 1 30); do if ${EGRESS_LISTENING}; then exit 0; fi; sleep 0.1; done`,
     `exit ${DAEMON_DOWN}`,
   ].join("\n");
@@ -433,6 +431,14 @@ export const EGRESS_TIMING: EgressTiming = {
   lingerMs: 30_000, sweepMs: 10_000, ensureMs: 60_000, pingMs: 20_000, routeMs: 8_000, retryMs: [2_000, 5_000, 15_000, 60_000],
 };
 
+export interface EgressTally {
+  threadId: string;
+  botId: string;
+  computer: string;
+  mac: number;
+  direct: number;
+}
+
 export interface ComputerEgressOptions {
   tunnel: EgressTunnel;
   setting(): { on: boolean };
@@ -444,6 +450,7 @@ export interface ComputerEgressOptions {
   record?: string;
   timing?: Partial<EgressTiming>;
   log?: (line: string) => void;
+  tally?: (turn: EgressTally) => void;
 }
 
 interface Place {
@@ -460,10 +467,13 @@ export class ComputerEgress {
   private readonly timing: EgressTiming;
   private readonly places = new Map<string, Place>();
   private readonly turns = new Map<string, Map<string, () => void>>();
+  private readonly turnBots = new Map<string, string>();
   private readonly engines = new Map<string, { botId: string; machine: EgressMachine }>();
   private readonly ensured = new Map<string, { at: number; up: boolean }>();
   private readonly ensuring = new Map<string, Promise<boolean>>();
   private readonly tidying = new Map<string, Promise<void>>();
+  private readonly counted = new Map<string, { mac: number; direct: number }>();
+  private readonly browserLeftOut = new Set<string>();
   private readonly direct: Set<string>;
   private touched: Set<string> | null = null;
   private sweep: NodeJS.Timeout | null = null;
@@ -518,9 +528,8 @@ export class ComputerEgress {
 
   private async prepare(machine: EgressMachine): Promise<boolean> {
     const { bytes, sha, path } = this.script();
-    const browser = !machine.personalBox;
     this.remember(machine.key, true);
-    let result = await machine.box.exec(ensureCommand(path, sha, browser), ENGINE_STEP_BUDGET_MS);
+    let result = await machine.box.exec(ensureCommand(path, sha), ENGINE_STEP_BUDGET_MS);
     if (result.exitCode === SCRIPT_MISSING) {
       const made = await machine.box.exec(`umask 077; mkdir -p ${shellQuote(EGRESS_SCRIPT_DIR)}`, ENGINE_STEP_BUDGET_MS);
       if (made.exitCode !== 0) return false;
@@ -528,9 +537,12 @@ export class ComputerEgress {
       await machine.box.write(staged, bytes);
       const placed = await machine.box.exec(installCommand(staged, path, sha), ENGINE_STEP_BUDGET_MS);
       if (placed.exitCode !== 0) return false;
-      result = await machine.box.exec(ensureCommand(path, sha, browser), ENGINE_STEP_BUDGET_MS);
+      result = await machine.box.exec(ensureCommand(path, sha), ENGINE_STEP_BUDGET_MS);
     }
-    if (result.stdout.includes("policy-unwritten")) this.options.log?.(`${machine.key} kept its browser settings; only commands use the Mac`);
+    const leftOut = result.stdout.includes("policy-unwritten");
+    if (leftOut && !this.browserLeftOut.has(machine.key)) this.options.log?.(`${machine.key} kept its browser settings; only commands use the Mac`);
+    if (leftOut) this.browserLeftOut.add(machine.key);
+    else this.browserLeftOut.delete(machine.key);
     if (result.exitCode !== 0) this.options.log?.(`${machine.key} egress daemon did not start (${result.exitCode})`);
     return result.exitCode === 0;
   }
@@ -539,8 +551,7 @@ export class ComputerEgress {
     if (!this.touchedKeys().has(machine.key)) return;
     const running = this.tidying.get(machine.key);
     if (running) return running;
-    const tidied = machine.personalBox ? Promise.resolve({ exitCode: 0 }) : machine.box.exec(tidyCommand(), ENGINE_STEP_BUDGET_MS);
-    const work = tidied.then(result => {
+    const work = machine.box.exec(tidyCommand(), ENGINE_STEP_BUDGET_MS).then(result => {
       if (result.exitCode === 0) { this.remember(machine.key, false); this.ensured.delete(machine.key); }
     }, () => {}).finally(() => this.tidying.delete(machine.key));
     this.tidying.set(machine.key, work);
@@ -607,13 +618,28 @@ export class ComputerEgress {
     }
     held.set(machine.key, this.hold(botId, machine));
     this.turns.set(threadId, held);
+    this.turnBots.set(threadId, botId);
   }
 
   endTurn(threadId: string): void {
     const held = this.turns.get(threadId);
     if (!held) return;
     this.turns.delete(threadId);
-    for (const release of held.values()) release();
+    const botId = this.turnBots.get(threadId) ?? "";
+    this.turnBots.delete(threadId);
+    for (const [computer, release] of held) {
+      release();
+      const sent = this.counted.get(computer);
+      if (!sent) continue;
+      this.counted.delete(computer);
+      try { this.options.tally?.({ threadId, botId, computer, ...sent }); } catch {}
+    }
+  }
+
+  private count(place: Place, way: EgressRoute): void {
+    const sent = this.counted.get(place.machine.key) ?? { mac: 0, direct: 0 };
+    sent[way] += 1;
+    this.counted.set(place.machine.key, sent);
   }
 
   async forTool(threadId: string, botId: string, machine: EgressMachine): Promise<EgressCommand | undefined> {
@@ -696,6 +722,13 @@ export class ComputerEgress {
   }
 
   private decide(place: Place, host: string, port: number): Promise<Duplex | null> {
+    return this.throughMac(place, host, port).then(duplex => {
+      this.count(place, duplex ? "mac" : "direct");
+      return duplex;
+    });
+  }
+
+  private throughMac(place: Place, host: string, port: number): Promise<Duplex | null> {
     const bots = [...new Set(place.holders.values())];
     if (!bots.length || !bots.every(botId => this.route(botId, host, port) === "mac")) return Promise.resolve(null);
     return new Promise(resolve => {

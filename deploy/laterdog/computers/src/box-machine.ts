@@ -65,6 +65,8 @@ export function networkScript(uid: number): string[] {
   ];
 }
 
+export const BROWSER_POLICIES = "browser-policies";
+export const SHARED_BROWSER_POLICY = "/etc/chromium/policies/managed/laterdog.json";
 export const ENGINE_TOP = ["cli", "relay", "fs-tools", "run", "state", "locks", "turn-file-history", "work-folders"];
 
 export function homeScript(dog: BoxDog): string {
@@ -85,6 +87,8 @@ export function homeScript(dog: BoxDog): string {
     `chown -R -h 0:0 '${place}/codex'`,
     `chmod -R go-w '${place}/codex'`,
     `install -d -o ${id} -g ${id} -m 755 '${upper}' ${ENGINE_TOP.map((part) => `'${upper}/${part}'`).join(" ")}`,
+    `install -d -o ${id} -g ${id} -m 755 '${place}/${BROWSER_POLICIES}'`,
+    `[ ! -f ${SHARED_BROWSER_POLICY} ] || install -o 0 -g 0 -m 644 ${SHARED_BROWSER_POLICY} '${place}/${BROWSER_POLICIES}/laterdog.json'`,
     `install -d -o 0 -g 0 -m 755 '${place}/engine'`,
     `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/passwd; echo 'dog:x:${id}:${id}:dog:${boxHome(dog.name)}:/bin/bash'; } > '${place}/passwd.new' && mv '${place}/passwd.new' '${place}/passwd'`,
     `{ grep -v -E '^(dog|ldbox[0-9]+):' /etc/group; echo 'dog:x:${id}:'; } > '${place}/group.new' && mv '${place}/group.new' '${place}/group'`,

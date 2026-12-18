@@ -12745,6 +12745,12 @@ const computerEgress = new ComputerEgress({
   directHosts: egressHomeHost,
   record: join(DATA_DIR, "computer-egress.json"),
   log: (line) => notePlacement(DATA_DIR, `[egress] ${line}`),
+  tally: (turn) => noteDiagnostic("egress.turn", {
+    botId: turn.botId,
+    threadId: turn.threadId,
+    note: turn.mac ? "through the Mac" : "from later.dog Cloud",
+    fields: { computer: turn.computer, mac: turn.mac, direct: turn.direct },
+  }),
 });
 macEgress.onChange(() => computerEgress.refresh());
 bus.subscribe((event: RuntimeEvent) => {
@@ -12753,8 +12759,8 @@ bus.subscribe((event: RuntimeEvent) => {
   else if (event.type === "turn.completed" || event.type === "session.exited") computerEgress.endTurn(event.threadId);
 });
 const egressMachines = new Map<string, EgressMachine>();
-function egressMachineFor(botId: string, boxId: string): EgressMachine | null {
-  if (workOnBox(botId)) return egressMachine(boxGuestId(botId), true, boxMachine(botId));
+function egressMachineFor(botId: string, boxId: string, onBoxScreen = false): EgressMachine | null {
+  if (onBoxScreen || workOnBox(botId)) return egressMachine(boxGuestId(botId), true, boxMachine(botId));
   if (!boat.servedByComputers(boxId)) return null;
   const known = egressMachines.get(boxId);
   if (known) return known;
@@ -12762,9 +12768,9 @@ function egressMachineFor(botId: string, boxId: string): EgressMachine | null {
   egressMachines.set(boxId, machine);
   return machine;
 }
-async function egressForTool(botId: string, threadId: string, boxId: string) {
+async function egressForTool(botId: string, threadId: string, boxId: string, onBoxScreen: boolean) {
   if (!CLOUD_HOME) return undefined;
-  const machine = egressMachineFor(botId, boxId);
+  const machine = egressMachineFor(botId, boxId, onBoxScreen);
   return machine ? computerEgress.forTool(threadId, botId, machine) : undefined;
 }
 const fullAccessAll = new FullAccessAllSwitch(join(DATA_DIR, "full-access-all.json"));
@@ -17456,7 +17462,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
           leftRunning: found => noteLeftRunning(found, { botId: internalSender.id, threadId: internalCapability.threadId }),
-          egress: CLOUD_HOME ? boxId => egressForTool(internalSender.id, internalCapability.threadId, boxId) : undefined,
+          egress: CLOUD_HOME ? (boxId, onBoxScreen) => egressForTool(internalSender.id, internalCapability.threadId, boxId, onBoxScreen) : undefined,
         }) });
       }
       if (method === "GET" && path === "/api/internal/shared-computers" && lendingEnabled()) {
