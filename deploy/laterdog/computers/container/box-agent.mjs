@@ -1,12 +1,13 @@
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, chownSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { SHARED_BIN, checkSite, copyCookies, installShared, installedTools, rememberLogin, sharedLogins } from "./box-shared.mjs";
 import { fileSha256, packHome } from "./box-pack.mjs";
+import { send, sendPacked, staysUp } from "./box-answer.mjs";
 
 const PORT = Number(process.env.LATERDOG_BOX_PORT || 7070);
 const MAX_DESKTOPS = Number(process.env.LATERDOG_BOX_DESKTOPS || 6);
@@ -377,7 +378,7 @@ function runOnDesktop(desktop, command, timeoutMs) {
   });
 }
 
-const send = (res, status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+staysUp(process, (line) => process.stderr.write(line));
 
 const server = createServer(async (req, res) => {
   if (!keyed(req.headers[KEY_HEADER])) {
@@ -396,8 +397,7 @@ const server = createServer(async (req, res) => {
         const packed = await packHome(PROFILES, dog, tmpdir());
         if (packed.missing) return send(res, 404, { error: { code: "no_profile", message: "This dog has no profile on the box." } });
         if (packed.failed) return send(res, 500, { error: { code: "pack_failed", message: `This dog's home could not be packed: ${packed.failed}` } });
-        res.writeHead(200, { "content-type": "application/gzip", "content-length": String(packed.bytes), "x-laterdog-sha256": packed.sha256 });
-        await pipeline(createReadStream(packed.file), res).finally(() => rmSync(packed.file, { force: true }));
+        await sendPacked(res, packed);
         return;
       }
       if (req.method === "PUT") {

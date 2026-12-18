@@ -307,7 +307,10 @@ engines, folder helpers and desktops, so it keeps them apart:
   own last save (caches left out) and saves those and every dog with an open desktop, the longest-waiting first, for at
   most 10 minutes a round; a dog's home is also saved when its desktop closes and before a planned restart. A save
   counts when a dog's programs write files while its home is packed: the copy holds each file as it was read. A pack
-  that could not read a file answers `pack_failed` with what the pack tool said. The first
+  that could not read a file answers `pack_failed` with what the pack tool said. When the reader of a save goes away
+  mid-stream (the box object restarting on new code, a failed write to storage), the box program drops that copy and
+  keeps running; a failure no step caught is written to its error output and it keeps running, because the box program
+  is the box's main process and every dog's computer stops with it. The first
   save of a day first copies the previous day's last save to `box/<person>/profiles-daily/<dog>/<day>.tgz`, and the
   newest 7 of those are kept. Every start and stop of the box, each save, failed save, kept daily copy and restore
   (with the date of the copy it came back from) is written to the Worker log and to `box/<person>/journal/<day>/` in
@@ -364,7 +367,7 @@ engines, folder helpers and desktops, so it keeps them apart:
 
 `node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
 box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,
-`box-shared.mjs`, `box-pack.mjs`,
+`box-shared.mjs`, `box-pack.mjs`, `box-answer.mjs`,
 `enter-dog`, `dog-start`, `dog-sudo`, `dog-apt` with its `apt`/`apt-get` launchers, `dog-env.sh`, and nftables and
 iproute2, unpacked from Debian packages checked against pinned sha256 sums. `scripts/pool-image.mjs` adds the same
 network packages to the pool image.
