@@ -39,7 +39,7 @@ beforeAll(async () => {
 beforeEach(() => { calls.length = 0; holdCommand = false; commandStarted = undefined; replyTo = undefined; commandReply = { exitCode: 0, stdout: "captured", stderr: "" }; });
 afterAll(async () => { vi.unstubAllEnvs(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
 
-const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } = { held: false }, signal = new AbortController().signal, secureForms?: SecureFormDesk) => {
+const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } = { held: false }, signal = new AbortController().signal, secureForms?: SecureFormDesk, lookFirst?: (asked: { label: string; site: string }) => Promise<string | null>) => {
   let gated = 0;
   let checks = 0;
   const done = tools.cloudComputerRpc(request as never, {
@@ -47,6 +47,7 @@ const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } =
     gate: async () => { gated++; return gate; },
     assertActive: () => { checks++; },
     secureForms,
+    ...(lookFirst ? { lookFirst } : {}),
   });
   return { done, gated: () => gated, checks: () => checks };
 };
@@ -500,6 +501,35 @@ describe("cloud computer tools", () => {
       result: vi.fn<SecureFormDesk["result"]>(() => ({ ok: true, text: "Noted: signed in on example.com. Carry on with the task." })),
     });
     const report = (args: Record<string, unknown>) => ({ method: "tools/call", params: { name: "secure_form_result", arguments: args } });
+
+    it("opens no sign-in form when the site is an app to connect first, until the dog says what it tried", async () => {
+      const forms = desk();
+      const looked: unknown[] = [];
+      const lookFirst = async (asked: { label: string; site: string }) => { looked.push(asked); return "No card was shown, because there is something to try first."; };
+      const first = rpc(request("app.example.com"), { held: false }, undefined, forms, lookFirst);
+      expect(await first.done).toEqual({ content: [{ type: "text", text: "No card was shown, because there is something to try first." }] });
+      expect(looked).toEqual([{ label: "Sign in to Example", site: "app.example.com" }]);
+      expect(forms.open).not.toHaveBeenCalled();
+      const again = { method: "tools/call", params: { name: "request_secure_form", arguments: { ...request("app.example.com").params.arguments, tried: "its tools cannot set up invoices" } } };
+      await rpc(again, { held: false }, undefined, forms, lookFirst).done;
+      expect(looked).toHaveLength(1);
+      expect(forms.open).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens a form for a one-time code or contact details without looking for an app", async () => {
+      const forms = desk();
+      let looks = 0;
+      const code = { method: "tools/call", params: { name: "request_secure_form", arguments: { title: "Example sign-in code", site: "app.example.com", fields: [{ id: "code", label: "Code", type: "code" }] } } };
+      await rpc(code, { held: false }, undefined, forms, async () => { looks += 1; return "something to try first"; }).done;
+      expect(looks).toBe(0);
+      expect(forms.open).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the sign-in form when looking finds no app", async () => {
+      const forms = desk();
+      await rpc(request("app.example.com"), { held: false }, undefined, forms, async () => null).done;
+      expect(forms.open).toHaveBeenCalledTimes(1);
+    });
 
     it("takes the dog's word on how the site answered, without the control gate or the computer", async () => {
       const forms = desk();

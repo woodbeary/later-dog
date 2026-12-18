@@ -222,12 +222,13 @@ const TOOL_DEFINITIONS = [
   {
     name: "vault_secret",
     description:
-      "For work you do for the owner: keep tokens, passwords and keys in the owner's vault without ever seeing them. action ask shows the person a sealed card for a token, key or password only they have (label says what, such as \"Stripe secret key\"); it is saved under name, you never see it, and you are woken when they save or decline, so end your turn after asking. Never ask them to paste one into chat. action generate makes a random secret (length, charset) and saves it as a named item such as ocjr/OPERATOR_DASHBOARD_TOKEN; action list names the saved items. You get back names and short fingerprints, never values. Hand an item to a command by name with vault on shared_computer run_command or on your cloud computer's exec, and keep a secret a command prints with vault_capture. The owner sees each item in Settings → Vault with who made it, and can remove it.",
+      "For work you do for the owner: keep tokens, passwords and keys in the owner's vault without ever seeing them. action ask shows the person a sealed card for a token, key or password only they have (label says what, such as \"Stripe secret key\"); it is saved under name, you never see it, and you are woken when they save or decline, so end your turn after asking. Asking comes last: when the vault or an app the person can connect already covers that service, no card shows and you are told what to try first. Never ask them to paste one into chat. action generate makes a random secret (length, charset) and saves it as a named item such as ocjr/OPERATOR_DASHBOARD_TOKEN; action list names the saved items. You get back names and short fingerprints, never values. Hand an item to a command by name with vault on shared_computer run_command or on your cloud computer's exec, and keep a secret a command prints with vault_capture. The owner sees each item in Settings → Vault with who made it, and can remove it.",
     inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
       action: { type: "string", enum: ["ask", "generate", "list"] },
       name: { type: "string", minLength: 1, maxLength: 120, description: "ask and generate: the item's name, such as STRIPE_SECRET_KEY." },
       label: { type: "string", minLength: 1, maxLength: 80, description: "ask: what the card asks for, in plain words." },
       reason: { type: "string", maxLength: 240, description: "ask: optional, why the task needs it." },
+      tried: { type: "string", maxLength: 240, description: "ask: what you tried first and why it falls short." },
       length: { type: "integer", minimum: 16, maximum: 256, description: "generate: characters, default 40." },
       charset: { type: "string", enum: ["alnum", "hex", "base64url", "symbols"], description: "generate: default alnum." },
     } },

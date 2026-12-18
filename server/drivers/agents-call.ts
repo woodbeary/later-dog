@@ -529,7 +529,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return { text: body.text, ...(body.isError ? { isError: true } : {}) };
   }
   if (name === "vault_secret") {
-    const r = await api("/api/internal/vault-secret", { method: "POST", body: JSON.stringify({ action: args.action, name: args.name, length: args.length, charset: args.charset, label: args.label, reason: args.reason }) });
+    const r = await api("/api/internal/vault-secret", { method: "POST", body: JSON.stringify({ action: args.action, name: args.name, length: args.length, charset: args.charset, label: args.label, reason: args.reason, tried: args.tried }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
   }
   if (name === "execution_advice") {

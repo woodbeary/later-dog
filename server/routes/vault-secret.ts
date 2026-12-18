@@ -12,6 +12,7 @@ export interface VaultSecretRouteDeps {
   list(): { name: string; createdBy?: string; updatedAt: number }[];
   save(name: string, value: string, by: string): { replaced: boolean };
   ask(input: { name: string; label: string; reason: string; senderId: string; threadId: string }): { text: string } | { error: string; status: number };
+  lookFirst?(input: { name: string; label: string; senderId: string; threadId: string }): Promise<string | null>;
 }
 
 export function createVaultSecretRoute(deps: VaultSecretRouteDeps): InternalRouteHandler {
@@ -32,6 +33,10 @@ export function createVaultSecretRoute(deps: VaultSecretRouteDeps): InternalRout
       const label = typeof body.label === "string" ? body.label.trim().slice(0, 80) : "";
       if (!label) return json(res, 400, { error: "ask needs label: what the person is asked for, such as \"Stripe secret key\"." });
       const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 240) : "";
+      const tried = typeof body.tried === "string" ? body.tried.trim() : "";
+      const first = tried ? null : await deps.lookFirst?.({ name: body.name as string, label, senderId: sender.id, threadId }) ?? null;
+      if (!deps.active(capability)) return json(res, 401, { error: "the internal turn capability has expired" });
+      if (first) return json(res, 200, { text: first });
       const asked = deps.ask({ name: body.name as string, label, reason, senderId: sender.id, threadId });
       return "error" in asked ? json(res, asked.status, { error: asked.error }) : json(res, 200, { text: asked.text });
     }

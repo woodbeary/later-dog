@@ -41,6 +41,7 @@ export const SECURE_FORM_TOOLS = [
       properties: {
         title: { type: "string", minLength: 1, maxLength: TITLE_CHARS },
         site: { type: "string", minLength: 3, maxLength: 253 },
+        tried: { type: "string", maxLength: 240, description: "Only after a sign-in form came back with a connected app to try first: what you tried there and why it falls short." },
         fields: {
           type: "array",
           minItems: 1,
@@ -420,7 +421,7 @@ interface Attempt {
 }
 
 const formKey = (threadId: string, messageId: string) => `${threadId}:${messageId}`;
-const asksForPassword = (fields: readonly Pick<SecureFormField, "type">[]) => fields.some((field) => field.type === "password");
+export const asksForPassword = (fields: readonly Pick<SecureFormField, "type">[]) => fields.some((field) => field.type === "password");
 const bareField = (field: SecureFormField): SecureFormField => ({
   id: field.id,
   label: field.label,
