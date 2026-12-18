@@ -15,6 +15,7 @@ import {
   HkdfSha256,
 } from "@hpke/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { harnessMcpRequest } from "./harness-mcp-request.ts";
 import { z } from "zod";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -11454,6 +11455,27 @@ describe("bot memory API", () => {
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }
+  });
+
+  it("a tool server whose engine started ahead of a message learns which computer tools exist, and can do nothing else without a turn", async () => {
+    const leftOver = "left-over-from-the-turn-before";
+    const ask = (path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      fetch(`${BASE}${path}`, { method: "POST", headers: { authorization: `Bearer ${leftOver}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const listed = await ask("/api/internal/computer/mcp", { method: "tools/list", params: {} });
+    expect(listed.status).toBe(200);
+    const names = ((await listed.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["screenshot", "click", "type_text", "open_url", "exec", "request_secure_form"]));
+    expect((await ask("/api/internal/computer/mcp", { method: "tools/call", params: { name: "exec", arguments: { command: "id" } } })).status).toBe(401);
+    expect((await ask("/api/internal/computer/mcp", { method: "tools/list" }, { "x-forwarded-for": "203.0.113.9" })).status).toBe(403);
+    expect((await ask("/api/internal/browser/mcp", { method: "tools/list" })).status).toBe(401);
+    expect((await ask("/api/internal/computer-control", { method: "tools/list" })).status).toBe(401);
+    const asTheToolServerAsks = await harnessMcpRequest({ jsonrpc: "2.0", id: 7, method: "tools/list" }, { url: BASE, token: leftOver, kind: "computer" }) as
+      { id: number; result?: { tools: Array<{ name: string }> }; error?: unknown };
+    expect(asTheToolServerAsks.error).toBeUndefined();
+    expect(asTheToolServerAsks.result?.tools.map((tool) => tool.name)).toEqual(names);
+    const calledWithoutATurn = await harnessMcpRequest({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "screenshot", arguments: {} } }, { url: BASE, token: leftOver, kind: "computer" }) as
+      { result?: { isError?: boolean } };
+    expect(calledWithoutATurn.result?.isError).toBe(true);
   });
 
   it("request_device_approval shows a device-code card and the person's Done closes it", async () => {
