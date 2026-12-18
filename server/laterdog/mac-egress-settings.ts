@@ -9,7 +9,7 @@ import type { EgressView, EgressWhy } from "../../shared/egress.ts";
 export type { EgressMacView, EgressView, EgressWhy } from "../../shared/egress.ts";
 
 export const MAC_EGRESS_FILE = "mac-egress.json";
-export const EGRESS_LIMITS = "Some traffic still leaves from later.dog Cloud: turns someone other than the owner started, model providers, package registries and git hosts, web search run by the model provider, tools that ignore proxy settings, git over SSH, engines that run in later.dog Cloud itself or in the warm engine pool, the browser of a dog working on the personal box, and engines opened before the setting changed, until they are opened again. Work left running on a computer after its turn ends, whoever started it, leaves from later.dog Cloud until one of the owner's turns runs on that computer again, and then through the Mac.";
+export const EGRESS_LIMITS = "Some traffic still leaves from later.dog Cloud: turns someone other than the owner started, model providers, package registries and git hosts, web search run by the model provider, tools that ignore proxy settings, git over SSH, engines that run in later.dog Cloud itself or in the warm engine pool, a dog's browser once half a minute has passed since the owner's last turn on its computer ended, and engines opened before the setting changed, until they are opened again. Work left running on a computer after its turn ends leaves from later.dog Cloud, from half a minute after one of the owner's turns and at once after anyone else's, until one of the owner's turns runs on that computer again, and then through the Mac.";
 
 export interface EgressSetting { on: boolean }
 export interface EgressFacts {

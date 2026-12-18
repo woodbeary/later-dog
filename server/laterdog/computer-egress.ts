@@ -69,6 +69,13 @@ export function egressRoute(facts: RouteFacts): EgressRoute {
   return host.includes(".") ? "mac" : "direct";
 }
 
+export type DirectReason = "noMac" | "notOwner" | "rule" | "failed";
+
+export function directReason(facts: RouteFacts): DirectReason {
+  if (!facts.on || !facts.mac || facts.macMode === "never") return "noMac";
+  return facts.ownerTurn ? "rule" : "notOwner";
+}
+
 export function egressPacScript(): string {
   return [
     "function FindProxyForURL(url, host) {",
@@ -89,7 +96,7 @@ export function egressPolicy(): string {
 const daemonPattern = (name: string) => `^[^ ]*node [^ ]*/egress/${name}\\.js daemon$`;
 const ANY_DAEMON = daemonPattern("[0-9a-f]{16}");
 
-export function ensureCommand(path: string, sha: string, browser: boolean): string {
+export function ensureCommand(path: string, sha: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1, -".js".length);
   const policy = Buffer.from(egressPolicy()).toString("base64");
   return [
@@ -100,10 +107,8 @@ export function ensureCommand(path: string, sha: string, browser: boolean): stri
     `  if pkill -u "$(id -u)" -f ${shellQuote(ANY_DAEMON)}; then for _ in $(seq 1 30); do ${EGRESS_LISTENING} || break; sleep 0.1; done; fi`,
     `  ${startEgressDaemon(path)}`,
     "fi",
-    ...(browser ? [
-      `policy=$(printf %s ${shellQuote(policy)} | base64 -d)`,
-      `printf '%s\\n' "$policy" | cmp -s - ${shellQuote(EGRESS_POLICY_FILE)} || printf '%s\\n' "$policy" | sudo -n install -D -m 644 /dev/stdin ${shellQuote(EGRESS_POLICY_FILE)} || echo policy-unwritten`,
-    ] : []),
+    `policy=$(printf %s ${shellQuote(policy)} | base64 -d)`,
+    `printf '%s\\n' "$policy" | cmp -s - ${shellQuote(EGRESS_POLICY_FILE)} || printf '%s\\n' "$policy" | sudo -n install -D -m 644 /dev/stdin ${shellQuote(EGRESS_POLICY_FILE)} || echo policy-unwritten`,
     `for _ in $(seq 1 30); do if ${EGRESS_LISTENING}; then exit 0; fi; sleep 0.1; done`,
     `exit ${DAEMON_DOWN}`,
   ].join("\n");
@@ -270,6 +275,9 @@ class AttachLink {
   private flushing = false;
   private alive = true;
   private sentState: number | null = null;
+  private heardState: number | null = null;
+  private asked = 0;
+  private readonly hearing = new Map<number, { state: number | null; heard: (reached: boolean) => void }>();
   private retiring: NodeJS.Timeout | null = null;
   private readonly ping: NodeJS.Timeout;
   closed = false;
@@ -349,7 +357,15 @@ class AttachLink {
       this.refresh();
       return;
     }
-    if (frame.type === Frame.pong) { this.alive = true; return; }
+    if (frame.type === Frame.pong) {
+      this.alive = true;
+      const waiting = this.hearing.get(frame.id);
+      if (!waiting) return;
+      this.hearing.delete(frame.id);
+      this.heardState = waiting.state;
+      waiting.heard(true);
+      return;
+    }
     if (frame.type === Frame.open) { this.open(frame.id, frame.payload); return; }
     if (frame.type === Frame.close && this.deciding.delete(frame.id)) return;
     const relay = this.relays.get(frame.id);
@@ -386,7 +402,21 @@ class AttachLink {
     const state = this.hooks.possible() ? AttachState.ask : AttachState.direct;
     if (state === this.sentState) return;
     this.sentState = state;
+    this.heardState = null;
     this.send(byteFrame(Frame.state, 0, state));
+  }
+
+  heard(limitMs: number): Promise<boolean> {
+    if (!this.ready || this.closed || this.retiring) return Promise.resolve(false);
+    if (this.heardState === this.sentState) return Promise.resolve(true);
+    this.asked = this.asked % 0x7fffffff + 1;
+    const id = this.asked;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { this.hearing.delete(id); resolve(false); }, limitMs);
+      timer.unref();
+      this.hearing.set(id, { state: this.sentState, heard: reached => { clearTimeout(timer); resolve(reached); } });
+      this.send(encodeFrame(Frame.ping, id));
+    });
   }
 
   retire(): void {
@@ -397,6 +427,7 @@ class AttachLink {
     this.retiring.unref();
     if (this.ready && this.sentState !== AttachState.direct) {
       this.sentState = AttachState.direct;
+      this.heardState = null;
       this.send(byteFrame(Frame.state, 0, AttachState.direct));
     }
   }
@@ -414,6 +445,8 @@ class AttachLink {
     for (const relay of this.relays.values()) relay.close(false);
     this.relays.clear();
     this.deciding.clear();
+    for (const waiting of this.hearing.values()) waiting.heard(false);
+    this.hearing.clear();
     try { this.socket.send(JSON.stringify({ channel: "stop" })); } catch {}
     try { this.socket.close(); } catch {}
     this.hooks.gone(this);
@@ -426,12 +459,24 @@ export interface EgressTiming {
   ensureMs: number;
   pingMs: number;
   routeMs: number;
+  reachMs: number;
   retryMs: readonly number[];
 }
 
 export const EGRESS_TIMING: EgressTiming = {
-  lingerMs: 30_000, sweepMs: 10_000, ensureMs: 60_000, pingMs: 20_000, routeMs: 8_000, retryMs: [2_000, 5_000, 15_000, 60_000],
+  lingerMs: 30_000, sweepMs: 10_000, ensureMs: 60_000, pingMs: 20_000, routeMs: 8_000, reachMs: 6_000, retryMs: [2_000, 5_000, 15_000, 60_000],
 };
+
+export interface EgressCounts extends Record<DirectReason, number> {
+  mac: number;
+  direct: number;
+}
+
+export interface EgressTally extends EgressCounts {
+  threadId: string;
+  botId: string;
+  computer: string;
+}
 
 export interface ComputerEgressOptions {
   tunnel: EgressTunnel;
@@ -439,11 +484,13 @@ export interface ComputerEgressOptions {
   macMode(macId: string): MacMode;
   ownerTurn(botId: string): boolean;
   turnLive(threadId: string): boolean;
+  quiet?(botId: string): boolean;
   directHosts?: readonly string[];
   script?: () => Buffer;
   record?: string;
   timing?: Partial<EgressTiming>;
   log?: (line: string) => void;
+  tally?: (turn: EgressTally) => void;
 }
 
 interface Place {
@@ -454,16 +501,23 @@ interface Place {
   opening: boolean;
   retries: number;
   retry: NodeJS.Timeout | null;
+  changed: Set<() => void>;
+  unheard: boolean;
+  after: { botId: string; threadId: string } | null;
 }
 
 export class ComputerEgress {
   private readonly timing: EgressTiming;
   private readonly places = new Map<string, Place>();
-  private readonly turns = new Map<string, Map<string, () => void>>();
+  private readonly turns = new Map<string, Map<string, (ownerTurn?: string) => void>>();
+  private readonly ownerTurns = new Set<string>();
+  private readonly turnBots = new Map<string, string>();
   private readonly engines = new Map<string, { botId: string; machine: EgressMachine }>();
   private readonly ensured = new Map<string, { at: number; up: boolean }>();
   private readonly ensuring = new Map<string, Promise<boolean>>();
   private readonly tidying = new Map<string, Promise<void>>();
+  private readonly counted = new Map<string, EgressCounts>();
+  private readonly browserLeftOut = new Set<string>();
   private readonly direct: Set<string>;
   private touched: Set<string> | null = null;
   private sweep: NodeJS.Timeout | null = null;
@@ -486,11 +540,15 @@ export class ComputerEgress {
   }
 
   route(botId: string, host: string, port: number): EgressRoute {
+    return egressRoute(this.facts(botId, host, port));
+  }
+
+  private facts(botId: string, host: string, port: number): RouteFacts {
     const mac = this.options.tunnel.connected() ? this.options.tunnel.current() : null;
-    return egressRoute({
+    return {
       on: this.on(), mac, macMode: mac ? this.options.macMode(mac.id) : undefined, ownerTurn: this.options.ownerTurn(botId),
       host, port, direct: this.direct,
-    });
+    };
   }
 
   script(): { bytes: Buffer; sha: string; path: string } {
@@ -518,9 +576,8 @@ export class ComputerEgress {
 
   private async prepare(machine: EgressMachine): Promise<boolean> {
     const { bytes, sha, path } = this.script();
-    const browser = !machine.personalBox;
     this.remember(machine.key, true);
-    let result = await machine.box.exec(ensureCommand(path, sha, browser), ENGINE_STEP_BUDGET_MS);
+    let result = await machine.box.exec(ensureCommand(path, sha), ENGINE_STEP_BUDGET_MS);
     if (result.exitCode === SCRIPT_MISSING) {
       const made = await machine.box.exec(`umask 077; mkdir -p ${shellQuote(EGRESS_SCRIPT_DIR)}`, ENGINE_STEP_BUDGET_MS);
       if (made.exitCode !== 0) return false;
@@ -528,9 +585,12 @@ export class ComputerEgress {
       await machine.box.write(staged, bytes);
       const placed = await machine.box.exec(installCommand(staged, path, sha), ENGINE_STEP_BUDGET_MS);
       if (placed.exitCode !== 0) return false;
-      result = await machine.box.exec(ensureCommand(path, sha, browser), ENGINE_STEP_BUDGET_MS);
+      result = await machine.box.exec(ensureCommand(path, sha), ENGINE_STEP_BUDGET_MS);
     }
-    if (result.stdout.includes("policy-unwritten")) this.options.log?.(`${machine.key} kept its browser settings; only commands use the Mac`);
+    const leftOut = result.stdout.includes("policy-unwritten");
+    if (leftOut && !this.browserLeftOut.has(machine.key)) this.options.log?.(`${machine.key} kept its browser settings; only commands use the Mac`);
+    if (leftOut) this.browserLeftOut.add(machine.key);
+    else this.browserLeftOut.delete(machine.key);
     if (result.exitCode !== 0) this.options.log?.(`${machine.key} egress daemon did not start (${result.exitCode})`);
     return result.exitCode === 0;
   }
@@ -539,8 +599,7 @@ export class ComputerEgress {
     if (!this.touchedKeys().has(machine.key)) return;
     const running = this.tidying.get(machine.key);
     if (running) return running;
-    const tidied = machine.personalBox ? Promise.resolve({ exitCode: 0 }) : machine.box.exec(tidyCommand(), ENGINE_STEP_BUDGET_MS);
-    const work = tidied.then(result => {
+    const work = machine.box.exec(tidyCommand(), ENGINE_STEP_BUDGET_MS).then(result => {
       if (result.exitCode === 0) { this.remember(machine.key, false); this.ensured.delete(machine.key); }
     }, () => {}).finally(() => this.tidying.delete(machine.key));
     this.tidying.set(machine.key, work);
@@ -570,25 +629,28 @@ export class ComputerEgress {
     try { writeFileAtomic(this.options.record, JSON.stringify({ version: RECORD_VERSION, computers: [...keys] }), { mode: 0o600 }); } catch {}
   }
 
-  hold(botId: string, machine: EgressMachine): () => void {
+  hold(botId: string, machine: EgressMachine): (ownerTurn?: string) => void {
     let place = this.places.get(machine.key);
     if (!place) {
-      place = { machine, holders: new Map(), linger: null, link: null, opening: false, retries: 0, retry: null };
+      place = { machine, holders: new Map(), linger: null, link: null, opening: false, retries: 0, retry: null, changed: new Set(), unheard: false, after: null };
       this.places.set(machine.key, place);
     }
     place.machine = machine;
     const held = place;
+    this.settle(held);
     const token = Symbol(botId);
     held.holders.set(token, botId);
     if (held.linger) { clearTimeout(held.linger); held.linger = null; }
     this.watch();
     this.connect(held);
+    held.link?.refresh();
     let released = false;
-    return () => {
+    return ownerTurn => {
       if (released) return;
       released = true;
       held.holders.delete(token);
       if (held.holders.size || held.linger) return;
+      held.after = ownerTurn ? { botId, threadId: ownerTurn } : null;
       held.linger = setTimeout(() => {
         held.linger = null;
         if (!held.holders.size) this.drop(held);
@@ -599,7 +661,7 @@ export class ComputerEgress {
   }
 
   holdTurn(threadId: string, botId: string, machine: EgressMachine): void {
-    const held = this.turns.get(threadId) ?? new Map<string, () => void>();
+    const held = this.turns.get(threadId) ?? new Map<string, (ownerTurn?: string) => void>();
     if (held.has(machine.key)) {
       const place = this.places.get(machine.key);
       if (place) place.machine = machine;
@@ -607,20 +669,90 @@ export class ComputerEgress {
     }
     held.set(machine.key, this.hold(botId, machine));
     this.turns.set(threadId, held);
+    this.turnBots.set(threadId, botId);
   }
 
   endTurn(threadId: string): void {
     const held = this.turns.get(threadId);
     if (!held) return;
     this.turns.delete(threadId);
-    for (const release of held.values()) release();
+    const botId = this.turnBots.get(threadId) ?? "";
+    this.turnBots.delete(threadId);
+    const ownerTurn = this.ownerTurns.delete(threadId) ? threadId : undefined;
+    for (const [computer, release] of held) {
+      release(ownerTurn);
+      const sent = this.counted.get(computer);
+      if (!sent) continue;
+      this.counted.delete(computer);
+      try { this.options.tally?.({ threadId, botId, computer, ...sent }); } catch {}
+    }
+  }
+
+  private count(place: Place, way: "mac" | DirectReason): void {
+    const sent = this.counted.get(place.machine.key) ?? { mac: 0, direct: 0, noMac: 0, notOwner: 0, rule: 0, failed: 0 };
+    sent[way] += 1;
+    if (way !== "mac") sent.direct += 1;
+    this.counted.set(place.machine.key, sent);
   }
 
   async forTool(threadId: string, botId: string, machine: EgressMachine): Promise<EgressCommand | undefined> {
     if (!this.on()) { void this.tidy(machine); return undefined; }
     if (!await this.ensure(machine) || !this.on()) return undefined;
     this.holdTurn(threadId, botId, machine);
-    return this.options.ownerTurn(botId) ? egressCommand(this.script().path, this.direct) : undefined;
+    await this.reached(machine);
+    const owner = this.turns.has(threadId) && this.options.ownerTurn(botId);
+    if (owner) this.ownerTurns.add(threadId);
+    else this.ownerTurns.delete(threadId);
+    return owner ? egressCommand(this.script().path, this.direct) : undefined;
+  }
+
+  private settle(place: Place): void {
+    const after = place.after;
+    place.after = null;
+    const sent = after && this.counted.get(place.machine.key);
+    if (!after || !sent) return;
+    this.counted.delete(place.machine.key);
+    try { this.options.tally?.({ threadId: after.threadId, botId: after.botId, computer: place.machine.key, ...sent }); } catch {}
+  }
+
+  private riders(place: Place): string[] {
+    if (place.holders.size) return [...new Set(place.holders.values())];
+    return place.after ? [place.after.botId] : [];
+  }
+
+  private owned(place: Place, botId: string): boolean {
+    if (this.options.ownerTurn(botId)) return true;
+    return !place.holders.size && place.after?.botId === botId && Boolean(this.options.quiet?.(botId));
+  }
+
+  private async reached(machine: EgressMachine): Promise<void> {
+    const place = this.places.get(machine.key);
+    if (!place || !this.possible(place)) return;
+    const end = Date.now() + this.timing.reachMs;
+    while (this.places.get(machine.key) === place && place.holders.size && !place.retry && !place.retries) {
+      const left = end - Date.now();
+      if (left <= 0) break;
+      if (place.link?.ready) {
+        place.link.refresh();
+        if (await place.link.heard(left)) { place.unheard = false; return; }
+        break;
+      }
+      if (!place.link && !place.opening) break;
+      const waiting = place.changed;
+      await new Promise<void>(resolve => {
+        const done = () => { clearTimeout(timer); waiting.delete(done); resolve(); };
+        const timer = setTimeout(done, left);
+        timer.unref();
+        waiting.add(done);
+      });
+    }
+    if (place.unheard || !this.possible(place)) return;
+    place.unheard = true;
+    this.options.log?.(`${machine.key} did not confirm the Mac route in time; its steps may leave from later.dog Cloud until it does`);
+  }
+
+  private stir(place: Place): void {
+    for (const done of place.changed) done();
   }
 
   async forEngine(threadId: string, botId: string, machine: EgressMachine, launchEnv?: Record<string, string | undefined>): Promise<EngineEgress | null> {
@@ -682,34 +814,47 @@ export class ComputerEgress {
   }
 
   private possible(place: Place): boolean {
-    if (!this.on() || !place.holders.size) return false;
+    const riders = this.riders(place);
+    if (!this.on() || !riders.length) return false;
     const mac = this.options.tunnel.connected() ? this.options.tunnel.current() : null;
     if (!mac || this.options.macMode(mac.id) === "never") return false;
-    return [...new Set(place.holders.values())].every(botId => this.options.ownerTurn(botId));
+    return riders.every(botId => this.owned(place, botId));
   }
 
   private revoked(place: Place): boolean {
     if (!this.on()) return true;
     const mac = this.options.tunnel.connected() ? this.options.tunnel.current() : null;
     if (!mac || this.options.macMode(mac.id) === "never") return true;
-    return ![...new Set(place.holders.values())].every(botId => this.options.ownerTurn(botId));
+    return !this.riders(place).every(botId => this.owned(place, botId));
   }
 
   private decide(place: Place, host: string, port: number): Promise<Duplex | null> {
-    const bots = [...new Set(place.holders.values())];
-    if (!bots.length || !bots.every(botId => this.route(botId, host, port) === "mac")) return Promise.resolve(null);
+    return this.throughMac(place, host, port).then(answer => {
+      const direct = typeof answer === "string";
+      this.count(place, direct ? answer : "mac");
+      return direct ? null : answer;
+    });
+  }
+
+  private throughMac(place: Place, host: string, port: number): Promise<Duplex | DirectReason> {
+    const bots = this.riders(place);
+    if (!bots.length) return Promise.resolve("notOwner");
+    for (const botId of bots) {
+      const facts = { ...this.facts(botId, host, port), ownerTurn: this.owned(place, botId) };
+      if (egressRoute(facts) !== "mac") return Promise.resolve(directReason(facts));
+    }
     return new Promise(resolve => {
       let settled = false;
-      const timer = setTimeout(() => { settled = true; resolve(null); }, this.timing.routeMs);
+      const timer = setTimeout(() => { settled = true; resolve("failed"); }, this.timing.routeMs);
       timer.unref();
       this.options.tunnel.open(host, port).then(duplex => {
         clearTimeout(timer);
-        if (settled || (duplex && this.revoked(place))) { duplex?.destroy(); if (!settled) { settled = true; resolve(null); } return; }
+        if (settled || (duplex && this.revoked(place))) { duplex?.destroy(); if (!settled) { settled = true; resolve("failed"); } return; }
         settled = true;
-        resolve(duplex);
+        resolve(duplex ?? "failed");
       }, () => {
         clearTimeout(timer);
-        if (!settled) { settled = true; resolve(null); }
+        if (!settled) { settled = true; resolve("failed"); }
       });
     });
   }
@@ -721,14 +866,16 @@ export class ComputerEgress {
     const { path } = this.script();
     place.machine.stream().then(socket => {
       place.opening = false;
+      this.stir(place);
       if (this.places.get(place.machine.key) !== place || !place.holders.size) { try { socket.close(); } catch {} return; }
       place.link = new AttachLink(socket, `exec node ${shellQuote(path)} attach`, {
         decide: (host, port) => this.decide(place, host, port),
         possible: () => this.possible(place),
         revoked: () => this.revoked(place),
-        ready: () => { place.retries = 0; },
+        ready: () => { place.retries = 0; this.stir(place); },
         gone: link => {
           if (place.link === link) place.link = null;
+          this.stir(place);
           if (!this.on() || !this.options.tunnel.connected()) return;
           if (link.ready) this.connect(place);
           else this.retry(place);
@@ -737,6 +884,7 @@ export class ComputerEgress {
     }, () => {
       place.opening = false;
       this.retry(place);
+      this.stir(place);
     });
   }
 
@@ -753,12 +901,14 @@ export class ComputerEgress {
   }
 
   private drop(place: Place): void {
+    this.settle(place);
     if (place.linger) { clearTimeout(place.linger); place.linger = null; }
     if (place.retry) { clearTimeout(place.retry); place.retry = null; }
     place.holders.clear();
     if (this.places.get(place.machine.key) === place) this.places.delete(place.machine.key);
     place.link?.close();
     place.link = null;
+    this.stir(place);
   }
 }
 

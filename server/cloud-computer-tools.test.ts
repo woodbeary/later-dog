@@ -156,35 +156,51 @@ describe("a dog's commands while its web traffic may leave through the Mac", () 
     expect(command).toContain("curl https://shop.example.test/");
   });
 
-  it("asks for the proxy only for tools that reach the web", async () => {
+  it("sets up the Mac route for every tool call, and hands the proxy only to tools that run a web command", async () => {
+    const proxy = await proxyFor();
     const asked: string[] = [];
-    await call("screenshot", {}, async () => undefined, asked);
-    await call("click", { x: 1, y: 1 }, async () => undefined, asked);
-    await call("get_screen_size", {}, async () => undefined, asked);
-    expect(asked).toEqual([]);
+    await call("screenshot", {}, async () => proxy, asked);
+    await call("click", { x: 1, y: 1 }, async () => proxy, asked);
+    await call("get_screen_size", {}, async () => proxy, asked);
+    expect(asked).toEqual(["bx_23456789", "bx_23456789", "bx_23456789"]);
+    expect(JSON.stringify(calls)).not.toContain("laterdog_egress");
     for (const name of ["exec", "open_url", "run_actions", "page_open", "page_click", "page_read"]) expect(tools.EGRESS_TOOLS.has(name)).toBe(true);
     for (const name of ["screenshot", "click", "type", "key", "scroll", "get_screen_size", "fill_secure_field"]) expect(tools.EGRESS_TOOLS.has(name)).toBe(false);
   });
 
-  it("leaves the box screen's browser alone and still points the box's commands at the proxy", async () => {
-    expect(tools.usesEgressProxy("exec", true)).toBe(true);
-    expect(tools.usesEgressProxy("exec", false)).toBe(true);
-    expect(tools.usesEgressProxy("page_open", false)).toBe(true);
-    expect(tools.usesEgressProxy("open_url", false)).toBe(true);
-    for (const name of ["page_open", "page_read", "open_url", "run_actions"]) expect(tools.usesEgressProxy(name, true)).toBe(false);
-    expect(tools.usesEgressProxy("screenshot", false)).toBe(false);
+  it("sets up the Mac route before a sign-in is typed into the page", async () => {
+    const asked: Array<[string, boolean]> = [];
+    const order: string[] = [];
+    const answered = await tools.cloudComputerRpc({ method: "tools/call", params: { name: "fill_secure_field", arguments: { form_id: "0d2f3c9e-5b1a-4c7d-8e6f-1a2b3c4d5e6f", field_id: "password", x: 10, y: 10 } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {},
+      secureForms: { field: () => { order.push("typed"); return { ok: false, text: "That form is no longer open." }; } } as never,
+      egress: async (boxId: string, onBoxScreen: boolean) => { asked.push([boxId, onBoxScreen]); order.push("route"); return undefined; },
+    }) as { isError?: boolean };
+    expect(asked).toEqual([["bx_23456789", false]]);
+    expect(order).toEqual(["route", "typed"]);
+    expect(answered.isError).toBe(true);
+  });
+
+  it("sets up the Mac route for the box screen's browser, and still points only the box's commands at the proxy", async () => {
+    expect(tools.exportsEgressProxy("exec", true)).toBe(true);
+    expect(tools.exportsEgressProxy("exec", false)).toBe(true);
+    expect(tools.exportsEgressProxy("page_open", false)).toBe(true);
+    expect(tools.exportsEgressProxy("open_url", false)).toBe(true);
+    for (const name of ["page_open", "page_read", "open_url", "run_actions"]) expect(tools.exportsEgressProxy(name, true)).toBe(false);
+    expect(tools.exportsEgressProxy("screenshot", false)).toBe(false);
     const proxy = await proxyFor();
-    const asked: string[] = [];
+    const asked: Array<[string, boolean]> = [];
     const ran: string[] = [];
     const screen = async (command: string) => { ran.push(command); return { ok: true, exitCode: 0, stdout: "", stderr: "" }; };
     const onBox = (name: string, args: Record<string, unknown>) => tools.cloudComputerRpc({ method: "tools/call", params: { name, arguments: args } }, {
       cfg, boxId: () => undefined, signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {},
-      screen, screenCommands: true, egress: async (boxId: string) => { asked.push(boxId); return proxy; },
+      screen, screenCommands: true, egress: async (boxId: string, onBoxScreen: boolean) => { asked.push([boxId, onBoxScreen]); return proxy; },
     });
     await onBox("open_url", { url: "https://shop.example.test/" });
-    expect(asked).toEqual([]);
+    expect(asked).toEqual([["personal-box", true]]);
+    expect(ran.every(command => !command.includes("laterdog_egress"))).toBe(true);
     await onBox("exec", { command: "curl https://shop.example.test/" });
-    expect(asked).toEqual(["personal-box"]);
+    expect(asked).toEqual([["personal-box", true], ["personal-box", true]]);
     expect(ran.at(-1)?.startsWith(`${proxy.ready}\n${proxy.exports}\n`)).toBe(true);
     expect(calls).toHaveLength(0);
   });

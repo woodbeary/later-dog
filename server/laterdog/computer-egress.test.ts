@@ -11,9 +11,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isolatedRemoteCommand } from "../boat.ts";
 import {
   ComputerEgress, EGRESS_POLICY_FILE, EGRESS_SCRIPT_DIR, egressMachineWhenUsed, egressPacScript, egressPolicy, egressRoute, ensureCommand, installCommand,
-  MAX_UNSENT, tidyCommand, type EgressMachine, type EgressTunnel, type MacMode, type RouteFacts,
+  MAX_UNSENT, tidyCommand, type EgressMachine, type EgressTally, type EgressTunnel, type MacMode, type RouteFacts,
 } from "./computer-egress.ts";
-import { byteFrame, creditFrame, EGRESS_PROTOCOL, encodeFrame, Frame, FrameReader, openFrame, Route, STREAM_WINDOW, type EgressFrame } from "./egress-frames.ts";
+import { AttachState, byteFrame, creditFrame, EGRESS_PROTOCOL, encodeFrame, Frame, FrameReader, openFrame, Route, STREAM_WINDOW, type EgressFrame } from "./egress-frames.ts";
 import { directHost, egressCommand, egressProxyEnv, EGRESS_PROXY_URL, withEgressExports } from "./egress-command.ts";
 import { runAttach, startDaemon, type Daemon } from "./egress-local.ts";
 
@@ -109,7 +109,7 @@ describe("what tools are pointed at", () => {
 
 interface Ran { command: string; timeoutMs: number }
 
-function fakeMachine(key: string, personalBox: boolean, answer: (command: string) => number = () => 0) {
+function fakeMachine(key: string, personalBox: boolean, answer: (command: string) => number = () => 0, says: (command: string) => string = () => "") {
   const ran: Ran[] = [];
   const written: Array<{ path: string; bytes: Uint8Array }> = [];
   const streams: FakeStream[] = [];
@@ -117,7 +117,7 @@ function fakeMachine(key: string, personalBox: boolean, answer: (command: string
   const machine: EgressMachine = {
     key, personalBox,
     box: {
-      async exec(command, timeoutMs) { ran.push({ command, timeoutMs }); return { exitCode: answer(command), stdout: "", stderr: "" }; },
+      async exec(command, timeoutMs) { ran.push({ command, timeoutMs }); return { exitCode: answer(command), stdout: says(command), stderr: "" }; },
       async write(path, bytes) { written.push({ path, bytes }); },
     },
     async stream() {
@@ -166,11 +166,12 @@ interface World {
   connected: boolean;
   mode: MacMode;
   owner: boolean;
+  busy?: boolean;
   live: Set<string>;
   opened: Array<{ host: string; port: number }>;
 }
 
-function egress(world: World, tunnelTarget: number | (() => Duplex | Promise<Duplex>) = 0, timing = {}) {
+function egress(world: World, tunnelTarget: number | (() => Duplex | Promise<Duplex>) = 0, timing = {}, heard: { lines?: string[]; tallies?: EgressTally[] } = {}) {
   const tunnel: EgressTunnel = {
     connected: () => world.connected,
     current: () => world.connected ? { id: "mac-1", name: "Studio" } : null,
@@ -190,10 +191,13 @@ function egress(world: World, tunnelTarget: number | (() => Duplex | Promise<Dup
     macMode: () => world.mode,
     ownerTurn: () => world.owner,
     turnLive: threadId => world.live.has(threadId),
+    quiet: () => !world.busy,
     script: () => Buffer.from("egress script"),
     record: join(dir, "computer-egress.json"),
     directHosts: ["home.example.test"],
-    timing: { lingerMs: 40, sweepMs: 20, ensureMs: 60_000, pingMs: 60_000, routeMs: 2_000, retryMs: [10], ...timing },
+    timing: { lingerMs: 40, sweepMs: 20, ensureMs: 60_000, pingMs: 60_000, routeMs: 2_000, reachMs: 400, retryMs: [10], ...timing },
+    log: line => heard.lines?.push(line),
+    tally: turn => heard.tallies?.push(turn),
   });
   cleanups.push(() => relay.close());
   return relay;
@@ -217,9 +221,9 @@ describe("making sure the daemon runs", () => {
     expect(fake.written[0].path).toMatch(new RegExp(`^${EGRESS_SCRIPT_DIR}/install-[0-9a-f-]+\\.tmp$`));
     expect(Buffer.from(fake.written[0].bytes).toString()).toBe("egress script");
     const commands = fake.ran.map(run => run.command);
-    expect(commands[0]).toBe(ensureCommand(path, sha, true));
+    expect(commands[0]).toBe(ensureCommand(path, sha));
     expect(commands.find(command => command.includes("mv -f"))).toContain(`test "$(sha256sum '${fake.written[0].path}' | cut -d' ' -f1)" = '${sha}'`);
-    expect(commands.at(-1)).toBe(ensureCommand(path, sha, true));
+    expect(commands.at(-1)).toBe(ensureCommand(path, sha));
     expect(commands.at(-1)).toContain(`sudo -n install -D -m 644 /dev/stdin '${EGRESS_POLICY_FILE}'`);
     expect(commands.at(-1)).toContain("setsid -f nohup node");
     expect(await relay.ensure(fake.machine)).toBe(true);
@@ -227,23 +231,37 @@ describe("making sure the daemon runs", () => {
     expect(JSON.parse(readFileSync(join(dir, "computer-egress.json"), "utf8"))).toEqual({ version: 1, computers: ["cmp_own"] });
   });
 
-  it("skips the browser policy and sudo on the personal box", async () => {
+  it("writes the browser policy on the personal box too, where sudo is the dog itself", async () => {
     const fake = fakeMachine("cmp_box1", true);
     const relay = egress(world());
     expect(await relay.ensure(fake.machine)).toBe(true);
     expect(fake.ran).toHaveLength(1);
-    expect(fake.ran[0].command).not.toContain("sudo");
-    expect(fake.ran[0].command).not.toContain(EGRESS_POLICY_FILE);
+    expect(fake.ran[0].command).toBe(ensureCommand(relay.script().path, relay.script().sha));
+    expect(fake.ran[0].command).toContain(`sudo -n install -D -m 644 /dev/stdin '${EGRESS_POLICY_FILE}'`);
     expect(fake.ran[0].command).toContain("setsid -f nohup node");
   });
 
+  it("says once that a computer kept its browser settings, and again only after it took them in between", async () => {
+    let writable = false;
+    const lines: string[] = [];
+    const fake = fakeMachine("cmp_box1", true, () => 0, command => command.includes(EGRESS_POLICY_FILE) && !writable ? "policy-unwritten\n" : "");
+    const relay = egress(world(), 0, {}, { lines });
+    for (let asked = 0; asked < 3; asked += 1) expect(await relay.ensure(fake.machine, true)).toBe(true);
+    expect(lines).toEqual(["cmp_box1 kept its browser settings; only commands use the Mac"]);
+    writable = true;
+    await relay.ensure(fake.machine, true);
+    writable = false;
+    await relay.ensure(fake.machine, true);
+    expect(lines).toHaveLength(2);
+  });
+
   it("finds a running daemon by its own command line, never by the shell that asks", () => {
-    const command = ensureCommand(`${EGRESS_SCRIPT_DIR}/0123456789abcdef.js`, "f".repeat(64), false);
+    const command = ensureCommand(`${EGRESS_SCRIPT_DIR}/0123456789abcdef.js`, "f".repeat(64));
     expect(command).toContain(`pgrep -u "$(id -u)" -f '^[^ ]*node [^ ]*/egress/0123456789abcdef\\.js daemon$'`);
   });
 
   it("lets an older daemon give up the port before starting the new one", () => {
-    const lines = ensureCommand(`${EGRESS_SCRIPT_DIR}/0123456789abcdef.js`, "f".repeat(64), false).split("\n");
+    const lines = ensureCommand(`${EGRESS_SCRIPT_DIR}/0123456789abcdef.js`, "f".repeat(64)).split("\n");
     const stopped = lines.findIndex(line => line.includes("pkill"));
     const started = lines.findIndex(line => line.includes("setsid -f nohup node"));
     expect(stopped).toBeGreaterThan(-1);
@@ -255,7 +273,7 @@ describe("making sure the daemon runs", () => {
     const path = `${EGRESS_SCRIPT_DIR}/0123456789abcdef.js`;
     const proxy = egressCommand(path, ["home.example.test"]);
     for (const script of [
-      ensureCommand(path, "f".repeat(64), true), ensureCommand(path, "f".repeat(64), false), tidyCommand(),
+      ensureCommand(path, "f".repeat(64)), tidyCommand(),
       installCommand(`${EGRESS_SCRIPT_DIR}/install-1.tmp`, path, "f".repeat(64)), withEgressExports("curl -s https://shop.example.test/", proxy),
       isolatedRemoteCommand("curl -s https://shop.example.test/", proxy),
     ]) {
@@ -316,7 +334,8 @@ describe("making sure the daemon runs", () => {
     expect(fake.ran.at(-1)?.command).toBe(tidyCommand());
     expect(tidyCommand()).toBe(`sudo -n rm -f '${EGRESS_POLICY_FILE}'`);
     expect(tidyCommand()).not.toContain("kill");
-    expect(box.ran).toHaveLength(boxRuns);
+    expect(box.ran).toHaveLength(boxRuns + 1);
+    expect(box.ran.at(-1)?.command).toBe(tidyCommand());
     const after = fake.ran.length;
     await relay.tidy(fake.machine);
     expect(fake.ran).toHaveLength(after);
@@ -384,6 +403,34 @@ describe("holding the attach stream for a turn", () => {
     const seen = await through(daemon.port, "shop.example.test:443", "hello");
     expect(seen).toContain("echo:hello");
     expect(state.opened).toEqual([{ host: "shop.example.test", port: 443 }]);
+  });
+
+  it("counts what a turn sent through the Mac and what it sent direct, and reports it when the turn ends", async () => {
+    const target = await echoServer();
+    const { daemon, socket } = await computerDaemon();
+    const state = world();
+    const tallies: EgressTally[] = [];
+    const relay = egress(state, target, {}, { tallies });
+    const fake = fakeMachine("cmp_box1", true);
+    fake.useDaemon(socket);
+    await relay.forTool("t1", "dog-1", fake.machine);
+    await expect.poll(() => daemon.attached()).toBe(true);
+    expect(await through(daemon.port, "shop.example.test:443", "one")).toContain("echo:one");
+    expect(await through(daemon.port, "shop.example.test:443", "two")).toContain("echo:two");
+    await through(daemon.port, "home.example.test:443", "three").catch(() => "");
+    expect(tallies).toEqual([]);
+    relay.endTurn("t1");
+    expect(tallies).toEqual([{ threadId: "t1", botId: "dog-1", computer: "cmp_box1", mac: 2, direct: 1, rule: 1, noMac: 0, notOwner: 0, failed: 0 }]);
+    relay.endTurn("t1");
+    expect(tallies).toHaveLength(1);
+  });
+
+  it("reports nothing for a turn that sent nothing", async () => {
+    const tallies: EgressTally[] = [];
+    const relay = egress(world(), 0, {}, { tallies });
+    await relay.forTool("t1", "dog-1", fakeMachine("cmp_own", false).machine);
+    relay.endTurn("t1");
+    expect(tallies).toEqual([]);
   });
 
   it("closes a connection the Mac refused instead of going direct", async () => {
@@ -542,17 +589,25 @@ class ScriptedStream extends EventEmitter {
   bufferedAmount = 0;
   readonly sent: Array<{ channel: string; data?: string }> = [];
   readonly toDaemon: EgressFrame[] = [];
+  answers = true;
   private readonly reader = new FrameReader();
   send(text: string) {
     const frame = JSON.parse(text) as { channel: string; data?: string };
     this.sent.push(frame);
-    if (frame.channel === "stdin" && frame.data) this.toDaemon.push(...this.reader.push(Buffer.from(frame.data, "base64")));
+    if (frame.channel !== "stdin" || !frame.data) return;
+    const frames = this.reader.push(Buffer.from(frame.data, "base64"));
+    this.toDaemon.push(...frames);
+    if (!this.answers) return;
+    for (const each of frames) if (each.type === Frame.ping && each.id) queueMicrotask(() => this.say(encodeFrame(Frame.pong, each.id, each.payload)));
   }
   say(...frames: Buffer[]) {
     this.emit("message", Buffer.from(JSON.stringify({ channel: "stdout", data: Buffer.concat(frames).toString("base64") })));
   }
   routeOf(id: number) {
     return this.toDaemon.find(frame => frame.type === Frame.route && frame.id === id)?.payload[0];
+  }
+  states() {
+    return this.toDaemon.filter(frame => frame.type === Frame.state).map(frame => frame.payload[0]);
   }
   closed(id: number) {
     return this.toDaemon.some(frame => frame.type === Frame.close && frame.id === id);
@@ -566,17 +621,129 @@ class ScriptedStream extends EventEmitter {
 
 async function scriptedAttach(relay: ComputerEgress) {
   const streams: ScriptedStream[] = [];
-  const machine: EgressMachine = {
+  const machine = scriptedMachine(streams);
+  const ready = relay.forTool("t1", "dog-1", machine);
+  await expect.poll(() => streams.length).toBe(1);
+  const stream = streams[0];
+  stream.say(byteFrame(Frame.hello, 0, EGRESS_PROTOCOL));
+  await ready;
+  return { stream, streams, machine };
+}
+
+function scriptedMachine(streams: ScriptedStream[]): EgressMachine {
+  return {
     key: "cmp_own", personalBox: false,
     box: { async exec() { return { exitCode: 0, stdout: "", stderr: "" }; }, async write() {} },
     async stream() { const stream = new ScriptedStream(); streams.push(stream); return stream as unknown as WebSocket; },
   };
-  await relay.forTool("t1", "dog-1", machine);
-  await expect.poll(() => streams.length).toBe(1);
-  const stream = streams[0];
-  stream.say(byteFrame(Frame.hello, 0, EGRESS_PROTOCOL));
-  return { stream, streams };
 }
+
+describe("a turn that starts while the last turn's link is still open", () => {
+  it("tells the computer at once that the Mac may be used again, without waiting for the next sweep", async () => {
+    const state = world();
+    const relay = egress(state, 0, { lingerMs: 60_000, sweepMs: 60_000 });
+    const { stream, streams, machine } = await scriptedAttach(relay);
+    await expect.poll(() => stream.states()).toEqual([AttachState.ask]);
+    Object.assign(state, { owner: false, busy: true });
+    relay.endTurn("t1");
+    await expect.poll(() => stream.states()).toEqual([AttachState.ask, AttachState.direct]);
+    Object.assign(state, { owner: true, busy: false });
+    await relay.forTool("t1", "dog-1", machine);
+    expect(stream.states()).toEqual([AttachState.ask, AttachState.direct, AttachState.ask]);
+    expect(streams).toHaveLength(1);
+  });
+});
+
+describe("the half minute after a turn ends", () => {
+  async function ended(change: Partial<World>, after: Partial<World>) {
+    const target = await echoServer();
+    const { daemon, socket } = await computerDaemon();
+    const state = world(change);
+    const tallies: EgressTally[] = [];
+    const relay = egress(state, target, { lingerMs: 700, sweepMs: 60_000 }, { tallies });
+    const fake = fakeMachine("cmp_own", false);
+    fake.useDaemon(socket);
+    await relay.forTool("t1", "dog-1", fake.machine);
+    await expect.poll(() => daemon.attached()).toBe(true);
+    Object.assign(state, after);
+    relay.endTurn("t1");
+    relay.refresh();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const seen = await through(daemon.port, "shop.example.test:443", "late");
+    return { seen, state, tallies, relay };
+  }
+
+  it("still sends a page the owner's turn opened through the Mac, and reports it against that turn", async () => {
+    const { seen, state, tallies, relay } = await ended({}, { owner: false });
+    expect(seen).toContain("echo:late");
+    expect(state.opened).toEqual([{ host: "shop.example.test", port: 443 }]);
+    expect(tallies).toEqual([]);
+    await expect.poll(() => relay.holding(), { timeout: 3_000 }).toEqual([]);
+    expect(tallies).toEqual([{ threadId: "t1", botId: "dog-1", computer: "cmp_own", mac: 1, direct: 0, noMac: 0, notOwner: 0, rule: 0, failed: 0 }]);
+  });
+
+  it("sends it from later.dog Cloud once another turn runs on that dog that is not the owner's", async () => {
+    const { seen, state } = await ended({}, { owner: false, busy: true });
+    expect(seen).not.toContain("echo:late");
+    expect(state.opened).toEqual([]);
+  });
+
+  it("sends it from later.dog Cloud after a turn that was not the owner's", async () => {
+    const { seen, state } = await ended({ owner: false }, {});
+    expect(seen).not.toContain("echo:late");
+    expect(state.opened).toEqual([]);
+  });
+});
+
+describe("a step that needs the Mac route", () => {
+  it("waits until the computer has answered that it heard the route, then runs", async () => {
+    const lines: string[] = [];
+    const relay = egress(world(), 0, { reachMs: 5_000 }, { lines });
+    const streams: ScriptedStream[] = [];
+    const machine = scriptedMachine(streams);
+    let ran = false;
+    const step = relay.forTool("t1", "dog-1", machine).then(() => { ran = true; });
+    await expect.poll(() => streams.length).toBe(1);
+    streams[0].answers = false;
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(ran).toBe(false);
+    streams[0].say(byteFrame(Frame.hello, 0, EGRESS_PROTOCOL));
+    await expect.poll(() => streams[0].toDaemon.filter(frame => frame.type === Frame.ping && frame.id).length).toBe(1);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(ran).toBe(false);
+    const asked = streams[0].toDaemon.find(frame => frame.type === Frame.ping && frame.id)!;
+    expect(streams[0].toDaemon.findIndex(frame => frame.type === Frame.state)).toBeLessThan(streams[0].toDaemon.indexOf(asked));
+    streams[0].say(encodeFrame(Frame.pong, asked.id, asked.payload));
+    await step;
+    expect(ran).toBe(true);
+    const pings = streams[0].toDaemon.filter(frame => frame.type === Frame.ping && frame.id).length;
+    await relay.forTool("t1", "dog-1", machine);
+    expect(streams[0].toDaemon.filter(frame => frame.type === Frame.ping && frame.id)).toHaveLength(pings);
+    expect(lines).toEqual([]);
+  });
+
+  it("runs after a bounded wait when the computer never answers, and says so once", async () => {
+    const lines: string[] = [];
+    const relay = egress(world(), 0, { reachMs: 80 }, { lines });
+    const streams: ScriptedStream[] = [];
+    const machine = scriptedMachine(streams);
+    const started = Date.now();
+    await relay.forTool("t1", "dog-1", machine);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(70);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    await relay.forTool("t1", "dog-1", machine);
+    expect(lines).toEqual(["cmp_own did not confirm the Mac route in time; its steps may leave from later.dog Cloud until it does"]);
+  });
+
+  it("does not wait for a guest's turn, a Mac that is away or the setting off", async () => {
+    for (const change of [{ owner: false }, { connected: false }, { on: false }]) {
+      const relay = egress(world(change), 0, { reachMs: 5_000 });
+      const started = Date.now();
+      await relay.forTool("t1", "dog-1", scriptedMachine([]));
+      expect(Date.now() - started).toBeLessThan(1_000);
+    }
+  });
+});
 
 async function throughMac(stream: ScriptedStream, id: number) {
   stream.say(openFrame(id, "shop.example.test", 443));

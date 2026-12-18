@@ -32,7 +32,7 @@
       "class_name": "PersonalBox",
       "scheduling_policy": "durable_object",
       "images": {
-        "box": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-box@sha256:ee323fbab02e8c5b32a10154165fc0e38b919899bfb1056d7b0c583d7c3b5852" }
+        "box": { "image": "registry.cloudflare.com/da1336ec3e3f7d9a4971022ae074c5d7/laterdog-computers-box@sha256:eeef42c6390659e0f7c7b08fdd5b9fc17adbef58cde41f30cb65a8f1981c633c" }
       },
       "observability": { "enabled": true }
     }

@@ -157,6 +157,18 @@ describe("a dog's machine on the personal box", () => {
     expect(agent).toContain("masquerade");
   });
 
+  it("gives each dog's browser its own settings folder, holding the shared settings and writable by that dog alone", () => {
+    const script = homeScript(DOG1);
+    expect(script).toContain("install -d -o 30001 -g 30001 -m 755 '/var/lib/laterdog/dogs/dog-1/browser-policies'");
+    expect(script).toContain("[ ! -f /etc/chromium/policies/managed/laterdog.json ] || install -o 0 -g 0 -m 644 /etc/chromium/policies/managed/laterdog.json '/var/lib/laterdog/dogs/dog-1/browser-policies/laterdog.json'");
+    expect(homeScript(DOG2)).toContain("install -d -o 30002 -g 30002 -m 755 '/var/lib/laterdog/dogs/dog-2/browser-policies'");
+    const enter = readContainerFile("../container/enter-dog");
+    const bound = 'if [ -d "$1/browser-policies" ]; then mount --bind "$1/browser-policies" /etc/chromium/policies/managed; fi';
+    expect(enter).toContain(bound);
+    expect(enter.indexOf("unshare --mount --propagation private")).toBeLessThan(enter.indexOf(bound));
+    expect(enter.indexOf(bound)).toBeLessThan(enter.indexOf("setpriv"));
+  });
+
   it("installs a dog's packages into its own home through sudo or apt, never as root", () => {
     const sudo = readContainerFile("../container/dog-sudo");
     expect(sudo).toContain('apt | apt-get) tool=${1##*/}; shift; exec /usr/local/lib/laterdog/dog-apt "$tool" "$@"');

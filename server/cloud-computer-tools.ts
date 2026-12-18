@@ -21,7 +21,7 @@ export type { RemoteExec };
 
 const PAGE_TRACKED_TOOLS: ReadonlySet<string> = new Set(["page_open", "page_click", "page_press", "page_back"]);
 export const EGRESS_TOOLS: ReadonlySet<string> = new Set(["exec", "open_url", "run_actions", ...PAGE_TOOL_NAMES]);
-export const usesEgressProxy = (tool: string, onBoxScreen: boolean): boolean => EGRESS_TOOLS.has(tool) && (tool === "exec" || !onBoxScreen);
+export const exportsEgressProxy = (tool: string, onBoxScreen: boolean): boolean => EGRESS_TOOLS.has(tool) && (tool === "exec" || !onBoxScreen);
 
 const coordinate = { type: "integer", minimum: 0, maximum: 32767 };
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []) =>
@@ -236,7 +236,7 @@ export async function cloudComputerRpc(
     screenCommands?: boolean;
     screenGate?(): Promise<{ held: boolean; blockedReason?: string }>;
     leftRunning?(found: LeftRunning): void;
-    egress?(boxId: string): Promise<EgressCommand | undefined>;
+    egress?(boxId: string, onBoxScreen: boolean): Promise<EgressCommand | undefined>;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   if (request?.method === "tools/list") {
@@ -280,6 +280,8 @@ export async function cloudComputerRpc(
   if (control.held) return { isError: true, content: [{ type: "text", text: control.blockedReason || CONTROL_REFUSAL_PLAIN }] };
   const boxId = deps.boxId() ?? (onScreen ? "personal-box" : undefined);
   if (!boxId) return { isError: true, content: [{ type: "text", text: CLOUD_COMPUTER_NOT_READY }] };
+  const route = deps.egress ? await deps.egress(boxId, Boolean(onScreen)).catch(() => undefined) : undefined;
+  if (deps.egress) deps.assertActive();
   if (params.name === "fill_secure_field") {
     if (!deps.secureForms) return { isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] };
     const filled = await fillSecureField(args as Record<string, unknown>, deps.secureForms, (command) =>
@@ -298,8 +300,7 @@ export async function cloudComputerRpc(
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
   try {
     if (folder) deps.assertActive();
-    const proxy = deps.egress && usesEgressProxy(params.name as string, Boolean(onScreen)) ? await deps.egress(boxId).catch(() => undefined) : undefined;
-    if (proxy) deps.assertActive();
+    const proxy = exportsEgressProxy(params.name as string, Boolean(onScreen)) ? route : undefined;
     const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
       deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy);
     deps.assertActive();
