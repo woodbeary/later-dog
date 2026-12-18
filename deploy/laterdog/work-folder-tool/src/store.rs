@@ -1,3 +1,4 @@
+use crate::batch;
 use crate::json::{self, Json, Obj};
 use crate::shared::*;
 use crate::util::*;
@@ -118,6 +119,7 @@ pub struct Net {
     renewed: Renewed,
     pub progress: Arc<Progress>,
     route_missing: AtomicBool,
+    batch_off: AtomicBool,
     pub cache: Mutex<HashMap<String, String>>,
 }
 
@@ -171,6 +173,7 @@ impl Net {
             renewed,
             progress,
             route_missing: AtomicBool::new(false),
+            batch_off: AtomicBool::new(false),
             cache: Mutex::new(HashMap::new()),
         }))
     }
@@ -321,15 +324,24 @@ impl Net {
         if let Some(t) = self.cache.lock().unwrap().get(hash) {
             return Ok(t.clone());
         }
-        let bytes = self.read("manifests", hash)?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let page = json::parse(&text).map_err(failure)?;
-        let v1 = page.as_obj().is_some_and(|o| matches!(o.borrow().get("v"), Some(Json::Num(n)) if n == 1.0));
-        if !v1 {
-            return fail("Invalid working folder object version");
-        }
+        let text = page_of(&self.read("manifests", hash)?)?;
         self.cache.lock().unwrap().insert(hash.to_string(), text.clone());
         Ok(text)
+    }
+
+    pub fn warm_pages(&self, hashes: &[String]) {
+        let wanted: Vec<String> = {
+            let cache = self.cache.lock().unwrap();
+            hashes.iter().filter(|h| valid_hash(h) && !cache.contains_key(*h)).cloned().collect()
+        };
+        if wanted.len() < 2 {
+            return;
+        }
+        for (hash, bytes) in batch::get_batch(self, "manifests", &wanted) {
+            if let Ok(text) = page_of(&bytes) {
+                self.cache.lock().unwrap().insert(hash, text);
+            }
+        }
     }
 
     pub fn chunk_leaves(&self, hash: &str, depth: usize, each: &mut dyn FnMut(&str) -> R<()>) -> R<()> {
@@ -416,30 +428,51 @@ impl Net {
     }
 
     pub fn chunk_pages(&self, hashes: &[String]) -> R<String> {
-        let mut levels: Vec<Vec<(String, String)>> = Vec::new();
-        let root = manifest_pages(
-            &Items::Chunks(hashes),
-            &mut |depth: usize, text: String| {
-                let hash = sha256_hex(text.as_bytes());
-                while levels.len() <= depth {
-                    levels.push(Vec::new());
-                }
-                levels[depth].push((hash.clone(), text));
-                hash
-            },
-        );
+        let (root, levels) = chunk_page_texts(hashes);
         for level in levels {
             self.put_pages(level)?;
         }
         Ok(root)
     }
 
+    pub fn batch_off(&self) -> bool {
+        self.batch_off.load(Ordering::SeqCst)
+    }
+    pub fn set_batch_off(&self) {
+        self.batch_off.store(true, Ordering::SeqCst);
+    }
     pub fn route_missing(&self) -> bool {
         self.route_missing.load(Ordering::SeqCst)
     }
     pub fn set_route_missing(&self) {
         self.route_missing.store(true, Ordering::SeqCst);
     }
+}
+
+fn page_of(bytes: &[u8]) -> R<String> {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    let page = json::parse(&text).map_err(failure)?;
+    let v1 = page.as_obj().is_some_and(|o| matches!(o.borrow().get("v"), Some(Json::Num(n)) if n == 1.0));
+    if !v1 {
+        return fail("Invalid working folder object version");
+    }
+    Ok(text)
+}
+
+pub fn chunk_page_texts(hashes: &[String]) -> (String, Vec<Vec<(String, String)>>) {
+    let mut levels: Vec<Vec<(String, String)>> = Vec::new();
+    let root = manifest_pages(
+        &Items::Chunks(hashes),
+        &mut |depth: usize, text: String| {
+            let hash = sha256_hex(text.as_bytes());
+            while levels.len() <= depth {
+                levels.push(Vec::new());
+            }
+            levels[depth].push((hash.clone(), text));
+            hash
+        },
+    );
+    (root, levels)
 }
 
 pub enum Items<'a> {
@@ -571,6 +604,7 @@ impl Store {
         if kind.as_deref() == Some("pages") && get("of").and_then(|v| v.as_str().map(|s| s == "entries")).unwrap_or(false) {
             if let Some(children) = get("children").and_then(|v| v.as_arr().cloned()) {
                 if !children.is_empty() && children.len() <= PAGE_SIZE && children.iter().all(|h| matches!(h, Json::Str(s) if valid_hash(s))) {
+                    self.net.warm_pages(&children.iter().map(|c| c.as_str().unwrap().to_string()).collect::<Vec<_>>());
                     for c in children.iter() {
                         self.entry_leaves(c.as_str().unwrap(), depth + 1, each)?;
                     }

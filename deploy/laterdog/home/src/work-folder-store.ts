@@ -338,27 +338,66 @@ async function publish(scope: Scope, request: Request): Promise<Response> {
   return commit(reading, new Request(request.url, { method: "POST", body: JSON.stringify({ parent: body.parent, manifest: body.manifest }) }));
 }
 
-async function migrateBatch(scope: Scope, request: Request): Promise<Response> {
-  const batch = parse(await payload(request, WORK_FOLDER_BLOB_BYTES));
-  if (!exact(batch, ["op", "objects"]) || !(batch.op === "verify" || batch.op === "put") || !Array.isArray(batch.objects) || !batch.objects.length || batch.objects.length > 64) return invalid("Invalid migration batch");
-  const items = batch.objects;
-  for (let offset = 0; offset < items.length; offset += 4) {
-    await Promise.all(items.slice(offset, offset + 4).map(async item => {
-      if (!record(item) || !(item.kind === "blobs" || item.kind === "manifests") || !validHash(item.sha256)) return invalid("Invalid migration item");
-      if (batch.op === "verify") {
-        if (!exact(item, ["kind", "sha256"])) return invalid("Invalid verification item");
-        const row = await scope.bucket.get(scope.prefix + item.kind + "/" + item.sha256);
-        if (!row) throw new FolderError(404, "Missing verification object");
-        if (await sha256Stream(row.body) !== item.sha256) throw new FolderError(422, "Stored work object checksum differs");
-      } else {
-        if (!exact(item, ["kind", "sha256", "base64"]) || typeof item.base64 !== "string") return invalid("Invalid migration content");
-        let bytes: Uint8Array;
-        try { bytes = Uint8Array.from(atob(item.base64), c => c.charCodeAt(0)); }
-        catch { return invalid("Invalid migration encoding"); }
-        await storeObject(scope, item.kind, item.sha256, bytes);
-      }
-    }));
+const BATCH_OBJECTS = 64;
+const BATCH_READ_BYTES = 4 * 1024 * 1024;
+const BATCH_READ_OBJECT_BYTES = 1024 * 1024;
+
+type BatchItem = { kind: "blobs" | "manifests"; sha256: string; base64?: string };
+
+function batchItem(item: unknown, keys: string[]): BatchItem {
+  if (!record(item) || !(item.kind === "blobs" || item.kind === "manifests") || !validHash(item.sha256) || !exact(item, keys)) return invalid("Invalid batch item");
+  if (keys.includes("base64") && typeof item.base64 !== "string") return invalid("Invalid batch content");
+  return item as BatchItem;
+}
+
+async function inGroups<T>(items: T[], size: number, each: (item: T) => Promise<void>): Promise<void> {
+  for (let offset = 0; offset < items.length; offset += size) await Promise.all(items.slice(offset, offset + size).map(each));
+}
+
+const base64Of = (bytes: Uint8Array): string => {
+  let text = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) text += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(text);
+};
+
+async function readBatch(scope: Scope, items: BatchItem[]): Promise<Response> {
+  let budget = BATCH_READ_BYTES;
+  const objects: Record<string, unknown>[] = [];
+  for (let offset = 0; offset < items.length; offset += 8) {
+    const rows = await Promise.all(items.slice(offset, offset + 8).map(item => scope.bucket.get(scope.prefix + item.kind + "/" + item.sha256)));
+    for (const [index, row] of rows.entries()) {
+      const { kind, sha256 } = items[offset + index]!;
+      if (!row) { objects.push({ kind, sha256, missing: true }); continue; }
+      if (row.size > BATCH_READ_OBJECT_BYTES || row.size > budget) { await row.body.cancel(); objects.push({ kind, sha256, skipped: true }); continue; }
+      budget -= row.size;
+      objects.push({ kind, sha256, base64: base64Of(new Uint8Array(await new Response(row.body).arrayBuffer())) });
+    }
   }
+  return json({ objects });
+}
+
+async function objectBatch(scope: Scope, request: Request, owner: boolean): Promise<Response> {
+  const batch = parse(await payload(request, WORK_FOLDER_BLOB_BYTES));
+  if (!exact(batch, ["op", "objects"]) || !(batch.op === "verify" || batch.op === "put" || batch.op === "get") || !Array.isArray(batch.objects) || !batch.objects.length || batch.objects.length > BATCH_OBJECTS) return invalid("Invalid object batch");
+  if (batch.op === "verify" && !owner) return json({ error: "forbidden" }, 403);
+  const items = batch.objects.map(item => batchItem(item, batch.op === "put" ? ["kind", "sha256", "base64"] : ["kind", "sha256"]));
+  if (batch.op === "get") return readBatch(scope, items);
+  if (batch.op === "verify") {
+    await inGroups(items, 4, async item => {
+      const row = await scope.bucket.get(scope.prefix + item.kind + "/" + item.sha256);
+      if (!row) throw new FolderError(404, "Missing verification object");
+      if (await sha256Stream(row.body) !== item.sha256) throw new FolderError(422, "Stored work object checksum differs");
+    });
+    return json({ verified: items.map(i => i.sha256) });
+  }
+  const store = async (item: BatchItem) => {
+    let bytes: Uint8Array;
+    try { bytes = Uint8Array.from(atob(item.base64!), c => c.charCodeAt(0)); }
+    catch { return invalid("Invalid batch encoding"); }
+    await storeObject(scope, item.kind, item.sha256, bytes);
+  };
+  await inGroups(items.filter(item => item.kind === "blobs"), 8, store);
+  await inGroups(items.filter(item => item.kind === "manifests"), 4, store);
   return json({ verified: items.map(i => i.sha256) });
 }
 
@@ -420,7 +459,7 @@ export async function handleWorkFolder(request: Request, bucket: WorkFolderBucke
     }
     if (route === "grant" || route === "revoke") return !id && request.method === "POST" && owner ? await grant(scope, request, route === "revoke") : json({ error: "forbidden" }, 403);
     if ((route === "fence" || route === "unfence") && !id) return owner && request.method === "POST" ? await folderFence(scope, request, route === "unfence") : json({ error: "forbidden" }, 403);
-    if (route === "batch" && !id) return owner && request.method === "POST" ? await migrateBatch(scope, request) : json({ error: "forbidden" }, 403);
+    if (route === "batch" && !id) return request.method === "POST" ? await objectBatch(scope, request, owner) : json({ error: "forbidden" }, 403);
     if (route === "publish" && !id && request.method === "POST") {
       if ((await readWorkFolderPlacement(bucket, stableId))?.mode === "legacy") return json({ error: "inactive_writer" }, 423);
       return await publish(scope, request);
