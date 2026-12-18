@@ -178,6 +178,15 @@ describe("later.dog Cloud for the phone app", () => {
     await expect(paired.json()).resolves.toMatchObject({ cloudContractVersion: 1, code: "ABCD-EFGH-JKLM" });
   });
 
+  it("tells the phone where a new home is only once the phone can pair with it, so the phone waits for it", async () => {
+    const { call, signIn, homes } = harness();
+    const account = await signIn("mei@example.com");
+    const home = async () => (await (await call("/api/cloud/home", { method: "POST", token: account.token, body: {} })).json<{ cloud: Record<string, unknown> }>()).cloud;
+    expect(await home()).toEqual({ state: "setting_up", pairingAvailable: false, setup: { step: "starting" } });
+    homes.ready(account.userId);
+    expect(await home()).toEqual({ state: "ready", origin: expect.stringMatching(/^https:\/\/h[0-9a-f]{24}-home\.later\.dog$/), pairingAvailable: true });
+  });
+
   it("deletes the account, its home and every sign-in", async () => {
     const { call, signIn, homes } = harness();
     const account = await signIn("del@example.com");

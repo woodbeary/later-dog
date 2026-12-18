@@ -108,12 +108,15 @@ export function cloudHomeCap(env: Env): number {
   return homeCap(env);
 }
 
-function cloudField(summary: HomeSummary | null): JSONValue {
+type HomeAddress = "always" | "once-pairable";
+
+function cloudField(summary: HomeSummary | null, address: HomeAddress = "always"): JSONValue {
   if (!summary) return null;
+  const pairable = summary.state === "ready";
   return {
     state: summary.state,
-    origin: summary.origin,
-    pairingAvailable: summary.state === "ready",
+    ...(pairable || address === "always" ? { origin: summary.origin } : {}),
+    pairingAvailable: pairable,
     ...(summary.setup ? { setup: summary.setup.slow ? { step: summary.setup.step, slow: true } : { step: summary.setup.step } } : {}),
   };
 }
@@ -281,7 +284,7 @@ async function accountHome(request: Request, env: Env, auth: ControlPlaneAuth, h
     cloudContractVersion: CLOUD_CONTRACT_VERSION,
     account: { id: session.user.id, email: session.user.email },
     entitlement: entitlement(allowed, Date.now()),
-    cloud: cloudField(summary),
+    cloud: cloudField(summary, "once-pairable"),
   });
 }
 
