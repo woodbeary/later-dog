@@ -1,3 +1,4 @@
+mod batch;
 mod checkpoints;
 mod files;
 mod holder;

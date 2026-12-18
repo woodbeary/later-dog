@@ -198,6 +198,47 @@ describe("a cloud work folder", () => {
     expect(await (await f.call("versions/" + deleted.revision)).json()).toEqual(deleted);
   });
 
+  it("stores and reads many small objects in one request for a folder's own guest, pages after the chunks they name", async () => {
+    const f = fixture(), guest = (await (await f.call("grant", "POST", { guestId: "cmp_test" })).json()).accessToken;
+    const b64 = (text: string) => Buffer.from(text).toString("base64");
+    const id = async (text: string) => hex(await sha256(text));
+    const files = ["one", "two", "three", "four", "five"];
+    const blobs = await Promise.all(files.map(async text => ({ kind: "blobs", sha256: await id(text), base64: b64(text) })));
+    const pages = await Promise.all(blobs.map(async blob => {
+      const text = JSON.stringify({ v: 1, kind: "chunks", hashes: [blob.sha256] });
+      return { kind: "manifests", sha256: await id(text), base64: b64(text) };
+    }));
+    const stored = await f.call("batch", "POST", { op: "put", objects: [...pages, ...blobs] }, guest);
+    expect(stored.status).toBe(200);
+    expect(await f.call("batch", "POST", { op: "put", objects: [...pages, ...blobs] }, guest).then(r => r.status)).toBe(200);
+    for (const object of [...blobs, ...pages]) expect((await f.call(object.kind + "/" + object.sha256, "HEAD", undefined, guest)).status).toBe(200);
+    const absent = await id("never stored");
+    const read = await (await f.call("batch", "POST", { op: "get", objects: [{ kind: "blobs", sha256: blobs[0]!.sha256 }, { kind: "blobs", sha256: absent }, { kind: "manifests", sha256: pages[4]!.sha256 }] }, guest)).json();
+    expect(read).toEqual({ objects: [
+      { kind: "blobs", sha256: blobs[0]!.sha256, base64: b64("one") },
+      { kind: "blobs", sha256: absent, missing: true },
+      { kind: "manifests", sha256: pages[4]!.sha256, base64: pages[4]!.base64 },
+    ] });
+    const orphan = JSON.stringify({ v: 1, kind: "chunks", hashes: [absent] });
+    expect((await f.call("batch", "POST", { op: "put", objects: [{ kind: "manifests", sha256: await id(orphan), base64: b64(orphan) }] }, guest)).status).toBe(422);
+    expect((await f.call("batch", "POST", { op: "put", objects: [{ kind: "blobs", sha256: absent, base64: b64("something else") }] }, guest)).status).toBe(422);
+    expect((await f.call("blobs/" + absent, "HEAD", undefined, guest)).status).toBe(404);
+    expect((await f.call("batch", "POST", { op: "verify", objects: [{ kind: "blobs", sha256: blobs[0]!.sha256 }] }, guest)).status).toBe(403);
+    expect((await f.call("batch", "POST", { op: "verify", objects: [{ kind: "blobs", sha256: blobs[0]!.sha256 }] })).status).toBe(200);
+    expect((await f.call("batch", "POST", { op: "get", objects: Array.from({ length: 65 }, () => ({ kind: "blobs", sha256: absent })) }, guest)).status).toBe(400);
+    expect((await f.call("batch", "POST", { op: "get", objects: [{ kind: "summaries", sha256: absent }] }, guest)).status).toBe(400);
+    expect((await f.call("batch", "POST", { op: "get", objects: [{ kind: "blobs", sha256: blobs[0]!.sha256 }] }, guest, 1000, workFolderBaseUrl(f.origin, "dog_B", "task-thread"))).status).toBe(401);
+    expect((await f.call("batch", "GET", undefined, guest)).status).toBe(403);
+  });
+
+  it("leaves a large object, and whatever passes four megabytes in one batch read, to be fetched on its own", async () => {
+    const f = fixture();
+    const big = "b".repeat(1024 * 1024 + 1), bigId = (await f.put("blobs", big)).id;
+    const parts = await Promise.all(Array.from({ length: 5 }, async (_, n) => (await f.put("blobs", String(n).repeat(1024 * 1024))).id));
+    const read = await (await f.call("batch", "POST", { op: "get", objects: [bigId, ...parts].map(sha256 => ({ kind: "blobs", sha256 })) })).json();
+    expect(read.objects.map((object: { base64?: string; skipped?: boolean }) => (object.base64 ? object.base64.length : object.skipped))).toEqual([true, 1398104, 1398104, 1398104, 1398104, true]);
+  });
+
   it("only mints an exact home/dog/folder grant, renews it while the process sleeps and invalidates it on revoke", async () => {
     const f = fixture(), guestId = "cmp_test", issued = await (await f.call("grant", "POST", { guestId })).json();
     expect(issued).toMatchObject({ guestId, baseUrl: f.base, expiresAt: 1000 + WORK_FOLDER_ACCESS_MS });

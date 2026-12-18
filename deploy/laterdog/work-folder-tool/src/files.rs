@@ -1,6 +1,7 @@
+use crate::batch;
 use crate::json::{self, obj, spread, Json, Obj};
 use crate::shared::*;
-use crate::store::{Net, Store};
+use crate::store::{chunk_page_texts, Net, Store};
 use crate::util::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -52,7 +53,7 @@ fn fstat(f: &fs::File) -> R<Stat> {
     f.metadata().map(|m| Stat::from(&m)).map_err(|e| io_fail(&e, "fstat", "", None))
 }
 
-pub fn scan_file(path: &str, expected: &Stat, net: Option<&Net>, progress: &Progress) -> R<(String, String)> {
+fn scan_chunks(path: &str, expected: &Stat, cap: u64, progress: &Progress, each: &mut dyn FnMut(&[u8]) -> R<()>) -> R<String> {
     let file = open_nofollow(path)?;
     if fstat(&file)?.stamp() != expected.stamp() {
         return fail("Working file changed before it could be read");
@@ -61,10 +62,8 @@ pub fn scan_file(path: &str, expected: &Stat, net: Option<&Net>, progress: &Prog
     if size > 9007199254740991 {
         return fail("Working file size cannot be represented");
     }
-    let cap = if net.is_some() { BLOB_BYTES as u64 } else { 256 * 1024 };
     let mut buffer = vec![0u8; size.min(cap) as usize];
     let mut hash = Sha256::new();
-    let mut chunks: Vec<String> = Vec::new();
     let mut pos: u64 = 0;
     while pos < size {
         let take = buffer.len().min((size - pos) as usize);
@@ -81,19 +80,29 @@ pub fn scan_file(path: &str, expected: &Stat, net: Option<&Net>, progress: &Prog
         let bytes = &buffer[..take];
         hash.update(bytes);
         progress.tick();
-        if let Some(net) = net {
-            chunks.push(net.put("blobs", bytes)?);
-        }
+        each(bytes)?;
         pos += take as u64;
     }
     if fstat(&file)?.stamp() != expected.stamp() || lstat(path)?.stamp() != expected.stamp() {
         return fail("Working file changed while reading");
     }
+    Ok(hex(&hash.finalize()))
+}
+
+pub fn scan_file(path: &str, expected: &Stat, net: Option<&Net>, progress: &Progress) -> R<(String, String)> {
+    let mut chunks: Vec<String> = Vec::new();
+    let cap = if net.is_some() { BLOB_BYTES as u64 } else { 256 * 1024 };
+    let sha = scan_chunks(path, expected, cap, progress, &mut |bytes: &[u8]| {
+        if let Some(net) = net {
+            chunks.push(net.put("blobs", bytes)?);
+        }
+        Ok(())
+    })?;
     let contents = match net {
         Some(net) => net.chunk_pages(&chunks)?,
         None => String::new(),
     };
-    Ok((hex(&hash.finalize()), contents))
+    Ok((sha, contents))
 }
 
 fn recorded_link(path: &str, target: &str, folder: &str, known: Option<&Obj>) -> R<Obj> {
@@ -428,6 +437,84 @@ struct Upload {
     source: String,
     sha: String,
     stamp: Option<String>,
+    size: u64,
+}
+
+fn upload_one(net: &Net, folder: &str, u: &Upload) -> R<String> {
+    let path = disk_path(folder, &u.source)?;
+    let s = lstat(&path)?;
+    if u.stamp.as_deref() != Some(s.stamp().as_str()) {
+        return fail(format!("Working file changed before its checkpoint: {}", u.path));
+    }
+    let (sha, contents) = scan_file(&path, &s, Some(net), &net.progress)?;
+    if sha != u.sha {
+        return fail(format!("Working file changed during its checkpoint: {}", u.path));
+    }
+    Ok(contents)
+}
+
+struct SmallFile {
+    path: String,
+    bytes: Vec<u8>,
+    contents: String,
+    pages: Vec<(String, String)>,
+}
+
+fn upload_together(net: &Net, folder: &str, members: &[&Upload]) -> R<Option<Vec<(String, String)>>> {
+    if net.batch_off() || members.len() < 2 {
+        return Ok(None);
+    }
+    let mut read: Vec<SmallFile> = Vec::new();
+    for u in members {
+        let path = disk_path(folder, &u.source)?;
+        let s = lstat(&path)?;
+        if u.stamp.as_deref() != Some(s.stamp().as_str()) {
+            return fail(format!("Working file changed before its checkpoint: {}", u.path));
+        }
+        if s.size > batch::SMALL_FILE_BYTES {
+            return Ok(None);
+        }
+        let mut bytes: Vec<u8> = Vec::with_capacity(s.size as usize);
+        let sha = scan_chunks(&path, &s, BLOB_BYTES as u64, &net.progress, &mut |chunk: &[u8]| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })?;
+        if sha != u.sha {
+            return fail(format!("Working file changed during its checkpoint: {}", u.path));
+        }
+        let chunks: Vec<String> = if bytes.is_empty() { Vec::new() } else { vec![sha] };
+        let (contents, levels) = chunk_page_texts(&chunks);
+        read.push(SmallFile { path: u.path.clone(), bytes, contents, pages: levels.into_iter().flatten().collect() });
+    }
+    let fresh: Vec<(String, String)> = {
+        let cache = net.cache.lock().unwrap();
+        let mut fresh: Vec<(String, String)> = Vec::new();
+        for (hash, text) in read.iter().flat_map(|f| f.pages.iter()) {
+            if !cache.contains_key(hash) && !fresh.iter().any(|(h, _)| h == hash) {
+                fresh.push((hash.clone(), text.clone()));
+            }
+        }
+        fresh
+    };
+    let mut sent: Vec<batch::Sent> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for (u, file) in members.iter().zip(read.iter()) {
+        if !file.bytes.is_empty() && seen.insert(u.sha.as_str()) {
+            sent.push(batch::Sent { kind: "blobs", sha: &u.sha, bytes: &file.bytes });
+        }
+    }
+    for (hash, text) in &fresh {
+        sent.push(batch::Sent { kind: "manifests", sha: hash, bytes: text.as_bytes() });
+    }
+    if !batch::put_batch(net, &sent) {
+        return Ok(None);
+    }
+    drop(sent);
+    let mut cache = net.cache.lock().unwrap();
+    for (hash, text) in fresh {
+        cache.insert(hash, text);
+    }
+    Ok(Some(read.into_iter().map(|f| (f.path, f.contents)).collect()))
 }
 
 pub fn upload_changed(store: &Store, folder: &str, visit: &Visit, tree: &Tree, remote: &Tree, original_paths: Option<&OMap<String>>) -> R<()> {
@@ -446,22 +533,23 @@ pub fn upload_changed(store: &Store, folder: &str, visit: &Visit, tree: &Tree, r
         let source = original_paths.and_then(|o| o.get(&path)).cloned().unwrap_or_else(|| path.clone());
         let stamp = visit.stamps.get(&source).cloned();
         let sha = text(&entry, "sha256").unwrap_or_default();
-        work.push((entry, Upload { path, source, sha, stamp }));
+        let size = num(&entry, "size").max(0.0) as u64;
+        work.push((entry, Upload { path, source, sha, stamp, size }));
     }
-    let jobs: Vec<Upload> = work.iter().map(|(_, u)| Upload { path: u.path.clone(), source: u.source.clone(), sha: u.sha.clone(), stamp: u.stamp.clone() }).collect();
+    let jobs: Vec<&Upload> = work.iter().map(|(_, u)| u).collect();
+    let groups = batch::groups(&jobs.iter().map(|u| u.size).collect::<Vec<_>>(), batch::BATCH_OBJECTS / 2);
     let results: Mutex<HashMap<String, String>> = Mutex::new(HashMap::new());
     let net = store.net.clone();
-    let outcome = parallel(&jobs, |u| {
-        let path = disk_path(folder, &u.source)?;
-        let s = lstat(&path)?;
-        if u.stamp.as_deref() != Some(s.stamp().as_str()) {
-            return fail(format!("Working file changed before its checkpoint: {}", u.path));
+    let outcome = parallel(&groups, |group| {
+        let members: Vec<&Upload> = group.iter().map(|index| jobs[*index]).collect();
+        if let Some(stored) = upload_together(&net, folder, &members)? {
+            results.lock().unwrap().extend(stored);
+            return Ok(());
         }
-        let (sha, contents) = scan_file(&path, &s, Some(&net), &net.progress)?;
-        if sha != u.sha {
-            return fail(format!("Working file changed during its checkpoint: {}", u.path));
+        for u in members {
+            let contents = upload_one(&net, folder, u)?;
+            results.lock().unwrap().insert(u.path.clone(), contents);
         }
-        results.lock().unwrap().insert(u.path.clone(), contents);
         Ok(())
     });
     let results = results.into_inner().unwrap();
@@ -497,6 +585,35 @@ fn file_sha256(path: &str) -> R<String> {
 
 fn copy_file(from: &str, to: &str) -> R<()> {
     fs::copy(from, to).map(|_| ()).map_err(|e| io_fail(&e, "copyfile", from, Some(to)))
+}
+
+fn fetch_together(net: &Net, jobs: &[Job], arrivals: &str) {
+    let mut wanted: Vec<(String, u64)> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for job in jobs {
+        if let Material::File { sha, size, .. } = &job.material {
+            let small = *size >= 1.0 && *size <= batch::SMALL_FILE_BYTES as f64;
+            if small && valid_hash(sha) && seen.insert(sha.as_str()) && !exists(&join2(arrivals, sha)) {
+                wanted.push((sha.clone(), *size as u64));
+            }
+        }
+    }
+    if wanted.len() < 2 || net.batch_off() {
+        return;
+    }
+    let groups = batch::groups(&wanted.iter().map(|(_, size)| *size).collect::<Vec<_>>(), batch::BATCH_OBJECTS);
+    let _ = parallel(&groups, |group| {
+        let hashes: Vec<String> = group.iter().map(|index| wanted[*index].0.clone()).collect();
+        for (sha, bytes) in batch::get_batch(net, "blobs", &hashes) {
+            net.progress.tick();
+            let part = join2(arrivals, &format!("{sha}.{}", random_uuid()));
+            let kept = fs::write(&part, &bytes).is_ok() && fs::rename(&part, join2(arrivals, &sha)).is_ok();
+            if !kept {
+                let _ = fs::remove_file(&part);
+            }
+        }
+        Ok(())
+    });
 }
 
 fn materialize(net: &Net, job: &Job, arrivals: Option<&str>) -> R<()> {
@@ -686,6 +803,9 @@ pub fn apply_folder(store: &Store, folder: &str, local: &Visit, wanted: &Tree, l
             jobs.push(Job { path: path_of(e), tmp, material });
         }
         let net = store.net.clone();
+        if let Some(arrivals) = arrivals {
+            fetch_together(&net, &jobs, arrivals);
+        }
         parallel(&jobs, |job| materialize(&net, job, arrivals))?;
         let material: HashMap<String, String> = jobs.iter().map(|j| (j.path.clone(), j.tmp.clone())).collect();
         let mut recovery = String::from("{\"folder\":");

@@ -35,6 +35,16 @@ afterEach(() => {
   while (garbage.length) rmSync(garbage.pop()!, { recursive: true, force: true });
 });
 
+function batchOf(url: string, options?: RequestInit): { op: string; objects: { kind: string; sha256: string }[] } | undefined {
+  return new URL(url).pathname.endsWith("/batch") && typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
+}
+
+function blobsRead(url: string, options?: RequestInit): number {
+  const batch = batchOf(url, options);
+  if (batch) return batch.op === "get" ? batch.objects.filter((object) => object.kind === "blobs").length : 0;
+  return new URL(url).pathname.split("/").at(-2) === "blobs" && (options?.method ?? "GET") === "GET" ? 1 : 0;
+}
+
 async function fixture() {
   const origin = "http://127.0.0.1:7490",
     base = origin + "/api/work-folders/v1/dog/project",
@@ -241,25 +251,106 @@ describe("assigned working folders on guest computers", () => {
 
   it("resumes a first checkout cut off part way without downloading again the files that already arrived", async () => {
     const f = await fixture();
-    for (let n = 0; n < 30; n++) writeFileSync(join(f.src, `arrived-${String(n).padStart(2, "0")}.txt`), `arrived ${n} ${"x".repeat(n)}`);
+    for (let n = 0; n < 30; n++) writeFileSync(join(f.src, `arrived-${String(n).padStart(2, "0")}.txt`), `arrived ${n} ${"x".repeat(200_000 + n)}`);
     await publishInitialWorkFolder(f.src, f.store);
     const reach = globalThis.fetch;
     let blobs = 0;
     vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
-      if (new URL(url).pathname.split("/").at(-2) === "blobs" && (options?.method ?? "GET") === "GET" && ++blobs > 12) throw new Error("the computer went to sleep");
+      const reading = blobsRead(url, options);
+      if (reading && blobs >= 12) throw new Error("the computer went to sleep");
+      blobs += reading;
       return reach(url, options);
     });
     await expect(f.syncA()).rejects.toThrow();
     let again = 0;
     vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
-      if (new URL(url).pathname.split("/").at(-2) === "blobs" && (options?.method ?? "GET") === "GET") again++;
+      again += blobsRead(url, options);
       return reach(url, options);
     });
     await f.syncA();
     vi.stubGlobal("fetch", reach);
     expect(again).toBeLessThanOrEqual(30 - 12);
-    expect(readFileSync(join(f.left, "arrived-29.txt"), "utf8")).toBe(`arrived 29 ${"x".repeat(29)}`);
+    expect(readFileSync(join(f.left, "arrived-29.txt"), "utf8")).toBe(`arrived 29 ${"x".repeat(200_029)}`);
     expect(existsSync(join(f.state))).toBe(true);
+  });
+
+  it("saves and opens a folder of many small files in a few requests, where the native tool does the work", async () => {
+    const f = await fixture();
+    writeFileSync(join(f.src, "seed.txt"), "seed");
+    await publishInitialWorkFolder(f.src, f.store);
+    await f.syncA();
+    mkdirSync(join(f.left, "deps", "pkg"), { recursive: true });
+    for (let n = 0; n < 300; n++) writeFileSync(join(f.left, "deps", "pkg", `module-${String(n).padStart(3, "0")}.js`), n % 50 === 0 ? "" : `export const n = ${n % 7};\n${"/".repeat(n)}`);
+    writeFileSync(join(f.left, "deps", "large.bin"), Buffer.alloc(300 * 1024, 7));
+    const reach = globalThis.fetch;
+    const count = async (run: () => Promise<unknown>) => {
+      const calls: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+        const batch = batchOf(url, options);
+        calls.push(batch ? `batch ${batch.op} ${batch.objects.length}` : `${options?.method ?? "GET"} ${new URL(url).pathname.split("/").at(-2)}`);
+        return reach(url, options);
+      });
+      await run();
+      vi.stubGlobal("fetch", reach);
+      return calls;
+    };
+    const saving = await count(f.syncA);
+    const opening = await count(f.syncB);
+    for (const n of [0, 1, 149, 299]) expect(readFileSync(join(f.right, "deps", "pkg", `module-${String(n).padStart(3, "0")}.js`), "utf8")).toBe(n % 50 === 0 ? "" : `export const n = ${n % 7};\n${"/".repeat(n)}`);
+    expect(readFileSync(join(f.right, "deps", "large.bin")).equals(Buffer.alloc(300 * 1024, 7))).toBe(true);
+    if (!native) return;
+    expect(saving.filter((call) => call.startsWith("batch put")).length).toBeGreaterThan(0);
+    expect(saving.filter((call) => call === "PUT blobs")).toHaveLength(1);
+    expect(saving.length).toBeLessThan(60);
+    expect(opening.filter((call) => call.startsWith("batch get")).length).toBeGreaterThan(0);
+    expect(opening.filter((call) => call === "GET blobs")).toHaveLength(1);
+    expect(opening.length).toBeLessThan(40);
+  });
+
+  it("saves and opens the same folder one file at a time when durable storage has no batch route for it", async () => {
+    const f = await fixture();
+    writeFileSync(join(f.src, "seed.txt"), "seed");
+    await publishInitialWorkFolder(f.src, f.store);
+    await f.syncA();
+    for (let n = 0; n < 40; n++) writeFileSync(join(f.left, `plain-${n}.txt`), `plain ${n}`);
+    const reach = globalThis.fetch;
+    let refused = 0;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (!batchOf(url, options)) return reach(url, options);
+      refused++;
+      return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+    });
+    await f.syncA();
+    const saved = refused;
+    await f.syncB();
+    vi.stubGlobal("fetch", reach);
+    expect(readFileSync(join(f.right, "plain-39.txt"), "utf8")).toBe("plain 39");
+    expect(readFileSync(join(f.right, "plain-0.txt"), "utf8")).toBe("plain 0");
+    if (!native) return;
+    expect(saved).toBe(1);
+    expect(refused).toBe(2);
+  });
+
+  it("keeps a file whose batched copy arrived damaged out of the folder and fetches it again on its own", async () => {
+    const f = await fixture();
+    for (let n = 0; n < 12; n++) writeFileSync(join(f.src, `whole-${n}.txt`), `whole ${n}`);
+    await publishInitialWorkFolder(f.src, f.store);
+    const reach = globalThis.fetch;
+    let single = 0;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      const batch = batchOf(url, options);
+      single += batch ? 0 : blobsRead(url, options);
+      const answer = await reach(url, options);
+      if (batch?.op !== "get" || !batch.objects.some((object) => object.kind === "blobs")) return answer;
+      const body = (await answer.json()) as { objects: { base64?: string }[] };
+      body.objects[0]!.base64 = Buffer.from("not what was stored").toString("base64");
+      delete body.objects[1]!.base64;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    await f.syncA();
+    vi.stubGlobal("fetch", reach);
+    for (let n = 0; n < 12; n++) expect(readFileSync(join(f.left, `whole-${n}.txt`), "utf8")).toBe(`whole ${n}`);
+    if (native) expect(single).toBe(2);
   });
 
   it("saves one changed file in a large folder without rewriting the listing pages that durable storage already holds", async () => {
