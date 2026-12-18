@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { KEEP_DAYS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, writeJournal } from "../src/box-keeping";
+import { KEEP_DAYS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, writeJournal, madeRoomLine, noRoomLine, restScript, rested } from "../src/box-keeping";
 import { profileKey } from "../src/box-routes";
 
 type Stored = { bytes: Uint8Array; customMetadata: Record<string, string>; uploaded: Date };
@@ -110,6 +110,38 @@ describe("a restart that keeps each dog's files", () => {
     expect(restartPutOffLine(4, { present: [], saved: [], failed: [], unlisted: true }, {})).toBe(
       "laterdog computers: [box] generation 4 keeps running and does not restart: the box did not say which dogs are on it, so none could be saved; it tries again after 30 min",
     );
+  });
+});
+
+describe("a resting dog's home leaving the box", () => {
+  it("checks for the dog's programs, then for changes since its copy, and only then moves the home away and removes it", () => {
+    const script = restScript("dog-a", 30001, Date.parse("2026-12-18T19:00:00.900Z"));
+    const at = (part: string) => script.indexOf(part);
+    expect(at("pgrep -U 30001")).toBeGreaterThan(0);
+    expect(at("-newermt @1797620400")).toBeGreaterThan(at("pgrep -U 30001"));
+    expect(at("mv '/home/dog/box/dog-a' '/home/dog/box/.leaving-dog-a'")).toBeGreaterThan(at("-newermt @1797620400"));
+    expect(script).toContain("-name '.cache'");
+    expect(script.split("\n").filter((line) => line.includes("rm -rf")).every((line) => !line.includes("rm -rf '/home/dog/box/dog-a'"))).toBe(true);
+  });
+
+  it("removes nothing for a dog, user or copy time it cannot trust", () => {
+    for (const script of [restScript("dog a'; rm -rf /", 30001, 1), restScript("dog-a", 0, 1), restScript("dog-a", 30001, 0), restScript("../x", 30001, 1)]) expect(script).toBe("echo 'kept unknown'");
+  });
+
+  it("reads what the box answered and takes anything unclear as kept", () => {
+    expect(rested("gone 2048\n")).toEqual({ goneBytes: 2048 * 1024 });
+    expect(rested("kept working\n")).toEqual({ kept: "working" });
+    expect(rested("kept changed\n")).toEqual({ kept: "changed" });
+    expect(rested("")).toEqual({ kept: "unknown" });
+    expect(rested("mv: cannot move\n")).toEqual({ kept: "unknown" });
+  });
+
+  it("says what left and what the disk holds, or why nothing could leave", () => {
+    const disk = { diskTotalBytes: 20 * 1024 ** 3, diskUsedBytes: 16 * 1024 ** 3 };
+    expect(madeRoomLine([{ dog: "dog-a", bytes: 3 * 1024 ** 3, savedAt: "2026-12-18T19:00:00.000Z" }, { dog: "dog-b", bytes: 1024 ** 3, savedAt: "2026-12-18T18:00:00.000Z" }], disk)).toBe(
+      "laterdog computers: [box] made room: took the homes of 2 resting dogs off the box (4.0 GB); the box's disk now holds 12.0 of 20.0 GB; each comes back from its saved copy at its next use: dog-a 2026-12-18T19:00:00.000Z, dog-b 2026-12-18T18:00:00.000Z",
+    );
+    expect(noRoomLine({ "in use": 2, changed: 1, working: 0 }, disk)).toBe("laterdog computers: [box] the box's disk holds 16.0 of 20.0 GB and no dog's home can leave it (2 in use, 1 changed)");
   });
 });
 

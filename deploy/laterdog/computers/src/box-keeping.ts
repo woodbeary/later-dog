@@ -19,6 +19,54 @@ export function changedScript(dogs: string[], saves: DogSaves): string {
   return ["set -u", ...checks].join("\n");
 }
 
+export const MAKE_ROOM_AT = 0.6;
+export const ROOM_ENOUGH_AT = 0.45;
+export const REST_AFTER_MS = 30 * 60_000;
+export const ROOM_CHECK_EVERY_MS = 5 * 60_000;
+export const NO_ROOM_NOTE_EVERY_MS = 30 * 60_000;
+
+const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function restScript(dog: string, uid: number, savedAt: number): string {
+  if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid <= 0 || !(savedAt > 0)) return "echo 'kept unknown'";
+  const home = `${BOX_PROFILES}/${dog}`;
+  const away = `${BOX_PROFILES}/.leaving-${dog}`;
+  const prune = NOISE_DIRS.map((name) => `-name '${name}'`).join(" -o ");
+  return [
+    "set -u",
+    `[ -d '${home}' ] || { echo 'kept missing'; exit 0; }`,
+    `if pgrep -U ${uid} >/dev/null 2>&1; then echo 'kept working'; exit 0; fi`,
+    `if [ -n "$(find '${home}' -xdev \\( ${prune} \\) -prune -o -newermt @${Math.floor(savedAt / 1000)} -print -quit 2>/dev/null)" ]; then echo 'kept changed'; exit 0; fi`,
+    `kb=$(du -sk '${home}' 2>/dev/null | cut -f1)`,
+    `rm -rf '${away}' && mv '${home}' '${away}' && rm -rf '${away}' && echo "gone \${kb:-0}"`,
+  ].join("\n");
+}
+
+export type RestKept = "in use" | "working" | "changed" | "missing" | "unsaved" | "unknown";
+export type Rested = { goneBytes: number } | { kept: RestKept };
+
+export function rested(out: string): Rested {
+  const gone = /^gone (\d+)$/m.exec(out);
+  if (gone) return { goneBytes: Number(gone[1]) * 1024 };
+  const kept = /^kept (working|changed|missing)$/m.exec(out);
+  return { kept: (kept?.[1] as RestKept | undefined) ?? "unknown" };
+}
+
+export interface LeftHome { dog: string; bytes: number; savedAt: string }
+
+const gigabytes = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
+
+export function madeRoomLine(left: LeftHome[], disk: DiskUse): string {
+  const freed = left.reduce((sum, home) => sum + home.bytes, 0);
+  const holds = disk.diskTotalBytes && disk.diskUsedBytes !== undefined ? `; the box's disk now holds ${gigabytes(Math.max(0, disk.diskUsedBytes - freed))} of ${gigabytes(disk.diskTotalBytes)} GB` : "";
+  return `laterdog computers: [box] made room: took the ${left.length === 1 ? "home of 1 resting dog" : `homes of ${left.length} resting dogs`} off the box (${gigabytes(freed)} GB)${holds}; each comes back from its saved copy at its next use: ${left.map((home) => `${home.dog} ${home.savedAt}`).join(", ")}`;
+}
+
+export function noRoomLine(kept: Partial<Record<RestKept, number>>, disk: DiskUse): string {
+  const why = Object.entries(kept).filter(([, count]) => count).map(([reason, count]) => `${count} ${reason}`).join(", ");
+  return `laterdog computers: [box] the box's disk holds ${gigabytes(disk.diskUsedBytes ?? 0)} of ${gigabytes(disk.diskTotalBytes ?? 0)} GB and no dog's home can leave it${why ? ` (${why})` : ""}`;
+}
+
 export function holdScript(uids: number[], hold: boolean): string {
   const signal = hold ? "STOP" : "CONT";
   return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
@@ -106,7 +154,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 
