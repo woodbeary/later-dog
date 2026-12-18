@@ -484,6 +484,7 @@ export interface ComputerEgressOptions {
   macMode(macId: string): MacMode;
   ownerTurn(botId: string): boolean;
   turnLive(threadId: string): boolean;
+  quiet?(botId: string): boolean;
   directHosts?: readonly string[];
   script?: () => Buffer;
   record?: string;
@@ -502,12 +503,14 @@ interface Place {
   retry: NodeJS.Timeout | null;
   changed: Set<() => void>;
   unheard: boolean;
+  after: { botId: string; threadId: string } | null;
 }
 
 export class ComputerEgress {
   private readonly timing: EgressTiming;
   private readonly places = new Map<string, Place>();
-  private readonly turns = new Map<string, Map<string, () => void>>();
+  private readonly turns = new Map<string, Map<string, (ownerTurn?: string) => void>>();
+  private readonly ownerTurns = new Set<string>();
   private readonly turnBots = new Map<string, string>();
   private readonly engines = new Map<string, { botId: string; machine: EgressMachine }>();
   private readonly ensured = new Map<string, { at: number; up: boolean }>();
@@ -626,14 +629,15 @@ export class ComputerEgress {
     try { writeFileAtomic(this.options.record, JSON.stringify({ version: RECORD_VERSION, computers: [...keys] }), { mode: 0o600 }); } catch {}
   }
 
-  hold(botId: string, machine: EgressMachine): () => void {
+  hold(botId: string, machine: EgressMachine): (ownerTurn?: string) => void {
     let place = this.places.get(machine.key);
     if (!place) {
-      place = { machine, holders: new Map(), linger: null, link: null, opening: false, retries: 0, retry: null, changed: new Set(), unheard: false };
+      place = { machine, holders: new Map(), linger: null, link: null, opening: false, retries: 0, retry: null, changed: new Set(), unheard: false, after: null };
       this.places.set(machine.key, place);
     }
     place.machine = machine;
     const held = place;
+    this.settle(held);
     const token = Symbol(botId);
     held.holders.set(token, botId);
     if (held.linger) { clearTimeout(held.linger); held.linger = null; }
@@ -641,11 +645,12 @@ export class ComputerEgress {
     this.connect(held);
     held.link?.refresh();
     let released = false;
-    return () => {
+    return ownerTurn => {
       if (released) return;
       released = true;
       held.holders.delete(token);
       if (held.holders.size || held.linger) return;
+      held.after = ownerTurn ? { botId, threadId: ownerTurn } : null;
       held.linger = setTimeout(() => {
         held.linger = null;
         if (!held.holders.size) this.drop(held);
@@ -656,7 +661,7 @@ export class ComputerEgress {
   }
 
   holdTurn(threadId: string, botId: string, machine: EgressMachine): void {
-    const held = this.turns.get(threadId) ?? new Map<string, () => void>();
+    const held = this.turns.get(threadId) ?? new Map<string, (ownerTurn?: string) => void>();
     if (held.has(machine.key)) {
       const place = this.places.get(machine.key);
       if (place) place.machine = machine;
@@ -673,8 +678,9 @@ export class ComputerEgress {
     this.turns.delete(threadId);
     const botId = this.turnBots.get(threadId) ?? "";
     this.turnBots.delete(threadId);
+    const ownerTurn = this.ownerTurns.delete(threadId) ? threadId : undefined;
     for (const [computer, release] of held) {
-      release();
+      release(ownerTurn);
       const sent = this.counted.get(computer);
       if (!sent) continue;
       this.counted.delete(computer);
@@ -694,7 +700,29 @@ export class ComputerEgress {
     if (!await this.ensure(machine) || !this.on()) return undefined;
     this.holdTurn(threadId, botId, machine);
     await this.reached(machine);
-    return this.options.ownerTurn(botId) ? egressCommand(this.script().path, this.direct) : undefined;
+    const owner = this.turns.has(threadId) && this.options.ownerTurn(botId);
+    if (owner) this.ownerTurns.add(threadId);
+    else this.ownerTurns.delete(threadId);
+    return owner ? egressCommand(this.script().path, this.direct) : undefined;
+  }
+
+  private settle(place: Place): void {
+    const after = place.after;
+    place.after = null;
+    const sent = after && this.counted.get(place.machine.key);
+    if (!after || !sent) return;
+    this.counted.delete(place.machine.key);
+    try { this.options.tally?.({ threadId: after.threadId, botId: after.botId, computer: place.machine.key, ...sent }); } catch {}
+  }
+
+  private riders(place: Place): string[] {
+    if (place.holders.size) return [...new Set(place.holders.values())];
+    return place.after ? [place.after.botId] : [];
+  }
+
+  private owned(place: Place, botId: string): boolean {
+    if (this.options.ownerTurn(botId)) return true;
+    return !place.holders.size && place.after?.botId === botId && Boolean(this.options.quiet?.(botId));
   }
 
   private async reached(machine: EgressMachine): Promise<void> {
@@ -786,17 +814,18 @@ export class ComputerEgress {
   }
 
   private possible(place: Place): boolean {
-    if (!this.on() || !place.holders.size) return false;
+    const riders = this.riders(place);
+    if (!this.on() || !riders.length) return false;
     const mac = this.options.tunnel.connected() ? this.options.tunnel.current() : null;
     if (!mac || this.options.macMode(mac.id) === "never") return false;
-    return [...new Set(place.holders.values())].every(botId => this.options.ownerTurn(botId));
+    return riders.every(botId => this.owned(place, botId));
   }
 
   private revoked(place: Place): boolean {
     if (!this.on()) return true;
     const mac = this.options.tunnel.connected() ? this.options.tunnel.current() : null;
     if (!mac || this.options.macMode(mac.id) === "never") return true;
-    return ![...new Set(place.holders.values())].every(botId => this.options.ownerTurn(botId));
+    return !this.riders(place).every(botId => this.owned(place, botId));
   }
 
   private decide(place: Place, host: string, port: number): Promise<Duplex | null> {
@@ -808,10 +837,10 @@ export class ComputerEgress {
   }
 
   private throughMac(place: Place, host: string, port: number): Promise<Duplex | DirectReason> {
-    const bots = [...new Set(place.holders.values())];
+    const bots = this.riders(place);
     if (!bots.length) return Promise.resolve("notOwner");
     for (const botId of bots) {
-      const facts = this.facts(botId, host, port);
+      const facts = { ...this.facts(botId, host, port), ownerTurn: this.owned(place, botId) };
       if (egressRoute(facts) !== "mac") return Promise.resolve(directReason(facts));
     }
     return new Promise(resolve => {
@@ -872,6 +901,7 @@ export class ComputerEgress {
   }
 
   private drop(place: Place): void {
+    this.settle(place);
     if (place.linger) { clearTimeout(place.linger); place.linger = null; }
     if (place.retry) { clearTimeout(place.retry); place.retry = null; }
     place.holders.clear();

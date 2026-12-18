@@ -166,6 +166,7 @@ interface World {
   connected: boolean;
   mode: MacMode;
   owner: boolean;
+  busy?: boolean;
   live: Set<string>;
   opened: Array<{ host: string; port: number }>;
 }
@@ -190,6 +191,7 @@ function egress(world: World, tunnelTarget: number | (() => Duplex | Promise<Dup
     macMode: () => world.mode,
     ownerTurn: () => world.owner,
     turnLive: threadId => world.live.has(threadId),
+    quiet: () => !world.busy,
     script: () => Buffer.from("egress script"),
     record: join(dir, "computer-egress.json"),
     directHosts: ["home.example.test"],
@@ -638,14 +640,58 @@ function scriptedMachine(streams: ScriptedStream[]): EgressMachine {
 
 describe("a turn that starts while the last turn's link is still open", () => {
   it("tells the computer at once that the Mac may be used again, without waiting for the next sweep", async () => {
-    const relay = egress(world(), 0, { lingerMs: 60_000, sweepMs: 60_000 });
+    const state = world();
+    const relay = egress(state, 0, { lingerMs: 60_000, sweepMs: 60_000 });
     const { stream, streams, machine } = await scriptedAttach(relay);
     await expect.poll(() => stream.states()).toEqual([AttachState.ask]);
+    Object.assign(state, { owner: false, busy: true });
     relay.endTurn("t1");
     await expect.poll(() => stream.states()).toEqual([AttachState.ask, AttachState.direct]);
+    Object.assign(state, { owner: true, busy: false });
     await relay.forTool("t1", "dog-1", machine);
     expect(stream.states()).toEqual([AttachState.ask, AttachState.direct, AttachState.ask]);
     expect(streams).toHaveLength(1);
+  });
+});
+
+describe("the half minute after a turn ends", () => {
+  async function ended(change: Partial<World>, after: Partial<World>) {
+    const target = await echoServer();
+    const { daemon, socket } = await computerDaemon();
+    const state = world(change);
+    const tallies: EgressTally[] = [];
+    const relay = egress(state, target, { lingerMs: 700, sweepMs: 60_000 }, { tallies });
+    const fake = fakeMachine("cmp_own", false);
+    fake.useDaemon(socket);
+    await relay.forTool("t1", "dog-1", fake.machine);
+    await expect.poll(() => daemon.attached()).toBe(true);
+    Object.assign(state, after);
+    relay.endTurn("t1");
+    relay.refresh();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const seen = await through(daemon.port, "shop.example.test:443", "late");
+    return { seen, state, tallies, relay };
+  }
+
+  it("still sends a page the owner's turn opened through the Mac, and reports it against that turn", async () => {
+    const { seen, state, tallies, relay } = await ended({}, { owner: false });
+    expect(seen).toContain("echo:late");
+    expect(state.opened).toEqual([{ host: "shop.example.test", port: 443 }]);
+    expect(tallies).toEqual([]);
+    await expect.poll(() => relay.holding(), { timeout: 3_000 }).toEqual([]);
+    expect(tallies).toEqual([{ threadId: "t1", botId: "dog-1", computer: "cmp_own", mac: 1, direct: 0, noMac: 0, notOwner: 0, rule: 0, failed: 0 }]);
+  });
+
+  it("sends it from later.dog Cloud once another turn runs on that dog that is not the owner's", async () => {
+    const { seen, state } = await ended({}, { owner: false, busy: true });
+    expect(seen).not.toContain("echo:late");
+    expect(state.opened).toEqual([]);
+  });
+
+  it("sends it from later.dog Cloud after a turn that was not the owner's", async () => {
+    const { seen, state } = await ended({ owner: false }, {});
+    expect(seen).not.toContain("echo:late");
+    expect(state.opened).toEqual([]);
   });
 });
 

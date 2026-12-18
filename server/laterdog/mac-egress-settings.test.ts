@@ -93,7 +93,7 @@ describe("where dogs' web traffic leaves from", () => {
       expect(view.limits).toBe(EGRESS_LIMITS);
     }
     for (const limit of [
-      "someone other than the owner", "package registries", "web search", "proxy settings", "git over SSH", "later.dog Cloud itself", "warm engine pool", "a dog's browser while none of the owner's turns is running", "left running",
+      "someone other than the owner", "package registries", "web search", "proxy settings", "git over SSH", "later.dog Cloud itself", "warm engine pool", "a dog's browser once half a minute has passed since the owner's last turn", "left running", "at once after anyone else's",
       "opened before the setting changed", "until one of the owner's turns runs on that computer again, and then through the Mac",
     ]) expect(EGRESS_LIMITS).toContain(limit);
     expect(EGRESS_LIMITS).not.toMatch(/—/);

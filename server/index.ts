@@ -12742,6 +12742,7 @@ const computerEgress = new ComputerEgress({
   macMode: (id) => macApprovals.modeFor(id),
   ownerTurn: ownerTurnOnMac,
   turnLive: (threadId) => activeInternalGenerationByThread.has(threadId) || runningTurnEngines.has(threadId),
+  quiet: (botId) => liveTurnsOf(botId).length === 0,
   directHosts: egressHomeHost,
   record: join(DATA_DIR, "computer-egress.json"),
   log: (line) => notePlacement(DATA_DIR, `[egress] ${line}`),
