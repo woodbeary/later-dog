@@ -11456,7 +11456,7 @@ describe("bot memory API", () => {
     }
   });
 
-  it("request_device_approval shows a device-code card and the person's Approved closes it", async () => {
+  it("request_device_approval shows a device-code card and the person's Done closes it", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
       const post = async (body: Record<string, unknown>) =>

@@ -32,7 +32,7 @@ export interface DeviceApprovalRequestDeps {
 }
 
 export const CHECK_NEEDS_UNATTENDED =
-  "A check command runs on its own while you are waiting, so it needs this chat to run without asking first. Pass the login's pid instead, or leave both out and later.dog wakes you when the person taps Approved.";
+  "A check command runs on its own while you are waiting, so it needs this chat to run without asking first. Pass the login's pid instead: echo $! right after starting it in the background.";
 
 export function openDeviceApproval(messages: readonly Message[], botId: string, group: boolean): Message | undefined {
   return messages.findLast((message) =>

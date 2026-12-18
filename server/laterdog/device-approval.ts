@@ -9,7 +9,15 @@ export const DEVICE_APPROVAL_CHECK_TIMEOUT_MS = 20_000;
 export const DEVICE_APPROVAL_CHECK_CHARS = 2_000;
 
 export const DEVICE_APPROVAL_PROMPT =
-  " For every device-code sign-in (gh auth login, wrangler login and the like), start the login in the background, then call request_device_approval and end the turn; you are woken when it is approved, or when the person asks for a new code. A code that expires unused does not wake you: never refresh it yourself. Never paste the url and code into chat and ask to be told when it is approved.";
+  " For every device-code sign-in (gh auth login, wrangler login and the like), start the login in the background, then call request_device_approval with a status check or the login's pid and end the turn; you are woken when it is approved, or when the person asks for a new code. A code that expires unused does not wake you: never refresh it yourself. Never paste the url and code into chat and ask to be told when it is approved.";
+
+export const DEVICE_APPROVAL_NEEDS_WATCH =
+  "request_device_approval needs check or pid, so the card closes by itself when the sign-in goes through and the person has nothing to tap. check: a command that exits 0 once signed in, for example \"gh auth status\"; the card then reads Signed in. pid: the id of the login you started in the background (echo $! right after starting it). Only when the login runs on a machine later.dog cannot reach, such as the person's own Mac, pass tapOnly: true instead.";
+
+export function deviceApprovalEndNamed(args: Record<string, unknown>): boolean {
+  return typeof args.check === "string" && args.check.trim() !== "" || typeof args.pid === "number" || args.tapOnly === true;
+}
+
 export interface DeviceApprovalInput {
   service: string;
   url: string;
@@ -79,7 +87,7 @@ export function deviceApprovalSubtitle(card: Pick<DeviceApprovalCardData, "code"
 export function deviceApprovalRequestedText(card: DeviceApprovalCardData): string {
   const wake = card.watching === "check"
     ? "as soon as your check command succeeds"
-    : card.watching === "process" ? "when the login process exits" : "when they tap Approved";
+    : card.watching === "process" ? "when the login process exits" : "when they tap Done";
   return [
     `The person now sees a card to approve the ${card.service} sign-in${card.code ? ` with code ${card.code}` : ""}, with Copy and Open.`,
     `End this turn now with one short line, for example: "Tap Open, enter the code, and I'll carry on once it's approved." Do not repeat the url or code in chat.`,

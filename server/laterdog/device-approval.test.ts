@@ -3,10 +3,14 @@ import { shownDeviceApprovalStatus } from "../../shared/device-approval.ts";
 import {
   DEVICE_APPROVAL_DEFAULT_MS,
   DEVICE_APPROVAL_MAX_MS,
+  DEVICE_APPROVAL_NEEDS_WATCH,
+  DEVICE_APPROVAL_PROMPT,
   DeviceApprovalWatcher,
   deviceApprovalCard,
   deviceApprovalOutcome,
+  deviceApprovalRequestedText,
   deviceApprovalResumePrompt,
+  deviceApprovalEndNamed,
   parseDeviceApprovalInput,
   parseExpiresAt,
   runDeviceCheck,
@@ -47,6 +51,27 @@ describe("request_device_approval input", () => {
     expect(deviceApprovalCard({ ...base, pid: 4242 }).watching).toBe("process");
     expect(deviceApprovalCard(base).watching).toBe("expiry");
     expect(shownDeviceApprovalStatus({ status: "waiting", expiresAt: NOW }, NOW)).toBe("expired");
+  });
+
+  it("takes a call only when it names how the wait ends: a check, the login's pid, or the person's tap on a machine out of reach", () => {
+    expect(deviceApprovalEndNamed({ service: "x", url: "https://x.dev" })).toBe(false);
+    expect(deviceApprovalEndNamed({ check: "   " })).toBe(false);
+    expect(deviceApprovalEndNamed({ pid: "4242" })).toBe(false);
+    expect(deviceApprovalEndNamed({ check: "gh auth status" })).toBe(true);
+    expect(deviceApprovalEndNamed({ pid: 4242 })).toBe(true);
+    expect(deviceApprovalEndNamed({ tapOnly: true })).toBe(true);
+    expect(deviceApprovalEndNamed({ tapOnly: "yes" })).toBe(false);
+    expect(DEVICE_APPROVAL_NEEDS_WATCH).toContain("tapOnly: true");
+    expect(DEVICE_APPROVAL_NEEDS_WATCH).toMatch(/needs check or pid/);
+    expect(DEVICE_APPROVAL_NEEDS_WATCH).toContain("echo $!");
+    expect(DEVICE_APPROVAL_PROMPT).toContain("with a status check or the login's pid");
+  });
+
+  it("tells the dog what wakes it, and names the person's button as Done on a card nothing watches", () => {
+    const base = { service: "Tailscale", url: "https://login.tailscale.com/a/abc", expiresAt: NOW + 60_000 };
+    expect(deviceApprovalRequestedText(deviceApprovalCard({ ...base, check: "tailscale status" }))).toContain("as soon as your check command succeeds");
+    expect(deviceApprovalRequestedText(deviceApprovalCard({ ...base, pid: 4242 }))).toContain("when the login process exits");
+    expect(deviceApprovalRequestedText(deviceApprovalCard(base))).toContain("when they tap Done");
   });
 
   it("maps each ending to a card status and a wake-up prompt", () => {

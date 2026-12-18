@@ -600,7 +600,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "request_device_approval",
     description:
-      "For every device-code sign-in a CLI prints (codex login --device-auth, wrangler or cf login, gh auth login, tailscale up): start the login in the background, then call this instead of pasting the link and code into chat. The person gets a card with the code, Copy and Open. End the turn after calling; later.dog wakes you when check succeeds, the pid exits, they tap Approved, or they ask for a new code. An expired code does not wake you; never refresh one yourself.",
+      "For every device-code sign-in a CLI prints (codex login --device-auth, wrangler or cf login, gh auth login, tailscale up): start the login in the background, then call this with its pid or a check instead of pasting the link and code into chat. The person gets a card with the code; it closes itself once they sign in. End the turn after calling; later.dog wakes you then, or when they ask for a new code. An expired code does not wake you; never refresh one yourself.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -611,6 +611,7 @@ const TOOL_DEFINITIONS = [
         expiresAt: { type: "string", description: "When the code expires: ISO date-time or epoch seconds. Default 15 minutes, at most an hour." },
         check: { type: "string", maxLength: 2000, description: "A shell command, run here every few seconds, that exits 0 once signed in, for example \"gh auth status\"." },
         pid: { type: "integer", minimum: 2, description: "Instead of check: the login process id; you wake when it exits." },
+        tapOnly: { type: "boolean", description: "For a login later.dog cannot reach: their tap wakes you." },
       },
       required: ["service", "url"],
     },
