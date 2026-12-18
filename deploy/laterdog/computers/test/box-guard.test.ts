@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../src/box";
-import { RESTART_RETRY_MS } from "../src/box-keeping";
+import { REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { FakeContainer, fakeState } from "./fakes";
 
@@ -39,10 +39,10 @@ function everyDogChanged(cmd: string[]): { stdout: string } | undefined {
   return /-newermt/.test(cmd[2] ?? "") ? { stdout: "dog-a\ndog-b\n" } : undefined;
 }
 
-function box() {
+function box(saved: (key: string) => unknown = () => null) {
   const container = new FakeContainer();
   container.reply = everyDogChanged;
-  const env = { BOX_STATE: { get: async () => null } } as unknown as Env;
+  const env = { BOX_STATE: { get: async () => null, head: async (key: string) => saved(key), put: async () => undefined } } as unknown as Env;
   const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
   const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
   container.agent = agent;
@@ -215,4 +215,159 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(listed() - before).toBe(1);
     expect(most).toBe(1);
   });
+});
+
+describe("the personal box makes room on a full disk", () => {
+  const GB = 1024 ** 3;
+  const START = Date.parse("2026-12-18T20:00:00Z");
+  const leaving = (container: FakeContainer) => container.execs.map((one) => one.cmd[2] ?? "").filter((script) => script.includes(".leaving-")).map((script) => /\.leaving-([a-z-]+)/.exec(script)![1]);
+  const full = (usedGb: number, sizesGb: Record<string, number>, kept: Record<string, string> = {}) => (cmd: string[]) => {
+    const script = cmd[2] ?? "";
+    if (script.includes("df -B1")) return { stdout: `0.5 1/100 1\n4\n/dev/root ${19 * GB} ${usedGb * GB} ${(19 - usedGb) * GB} 50% /\n90\n` };
+    const dog = /\.leaving-([a-z-]+)/.exec(script)?.[1];
+    if (dog) return { stdout: kept[dog] ? `kept ${kept[dog]}\n` : `gone ${(sizesGb[dog] ?? 0) * 1024 * 1024}\n` };
+    return undefined;
+  };
+  const running = (instance: PersonalBox, saves: Record<string, number>) => {
+    const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+    storage.kv.put("box", { person: "person-1", generation: 2, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });
+    storage.kv.put("dog-saves", saves);
+    storage.kv.put("saved-at", Date.now() + 24 * 60 * 60_000);
+    return storage;
+  };
+  const lines = () => {
+    const said: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: string) => { said.push(line); });
+    vi.spyOn(console, "error").mockImplementation((line: string) => { said.push(line); });
+    return said;
+  };
+  const timed = async (run: () => Promise<void>) => {
+    vi.useFakeTimers({ now: START, toFake: ["Date"] });
+    try {
+      await run();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  };
+
+  it("takes the homes of resting dogs off, the oldest copy first, and stops once there is room", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = full(15, { "dog-a": 3, "dog-b": 7 });
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    const said = lines();
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    await instance.alarm();
+    expect(leaving(container)).toEqual(["dog-b"]);
+    expect(said.filter((line) => line.includes("made room"))).toEqual([
+      "laterdog computers: [box] made room: took the home of 1 resting dog off the box (7.0 GB); the box's disk now holds 8.0 of 19.0 GB; each comes back from its saved copy at its next use: dog-b 2026-12-18T19:00:00.000Z",
+    ]);
+    await instance.alarm();
+    expect(leaving(container)).toEqual(["dog-b"]);
+    vi.setSystemTime(Date.now() + ROOM_CHECK_EVERY_MS);
+    await instance.alarm();
+    expect(leaving(container)).toEqual(["dog-b", "dog-b"]);
+  }));
+
+  it("leaves every home where it is while the disk has room", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = full(9, { "dog-a": 3, "dog-b": 7 });
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    await instance.alarm();
+    expect(leaving(container)).toEqual([]);
+  }));
+
+  it("leaves a dog used in the last half hour, a dog with an open desktop, a dog never saved and a dog with no copy in storage", () => timed(async () => {
+    const { container, instance } = box((key) => (key.includes("dog-c") ? null : { size: 1 }));
+    container.running = true;
+    container.reply = full(17, {});
+    (container.agent as unknown as { fetch: (input: string) => Promise<Response> }).fetch = async (input: string) => {
+      const path = new URL(input).pathname;
+      if (path === "/status") return Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: [{ dog: "dog-b" }] });
+      if (path === "/profiles") return Response.json({ profiles: [{ dog: "dog-a" }, { dog: "dog-b" }, { dog: "dog-c" }, { dog: "dog-d" }] });
+      return Response.json({ error: { code: "not_found" } }, { status: 404 });
+    };
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 60_000, "dog-c": START - 60_000 });
+    const said = lines();
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    (instance as unknown as { used: Map<string, number> }).used.set("dog-a", Date.now() - 60_000);
+    await instance.alarm();
+    expect(leaving(container)).toEqual([]);
+    expect(said.filter((line) => line.includes("no dog's home can leave"))).toEqual([
+      "laterdog computers: [box] the box's disk holds 17.0 of 19.0 GB and no dog's home can leave it (3 in use, 1 unsaved)",
+    ]);
+    vi.setSystemTime(Date.now() + ROOM_CHECK_EVERY_MS);
+    await instance.alarm();
+    expect(said.filter((line) => line.includes("no dog's home can leave"))).toHaveLength(1);
+  }));
+
+  it("keeps a home whose dog has programs running or files changed since its copy, and says so", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = full(17, {}, { "dog-a": "working", "dog-b": "changed" });
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    const said = lines();
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    await instance.alarm();
+    expect(leaving(container)).toEqual(["dog-b", "dog-a"]);
+    expect(said.filter((line) => line.includes("no dog's home can leave"))).toEqual([
+      "laterdog computers: [box] the box's disk holds 17.0 of 19.0 GB and no dog's home can leave it (1 changed, 1 working)",
+    ]);
+  }));
+
+  it("leaves a home whose dog came back between the disk check and its turn to leave", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = full(17, { "dog-a": 3, "dog-b": 7 });
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    const inner = instance as unknown as { used: Map<string, number>; rest(dog: string, savedAt: number): Promise<unknown> };
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    const rest = inner.rest.bind(instance);
+    inner.rest = async (dog, savedAt) => {
+      const outcome = await rest(dog, savedAt);
+      inner.used.set("dog-a", Date.now());
+      return outcome;
+    };
+    await instance.alarm();
+    expect(leaving(container)).toEqual(["dog-b"]);
+    inner.used.set("dog-b", Date.now());
+    expect(await rest("dog-b", START - 3_600_000)).toEqual({ kept: "in use" });
+    expect(leaving(container)).toEqual(["dog-b"]);
+  }));
+
+  it("makes a use that arrives while a home is leaving wait, then brings the home back", () => timed(async () => {
+    const { container, instance, agent } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = full(17, { "dog-b": 7 });
+    running(instance, { "dog-b": START - 3_600_000 });
+    let letGo = () => {};
+    let reached = () => {};
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    const leavingNow = new Promise<void>((resolve) => { reached = resolve; });
+    const exec = container.exec.bind(container);
+    container.exec = async (cmd, options) => {
+      if ((cmd[2] ?? "").includes(".leaving-")) {
+        reached();
+        await held;
+      }
+      return exec(cmd, options);
+    };
+    const inner = instance as unknown as { rest(dog: string, savedAt: number): Promise<unknown>; dogHome(dog: string): Promise<boolean> };
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    const gone = inner.rest("dog-b", START - 3_600_000);
+    await leavingNow;
+    const back = inner.dogHome("dog-b");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(container.execs.some((one) => /useradd/.test(one.cmd[2] ?? ""))).toBe(false);
+    expect(agent.calls.filter((call) => call.path === "/profiles")).toEqual([]);
+    letGo();
+    expect(await gone).toEqual({ goneBytes: 7 * GB });
+    await back;
+    const scripts = container.execs.map((one) => one.cmd[2] ?? "");
+    expect(scripts.findIndex((script) => /useradd/.test(script))).toBeGreaterThan(scripts.findIndex((script) => script.includes(".leaving-dog-b")));
+    expect(agent.calls.filter((call) => call.path === "/profiles").length).toBeGreaterThan(0);
+  }));
 });

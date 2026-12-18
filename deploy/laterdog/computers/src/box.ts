@@ -3,7 +3,7 @@ import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
-import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep } from "./box-keeping";
+import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 
 export const BOX_AGENT_PORT = 7070;
@@ -21,6 +21,8 @@ const DOG_SAVES = "dog-saves";
 const PUT_OFF_AT = "restart-put-off-at";
 const SEEN_RUNNING = "seen-running-at";
 const REAPED_AT = "reaped-at";
+const ROOM_CHECKED_AT = "room-checked-at";
+const NO_ROOM_NOTED_AT = "no-room-noted-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
 const USERS = "dog-users";
@@ -237,6 +239,9 @@ export class PersonalBox extends DurableObject<Env> {
 
   private saving: Promise<unknown> = Promise.resolve();
   private keeping = false;
+  private readonly woke = Date.now();
+  private readonly used = new Map<string, number>();
+  private readonly leaving = new Map<string, Promise<unknown>>();
 
   save(dog: string, why = "asked"): Promise<SavedProfile | undefined> {
     const turn = this.saving.then(() => this.saveNow(dog, why));
@@ -326,6 +331,50 @@ export class PersonalBox extends DurableObject<Env> {
     const child = await this.container().exec(["/bin/bash", "-c", changedScript(dogs, this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {})], { env: ROOT_ENV });
     const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
     return changedDogs(out, dogs);
+  }
+
+  private restedSince(dog: string): boolean {
+    return Date.now() - (this.used.get(dog) ?? this.woke) >= REST_AFTER_MS;
+  }
+
+  private rest(dog: string, savedAt: number): Promise<Rested> {
+    const turn = this.saving.then(async (): Promise<Rested> => {
+      if (!(await this.env.BOX_STATE.head(profileKey(this.person(), dog)))) return { kept: "unsaved" };
+      if (!this.restedSince(dog)) return { kept: "in use" };
+      this.homes.delete(dog);
+      const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
+      return rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
+    });
+    this.saving = turn.catch(() => undefined);
+    this.leaving.set(dog, turn.catch(() => undefined).finally(() => this.leaving.delete(dog)));
+    return turn;
+  }
+
+  private async makeRoom(open: string[]): Promise<void> {
+    const disk = await this.usage();
+    const total = disk.diskTotalBytes ?? 0;
+    let held = disk.diskUsedBytes ?? 0;
+    if (!total || held / total < MAKE_ROOM_AT) return;
+    const present = await this.presentDogs();
+    if (!present) return;
+    const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
+    const resting = (dog: string) => !open.includes(dog) && saves[dog] !== undefined && this.restedSince(dog);
+    const kept: Partial<Record<RestKept, number>> = {};
+    const count = (reason: RestKept) => { kept[reason] = (kept[reason] ?? 0) + 1; };
+    for (const dog of present) if (!resting(dog)) count("in use");
+    const left: LeftHome[] = [];
+    for (const dog of oldestSavedFirst(present.filter(resting), saves)) {
+      if (this.keeping || held / total < ROOM_ENOUGH_AT) break;
+      const outcome = await this.rest(dog, saves[dog]!).catch((): Rested => ({ kept: "unknown" }));
+      if ("kept" in outcome) { count(outcome.kept); continue; }
+      held -= outcome.goneBytes;
+      left.push({ dog, bytes: outcome.goneBytes, savedAt: new Date(saves[dog]!).toISOString() });
+    }
+    if (left.length) await this.note("made-room", undefined, madeRoomLine(left, disk));
+    else if (Date.now() - (this.ctx.storage.kv.get<number>(NO_ROOM_NOTED_AT) ?? 0) >= NO_ROOM_NOTE_EVERY_MS) {
+      this.ctx.storage.kv.put(NO_ROOM_NOTED_AT, Date.now());
+      await this.note("no-room", undefined, noRoomLine(kept, disk), true);
+    }
   }
 
   private async saveRound(open: string[]): Promise<void> {
@@ -488,6 +537,9 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   private dogHome(dog: string): Promise<boolean> {
+    this.used.set(dog, Date.now());
+    const leaving = this.leaving.get(dog);
+    if (leaving) return leaving.then(() => this.dogHome(dog));
     let ready = this.homes.get(dog);
     if (!ready) {
       ready = (async () => {
@@ -546,6 +598,12 @@ export class PersonalBox extends DurableObject<Env> {
       this.ctx.storage.kv.put(SAVED_AT, Date.now());
       await this.saveRound(status.desktops.map((desktop) => desktop.dog)).catch((error: unknown) => {
         console.error(`laterdog computers: [box] save round failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+    if (status && !this.keeping && Date.now() - (this.ctx.storage.kv.get<number>(ROOM_CHECKED_AT) ?? 0) >= ROOM_CHECK_EVERY_MS) {
+      this.ctx.storage.kv.put(ROOM_CHECKED_AT, Date.now());
+      await this.makeRoom(status.desktops.map((desktop) => desktop.dog)).catch((error: unknown) => {
+        console.error(`laterdog computers: [box] could not make room: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
     if (Date.now() - (this.ctx.storage.kv.get<number>(REAPED_AT) ?? 0) >= REAP_EVERY_MS) {

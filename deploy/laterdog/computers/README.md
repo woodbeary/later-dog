@@ -365,6 +365,8 @@ engines, folder helpers and desktops, so it keeps them apart:
   103 s on `standard-3` (2 vCPU) with the box program before or after per-dog networks, and later replies 8.6 to 12 s;
   on `standard-4` the first reply took 44 s and later replies 2.1 s.
 
+- Room on the box's disk. Every dog used since the box started has its home on the box, and a save needs room for the packed copy. Every five minutes the box object reads the disk; once it holds 60% or more, the homes of resting dogs leave the box, the oldest copy first, until it holds under 45%. A dog rests when it has not used the box for half an hour, has no desktop open and no program running, has a copy in storage, and has no file changed since that copy; the box checks the programs and the files again in the same step that moves the home away. A use that arrives while a home is leaving waits for it, and the home comes back from its copy at that use. The log says `made room: took the homes of N resting dogs off the box`, or, at most every half hour, that the disk is full and no home can leave, with the reasons.
+
 `node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
 box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,
 `box-shared.mjs`, `box-pack.mjs`, `box-answer.mjs`,
