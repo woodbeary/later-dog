@@ -1,11 +1,12 @@
 import { spawn, execFile, execFileSync } from "node:child_process";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, chownSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { SHARED_BIN, checkSite, copyCookies, installShared, installedTools, rememberLogin, sharedLogins } from "./box-shared.mjs";
+import { fileSha256, packHome } from "./box-pack.mjs";
 
 const PORT = Number(process.env.LATERDOG_BOX_PORT || 7070);
 const MAX_DESKTOPS = Number(process.env.LATERDOG_BOX_DESKTOPS || 6);
@@ -296,17 +297,7 @@ async function input(desktop, body) {
   return false;
 }
 
-const PACK_EXCLUDES = ["--exclude=home/.cache/laterdog-apt", "--exclude=home/.cache/laterdog-apt.lock", "--exclude=Cache", "--exclude=Code Cache", "--exclude=GPUCache", "--exclude=GrShaderCache", "--exclude=ShaderCache", "--exclude=Singleton*", "--exclude=*.tmp", "--exclude=.Xauthority"];
-
 const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 300_000, maxBuffer: 1024 * 1024 }, (error) => resolve(!error)));
-const fileSha256 = async (file) => { const hash = createHash("sha256"); await pipeline(createReadStream(file), hash); return hash.digest("hex"); };
-
-async function pack(dog) {
-  if (!existsSync(join(PROFILES, dog))) return null;
-  const file = join(tmpdir(), `box-pack-${dog}-${Date.now()}.tgz`);
-  if (!(await run("tar", ["-czf", file, ...PACK_EXCLUDES, "-C", PROFILES, dog]))) { rmSync(file, { force: true }); return null; }
-  return { file, bytes: statSync(file).size, sha256: await fileSha256(file) };
-}
 
 async function unpack(dog, uid, req, expected) {
   const file = join(tmpdir(), `box-unpack-${dog}-${Date.now()}.tgz`);
@@ -402,8 +393,9 @@ const server = createServer(async (req, res) => {
     if (profile && DOG.test(profile[1])) {
       const dog = profile[1];
       if (req.method === "GET") {
-        const packed = await pack(dog);
-        if (!packed) return send(res, 404, { error: { code: "no_profile", message: "This dog has no profile on the box." } });
+        const packed = await packHome(PROFILES, dog, tmpdir());
+        if (packed.missing) return send(res, 404, { error: { code: "no_profile", message: "This dog has no profile on the box." } });
+        if (packed.failed) return send(res, 500, { error: { code: "pack_failed", message: `This dog's home could not be packed: ${packed.failed}` } });
         res.writeHead(200, { "content-type": "application/gzip", "content-length": String(packed.bytes), "x-laterdog-sha256": packed.sha256 });
         await pipeline(createReadStream(packed.file), res).finally(() => rmSync(packed.file, { force: true }));
         return;

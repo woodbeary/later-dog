@@ -1,0 +1,107 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { PACK_EXCLUDES, packHome, packVerdict } from "../container/box-pack.mjs";
+
+const childProcessModule = "node:child_process";
+const fsModule = "node:fs";
+const osModule = "node:os";
+const pathModule = "node:path";
+const processModule = "node:process";
+const { execFileSync } = await import(childProcessModule);
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import(fsModule);
+const { tmpdir } = await import(osModule);
+const { join } = await import(pathModule);
+const { cwd } = await import(processModule);
+
+const made: string[] = [];
+
+function place() {
+  const root = mkdtempSync(join(tmpdir(), "laterdog-box-pack-"));
+  made.push(root);
+  const profiles = join(root, "profiles");
+  const packs = join(root, "packs");
+  mkdirSync(join(profiles, "dog-a", "home"), { recursive: true });
+  mkdirSync(packs);
+  writeFileSync(join(profiles, "dog-a", "home", "notes.txt"), "kept");
+  return { root, profiles, packs };
+}
+
+function tarThatSays(root: string, exit: number, warnings: string[]): string {
+  const command = join(root, "tar-says");
+  writeFileSync(command, ["#!/bin/sh", 'printf packed > "$2"', ...warnings.map((line) => `echo "${line}" >&2`), `exit ${exit}`, ""].join("\n"));
+  chmodSync(command, 0o755);
+  return command;
+}
+
+afterEach(() => {
+  for (const root of made.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("packing a dog's home on the box", () => {
+  it("packs the home with the real pack tool and gives its size and checksum", async () => {
+    const { profiles, packs } = place();
+    const packed = await packHome(profiles, "dog-a", packs);
+    expect(packed).toMatchObject({ changed: false, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(packed.bytes).toBeGreaterThan(0);
+    expect(execFileSync("tar", ["-tzf", packed.file], { encoding: "utf8" })).toContain("dog-a/home/notes.txt");
+  });
+
+  it("keeps the copy when files changed while the home was read", async () => {
+    const { root, profiles, packs } = place();
+    const packed = await packHome(profiles, "dog-a", packs, { command: tarThatSays(root, 1, ["tar: dog-a/home/app.log: file changed as we read it"]) });
+    expect(packed).toMatchObject({ changed: true, bytes: 6 });
+    expect(existsSync(packed.file)).toBe(true);
+  });
+
+  it("fails with what the pack tool said, and leaves no file behind, when a file could not be read", async () => {
+    const { root, profiles, packs } = place();
+    const said = ["tar: dog-a/home/locked: Cannot open: Permission denied", "tar: Exiting with failure status due to previous errors"];
+    expect(await packHome(profiles, "dog-a", packs, { command: tarThatSays(root, 2, said) })).toEqual({ failed: "tar exit 2: tar: dog-a/home/locked: Cannot open: Permission denied" });
+    expect(readdirSync(packs)).toEqual([]);
+  });
+
+  it("says a dog has no home only when the folder is missing", async () => {
+    const { profiles, packs } = place();
+    expect(await packHome(profiles, "dog-b", packs)).toEqual({ missing: true });
+  });
+
+  it("stops a pack that runs past its limit and says so", async () => {
+    const { root, profiles, packs } = place();
+    const command = join(root, "tar-hangs");
+    writeFileSync(command, `#!/bin/sh\nprintf part > "$2"\nexec sleep 30\n`);
+    chmodSync(command, 0o755);
+    expect(await packHome(profiles, "dog-a", packs, { command, limitMs: 200 })).toEqual({ failed: "tar was stopped after 0 s" });
+    expect(readdirSync(packs)).toEqual([]);
+  });
+
+  it("says the pack tool could not run when it is missing", async () => {
+    const { root, profiles, packs } = place();
+    const packed = await packHome(profiles, "dog-a", packs, { command: join(root, "no-such-tool") });
+    expect(packed.failed).toMatch(/^tar could not run: /);
+  });
+
+  it("reads the pack tool's exit: clean, changed while read, or failed with its last warning cut to fit a log line", () => {
+    expect(packVerdict({ code: 0, stopped: false, warnings: "" })).toEqual({ packed: true, changed: false });
+    expect(packVerdict({ code: 1, stopped: false, warnings: "tar: x: file changed as we read it\n" })).toEqual({ packed: true, changed: true });
+    expect(packVerdict({ code: 1, stopped: true, warnings: "" }, 300_000)).toEqual({ packed: false, reason: "tar was stopped after 300 s" });
+    const long = `tar: ${"d/".repeat(200)}file: Cannot open: Permission denied`;
+    const verdict = packVerdict({ code: 2, stopped: false, warnings: `${long}\ntar: Exiting with failure status due to previous errors\n` });
+    expect(verdict.packed).toBe(false);
+    expect(verdict.reason).toMatch(/^tar exit 2: .{100}$/);
+    expect(verdict.reason).toMatch(/Cannot open: Permission denied$/);
+    expect(PACK_EXCLUDES).toContain("--exclude=Cache");
+  });
+});
+
+describe("the box image", () => {
+  it("holds every module the box program imports, by either way the image is built", () => {
+    const read = (path: string): string => readFileSync(join(cwd(), path), "utf8");
+    const imported = [...read("container/box-agent.mjs").matchAll(/from "\.\/([\w-]+\.mjs)"/g)].map((found) => found[1]);
+    expect(imported).toEqual(expect.arrayContaining(["box-shared.mjs", "box-pack.mjs"]));
+    const appended = read("../../../scripts/box-image.mjs");
+    const copied = read("container/Dockerfile.box").split("\n").filter((line) => line.startsWith("COPY ")).join(" ");
+    for (const file of imported) {
+      expect(appended).toContain(`{ from: "${file}", to: "usr/local/lib/laterdog/${file}"`);
+      expect(copied.split(" ")).toContain(file);
+    }
+  });
+});
