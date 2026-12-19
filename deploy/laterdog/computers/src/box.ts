@@ -3,6 +3,7 @@ import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
+import { clearPackScript, packFile, packOnBox } from "./box-save";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 
@@ -267,30 +268,38 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
-  private async saveOnce(dog: string): Promise<SavedProfile | string> {
-    const response = await this.agent(`/profiles/${encodeURIComponent(dog)}`, undefined, RUN_TIMEOUT_MS);
-    if (!response) return `the box gave no answer within ${RUN_TIMEOUT_MS} ms`;
-    const bytes = Number(response.headers.get("content-length"));
-    const sha256 = response.headers.get("x-laterdog-sha256") ?? "";
-    if (response.status !== 200 || !response.body || !Number.isSafeInteger(bytes) || !SHA256.test(sha256)) {
-      const detail = response.status !== 200 ? (await response.text().catch(() => "")).slice(0, 200) : "";
-      await response.body?.cancel().catch(() => undefined);
-      return `the box answered ${response.status} with length ${response.headers.get("content-length") ?? "none"} and checksum ${sha256 || "none"} ${detail}`.trim();
-    }
-    const key = profileKey(this.person(), dog);
-    const daily = await keepDailyCopy(this.env.BOX_STATE, this.person(), dog, new Date()).catch((error: unknown) => {
-      console.error(`laterdog computers: [box] could not keep the daily copy of ${dog}: ${error instanceof Error ? error.message : String(error)}`);
+  private async root(script: string): Promise<string | undefined> {
+    try {
+      const child = await this.container().exec(["/bin/bash", "-c", script], { env: ROOT_ENV });
+      return await within(new Response(child.stdout as ReadableStream<Uint8Array>).text(), AGENT_TIMEOUT_MS);
+    } catch {
       return undefined;
-    });
-    if (daily) await this.note("kept-daily", dog, `laterdog computers: [box] kept ${daily}`);
-    const sized = new FixedLengthStream(bytes);
-    const piping = response.body.pipeTo(sized.writable);
+    }
+  }
+
+  private async saveOnce(dog: string): Promise<SavedProfile | string> {
     const savedAt = new Date().toISOString();
-    const moved = (await this.env.BOX_STATE.head(key))?.customMetadata;
-    const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
-    await this.env.BOX_STATE.put(key, sized.readable, { sha256, customMetadata: { sha256, savedAt, ...kept } });
-    await piping;
-    return { dog, bytes, sha256, savedAt };
+    const packed = await packOnBox((script) => this.root(script), dog);
+    if (typeof packed === "string") return packed;
+    try {
+      const key = profileKey(this.person(), dog);
+      const daily = await keepDailyCopy(this.env.BOX_STATE, this.person(), dog, new Date()).catch((error: unknown) => {
+        console.error(`laterdog computers: [box] could not keep the daily copy of ${dog}: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      });
+      if (daily) await this.note("kept-daily", dog, `laterdog computers: [box] kept ${daily}`);
+      const reading = await this.container().exec(["/bin/cat", packFile(dog)], { env: ROOT_ENV });
+      const sized = new FixedLengthStream(packed.bytes);
+      const moved = (await this.env.BOX_STATE.head(key))?.customMetadata;
+      const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
+      await Promise.all([
+        (reading.stdout as ReadableStream<Uint8Array>).pipeTo(sized.writable),
+        this.env.BOX_STATE.put(key, sized.readable, { sha256: packed.sha256, customMetadata: { sha256: packed.sha256, savedAt, ...kept } }),
+      ]);
+      return { dog, bytes: packed.bytes, sha256: packed.sha256, savedAt };
+    } finally {
+      await this.root(clearPackScript());
+    }
   }
 
   private async presentDogs(): Promise<string[] | undefined> {
