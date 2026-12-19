@@ -95,7 +95,10 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
     try {
       const pointer = await store.devCode();
       if (!pointer || pointer.hash === offered) return { cancel: true };
-      if (pointer.hash === waiting?.code.hash) return null;
+      if (pointer.hash === waiting?.code.hash) {
+        const rule = switchRule(pointer.when);
+        return rule === (waiting.code.when ?? null) ? null : { rule };
+      }
       if (refuse(pointer.hash)) {
         if (refused !== pointer.hash) log(`pushed server code ${short(pointer.hash)} stopped before it first answered here, so it is not started again; push a fixed bundle`);
         refused = pointer.hash;
@@ -125,7 +128,10 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
         await stopWaiting("is no longer the pushed code, so nothing switches and held turns start");
         return false;
       }
-      if (next) {
+      if (next && "rule" in next) {
+        const { when: _was, ...code } = waiting.code;
+        waiting = { ...waiting, code: next.rule ? { ...code, when: next.rule } : code, since: now(), told: false };
+      } else if (next) {
         if (waiting) log(`pushed server code ${short(next.hash)} replaces ${short(waiting.code.hash)}, which had not switched yet`);
         const handOverClock = waiting && waiting.code.when === HANDS_OVER && next.when === HANDS_OVER;
         waiting = { code: next, since: handOverClock ? waiting.since : now(), draining: waiting?.draining ?? false, told: false };

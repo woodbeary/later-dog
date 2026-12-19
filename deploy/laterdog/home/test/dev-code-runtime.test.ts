@@ -186,6 +186,42 @@ describe("server code pushed to a test home", () => {
     expect(state.logs.at(-1)).toBe(`pushed server code ${short(1)}: turns still running after 5 min are handed over, and the new server picks them up again`);
   });
 
+  it("takes a new rule for code that is already waiting, and counts the hand-over wait from then", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    expect(await watcher.tick()).toBe(false);
+    state.clock += DEV_CODE_HAND_OVER_MS * 6;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.held).toEqual([]);
+    state.when = HANDS_OVER;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
+    expect(watcher.waiting()).toMatchObject({ hash: pushes[1]!.hash, when: HANDS_OVER, since: state.clock });
+    state.clock += DEV_CODE_HAND_OVER_MS - 1;
+    expect(await watcher.tick()).toBe(false);
+    expect(state.switched).toEqual([]);
+    state.clock += 1;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+  });
+
+  it("goes back to waiting for no dog to work when a hand-over is taken off waiting code", async () => {
+    const { pushes, state, watcher } = pushedHome(2);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.when = HANDS_OVER;
+    expect(await watcher.tick()).toBe(false);
+    state.when = undefined;
+    state.clock += DEV_CODE_HAND_OVER_MS * 2;
+    expect(await watcher.tick()).toBe(false);
+    expect(watcher.waiting()).not.toHaveProperty("when");
+    expect(state.switched).toEqual([]);
+    state.quiet = true;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+  });
+
   it("starts the hand-over wait afresh when code marked to hand over replaces code that waited for no dog to work", async () => {
     const { pushes, state, watcher } = pushedHome(3);
     await watcher.first();
