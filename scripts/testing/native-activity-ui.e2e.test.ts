@@ -122,7 +122,7 @@ describe("native activity in the isolated real renderer", () => {
     expect(await panelText()).not.toContain("CHILD_ONLY_");
     expect(await evaluate(`document.activeElement?.getAttribute('aria-label')`)).not.toBe("Close");
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "native-activity-panel.png"));
-    expect(await panelText()).toContain("Didn't work");
+    await expect.poll(panelText, { timeout: 10_000 }).toContain("Didn't work");
     await ui("press", info.ui, "--keys", "Escape");
     await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-work-panel]'))`), { timeout: 10_000 }).toBe(false);
     const detail = await api("GET", `/api/threads/${threadId}/runs/${active.id}`) as NativeRunDetail;

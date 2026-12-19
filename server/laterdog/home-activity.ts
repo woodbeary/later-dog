@@ -15,7 +15,7 @@ export function homeActivitySignature(secret: string, timestamp: string, nonce: 
   return createHmac("sha256", secret).update(`v1\n${timestamp}\n${nonce}\nGET\n${HOME_ACTIVITY_PATH}`).digest("base64url");
 }
 
-export function createHomeActivity(options: { secret: string; activity: () => HomeActivity; present: () => boolean; now?: () => number }) {
+export function createHomeActivity(options: { secret: string; activity: () => HomeActivity; present: () => boolean; asked?: () => void; now?: () => number }) {
   const now = options.now ?? Date.now;
   const nonces = new Map<string, number>();
   return {
@@ -33,6 +33,7 @@ export function createHomeActivity(options: { secret: string; activity: () => Ho
       if (nonces.has(nonce)) return { status: 401, body: { error: "replayed_request" } };
       if (nonces.size >= MAX_NONCES) return { status: 503, body: { error: "busy" } };
       nonces.set(nonce, at + NONCE_MS);
+      options.asked?.();
       const activity = options.activity();
       return { status: 200, body: { busy: activity.busy, restartCuts: activity.restartCuts, nextAt: activity.nextAt, present: options.present() } };
     },

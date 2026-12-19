@@ -40,6 +40,7 @@ import { useBotLook } from "@/lib/dog-look";
 import { cn } from "@/lib/cn";
 import { PaneErrorLine } from "./PaneErrorLine";
 import { useHeldMenuMotion } from "./MenuMotion";
+import { HomeUpdatePill } from "./HomeUpdatePill";
 import { UpdatePill } from "./UpdateButton";
 import { lastShownRow } from "@/lib/room-activity";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
@@ -1627,6 +1628,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
           <div className="flex flex-col items-center gap-1">
             <SidebarFooterNav density={density} />
             <UpdatePill compact />
+            <HomeUpdatePill compact />
             <SidebarProfileMenu compact />
           </div>
         ) : (
@@ -1634,6 +1636,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
             <SidebarProfileMenu />
             <ConnectAppsPill />
             <UpdatePill compact />
+            <HomeUpdatePill compact />
           </div>
         )}
       </div>

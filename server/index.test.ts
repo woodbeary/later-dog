@@ -4683,7 +4683,7 @@ describe("harness HTTP API", () => {
         speakReplies: true,
       });
       const frame = await stream.until(
-        (candidate) => candidate.kind === "bot" && candidate.bot?.id === bot.id,
+        (candidate) => candidate.kind === "bot" && candidate.bot?.id === bot.id && candidate.bot?.avatarUrl === avatarUrl,
       );
       expect(frame.bot).toMatchObject({ id: bot.id, avatarUrl, avatarCrop: "circle" });
 
