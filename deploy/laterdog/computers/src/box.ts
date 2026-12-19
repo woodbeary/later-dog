@@ -4,6 +4,7 @@ import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./b
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 import { packInParts, type PackBox, type PackRun } from "./box-save";
+import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
@@ -469,16 +470,13 @@ export class PersonalBox extends DurableObject<Env> {
       await this.note("not-restored", dog, restoredLine(dog, copy, "refused (no valid checksum)"), true);
       return "refused";
     }
-    const sized = new FixedLengthStream(saved.size);
-    const piping = saved.body.pipeTo(sized.writable);
-    const answer = await this.agent(`/profiles/${encodeURIComponent(dog)}`, { method: "PUT", headers: { "x-laterdog-sha256": sha256, [BOX_UID_HEADER]: String(this.dog(dog).uid), "content-length": String(saved.size) }, body: sized.readable }, RUN_TIMEOUT_MS);
-    await piping.catch(() => undefined);
-    const restored = answer?.status === 200;
+    const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256);
+    const restored = went === true;
     if (restored) {
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: Date.now() });
     }
-    await this.note(restored ? "restored" : "not-restored", dog, restoredLine(dog, copy, restored ? "restored" : `could not restore (box answered ${answer?.status ?? "nothing"})`), !restored);
+    await this.note(restored ? "restored" : "not-restored", dog, restoredLine(dog, copy, restored ? "restored" : `could not restore (${went})`), !restored);
     return restored ? "restored" : "refused";
   }
 
@@ -491,7 +489,7 @@ export class PersonalBox extends DurableObject<Env> {
     if (!(await this.agentUp(AGENT_START_MS))) return undefined;
     if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
     const restored = await this.restore(dog);
-    if (restored === "refused") return { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved profile failed its checksum and was not opened." } } };
+    if (restored === "refused") return { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved home could not be brought back, so its computer was not opened." } } };
     const opened = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uid: this.dog(dog).uid }) });
     return opened?.body.desktop ? { ...opened, body: { ...opened.body, profile: restored } } : opened;
   }
