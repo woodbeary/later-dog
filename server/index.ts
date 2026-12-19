@@ -1007,6 +1007,7 @@ import { createComputerScreens } from "./laterdog/computer-screens.ts";
 import { createBoxDogScreens } from "./laterdog/box-dog-screens.ts";
 import { atRest, createBoxRoom } from "./laterdog/box-room.ts";
 import { createBoxCopies } from "./laterdog/box-copies.ts";
+import { heldHomeNote, wentBackNote } from "./laterdog/home-note.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
 import { egressAnnouncer, egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
@@ -12711,7 +12712,15 @@ const boxDogScreens = createBoxDogScreens({
   tidy: (dog, moment) => tidyBoxScreen(dog, moment),
   pressed: (dog) => cloudTabs.pressed(boxTabsKey(dog)),
 });
-const boxCopies = createBoxCopies({ onBox: (dog) => boxDogScreens.onBox(dog), working: (dog) => botHasActiveTurn(dog) });
+const boxCopies = createBoxCopies({
+  onBox: (dog) => boxDogScreens.onBox(dog),
+  working: (dog) => botHasActiveTurn(dog),
+  wentBack: (dog, went) => {
+    const note = wentBackNote(went);
+    const bot = store.bot(dog);
+    if (note && bot) store.appendMessage(bot.threadId, heldHomeNote(note));
+  },
+});
 const computerScreens = createComputerScreens({
   cloudHome: Boolean(CLOUD_HOME),
   live: (id) => sessions.isLive(id),

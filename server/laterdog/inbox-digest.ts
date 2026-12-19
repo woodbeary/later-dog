@@ -1,3 +1,5 @@
+import { HOME_NOTE_PREAMBLE } from "./home-note.ts";
+
 export const DIGEST_MAX_LETTERS = 25;
 export const DIGEST_LETTER_CHARS = 2_000;
 export const INBOX_WAITING_LIMIT = 60;
@@ -129,12 +131,12 @@ export interface FyiRow {
   kind: string;
   turnId?: string;
   from?: { botId: string };
-  fyi?: { text: string; to?: string; read?: number };
+  fyi?: { text: string; to?: string; read?: number; home?: true };
 }
 
 export function fyiWaiting(path: readonly FyiRow[], senderId: string): { waiting: number; fromSender: number } {
   const lastTurn = path.findLastIndex((message) => message.role === "bot" && Boolean(message.turnId));
-  const held = path.slice(lastTurn + 1).filter((message) => message.fyi && !message.fyi.to && message.fyi.read === undefined);
+  const held = path.slice(lastTurn + 1).filter((message) => message.fyi && !message.fyi.to && !message.fyi.home && message.fyi.read === undefined);
   return { waiting: held.length, fromSender: held.filter((message) => message.from?.botId === senderId).length };
 }
 
@@ -167,7 +169,7 @@ export const FYI_MAX_NOTES = FYI_WAITING_LIMIT;
 export interface HeldFyi {
   id: string;
   from?: { name: string };
-  fyi?: { text: string; to?: string; read?: number };
+  fyi?: { text: string; to?: string; read?: number; home?: true };
 }
 
 export function unreadFyis<M extends HeldFyi & { kind?: string }>(path: readonly M[]): M[] {
@@ -176,5 +178,11 @@ export function unreadFyis<M extends HeldFyi & { kind?: string }>(path: readonly
 
 export function withFyis(notes: readonly HeldFyi[], peer: (name: string, text: string) => string, text: string): string {
   if (!notes.length) return text;
-  return [FYI_PREAMBLE, ...notes.map((note) => `- ${peer(note.from?.name ?? "a teammate", note.fyi!.text)}`), "", text].join("\n");
+  const home = notes.filter((note) => note.fyi!.home);
+  const teammates = notes.filter((note) => !note.fyi!.home);
+  return [
+    ...(home.length ? [HOME_NOTE_PREAMBLE, ...home.map((note) => `- ${note.fyi!.text}`), ""] : []),
+    ...(teammates.length ? [FYI_PREAMBLE, ...teammates.map((note) => `- ${peer(note.from?.name ?? "a teammate", note.fyi!.text)}`), ""] : []),
+    text,
+  ].join("\n");
 }
