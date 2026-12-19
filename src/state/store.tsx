@@ -575,7 +575,7 @@ export interface ConfigStatus {
     xaiConfigured?: boolean;
     customKeyConfigured?: boolean;
   };
-  profile?: { name: string; email: string; aboutMe?: string; reviewLearned?: boolean; learnedWaiting?: number; askFirst?: string[] };
+  profile?: { name: string; email: string; aboutMe?: string; reviewLearned?: boolean; dogsWhenNamed?: boolean; learnedWaiting?: number; askFirst?: string[] };
   language?: string;
   dictationLanguage?: "en" | "auto";
   features?: { skillAuthoring: boolean; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; callButton?: boolean };

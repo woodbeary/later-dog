@@ -479,6 +479,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       ...(canonical.reply === "none" || canonical.reply === "result" ? { reply: canonical.reply } : {}),
       ...(canonical.fyi === true ? { fyi: true } : {}),
     }) });
+    if (typeof r.declined === "string") return { text: r.declined };
     return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
   }
   if (name === "list_bots") {
