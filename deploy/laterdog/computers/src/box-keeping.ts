@@ -1,5 +1,6 @@
 import { BOX_PROFILES } from "./box-machine";
 import { profileKey } from "./box-routes";
+import { copyInParts } from "./box-store";
 
 export const KEEP_DAYS = 7;
 export const ROUND_LIMIT_MS = 10 * 60_000;
@@ -120,12 +121,7 @@ export async function keepDailyCopy(bucket: R2Bucket, person: string, dog: strin
   if (day === now.toISOString().slice(0, 10)) return undefined;
   const daily = dailyKey(person, dog, day);
   if (await bucket.head(daily)) return undefined;
-  const old = await bucket.get(key);
-  if (!old) return undefined;
-  const sized = new FixedLengthStream(old.size);
-  const piping = old.body.pipeTo(sized.writable);
-  await bucket.put(daily, sized.readable, { customMetadata: old.customMetadata ?? {} });
-  await piping;
+  await copyInParts(bucket, key, daily, head.customMetadata ?? {});
   const listed = await bucket.list({ prefix: dailyPrefix(person, dog) });
   for (const stale of olderThanKept(listed.objects.map((object) => object.key))) if (stale !== keep) await bucket.delete(stale);
   return daily;

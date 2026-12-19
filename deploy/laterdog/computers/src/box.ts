@@ -3,7 +3,8 @@ import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
-import { clearPackScript, packFile, packOnBox } from "./box-save";
+import { packInParts, type PackBox, type PackRun } from "./box-save";
+import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
@@ -280,26 +281,24 @@ export class PersonalBox extends DurableObject<Env> {
 
   private async saveOnce(dog: string, keep?: string): Promise<SavedProfile | string> {
     const savedAt = new Date().toISOString();
-    const packed = await packOnBox((script) => this.root(script), dog);
-    if (typeof packed === "string") return packed;
+    const bucket = this.env.BOX_STATE;
+    const key = profileKey(this.person(), dog);
+    const incoming = incomingKey(this.person(), dog);
+    const box: PackBox = { sh: (script) => this.root(script), run: (argv) => this.container().exec(argv, { env: ROOT_ENV }) as Promise<PackRun> };
     try {
-      const key = profileKey(this.person(), dog);
-      const daily = await keepDailyCopy(this.env.BOX_STATE, this.person(), dog, new Date(), keep).catch((error: unknown) => {
+      const packed = await storeInParts(bucket, incoming, (sink) => packInParts(box, dog, sink));
+      if (typeof packed === "string") return packed;
+      const daily = await keepDailyCopy(bucket, this.person(), dog, new Date(), keep).catch((error: unknown) => {
         console.error(`laterdog computers: [box] could not keep the daily copy of ${dog}: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
       });
       if (daily) await this.note("kept-daily", dog, `laterdog computers: [box] kept ${daily}`);
-      const reading = await this.container().exec(["/bin/cat", packFile(dog)], { env: ROOT_ENV });
-      const sized = new FixedLengthStream(packed.bytes);
-      const moved = (await this.env.BOX_STATE.head(key))?.customMetadata;
+      const moved = (await bucket.head(key))?.customMetadata;
       const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
-      await Promise.all([
-        (reading.stdout as ReadableStream<Uint8Array>).pipeTo(sized.writable),
-        this.env.BOX_STATE.put(key, sized.readable, { sha256: packed.sha256, customMetadata: { sha256: packed.sha256, savedAt, ...kept } }),
-      ]);
+      await copyInParts(bucket, incoming, key, { sha256: packed.sha256, savedAt, ...kept });
       return { dog, bytes: packed.bytes, sha256: packed.sha256, savedAt };
     } finally {
-      await this.root(clearPackScript());
+      await bucket.delete(incoming).catch(() => undefined);
     }
   }
 

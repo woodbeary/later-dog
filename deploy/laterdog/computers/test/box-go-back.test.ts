@@ -6,28 +6,9 @@ import {
 } from "../src/box-go-back";
 import { dailyKey, keepDailyCopy, type Rested } from "../src/box-keeping";
 import { profileKey } from "../src/box-routes";
+import { memoryBucket, workerStreams, type Stored } from "./memory-bucket";
 
-type Stored = { bytes: Uint8Array; customMetadata: Record<string, string>; uploaded: Date };
-
-function memoryBucket(objects = new Map<string, Stored>()) {
-  const view = (key: string, stored: Stored) => ({ key, size: stored.bytes.length, customMetadata: stored.customMetadata, uploaded: stored.uploaded });
-  const bucket = {
-    objects,
-    async head(key: string) { const stored = objects.get(key); return stored ? view(key, stored) : null; },
-    async get(key: string) { const stored = objects.get(key); return stored ? { ...view(key, stored), body: new Blob([stored.bytes]).stream() } : null; },
-    async put(key: string, body: ReadableStream<Uint8Array>, options: { customMetadata?: Record<string, string> }) {
-      objects.set(key, { bytes: new Uint8Array(await new Response(body).arrayBuffer()), customMetadata: options.customMetadata ?? {}, uploaded: new Date() });
-    },
-    async list({ prefix }: { prefix: string }) { return { objects: [...objects.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, stored]) => view(key, stored)) }; },
-    async delete(key: string) { objects.delete(key); },
-  };
-  return bucket as typeof bucket & R2Bucket;
-}
-
-beforeAll(() => {
-  const scope = globalThis as unknown as { FixedLengthStream?: unknown };
-  scope.FixedLengthStream ??= class extends TransformStream<Uint8Array, Uint8Array> { constructor(_length: number) { super(); } };
-});
+beforeAll(workerStreams);
 
 const PERSON = "registry";
 const DOG = "dog-a";

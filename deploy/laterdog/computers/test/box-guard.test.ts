@@ -3,8 +3,13 @@ import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../sr
 import { REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { profileKey } from "../src/box-routes";
-import { beginPackScript, clearPackScript, packFile, packStateScript } from "../src/box-save";
+import { beginPackScript, clearPackScript, packProgram, packStateScript } from "../src/box-save";
+import { incomingKey } from "../src/box-store";
 import { FakeContainer, fakeState } from "./fakes";
+import { memoryBucket, workerStreams } from "./memory-bucket";
+
+const cryptoModule = "node:crypto";
+const { createHash } = await import(cryptoModule);
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -190,25 +195,18 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(signals(container)).toEqual([]);
   });
 
-  it("has the box pack a dog's home, streams the packed copy into storage with its size and checksum, and clears it off the box", async () => {
-    const scope = globalThis as unknown as { FixedLengthStream?: unknown };
-    scope.FixedLengthStream ??= class extends TransformStream<Uint8Array, Uint8Array> { constructor(_length: number) { super(); } };
+  it("streams a dog's packed home off the box into storage with its size and checksum, keeps no copy on the box, and leaves one object behind", async () => {
+    workerStreams();
     const container = new FakeContainer();
-    const sum = "c".repeat(64);
+    const sum = createHash("sha256").update("packed").digest("hex");
     container.reply = (cmd) => {
-      if (cmd[0] === "/bin/cat") return { stdout: "packed" };
+      if (cmd[0] === "/bin/bash" && cmd[1] === packProgram("dog-a")) return { stdout: "packed" };
       const script = cmd[2] ?? "";
       if (script === beginPackScript("dog-a")) return { stdout: "started\n" };
-      if (script === packStateScript("dog-a")) return { stdout: `rc 1\nbytes 6\nsum ${sum}\nsaid tar: dog-a/home/app.log: file changed as we read it\n` };
+      if (script === packStateScript("dog-a")) return { stdout: `rc 1\nsum ${sum}\nsaid tar: dog-a/home/app.log: file changed as we read it\n` };
       return script === clearPackScript() ? { stdout: "cleared\n" } : undefined;
     };
-    const stored: Array<{ key: string; text: string; options: { sha256?: string; customMetadata?: Record<string, string> } }> = [];
-    const bucket = {
-      get: async () => null,
-      head: async () => null,
-      list: async () => ({ objects: [] }),
-      put: async (key: string, body: ReadableStream<Uint8Array>, options: { sha256?: string; customMetadata?: Record<string, string> }) => { stored.push({ key, text: await new Response(body).text(), options }); },
-    };
+    const bucket = memoryBucket();
     const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
     const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
     container.agent = agent;
@@ -217,12 +215,40 @@ describe("the personal box restarts without losing a dog's files", () => {
     const saved = await instance.save("dog-a");
     expect(saved).toMatchObject({ dog: "dog-a", bytes: 6, sha256: sum });
     expect(Date.parse(saved!.savedAt)).toBeGreaterThanOrEqual(before);
-    expect(stored.filter((one) => one.key.includes("/profiles/"))).toEqual([{ key: profileKey("person-1", "dog-a"), text: "packed", options: { sha256: sum, customMetadata: { sha256: sum, savedAt: saved!.savedAt } } }]);
-    const ran = container.execs.map((one) => (one.cmd[0] === "/bin/cat" ? `cat ${one.cmd[1]}` : one.cmd[2] ?? ""));
+    const homes = [...bucket.objects.entries()].filter(([key]) => key.includes("/profiles"));
+    expect(homes.map(([key, stored]) => ({ key, text: new TextDecoder().decode(stored.bytes), facts: stored.customMetadata }))).toEqual([{ key: profileKey("person-1", "dog-a"), text: "packed", facts: { sha256: sum, savedAt: saved!.savedAt } }]);
+    expect(bucket.uploads.map((upload) => [upload.key, upload.state])).toEqual([[incomingKey("person-1", "dog-a"), "complete"], [profileKey("person-1", "dog-a"), "complete"]]);
+    const ran = container.execs.map((one) => (one.cmd[0] === "/bin/bash" && one.cmd[1] !== "-c" ? `run ${one.cmd[1]}` : one.cmd[2] ?? ""));
     const from = ran.indexOf(beginPackScript("dog-a"));
-    expect(ran.slice(from)).toEqual([beginPackScript("dog-a"), packStateScript("dog-a"), `cat ${packFile("dog-a")}`, clearPackScript()]);
+    expect(ran.slice(from)).toEqual([beginPackScript("dog-a"), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript()]);
     expect(container.execs.slice(from).every((one) => one.options?.env?.HOME === "/root")).toBe(true);
     expect(agent.calls.some((call) => call.path.startsWith("/profiles/"))).toBe(false);
+  });
+
+  it("keeps the last good copy when the copy that arrives is not the one the box packed", async () => {
+    workerStreams();
+    const container = new FakeContainer();
+    container.reply = (cmd) => {
+      if (cmd[0] === "/bin/bash" && cmd[1] === packProgram("dog-a")) return { stdout: "pack" };
+      const script = cmd[2] ?? "";
+      if (script === beginPackScript("dog-a")) return { stdout: "started\n" };
+      return script === packStateScript("dog-a") ? { stdout: `rc 0\nsum ${createHash("sha256").update("packed").digest("hex")}\nsaid \n` } : undefined;
+    };
+    const bucket = memoryBucket();
+    bucket.objects.set(profileKey("person-1", "dog-a"), { bytes: new TextEncoder().encode("last good"), customMetadata: { sha256: "d".repeat(64), savedAt: new Date().toISOString() }, uploaded: new Date() });
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+      container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
+      await instance.ensure("person-1");
+      expect(await instance.save("dog-a")).toBeUndefined();
+      expect(said.mock.calls.some(([line]) => String(line).includes("the copy that arrived differs from the one the box packed"))).toBe(true);
+    } finally {
+      said.mockRestore();
+    }
+    expect([...bucket.objects.keys()].filter((key) => key.includes("/profiles"))).toEqual([profileKey("person-1", "dog-a")]);
+    expect(new TextDecoder().decode(bucket.objects.get(profileKey("person-1", "dog-a"))!.bytes)).toBe("last good");
+    expect(bucket.uploads.map((upload) => upload.state)).toEqual(["aborted"]);
   });
 
   it("says why a home was not saved when the box could not pack it, and stores nothing", async () => {
@@ -230,16 +256,20 @@ describe("the personal box restarts without losing a dog's files", () => {
     container.reply = (cmd) => {
       const script = cmd[2] ?? "";
       if (script === beginPackScript("dog-a")) return { stdout: "started\n" };
-      return script === packStateScript("dog-a") ? { stdout: "rc 2\nbytes 3\nsum \nsaid tar: dog-a/home/locked: Cannot open: Permission denied\n" } : undefined;
+      if (cmd[0] === "/bin/bash" && cmd[1] === packProgram("dog-a")) return { stdout: "half" };
+      return script === packStateScript("dog-a") ? { stdout: "rc 2\nsum \nsaid tar: dog-a/home/locked: Cannot open: Permission denied\n" } : undefined;
     };
+    workerStreams();
+    const bucket = memoryBucket();
     const puts: string[] = [];
     const lines: string[] = [];
     const said = vi.spyOn(console, "error").mockImplementation((line: string) => { lines.push(line); });
     try {
-      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: { get: async () => null, head: async () => null, put: async (key: string) => { puts.push(key); } } } as unknown as Env);
+      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
       container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
       await instance.ensure("person-1");
       expect(await instance.save("dog-a")).toBeUndefined();
+      puts.push(...bucket.objects.keys());
     } finally {
       said.mockRestore();
     }
