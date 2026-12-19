@@ -75,6 +75,10 @@ export function holdScript(uids: number[], hold: boolean): string {
 
 export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unlisted?: true }
 
+export function restartMayGo(keep: RestartKeep): boolean {
+  return !keep.unlisted && keep.failed.length === 0;
+}
+
 export function keptLine(keep: RestartKeep): string {
   const unchanged = keep.present.length - keep.saved.length;
   return `laterdog computers: [box] held ${keep.present.length} dogs and saved the ${keep.saved.length} with changes since their last copy before the restart${unchanged > 0 ? `; ${unchanged} had none` : ""}`;
