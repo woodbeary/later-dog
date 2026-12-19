@@ -6,6 +6,7 @@ import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
 import { inventoryRow, moveProfile, moveRecords, retirementCheck, storedPackages, type MovableComputer } from "./box-migrate";
 import { placedObject } from "../../../../shared/placement";
+import { copyRef, savedCopies } from "./box-go-back";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -15,11 +16,12 @@ export const profileKey = (person: string, dog: string): string => `box/${person
 const NO_BOX: Refusal = { status: 403, code: "box_not_in_trial", message: "The personal box comes with later.dog Cloud, not the free trial." };
 const NOT_STARTED: Refusal = { status: 503, code: "box_starting", message: "The personal box is starting; try again in a few seconds." };
 const NO_PROFILE: Refusal = { status: 404, code: "no_profile", message: "This dog has no profile on the box to save." };
+const BAD_COPY: Refusal = { status: 400, code: "invalid_copy", message: "Name a saved copy by its kind (day or before) and its name." };
 const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id has 1 to 64 letters, digits, dashes or underscores." };
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
-const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard)?$/;
+const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard|\/copies|\/go-back)?$/;
 export const BOX_DOGS_PER_BOX = 200;
 
 export interface Placement { dogs: Record<string, number>; used?: Record<string, number> }
@@ -48,7 +50,7 @@ export const shardName = (person: string, shard: number): string => shard === 0 
 export type BoxRoute =
   | { op: "view" | "start" | "stop" | "profiles" | "inventory" | "retirement" | "sharedTools" | "installTools" }
   | { op: "move"; dog: string; computer: string }
-  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard"; dog: string }
+  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard" | "copies" | "goBack"; dog: string }
   | { op: "method_not_allowed"; allow: string[] };
 
 export function boxRoute(method: string, pathname: string): BoxRoute | undefined {
@@ -73,6 +75,8 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   if (match[2] === "/process") return method === "GET" ? { op: "process", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (match[2] === "/files") return method === "GET" ? { op: "readFile", dog } : method === "PUT" ? { op: "writeFile", dog } : { op: "method_not_allowed", allow: ["GET", "PUT"] };
   if (match[2] === "/save") return method === "POST" ? { op: "save", dog } : { op: "method_not_allowed", allow: ["POST"] };
+  if (match[2] === "/copies") return method === "GET" ? { op: "copies", dog } : { op: "method_not_allowed", allow: ["GET"] };
+  if (match[2] === "/go-back") return method === "POST" ? { op: "goBack", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/input") return method === "POST" ? { op: "input", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/viewer") return method === "GET" ? { op: "viewer", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (method === "POST") return { op: "open", dog };
@@ -139,6 +143,7 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
   if (owner.trial) return apiError(NO_BOX);
   if (route.op === "method_not_allowed") return json({ error: { code: "method_not_allowed", message: "Method not allowed." } }, 405, { allow: route.allow.join(", ") });
   if ("dog" in route && !validDog(route.dog)) return apiError(BAD_DOG);
+  if (route.op === "copies") return json({ copies: await savedCopies(place.state, person, route.dog) });
   const box = "dog" in route && route.op !== "move" ? await boxFor(place, person, route.dog) : personalBox(namespace, person);
   switch (route.op) {
     case "view": {
@@ -202,6 +207,14 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     case "save": {
       const saved = await box.save(route.dog);
       return saved ? json({ saved }) : apiError(NO_PROFILE);
+    }
+    case "goBack": {
+      let body: { copy?: unknown; stop?: unknown };
+      try { body = JSON.parse(await request.text()) as { copy?: unknown; stop?: unknown }; } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      const copy = copyRef(body.copy);
+      if (!copy) return apiError(BAD_COPY);
+      await box.ensure(person);
+      return keptOpenJson(box.goBack(route.dog, copy, body.stop === true).then((went) => ({ went }), (error: unknown) => ({ error: { code: "go_back_failed", message: error instanceof Error ? error.message : String(error) } })));
     }
     case "open": {
       await box.ensure(person);
