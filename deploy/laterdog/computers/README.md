@@ -326,6 +326,21 @@ engines, folder helpers and desktops, so it keeps them apart:
   (with the date of the copy it came back from) is written to the Worker log and to `box/<person>/journal/<day>/` in
   the same bucket, and a box found stopped names each dog's last saved copy, since work after it is gone.
   `pnpm forensics <dog>` reads that journal.
+- **A save of only what changed.** For a person with the object `box/<person>/changes-on` in the bucket, a save
+  after a dog's whole copy sends only the files that changed since it. A whole copy is packed with a list of what it
+  holds (`/var/lib/laterdog-box-save/<dog>/`, kept on the box beside the checksum of that copy); a later save packs
+  against a copy of that list, so each changes copy holds everything since the whole one and a home is always one
+  whole copy plus at most one changes copy. A file counts as changed by the time its content or its entry last changed,
+  so a file written with an old date, a moved file and a deleted one are all caught, and the list starts two seconds
+  before the whole copy began. Changes are stored at `box/<person>/changes/<the whole copy's place>.<its checksum>.tgz`:
+  they belong to that one whole copy by name, so replacing a whole copy leaves no changes that could be applied to the
+  wrong one, and a copy of a home (a day's copy, the state kept before a return, a return itself) writes the changes
+  first and the whole copy last. A whole copy is saved again when the box has no list for the stored one (a new box, a
+  home that came back), when the stored one is a day old, or when the changes have grown to a quarter of it. A home
+  comes back in two steps: the whole copy is unpacked into its waiting place, then the changes are applied there,
+  deletions included, each checked against its checksum, and the home moves into place only after both. The box needs
+  GNU tar for this; without it every save is a whole copy. `test/box-changes.test.ts` packs and unpacks for real,
+  forty rounds of random work on a home among them.
 - **Back to a saved copy.** `GET /v1/box/desktops/<dog>/copies` lists a dog's daily copies and the states kept from
   before earlier returns, newest first. `POST /v1/box/desktops/<dog>/go-back` with `{"copy":{"kind":"day","name":"2026-12-17"}}`
   takes the dog's home back to that copy and answers `{"went":{...}}` on a connection it keeps open. In order: it
@@ -398,12 +413,15 @@ network packages to the pool image.
 
 #### The save rules, checked in every order
 
-`src/save-model.ts` states the rules above as a small model: dogs write files, saves start and end, a deploy cuts a
-save, the disk fills, a new image asks for a restart, homes rest and come back. `test/save-model.test.ts` walks every
-order of those events up to a bound (two dogs, two writes each, two cut saves, two restarts: 22,824 states in under a
-second) and fails if a home ever leaves the computer holding work its copy lacks, or a save that ran to its end keeps
-nothing. Seven faults stay planted in the model as switches, among them the four that cost dogs files on 2026-12-18,
-and the test fails unless each one is caught with the short story of events that leads to it. The model checks the
+`src/save-model.ts` states the rules above as a small model: dogs write files, whole saves and saves of changes
+start, store their copy and note it on the computer as two separate steps, a deploy cuts a save between any two of
+them, the disk fills, a new image asks for a restart, homes rest and come back. `test/save-model.test.ts` walks every
+order of those events up to a bound (two dogs, two writes each, two cut saves, two restarts: 201,224 states in about
+two seconds; and one dog writing three times, so a second whole copy lands under older changes) and fails if a home
+ever leaves the computer holding work its copy lacks, or a save that ran to its end keeps nothing. Nine faults stay
+planted in the model as switches, among them the four that cost dogs files on 2026-12-18 and the two a save of changes
+could make (changes applied over a whole copy they were not made over, and a list trusted without the stored copy's
+checksum), and the test fails unless each one is caught with the short story of events that leads to it. The model checks the
 rules, not the shell and Rust that carry them out; the restart rule `restartMayGo` is the one function both run.
 A change to when a home may leave the disk goes into the model first.
 

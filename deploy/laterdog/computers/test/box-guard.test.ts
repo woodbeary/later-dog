@@ -3,7 +3,9 @@ import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../sr
 import { REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { profileKey } from "../src/box-routes";
-import { beginPackScript, clearPackScript, packProgram, packStateScript } from "../src/box-save";
+import { changesBeside, changesIncomingKey, changesSwitchKey } from "../src/box-changes";
+import { applyChangesScript, unpackScript } from "../src/box-restore";
+import { adoptListScript, beginPackScript, clearPackScript, packProgram, packStateScript } from "../src/box-save";
 import { incomingKey } from "../src/box-store";
 import { FakeContainer, fakeState } from "./fakes";
 import { memoryBucket, workerStreams } from "./memory-bucket";
@@ -220,9 +222,96 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(bucket.uploads.map((upload) => [upload.key, upload.state])).toEqual([[incomingKey("person-1", "dog-a"), "complete"], [profileKey("person-1", "dog-a"), "complete"]]);
     const ran = container.execs.map((one) => (one.cmd[0] === "/bin/bash" && one.cmd[1] !== "-c" ? `run ${one.cmd[1]}` : one.cmd[2] ?? ""));
     const from = ran.indexOf(beginPackScript("dog-a"));
-    expect(ran.slice(from)).toEqual([beginPackScript("dog-a"), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript()]);
+    expect(ran.slice(from)).toEqual([beginPackScript("dog-a"), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript(), adoptListScript("dog-a", sum)]);
     expect(container.execs.slice(from).every((one) => one.options?.env?.HOME === "/root")).toBe(true);
     expect(agent.calls.some((call) => call.path.startsWith("/profiles/"))).toBe(false);
+  });
+
+  function changesBox(listed: boolean, on = true, wholeAge = 60_000) {
+    workerStreams();
+    const container = new FakeContainer();
+    const whole = createHash("sha256").update("the whole copy").digest("hex") as string;
+    const sum = createHash("sha256").update("packed").digest("hex") as string;
+    container.reply = (cmd) => {
+      if (cmd[0] === "/bin/bash" && cmd[1] === packProgram("dog-a")) return { stdout: "packed" };
+      const script = cmd[2] ?? "";
+      if (script === beginPackScript("dog-a", undefined, whole)) return { stdout: listed ? "started\n" : "nolist\n" };
+      if (script === beginPackScript("dog-a")) return { stdout: "started\n" };
+      if (script === packStateScript("dog-a")) return { stdout: `rc 0\nsum ${sum}\nsaid \n` };
+      if (script === adoptListScript("dog-a", sum)) return { stdout: "adopted\n" };
+      return script === clearPackScript() ? { stdout: "cleared\n" } : undefined;
+    };
+    const bucket = memoryBucket();
+    const key = profileKey("person-1", "dog-a");
+    const wholeAt = new Date(Date.now() - wholeAge).toISOString();
+    const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+    container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
+    const ran = (): string[] => container.execs.map((one) => (one.cmd[0] === "/bin/bash" && one.cmd[1] !== "-c" ? `run ${one.cmd[1]}` : one.cmd[2] ?? "")).filter((script) => /pack|laterdog-box-save/.test(script));
+    const ready = async (): Promise<void> => {
+      await bucket.put(key, "the whole copy", { customMetadata: { sha256: whole, savedAt: wholeAt } });
+      if (on) await bucket.put(changesSwitchKey("person-1"), "on");
+      await instance.ensure("person-1");
+    };
+    return { container, bucket, instance, key, whole, wholeAt, sum, ran, ready };
+  }
+
+  it("sends only what changed over the whole copy the box has a list for, and leaves that whole copy as it is", async () => {
+    const { bucket, instance, key, whole, wholeAt, sum, ran, ready } = changesBox(true);
+    await ready();
+    const saved = await instance.save("dog-a");
+    expect(saved).toEqual({ dog: "dog-a", bytes: 14, sha256: whole, savedAt: saved!.savedAt, changesBytes: 6 });
+    expect(ran()).toEqual([beginPackScript("dog-a", undefined, whole), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript()]);
+    expect(bucket.objects.get(key)!.customMetadata).toEqual({ sha256: whole, savedAt: wholeAt });
+    const changes = bucket.objects.get(changesBeside(key, whole))!;
+    expect(new TextDecoder().decode(changes.bytes)).toBe("packed");
+    expect(changes.customMetadata).toEqual({ sha256: sum, savedAt: saved!.savedAt, over: whole });
+    expect(bucket.objects.has(changesIncomingKey("person-1", "dog-a"))).toBe(false);
+    expect(await instance.saved()).toEqual([{ dog: "dog-a", bytes: 14, sha256: whole, savedAt: saved!.savedAt, changesBytes: 6 }]);
+  });
+
+  it("saves a whole copy when the box has no list for the stored one, and drops the changes that belonged to it", async () => {
+    const { bucket, instance, key, whole, sum, ran, ready } = changesBox(false);
+    await ready();
+    await bucket.put(changesBeside(key, whole), "old", { customMetadata: { sha256: "c".repeat(64), over: whole, savedAt: "2026-12-19T10:00:00.000Z" } });
+    const saved = await instance.save("dog-a");
+    expect(saved).toEqual({ dog: "dog-a", bytes: 6, sha256: sum, savedAt: saved!.savedAt });
+    expect(ran()).toEqual([beginPackScript("dog-a", undefined, whole), beginPackScript("dog-a"), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript(), adoptListScript("dog-a", sum)]);
+    expect(bucket.objects.get(key)!.customMetadata).toEqual({ sha256: sum, savedAt: saved!.savedAt });
+    expect([...bucket.objects.keys()].filter((name) => name.includes("/changes"))).toEqual([changesSwitchKey("person-1")]);
+  });
+
+  it("saves whole copies for a person whose switch is off, and once the whole copy is a day old", async () => {
+    const off = changesBox(true, false);
+    await off.ready();
+    expect(await off.instance.save("dog-a")).toMatchObject({ sha256: off.sum, bytes: 6 });
+    expect(off.ran()[0]).toBe(beginPackScript("dog-a"));
+    const old = changesBox(true, true, 24 * 60 * 60_000 + 1_000);
+    await old.ready();
+    const saved = await old.instance.save("dog-a");
+    expect(saved).toEqual({ dog: "dog-a", bytes: 6, sha256: old.sum, savedAt: saved!.savedAt });
+    expect(old.ran()[0]).toBe(beginPackScript("dog-a"));
+  });
+
+  it("brings a home back from its whole copy and then the changes saved over it", async () => {
+    const { container, bucket, instance, key, whole, sum, ready } = changesBox(true);
+    await ready();
+    await instance.save("dog-a");
+    const uid = 30_001;
+    container.agent = { fetch: async (input: string) => (new URL(input).pathname === "/profiles" ? Response.json({ profiles: [] }) : Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: [] })) } as never;
+    const scripts = (): string[] => container.execs.map((one) => one.cmd[2] ?? "").filter((script) => script.includes(".incoming-dog-a"));
+    const owner = (): { uid: number; gid: number } => { const found = /chown -R -h (\d+):(\d+) /.exec(scripts().at(-1) ?? ""); return { uid: Number(found?.[1] ?? uid), gid: Number(found?.[2] ?? uid) }; };
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script.includes("echo staged")) return { stdout: "staged\n" };
+      return script.includes("--listed-incremental=/dev/null") ? { stdout: "ok\n" } : undefined;
+    };
+    container.stdins.length = 0;
+    expect(await instance.restore("dog-a")).toBe("restored");
+    expect(scripts()).toEqual([unpackScript("dog-a", owner(), whole, undefined, true), applyChangesScript("dog-a", owner(), sum)]);
+    expect(container.stdins.map((bytes) => new TextDecoder().decode(bytes))).toEqual(["the whole copy", "packed"]);
+    expect(bucket.objects.has(key)).toBe(true);
+    container.reply = (cmd) => ((cmd[2] ?? "").includes("echo staged") ? { stdout: "staged\n" } : (cmd[2] ?? "").includes("--listed-incremental=/dev/null") ? { stdout: "checksum what arrived differs from the saved copy\n" } : undefined);
+    expect(await instance.restore("dog-a")).toBe("refused");
   });
 
   it("keeps the last good copy when the copy that arrives is not the one the box packed", async () => {

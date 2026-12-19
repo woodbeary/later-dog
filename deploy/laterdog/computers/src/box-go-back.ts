@@ -1,6 +1,6 @@
 import { NOISE_DIRS, dailyKey, dailyPrefix, type RestKept, type Rested } from "./box-keeping";
 import { BOX_PROFILES } from "./box-machine";
-import { copyInParts } from "./box-store";
+import { changesBeside, changesUnder, copyHome, homeFacts, type ChangesCopy } from "./box-changes";
 
 export const KEEP_BEFORE = 3;
 export const SETTLE_MS = 1_100;
@@ -222,15 +222,12 @@ export function goBackBy(steps: readonly GoBackStep[]): (ports: GoBackPorts, ask
 export const goBack = goBackBy(GO_BACK_STEPS);
 
 export async function copyFacts(bucket: R2Bucket, key: string): Promise<CopyFacts | undefined> {
-  const head = await bucket.head(key);
-  if (!head) return undefined;
-  return { savedAt: head.customMetadata?.savedAt ?? head.uploaded.toISOString(), bytes: head.size, sound: SHA256.test(head.customMetadata?.sha256 ?? "") };
+  const facts = await homeFacts(bucket, key);
+  return facts ? { savedAt: facts.savedAt, bytes: facts.bytes, sound: facts.sound } : undefined;
 }
 
-export async function copyObject(bucket: R2Bucket, from: string, to: string, savedAt?: string): Promise<void> {
-  const source = await bucket.head(from);
-  if (!source) throw new Error(`no copy at ${from}`);
-  await copyInParts(bucket, from, to, { ...source.customMetadata, ...(savedAt ? { savedAt } : {}) });
+export function copyObject(bucket: R2Bucket, from: string, to: string, savedAt?: string): Promise<void> {
+  return copyHome(bucket, from, to, savedAt);
 }
 
 export async function savedCopies(bucket: R2Bucket, person: string, dog: string): Promise<SavedCopy[]> {
@@ -238,9 +235,12 @@ export async function savedCopies(bucket: R2Bucket, person: string, dog: string)
   const copies: SavedCopy[] = [];
   for (const [kind, prefix] of kinds) {
     const listed = await bucket.list({ prefix, include: ["customMetadata"] });
+    const changes = await changesUnder(bucket, prefix).catch(() => new Map<string, ChangesCopy>());
     for (const object of listed.objects) {
       const copy = copyRef({ kind, name: object.key.slice(prefix.length).replace(/\.tgz$/, "") });
-      if (copy) copies.push({ ...copy, savedAt: object.customMetadata?.savedAt ?? object.uploaded.toISOString(), bytes: object.size });
+      const whole = object.customMetadata?.sha256 ?? "";
+      const more = SHA256.test(whole) ? changes.get(changesBeside(object.key, whole)) : undefined;
+      if (copy) copies.push({ ...copy, savedAt: more?.savedAt ?? object.customMetadata?.savedAt ?? object.uploaded.toISOString(), bytes: object.size + (more?.bytes ?? 0) });
     }
   }
   return copies.sort((a, b) => (a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0));

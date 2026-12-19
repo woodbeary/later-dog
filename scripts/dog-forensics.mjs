@@ -202,7 +202,10 @@ async function boxStory(cloud, person, dog, sinceMs, now) {
       journal.push(JSON.parse(await cloud.read(object.key)));
     }
   }
-  const copies = [...(await cloud.list(`box/${person}/profiles/${dog}.tgz`)), ...(await cloud.list(`box/${person}/profiles-daily/${dog}/`)), ...(await cloud.list(`box/${person}/profiles-before/${dog}/`))];
+  const places = [`profiles/${dog}.`, `profiles-daily/${dog}/`, `profiles-before/${dog}/`];
+  const copies = [];
+  for (const place of places) copies.push(...(await cloud.list(`box/${person}/${place}`)));
+  for (const place of places) copies.push(...(await cloud.list(`box/${person}/changes/${place}`)));
   return { journal: journal.filter((event) => Date.parse(event.at) >= sinceMs), copies };
 }
 

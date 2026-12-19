@@ -9,18 +9,22 @@ export interface SaveRules {
   marksTheEnd: boolean;
   noHold: boolean;
   restsUnsaved: boolean;
+  changesAnyWhole: boolean;
+  trustsTheList: boolean;
 }
 
 export const RULES_TODAY: SaveRules = {
   restartAnyway: false, changedPackFails: false, packNeedsRoom: false, cutSaveStops: false, marksTheEnd: false, noHold: false, restsUnsaved: false,
+  changesAnyWhole: false, trustsTheList: false,
 };
 
 export interface SaveBounds { dogs: number; writes: number; resets: number; images: number; fills: number }
 
 export const SAVE_BOUNDS: SaveBounds = { dogs: 2, writes: 2, resets: 2, images: 2, fills: 1 };
 
-interface DogState { disk: number | null; copy: number | null; mark: number | null; running: boolean; wrote: number }
-interface Saving { dog: number; of: number; dirty: boolean }
+interface Changes { over: number; of: number }
+interface DogState { disk: number | null; whole: number | null; changes: Changes | null; list: number | null; mark: number | null; running: boolean; wrote: number }
+interface Saving { dog: number; of: number; dirty: boolean; over: number | null; stored: boolean }
 interface RestartRun { need: number[]; saved: number[]; failed: number[] }
 
 export interface SaveState {
@@ -42,14 +46,25 @@ export const DROPPED = "a save that ran to its end kept nothing";
 
 const name = (dog: number): string => `dog${dog + 1}`;
 const changed = (dog: DogState): boolean => dog.disk !== null && dog.disk > (dog.mark ?? 0);
-const unsavedWork = (dog: DogState): boolean => dog.disk !== null && dog.disk > (dog.copy ?? 0);
-const copyOf = (state: SaveState): SaveState => structuredClone(state);
+const cloneOf = (state: SaveState): SaveState => ({
+  ...state,
+  dogs: state.dogs.map((dog) => ({ ...dog, changes: dog.changes && { ...dog.changes } })),
+  saving: state.saving && { ...state.saving },
+  run: state.run && { need: [...state.run.need], saved: [...state.run.saved], failed: [...state.run.failed] },
+});
 
-function leaveTheComputer(state: SaveState, dogs: number[], how: string): void {
+export function savedCopy(dog: Pick<DogState, "whole" | "changes">, anyWhole = false): number | null {
+  if (dog.changes && dog.whole !== null && (anyWhole || dog.changes.over === dog.whole)) return dog.changes.of;
+  return dog.whole;
+}
+
+function leaveTheComputer(state: SaveState, dogs: number[], how: string, rules: SaveRules): void {
   for (const at of dogs) {
     const dog = state.dogs[at]!;
-    if (unsavedWork(dog) && !state.lost) state.lost = `${name(at)} ${how} at version ${dog.disk} with a copy at ${dog.copy ?? "none"}`;
+    const copy = savedCopy(dog, rules.changesAnyWhole);
+    if (dog.disk !== null && dog.disk > (copy ?? 0) && !state.lost) state.lost = `${name(at)} ${how} at version ${dog.disk} with a copy at ${copy ?? "none"}`;
     dog.disk = null;
+    dog.list = null;
     dog.running = false;
   }
 }
@@ -61,7 +76,7 @@ function keepOf(state: SaveState): RestartKeep {
 
 export function saveModel(rules: SaveRules = RULES_TODAY, bounds: SaveBounds = SAVE_BOUNDS): Model<SaveState> {
   const start: SaveState = {
-    dogs: Array.from({ length: bounds.dogs }, () => ({ disk: 0, copy: null, mark: null, running: false, wrote: 0 })),
+    dogs: Array.from({ length: bounds.dogs }, () => ({ disk: 0, whole: null, changes: null, list: null, mark: null, running: false, wrote: 0 })),
     saving: null, run: null, held: false, full: false, imageWanted: false,
     resetsLeft: bounds.resets, imagesLeft: bounds.images, fillsLeft: bounds.fills, lost: null, dropped: null,
   };
@@ -70,7 +85,7 @@ export function saveModel(rules: SaveRules = RULES_TODAY, bounds: SaveBounds = S
     if (state.lost || state.dropped) return [];
     const out: Step<SaveState>[] = [];
     const step = (label: string, change: (next: SaveState) => void) => {
-      const next = copyOf(state);
+      const next = cloneOf(state);
       change(next);
       out.push({ label, next });
     };
@@ -90,42 +105,55 @@ export function saveModel(rules: SaveRules = RULES_TODAY, bounds: SaveBounds = S
       }
       const dueInRun = state.run ? state.run.need.includes(at) && !attempted.includes(at) : true;
       if (onDisk && !state.saving && changed(dog) && dueInRun) {
-        step(`a save starts for ${name(at)}`, (next) => { next.saving = { dog: at, of: dog.disk!, dirty: false }; });
+        step(`a whole save starts for ${name(at)}`, (next) => { next.saving = { dog: at, of: dog.disk!, dirty: false, over: null, stored: false }; });
+        const listed = dog.list !== null && dog.whole !== null && (rules.trustsTheList || dog.list === dog.whole);
+        if (listed) step(`a changes save starts for ${name(at)}`, (next) => { next.saving = { dog: at, of: dog.disk!, dirty: false, over: dog.list, stored: false }; });
       }
-      if (onDisk && dog.copy !== null && !dog.running && !state.run && state.saving?.dog !== at && (rules.restsUnsaved || !changed(dog))) {
-        step(`room is made by resting ${name(at)}`, (next) => leaveTheComputer(next, [at], "was rested"));
+      if (onDisk && dog.whole !== null && !dog.running && !state.run && state.saving?.dog !== at && (rules.restsUnsaved || !changed(dog))) {
+        step(`room is made by resting ${name(at)}`, (next) => leaveTheComputer(next, [at], "was rested", rules));
       }
       if (!onDisk) {
         step(`the home comes back for ${name(at)}`, (next) => {
           const mine = next.dogs[at]!;
-          mine.disk = mine.copy ?? 0;
-          mine.mark = mine.copy;
+          const copy = savedCopy(mine, rules.changesAnyWhole);
+          mine.disk = copy ?? 0;
+          mine.mark = copy;
         });
       }
     });
 
     if (state.saving) {
-      const { dog: at, of, dirty } = state.saving;
-      step(`the save ends for ${name(at)}`, (next) => {
-        const failed = (dirty && rules.changedPackFails) || (next.full && rules.packNeedsRoom);
-        next.saving = null;
-        if (failed) {
-          next.dropped = `${name(at)}'s save from version ${of} ran to its end and was thrown away`;
-          next.run?.failed.push(at);
-          return;
-        }
-        const mine = next.dogs[at]!;
-        mine.copy = of;
-        mine.mark = rules.marksTheEnd ? mine.disk : of;
-        next.run?.saved.push(at);
-      });
+      const { dog: at, of, dirty, over, stored } = state.saving;
+      if (!stored) {
+        step(`the copy is stored for ${name(at)}`, (next) => {
+          const failed = (dirty && rules.changedPackFails) || (next.full && rules.packNeedsRoom);
+          if (failed) {
+            next.saving = null;
+            next.dropped = `${name(at)}'s save from version ${of} ran to its end and was thrown away`;
+            next.run?.failed.push(at);
+            return;
+          }
+          const mine = next.dogs[at]!;
+          if (over === null) mine.whole = of;
+          else mine.changes = { over, of };
+          next.saving!.stored = true;
+        });
+      } else {
+        step(`the save is noted for ${name(at)}`, (next) => {
+          const mine = next.dogs[at]!;
+          next.saving = null;
+          if (over === null) mine.list = of;
+          mine.mark = rules.marksTheEnd ? mine.disk : of;
+          next.run?.saved.push(at);
+        });
+      }
       if (state.resetsLeft > 0) {
         step(`a deploy cuts the save of ${name(at)}`, (next) => {
           next.resetsLeft -= 1;
           next.saving = null;
           next.run?.failed.push(at);
           if (!rules.cutSaveStops) return;
-          leaveTheComputer(next, next.dogs.map((_, dog) => dog), "was on a computer that stopped");
+          leaveTheComputer(next, next.dogs.map((_, dog) => dog), "was on a computer that stopped", rules);
           next.run = null;
           next.held = false;
         });
@@ -144,7 +172,7 @@ export function saveModel(rules: SaveRules = RULES_TODAY, bounds: SaveBounds = S
     if (state.run && !state.saving && state.run.need.every((at) => attempted.includes(at))) {
       if (rules.restartAnyway || restartMayGo(keepOf(state))) {
         step("the computer restarts", (next) => {
-          leaveTheComputer(next, next.dogs.map((_, dog) => dog), "was on a computer that restarted");
+          leaveTheComputer(next, next.dogs.map((_, dog) => dog), "was on a computer that restarted", rules);
           next.run = null;
           next.held = false;
           next.imageWanted = false;

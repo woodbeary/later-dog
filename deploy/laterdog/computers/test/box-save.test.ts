@@ -29,7 +29,7 @@ function place(): PackPlaces & { root: string } {
   mkdirSync(join(profiles, "dog-a", "home", "Cache"), { recursive: true });
   writeFileSync(join(profiles, "dog-a", "home", "notes.txt"), "kept");
   writeFileSync(join(profiles, "dog-a", "home", "Cache", "page"), "left out");
-  return { root, profiles, runs };
+  return { root, profiles, runs, lists: join(root, "lists") };
 }
 
 const bash = (script: string): string => execFileSync("bash", ["-c", script], { encoding: "utf8" });
