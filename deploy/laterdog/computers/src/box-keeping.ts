@@ -112,7 +112,7 @@ export function olderThanKept(keys: string[], keep = KEEP_DAYS): string[] {
   return [...keys].sort().reverse().slice(keep);
 }
 
-export async function keepDailyCopy(bucket: R2Bucket, person: string, dog: string, now: Date): Promise<string | undefined> {
+export async function keepDailyCopy(bucket: R2Bucket, person: string, dog: string, now: Date, keep?: string): Promise<string | undefined> {
   const key = profileKey(person, dog);
   const head = await bucket.head(key);
   if (!head) return undefined;
@@ -127,7 +127,7 @@ export async function keepDailyCopy(bucket: R2Bucket, person: string, dog: strin
   await bucket.put(daily, sized.readable, { customMetadata: old.customMetadata ?? {} });
   await piping;
   const listed = await bucket.list({ prefix: dailyPrefix(person, dog) });
-  for (const stale of olderThanKept(listed.objects.map((object) => object.key))) await bucket.delete(stale);
+  for (const stale of olderThanKept(listed.objects.map((object) => object.key))) if (stale !== keep) await bucket.delete(stale);
   return daily;
 }
 
@@ -154,7 +154,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 

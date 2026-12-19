@@ -316,6 +316,18 @@ engines, folder helpers and desktops, so it keeps them apart:
   (with the date of the copy it came back from) is written to the Worker log and to `box/<person>/journal/<day>/` in
   the same bucket, and a box found stopped names each dog's last saved copy, since work after it is gone.
   `pnpm forensics <dog>` reads that journal.
+- **Back to a saved copy.** `GET /v1/box/desktops/<dog>/copies` lists a dog's daily copies and the states kept from
+  before earlier returns, newest first. `POST /v1/box/desktops/<dog>/go-back` with `{"copy":{"kind":"day","name":"2026-12-17"}}`
+  takes the dog's home back to that copy and answers `{"went":{...}}` on a connection it keeps open. In order: it
+  finds the copy and refuses one without a checksum; saves the home as it is now, keeping the chosen copy out of that
+  day's rotation; copies that save to `box/<person>/profiles-before/<dog>/<moment>.tgz` (the newest 3 are kept); takes
+  the home off the box only if nothing changed since the save; sets the chosen copy as the dog's latest save; and
+  brings it onto the box, where the box checks its checksum. A dog whose programs run is refused with `working`
+  before anything is saved, unless the request says `"stop":true`, which closes its desktop, holds its programs for
+  the save and ends them before the home leaves. Any step that fails leaves the home and the latest save as they
+  were, removes the copy that attempt made and lets held programs go on; if the box will not take the copy, the
+  state from before becomes the latest save again. Each return and each refusal is one line in the journal. `test/box-go-back.test.ts` walks these steps from every start with each step
+  failing, pairs of steps failing, and the box stopping at each step, and fails for each step left out or moved.
 - **Nothing to see or reach.** `/proc` is mounted with `hidepid=invisible`. The box program on port 7070 answers only
   the box object's per-start key (`x-laterdog-box-key`) and drops any connection from inside the box. An nftables
   table drops every non-root connection to 7070, to the screens' VNC and viewer ports (5900 to 6199), and to the
