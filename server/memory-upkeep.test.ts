@@ -55,6 +55,13 @@ describe("capture parsing", () => {
     expect(prompt).toContain("(empty)");
   });
 
+  it("asks for a standing way of working to be shared with every dog, and a choice for one project to stay with this dog", async () => {
+    const prompt = capturePrompt({ botName: "Scout", turns: [{ person: "Build every app with a small core and a thin shell", bot: "Understood." }], notebook: "", today: TODAY });
+    expect(prompt).toContain("and for a standing preference about how they want work done that holds for every assistant on any project");
+    expect(prompt).toContain("A choice made for this one project or task is not aboutUser.");
+    expect(prompt).toContain("what they are repeating is a standing preference: keep it with aboutUser true.");
+  });
+
   it("buffers turns per thread and flushes at the count", async () => {
     const flushed: number[] = [];
     const buffer = new CaptureBuffer({ quietMs: () => 60_000, maxTurns: 2, onFlush: (batch) => flushed.push(batch.turns.length) });
