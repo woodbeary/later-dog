@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BaseSequencer, type TestSequencerConstructor, type TestSpecification, type Vitest } from "vitest/node";
 import viteConfig from "../../vite.config.ts";
 import { DurationSequencer, SHARD_WEIGHTS_FILE, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
-import { buildWeights, parseVitestLog } from "./update-shard-weights.mjs";
+import { buildWeights, gateReportFiles, parseGateReports, parseVitestLog, repoPath } from "./update-shard-weights.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const WEIGHTS = loadShardWeights(ROOT);
@@ -96,6 +96,30 @@ describe("vitest shard balance", () => {
 });
 
 describe("update-shard-weights", () => {
+  it("reads each file's time from a remote gate's reports, whatever folder the machine checked the repository out in", () => {
+    const known = new Set(["server/a.e2e.test.ts", "scripts/testing/b.test.ts"]);
+    const exists = (file: string) => known.has(file);
+    expect(repoPath("/home/dog/gate/ab12-3/repo/server/a.e2e.test.ts", exists)).toBe("server/a.e2e.test.ts");
+    expect(repoPath("D:\\a\\repo\\scripts\\testing\\b.test.ts", exists)).toBe("scripts/testing/b.test.ts");
+    expect(repoPath("/home/dog/gate/ab12-3/repo/server/gone.test.ts", exists)).toBeNull();
+    const report = (name: string, startTime: number, endTime: number) => JSON.stringify({ testResults: [{ name, startTime, endTime }] });
+    const seconds = parseGateReports([
+      report("/home/dog/gate/ab12-3/repo/server/a.e2e.test.ts", 1_000, 478_000),
+      report("/home/dog/gate/ab12-7/repo/scripts/testing/b.test.ts", 5_000, 6_500),
+      report("/home/dog/gate/ab12-7/repo/server/gone.test.ts", 0, 9_000),
+    ], exists);
+    expect([...seconds]).toEqual([["server/a.e2e.test.ts", 477], ["scripts/testing/b.test.ts", 1.5]]);
+  });
+
+  it("finds every suite report in a remote gate's logs folder and nothing else", () => {
+    const tree: Record<string, string[]> = {
+      "/run": ["gate.log", "part-1", "part-12", "results.json"],
+      "/run/part-1/logs": ["00-install.log", "01-suite-1-16.json", "01-suite-1-16.log"],
+      "/run/part-12/logs": ["01-typecheck.log", "02-suite-12-16.json", "results.json"],
+    };
+    expect(gateReportFiles("/run", ((dir: string) => tree[dir] ?? []) as never)).toEqual(["/run/part-1/logs/01-suite-1-16.json", "/run/part-12/logs/02-suite-12-16.json"]);
+  });
+
   it("reads each file's time from a CI log, colour codes and skipped files included", () => {
     const log = [
       "vitest (windows-latest, shard 4/4)\tUNKNOWN STEP\t2026-10-05T22:52:23.1Z  ✓ server/drivers/acp/acp.test.ts (150 tests) 41750ms",

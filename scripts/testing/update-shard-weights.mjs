@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -26,6 +26,33 @@ export function parseVitestJson(text, root = ROOT) {
     seconds.set(relative(root, file.name).split("\\").join("/"), (file.endTime - file.startTime) / 1000);
   }
   return seconds;
+}
+
+export function repoPath(name, exists) {
+  const pieces = name.split(/[\\/]+/).filter(Boolean);
+  for (let at = 0; at < pieces.length; at += 1) {
+    const candidate = pieces.slice(at).join("/");
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+export function parseGateReports(texts, exists) {
+  const seconds = new Map();
+  for (const text of texts) {
+    for (const file of JSON.parse(text).testResults ?? []) {
+      const key = repoPath(file.name, exists);
+      if (key) seconds.set(key, (file.endTime - file.startTime) / 1000);
+    }
+  }
+  return seconds;
+}
+
+export function gateReportFiles(dir, list = readdirSync) {
+  return list(dir).filter((name) => /^part-\d+$/.test(name)).flatMap((part) => {
+    const logs = join(dir, part, "logs");
+    return list(logs).filter((name) => /suite-\d+-\d+\.json$/.test(name)).map((name) => join(logs, name));
+  });
 }
 
 export function buildWeights(samples, exists) {
@@ -56,10 +83,11 @@ if (import.meta.main) {
   const samples = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--run") samples.push(windowsRun(args[++i]));
+    else if (args[i] === "--gate") samples.push(parseGateReports(gateReportFiles(args[++i]).map((file) => readFileSync(file, "utf8")), (file) => existsSync(resolve(ROOT, file))));
     else samples.push((args[i].endsWith(".json") ? parseVitestJson : parseVitestLog)(readFileSync(args[i], "utf8")));
   }
   if (samples.length === 0) {
-    console.error("usage: update-shard-weights.mjs --run <ci run id> ... | <vitest log or json report> ...");
+    console.error("usage: update-shard-weights.mjs --gate <remote gate logs folder> ... | --run <ci run id> ... | <vitest log or json report> ...");
     process.exit(2);
   }
   const weights = buildWeights(samples, (file) => existsSync(resolve(ROOT, file)));
