@@ -396,6 +396,17 @@ box image: the task image (desktop plus the pinned engines) with one appended la
 iproute2, unpacked from Debian packages checked against pinned sha256 sums. `scripts/pool-image.mjs` adds the same
 network packages to the pool image.
 
+#### The save rules, checked in every order
+
+`src/save-model.ts` states the rules above as a small model: dogs write files, saves start and end, a deploy cuts a
+save, the disk fills, a new image asks for a restart, homes rest and come back. `test/save-model.test.ts` walks every
+order of those events up to a bound (two dogs, two writes each, two cut saves, two restarts: 22,824 states in under a
+second) and fails if a home ever leaves the computer holding work its copy lacks, or a save that ran to its end keeps
+nothing. Seven faults stay planted in the model as switches, among them the four that cost dogs files on 2026-12-18,
+and the test fails unless each one is caught with the short story of events that leads to it. The model checks the
+rules, not the shell and Rust that carry them out; the restart rule `restartMayGo` is the one function both run.
+A change to when a home may leave the disk goes into the model first.
+
 ### MCP
 
 `POST /mcp` is the same computers and decisions as nine MCP tools (`computer_list`, `computer_create`, `computer_wake`,
