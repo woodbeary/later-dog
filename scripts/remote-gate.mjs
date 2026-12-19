@@ -8,7 +8,10 @@ import { gitHub, gitHubToken, recordGate, repositoryFrom } from "./gate-status.m
 import { BASE, SHARDS, exitCode, formatVerdict, gateSteps, verdict } from "./merge-gate.mjs";
 
 export const GATE_LINE = "gate";
-export const DEFAULT_MACHINES = SHARDS;
+export const SPARE_MACHINES = 4;
+export const DEFAULT_MACHINES = SHARDS + SPARE_MACHINES;
+export const UNEVEN_SUITE_PARTS = 1.35;
+export const WEIGHTS_TOOL = "scripts/testing/update-shard-weights.mjs";
 export const MACHINE_SIZE = "large";
 export const MACHINE_SHAPE = { vcpu: 4, memoryGib: 12, diskGb: 20 };
 export const PRICES = { vcpuSecond: 0.00002, memoryGibSecond: 0.0000025, diskGbSecond: 0.00000007 };
@@ -63,6 +66,21 @@ export function planParts(steps, machines) {
   }
   const order = new Map(steps.map((step, index) => [step.name, index]));
   return parts.filter((part) => part.names.length).map((part, index) => ({ part: index + 1, names: part.names.sort((a, b) => order.get(a) - order.get(b)), seconds: part.seconds }));
+}
+
+export function suiteSpread(plan) {
+  const seconds = plan.filter((part) => part.names.length === 1 && part.names[0].startsWith("suite ") && Number.isFinite(part.seconds)).map((part) => part.seconds);
+  if (seconds.length < 2) return null;
+  const fastest = Math.min(...seconds);
+  const slowest = Math.max(...seconds);
+  return { fastest, slowest, uneven: slowest > fastest * UNEVEN_SUITE_PARTS };
+}
+
+export function suiteSpreadLines(plan, logs) {
+  const spread = suiteSpread(plan);
+  if (!spread) return [];
+  const line = `suite parts took ${spread.fastest} to ${spread.slowest} s each on a machine of their own; the slowest sets the gate's time`;
+  return spread.uneven ? [line, `the parts are uneven: record this run's test times with: node ${WEIGHTS_TOOL} --gate ${logs}`] : [line];
 }
 
 export function parseRemoteArgs(argv) {
@@ -295,6 +313,7 @@ export async function runRemote(argv, { log = console.log, now = Date.now } = {}
   writeFileSync(join(logs, RESULTS_FILE), `${JSON.stringify(saved, null, 2)}\n`);
   writeFileSync(join(logs, "verdict.txt"), `${report}\n`);
   say(`\nremote: ${parts.length} machines, ${Math.round(machineSeconds / 60)} machine-minutes, about $${cost.toFixed(2)} (${(machineSeconds / 3600).toFixed(2)} h at ${MACHINE_SHAPE.vcpu} vCPU / ${MACHINE_SHAPE.memoryGib} GiB, CPU billed as used)`);
+  for (const line of suiteSpreadLines(parts, logs)) say(line);
   say(report);
   await recordGate(saved, { repository: options.repository, github: statusWriter(options.repository), say });
   say(`whole gate ${Math.round((now() - started) / 60_000)} min; logs in ${logs}`);

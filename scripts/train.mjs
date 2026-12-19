@@ -61,6 +61,11 @@ export function judgeGate(results, { head, main }) {
   return why.length ? { ok: false, why } : { ok: true };
 }
 
+export function gitSaid(error) {
+  const lines = `${error?.stdout ?? ""}\n${error?.stderr ?? ""}`.split("\n").map((line) => line.trim()).filter(Boolean);
+  return lines.slice(0, 3).join("; ") || String(error?.message ?? error).split("\n")[0];
+}
+
 export function gitIn(cwd) {
   return async (...args) => (await exec("git", args, { cwd, maxBuffer: 64 << 20 })).stdout.trim();
 }
@@ -147,9 +152,9 @@ export async function train({ prs, trailers = [], log, github = trainGitHub() })
     for (const pr of pulls) {
       try {
         await inTrain("-c", "user.name=later.dog train", "-c", "user.email=train@later.dog", "merge", "--no-ff", "--no-edit", "-m", withTrailers(`Merge #${pr.number} ${pr.title}`, trailers), pr.headRefOid);
-      } catch {
+      } catch (error) {
         await inTrain("merge", "--abort").catch(() => {});
-        throw new Error(`not merged: #${pr.number} (${pr.headRefName}) conflicts with main or with the pull requests before it`);
+        throw new Error(`not merged: #${pr.number} (${pr.headRefName}) did not merge onto main and the pull requests before it: ${gitSaid(error)}`);
       }
       log(`#${pr.number} ${pr.headRefName} at ${pr.headRefOid.slice(0, 12)} is in the train`);
     }
