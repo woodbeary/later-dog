@@ -43,6 +43,11 @@ Each takes `--session <file>` (default `~/.laterdog-dev-tools/my-home.session.js
 
 `pnpm release now|when-quiet [--commit <ref>] [--wait <minutes>]`, and `pnpm release now --hand-over` for a fix that cannot wait
 
+A release that is already waiting takes a new rule without being built again: `pnpm release now --hand-over` for the
+commit that waits rewrites its pointer with the same code and what it replaced, and the home counts the hand-over
+wait from that moment. A home whose image is older than this rule ignores the change until it moves to a newer image;
+there, `pnpm release rollback --wait 0` followed by `pnpm release now --hand-over` does the same.
+
 1. Fetches `origin/main` and names the commit it releases (default `origin/main`). A person's home takes only commits
    on main; a test home takes any commit this checkout has.
 2. Reads the pointer. Releasing the commit the pointer already names changes nothing and says so.
