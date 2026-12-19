@@ -697,6 +697,46 @@ describe("generated transfer paths", () => {
 
 });
 
+it("answers when the call's time is up while the assigned folder is still arriving, and never starts the command", async () => {
+  const { folder, computer, state } = project();
+  mkdirSync(computer);
+  const local = localBox(computer);
+  const box = { ...local.box, computerId: "cmp-fixture", durableJobs: true };
+  const scope = { owner: "dog", id: "task-chat", path: folder };
+  let arrive = () => {};
+  const arriving = new Promise<void>((done) => { arrive = done; });
+  const runs = new ComputerRuns(state, { ...fast, windowLookMs: 2, syncFolder: () => arriving });
+  let looks = 0;
+  const ended = await runs.start(box, { botId: "dog", managedFolder: scope, folder, command: "printf x >> result", left: () => 5 - (looks += 1) }).catch((error: unknown) => error);
+  expect(ended).toMatchObject({ code: "window_ended", message: "the call's time ran out before the command started, so nothing was run" });
+  expect(looks).toBeGreaterThanOrEqual(5);
+  arrive();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(local.commands.some(command => command.includes("printf x >> result"))).toBe(false);
+  expect(existsSync(join(folder, "result"))).toBe(false);
+  expect(existsSync(join(state, "dog"))).toBe(false);
+});
+
+it("answers a turn that ended while the assigned folder was still arriving as ended, not as out of time", async () => {
+  const { folder, computer, state } = project();
+  mkdirSync(computer);
+  const box = { ...localBox(computer).box, computerId: "cmp-fixture", durableJobs: true };
+  const runs = new ComputerRuns(state, { ...fast, windowLookMs: 2, syncFolder: () => new Promise<void>(() => {}) });
+  let looks = 0;
+  const ended = await runs.start(box, { botId: "dog", managedFolder: { owner: "dog", id: "task-chat", path: folder }, folder, command: "true", left: () => 60_000, active: () => (looks += 1) < 4 }).catch((error: unknown) => error);
+  expect(ended).toMatchObject({ code: "cancelled" });
+});
+
+it("starts the command as before when the assigned folder arrives inside the call's time", async () => {
+  const { folder, computer, state } = project();
+  mkdirSync(computer);
+  const local = localBox(computer);
+  const box = { ...local.box, computerId: "cmp-fixture", durableJobs: true };
+  const runs = new ComputerRuns(state, { ...fast, windowLookMs: 2, syncFolder: () => new Promise<void>((done) => setTimeout(done, 15)) });
+  const started = await runs.start(box, { botId: "dog", managedFolder: { owner: "dog", id: "task-chat", path: folder }, folder, command: "printf x >> result", left: () => 60_000 });
+  expect(started).toMatchObject({ computerId: "cmp-fixture", command: "printf x >> result" });
+});
+
 it("runs in the assigned guest folder, records its checkpoint before completion, and retries without executing twice", async () => {
   const { folder, computer, state } = project();
   mkdirSync(computer);

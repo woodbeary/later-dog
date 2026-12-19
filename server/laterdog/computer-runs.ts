@@ -8,6 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { HomeSpace } from "./disk-budget.ts";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
 import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
+import { WINDOW_LOOK_MS, leaveWhenWindowEnds, withinRunWindow } from "./run-window.ts";
 import { roomToAdd, workSpaceLeft } from "./space-checks.ts";
 import type { VaultHandOver } from "./vault-refs.ts";
 
@@ -288,6 +289,7 @@ export class ComputerRuns {
   readonly #stateDir: string;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
+  readonly #windowLookMs: number;
 
   readonly #syncFolder?: SyncRunFolder;
   readonly #checkpoints = new Map<string, Promise<RemoteRunReceipt>>();
@@ -295,13 +297,14 @@ export class ComputerRuns {
   readonly #bringBackRoom: (record: RunRecord) => BringBackRoom;
   readonly #mask?: MaskRunOutput;
 
-  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput } = {}) {
+  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; windowLookMs?: number; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput } = {}) {
     this.#syncFolder = options.syncFolder;
     this.#mask = options.mask;
     this.#bringBackRoom = options.bringBackRoom ?? (() => ROOM_FOR_EVERYTHING);
     this.#stateDir = stateDir;
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+    this.#windowLookMs = options.windowLookMs ?? WINDOW_LOOK_MS;
   }
 
   #sentPath(botId: string, key: string) { return join(this.#stateDir, botId, `${key}.sent.json`); }
@@ -390,13 +393,12 @@ export class ComputerRuns {
     const key = runKey(input.folder);
     const id = randomUUID().slice(0, 8);
     const subdir = (input.subdir ?? "").replace(/^\/+|\/+$/g, "");
-    const { workDir, remember, now, reusedSetup, sentFiles, sentBytes } = await this.#prepareRunFolder(box, input, key, id, subdir);
+    const { workDir, remember, now, reusedSetup, sentFiles, sentBytes } = await withinRunWindow(this.#prepareRunFolder(box, input, key, id, subdir), input, this.#windowLookMs);
     const enter = input.managedFolder
       ? `scope=$(cd -P -- ${quote(input.managedFolder.path)} && pwd -P) && cd -P -- ${quote(workDir)} && case "$PWD/" in "$scope"/*) true;; *) false;; esac`
       : `cd ${quote(workDir)}`;
     const script = `export ${RUN_MARKER}=${id}; ps -o pgid= -p $$ | tr -cd 0-9 > "$HOME/runs/.logs/${id}.pgid"; export PATH="$HOME/.local/bin:$PATH"; command -v pnpm > /dev/null || npm install -g --prefix "$HOME/.local" pnpm > /dev/null 2>&1; ${enter} && touch "$HOME/runs/.logs/${id}.start" && ( . "$HOME/runs/.logs/${id}.command" ) > "$HOME/runs/.logs/${id}.log" 2>&1; rc=$?; ${remember}echo $rc > "$HOME/runs/.logs/${id}.exit"`;
-    if (input.active && !input.active()) throw Object.assign(new Error("the turn ended before the command started, so nothing was run"), { code: "cancelled" });
-    if (input.left && input.left() <= 0) throw Object.assign(new Error("the call's time ran out before the command started, so nothing was run"), { code: "window_ended" });
+    leaveWhenWindowEnds(input);
     const hand = input.vault?.handOver;
     const handed = hand ? [...hand.env.map((line) => `${line}; `), ...(hand.files.length ? [`( ${enter} && ${hand.files.join(" && ")} ) || exit 1; `] : [])].join("") : "";
     const detached = (lead: string) => hand?.stdin
