@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatVerdict, gateSteps, savedResults, verdict } from "./merge-gate.mjs";
 import { detachedJobStart, detachedJobState } from "../deploy/laterdog/computers/src/detached-jobs.ts";
-import { GATE_LINE, PATIENCE_MS, SETUP_EXITS, UI_TESTS_ON, checkoutLines, client, combineResults, machineCost, machineUnits, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict, retryAfterMs, waitForTicket } from "./remote-gate.mjs";
+import { DEFAULT_MACHINES, GATE_LINE, PATIENCE_MS, SETUP_EXITS, UI_TESTS_ON, WEIGHTS_TOOL, checkoutLines, client, combineResults, machineCost, machineUnits, parseRemoteArgs, partScript, planParts, releasePart, resultsFromVerdict, retryAfterMs, suiteSpread, suiteSpreadLines, waitForTicket } from "./remote-gate.mjs";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -51,8 +51,33 @@ describe("remote merge gate", () => {
     expect(out.stderr).toMatch(/--remote needs a branch name/);
   });
 
+  it("by default gives each suite part a machine of its own and the other checks the spare machines, none heavier than a suite part", () => {
+    const plan = planParts(gateSteps(), DEFAULT_MACHINES);
+    expect(plan).toHaveLength(DEFAULT_MACHINES);
+    const suites = plan.filter((part) => part.names.some((name) => name.startsWith("suite ")));
+    expect(suites).toHaveLength(16);
+    for (const part of suites) expect(part.names).toHaveLength(1);
+    const others = plan.filter((part) => !suites.includes(part));
+    expect(others.flatMap((part) => part.names).sort()).toEqual(gateSteps().map((step) => step.name).filter((name) => !name.startsWith("suite ")).sort());
+    for (const part of others) expect(part.seconds).toBeLessThanOrEqual(suites[0]!.seconds);
+  });
+
+  it("says how far apart the suite parts ran, and how to record the times once they are uneven", () => {
+    const alone = (part: number, seconds: number) => ({ part, names: [`suite ${part}/16`], seconds });
+    const even = [alone(1, 480), alone(2, 520), { part: 3, names: ["typecheck", "evals types"], seconds: 130 }];
+    expect(suiteSpread(even)).toEqual({ fastest: 480, slowest: 520, uneven: false });
+    expect(suiteSpreadLines(even, "/logs/run")).toEqual(["suite parts took 480 to 520 s each on a machine of their own; the slowest sets the gate's time"]);
+    const uneven = [alone(1, 315), alone(2, 802)];
+    expect(suiteSpreadLines(uneven, "/logs/run")).toEqual([
+      "suite parts took 315 to 802 s each on a machine of their own; the slowest sets the gate's time",
+      `the parts are uneven: record this run's test times with: node ${WEIGHTS_TOOL} --gate /logs/run`,
+    ]);
+    expect(existsSync(WEIGHTS_TOOL)).toBe(true);
+    expect(suiteSpread([{ part: 1, names: ["suite 1/16", "edge"], seconds: 700 }, alone(2, 400)])).toBeNull();
+  });
+
   it("reads the branch and the number of machines, and refuses anything else", () => {
-    expect(parseRemoteArgs(["claude/x"]).options).toMatchObject({ target: "claude/x", machines: 16 });
+    expect(parseRemoteArgs(["claude/x"]).options).toMatchObject({ target: "claude/x", machines: 20 });
     expect(parseRemoteArgs(["claude/x", "--machines", "4"]).options).toMatchObject({ machines: 4 });
     expect(parseRemoteArgs([]).error).toMatch(/needs a branch/);
     expect(parseRemoteArgs(["--machines", "4"]).error).toMatch(/needs a branch/);

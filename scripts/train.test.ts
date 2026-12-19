@@ -3,13 +3,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { gitIn, judgeGate, land, parseArgs, trainBranch, withTrailers } from "./train.mjs";
+import { gitIn, gitSaid, judgeGate, land, parseArgs, trainBranch, withTrailers } from "./train.mjs";
 
 const head = "1".repeat(40);
 const main = "2".repeat(40);
 const gateResults = (label: string, over: Record<string, string> = {}) => ({ run: "f99ec0aa", target: "claude/train-x", branchHead: head, main, label, ...over });
 
 describe("judging the gate before a merge", () => {
+  it("passes on what git itself said when a pull request does not merge", () => {
+    expect(gitSaid({ stdout: "Auto-merging server/a.ts\nCONFLICT (content): Merge conflict in server/a.ts\n", stderr: "" })).toBe("Auto-merging server/a.ts; CONFLICT (content): Merge conflict in server/a.ts");
+    expect(gitSaid({ stdout: "", stderr: "error: Your local changes to the following files would be overwritten by merge:\n\tserver/a.ts\nPlease commit your changes or stash them before you merge.\nAborting\n" })).toMatch(/^error: Your local changes .* overwritten by merge:; server\/a\.ts; Please commit/);
+    expect(gitSaid(new Error("spawn git ENOENT\nmore"))).toBe("spawn git ENOENT");
+  });
+
   it("merges on a PASS for the train's exact head with origin/main unmoved", () => {
     expect(judgeGate(gateResults("PASS"), { head, main })).toEqual({ ok: true });
   });
