@@ -313,6 +313,7 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 const sessionId = (argv.includes("--fork-session") ? argAfter("--session-id") : undefined) ?? argAfter("--resume") ?? argAfter("--session-id") ?? "fake-session";
+if (process.env.FAKE_CLAUDE_START_HOOK === "1" && argv.includes("--input-format")) out({ type: "system", subtype: "hook_started", hook_id: `start-${process.pid}`, hook_name: "SessionStart:startup", hook_event: "SessionStart", session_id: sessionId });
 let chainCount = 0;
 const chainOpening = openFakeChain(process.env, argv, sessionId, () => `fake-chain-${process.pid}-${++chainCount}`);
 if (chainOpening && "refused" in chainOpening) {
