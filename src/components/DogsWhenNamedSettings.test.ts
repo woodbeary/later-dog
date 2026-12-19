@@ -10,7 +10,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
   useStore: () => ({ state: { config: { profile: { name: "", email: "", ...(fixture.on ? { dogsWhenNamed: true } : {}) } } }, dispatch: fixture.dispatch }),
 }));
 
-const { DogsWhenNamedGroup } = await import("./DogsWhenNamedSettings");
+const { DogsWhenNamedRow } = await import("./DogsWhenNamedSettings");
 
 let root: Root;
 let host: HTMLDivElement;
@@ -31,7 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const render = () => act(() => root.render(createElement(DogsWhenNamedGroup)));
+const render = () => act(() => root.render(createElement(DogsWhenNamedRow)));
 const settle = () => act(async () => { for (let round = 0; round < 5; round += 1) await Promise.resolve(); });
 const toggle = () => host.querySelector<HTMLButtonElement>("[role=switch]")!;
 
