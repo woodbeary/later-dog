@@ -7,7 +7,7 @@ import { packInParts, type PackBox, type PackRun } from "./box-save";
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
-import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 
 export const BOX_AGENT_PORT = 7070;
@@ -130,7 +130,7 @@ export class PersonalBox extends DurableObject<Env> {
       if (Date.now() - (this.ctx.storage.kv.get<number>(PUT_OFF_AT) ?? 0) < RESTART_RETRY_MS) return { started: false, generation: record.generation };
       console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${!record.key ? "started without a key" : record.image !== image ? "new image" : `machine size ${record.instance ?? "standard-3"} to ${BOX_INSTANCE}`}); holding its dogs and saving those with changes first`);
       const kept = await this.keepBeforeRestart();
-      if (kept.unlisted || kept.failed.length) {
+      if (!restartMayGo(kept)) {
         this.ctx.storage.kv.put(PUT_OFF_AT, Date.now());
         await this.note("restart-put-off", undefined, restartPutOffLine(record.generation, kept, await this.usage()), true);
         return { started: false, generation: record.generation };
