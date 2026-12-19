@@ -417,7 +417,7 @@ network packages to the pool image.
 start, store their copy and note it on the computer as two separate steps, a deploy cuts a save between any two of
 them, the disk fills, a new image asks for a restart, homes rest and come back. `test/save-model.test.ts` walks every
 order of those events up to a bound (two dogs, two writes each, two cut saves, two restarts: 201,224 states in about
-five seconds; and one dog writing three times, so a second whole copy lands under older changes) and fails if a home
+two seconds; and one dog writing three times, so a second whole copy lands under older changes) and fails if a home
 ever leaves the computer holding work its copy lacks, or a save that ran to its end keeps nothing. Nine faults stay
 planted in the model as switches, among them the four that cost dogs files on 2026-12-18 and the two a save of changes
 could make (changes applied over a whole copy they were not made over, and a list trusted without the stored copy's

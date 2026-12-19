@@ -46,7 +46,12 @@ export const DROPPED = "a save that ran to its end kept nothing";
 
 const name = (dog: number): string => `dog${dog + 1}`;
 const changed = (dog: DogState): boolean => dog.disk !== null && dog.disk > (dog.mark ?? 0);
-const cloneOf = (state: SaveState): SaveState => structuredClone(state);
+const cloneOf = (state: SaveState): SaveState => ({
+  ...state,
+  dogs: state.dogs.map((dog) => ({ ...dog, changes: dog.changes && { ...dog.changes } })),
+  saving: state.saving && { ...state.saving },
+  run: state.run && { need: [...state.run.need], saved: [...state.run.saved], failed: [...state.run.failed] },
+});
 
 export function savedCopy(dog: Pick<DogState, "whole" | "changes">, anyWhole = false): number | null {
   if (dog.changes && dog.whole !== null && (anyWhole || dog.changes.over === dog.whole)) return dog.changes.of;
