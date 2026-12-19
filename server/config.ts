@@ -432,7 +432,7 @@ const appConfigSchema = z.object({
       "Use a model ID without control characters",
     ).optional(),
   }).optional(),
-  profile: z.object({ name: optionalText, email: optionalText, aboutMe: z.string().max(24_000).optional(), reviewLearned: z.boolean().optional(), askFirst: z.array(z.string().max(1_000)).max(100).transform(askFirstRules).optional() }).optional(),
+  profile: z.object({ name: optionalText, email: optionalText, aboutMe: z.string().max(24_000).optional(), reviewLearned: z.boolean().optional(), dogsWhenNamed: z.boolean().optional(), askFirst: z.array(z.string().max(1_000)).max(100).transform(askFirstRules).optional() }).optional(),
   language: optionalText,
   dictationLanguage: z.enum(["en", "auto"]).optional(),
   rooms: roomConfigSchema.optional(),
@@ -505,7 +505,7 @@ export interface AppConfig {
   imageGen?: ImageGenerationConfig;
   typing?: { accountId?: string; token?: string; model?: string };
   live?: { key?: string; voice?: string; readTypedReplies?: boolean; idleMinutes?: number };
-  profile?: { name?: string; email?: string; aboutMe?: string; reviewLearned?: boolean; askFirst?: string[] };
+  profile?: { name?: string; email?: string; aboutMe?: string; reviewLearned?: boolean; dogsWhenNamed?: boolean; askFirst?: string[] };
   rooms?: { turnTimeoutMinutes: number; handoffIdleMinutes?: number; handoffLifetimeMinutes?: number; handoffMinRunwayMinutes?: number; handoffHardCapMinutes?: number };
   mcp?: { callTimeoutMinutes?: number };
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
