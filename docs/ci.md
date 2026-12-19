@@ -31,12 +31,21 @@ minutes of tests on Windows against 13 to 16 for the others, and every PR
 waited for it. `scripts/testing/duration-sequencer.ts` deals the files out by
 recorded time instead, slowest first, each to the shard with the least time so
 far. The times are `scripts/testing/vitest-shard-weights.json`: each file's
-median seconds on the Windows runners, for every file over five seconds and
+median seconds on the machines that last recorded it, for every file over five seconds and
 every e2e file. A file not in it counts one second, or the median e2e time if
 it is an e2e file. Every file still runs exactly once, and each shard job logs
 a `duration-sequencer:` line with its share.
 
-Refresh the times from a few recent green runs when shards drift apart:
+Refresh the times when shards drift apart. A remote gate run gives each suite
+part a machine of its own, prints how far apart the parts ran, and, once the
+slowest took over a third longer than the fastest, prints this command with its
+own logs folder filled in:
+
+```sh
+node scripts/testing/update-shard-weights.mjs --gate <logs folder> --gate <logs folder>
+```
+
+From hosted CI runs instead:
 
 ```sh
 node scripts/testing/update-shard-weights.mjs --run <run id> --run <run id> --run <run id>
