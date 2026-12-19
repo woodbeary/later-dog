@@ -315,7 +315,7 @@ export interface WireMessage {
     wentAhead?: WentAheadEntry[];
     leftRunning?: { engine: string };
   };
-  fyi?: { text: string; to?: string; read?: number };
+  fyi?: { text: string; to?: string; read?: number; home?: true };
   webhookPost?: boolean;
   ownersRoutine?: boolean;
   steered?: boolean;

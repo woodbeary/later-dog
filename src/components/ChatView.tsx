@@ -1,4 +1,5 @@
 import { Component, Fragment, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { HomeNoteLine } from "./HomeNoteLine";
 import { useCopyFeedback } from "@/lib/copy-text";
 import {
   ArrowDown,
@@ -639,6 +640,7 @@ const ActivityChip = memo(function ActivityChip({ message }: { message: Message 
   if (!tool) return null;
   if (message.cloudTask) return <CloudTaskCard message={message} />;
   if (message.threadRef) return <PlainNoteLine message={message} />;
+  if (message.fyi?.home) return <HomeNoteLine title={tool.name} />;
   if (message.fyi && message.from) {
     const withBot = bots.find((b) => b.id === message.from?.botId);
     const name = message.fyi.to ?? message.from.name;
