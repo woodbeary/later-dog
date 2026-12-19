@@ -4,7 +4,7 @@ import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./b
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 import { clearPackScript, packFile, packOnBox } from "./box-save";
-import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, type CopyRef, type WentBack } from "./box-go-back";
+import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 
@@ -384,6 +384,7 @@ export class PersonalBox extends DurableObject<Env> {
       keys: async (prefix) => (await bucket.list({ prefix })).objects.map((object) => object.key),
       remove: (key) => bucket.delete(key),
       onBox: async (name) => ((await this.agentUp(AGENT_START_MS)) ? (await this.presentDogs())?.includes(name) : undefined),
+      working: async (name) => (await this.root(workingScript(this.dog(name).uid)))?.trim() !== "idle",
       quiet: async (name) => {
         await this.answer(`/desktops/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => undefined);
         await this.holdDogs([name], true);

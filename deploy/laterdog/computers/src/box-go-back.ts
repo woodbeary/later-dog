@@ -53,12 +53,17 @@ export function leaveScript(dog: string, uid: number, savedAt: number, stop: boo
   ].join("\n");
 }
 
+export function workingScript(uid: number): string {
+  return Number.isSafeInteger(uid) && uid > 0 ? `if pgrep -U ${uid} >/dev/null 2>&1; then echo working; else echo idle; fi` : "echo working";
+}
+
 export interface GoBackPorts {
   facts(key: string): Promise<CopyFacts | undefined>;
   copy(from: string, to: string, savedAt?: string): Promise<void>;
   keys(prefix: string): Promise<string[]>;
   remove(key: string): Promise<void>;
   onBox(dog: string): Promise<boolean | undefined>;
+  working(dog: string): Promise<boolean>;
   quiet(dog: string): Promise<void>;
   letGo(dog: string): Promise<void>;
   saveNow(dog: string, keep: string): Promise<number | undefined>;
@@ -115,6 +120,11 @@ export const findHome: GoBackStep = async (going, ports) => {
   const onBox = await ports.onBox(going.dog);
   if (onBox === undefined) return not("box not answering");
   going.onBox = onBox;
+  return undefined;
+};
+
+export const refuseWorking: GoBackStep = async (going, ports) => {
+  if (going.onBox && !going.stop && (await ports.working(going.dog))) return not("working");
   return undefined;
 };
 
@@ -186,17 +196,22 @@ export const tidyBefore: GoBackStep = async (going, ports) => {
   return undefined;
 };
 
-export const GO_BACK_STEPS: readonly GoBackStep[] = [findCopy, findHome, quietDog, saveCurrent, keepBefore, takeHomeOff, pointLatestAtCopy, bringHomeBack, tidyBefore];
+export const GO_BACK_STEPS: readonly GoBackStep[] = [findCopy, findHome, refuseWorking, quietDog, saveCurrent, keepBefore, takeHomeOff, pointLatestAtCopy, bringHomeBack, tidyBefore];
 
 export function goBackBy(steps: readonly GoBackStep[]): (ports: GoBackPorts, ask: GoBackAsk) => Promise<WentBack> {
   return async (ports, ask) => {
     const going: Going = { ...ask, from: copyKey(ask.person, ask.dog, ask.copy) };
-    try {
+    const walk = async (): Promise<WentBack> => {
       for (const step of steps) {
         const stopped = await step(going, ports);
         if (stopped) return stopped;
       }
       return going.done ?? not("unknown", going);
+    };
+    try {
+      const went = await walk();
+      if (went.went === false && going.before) await ports.remove(beforeKey(going.person, going.dog, going.before)).catch(() => undefined);
+      return went;
     } finally {
       if (going.held && !going.off) await ports.letGo(going.dog).catch(() => undefined);
     }

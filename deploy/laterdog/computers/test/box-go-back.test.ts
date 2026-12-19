@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   GO_BACK_STEPS, KEEP_BEFORE, beforeKey, beforePrefix, bringHomeBack, copyFacts, copyKey, copyObject, copyRef, findCopy, findHome, goBackBy, keepBefore, leaveScript, pointLatestAtCopy,
-  quietDog, saveCurrent, savedCopies, takeHomeOff, tidyBefore, wentBackLine,
+  quietDog, refuseWorking, saveCurrent, savedCopies, takeHomeOff, tidyBefore, wentBackLine, workingScript,
   type BroughtBack, type CopyRef, type GoBackPorts, type GoBackStep, type WentBack,
 } from "../src/box-go-back";
 import { dailyKey, keepDailyCopy, type Rested } from "../src/box-keeping";
@@ -51,6 +51,7 @@ class World {
   clock = 0;
   readonly removed: string[] = [];
   readonly saves: string[] = [];
+  removeFailed = false;
   readonly copy: CopyRef;
 
   constructor(readonly start: Start, readonly plan: Plan) {
@@ -89,8 +90,12 @@ class World {
     facts: (key) => this.storage(() => copyFacts(this.bucket, key)),
     copy: (from, to, savedAt) => this.storage(() => copyObject(this.bucket, from, to, savedAt)),
     keys: (prefix) => this.storage(async () => (await this.bucket.list({ prefix })).objects.map((object) => object.key)),
-    remove: (key) => this.storage(() => this.bucket.delete(key)),
+    remove: (key) => this.storage(() => this.bucket.delete(key)).catch((error: unknown) => {
+      this.removeFailed = true;
+      throw error;
+    }),
     onBox: async () => (this.tick() || this.dead ? undefined : this.home !== undefined),
+    working: async () => this.tick() || this.dead || this.programs !== "none",
     quiet: async () => {
       if (this.tick() || this.dead) return;
       if (this.programs === "running") this.programs = "held";
@@ -175,12 +180,14 @@ function broken(world: World, outcome: Outcome): string[] {
       if (!back && !waiting) say("a refusal leaves the home as it was");
     } else if (home !== undefined || latest !== (start.latest ? "latest0" : undefined)) say("a refusal leaves a resting dog as it was");
     if (world.programs === "held") say("a refusal lets the dog's programs go on");
+    if (befores.length !== start.befores && !world.removeFailed) say("a refusal leaves no copy of its own behind");
     if (taken !== undefined && start.stop && start.programs === "running" && went.stopped !== true) say("a refusal says when the dog's programs were stopped");
   }
   if (!faulty) {
     const expected = start.chosen === "missing" ? "no such copy" : start.chosen === "unsound" ? "copy not sound" : start.home && start.programs === "running" && !start.stop ? "working" : true;
     const got = went.went === false ? went.why : went.went;
     if (got !== expected) say(`with nothing failing the answer is ${String(expected)}`);
+    if (expected === "working" && world.saves.length > 0) say("a working dog is refused before anything is saved");
   }
   return found;
 }
@@ -262,11 +269,12 @@ describe("taking a dog's home back to a saved copy", () => {
 
   it.each([
     ["skipping the save", without(saveCurrent), "with nothing failing the answer is true"],
+    ["saving a working dog before refusing it", without(refuseWorking), "a working dog is refused before anything is saved"],
     ["keeping nothing of the state before", without(keepBefore), "the state just before is kept and named"],
     ["leaving the home on the box", without(takeHomeOff), "with nothing failing the answer is true"],
     ["not holding the dog's programs", without(quietDog), "with nothing failing the answer is true"],
-    ["setting the copy before keeping the state before", [findCopy, findHome, quietDog, saveCurrent, pointLatestAtCopy, keepBefore, takeHomeOff, bringHomeBack, tidyBefore], "storage always holds the newest save of the dog"],
-    ["taking the home off before saving it", [findCopy, findHome, quietDog, takeHomeOff, saveCurrent, keepBefore, pointLatestAtCopy, bringHomeBack, tidyBefore], "with nothing failing the answer is true"],
+    ["setting the copy before keeping the state before", [findCopy, findHome, refuseWorking, quietDog, saveCurrent, pointLatestAtCopy, keepBefore, takeHomeOff, bringHomeBack, tidyBefore], "storage always holds the newest save of the dog"],
+    ["taking the home off before saving it", [findCopy, findHome, refuseWorking, quietDog, takeHomeOff, saveCurrent, keepBefore, pointLatestAtCopy, bringHomeBack, tidyBefore], "with nothing failing the answer is true"],
     ["never tidying the states from before", without(tidyBefore), "at most a few states from before are kept"],
   ] as Array<[string, GoBackStep[], string]>)("is caught %s", async (_name, steps, rule) => {
     expect(rulesOf(await walk(steps))).toContain(rule);
@@ -280,6 +288,8 @@ describe("taking a dog's home back to a saved copy", () => {
     expect(world.programs).toBe("none");
     const before = went.went === true ? went.before! : "";
     expect(text(world.bucket.objects.get(beforeKey(PERSON, DOG, before)))).toBe("home0+w+w+w");
+    expect(workingScript(2001)).toBe("if pgrep -U 2001 >/dev/null 2>&1; then echo working; else echo idle; fi");
+    expect(workingScript(0)).toBe("echo working");
     expect(text(world.bucket.objects.get(dailyKey(PERSON, DOG, "2026-12-18")))).toBe("latest0");
     expect(wentBackLine(DOG, went)).toBe(`laterdog computers: [box] dog-a went back to the daily copy 2026-12-11 (saved 2026-12-11T20:00:00.000Z); its state just before is kept as the copy of ${before}`);
     expect((await savedCopies(world.bucket, PERSON, DOG))[0]).toMatchObject({ kind: "before", name: before });

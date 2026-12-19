@@ -323,10 +323,10 @@ engines, folder helpers and desktops, so it keeps them apart:
   day's rotation; copies that save to `box/<person>/profiles-before/<dog>/<moment>.tgz` (the newest 3 are kept); takes
   the home off the box only if nothing changed since the save; sets the chosen copy as the dog's latest save; and
   brings it onto the box, where the box checks its checksum. A dog whose programs run is refused with `working`
-  unless the request says `"stop":true`, which closes its desktop, holds its programs for the save and ends them
-  before the home leaves. Any step that fails leaves the home and the latest save as they were and lets held programs
-  go on; if the box will not take the copy, the state from before becomes the latest save again. Each return and each
-  refusal is one line in the journal. `test/box-go-back.test.ts` walks these steps from every start with each step
+  before anything is saved, unless the request says `"stop":true`, which closes its desktop, holds its programs for
+  the save and ends them before the home leaves. Any step that fails leaves the home and the latest save as they
+  were, removes the copy that attempt made and lets held programs go on; if the box will not take the copy, the
+  state from before becomes the latest save again. Each return and each refusal is one line in the journal. `test/box-go-back.test.ts` walks these steps from every start with each step
   failing, pairs of steps failing, and the box stopping at each step, and fails for each step left out or moved.
 - **Nothing to see or reach.** `/proc` is mounted with `hidepid=invisible`. The box program on port 7070 answers only
   the box object's per-start key (`x-laterdog-box-key`) and drops any connection from inside the box. An nftables

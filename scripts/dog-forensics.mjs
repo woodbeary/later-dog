@@ -198,11 +198,11 @@ async function boxStory(cloud, person, dog, sinceMs, now) {
   for (const day of journalDays(sinceMs, now)) {
     for (const object of await cloud.list(`box/${person}/journal/${day}/`)) {
       const name = object.key.split("/").pop();
-      if (!name.includes(dog) && /-(saved|not-saved|kept-daily|restored|not-restored)-/.test(name)) continue;
+      if (!name.includes(dog) && /-(saved|not-saved|kept-daily|restored|not-restored|went-back|not-went-back)-/.test(name)) continue;
       journal.push(JSON.parse(await cloud.read(object.key)));
     }
   }
-  const copies = [...(await cloud.list(`box/${person}/profiles/${dog}.tgz`)), ...(await cloud.list(`box/${person}/profiles-daily/${dog}/`))];
+  const copies = [...(await cloud.list(`box/${person}/profiles/${dog}.tgz`)), ...(await cloud.list(`box/${person}/profiles-daily/${dog}/`)), ...(await cloud.list(`box/${person}/profiles-before/${dog}/`))];
   return { journal: journal.filter((event) => Date.parse(event.at) >= sinceMs), copies };
 }
 
