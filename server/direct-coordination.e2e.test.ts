@@ -79,6 +79,7 @@ it("with Only dogs I name on, a dog messages another dog only after the person n
   expect(stepText()[0]).toContain("Nothing was sent. The person has not brought Reviewer into this chat.");
   await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "Yes, have Reviewer check it");
   await expect.poll(() => f.nodes().some((node: any) => node.botId === f.specialist.id), { timeout: 20_000 }).toBe(true);
+  await expect.poll(() => stepText().length, { timeout: 20_000 }).toBe(2);
   expect(stepText()[1]).not.toContain("Nothing was sent.");
 }), 60_000);
 
