@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../src/box";
 import { REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
+import { profileKey } from "../src/box-routes";
+import { beginPackScript, clearPackScript, packFile, packStateScript } from "../src/box-save";
 import { FakeContainer, fakeState } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
@@ -188,20 +190,78 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(signals(container)).toEqual([]);
   });
 
+  it("has the box pack a dog's home, streams the packed copy into storage with its size and checksum, and clears it off the box", async () => {
+    const scope = globalThis as unknown as { FixedLengthStream?: unknown };
+    scope.FixedLengthStream ??= class extends TransformStream<Uint8Array, Uint8Array> { constructor(_length: number) { super(); } };
+    const container = new FakeContainer();
+    const sum = "c".repeat(64);
+    container.reply = (cmd) => {
+      if (cmd[0] === "/bin/cat") return { stdout: "packed" };
+      const script = cmd[2] ?? "";
+      if (script === beginPackScript("dog-a")) return { stdout: "started\n" };
+      if (script === packStateScript("dog-a")) return { stdout: `rc 1\nbytes 6\nsum ${sum}\nsaid tar: dog-a/home/app.log: file changed as we read it\n` };
+      return script === clearPackScript() ? { stdout: "cleared\n" } : undefined;
+    };
+    const stored: Array<{ key: string; text: string; options: { sha256?: string; customMetadata?: Record<string, string> } }> = [];
+    const bucket = {
+      get: async () => null,
+      head: async () => null,
+      list: async () => ({ objects: [] }),
+      put: async (key: string, body: ReadableStream<Uint8Array>, options: { sha256?: string; customMetadata?: Record<string, string> }) => { stored.push({ key, text: await new Response(body).text(), options }); },
+    };
+    const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+    const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
+    container.agent = agent;
+    await instance.ensure("person-1");
+    const before = Date.now();
+    const saved = await instance.save("dog-a");
+    expect(saved).toMatchObject({ dog: "dog-a", bytes: 6, sha256: sum });
+    expect(Date.parse(saved!.savedAt)).toBeGreaterThanOrEqual(before);
+    expect(stored.filter((one) => one.key.includes("/profiles/"))).toEqual([{ key: profileKey("person-1", "dog-a"), text: "packed", options: { sha256: sum, customMetadata: { sha256: sum, savedAt: saved!.savedAt } } }]);
+    const ran = container.execs.map((one) => (one.cmd[0] === "/bin/cat" ? `cat ${one.cmd[1]}` : one.cmd[2] ?? ""));
+    const from = ran.indexOf(beginPackScript("dog-a"));
+    expect(ran.slice(from)).toEqual([beginPackScript("dog-a"), packStateScript("dog-a"), `cat ${packFile("dog-a")}`, clearPackScript()]);
+    expect(container.execs.slice(from).every((one) => one.options?.env?.HOME === "/root")).toBe(true);
+    expect(agent.calls.some((call) => call.path.startsWith("/profiles/"))).toBe(false);
+  });
+
+  it("says why a home was not saved when the box could not pack it, and stores nothing", async () => {
+    const container = new FakeContainer();
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script === beginPackScript("dog-a")) return { stdout: "started\n" };
+      return script === packStateScript("dog-a") ? { stdout: "rc 2\nbytes 3\nsum \nsaid tar: dog-a/home/locked: Cannot open: Permission denied\n" } : undefined;
+    };
+    const puts: string[] = [];
+    const lines: string[] = [];
+    const said = vi.spyOn(console, "error").mockImplementation((line: string) => { lines.push(line); });
+    try {
+      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: { get: async () => null, head: async () => null, put: async (key: string) => { puts.push(key); } } } as unknown as Env);
+      container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
+      await instance.ensure("person-1");
+      expect(await instance.save("dog-a")).toBeUndefined();
+    } finally {
+      said.mockRestore();
+    }
+    expect(puts.filter((key) => key.includes("/profiles/"))).toEqual([]);
+    expect(lines.some((line) => line.includes("could not save dog-a") && line.includes("this dog's home could not be packed: tar exit 2: tar: dog-a/home/locked: Cannot open: Permission denied"))).toBe(true);
+    expect(container.execs.at(-1)?.cmd[2]).not.toBe(packStateScript("dog-a"));
+  });
+
   it("packs one dog at a time, and its regular saves wait while a restart is saving", async () => {
-    const { instance, agent } = box();
+    const { container, instance, agent } = box();
     await instance.ensure("person-1");
     let packing = 0;
     let most = 0;
     const listed = () => agent.calls.filter((call) => call.path === "/profiles").length;
-    const answer = agent.fetch;
-    (agent as { fetch: typeof agent.fetch }).fetch = async (input, init) => {
-      if (!new URL(input).pathname.startsWith("/profiles/")) return answer(input, init);
+    const exec = container.exec.bind(container);
+    container.exec = async (cmd, options) => {
+      if (!(cmd[2] ?? "").includes("pack.sh")) return exec(cmd, options);
       packing += 1;
       most = Math.max(most, packing);
       await new Promise((resolve) => setTimeout(resolve, 5));
       packing -= 1;
-      return Response.json({ error: { code: "no_profile" } }, { status: 404 });
+      return { exitCode: Promise.resolve(0), stdout: new Blob(["missing\n"]).stream() as ReadableStream<Uint8Array>, stderr: null, kill: () => undefined };
     };
     await Promise.all([instance.save("dog-a"), instance.save("dog-b"), instance.save("dog-a")]);
     expect(most).toBe(1);
