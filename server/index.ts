@@ -1002,12 +1002,14 @@ import { createMacEgressTunnel, isMacEgressTunnelPath } from "./routes/mac-egres
 import { createComputerScreens } from "./laterdog/computer-screens.ts";
 import { createBoxDogScreens } from "./laterdog/box-dog-screens.ts";
 import { atRest, createBoxRoom } from "./laterdog/box-room.ts";
+import { createBoxCopies } from "./laterdog/box-copies.ts";
 import { attachUpgrades } from "./routes/upgrades.ts";
 import { MacEgress } from "./mac-egress.ts";
 import { egressAnnouncer, egressSetting, egressView, saveEgressSetting } from "./laterdog/mac-egress-settings.ts";
 import { createFullAccessAllRoutes } from "./routes/full-access-all.ts";
 import { FullAccessAllSwitch, fullAccessSweep, onFullAnywhere, onFullEverywhere, planFullAccess } from "./full-access-all.ts";
 import { createComputerChangeRoutes } from "./routes/computer-change.ts";
+import { createComputerCopiesRoutes } from "./routes/computer-copies.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
 import { autoStartTrial } from "./laterdog/cloud-trial.ts";
@@ -12699,6 +12701,7 @@ const boxDogScreens = createBoxDogScreens({
   tidy: (dog, moment) => tidyBoxScreen(dog, moment),
   pressed: (dog) => cloudTabs.pressed(boxTabsKey(dog)),
 });
+const boxCopies = createBoxCopies({ onBox: (dog) => boxDogScreens.onBox(dog), working: (dog) => botHasActiveTurn(dog) });
 const computerScreens = createComputerScreens({
   cloudHome: Boolean(CLOUD_HOME),
   live: (id) => sessions.isLive(id),
@@ -15953,6 +15956,11 @@ ROUTES.push(createComputerChangeRoutes({
   controlHeld: (botId) => botComputerControlSnapshot(botId).held,
   claim: (botId) => claimBotComputerLifecycle(botId),
   change: (action, botId) => action === "reset" ? boat.resetBoat(cfg, botId) : boat.updateBoat(cfg, botId),
+}));
+ROUTES.push(createComputerCopiesRoutes({
+  bot: (id) => store.bot(id) ?? undefined,
+  list: (botId) => boxCopies.list(botId),
+  goBack: (botId, body) => boxCopies.goBack(botId, body),
 }));
 ROUTES.push(createMacAccessRoutes({
   cloudHome: Boolean(CLOUD_HOME),

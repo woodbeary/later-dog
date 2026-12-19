@@ -9,6 +9,7 @@ import { isReadyBoatState } from "@/lib/local-computer";
 import { isActiveTurnRefusal } from "@/lib/remote-desktop";
 import { MacLocalControl } from "../MacLocalControl";
 import { WakeDog } from "../WakeDog";
+import { ComputerCopies } from "./ComputerCopies";
 import { ScreenGoals } from "./ScreenGoals";
 import { useComputerHands } from "./useComputerHands";
 import { plainClientError } from "@/lib/plain-client-error";
@@ -390,6 +391,7 @@ export function ComputerTab({ bot }: { bot: Bot }) {
       )}
       {card.kind === "elsewhere" && card.surface === "local" && <MacLocalControl />}
       <ScreenGoals bot={bot} />
+      <ComputerCopies bot={bot} />
     </div>
   );
 }
