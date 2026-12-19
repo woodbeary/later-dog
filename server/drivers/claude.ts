@@ -135,6 +135,7 @@ export function claudeAuthStatus(
   });
 }
 
+const SEEN_BEFORE_FIRST_TURN = 64;
 const BUSY_CODES = new Set(["EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
 
 function unanswered(error: unknown, stdout: string): boolean {
@@ -1145,6 +1146,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         continuationSilence: ReturnType<typeof setTimeout> | null;
       } | null;
       helperTurnId: string;
+      seenBeforeFirstTurn: Array<() => void> | null;
       helpers: ClaudeTasks;
       nativeActivity: ClaudeNativeActivity;
       contextAsk: EngineContextAsk;
@@ -1583,6 +1585,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           live.helpers.beginTurn();
           live.helperTurnId = turnId;
           live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Map(), deferred: null, continuationGrace: null, continuationSilence: null, ...retriedTurn };
+          const seenBeforeFirstTurn = live.seenBeforeFirstTurn;
+          live.seenBeforeFirstTurn = null;
+          for (const tell of seenBeforeFirstTurn ?? []) tell();
           active.set(threadId, { stop: (cause: StopCause = "asked") => {
             if (cause === "asked") live.stopAsked = true;
             if (live.turn) live.turn.stopRequested = true;
@@ -1774,7 +1779,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         turn: ahead ? null : { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, pendingSteers: new Map(), deferred: null, continuationGrace: null, continuationSilence: null, ...retriedTurn },
         helperTurnId: turnId,
         helpers: new ClaudeTasks((helper) => emit({ ...base(threadId, session.turn?.turnId ?? session.helperTurnId), type: "helper.updated", helper })),
-        nativeActivity: new ClaudeNativeActivity((observation) => emit({ ...base(threadId, session.turn?.turnId ?? session.helperTurnId), type: "native.observed", observation }), { version: cliVersion?.join("."), sessionId: sessionId ?? newSessionId ?? undefined }),
+        seenBeforeFirstTurn: ahead ? [] : null,
+        nativeActivity: new ClaudeNativeActivity((observation) => {
+          const tell = () => emit({ ...base(threadId, session.turn?.turnId ?? session.helperTurnId), type: "native.observed", observation });
+          const waiting = session.seenBeforeFirstTurn;
+          if (!waiting) return tell();
+          if (waiting.length < SEEN_BEFORE_FIRST_TURN) waiting.push(tell);
+        }, { version: cliVersion?.join("."), sessionId: sessionId ?? newSessionId ?? undefined }),
         contextAsk: new EngineContextAsk((line) => writeEngineLine(child.stdin, line)),
         helperTimer: null,
         repliedSinceResult: false,

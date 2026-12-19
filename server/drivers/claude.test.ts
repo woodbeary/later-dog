@@ -522,6 +522,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     delete process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS;
     delete process.env.FAKE_CLAUDE_DUMP;
     delete process.env.FAKE_CLAUDE_PROMPTS;
+    delete process.env.FAKE_CLAUDE_START_HOOK;
     delete process.env.FAKE_CLAUDE_TRANSIENTS;
     delete process.env.FAKE_CLAUDE_PARTIAL_FAILS;
     delete process.env.FAKE_CLAUDE_STATE;
@@ -1373,6 +1374,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     process.env.FAKE_CLAUDE_DUMP = dump;
     process.env.FAKE_CLAUDE_STARTS = starts;
     process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    process.env.FAKE_CLAUDE_START_HOOK = "1";
     const launched = () => readFileSync(starts, "utf8").trim().split("\n").map(Number);
     const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     const turn = { threadId: "t-ahead", system: "You are Testy.", systemStable: "You are Testy.", systemVolatile: "" };
@@ -1393,9 +1395,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await vi.waitFor(() => expect(launched()).toHaveLength(2), { timeout: 5_000 });
     expect(recorder.events.filter((e) => e.type === "turn.started")).toEqual([]);
     expect(await instance.adapter.warm!("t-ahead")).toBe("warm");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(recorder.events.filter((e) => e.type === "native.observed")).toEqual([]);
 
-    await instance.adapter.sendTurn({ ...turn, text: "two", resumeCursor: sessionId });
+    const second = await instance.adapter.sendTurn({ ...turn, text: "two", resumeCursor: sessionId });
     await recorder.until((e) => e.type === "turn.completed");
+    const observed = recorder.events.filter((e) => e.type === "native.observed");
+    expect(observed.length).toBeGreaterThan(0);
+    expect([...new Set(observed.map((e) => e.turnId))]).toEqual([second.turnId]);
     expect(launched()).toHaveLength(2);
     expect(JSON.parse(readFileSync(dump, "utf8")).pid).toBe(launched()[1]);
     const sent = readJsonLines(prompts);
