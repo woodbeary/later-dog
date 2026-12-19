@@ -3,7 +3,8 @@ import { within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
-import { packInParts, type PackBox, type PackRun } from "./box-save";
+import { NO_LIST, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
+import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, changesUnder, dropChanges, removeHome, savesChanges, type ChangesCopy } from "./box-changes";
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
@@ -44,7 +45,7 @@ const ROOT_ENV = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbi
 
 
 
-export interface SavedProfile { dog: string; bytes: number; sha256: string; savedAt: string; from?: string; movedAt?: string }
+export interface SavedProfile { dog: string; bytes: number; sha256: string; savedAt: string; from?: string; movedAt?: string; changesBytes?: number }
 
 interface BoxRecord {
   person: string;
@@ -263,7 +264,7 @@ export class PersonalBox extends DurableObject<Env> {
       }
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: started });
-      await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, why));
+      await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, why, saved.changesBytes));
       return saved;
     } catch (error) {
       await this.note("not-saved", dog, notSavedLine(dog, why, error instanceof Error ? error.message : String(error)), true);
@@ -280,23 +281,62 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
+  private packBox(): PackBox {
+    return { sh: (script) => this.root(script), run: (argv) => this.container().exec(argv, { env: ROOT_ENV }) as Promise<PackRun> };
+  }
+
+  private async keepDaily(dog: string, keep?: string): Promise<void> {
+    const daily = await keepDailyCopy(this.env.BOX_STATE, this.person(), dog, new Date(), keep).catch((error: unknown) => {
+      console.error(`laterdog computers: [box] could not keep the daily copy of ${dog}: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    });
+    if (daily) await this.note("kept-daily", dog, `laterdog computers: [box] kept ${daily}`);
+  }
+
   private async saveOnce(dog: string, keep?: string): Promise<SavedProfile | string> {
-    const savedAt = new Date().toISOString();
     const bucket = this.env.BOX_STATE;
     const key = profileKey(this.person(), dog);
-    const incoming = incomingKey(this.person(), dog);
-    const box: PackBox = { sh: (script) => this.root(script), run: (argv) => this.container().exec(argv, { env: ROOT_ENV }) as Promise<PackRun> };
+    const whole = await bucket.head(key);
+    const sha256 = whole?.customMetadata?.sha256 ?? "";
+    if (whole && (await bucket.head(changesSwitchKey(this.person())))) {
+      const changes = await changesOver(bucket, key, sha256);
+      const savedAtMs = Date.parse(whole.customMetadata?.savedAt ?? "") || whole.uploaded.getTime();
+      if (savesChanges({ on: true, whole: { sha256, savedAtMs, bytes: whole.size }, ...(changes ? { changesBytes: changes.bytes } : {}), nowMs: Date.now() })) {
+        const saved = await this.saveChanges(dog, key, { sha256, bytes: whole.size }, keep);
+        if (saved !== NO_LIST) return saved;
+      }
+    }
+    return this.saveWhole(dog, key, keep);
+  }
+
+  private async saveChanges(dog: string, key: string, whole: { sha256: string; bytes: number }, keep?: string): Promise<SavedProfile | string> {
+    const savedAt = new Date().toISOString();
+    const bucket = this.env.BOX_STATE;
+    const incoming = changesIncomingKey(this.person(), dog);
     try {
-      const packed = await storeInParts(bucket, incoming, (sink) => packInParts(box, dog, sink));
+      const packed = await storeInParts(bucket, incoming, (sink) => packInParts(this.packBox(), dog, sink, {}, undefined, whole.sha256));
       if (typeof packed === "string") return packed;
-      const daily = await keepDailyCopy(bucket, this.person(), dog, new Date(), keep).catch((error: unknown) => {
-        console.error(`laterdog computers: [box] could not keep the daily copy of ${dog}: ${error instanceof Error ? error.message : String(error)}`);
-        return undefined;
-      });
-      if (daily) await this.note("kept-daily", dog, `laterdog computers: [box] kept ${daily}`);
+      await this.keepDaily(dog, keep);
+      await copyInParts(bucket, incoming, changesBeside(key, whole.sha256), { sha256: packed.sha256, savedAt, over: whole.sha256 });
+      return { dog, bytes: whole.bytes, sha256: whole.sha256, savedAt, changesBytes: packed.bytes };
+    } finally {
+      await bucket.delete(incoming).catch(() => undefined);
+    }
+  }
+
+  private async saveWhole(dog: string, key: string, keep?: string): Promise<SavedProfile | string> {
+    const savedAt = new Date().toISOString();
+    const bucket = this.env.BOX_STATE;
+    const incoming = incomingKey(this.person(), dog);
+    try {
+      const packed = await storeInParts(bucket, incoming, (sink) => packInParts(this.packBox(), dog, sink));
+      if (typeof packed === "string") return packed;
+      await this.keepDaily(dog, keep);
       const moved = (await bucket.head(key))?.customMetadata;
       const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
       await copyInParts(bucket, incoming, key, { sha256: packed.sha256, savedAt, ...kept });
+      await dropChanges(bucket, key).catch(() => undefined);
+      await this.root(adoptListScript(dog, packed.sha256));
       return { dog, bytes: packed.bytes, sha256: packed.sha256, savedAt };
     } finally {
       await bucket.delete(incoming).catch(() => undefined);
@@ -353,7 +393,9 @@ export class PersonalBox extends DurableObject<Env> {
       if (!this.restedSince(dog)) return { kept: "in use" };
       this.homes.delete(dog);
       const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
-      return rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
+      const outcome = rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
+      if (!("kept" in outcome)) await this.root(dropListScript(dog));
+      return outcome;
     });
     this.saving = turn.catch(() => undefined);
     this.gate(dog, turn);
@@ -382,7 +424,7 @@ export class PersonalBox extends DurableObject<Env> {
       facts: (key) => copyFacts(bucket, key),
       copy: (from, to, savedAt) => copyObject(bucket, from, to, savedAt),
       keys: async (prefix) => (await bucket.list({ prefix })).objects.map((object) => object.key),
-      remove: (key) => bucket.delete(key),
+      remove: (key) => removeHome(bucket, key),
       onBox: async (name) => ((await this.agentUp(AGENT_START_MS)) ? (await this.presentDogs())?.includes(name) : undefined),
       working: async (name) => (await this.root(workingScript(this.dog(name).uid)))?.trim() !== "idle",
       quiet: async (name) => {
@@ -463,26 +505,43 @@ export class PersonalBox extends DurableObject<Env> {
       await this.note("restored", dog, restoredLine(dog, undefined, "started"));
       return "none";
     }
-    const copy = { dog, savedAt: saved.customMetadata?.savedAt ?? saved.uploaded.toISOString(), bytes: saved.size };
     const sha256 = saved.customMetadata?.sha256 ?? "";
     if (!SHA256.test(sha256)) {
       await saved.body.cancel();
-      await this.note("not-restored", dog, restoredLine(dog, copy, "refused (no valid checksum)"), true);
+      await this.note("not-restored", dog, restoredLine(dog, { dog, savedAt: saved.customMetadata?.savedAt ?? saved.uploaded.toISOString(), bytes: saved.size }, "refused (no valid checksum)"), true);
       return "refused";
     }
-    const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256);
+    const changes = await changesOver(this.env.BOX_STATE, profileKey(this.person(), dog), sha256);
+    const changed = changes ? await this.env.BOX_STATE.get(changes.key) : null;
+    const copy = { dog, savedAt: (changed && changes?.savedAt) || (saved.customMetadata?.savedAt ?? saved.uploaded.toISOString()), bytes: saved.size + (changed?.size ?? 0) };
+    const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256, undefined, undefined, changed && changes ? { copy: changed.body, sha256: changes.sha256 } : undefined);
     const restored = went === true;
     if (restored) {
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: Date.now() });
+      await this.root(dropListScript(dog));
     }
     await this.note(restored ? "restored" : "not-restored", dog, restoredLine(dog, copy, restored ? "restored" : `could not restore (${went})`), !restored);
     return restored ? "restored" : "refused";
   }
 
   async saved(): Promise<SavedProfile[]> {
-    const listed = await this.env.BOX_STATE.list({ prefix: `box/${this.person()}/profiles/`, include: ["customMetadata"] });
-    return listed.objects.map((object) => ({ dog: object.key.split("/").pop()!.replace(/\.tgz$/, ""), bytes: object.size, sha256: object.customMetadata?.sha256 ?? "", savedAt: object.customMetadata?.savedAt ?? object.uploaded.toISOString(), ...(object.customMetadata?.from ? { from: object.customMetadata.from } : {}), ...(object.customMetadata?.movedAt ? { movedAt: object.customMetadata.movedAt } : {}) }));
+    const prefix = `box/${this.person()}/profiles/`;
+    const listed = await this.env.BOX_STATE.list({ prefix, include: ["customMetadata"] });
+    const changes = await changesUnder(this.env.BOX_STATE, prefix).catch(() => new Map<string, ChangesCopy>());
+    return listed.objects.map((object) => {
+      const sha256 = object.customMetadata?.sha256 ?? "";
+      const more = SHA256.test(sha256) ? changes.get(changesBeside(object.key, sha256)) : undefined;
+      return {
+        dog: object.key.split("/").pop()!.replace(/\.tgz$/, ""),
+        bytes: object.size,
+        sha256,
+        savedAt: more?.savedAt ?? object.customMetadata?.savedAt ?? object.uploaded.toISOString(),
+        ...(object.customMetadata?.from ? { from: object.customMetadata.from } : {}),
+        ...(object.customMetadata?.movedAt ? { movedAt: object.customMetadata.movedAt } : {}),
+        ...(more ? { changesBytes: more.bytes } : {}),
+      };
+    });
   }
 
   async open(dog: string): Promise<BoxAnswer | undefined> {
