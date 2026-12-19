@@ -17,6 +17,15 @@ while. One marked `when: "hand-over"` holds new turns while the running ones fin
 running over to start again on the new server: only for a fix that cannot wait. A bundle
 that stops before it first answers is not started again, and the home goes back to the code it ran before.
 
+A home whose dogs work around the clock never has that quiet moment, so its owner can take the release when they
+choose. While a release waits, the runtime asks the server every 3 s whether dogs are working, and the server reads
+that steady asking as a waiting release (`server/laterdog/home-update.ts`). The owner's window then shows an
+**Update ready** pill in the sidebar; its dialog names how many dogs are working and what a restart costs them, and
+**Restart now** (`POST /api/home/update/restart`, owner only) holds new turns and answers the runtime that a restart
+cuts nothing, so it switches within a few seconds and the new server picks the running turns up from their last saved
+step. If nothing restarts the server within 45 s the ask lapses and work carries on. The journal records
+`home.update.asked` with how many dogs were working.
+
 Three commands do this from the repository:
 
 ```sh

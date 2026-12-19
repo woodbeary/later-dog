@@ -51,6 +51,20 @@ describe("asking the person for a secret through the vault", () => {
     expect(asked).toEqual([]);
   });
 
+  it("sends the dog to the service's own sign-in page before a card, even when it says what it tried", async () => {
+    const pointed: unknown[] = [];
+    const { call, asked } = route({ ownSignInFirst: (input) => { pointed.push({ name: input.name, label: input.label, threadId: input.threadId }); return "No card was shown."; } });
+    expect(await call({ action: "ask", name: "revyl/LOGIN_PASSWORD", label: "Revyl account password", tried: "the saved keys are out of minutes" })).toEqual({ status: 200, body: { text: "No card was shown." } });
+    expect(pointed).toEqual([{ name: "revyl/LOGIN_PASSWORD", label: "Revyl account password", threadId: "thread-1" }]);
+    expect(asked).toEqual([]);
+  });
+
+  it("shows the card once the sign-in page has been pointed at", async () => {
+    const { call, asked } = route({ ownSignInFirst: () => null });
+    expect((await call({ action: "ask", name: "revyl/LOGIN_PASSWORD", label: "Revyl account password" }) as Reply).status).toBe(200);
+    expect(asked).toHaveLength(1);
+  });
+
   it("shows the card when the dog says what it tried, without looking again", async () => {
     let looks = 0;
     const { call, asked } = route({ lookFirst: async () => { looks += 1; return "something to try first"; } });

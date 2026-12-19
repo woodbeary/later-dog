@@ -307,6 +307,7 @@ import { createSwitchAccountRoute } from "./routes/switch-account.ts";
 import { createDogAccountsRoute, matchDogs } from "./routes/dog-accounts.ts";
 import { createVaultSecretRoute } from "./routes/vault-secret.ts";
 import { connectableApps, lookBeforeAsking, type AskedFor, type ConnectableApp } from "./laterdog/look-before-asking.ts";
+import { createOwnSignInFirst } from "./laterdog/own-sign-in-first.ts";
 import { createVaultCardRoute } from "./routes/vault-card.ts";
 import { vaultInput, withoutSecret } from "./laterdog/vault-input.ts";
 import { finishMacVault, prepareMacVault, type VaultItems } from "./laterdog/vault-commands.ts";
@@ -874,6 +875,8 @@ import { CONNECT_MAC, macOffline, withConnectMac } from "./laterdog/connect-mac.
 import { createHomeActivity, HOME_ACTIVITY_HORIZON_MS, homeActivityFrom } from "./laterdog/home-activity.ts";
 import { createPersonAround, personAwayMs } from "./laterdog/person-around.ts";
 import { createHomeActivityRoute } from "./routes/home-activity.ts";
+import { createHomeUpdateRoutes } from "./routes/home-update.ts";
+import { createHomeUpdate } from "./laterdog/home-update.ts";
 import { createDeskPrompts, createDeskVerifier, deskDogs, deskReplyFrom } from "./laterdog/desk-brain.ts";
 import { createDeskBrainRoute, recordDeskExchange } from "./laterdog/desk-exchange.ts";
 import { replyTiming as turnTiming } from "./laterdog/turn-timing.ts";
@@ -1280,10 +1283,16 @@ if (CLOUD_HOME) readMemoryOnlyFromRegularFiles();
 if (CLOUD_HOME) void Promise.all([readFolderToolAhead(), ...ENGINE_PROGRAMS.map((program) => warmExecutable(program))]).catch(() => {});
 const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootstrapSecret, sessions }) : null;
 const personAround = createPersonAround({ awayMs: personAwayMs(process.env.LATERDOG_PERSON_AWAY_MS) });
+const homeUpdate = createHomeUpdate({
+  hold: (holder, forMs) => switchDrain.hold(holder, forMs),
+  log: (line) => console.log(`[update] ${line}`),
+  noted: (event, fields) => noteDiagnostic(`home.update.${event}`, { fields }),
+});
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
-  activity: () => withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork(), jobsARestartCuts: computerJobs.hasWorkARestartCuts() }), limitHold.nextAt()),
-  present: () => personAround.around(),
+  activity: () => homeUpdate.answer(withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork(), jobsARestartCuts: computerJobs.hasWorkARestartCuts() }), limitHold.nextAt())),
+  present: () => !homeUpdate.restarting() && personAround.around(),
+  asked: () => homeUpdate.activityAsked(),
 })) : null;
 const turnPhases = createTurnPhases({ log: (line) => console.log(line) });
 keepSkillsPrompts(join(DATA_DIR, "skills-prompts.json"));
@@ -16190,6 +16199,10 @@ ROUTES.push(createPhonePushRoutes({ push: phonePush }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
 ROUTES.push(createPhoneCrashRoutes({ crashes: new PhoneCrashes(join(DATA_DIR, "phone-crashes.json")), log: (line) => console.log(line) }));
 ROUTES.push(createDiagnosticsRoutes({ dir: () => DATA_DIR, log: (line) => console.log(line) }));
+ROUTES.push(createHomeUpdateRoutes({
+  update: () => (CLOUD_HOME ? homeUpdate : null),
+  working: () => store.bots.filter((bot) => botHasActiveTurn(bot.id)).map((bot) => bot.name),
+}));
 const healthReader = createHealthReader({ dir: () => (CLOUD_HOME ? DATA_DIR : null), health: async () => ({ pid: process.pid, ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}) }) });
 ROUTES.push(createHealthReaderKeyRoutes({ dir: () => (CLOUD_HOME ? DATA_DIR : null) }));
 ROUTES.push(createPhonePerformanceRoutes(new PhonePerformance(join(DATA_DIR, "phone-perf.json"))));
@@ -16364,6 +16377,10 @@ INTERNAL_ROUTES.push(createDogQueueRoute({
   stop: stopForOwner,
 }));
 
+const ownSignInFirst = createOwnSignInFirst({
+  pointed: (kind, input) => noteDiagnostic("ask.sign-in-first", { threadId: input.threadId, note: input.label, fields: { kind } }),
+});
+
 INTERNAL_ROUTES.push(createVaultSecretRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   ownerActing: (threadId) => ownerWorkThread(threadId),
@@ -16372,6 +16389,7 @@ INTERNAL_ROUTES.push(createVaultSecretRoute({
   save: (name, value, by) => ({ replaced: vaultStore.saveSecret(name, value, by).replaced }),
   ask: (input) => askForVaultSecret(input),
   lookFirst: (input) => lookBeforeAskingThePerson(input.senderId, input.threadId, { label: input.label, name: input.name }, savedVaultNames),
+  ownSignInFirst: (input) => ownSignInFirst.first({ name: input.name, label: input.label, threadId: input.threadId, ownBrowser: (input.capability as InternalCapability).boxId !== undefined }),
 }));
 
 function savedVaultNames(): string[] {

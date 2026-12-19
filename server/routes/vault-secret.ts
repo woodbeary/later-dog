@@ -13,6 +13,7 @@ export interface VaultSecretRouteDeps {
   save(name: string, value: string, by: string): { replaced: boolean };
   ask(input: { name: string; label: string; reason: string; senderId: string; threadId: string }): { text: string } | { error: string; status: number };
   lookFirst?(input: { name: string; label: string; senderId: string; threadId: string }): Promise<string | null>;
+  ownSignInFirst?(input: { name: string; label: string; senderId: string; threadId: string; capability: unknown }): string | null;
 }
 
 export function createVaultSecretRoute(deps: VaultSecretRouteDeps): InternalRouteHandler {
@@ -37,6 +38,8 @@ export function createVaultSecretRoute(deps: VaultSecretRouteDeps): InternalRout
       const first = tried ? null : await deps.lookFirst?.({ name: body.name as string, label, senderId: sender.id, threadId }) ?? null;
       if (!deps.active(capability)) return json(res, 401, { error: "the internal turn capability has expired" });
       if (first) return json(res, 200, { text: first });
+      const signIn = deps.ownSignInFirst?.({ name: body.name as string, label, senderId: sender.id, threadId, capability }) ?? null;
+      if (signIn) return json(res, 200, { text: signIn });
       const asked = deps.ask({ name: body.name as string, label, reason, senderId: sender.id, threadId });
       return "error" in asked ? json(res, asked.status, { error: asked.error }) : json(res, 200, { text: asked.text });
     }
