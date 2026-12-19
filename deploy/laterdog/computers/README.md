@@ -313,7 +313,11 @@ engines, folder helpers and desktops, so it keeps them apart:
   the box worked out while packing. It is then copied in parts onto the dog's own key with that checksum and the time,
   which replaces the previous save in one step, and the incoming object is removed. Daily copies and the copies kept
   before a return are made in parts too, so a packed home larger than one upload allows (5 GiB) is saved, kept and
-  gone back to like any other. When the reader of a save goes away
+  gone back to like any other. A home comes back the same way: the box object feeds the saved copy to the box, which unpacks
+  it as it arrives into `/home/dog/box/.incoming-<dog>` and works out its checksum on the way, so the box needs room
+  for the home and none for the packed copy. The home is given to the dog and moved into place only when the checksum
+  is the saved one and the unpack ended well; otherwise what was unpacked is removed, the dog's computer does not
+  open, and the journal line says which of the two failed. An unpack is given 20 minutes. When the reader of a save goes away
   mid-stream (the box object restarting on new code, a failed write to storage), the box program drops that copy and
   keeps running; a failure no step caught is written to its error output and it keeps running, because the box program
   is the box's main process and every dog's computer stops with it. The first
