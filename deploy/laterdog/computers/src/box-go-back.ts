@@ -1,5 +1,6 @@
 import { NOISE_DIRS, dailyKey, dailyPrefix, type RestKept, type Rested } from "./box-keeping";
 import { BOX_PROFILES } from "./box-machine";
+import { copyInParts } from "./box-store";
 
 export const KEEP_BEFORE = 3;
 export const SETTLE_MS = 1_100;
@@ -227,13 +228,9 @@ export async function copyFacts(bucket: R2Bucket, key: string): Promise<CopyFact
 }
 
 export async function copyObject(bucket: R2Bucket, from: string, to: string, savedAt?: string): Promise<void> {
-  const source = await bucket.get(from);
+  const source = await bucket.head(from);
   if (!source) throw new Error(`no copy at ${from}`);
-  const sha256 = source.customMetadata?.sha256 ?? "";
-  const sized = new FixedLengthStream(source.size);
-  const piping = source.body.pipeTo(sized.writable);
-  await bucket.put(to, sized.readable, { ...(SHA256.test(sha256) ? { sha256 } : {}), customMetadata: { ...source.customMetadata, ...(savedAt ? { savedAt } : {}) } });
-  await piping;
+  await copyInParts(bucket, from, to, { ...source.customMetadata, ...(savedAt ? { savedAt } : {}) });
 }
 
 export async function savedCopies(bucket: R2Bucket, person: string, dog: string): Promise<SavedCopy[]> {
