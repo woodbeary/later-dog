@@ -63,6 +63,25 @@ it("respects a specialist's explicit peer restriction when contacting its Chief"
   expect((await f.api("/api/bots")).groups).toEqual([]);
 }), 45_000);
 
+it("with Only dogs I name on, a dog messages another dog only after the person names it in that chat", () => fixture(async f => {
+  await f.api("/api/config", { profile: { dogsWhenNamed: true } }, "PUT");
+  expect((await f.api("/api/config", undefined, "GET")).profile.dogsWhenNamed).toBe(true);
+  f.plan[f.lead.id] = {
+    steps: [{ arguments: { bot_ids: [f.specialist.id], message: "Independently verify the CSV export" } }],
+    reply: "Could not hand it over", resumeReply: "Verified by the reviewer",
+  };
+  f.save();
+  const stepText = () => f.evidence().filter((turn: any) => turn.botId === f.lead.id).flatMap((turn: any) => turn.evidence).filter((entry: any) => entry.step).map((entry: any) => entry.response.result.content[0].text as string);
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "Get the CSV export checked");
+  expect((await f.cli("wait", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  expect(f.nodes()).toEqual([]);
+  expect(stepText()).toHaveLength(1);
+  expect(stepText()[0]).toContain("Nothing was sent. The person has not brought Reviewer into this chat.");
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "Yes, have Reviewer check it");
+  await expect.poll(() => f.nodes().some((node: any) => node.botId === f.specialist.id), { timeout: 20_000 }).toBe(true);
+  expect(stepText()[1]).not.toContain("Nothing was sent.");
+}), 60_000);
+
 it.each([false, true])("starts independent work immediately and frees the Chief while waiting (source fails: %s)", fail => fixture(async f => {
   const sourceGate = join(f.session.info.dataDir, "source-ready");
   const childGate = join(f.session.info.dataDir, "child-ready");
