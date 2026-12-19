@@ -25,6 +25,7 @@ import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimi
 import { CloudLending } from "./CloudLending";
 import { AutoReviewRow } from "./AutoReviewSettings";
 import { AskFirstGroup } from "./AskFirstSettings";
+import { DogsWhenNamedRow } from "./DogsWhenNamedSettings";
 import { DefaultModelRow } from "./DefaultModelSettings";
 import { CallButtonRow } from "./CallButtonSettings";
 import { MacAccessGroup } from "./MacAccessGroup";
@@ -266,6 +267,7 @@ function GeneralPage({ mac }: { mac: boolean }) {
         <SettingsRows>
           <DefaultModelRow />
           <AutoReviewRow />
+          <DogsWhenNamedRow />
         </SettingsRows>
       </SettingsGroup>
       <AskFirstGroup />

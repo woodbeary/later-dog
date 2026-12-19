@@ -161,8 +161,9 @@ describe("General", () => {
     const html = render();
     for (const gone of ["Voice mode", "Step-by-step updates", "Show every update", "Typing suggestions", "Smarter suggestions", "Sharper dictation"]) expect(html).not.toContain(gone);
     expect(html).not.toContain('data-settings-group="typing-suggestions"');
-    expect(html.match(/role="switch"/g) ?? []).toHaveLength(3);
+    expect(html.match(/role="switch"/g) ?? []).toHaveLength(4);
     expect(html).toContain('data-auto-review="off"');
+    expect(html).toContain('data-dogs-when-named="off"');
     expect(html).toContain('data-call-button="on"');
   });
 

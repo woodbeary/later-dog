@@ -208,14 +208,26 @@ export function isRepeat(pointer, commit) {
   return pointer?.id === releaseId(commit);
 }
 
+export function sameRule(pointer, when) {
+  return switchRule(pointer?.when) === switchRule(when);
+}
+
+export function withRule(pointer, when) {
+  const { when: _was, ...rest } = pointer;
+  return switchRule(when) ? { ...rest, when } : rest;
+}
+
 export async function switchPointer({ open, read, next, seen, upload = async () => {}, limitMs, name, log, ...timing }) {
   const before = await read();
+  const ruleOnly = Boolean(seen.pointer) && seen.pointer.hash === next.hash;
   const written = await open(async (pointers, bucket) => {
     await upload(bucket);
-    return pointers.write(next, seen);
+    return pointers.write(next, seen, ruleOnly ? { replaces: seen.pointer.replaces } : undefined);
   });
   const since = (timing.now ?? Date.now)();
-  log(`${name} takes ${describePointer(next)}: it ${switchesWhen(next)}; it replaces ${describePointer(seen.pointer)}`);
+  log(ruleOnly
+    ? `${name} keeps ${describePointer(next)} and now ${switchesWhen(next)}`
+    : `${name} takes ${describePointer(next)}: it ${switchesWhen(next)}; it replaces ${describePointer(seen.pointer)}`);
   const outcome = await awaitSwitch({ read, before, hash: next.hash, since, limitMs, ...timing });
   if (outcome.outcome === "running") {
     log(`${name} ${runsLine(outcome.seen)}, ${Math.round(((timing.now ?? Date.now)() - since) / 1000)} s after the switch was written`);
@@ -245,9 +257,14 @@ export async function release({ when, commitRef, target, waitMs, overLocal, log 
   const read = () => readHealth(target.home);
   const seen = await open((pointers) => pointers.read());
   if (isRepeat(seen.pointer, commit)) {
-    log(`${id} is already the release ${target.name} takes; nothing changed`);
-    for (const line of statusLines({ name: target.name, pointer: seen.pointer, seen: await read() })) log(line);
-    return { changed: false };
+    const health = await read();
+    if (sameRule(seen.pointer, when) || health?.bundlePrefix === seen.pointer.hash.slice(0, 16)) {
+      log(`${id} is already the release ${target.name} takes; nothing changed`);
+      for (const line of statusLines({ name: target.name, pointer: seen.pointer, seen: health })) log(line);
+      return { changed: false };
+    }
+    const result = await switchPointer({ open, read, next: withRule(seen.pointer, when), seen, limitMs: waitMs ?? (when === "away" ? QUIET_WAIT_MS : READY_TIMEOUT_MS), name: target.name, log });
+    return { changed: true, switched: result.switched, id };
   }
   if (target.bucket === HOME_BUCKET) {
     const live = await holdsLiveCode(seen.pointer, (older) => isAncestor(older, commit));

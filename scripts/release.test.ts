@@ -3,7 +3,7 @@ import { devCodeWatcher } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { createHttpStore } from "../deploy/laterdog/home/runtime/sync.mjs";
 import { pointerFor, POINTER_KEY } from "./dev-home.mjs";
 import { historyKey, historyPrefix, PointerMoved, pointerStore } from "./home-pointer.mjs";
-import { awaitSwitch, checksOutcome, isRepeat, parseArgs, pointerKeyFor, releaseId, releaseLabel, releasePointer, rollbackPointer, rollbackPlan, runningCode, runsLine, statusLines, switchPointer } from "./release.mjs";
+import { awaitSwitch, checksOutcome, isRepeat, parseArgs, pointerKeyFor, releaseId, releaseLabel, releasePointer, rollbackPointer, rollbackPlan, runningCode, runsLine, sameRule, statusLines, switchPointer, withRule } from "./release.mjs";
 
 type Stored = { body: string; etag: string };
 type Conditions = { etagMatches?: string; etagDoesNotMatch?: string };
@@ -129,6 +129,25 @@ describe("switching and taking it back", () => {
     expect(result.switched).toBe(true);
     expect(stored(bucket)).toEqual({ ...B, replaces: A });
     expect(lines.at(-1)).toContain(`runs bundle ${hashB.slice(0, 16)}`);
+  });
+
+  it("gives a release that is already waiting a new rule, keeping the code and what it replaced", async () => {
+    expect(sameRule(B, "now")).toBe(true);
+    expect(sameRule(B, "hand-over")).toBe(false);
+    expect(sameRule({ ...B, when: "hand-over" }, "hand-over")).toBe(true);
+    expect(withRule({ ...B, when: "away" }, "now")).toEqual(B);
+    expect(withRule(B, "hand-over")).toEqual({ ...B, when: "hand-over" });
+    const bucket = fakeBucket();
+    const lines: string[] = [];
+    await opener(bucket)((pointers) => pointers.write(A, { pointer: null, etag: null }));
+    await opener(bucket)(async (pointers) => pointers.write(B, await pointers.read()));
+    expect(stored(bucket)).toEqual({ ...B, replaces: A });
+    const seen = await opener(bucket)((pointers) => pointers.read());
+    const read = healthSequence({ pid: 7, bundlePrefix: hashA.slice(0, 16) }, { pid: 7, bundlePrefix: hashA.slice(0, 16) }, { pid: 9, bundlePrefix: hashB.slice(0, 16) });
+    const result = await switchPointer({ open: opener(bucket), read, next: withRule(seen.pointer, "hand-over"), seen, limitMs: 60_000, name: "home", log: (line: string) => lines.push(line), ...quick() });
+    expect(result.switched).toBe(true);
+    expect(stored(bucket)).toEqual({ ...B, when: "hand-over", replaces: A });
+    expect(lines[0]).toMatch(/^home keeps rel-bbbbbbbbbbbb \(\w{12}\) and now switches once the turns already running finish, at most \d+ min, then hands the rest over to start again$/);
   });
 
   it("puts the previous pointer back and fails when the home went back to the code it ran before", async () => {

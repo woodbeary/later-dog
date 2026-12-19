@@ -542,6 +542,7 @@ import {
   type RecallDog,
 } from "./laterdog/cross-dog-recall.ts";
 import { askedToRead, personWordsSince, roomRoundWords, UNASKED_CROSS_DOG_READ } from "./laterdog/asked-to-read-dogs.ts";
+import { askedToMessage, unaskedMessageText } from "./laterdog/asked-to-message-dog.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, syncMemoryIndex, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive, type FolderWait } from "./laterdog/mounted-folder-gate.ts";
 import { coldStart } from "./laterdog/cold-start-glance.ts";
@@ -15366,6 +15367,7 @@ function configStatus() {
       email: cfg.profile?.email ?? "",
       aboutMe: cfg.profile?.aboutMe ?? "",
       reviewLearned: cfg.profile?.reviewLearned === true,
+      ...(cfg.profile?.dogsWhenNamed === true ? { dogsWhenNamed: true } : {}),
       askFirst: askFirstRules(cfg.profile?.askFirst),
       learnedWaiting: listPendingLearned().length,
     },
@@ -18122,6 +18124,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (eligibility) return json(res, 403, { error: eligibility });
           }
           if (parsed.data.fyi && destination) return json(res, 400, { error: FYI_IN_GROUP });
+          if (!destination && cfg.profile?.dogsWhenNamed === true) {
+            const path = store.activePath(address.threadId);
+            const turnWords = personWordsSince(path, macRequestMessageId(internalCapability));
+            const unasked = targets.map(target => store.bot(target.botId)!).filter(dog => !askedToMessage({ path, turnWords, dog }));
+            if (unasked.length) {
+              noteDiagnostic("ask.dog-unasked", { fields: { dogs: unasked.length } });
+              return json(res, 200, { declined: unaskedMessageText(unasked.map(dog => dog.name)) });
+            }
+          }
           const full = parsed.data.fyi ? [] : targets.flatMap(target => {
             const waiting = destination ? [] : roomHandoffs.inbox(target.botId, target.threadId);
             const busy = inboxBusy(store.bot(target.botId)?.name ?? "That teammate", waiting.length, waiting.filter(node => roomHandoffs.senderOf(node) === internalSender.id).length);
