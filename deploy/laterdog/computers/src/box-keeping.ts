@@ -170,3 +170,31 @@ export function journalKey(person: string, event: BoxEvent): string {
 export async function writeJournal(bucket: R2Bucket, person: string, event: BoxEvent): Promise<void> {
   await bucket.put(journalKey(person, event), JSON.stringify(event), { httpMetadata: { contentType: "application/json" } });
 }
+
+export const DISK_REPORT_SCRIPT = [
+  "echo '# system'",
+  "timeout 40 du -sxk /usr /opt /var/cache /var/lib/apt /var/tmp /tmp /root /home/dog/.cache 2>/dev/null",
+  "echo '# dogs'",
+  "timeout 40 du -sxk /var/lib/laterdog/dogs/* /home/dog/box/* 2>/dev/null | sort -rn | head -12",
+  "echo '# folders'",
+  "{ timeout 40 du -xk --max-depth=3 /var/lib/laterdog/dogs 2>/dev/null | awk -F/ 'NF>=7'; timeout 20 du -xk --max-depth=2 /home/dog/box 2>/dev/null | awk -F/ 'NF>=6'; } | sort -rn | head -15",
+  "echo '# held'",
+  "timeout 10 find /proc/[0-9]*/fd -lname '*(deleted)' 2>/dev/null | wc -l",
+].join("\n");
+
+const readable = (kb: number): string => kb >= 1024 * 1024 ? `${(kb / 1024 / 1024).toFixed(1)} GB` : `${Math.round(kb / 1024)} MB`;
+
+export function diskReportLine(out: string): string {
+  const parts: Record<string, string[]> = {};
+  let at = "";
+  for (const line of out.split("\n")) {
+    if (line.startsWith("# ")) { at = line.slice(2); parts[at] = []; continue; }
+    if (at && line.trim()) parts[at]!.push(line.trim());
+  }
+  const sized = (rows: string[] = []) => rows.flatMap((row) => {
+    const [kb, ...path] = row.split(/\s+/);
+    const amount = Number(kb);
+    return Number.isFinite(amount) && amount >= 50 * 1024 ? [`${path.join(" ").replace("/var/lib/laterdog/dogs/", "home ").replace("/home/dog/box/", "browser ")} ${readable(amount)}`] : [];
+  });
+  return `laterdog computers: [box] where the disk goes: system ${sized(parts.system).join(", ") || "-"}; dogs ${sized(parts.dogs).join(", ") || "-"}; biggest folders ${sized(parts.folders).join(", ") || "-"}; ${Number(parts.held?.[0] ?? 0)} deleted files still held open`;
+}
