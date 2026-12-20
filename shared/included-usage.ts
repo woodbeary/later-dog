@@ -9,6 +9,7 @@ export const USAGE_KINDS = [
   "decisions",
   "tool_decisions",
   "screen_checks",
+  "computer_seconds",
 ] as const;
 export type UsageKind = typeof USAGE_KINDS[number];
 

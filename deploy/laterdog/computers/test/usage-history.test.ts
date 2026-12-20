@@ -294,6 +294,9 @@ describe("cloud computer time", () => {
     expect(await registry.recordPersonSpend({ person: trialListing("trl_gone"), spend: boxSpend(60, 0)! })).toBe(false);
     expect(spend().filter((row) => row.service === "box").map((row) => [row.key_sha256, row.units])).toEqual(expect.arrayContaining([[guest, 60], [owner, 120]]));
     expect(spend().filter((row) => row.service === "box")).toHaveLength(2);
+    const usage = await registry.usageFor(guest, 1);
+    expect(usage?.days.at(-1)?.used.computer_seconds).toBe(60);
+    expect(usage?.days.at(-1)?.micros).toBeUndefined();
   });
 });
 
