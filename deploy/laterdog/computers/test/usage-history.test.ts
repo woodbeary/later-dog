@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
 import { AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL } from "../src/ai";
-import { CLEF_MODEL, KEY_CHECK_QUESTION, KEY_CHECK_STATE, utcDay } from "../src/decide";
+import { DECIDE_DEFAULT_MODEL, KEY_CHECK_QUESTION, KEY_CHECK_STATE, utcDay } from "../src/decide";
 import { ownerKeys } from "../src/owner";
 import { ComputersApi } from "../src/index";
 import { route } from "../src/routes";
@@ -43,7 +43,7 @@ type SpendRow = { key_sha256: string; day: string; service: string; provider: st
 
 async function service(vars: Record<string, string> = {}) {
   const run = vi.fn(async (model: string) => {
-    if (model === CLEF_MODEL) return { model: "clef", answers: { answer: { type: "noul", probability: 0.99 } } };
+    if (model === DECIDE_DEFAULT_MODEL) return { model: "clef", answers: { answer: { type: "noul", probability: 0.99 } } };
     if (model === AI_WORKERS_MODEL) return kimiAnswer;
     if (model === TRANSCRIBE_MODEL) return novaAnswer;
     if (model === VOICE_MODEL) return new Response("aura-mp3").body;
@@ -164,7 +164,7 @@ describe("the owner tier", () => {
   it("tags the owner's calls with the owner tier and speaks to the owner with later.dog's ElevenLabs voices", async () => {
     const { w, run, gatewayRun } = await service(ELEVENLABS);
     expect((await w.fetch(apiRequest("POST", "/v1/systemone", OWNER, { body: KEY_CHECK }))).status).toBe(200);
-    expect(run).toHaveBeenCalledWith(CLEF_MODEL, expect.anything(), await viaGateway(OWNER, "owner"));
+    expect(run).toHaveBeenCalledWith(DECIDE_DEFAULT_MODEL, expect.anything(), await viaGateway(OWNER, "owner"));
     const voices = await w.fetch(new Request(`${ORIGIN}/v1/voice/voices`, { headers: { "xi-api-key": OWNER } }));
     expect((await body(voices)).voices).toEqual(includedVoices(true));
     const audio = await w.fetch(speak(OWNER, "Hello."));

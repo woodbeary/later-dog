@@ -60,7 +60,7 @@ refuses a service address that is not HTTPS (or loopback), does not follow redir
 | `computer_action` | `click`, `double_click`, `type`, `key`, `scroll` or `drag` through `xdotool`, then a fresh screenshot and a Clef screen check. |
 | `computer_exec` | A shell command (bash, as the desktop user) with `timeout_ms` (1 s to 10 min, default 30 s) and an optional `cwd`. Returns exit code, stdout, stderr, `timedOut` as one JSON text; each stream is cut at 100,000 characters, and says so when it is. |
 | `computer_viewer_link` | A signed, expiring link where a person watches the screen and takes over. |
-| `decide` | Needs a key with an active later.dog Cloud plan. A Jev-format Clef question: a `state`, one to four `choice`, `score` or `noul` questions, up to four images, and `model` `clef` (default) or `clef-flash`. `computer_id` adds a fresh screenshot as the last image. |
+| `decide` | Needs a key with an active later.dog Cloud plan. A Jev-format Clef question: a `state`, one to four `choice`, `score` or `noul` questions, up to four images, and `model` `clef-2` (default), `clef` or `clef-flash`. `computer_id` adds a fresh screenshot as the last image. |
 
 Every tool has a strict schema (no unknown arguments) and every argument problem comes back as a tool error in plain words,
 such as `"computer_id" is not in the expected format.` or `click needs x and y.`, so the agent can correct itself.
