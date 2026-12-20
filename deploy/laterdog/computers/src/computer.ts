@@ -30,7 +30,9 @@ import { type IdlePolicy, MINUTE, decideIdle, idlePolicy, inactivityTimeoutMs } 
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, commandEnv, redact } from "./inputs";
 import { route } from "./routes";
 import { engineRelayPath, serveProcessStream } from "./process-stream";
-import { trialPolicy } from "./trial";
+import { trialListing, trialPolicy } from "./trial";
+import { OWNER_BOX } from "./box-sleep";
+import { machineSpend } from "./usage-cost";
 import { trials } from "./trial-registry";
 import { QUIT_BROWSER_SCRIPT, QUIT_BROWSER_WAIT_MS } from "./quit-browser";
 import { DESKTOP_GRACE_MS, DESKTOP_SCRIPT, PAINT_GRACE_MS, READY_POLL_MS, type Upstream, answersRfb, desktopFromExit, holdUpstream } from "./ready";
@@ -114,6 +116,7 @@ interface ComputerRecord {
   fullAllowance?: boolean;
   budgetEndsAt?: number;
   chargedUntil?: number;
+  meteredUntil?: number;
   unchargedMs?: number;
   environment?: RecordEnvironment;
   maintenance?: Maintenance & { at: number; ms: number; exitCode: number };
@@ -1198,7 +1201,27 @@ export class DogComputer extends DurableObject<Env> {
     });
   }
 
+  private async recordRunningCost(stop: boolean): Promise<void> {
+    const now = Date.now();
+    let seconds = 0;
+    const record = this.update((r) => {
+      if (r.meteredUntil === undefined) return;
+      const ms = Math.max(0, now - r.meteredUntil);
+      seconds = stop ? Math.round(ms / 1000) : Math.floor(ms / 1000);
+      if (stop) delete r.meteredUntil;
+      else r.meteredUntil += seconds * 1000;
+    });
+    const spend = record ? machineSpend(seconds, SIZES[record.size], 0) : null;
+    if (!record || !spend) return;
+    try {
+      await trials(this.env).recordPersonSpend({ person: record.trial ? trialListing(record.trial) : OWNER_BOX, spend });
+    } catch (error) {
+      console.error(`laterdog computers: ${record.id} could not record its running cost: ${describeError(error)}`);
+    }
+  }
+
   private async charge(stop = false): Promise<void> {
+    await this.recordRunningCost(stop);
     if (!this.load()?.trial) return;
     const now = Date.now();
     let ms = 0;
@@ -1268,6 +1291,7 @@ export class DogComputer extends DurableObject<Env> {
       delete r.readyAt;
       r.awakeSince = now;
       r.lastActiveAt = now;
+      r.meteredUntil = now;
       delete r.error;
       if (budget.value !== undefined) {
         r.budgetEndsAt = now + budget.value;

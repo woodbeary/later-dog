@@ -424,6 +424,19 @@ describe("free trials, end to end", () => {
     expect(w.logs).toHaveBeenCalledWith("laterdog computers: cmp_aaaaabbbbbcc is going to sleep (budget)");
   });
 
+  it("charges a trial computer's running time to its person at its size's memory and disk price", async () => {
+    const w = await world({ TRIAL_IDLE_SLEEP_MINUTES: "60" });
+    siteverify();
+    const key = trialKey("a");
+    await startTrial(w, key);
+    const id = await createdId(w, key);
+    await w.advance(30 * MINUTE);
+    expect(await inspect(w, key, id)).toMatchObject({ state: "sleeping" });
+    const sql = (w.trials.instances.get("trials") as unknown as { ctx: DurableObjectState }).ctx.storage.sql;
+    const rows = sql.exec<{ key_sha256: string; units: number; micros: number }>("SELECT key_sha256, SUM(units) AS units, SUM(micros) AS micros FROM spend WHERE service = 'box' GROUP BY key_sha256").toArray();
+    expect(rows).toEqual([{ key_sha256: await sha256Hex(key), units: 1800, micros: 28_512 }]);
+  });
+
   it("puts a trial computer to sleep when the trial's minutes run out", async () => {
     const w = await world({ TRIAL_IDLE_SLEEP_MINUTES: "60" });
     siteverify();

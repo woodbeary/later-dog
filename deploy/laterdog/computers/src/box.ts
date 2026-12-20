@@ -746,10 +746,11 @@ export class PersonalBox extends DurableObject<Env> {
 
   private async bill(record: BoxRecord, status: BoxStatus | undefined): Promise<void> {
     const now = Date.now();
-    const since = this.ctx.storage.kv.get<number>(BILLED_AT) ?? now;
-    this.ctx.storage.kv.put(BILLED_AT, now);
+    const since = Math.max(this.ctx.storage.kv.get<number>(BILLED_AT) ?? now, now - LONGEST_BILL_MS);
+    const seconds = Math.floor(Math.max(0, now - since) / 1000);
+    this.ctx.storage.kv.put(BILLED_AT, since + seconds * 1000);
     const cpus = status?.box.cpus || 4;
-    const spend = boxSpend(Math.min(Math.max(0, now - since), LONGEST_BILL_MS) / 1000, (status?.box.load1 ?? cpus) / cpus);
+    const spend = boxSpend(seconds, (status?.box.load1 ?? cpus) / cpus);
     if (!spend) return;
     try {
       await trials(this.env).recordPersonSpend({ person: record.person, spend });
