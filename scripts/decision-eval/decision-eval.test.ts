@@ -83,7 +83,7 @@ describe("decision cases", () => {
 
   it("plans one request per item and model inside the decision model's limits", () => {
     const calls = decisionCalls(items, DECISION_MODELS);
-    expect(calls).toHaveLength(items.length * 2);
+    expect(calls).toHaveLength(items.length * DECISION_MODELS.length);
     expect(new Set(calls.map((call) => call.id)).size).toBe(calls.length);
     for (const call of calls) {
       expect(Buffer.byteLength(JSON.stringify(call.body))).toBeLessThan(64 * 1024);

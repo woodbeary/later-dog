@@ -1,11 +1,12 @@
 import type { Refusal } from "./auth";
 
-export const CLEF_MODEL = "@cf/cloudflare/clef";
-export const CLEF_SELECTOR = "clef";
+export const DECIDE_DEFAULT_MODEL = "@cf/cloudflare/clef-2";
+export const DECIDE_DEFAULT_SELECTOR = "clef-2";
 export const DECIDE_MODELS = {
-  clef: CLEF_MODEL,
+  clef: "@cf/cloudflare/clef",
   "clef-flash": "@cf/cloudflare/clef-flash",
   "clef-omni": "@cf/cloudflare/clef-omni",
+  "clef-2": DECIDE_DEFAULT_MODEL,
 } as const;
 export type DecideModel = keyof typeof DECIDE_MODELS;
 export const DECIDE_MAX_BODY_BYTES = 64 * 1024;
@@ -60,7 +61,7 @@ const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(v
 const tooLarge = (message: string): { ok: false; refusal: Refusal } => ({ ok: false, refusal: { status: 413, code: "too_large", message } });
 
 function modelFrom(value: unknown): DecideModel {
-  return typeof value === "string" && Object.hasOwn(DECIDE_MODELS, value) ? (value as DecideModel) : CLEF_SELECTOR;
+  return typeof value === "string" && Object.hasOwn(DECIDE_MODELS, value) ? (value as DecideModel) : DECIDE_DEFAULT_SELECTOR;
 }
 
 function imagesFrom(value: unknown): { ok: true; images: string[] } | { ok: false; refusal: Refusal } {
@@ -116,7 +117,7 @@ export function decisionFrom(body: unknown): { ok: true; decision: Decision } | 
 }
 
 const TOOL_QUESTION_ID = /^[a-z][a-z0-9_]{0,31}$/;
-const TOOL_MODELS: readonly DecideModel[] = ["clef", "clef-flash"];
+const TOOL_MODELS: readonly DecideModel[] = ["clef", "clef-flash", "clef-2"];
 export const DECIDE_TOOL_MAX_QUESTIONS = 4;
 export const DECIDE_TOOL_MAX_LEVELS = 10;
 
@@ -153,7 +154,7 @@ export function toolDecisionFrom(body: unknown): { ok: true; decision: Decision 
   const images = imagesFrom(body.images);
   if (!images.ok) return images;
   if (byteLength(body) > DECIDE_MAX_IMAGE_BODY_BYTES) return tooLarge("The question and its images are too large. Send smaller images.");
-  const model = typeof body.model === "string" && (TOOL_MODELS as readonly string[]).includes(body.model) ? (body.model as DecideModel) : CLEF_SELECTOR;
+  const model = typeof body.model === "string" && (TOOL_MODELS as readonly string[]).includes(body.model) ? (body.model as DecideModel) : DECIDE_DEFAULT_SELECTOR;
   if (body.model !== undefined && model !== body.model) return refuse("model must be clef or clef-flash.");
   const entries = Object.entries(body.questions);
   if (entries.length < 1 || entries.length > DECIDE_TOOL_MAX_QUESTIONS) return refuse(`Ask one to ${DECIDE_TOOL_MAX_QUESTIONS} questions at a time.`);

@@ -484,7 +484,7 @@ describe("decide over MCP", () => {
     expect(await refused({ state: {}, questions: { Bad_Id: question } })).toBe('"questions.Bad_Id" is not an allowed name.');
     expect(await refused({ state: {}, questions: { q: { type: "choice", instructions: "x", criteria: { only: "one" } } } })).toBe('"questions.q.criteria" needs at least 2 entries.');
     expect(await refused({ state: {}, questions: { q: { type: "essay", instructions: "x" } } })).toBe('"questions.q.type" must be one of choice, score, noul.');
-    expect(await refused({ state: {}, questions: { q: question }, model: "clef-omni" })).toBe('"model" must be one of clef, clef-flash.');
+    expect(await refused({ state: {}, questions: { q: question }, model: "clef-omni" })).toBe('"model" must be one of clef, clef-flash, clef-2.');
     expect(await refused({ state: {}, questions: { q: question }, images: ["https://example.com/a.png"] })).toBe('"images[0]" is not in the expected format.');
     expect(await refused({ state: {}, questions: { q: question }, images: [`data:image/png;base64,${btoa("GIF89a-not-a-png")}`] })).toBe("An image does not match its type.");
     expect(await refused({ state: "x".repeat(30_000), questions: { q: question } })).toBe("The state is too large.");

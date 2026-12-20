@@ -309,6 +309,30 @@ merging `origin/main` (ece80d7):
 All three ran once on that merge (d18db7a). The only change after it is this
 table.
 
+## Clef 2, December 19
+
+Clef 2 reached Workers AI on 2026-12-11 with the same interface and price as Clef. The same 915 decision requests went
+to Clef, Clef-flash and Clef 2 from one Mac in one four-minute run on 2026-12-19, through the Workers AI REST API.
+
+| Case | Clef right | Clef 2 right | Clef-flash right | Brier, Clef / Clef 2 |
+|---|---|---|---|---|
+| roomRouting | 43 of 43 | 43 of 43 | 39 of 43 | 0.015 / 0.014 |
+| heavyCommand | 141 of 142 | 142 of 142 | 131 of 142 | 0.012 / 0.005 |
+| waitingOnOwner | 70 of 70 | 70 of 70 | 69 of 70 | 0.008 / 0.006 |
+| dogRanking | 40 of 40 | 40 of 40 | 40 of 40 | 0.009 / 0.012 |
+
+| Model | p50 ms | p95 ms | Worst ms |
+|---|---|---|---|
+| Clef | 199 | 362 | 1,272 |
+| Clef 2 | 171 | 304 | 526 |
+| Clef-flash | 157 | 286 | 488 |
+
+Every answer of all three passed the product's checks. Of the 10 room messages meant for nobody, Clef answered 8 and
+Clef 2 answered 7 at 0.6 or above. Clef 2 is right as often as Clef or more in every case, better calibrated in three of
+four, faster at every percentile and costs the same, so it became the decision service's default. One run from one
+place: the accuracy edge is one request and is not significant on its own; the latency figures include the trip from
+the Mac to Cloudflare.
+
 ## Reproduce
 
 ```sh

@@ -7,11 +7,11 @@ import type { ChoiceAnswer, DeciderQuestion, YesNoAnswer } from "../../server/de
 import { heavyCommandKind } from "../../server/laterdog/heavy-commands.ts";
 import { reciprocalRank, type Graded } from "./metrics.ts";
 
-export const DECISION_MODELS = ["clef", "clef-flash"] as const;
+export const DECISION_MODELS = ["clef", "clef-flash", "clef-2"] as const;
 export type DecisionModel = (typeof DECISION_MODELS)[number];
 export const DECISION_CASES = ["roomRouting", "heavyCommand", "waitingOnOwner", "dogRanking"] as const;
 export type DecisionCase = (typeof DECISION_CASES)[number];
-export const DOLLARS_PER_MILLION_INPUT = { clef: 0.24, "clef-flash": 0.038, clairic: 0.1 } as const;
+export const DOLLARS_PER_MILLION_INPUT = { clef: 0.24, "clef-flash": 0.038, "clef-2": 0.24, clairic: 0.1 } as const;
 
 export const HEAVY_COMMAND_QUESTION = {
   type: "yesno" as const,

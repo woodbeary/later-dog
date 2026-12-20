@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const MODEL_IDS = {
   clef: "@cf/cloudflare/clef",
   "clef-flash": "@cf/cloudflare/clef-flash",
+  "clef-2": "@cf/cloudflare/clef-2",
   clairic: "@cf/cloudflare/clairic",
 };
 
