@@ -19150,21 +19150,31 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       try { groupUsageReader.refresh(); } catch {}
       const limit = snapshotPageSize(url.searchParams.get("messages"));
       if (limit === null) return json(res, 400, { error: "messages must be a non-negative whole number" });
-      const shownBots = store.bots.filter((bot) => visible.bot(bot.id));
+      const requestedBotId = url.searchParams.get("bot")?.trim() || null;
+      const shownBots = requestedBotId
+        ? store.bots.filter((bot) => bot.id === requestedBotId && visible.bot(bot.id))
+        : store.bots.filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
       const preview = pageViewOf(url.searchParams);
+      const requestedThreads = requestedBotId
+        ? new Set(shownBots.flatMap((bot) => [bot.threadId, ...store.tasks(bot.id).map((task) => task.threadId)]))
+        : null;
       return json(res, 200, {
         bots: shownBots.map((bot) => memberBot({
           ...wireBot(bot),
           tasks: store.tasks(bot.id).map((task) => wireTask(task, bot.modelSelection)),
           ...messagePage(bot.threadId, limit, undefined, preview),
         }, visible)),
-        botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
-        sections: visible.sections(store.sections),
-        groups: store.groups.filter((g) => visible.group(g.id)).map((g) => {
-          const room = { ...publicGroupState(g), ...messagePage(g.threadId, limit, undefined, preview) };
-          return visible.everything ? room : memberGroup(room);
-        }),
+        botQueuedMessages: requestedThreads
+          ? Object.fromEntries(Object.entries(queued).filter(([threadId]) => requestedThreads.has(threadId)))
+          : visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
+        sections: requestedBotId ? [] : visible.sections(store.sections),
+        groups: requestedBotId
+          ? []
+          : store.groups.filter((g) => visible.group(g.id)).map((g) => {
+              const room = { ...publicGroupState(g), ...messagePage(g.threadId, limit, undefined, preview) };
+              return visible.everything ? room : memberGroup(room);
+            }),
         computerControl: Object.fromEntries(
           shownBots.map((bot) => {
             const snapshot = botComputerControlSnapshot(bot.id);
