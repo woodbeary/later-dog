@@ -25,7 +25,7 @@ export function dayList(now: number, days: number): string[] {
   return Array.from({ length: days }, (_, index) => utcDay(now - (days - 1 - index) * DAY_MS));
 }
 
-export type UsageDay = { day: string; used: Partial<Record<UsageKind, number>>; micros?: number };
+export type UsageDay = { day: string; used: Partial<Record<UsageKind | "computer_seconds", number>>; micros?: number };
 
 export type InstallUsage = { owner: boolean; tier: Tier; today: string; days: UsageDay[] };
 
@@ -315,6 +315,10 @@ export class TrialRegistry extends DurableObject<Env> {
     for (const row of sql.exec<{ day: string; kind: UsageKind; used: number }>("SELECT day, kind, used FROM usage WHERE key_sha256 = ? AND day >= ?", keySha256, list[0]!)) {
       const entry = byDay.get(row.day);
       if (entry) entry.used[row.kind] = row.used;
+    }
+    for (const row of sql.exec<{ day: string; units: number }>("SELECT day, SUM(units) AS units FROM spend WHERE key_sha256 = ? AND day >= ? AND service = 'box' GROUP BY day", keySha256, list[0]!)) {
+      const entry = byDay.get(row.day);
+      if (entry) entry.used.computer_seconds = row.units;
     }
     if (owner) {
       for (const row of sql.exec<{ day: string; micros: number }>("SELECT day, SUM(micros) AS micros FROM spend WHERE key_sha256 = ? AND day >= ? GROUP BY day", keySha256, list[0]!)) {

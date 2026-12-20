@@ -68,7 +68,7 @@ export async function saveGrants(grants: Grant[]): Promise<GrantSpend[]> {
   return answer.grants;
 }
 
-export type IncludedServiceId = "dictation" | "voice" | "chat" | "grok" | "typing" | "review";
+export type IncludedServiceId = "dictation" | "voice" | "chat" | "grok" | "typing" | "review" | "computer";
 export type AmountUnit = "duration" | "chars" | "tokens" | "suggestions" | "checks";
 
 export interface IncludedServiceDef {
@@ -86,6 +86,7 @@ export const INCLUDED_SERVICE_DEFS: readonly IncludedServiceDef[] = [
   { id: "grok", label: "usage.service.grok", counts: ["grok_tokens"], limits: ["grok_tokens"], unit: "tokens" },
   { id: "typing", label: "usage.service.typing", counts: ["completions"], limits: ["completions"], unit: "suggestions" },
   { id: "review", label: "usage.service.review", counts: ["decisions", "tool_decisions", "screen_checks"], limits: ["decisions", "tool_decisions", "screen_checks"], unit: "checks" },
+  { id: "computer", label: "usage.service.box", counts: ["computer_seconds"], limits: ["computer_seconds"], unit: "duration" },
 ];
 
 export const SPEND_SERVICE_INFO: Record<SpendService, { label: LocaleKey; unit: AmountUnit }> = {

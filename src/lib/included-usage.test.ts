@@ -41,6 +41,9 @@ describe("included usage amounts", () => {
     expect(serviceOffered(service("grok"), null, days)).toBe(true);
     expect(serviceOffered(service("grok"), { grok_tokens: 0 }, [...days, { used: { grok_tokens: 5 } }])).toBe(true);
     expect(serviceOffered(service("chat"), { ai_tokens: 300_000, grok_tokens: 0 }, [])).toBe(true);
+    expect(serviceOffered(service("computer"), { ai_tokens: 300_000 }, days)).toBe(false);
+    expect(serviceOffered(service("computer"), { ai_tokens: 300_000 }, [...days, { used: { computer_seconds: 5_400 } }])).toBe(true);
+    expect(serviceUsed({ computer_seconds: 5_400 }, service("computer"))).toBe(5_400);
   });
 
   it("says amounts in plain units, singular for one", () => {
