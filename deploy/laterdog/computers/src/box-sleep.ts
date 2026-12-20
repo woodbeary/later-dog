@@ -1,0 +1,41 @@
+import type { RestartKeep } from "./box-keeping";
+
+export const OWNER_BOX = "registry";
+export const SLEEP_AFTER_MS = 2 * 60 * 60_000;
+export const SLEEP_LOAD = 0.3;
+export const SLEEP_RETRY_MS = 30 * 60_000;
+
+export interface SleepFacts {
+  person: string;
+  desktops: number;
+  streams: number;
+  keeping: boolean;
+  askedAt: number;
+  triedAt: number;
+  now: number;
+  load1?: number;
+}
+
+export function maySleep(facts: SleepFacts): boolean {
+  if (facts.person === OWNER_BOX) return false;
+  if (facts.desktops > 0 || facts.streams > 0 || facts.keeping) return false;
+  if (facts.now - facts.askedAt < SLEEP_AFTER_MS) return false;
+  if (facts.now - facts.triedAt < SLEEP_RETRY_MS) return false;
+  return facts.load1 !== undefined && Number.isFinite(facts.load1) && facts.load1 < SLEEP_LOAD;
+}
+
+const minutes = (ms: number) => Math.round(ms / 60_000);
+
+export function sleptLine(generation: number, keep: RestartKeep, idleMs: number): string {
+  const unchanged = keep.present.length - keep.saved.length;
+  return `laterdog computers: [box] generation ${generation} went to sleep after ${minutes(idleMs)} min with no request, desktop or running work; saved the ${keep.saved.length} of ${keep.present.length} dogs with changes${unchanged > 0 ? ` (${unchanged} had none)` : ""}, and the next request starts it again`;
+}
+
+export function sleepPutOffLine(generation: number, keep: RestartKeep): string {
+  const why = keep.unlisted ? "the box did not say which dogs are on it" : `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
+  return `laterdog computers: [box] generation ${generation} stays awake: ${why}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
+}
+
+export function awakeForWorkLine(generation: number, working: string[]): string {
+  return `laterdog computers: [box] generation ${generation} stays awake: ${working.length === 1 ? "1 dog has" : `${working.length} dogs have`} programs running (${working.join(", ")}); it looks again after ${minutes(SLEEP_RETRY_MS)} min`;
+}

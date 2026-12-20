@@ -10,6 +10,7 @@ import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
+import { awakeForWorkLine, maySleep, sleepPutOffLine, sleptLine } from "./box-sleep";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
@@ -28,6 +29,9 @@ const SEEN_RUNNING = "seen-running-at";
 const REAPED_AT = "reaped-at";
 const ROOM_CHECKED_AT = "room-checked-at";
 const NO_ROOM_NOTED_AT = "no-room-noted-at";
+const ASKED_AT = "asked-at";
+const SLEPT_AT = "slept-at";
+const SLEEP_TRIED_AT = "sleep-tried-at";
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
 const USERS = "dog-users";
@@ -110,6 +114,7 @@ export class PersonalBox extends DurableObject<Env> {
   private ensuring: Promise<{ started: boolean; generation: number }> | undefined;
 
   ensure(person: string): Promise<{ started: boolean; generation: number }> {
+    this.ctx.storage.kv.put(ASKED_AT, Date.now());
     if (!this.ensuring) {
       const once = this.startOnce(person).finally(() => { if (this.ensuring === once) this.ensuring = undefined; });
       this.ensuring = once;
@@ -117,12 +122,16 @@ export class PersonalBox extends DurableObject<Env> {
     return this.ensuring;
   }
 
+  private goingToSleep: Promise<void> | undefined;
+
   private async startOnce(person: string): Promise<{ started: boolean; generation: number }> {
+    if (this.goingToSleep) await this.goingToSleep;
     const container = this.container();
     const record = this.record() ?? { person, generation: 0, startedAt: Date.now() };
     const image = container.images.box;
     if (!image) throw new Error('No "box" image is configured for this Worker.');
-    const foundStopped = !container.running && record.generation > 0;
+    const slept = this.ctx.storage.kv.get<number>(SLEPT_AT) !== undefined;
+    const foundStopped = !container.running && record.generation > 0 && !slept;
     if (container.running && record.key && record.image === image && record.instance === BOX_INSTANCE) {
       this.ctx.storage.kv.put(RECORD, record);
       return { started: false, generation: record.generation };
@@ -148,6 +157,7 @@ export class PersonalBox extends DurableObject<Env> {
     }
     const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: BOX_INSTANCE };
     this.ctx.storage.kv.put(RECORD, next);
+    this.ctx.storage.kv.delete(SLEPT_AT);
     container.start({
       image,
       instance: BOX_INSTANCE,
@@ -358,7 +368,7 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
-  private async keepBeforeRestart(): Promise<RestartKeep> {
+  private async keepBeforeRestart(why = "before a restart"): Promise<RestartKeep> {
     const present = await this.presentDogs();
     if (!present) return { present: [], saved: [], failed: [], unlisted: true };
     if (!present.length) return { present, saved: [], failed: [] };
@@ -368,7 +378,7 @@ export class PersonalBox extends DurableObject<Env> {
       const changed = await this.changedSinceSaved(present).catch(() => present);
       const saved: string[] = [];
       const failed: string[] = [];
-      for (const dog of changed) ((await this.save(dog, "before a restart")) ? saved : failed).push(dog);
+      for (const dog of changed) ((await this.save(dog, why)) ? saved : failed).push(dog);
       if (failed.length) await this.holdDogs(present, false);
       return { present, saved, failed };
     } finally {
@@ -724,7 +734,41 @@ export class PersonalBox extends DurableObject<Env> {
       this.ctx.storage.kv.put(REAPED_AT, Date.now());
       await this.reapOrphans().catch(() => undefined);
     }
+    if (status && await this.sleepIfIdle(record, status)) return;
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+  }
+
+  private async sleepIfIdle(record: BoxRecord, status: BoxStatus): Promise<boolean> {
+    const now = Date.now();
+    const askedAt = this.ctx.storage.kv.get<number>(ASKED_AT) ?? record.startedAt;
+    const facts = { person: record.person, desktops: status.desktops.length, streams: this.streams, keeping: this.keeping, askedAt, triedAt: this.ctx.storage.kv.get<number>(SLEEP_TRIED_AT) ?? 0, now, ...(status.box.load1 === undefined ? {} : { load1: status.box.load1 }) };
+    if (!maySleep(facts)) return false;
+    this.ctx.storage.kv.put(SLEEP_TRIED_AT, now);
+    const present = await this.presentDogs();
+    const working: string[] = [];
+    for (const dog of present ?? []) if ((await this.root(workingScript(this.dog(dog).uid)))?.trim() !== "idle") working.push(dog);
+    if (working.length) {
+      await this.note("sleep-put-off", undefined, awakeForWorkLine(record.generation, working));
+      return false;
+    }
+    const kept = await this.keepBeforeRestart("before sleeping");
+    if (!restartMayGo(kept)) {
+      await this.note("sleep-put-off", undefined, sleepPutOffLine(record.generation, kept), true);
+      return false;
+    }
+    if (this.streams > 0 || (this.ctx.storage.kv.get<number>(ASKED_AT) ?? askedAt) !== askedAt) {
+      await this.holdDogs(kept.present, false);
+      return false;
+    }
+    this.ctx.storage.kv.put(SLEPT_AT, Date.now());
+    const stopping = Promise.resolve().then(() => this.container().destroy()).catch(() => undefined);
+    this.goingToSleep = stopping;
+    await stopping;
+    if (this.goingToSleep === stopping) this.goingToSleep = undefined;
+    this.homes.clear();
+    this.sharedReplay = undefined;
+    await this.note("slept", undefined, sleptLine(record.generation, kept, now - askedAt));
+    return true;
   }
 
   private async reapOrphans(): Promise<void> {
