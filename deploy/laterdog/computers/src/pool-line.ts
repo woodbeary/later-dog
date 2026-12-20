@@ -21,6 +21,7 @@ import {
   planScale,
   poolSettings,
 } from "./pool-policy";
+import { markQuiet, quietHosts, quietLine } from "./pool-quiet";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -45,6 +46,7 @@ type HostRow = {
   low_since: number | null;
   missed: number;
   older: number;
+  empty_since: number | null;
 };
 
 export type MachineFace = "waking" | "live" | "parking";
@@ -90,6 +92,7 @@ function hostFrom(row: HostRow): PoolHostRecord {
     ...(row.high_since === null ? {} : { highSince: row.high_since }),
     ...(row.low_since === null ? {} : { lowSince: row.low_since }),
     ...(row.older ? { older: true } : {}),
+    ...(row.empty_since === null ? {} : { emptySince: row.empty_since }),
   };
 }
 
@@ -145,7 +148,9 @@ export class PoolLine extends DurableObject<Env> {
       low_since INTEGER,
       missed INTEGER NOT NULL DEFAULT 0
     )`);
-    if (!sql.exec<{ name: string }>("PRAGMA table_info(hosts)").toArray().some((column) => column.name === "older")) sql.exec("ALTER TABLE hosts ADD COLUMN older INTEGER NOT NULL DEFAULT 0");
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(hosts)").toArray().map((column) => column.name);
+    if (!columns.includes("older")) sql.exec("ALTER TABLE hosts ADD COLUMN older INTEGER NOT NULL DEFAULT 0");
+    if (!columns.includes("empty_since")) sql.exec("ALTER TABLE hosts ADD COLUMN empty_since INTEGER");
     sql.exec(`CREATE TABLE IF NOT EXISTS chats (chat TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS last_hosts (chat TEXT PRIMARY KEY, host TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS returns (kind TEXT PRIMARY KEY, count INTEGER NOT NULL)`);
@@ -189,8 +194,8 @@ export class PoolLine extends DurableObject<Env> {
 
   private saveHost(host: PoolHostRecord, missed = 0): void {
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO hosts (id, state, started_at, ready_at, checked_at, load, high_since, low_since, missed, older) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      host.id, host.state, host.startedAt, host.readyAt ?? null, host.checkedAt ?? null, host.load ? JSON.stringify(host.load) : null, host.highSince ?? null, host.lowSince ?? null, missed, host.older ? 1 : 0,
+      "INSERT OR REPLACE INTO hosts (id, state, started_at, ready_at, checked_at, load, high_since, low_since, missed, older, empty_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      host.id, host.state, host.startedAt, host.readyAt ?? null, host.checkedAt ?? null, host.load ? JSON.stringify(host.load) : null, host.highSince ?? null, host.lowSince ?? null, missed, host.older ? 1 : 0, host.emptySince ?? null,
     );
   }
 
@@ -222,7 +227,8 @@ export class PoolLine extends DurableObject<Env> {
     }
     const report = "report" in answer ? answer.report : undefined;
     if (report) {
-      const next = observe(host, loadFrom(report.status), Date.now(), this.settings, olderImage(report.image));
+      const now = Date.now();
+      const next = markQuiet(observe(host, loadFrom(report.status), now, this.settings, olderImage(report.image)), this.hostRow(host.id)?.empty_since ?? undefined, now);
       if (host.state === "starting") console.log(`laterdog computers: [pool] ${host.id} ready after ${next.readyAt! - host.startedAt} ms`);
       if (next.older && !host.older) console.log(`laterdog computers: [pool] ${host.id} runs image ${digestOf(report.image.running)} and new hosts start ${digestOf(report.image.configured)}; it serves until a host on the new image is ready, then drains`);
       this.saveHost(next);
@@ -325,7 +331,7 @@ export class PoolLine extends DurableObject<Env> {
             load.warm = load.warm.filter((chat) => chat !== evicted);
             this.ctx.storage.sql.exec("DELETE FROM chats WHERE chat = ? AND host = ?", evicted, id);
           }
-          this.ctx.storage.sql.exec("UPDATE hosts SET load = ? WHERE id = ?", JSON.stringify(load), id);
+          this.ctx.storage.sql.exec("UPDATE hosts SET load = ?, empty_since = NULL WHERE id = ?", JSON.stringify(load), id);
         }
         const warm = answer.status === 200;
         console.log(`laterdog computers: [pool] ${warm ? "warm" : "cold"} ${spec.chat} on ${id} in ${Date.now() - began} ms${returned ? " (last host)" : last ? ` (moved from ${last})` : ""}`);
@@ -419,6 +425,7 @@ export class PoolLine extends DurableObject<Env> {
   async reconcile(): Promise<void> {
     if (this.hosts().length === 0 && !this.home()) return;
     for (const host of this.hosts()) await this.check(host);
+    await this.stopQuiet();
     const plan = planScale(this.hosts(), Date.now(), this.settings);
     for (let added = 0; added < plan.add; added++) await this.addHost();
     for (const id of plan.drain) {
@@ -433,6 +440,22 @@ export class PoolLine extends DurableObject<Env> {
       console.log(`laterdog computers: [pool] remove ${id}`);
     }
     if (this.hosts().length > 0) await this.ctx.storage.setAlarm(Date.now() + (this.hosts().some((host) => host.state === "starting") ? 2_000 : CHECK_MS));
+  }
+
+  private async stopQuiet(): Promise<void> {
+    const now = Date.now();
+    const hosts = this.hosts();
+    const ids = new Set(quietHosts(hosts, now, (id) => this.heading.get(id) ?? 0));
+    const quiet = hosts.filter((host) => ids.has(host.id));
+    for (const host of quiet) {
+      this.ctx.storage.sql.exec("DELETE FROM hosts WHERE id = ?", host.id);
+      this.forgetHost(host.id);
+      this.opened.delete(host.id);
+    }
+    for (const host of quiet) {
+      await this.stub(host.id).remove().catch(() => undefined);
+      console.log(quietLine(host.id, now - host.emptySince!));
+    }
   }
 
   override async alarm(): Promise<void> {

@@ -133,7 +133,7 @@ async function tick(w: World, ms: number) {
 }
 
 describe("the warm engine pool", () => {
-  it("starts one always-on host on first use, opens an engine cold, then returns the chat to it warm", async () => {
+  it("starts one host on first use, opens an engine cold, then returns the chat to it warm", async () => {
     const w = await world();
     const made = agents(w);
     const first = await open(w, "chat-1");
@@ -423,6 +423,46 @@ describe("the warm engine pool", () => {
     agents(w);
     const bad = await w.fetch(apiRequest("POST", "/v1/pool/engines", OWNER_KEY, { body: { chat: "c", command: ["/bin/sh"] } }));
     expect(bad.status).toBe(400);
+  });
+
+  it("stops a host fifteen minutes after its last engine idled out, checks nothing after, and the next chat starts one host again", async () => {
+    const w = await world();
+    const made = agents(w);
+    const first = await open(w, "chat-1");
+    const name = `pool-host:${[...w.poolLines.instances.keys()][0]!.slice("pool-line:".length)}:${first.body.host}`;
+    [...made.values()][0]!.idleOut("chat-1");
+    await tick(w, 31_000);
+    await tick(w, 14 * 60_000);
+    expect((await pool(w)).hosts).toHaveLength(1);
+    expect(w.containers.get(name)!.running).toBe(true);
+    await tick(w, 2 * 60_000);
+    expect((await pool(w)).hosts).toEqual([]);
+    expect(w.containers.get(name)!.running).toBe(false);
+    await tick(w, 60 * 60_000);
+    expect((await pool(w)).hosts).toEqual([]);
+    expect(made.size).toBe(1);
+
+    const back = await open(w, "chat-1");
+    expect(back.status).toBe(201);
+    expect(back.body).toMatchObject({ state: "cold", scaledOut: true });
+    expect(back.body.host).not.toBe(first.body.host);
+    expect(made.size).toBe(2);
+    expect((await pool(w)).hosts).toHaveLength(1);
+  });
+
+  it("never stops a host while an engine on it is in a turn, and keeps the only host up while a chat stays open on it", async () => {
+    const w = await world();
+    const made = agents(w);
+    await open(w, "busy");
+    const agent = [...made.values()][0]!;
+    agent.engines.get("busy")!.attached = true;
+    for (let i = 0; i < 8; i++) await tick(w, 15 * 60_000);
+    expect((await pool(w)).hosts).toHaveLength(1);
+    agent.engines.get("busy")!.attached = false;
+    await tick(w, 31_000);
+    for (let i = 0; i < 4; i++) await tick(w, 15 * 60_000);
+    expect((await pool(w)).hosts).toHaveLength(1);
+    expect(made.size).toBe(1);
   });
 
   it("stops every host on request", async () => {
