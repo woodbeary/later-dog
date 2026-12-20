@@ -83,10 +83,10 @@ describe("a restart that keeps each dog's files", () => {
     expect(keptLine({ present: ["dog-a", "dog-b", "dog-c"], saved: ["dog-b"], failed: [] })).toBe("laterdog computers: [box] held 3 dogs and saved the 1 with changes since their last copy before the restart; 2 had none");
     expect(keptLine({ present: ["dog-a"], saved: ["dog-a"], failed: [] })).toBe("laterdog computers: [box] held 1 dogs and saved the 1 with changes since their last copy before the restart");
     const disk = { diskTotalBytes: 20_000_000_000, diskUsedBytes: 18_900_000_000 };
-    expect(diskNote(disk)).toBe("; the box's disk holds 18.9 of 20.0 GB, and a save needs room for the packed copy");
+    expect(diskNote(disk)).toBe("; the box's disk holds 18.9 of 20.0 GB");
     expect(diskNote({})).toBe("");
     expect(restartPutOffLine(4, { present: ["dog-a", "dog-b"], saved: ["dog-b"], failed: ["dog-a"] }, disk)).toBe(
-      "laterdog computers: [box] generation 4 keeps running and does not restart: 1 of its dogs with changes could not be saved (dog-a); the box's disk holds 18.9 of 20.0 GB, and a save needs room for the packed copy; it tries again after 30 min",
+      "laterdog computers: [box] generation 4 keeps running and does not restart: 1 of its dogs with changes could not be saved (dog-a); the box's disk holds 18.9 of 20.0 GB; it tries again after 30 min",
     );
     expect(restartPutOffLine(4, { present: [], saved: [], failed: [], unlisted: true }, {})).toBe(
       "laterdog computers: [box] generation 4 keeps running and does not restart: the box did not say which dogs are on it, so none could be saved; it tries again after 30 min",
@@ -101,6 +101,7 @@ describe("a resting dog's home leaving the box", () => {
     expect(at("pgrep -U 30001")).toBeGreaterThan(0);
     expect(at("-newermt @1797620400")).toBeGreaterThan(at("pgrep -U 30001"));
     expect(at("mv '/home/dog/box/dog-a' '/home/dog/box/.leaving-dog-a'")).toBeGreaterThan(at("-newermt @1797620400"));
+    expect(script).toContain("find '/var/lib/laterdog/dogs/dog-a/tmp' -mindepth 1 -delete");
     expect(script).toContain("-name '.cache'");
     expect(script.split("\n").filter((line) => line.includes("rm -rf")).every((line) => !line.includes("rm -rf '/home/dog/box/dog-a'"))).toBe(true);
   });

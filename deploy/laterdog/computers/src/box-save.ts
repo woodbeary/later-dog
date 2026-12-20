@@ -1,4 +1,5 @@
 import { BOX_PROFILES } from "./box-machine";
+import { CACHE_PACK_EXCLUDES } from "./box-space";
 
 export const SAVE_RUNS = "/var/tmp/laterdog-box-save";
 export const SAVE_LISTS = "/var/lib/laterdog-box-save";
@@ -6,7 +7,7 @@ export const NO_LIST = "the box holds no list of this dog's last whole copy";
 export const PACK_LIMIT_MS = 12 * 60_000;
 export const PACK_EXIT_MS = 30_000;
 export const PACK_COMPRESSION = "gzip -1";
-export const PACK_EXCLUDES = ["home/.cache/laterdog-apt", "home/.cache/laterdog-apt.lock", "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", "Singleton*", "*.tmp", ".Xauthority"] as const;
+export const PACK_EXCLUDES = ["home/.cache/laterdog-apt", "home/.cache/laterdog-apt.lock", "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", "Singleton*", "*.tmp", ".Xauthority", ...CACHE_PACK_EXCLUDES] as const;
 export const PART_BYTES = 8 * 1024 * 1024;
 export const PARTS_AT_ONCE = 3;
 

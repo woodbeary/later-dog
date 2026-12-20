@@ -1,11 +1,11 @@
-import { BOX_PROFILES } from "./box-machine";
+import { BOX_PROFILES, PLACES } from "./box-machine";
 import { profileKey } from "./box-routes";
 import { copyHome, homeFacts, removeHome } from "./box-changes";
 
 export const KEEP_DAYS = 7;
 export const ROUND_LIMIT_MS = 10 * 60_000;
 export const RESTART_RETRY_MS = 30 * 60_000;
-export const NOISE_DIRS = ["Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", ".cache", ".npm", "run", "locks"] as const;
+export const NOISE_DIRS = ["Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", ".cache", ".npm", "run", "locks", "_cacache", ".pnpm-store", "Crashpad", "DawnGraphiteCache", "DawnWebGPUCache"] as const;
 
 export type DogSaves = Record<string, number>;
 
@@ -39,7 +39,7 @@ export function restScript(dog: string, uid: number, savedAt: number): string {
     `if pgrep -U ${uid} >/dev/null 2>&1; then echo 'kept working'; exit 0; fi`,
     `if [ -n "$(find '${home}' -xdev \\( ${prune} \\) -prune -o -newermt @${Math.floor(savedAt / 1000)} -print -quit 2>/dev/null)" ]; then echo 'kept changed'; exit 0; fi`,
     `kb=$(du -sk '${home}' 2>/dev/null | cut -f1)`,
-    `rm -rf '${away}' && mv '${home}' '${away}' && rm -rf '${away}' && echo "gone \${kb:-0}"`,
+    `rm -rf '${away}' && mv '${home}' '${away}' && rm -rf '${away}' && { [ ! -d '${PLACES}/${dog}/tmp' ] || find '${PLACES}/${dog}/tmp' -mindepth 1 -delete 2>/dev/null || true; } && echo "gone \${kb:-0}"`,
   ].join("\n");
 }
 
@@ -88,7 +88,7 @@ export interface DiskUse { diskTotalBytes?: number; diskUsedBytes?: number }
 
 export function diskNote(disk: DiskUse): string {
   const gb = (bytes: number) => (bytes / 1e9).toFixed(1);
-  return disk.diskTotalBytes && disk.diskUsedBytes !== undefined ? `; the box's disk holds ${gb(disk.diskUsedBytes)} of ${gb(disk.diskTotalBytes)} GB, and a save needs room for the packed copy` : "";
+  return disk.diskTotalBytes && disk.diskUsedBytes !== undefined ? `; the box's disk holds ${gb(disk.diskUsedBytes)} of ${gb(disk.diskTotalBytes)} GB` : "";
 }
 
 export function restartPutOffLine(generation: number, keep: RestartKeep, disk: DiskUse, retryMs = RESTART_RETRY_MS): string {

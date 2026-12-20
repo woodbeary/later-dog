@@ -561,4 +561,38 @@ describe("the personal box makes room on a full disk", () => {
     expect(scripts.findIndex((script) => /useradd/.test(script))).toBeGreaterThan(scripts.findIndex((script) => script.includes(".leaving-dog-b")));
     expect(agent.calls.filter((call) => call.path === "/profiles").length).toBeGreaterThan(0);
   }));
+
+  it("reclaims caches and deduplicates extents before evicting active dogs, and skips eviction once headroom is back", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    let usedGb = 16;
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script.includes("df -B1")) return { stdout: `0.5 1/100 1\n4\n/dev/root ${19 * GB} ${usedGb * GB} ${(19 - usedGb) * GB} 50% /\n90\n` };
+      if (script.includes("LATERDOG_SPACE")) {
+        usedGb = 7;
+        return {
+          stdout: [
+            `caches_bytes=${2 * GB}`,
+            "tmp_bytes=0",
+            `dedup_bytes=${7 * GB}`,
+            "dedup_files=48",
+            "dedup_status=ok",
+            `used_before=${16 * GB}`,
+            `used_after=${7 * GB}`,
+            `total_bytes=${19 * GB}`,
+          ].join("\n") + "\n",
+        };
+      }
+      return undefined;
+    };
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    const said = lines();
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    await instance.alarm();
+    expect(leaving(container)).toEqual([]);
+    expect(said.filter((line) => line.includes("made room"))).toEqual([
+      "laterdog computers: [box] made room: cleared 2.0 GB of caches and temp files and deduplicated 7.0 GB across 48 files; the box's disk now holds 7.0 of 19.0 GB",
+    ]);
+  }));
 });
