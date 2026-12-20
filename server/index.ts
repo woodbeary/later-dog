@@ -19154,20 +19154,21 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const shownBots = requestedBotId
         ? store.bots.filter((bot) => bot.id === requestedBotId && visible.bot(bot.id))
         : store.bots.filter((bot) => visible.bot(bot.id));
-      const queued = publicBotQueuedMessages();
       const preview = pageViewOf(url.searchParams);
       const requestedThreads = requestedBotId
         ? new Set(shownBots.flatMap((bot) => [bot.threadId, ...store.tasks(bot.id).map((task) => task.threadId)]))
         : null;
+      const allQueued = publicBotQueuedMessages();
+      const queued = requestedThreads
+        ? Object.fromEntries(Object.entries(allQueued).filter(([threadId]) => requestedThreads.has(threadId)))
+        : allQueued;
       return json(res, 200, {
         bots: shownBots.map((bot) => memberBot({
           ...wireBot(bot),
           tasks: store.tasks(bot.id).map((task) => wireTask(task, bot.modelSelection)),
           ...messagePage(bot.threadId, limit, undefined, preview),
         }, visible)),
-        botQueuedMessages: requestedThreads
-          ? Object.fromEntries(Object.entries(queued).filter(([threadId]) => requestedThreads.has(threadId)))
-          : visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
+        botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: requestedBotId ? [] : visible.sections(store.sections),
         groups: requestedBotId
           ? []
