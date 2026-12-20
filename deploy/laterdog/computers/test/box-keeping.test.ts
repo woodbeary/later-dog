@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { KEEP_DAYS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, writeJournal, madeRoomLine, noRoomLine, restScript, rested } from "../src/box-keeping";
+import { KEEP_DAYS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, writeJournal, madeRoomLine, noRoomLine, restScript, rested, DISK_REPORT_SCRIPT, diskReportLine } from "../src/box-keeping";
 import { profileKey } from "../src/box-routes";
 import { memoryBucket, workerStreams } from "./memory-bucket";
 
@@ -135,5 +135,17 @@ describe("the box journal", () => {
     const [key] = bucket.objects.keys();
     expect(key).toBe("box/registry/journal/2026-12-10/2026-12-10T18:15:31.000Z-saved-dog-a.json");
     expect(JSON.parse(new TextDecoder().decode(bucket.objects.get(key)!.bytes))).toEqual({ ...event, kind: "saved", dog: "dog-a" });
+  });
+});
+
+describe("the disk report", () => {
+  it("names the system folders, each dog's home and browser, the biggest folders and deleted files still held open, leaving out anything under 50 MB", () => {
+    const out = "# system\n2400000 /usr\n300000 /var/cache\n10 /tmp\n# dogs\n9000000 /var/lib/laterdog/dogs/aaa\n1200000 /home/dog/box/aaa\n# folders\n5000000 /var/lib/laterdog/dogs/aaa/home/proj/node_modules\n# held\n3\n";
+    expect(diskReportLine(out)).toBe("laterdog computers: [box] where the disk goes: system /usr 2.3 GB, /var/cache 293 MB; dogs home aaa 8.6 GB, browser aaa 1.1 GB; biggest folders home aaa/home/proj/node_modules 4.8 GB; 3 deleted files still held open");
+    expect(diskReportLine("")).toBe("laterdog computers: [box] where the disk goes: system -; dogs -; biggest folders -; 0 deleted files still held open");
+  });
+
+  it("is a script bash can parse", () => {
+    expect(DISK_REPORT_SCRIPT).toContain("du -sxk /var/lib/laterdog/dogs/*");
   });
 });

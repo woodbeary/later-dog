@@ -8,7 +8,7 @@ import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, chang
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
-import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { DISK_REPORT_SCRIPT, diskReportLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
@@ -289,10 +289,10 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
-  private async root(script: string): Promise<string | undefined> {
+  private async root(script: string, timeoutMs = AGENT_TIMEOUT_MS): Promise<string | undefined> {
     try {
       const child = await this.container().exec(["/bin/bash", "-c", script], { env: ROOT_ENV });
-      return await within(new Response(child.stdout as ReadableStream<Uint8Array>).text(), AGENT_TIMEOUT_MS);
+      return await within(new Response(child.stdout as ReadableStream<Uint8Array>).text(), timeoutMs);
     } catch {
       return undefined;
     }
@@ -491,6 +491,8 @@ export class PersonalBox extends DurableObject<Env> {
     else if (Date.now() - (this.ctx.storage.kv.get<number>(NO_ROOM_NOTED_AT) ?? 0) >= NO_ROOM_NOTE_EVERY_MS) {
       this.ctx.storage.kv.put(NO_ROOM_NOTED_AT, Date.now());
       await this.note("no-room", undefined, noRoomLine(kept, disk), true);
+      const report = await this.root(DISK_REPORT_SCRIPT, 120_000);
+      if (report !== undefined) console.log(diskReportLine(report));
     }
   }
 
