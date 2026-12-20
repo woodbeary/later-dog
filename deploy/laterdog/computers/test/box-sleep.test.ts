@@ -66,8 +66,8 @@ function quietBox(options: { person: string; load?: number; working?: string[]; 
   container.reply = (cmd) => {
     const script = cmd[2] ?? "";
     if (script.includes("df -B1")) return { stdout: `${options.load ?? 0.02} 0.1 0.1 1/100 1\n4\n/dev/root ${19 * GB} ${4 * GB} ${15 * GB} 20% /\n90\n` };
-    const uid = /pgrep -U (\d+)/.exec(script)?.[1];
-    if (uid) return { stdout: Object.entries(uids).some(([dog, id]) => String(id) === uid && options.working?.includes(dog)) ? "working\n" : "idle\n" };
+    const uid = /ps -o comm= -U (\d+)/.exec(script)?.[1];
+    if (uid) return { stdout: Object.entries(uids).some(([dog, id]) => String(id) === uid && options.working?.includes(dog)) ? "node x2, sleep x1\n" : "" };
     if (/-newermt/.test(script)) return { stdout: "" };
     return undefined;
   };
@@ -149,7 +149,7 @@ describe("a customer's idle box goes to sleep", () => {
     await instance.alarm();
     expect(container.running).toBe(true);
     expect(said.filter((line) => line.includes("stays awake"))).toEqual([
-      "laterdog computers: [box] generation 3 stays awake: 1 dog has programs running (dog-b); it looks again after 30 min",
+      "laterdog computers: [box] generation 3 stays awake: 1 dog has programs running (dog-b: node x2, sleep x1); it looks again after 30 min",
     ]);
     await instance.alarm();
     expect(said.filter((line) => line.includes("stays awake"))).toHaveLength(1);

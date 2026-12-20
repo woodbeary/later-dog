@@ -10,7 +10,7 @@ import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
-import { awakeForWorkLine, maySleep, sleepPutOffLine, sleptLine } from "./box-sleep";
+import { awakeForWorkLine, maySleep, programsScript, sleepPutOffLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
 import { boxSpend } from "./usage-cost";
 
@@ -766,8 +766,11 @@ export class PersonalBox extends DurableObject<Env> {
     if (!maySleep(facts)) return false;
     this.ctx.storage.kv.put(SLEEP_TRIED_AT, now);
     const present = await this.presentDogs();
-    const working: string[] = [];
-    for (const dog of present ?? []) if ((await this.root(workingScript(this.dog(dog).uid)))?.trim() !== "idle") working.push(dog);
+    const working: DogPrograms[] = [];
+    for (const dog of present ?? []) {
+      const programs = (await this.root(programsScript(this.dog(dog).uid)))?.trim();
+      if (programs !== "") working.push({ dog, programs: programs ?? "" });
+    }
     if (working.length) {
       await this.note("sleep-put-off", undefined, awakeForWorkLine(record.generation, working));
       return false;
