@@ -16,6 +16,8 @@ import { boxSpend } from "./usage-cost";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
+const DOG_USED = "dog-used";
+const USED_WRITE_EVERY_MS = 60_000;
 const RECORD = "box";
 const AGENT = ["/usr/bin/tini", "--", "node", "/usr/local/lib/laterdog/box-agent.mjs"];
 const AGENT_TIMEOUT_MS = 15_000;
@@ -399,7 +401,7 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   private restedSince(dog: string): boolean {
-    return Date.now() - (this.used.get(dog) ?? this.woke) >= REST_AFTER_MS;
+    return Date.now() - (this.used.get(dog) ?? this.ctx.storage.kv.get<Record<string, number>>(DOG_USED)?.[dog] ?? this.woke) >= REST_AFTER_MS;
   }
 
   private rest(dog: string, savedAt: number): Promise<Rested> {
@@ -434,7 +436,7 @@ export class PersonalBox extends DurableObject<Env> {
   private async goBackNow(dog: string, copy: CopyRef, stop: boolean): Promise<WentBack> {
     const bucket = this.env.BOX_STATE;
     const person = this.person();
-    this.used.set(dog, Date.now());
+    this.markUsed(dog);
     const went = await goBack({
       facts: (key) => copyFacts(bucket, key),
       copy: (from, to, savedAt) => copyObject(bucket, from, to, savedAt),
@@ -665,8 +667,17 @@ export class PersonalBox extends DurableObject<Env> {
     return answer;
   }
 
+  private markUsed(dog: string): void {
+    const now = Date.now();
+    this.used.set(dog, now);
+    const stored = this.ctx.storage.kv.get<Record<string, number>>(DOG_USED) ?? {};
+    if (now - (stored[dog] ?? 0) < USED_WRITE_EVERY_MS) return;
+    stored[dog] = now;
+    this.ctx.storage.kv.put(DOG_USED, stored);
+  }
+
   private dogHome(dog: string): Promise<boolean> {
-    this.used.set(dog, Date.now());
+    this.markUsed(dog);
     const leaving = this.leaving.get(dog);
     if (leaving) return leaving.then(() => this.dogHome(dog));
     let ready = this.homes.get(dog);
