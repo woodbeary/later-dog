@@ -298,6 +298,22 @@ describe("cloud computer time", () => {
     expect(usage?.days.at(-1)?.used.computer_seconds).toBe(60);
     expect(usage?.days.at(-1)?.micros).toBeUndefined();
   });
+
+  it("names a home in the owner's report once the home sends its address, through the service binding only", async () => {
+    const { w, registry, owner } = await service();
+    const home = await sha256Hex(trialKey("h"));
+    const api = new ComputersApi({} as ExecutionContext, w.env as never);
+    const call = (path: string, payload: unknown) => api.fetch(new Request(`${ORIGIN}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }));
+    expect((await call("/v1/homes/grant", { claim: home })).status).toBe(201);
+    const listing = (await registry.holder(home))?.trial?.id;
+    expect(await registry.recordPersonSpend({ person: trialListing(listing!), spend: boxSpend(60, 0)! })).toBe(true);
+    expect((await registry.ownerReport(owner, 1))?.top.map((row) => row.label)).toEqual([listing]);
+    expect((await call("/v1/homes/name", { claim: home, name: "Bad Name!" })).status).toBe(400);
+    expect(await (await call("/v1/homes/name", { claim: home, name: "h0a1b2c3d4e5f60718293a4b-hometest.later.dog" })).json()).toEqual({ named: true });
+    expect((await call("/v1/homes/name", { claim: "f".repeat(64), name: "nobody.later.dog" }).then((r) => r.json()))).toEqual({ named: false });
+    expect((await registry.ownerReport(owner, 1))?.top.map((row) => row.label)).toEqual(["h0a1b2c3d4e5f60718293a4b-hometest.later.dog"]);
+    expect((await w.fetch(apiRequest("POST", "/v1/homes/name", trialKey("o"), { body: { claim: home, name: "x.later.dog" } }))).status).toBe(404);
+  });
 });
 
 describe("usage history", () => {

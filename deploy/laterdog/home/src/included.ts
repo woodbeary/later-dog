@@ -25,6 +25,10 @@ export function includedKeyDue(record: IncludedGrant, now: number, owner: boolea
   return now - (record.includedAt ?? record.createdAt) >= INCLUDED_RENEW_MS;
 }
 
+export function includedName(machineId: string, hostSuffix: string): string {
+  return `${machineId}${hostSuffix}`.toLowerCase();
+}
+
 export function grantRequest(claim: string, owner: boolean): { claim: string; owner?: true } {
   return owner ? { claim, owner: true } : { claim };
 }

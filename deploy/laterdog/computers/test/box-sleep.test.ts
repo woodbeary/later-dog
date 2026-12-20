@@ -155,6 +155,16 @@ describe("a customer's idle box goes to sleep", () => {
     expect(said.filter((line) => line.includes("stays awake"))).toHaveLength(1);
   }));
 
+  it("sleeps after six hours with no request even while a dog's programs still run, and says which ran", () => timed(async (said) => {
+    const { container, instance, storage } = quietBox({ person: "trial:trl_a", working: ["dog-b"] });
+    storage.kv.put("asked-at", START - 6 * 60 * 60_000);
+    await instance.alarm();
+    expect(container.running).toBe(false);
+    expect(said.filter((line) => line.includes("sleeps with programs"))).toEqual([
+      "laterdog computers: [box] generation 3 sleeps with programs still running after 6 h with no request (dog-b: node x2, sleep x1); their files are saved first",
+    ]);
+  }));
+
   it("stays awake while a desktop is open or the machine is busy", () => timed(async () => {
     const open = quietBox({ person: "trial:trl_a", desktops: ["dog-a"] });
     await open.instance.alarm();

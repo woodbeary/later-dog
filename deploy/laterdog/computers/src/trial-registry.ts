@@ -117,6 +117,7 @@ export class TrialRegistry extends DurableObject<Env> {
     )`);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS usage (key_sha256 TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (key_sha256, day, kind))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS homes (key_sha256 TEXT PRIMARY KEY)");
+    if (!ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(homes)").toArray().some((column) => column.name === "name")) ctx.storage.sql.exec("ALTER TABLE homes ADD COLUMN name TEXT");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS owner_homes (key_sha256 TEXT PRIMARY KEY)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS usage_totals (day TEXT NOT NULL, kind TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (day, kind))");
     ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS usage_day ON usage (day)");
@@ -341,7 +342,7 @@ export class TrialRegistry extends DurableObject<Env> {
       const owner = this.isOwner(row.key_sha256);
       const live = this.find(row.key_sha256) !== null || owner;
       return {
-        label: trial?.id ?? "ended",
+        label: this.homeName(row.key_sha256) ?? trial?.id ?? "ended",
         tier: live ? this.tierOf(row.key_sha256) : null,
         owner,
         micros: row.micros,
@@ -446,6 +447,12 @@ export class TrialRegistry extends DurableObject<Env> {
     return { ok: true, trial: { id: prior.id, createdAt: prior.created_at, expiresAt: until, limitMs: input.limitMs, usedMs }, replayed: true };
   }
 
+  nameHome(keySha256: string, name: string): boolean {
+    if (!this.homeGrant(keySha256)) return false;
+    this.ctx.storage.sql.exec("UPDATE homes SET name = ? WHERE key_sha256 = ?", name, keySha256);
+    return true;
+  }
+
   async holder(keySha256: string): Promise<{ trial: TrialRecord; fullAllowance: boolean; home: boolean } | null> {
     const trial = this.find(keySha256) ?? (this.isOwner(keySha256) ? await this.renewOwner(keySha256) : null);
     if (!trial) return null;
@@ -487,6 +494,10 @@ export class TrialRegistry extends DurableObject<Env> {
     if (this.isOwner(keySha256)) return "owner";
     if (this.planPaid(keySha256)) return "plan";
     return this.homeGrant(keySha256) ? "home" : "trial";
+  }
+
+  private homeName(keySha256: string): string | null {
+    return this.ctx.storage.sql.exec<{ name: string | null }>("SELECT name FROM homes WHERE key_sha256 = ?", keySha256).toArray()[0]?.name ?? null;
   }
 
   private homeGrant(keySha256: string): boolean {

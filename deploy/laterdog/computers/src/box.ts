@@ -10,7 +10,7 @@ import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
-import { awakeForWorkLine, maySleep, programsScript, sleepPutOffLine, sleptLine, type DogPrograms } from "./box-sleep";
+import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
 import { boxSpend } from "./usage-cost";
 
@@ -771,10 +771,11 @@ export class PersonalBox extends DurableObject<Env> {
       const programs = (await this.root(programsScript(this.dog(dog).uid)))?.trim();
       if (programs !== "") working.push({ dog, programs: programs ?? "" });
     }
-    if (working.length) {
+    if (working.length && programsHold(askedAt, now)) {
       await this.note("sleep-put-off", undefined, awakeForWorkLine(record.generation, working));
       return false;
     }
+    if (working.length) await this.note("sleep-put-off", undefined, sleepsDespiteProgramsLine(record.generation, working, now - askedAt));
     const kept = await this.keepBeforeRestart("before sleeping");
     if (!restartMayGo(kept)) {
       await this.note("sleep-put-off", undefined, sleepPutOffLine(record.generation, kept), true);

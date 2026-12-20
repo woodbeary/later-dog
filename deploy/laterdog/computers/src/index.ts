@@ -579,6 +579,18 @@ async function grantHome(request: Request, env: Env): Promise<Response> {
   return json({ trial: trialView(granted.trial), home: true, ...(owner ? { owner: true } : {}) }, granted.replayed ? 200 : 201);
 }
 
+export const HOME_NAME = /^[a-z0-9][a-z0-9.-]{0,127}$/;
+
+async function nameHome(request: Request, env: Env): Promise<Response> {
+  const body = await readJson(request);
+  if (!body.ok) return body.response;
+  const fields = body.value as { claim?: unknown; name?: unknown } | undefined;
+  if (typeof fields?.claim !== "string" || !TRIAL_CLAIM.test(fields.claim) || typeof fields.name !== "string" || !HOME_NAME.test(fields.name)) {
+    return apiError({ status: 400, code: "invalid_name", message: "Send { \"claim\": \"<the home key's 64-character SHA-256>\", \"name\": \"<the home's address>\" }." });
+  }
+  return json({ named: await trials(env).nameHome(fields.claim, fields.name) });
+}
+
 async function grantTrial(request: Request, env: Env, caller: Caller): Promise<Response> {
   if (caller.trial) return apiError({ status: 403, code: "owner_only", message: "Only the owner's key can grant a free trial." });
   const body = await readJson(request);
@@ -1244,6 +1256,9 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       case "home_grant":
         if (via !== "binding") return apiError(NO_ENDPOINT);
         return await grantHome(request, env);
+      case "home_name":
+        if (via !== "binding") return apiError(NO_ENDPOINT);
+        return await nameHome(request, env);
       case "task_line":
       case "pool":
       case "trial":
