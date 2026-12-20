@@ -13,8 +13,10 @@ export const FRESH_SKIP_S = 60;
 export const CACHE_PACK_EXCLUDES = [
   "home/.npm/_cacache",
   "home/.npm/_logs",
+  "home/.npm/_npx",
   "home/.local/share/pnpm/store",
   "home/.pnpm-store",
+  "home/.pnpm-state",
   "home/.cargo/registry/cache",
   "home/.cargo/registry/src",
   "home/.cargo/git/checkouts",
@@ -29,9 +31,14 @@ export const CACHE_PACK_EXCLUDES = [
   "home/.cache/bazel",
   "home/.cache/turbo",
   "home/.cache/typescript",
+  "home/.cache/wrangler",
+  "home/.cache/esbuild",
+  "home/.cache/swc",
   "home/.cache/chromium",
   "home/.cache/fontconfig",
   "home/.cache/mesa_shader_cache",
+  "home/.wrangler/tmp",
+  ".wrangler/tmp",
   ".next/cache",
   ".turbo/cache",
   "node_modules/.cache",
@@ -46,8 +53,11 @@ export interface ReclaimOptions {
   profiles?: string;
   places?: string;
   aptCache?: string;
+  systemTmp?: string;
+  varTmp?: string;
   cleanCaches?: boolean;
   cleanTmp?: boolean;
+  cleanSystemTmp?: boolean;
   dedupBudgetS?: number;
   minDedupBytes?: number;
   tmpMaxAgeS?: number;
@@ -74,7 +84,7 @@ function safePath(value: string, label: string): string {
   return value;
 }
 
-const PYTHON_RECLAIM = `import errno, fcntl, hashlib, os, re, struct, sys, time
+const PYTHON_RECLAIM = `import errno, fcntl, hashlib, os, re, stat, struct, sys, time
 
 profiles, places, apt_cache = sys.argv[1], sys.argv[2], sys.argv[3]
 clean_caches = sys.argv[4] == "1"
@@ -83,13 +93,18 @@ dedup_budget = float(sys.argv[6])
 min_dedup = int(sys.argv[7])
 tmp_max_age = float(sys.argv[8])
 fresh_skip = float(sys.argv[9])
+clean_system_tmp = len(sys.argv) > 10 and sys.argv[10] == "1"
+system_tmp = sys.argv[11] if len(sys.argv) > 11 else "/tmp"
+var_tmp = sys.argv[12] if len(sys.argv) > 12 else "/var/tmp"
 
 DOG = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 HOME_CACHES = (
     ".npm/_cacache",
     ".npm/_logs",
+    ".npm/_npx",
     ".local/share/pnpm/store",
     ".pnpm-store",
+    ".pnpm-state",
     ".cargo/registry/cache",
     ".cargo/registry/src",
     ".cargo/git/checkouts",
@@ -104,10 +119,31 @@ HOME_CACHES = (
     ".cache/bazel",
     ".cache/turbo",
     ".cache/typescript",
+    ".cache/wrangler",
+    ".cache/esbuild",
+    ".cache/swc",
     ".cache/chromium",
     ".cache/fontconfig",
     ".cache/mesa_shader_cache",
     ".cache/laterdog-apt",
+    ".wrangler/tmp",
+)
+SYSTEM_TMP_SKIP_NAMES = {
+    ".X11-unix",
+    ".ICE-unix",
+    ".XIM-unix",
+    ".font-unix",
+    ".Test-unix",
+}
+SYSTEM_TMP_SKIP_PREFIXES = (
+    "dbus-",
+    "laterdog",
+    ".laterdog",
+    ".X",
+    "systemd-private-",
+    "ssh-",
+    "tmux-",
+    "pulse-",
 )
 BROWSER_CACHE_NAMES = {
     "Cache",
@@ -189,6 +225,78 @@ def rm_stale_tree(root, cutoff, remove_root=True):
             pass
     return freed
 
+def is_protected_tmp_name(name):
+    return name in SYSTEM_TMP_SKIP_NAMES or any(name.startswith(prefix) for prefix in SYSTEM_TMP_SKIP_PREFIXES)
+
+def rm_stale_system_tree(root, cutoff, remove_root=True):
+    st = safe_lstat(root)
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        return 0
+    root_mtime = st.st_mtime
+    freed = 0
+    dirs_to_prune = []
+    for cur, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        kept_dirs = []
+        for name in dirs:
+            if is_protected_tmp_name(name):
+                continue
+            p = os.path.join(cur, name)
+            dst = safe_lstat(p)
+            if dst is not None and stat.S_ISDIR(dst.st_mode):
+                kept_dirs.append(name)
+                dirs_to_prune.append(p)
+        dirs[:] = kept_dirs
+        for name in files:
+            if is_protected_tmp_name(name):
+                continue
+            p = os.path.join(cur, name)
+            fst = safe_lstat(p)
+            if fst is None or not stat.S_ISREG(fst.st_mode):
+                continue
+            if fst.st_mtime <= cutoff:
+                try:
+                    os.unlink(p)
+                    freed += fst.st_size
+                except OSError:
+                    pass
+    for p in reversed(dirs_to_prune):
+        try:
+            os.rmdir(p)
+        except OSError:
+            pass
+    if remove_root and root_mtime <= cutoff:
+        try:
+            os.rmdir(root)
+        except OSError:
+            pass
+    return freed
+
+def clean_system_tmp_dir(root, cutoff):
+    st = safe_lstat(root)
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        return 0
+    freed = 0
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return 0
+    for entry in entries:
+        if is_protected_tmp_name(entry.name):
+            continue
+        est = safe_lstat(entry.path)
+        if est is None:
+            continue
+        if stat.S_ISREG(est.st_mode):
+            if est.st_mtime <= cutoff:
+                try:
+                    os.unlink(entry.path)
+                    freed += est.st_size
+                except OSError:
+                    pass
+        elif stat.S_ISDIR(est.st_mode):
+            freed += rm_stale_system_tree(entry.path, cutoff, remove_root=True)
+    return freed
+
 def clean_browser_caches(base, cutoff, max_depth=3):
     if not os.path.isdir(base) or os.path.islink(base):
         return 0
@@ -232,8 +340,8 @@ def clean_project_caches(home, cutoff, max_depth=4):
             name = entry.name
             if name == ".git":
                 continue
-            if name in (".next", ".turbo", "node_modules"):
-                target = os.path.join(entry.path, ".cache" if name == "node_modules" else "cache")
+            if name in (".next", ".turbo", "node_modules", ".wrangler"):
+                target = os.path.join(entry.path, ".cache" if name == "node_modules" else "tmp" if name == ".wrangler" else "cache")
                 if os.path.isdir(target) and not os.path.islink(target):
                     freed += rm_stale_tree(target, cutoff, remove_root=True)
                 continue
@@ -423,6 +531,19 @@ if clean_tmp and os.path.isdir(places):
         cutoff = now - tmp_max_age if present else fresh_cutoff
         tmp_bytes += rm_stale_tree(dog_tmp, cutoff, remove_root=False)
 
+if clean_system_tmp:
+    seen_sys_tmp = set()
+    sys_cutoff = now - tmp_max_age
+    for candidate in (system_tmp, var_tmp):
+        try:
+            real_candidate = os.path.realpath(candidate)
+        except OSError:
+            real_candidate = candidate
+        if real_candidate in seen_sys_tmp:
+            continue
+        seen_sys_tmp.add(real_candidate)
+        tmp_bytes += clean_system_tmp_dir(candidate, sys_cutoff)
+
 if caches_bytes + tmp_bytes > 0:
     try:
         os.sync()
@@ -579,13 +700,16 @@ export function reclaimSpaceArgv(options: ReclaimOptions = {}): string[] {
   const profiles = safePath(options.profiles ?? BOX_PROFILES, "profiles");
   const places = safePath(options.places ?? PLACES, "places");
   const aptCache = safePath(options.aptCache ?? "/var/cache/apt/archives", "aptCache");
+  const systemTmp = safePath(options.systemTmp ?? "/tmp", "systemTmp");
+  const varTmp = safePath(options.varTmp ?? "/var/tmp", "varTmp");
   const cleanCaches = options.cleanCaches === false ? "0" : "1";
   const cleanTmp = options.cleanTmp === false ? "0" : "1";
+  const cleanSystemTmp = options.cleanSystemTmp === true ? "1" : "0";
   const dedupBudgetS = String(Math.max(0, Math.min(120, Math.round(options.dedupBudgetS ?? DEDUP_BUDGET_S))));
   const minDedupBytes = String(Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES)));
   const tmpMaxAgeS = String(Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S)));
   const freshSkipS = String(Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S)));
-  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS];
+  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp];
 }
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
