@@ -1787,6 +1787,7 @@
   "usage.service.grok": "Grok (free)",
   "usage.service.typing": "Typing suggestions",
   "usage.service.review": "Auto-review",
+  "usage.service.box": "Cloud computer time",
   "usage.unit.chars": "{count} characters",
   "usage.unit.charsOne": "{count} character",
   "usage.unit.tokens": "{count} tokens",

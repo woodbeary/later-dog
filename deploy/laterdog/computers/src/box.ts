@@ -11,6 +11,8 @@ import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, wo
 import { RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, sleepPutOffLine, sleptLine } from "./box-sleep";
+import { trials } from "./trial-registry";
+import { boxSpend } from "./usage-cost";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
@@ -32,6 +34,8 @@ const NO_ROOM_NOTED_AT = "no-room-noted-at";
 const ASKED_AT = "asked-at";
 const SLEPT_AT = "slept-at";
 const SLEEP_TRIED_AT = "sleep-tried-at";
+const BILLED_AT = "billed-at";
+const LONGEST_BILL_MS = 10 * 60_000;
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
 const USERS = "dog-users";
@@ -158,6 +162,7 @@ export class PersonalBox extends DurableObject<Env> {
     const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: BOX_INSTANCE };
     this.ctx.storage.kv.put(RECORD, next);
     this.ctx.storage.kv.delete(SLEPT_AT);
+    this.ctx.storage.kv.put(BILLED_AT, Date.now());
     container.start({
       image,
       instance: BOX_INSTANCE,
@@ -717,6 +722,7 @@ export class PersonalBox extends DurableObject<Env> {
     }
     this.ctx.storage.kv.put(SEEN_RUNNING, Date.now());
     const status = await this.status();
+    await this.bill(record, status);
     const last = this.ctx.storage.kv.get<number>(SAVED_AT) ?? 0;
     if (status && !this.keeping && Date.now() - last >= SAVE_EVERY_MS) {
       this.ctx.storage.kv.put(SAVED_AT, Date.now());
@@ -736,6 +742,20 @@ export class PersonalBox extends DurableObject<Env> {
     }
     if (status && await this.sleepIfIdle(record, status)) return;
     await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+  }
+
+  private async bill(record: BoxRecord, status: BoxStatus | undefined): Promise<void> {
+    const now = Date.now();
+    const since = this.ctx.storage.kv.get<number>(BILLED_AT) ?? now;
+    this.ctx.storage.kv.put(BILLED_AT, now);
+    const cpus = status?.box.cpus || 4;
+    const spend = boxSpend(Math.min(Math.max(0, now - since), LONGEST_BILL_MS) / 1000, (status?.box.load1 ?? cpus) / cpus);
+    if (!spend) return;
+    try {
+      await trials(this.env).recordPersonSpend({ person: record.person, spend });
+    } catch (error) {
+      console.error(`laterdog computers: [box] could not record its running cost: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private async sleepIfIdle(record: BoxRecord, status: BoxStatus): Promise<boolean> {
