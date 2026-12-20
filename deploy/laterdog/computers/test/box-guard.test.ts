@@ -449,6 +449,18 @@ describe("the personal box makes room on a full disk", () => {
     expect(leaving(container)).toEqual(["dog-b", "dog-b"]);
   }));
 
+  it("remembers when each dog was last used across a restart of the box object, so a deploy does not make every dog look busy", () => timed(async () => {
+    vi.setSystemTime(START + 2 * REST_AFTER_MS);
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = full(15, { "dog-a": 3, "dog-b": 7 });
+    const storage = running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    storage.kv.put("dog-used", { "dog-a": START, "dog-b": START });
+    vi.setSystemTime(START + 2 * REST_AFTER_MS + 1000);
+    await instance.alarm();
+    expect(leaving(container)).toEqual(["dog-b"]);
+  }));
+
   it("leaves every home where it is while the disk has room", () => timed(async () => {
     const { container, instance } = box(() => ({ size: 1 }));
     container.running = true;
