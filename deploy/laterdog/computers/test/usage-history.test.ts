@@ -8,7 +8,7 @@ import { route } from "../src/routes";
 import { TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY } from "../src/transcribe";
 import { DAY } from "../src/trial";
 import { HISTORY_DAYS, OWNER_RENEW_DAYS, TOP_INSTALLS, dayList, historyDays } from "../src/trial-registry";
-import { allowanceTokens, boxSpend, callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
+import { allowanceTokens, boxSpend, machineSpend, callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
 import { OWNER_BOX } from "../src/box-sleep";
 import { trialListing } from "../src/trial";
 import { INCLUDED_VOICES, VOICE_MODEL, includedVoices } from "../src/voice";
@@ -278,6 +278,10 @@ describe("cloud computer time", () => {
     expect(boxSpend(3600, 1)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 401_040 });
     expect(boxSpend(0, 1)).toBeNull();
     expect(isSpend(boxSpend(30, 0.1))).toBe(true);
+  });
+
+  it("prices each machine size by its memory and disk", () => {
+    expect(["standard-1", "standard-2", "standard-3", "standard-4"].map((size) => machineSpend(3600, size as "standard-1", 0)?.micros)).toEqual([38_016, 57_024, 76_032, 113_040]);
   });
 
   it("charges a box's time to the person it belongs to: a home's trial, or the owner for the owner's box", async () => {

@@ -1,5 +1,5 @@
 import type { TokenUsage } from "./ai";
-import { hostHourlyUsd } from "./pool-policy";
+import { DISK_GB_SECOND_USD, MEMORY_GIB_SECOND_USD, VCPU_SECOND_USD } from "./pool-policy";
 
 export type Provider = "elevenlabs" | "cloudflare" | "xai" | "anthropic";
 export type Service = "dictation" | "voice" | "chat" | "typing" | "decisions" | "box";
@@ -68,9 +68,26 @@ export function allowanceTokens(source: ChatSource, usage: TokenUsage): number {
   return units - cached + Math.round((cached * price.cached) / price.input);
 }
 
-export function boxSpend(seconds: number, cpuShare: number): Spend | null {
+export type Instance = "standard-1" | "standard-2" | "standard-3" | "standard-4";
+
+export const INSTANCE_SHAPES: Record<Instance, { vcpus: number; memoryGib: number; diskGb: number }> = {
+  "standard-1": { vcpus: 0.5, memoryGib: 4, diskGb: 8 },
+  "standard-2": { vcpus: 1, memoryGib: 6, diskGb: 12 },
+  "standard-3": { vcpus: 2, memoryGib: 8, diskGb: 16 },
+  "standard-4": { vcpus: 4, memoryGib: 12, diskGb: 20 },
+};
+
+export function machineSpend(seconds: number, instance: Instance, cpuShare: number): Spend | null {
   const units = whole(seconds);
-  return units > 0 ? { service: "box", provider: "cloudflare", units, micros: Math.round((units * hostHourlyUsd(Number.isFinite(cpuShare) ? cpuShare : 1) * 1_000_000) / 3600) } : null;
+  if (units === 0) return null;
+  const shape = INSTANCE_SHAPES[instance];
+  const share = Number.isFinite(cpuShare) ? Math.min(1, Math.max(0, cpuShare)) : 1;
+  const usdPerSecond = shape.memoryGib * MEMORY_GIB_SECOND_USD + shape.diskGb * DISK_GB_SECOND_USD + shape.vcpus * share * VCPU_SECOND_USD;
+  return { service: "box", provider: "cloudflare", units, micros: Math.round(units * usdPerSecond * 1_000_000) };
+}
+
+export function boxSpend(seconds: number, cpuShare: number): Spend | null {
+  return machineSpend(seconds, "standard-4", cpuShare);
 }
 
 export function callSpend(service: "typing" | "decisions"): Spend {
