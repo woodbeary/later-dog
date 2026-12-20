@@ -403,6 +403,25 @@ describe("free trials, end to end", () => {
     expect(container.snapshots).toBe(1);
   });
 
+  it("lets a background job that waits on nothing stop holding its computer once it has been near idle for two hours with no request", async () => {
+    const w = await world();
+    const id = await createdId(w, OWNER_KEY);
+    const container = w.containers.get(id)!;
+    let load = "0.02 0.03 0.04 1/120 4242";
+    container.reply = (cmd) => cmd.includes(DETACHED_JOB_PROBE) ? { stdout: "running" } : cmd.includes("/proc/loadavg") ? { stdout: load } : undefined;
+    await w.advance(3 * HOUR);
+    expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "running" });
+    load = "3.10 3.20 3.30 9/120 4242";
+    await w.advance(MINUTE);
+    load = "0.02 0.03 0.04 1/120 4242";
+    await w.advance(HOUR + 50 * MINUTE);
+    expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "running" });
+    await w.advance(20 * MINUTE);
+    expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "sleeping" });
+    expect(container.snapshots).toBe(1);
+    expect(w.logs).toHaveBeenCalledWith(`laterdog computers: ${id} sleeps with a background job still running: the computer did almost nothing for 2 h and nobody asked it anything`);
+  });
+
   it("honors explicit sleep and real budget while a detached command is running", async () => {
     const w = await world();
     const owner = await createdId(w, OWNER_KEY);
