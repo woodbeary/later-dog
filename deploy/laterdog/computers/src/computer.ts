@@ -26,7 +26,7 @@ import {
 } from "./environments";
 import { type Collected, collect, json, outputText, within } from "./http";
 import { withoutFolderProgress } from "./folder-progress";
-import { type IdlePolicy, MINUTE, type SleepReason, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
+import { type IdlePolicy, MINUTE, QUIET_LIMIT_MS, type SleepReason, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, commandEnv, redact } from "./inputs";
 import { route } from "./routes";
 import { engineRelayPath, serveProcessStream } from "./process-stream";
@@ -81,6 +81,7 @@ export const TASK_MAX_AWAKE_MS = 72 * 60 * MINUTE;
 export const TASK_RETRY_MS = 5 * MINUTE;
 export const TASK_SAVE_TRIES = (24 * 60 * MINUTE) / TASK_RETRY_MS;
 export const TASK_BACKSTOP_MS = 15 * MINUTE;
+export const JOB_IDLE_LOAD = 0.25;
 
 export interface TaskMachineInput {
   id: string;
@@ -117,6 +118,7 @@ interface ComputerRecord {
   budgetEndsAt?: number;
   chargedUntil?: number;
   meteredUntil?: number;
+  jobQuietSince?: number;
   unchargedMs?: number;
   environment?: RecordEnvironment;
   maintenance?: Maintenance & { at: number; ms: number; exitCode: number };
@@ -1104,8 +1106,11 @@ export class DogComputer extends DurableObject<Env> {
     }
     const budgetEndsAt = record.budgetEndsAt ?? Infinity;
     if (decision.reason !== "budget" && hasDurableJobs(record) && Date.now() < budgetEndsAt && await this.hasDetachedJob()) {
-      await this.ctx.storage.setAlarm(Math.min(Date.now() + MINUTE, budgetEndsAt));
-      return;
+      if (!(await this.detachedJobWaitsOnNothing(record))) {
+        await this.ctx.storage.setAlarm(Math.min(Date.now() + MINUTE, budgetEndsAt));
+        return;
+      }
+      console.log(`laterdog computers: ${record.id} sleeps with a background job still running: the computer did almost nothing for ${Math.round(QUIET_LIMIT_MS / 3_600_000)} h and nobody asked it anything`);
     }
     console.log(`laterdog computers: ${record.id} is going to sleep (${decision.reason})`);
     const slept = await this.sleep(decision.reason);
@@ -1113,6 +1118,30 @@ export class DogComputer extends DurableObject<Env> {
     const overdue = decision.reason === "budget" && Date.now() - (record.budgetEndsAt ?? Date.now()) >= BUDGET_GRACE_MS;
     if (overdue) await this.stopUnsaved("This free trial ran out of minutes and the computer could not be saved, so it was stopped.");
     else await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
+  }
+
+  private async detachedJobWaitsOnNothing(record: ComputerRecord): Promise<boolean> {
+    const now = Date.now();
+    const load = now - record.lastActiveAt < QUIET_LIMIT_MS ? null : await this.recentLoad();
+    if (load === null || load >= JOB_IDLE_LOAD) {
+      if (record.jobQuietSince !== undefined) this.update((r) => { delete r.jobQuietSince; });
+      return false;
+    }
+    if (record.jobQuietSince === undefined) {
+      this.update((r) => { r.jobQuietSince = now; });
+      return false;
+    }
+    return now - record.jobQuietSince >= QUIET_LIMIT_MS;
+  }
+
+  private async recentLoad(): Promise<number | null> {
+    try {
+      const result = await this.run(["cat", "/proc/loadavg"], { user: DOG, cwd: DOG_HOME, timeoutMs: 10_000, cap: 128 });
+      const load = Number(outputText(result.stdout).trim().split(/\s+/)[2]);
+      return result.exitCode === 0 && Number.isFinite(load) ? load : null;
+    } catch {
+      return null;
+    }
   }
 
   private async hasDetachedJob(): Promise<boolean> {
@@ -1291,6 +1320,7 @@ export class DogComputer extends DurableObject<Env> {
       delete r.readyAt;
       r.awakeSince = now;
       r.lastActiveAt = now;
+      delete r.jobQuietSince;
       r.meteredUntil = now;
       delete r.error;
       if (budget.value !== undefined) {
