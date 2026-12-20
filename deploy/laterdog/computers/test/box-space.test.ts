@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { CACHE_PACK_EXCLUDES, readReclaim, reclaimSpaceScript, reclaimedSpaceLine, reclaimedTotal } from "../src/box-space";
+import { CACHE_PACK_EXCLUDES, readReclaim, reclaimSpaceArgv, reclaimSpaceScript, reclaimedSpaceLine, reclaimedTotal } from "../src/box-space";
 
 const childProcessModule = "node:child_process";
 const fsModule = "node:fs";
@@ -86,8 +86,12 @@ describe("reclaiming space on a shared cloud computer", () => {
     mkdirSync(join(dogHome, ".cache"), { recursive: true });
     symlinkSync(keptOutside, join(dogHome, ".cache", "pip"));
 
-    const script = reclaimSpaceScript({ profiles, places, aptCache, dedupBudgetS: 5, freshSkipS: 60, tmpMaxAgeS: 3600 });
-    const out = execFileSync("bash", ["-c", script], { encoding: "utf8" });
+    const argv = reclaimSpaceArgv({ profiles, places, aptCache, dedupBudgetS: 5, freshSkipS: 60, tmpMaxAgeS: 3600 });
+    expect(argv[0]).toBe("python3");
+    expect(argv[1]).toBe("-I");
+    expect(argv[2]).toBe("-c");
+    expect(reclaimSpaceScript({ profiles, places, aptCache })).not.toContain("<<'");
+    const out = execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8" });
     const report = readReclaim(out);
 
     expect(existsSync(keptCode)).toBe(true);

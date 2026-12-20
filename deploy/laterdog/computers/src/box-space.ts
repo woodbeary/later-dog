@@ -1,9 +1,10 @@
 import { BOX_PROFILES, PLACES } from "./box-machine";
 
 export const RECLAIM_EVERY_MS = 30 * 60_000;
+export const RECLAIM_CONTINUE_MS = 5 * 60_000;
 export const RECLAIM_TIMEOUT_MS = 90_000;
 export const POST_RESTORE_DEDUP_MIN_BYTES = 50 * 1024 * 1024;
-export const DEDUP_MIN_BYTES = 128 * 1024;
+export const DEDUP_MIN_BYTES = 64 * 1024;
 export const DEDUP_BUDGET_S = 45;
 export const POST_RESTORE_DEDUP_BUDGET_S = 20;
 export const TMP_MAX_AGE_S = 3600;
@@ -240,11 +241,11 @@ def clean_project_caches(home, cutoff, max_depth=4):
                 stack.append((entry.path, depth + 1))
     return freed
 
-def first_extent(fd):
+def extent_at(fd, offset):
     if sys.platform != "linux":
         return None
     buf = bytearray(88)
-    struct.pack_into("=QQIIII", buf, 0, 0, 1 << 60, 0, 0, 1, 0)
+    struct.pack_into("=QQIIII", buf, 0, offset, 1 << 60, 0, 0, 1, 0)
     try:
         fcntl.ioctl(fd, FS_IOC_FIEMAP, buf, True)
     except OSError:
@@ -257,24 +258,59 @@ def first_extent(fd):
         return None
     return (fe_logical, fe_physical, fe_length)
 
+def extent_sig_fd(fd, size):
+    e0 = extent_at(fd, 0)
+    if e0 is None:
+        return None
+    if e0[2] >= size:
+        return (e0[1],)
+    em = extent_at(fd, size // 2)
+    ee = extent_at(fd, max(0, size - 1))
+    if em is None or ee is None:
+        return None
+    return (e0[1], em[1], ee[1])
+
+def extent_sig_path(path, size):
+    if sys.platform != "linux":
+        return None
+    fd = -1
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        return extent_sig_fd(fd, size)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
 def dedup_pair(src_path, dst_path, size):
     src_fd = dst_fd = -1
     total = 0
     try:
         src_fd = os.open(src_path, os.O_RDONLY)
         dst_fd = os.open(dst_path, os.O_RDONLY)
-        se = first_extent(src_fd)
-        de = first_extent(dst_fd)
-        if se is not None and de is not None and se == de and se[2] >= size:
+        se = extent_sig_fd(src_fd, size)
+        de = extent_sig_fd(dst_fd, size)
+        if se is not None and de is not None and se == de:
             return 0, "same"
         buf = bytearray(56)
         off = 0
+        tried_rw = False
         while off < size:
             want = min(DEDUP_CHUNK, size - off)
             struct.pack_into("=QQHHIqQQiI", buf, 0, off, want, 1, 0, 0, dst_fd, off, 0, 0, 0)
             try:
                 fcntl.ioctl(src_fd, FIDEDUPERANGE, buf, True)
             except OSError as exc:
+                if exc.errno == errno.EPERM and not tried_rw:
+                    tried_rw = True
+                    try:
+                        rw_fd = os.open(dst_path, os.O_RDWR)
+                    except OSError:
+                        return total, "err"
+                    os.close(dst_fd)
+                    dst_fd = rw_fd
+                    continue
                 if exc.errno == errno.EINVAL and (want % BLOCK) != 0:
                     aligned = (want // BLOCK) * BLOCK
                     if aligned == 0:
@@ -387,6 +423,12 @@ if clean_tmp and os.path.isdir(places):
         cutoff = now - tmp_max_age if present else fresh_cutoff
         tmp_bytes += rm_stale_tree(dog_tmp, cutoff, remove_root=False)
 
+if caches_bytes + tmp_bytes > 0:
+    try:
+        os.sync()
+    except OSError:
+        pass
+
 dedup_bytes = 0
 dedup_files = 0
 dedup_status = "skipped"
@@ -456,8 +498,19 @@ if dedup_budget > 0:
             if time.monotonic() > deadline:
                 dedup_status = "budget"
                 break
-            by_sample = {}
+            unique_paths = []
+            seen_extents = set()
             for p in paths:
+                sig = extent_sig_path(p, size)
+                if sig is not None:
+                    if sig in seen_extents:
+                        continue
+                    seen_extents.add(sig)
+                unique_paths.append(p)
+            if len(unique_paths) < 2:
+                continue
+            by_sample = {}
+            for p in unique_paths:
                 if time.monotonic() > deadline:
                     dedup_status = "budget"
                     break
@@ -522,17 +575,23 @@ if (total_after or total_bytes) is not None:
     print(f"total_bytes={total_after or total_bytes}")
 `;
 
-export function reclaimSpaceScript(options: ReclaimOptions = {}): string {
+export function reclaimSpaceArgv(options: ReclaimOptions = {}): string[] {
   const profiles = safePath(options.profiles ?? BOX_PROFILES, "profiles");
   const places = safePath(options.places ?? PLACES, "places");
   const aptCache = safePath(options.aptCache ?? "/var/cache/apt/archives", "aptCache");
   const cleanCaches = options.cleanCaches === false ? "0" : "1";
   const cleanTmp = options.cleanTmp === false ? "0" : "1";
-  const dedupBudgetS = Math.max(0, Math.min(120, Math.round(options.dedupBudgetS ?? DEDUP_BUDGET_S)));
-  const minDedupBytes = Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES));
-  const tmpMaxAgeS = Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S));
-  const freshSkipS = Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S));
-  return `python3 -I - '${profiles}' '${places}' '${aptCache}' '${cleanCaches}' '${cleanTmp}' '${dedupBudgetS}' '${minDedupBytes}' '${tmpMaxAgeS}' '${freshSkipS}' <<'LATERDOG_SPACE'\n${PYTHON_RECLAIM}LATERDOG_SPACE`;
+  const dedupBudgetS = String(Math.max(0, Math.min(120, Math.round(options.dedupBudgetS ?? DEDUP_BUDGET_S))));
+  const minDedupBytes = String(Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES)));
+  const tmpMaxAgeS = String(Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S)));
+  const freshSkipS = String(Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S)));
+  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS];
+}
+
+const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+
+export function reclaimSpaceScript(options: ReclaimOptions = {}): string {
+  return reclaimSpaceArgv(options).map(shellQuote).join(" ");
 }
 
 const VALID_STATUS: readonly DedupStatus[] = ["ok", "budget", "unsupported", "skipped", "unknown"];
