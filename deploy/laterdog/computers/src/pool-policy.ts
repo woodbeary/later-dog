@@ -40,6 +40,7 @@ export interface PoolHostRecord {
   highSince?: number;
   lowSince?: number;
   older?: boolean;
+  emptySince?: number;
 }
 
 export interface PoolSettings {
@@ -150,7 +151,7 @@ export function planScale(hosts: PoolHostRecord[], now: number, settings: PoolSe
   const ready = current.filter((host) => host.state === "ready");
   const starting = current.filter((host) => host.state === "starting");
   if (ready.length > 0) plan.drain = live.filter((host) => host.older).map((host) => host.id);
-  if (current.length < settings.minHosts) plan.add = settings.minHosts - current.length;
+  if (hosts.length > 0 && current.length < settings.minHosts) plan.add = settings.minHosts - current.length;
   const allHigh = ready.length > 0 && ready.every((host) => host.highSince !== undefined && now - host.highSince >= settings.scaleOutAfterMs);
   if ((allHigh || nearlyFull(ready)) && starting.length === 0 && current.length + plan.add < settings.maxHosts) plan.add += 1;
   for (const host of hosts) {

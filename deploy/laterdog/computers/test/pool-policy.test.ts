@@ -81,9 +81,9 @@ describe("placing a chat on the pool", () => {
 });
 
 describe("scaling the pool", () => {
-  it("keeps at least one host", () => {
-    expect(planScale([], 0, settings).add).toBe(1);
+  it("keeps at least one host while the pool has any", () => {
     expect(planScale([host("a", "draining", load(0))], 0, settings)).toEqual({ add: 1, drain: [], remove: ["a"] });
+    expect(planScale([host("a", "ready", load(0))], 0, settings).add).toBe(0);
   });
 
   it("adds a host only after every host has been above 80% for two minutes, up to the maximum", () => {

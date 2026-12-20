@@ -177,15 +177,15 @@ which wait. It keeps the books only: starting, stopping and saving a task machin
 
 ### Warm engine pool
 
-A chat's engine runs on a pool host that stays on, so a reply never waits for a dog's computer to wake. One `PoolLine`
-Durable Object (SQLite) per home keeps the hosts and which host each chat's engine is warm on; each `PoolHost` is a
-`standard-3` container (2 vCPU, 8 GiB, 16 GB) started from the pool image with `laterdog-pool-agent serve` as its
-entrypoint. Pool hosts are placed by their own load, outside the task line's cap.
+A chat's engine runs on a pool host that stays on while it holds engines, so a reply never waits for a dog's computer
+to wake. One `PoolLine` Durable Object (SQLite) per home keeps the hosts and which host each chat's engine is warm on;
+each `PoolHost` is a `standard-3` container (2 vCPU, 8 GiB, 16 GB) started from the pool image with
+`laterdog-pool-agent serve` as its entrypoint. Pool hosts are placed by their own load, outside the task line's cap.
 
 | Call | Answer |
 | --- | --- |
 | `GET /v1/pool` | `{ pool: { settings, hosts: [{ id, state, face, bootMs, load, hourlyUsd }], chats, hourlyUsd } }`; `face` is `waking`, `live` or `parking` |
-| `POST /v1/pool` | starts the first host if there is none |
+| `POST /v1/pool` | starts the first host if there is none; it stops after 15 minutes with no engine |
 | `DELETE /v1/pool` | stops and removes every host |
 | `POST /v1/pool/engines` `{ chat, command, env?, wait? }` | 200 `warm` (the same engine again), 201 `cold` (started now), or 202 `waking` with `wait: false` while a host starts; each names `host` and `stream` |
 | `GET /v1/pool/engines/:chat/stream` (WebSocket) | the warm engine's input and output; 404 `not_warm` when it was closed |
@@ -197,7 +197,12 @@ entrypoint. Pool hosts are placed by their own load, outside the task line's cap
   `lastHost`, `moved` and `firstPlace`. A caller keeps the route from `open`, and on `not_warm` opens again once.
 - **Scale.** Out by one host when every host has been above 80% memory for 2 minutes, or when no host can take a chat
   because every engine on it is in a turn; in by draining one host that has been below 30% for 15 minutes, removed
-  once none of its engines is in a turn. Never fewer than one host, never more than `POOL_HOSTS_MAX` (4).
+  once none of its engines is in a turn. Never fewer than one host while any chat has an engine, never more than
+  `POOL_HOSTS_MAX` (4).
+- **Quiet.** A ready host that has held no engine (none in a turn, none warm, none held at rest) for 15 minutes stops
+  and leaves the line, and the line stops checking. An engine closes 10 minutes after its last use with nothing
+  attached (`POOL_IDLE_SECONDS`), so a host goes about 25 minutes after its last chat. The next chat starts one host
+  and waits for it once (7.7 to 12.2 s measured below); a host a chat is on its way to never stops.
 - **New image.** At every check (30 s) the line compares the image a host runs (`inspect()`) with the Worker's `pool`
   image. A host on an older image (`older` in `GET /v1/pool`) keeps serving while a host on the new image starts
   beside it. Once that host is ready, the older one drains: it takes no more chats, warm or not, and is removed once
