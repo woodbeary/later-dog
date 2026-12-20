@@ -3,7 +3,7 @@ import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, PersonalBox } from "../sr
 import { REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { profileKey } from "../src/box-routes";
-import { changesBeside, changesIncomingKey, changesSwitchKey } from "../src/box-changes";
+import { besidePrefix, changesBeside, changesIncomingKey, changesSwitchKey } from "../src/box-changes";
 import { applyChangesScript, unpackScript } from "../src/box-restore";
 import { adoptListScript, beginPackScript, clearPackScript, packProgram, packStateScript } from "../src/box-save";
 import { incomingKey } from "../src/box-store";
@@ -270,14 +270,14 @@ describe("the personal box restarts without losing a dog's files", () => {
   });
 
   it("saves a whole copy when the box has no list for the stored one, and drops the changes that belonged to it", async () => {
-    const { bucket, instance, key, whole, sum, ran, ready } = changesBox(false);
+    const { bucket, instance, key, whole, wholeAt, sum, ran, ready } = changesBox(false);
     await ready();
-    await bucket.put(changesBeside(key, whole), "old", { customMetadata: { sha256: "c".repeat(64), over: whole, savedAt: "2026-12-19T10:00:00.000Z" } });
+    await bucket.put(changesBeside(key, whole), "old", { customMetadata: { sha256: "c".repeat(64), over: whole, savedAt: wholeAt } });
     const saved = await instance.save("dog-a");
     expect(saved).toEqual({ dog: "dog-a", bytes: 6, sha256: sum, savedAt: saved!.savedAt });
     expect(ran()).toEqual([beginPackScript("dog-a", undefined, whole), beginPackScript("dog-a"), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript(), adoptListScript("dog-a", sum)]);
     expect(bucket.objects.get(key)!.customMetadata).toEqual({ sha256: sum, savedAt: saved!.savedAt });
-    expect([...bucket.objects.keys()].filter((name) => name.includes("/changes"))).toEqual([changesSwitchKey("person-1")]);
+    expect([...bucket.objects.keys()].filter((name) => name.startsWith(besidePrefix(key)))).toEqual([]);
   });
 
   it("saves whole copies for a person whose switch is off, and once the whole copy is a day old", async () => {
