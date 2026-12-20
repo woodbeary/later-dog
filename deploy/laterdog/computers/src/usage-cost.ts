@@ -1,11 +1,12 @@
 import type { TokenUsage } from "./ai";
+import { hostHourlyUsd } from "./pool-policy";
 
 export type Provider = "elevenlabs" | "cloudflare" | "xai" | "anthropic";
-export type Service = "dictation" | "voice" | "chat" | "typing" | "decisions";
+export type Service = "dictation" | "voice" | "chat" | "typing" | "decisions" | "box";
 export type Spend = { service: Service; provider: Provider; units: number; micros: number };
 
 export const PROVIDERS: readonly Provider[] = ["elevenlabs", "cloudflare", "xai", "anthropic"];
-export const SERVICES: readonly Service[] = ["dictation", "voice", "chat", "typing", "decisions"];
+export const SERVICES: readonly Service[] = ["dictation", "voice", "chat", "typing", "decisions", "box"];
 
 export type DictationEngine = "elevenlabs" | "nova-3" | "whisper";
 export type VoiceEngine = "elevenlabs" | "aura";
@@ -65,6 +66,11 @@ export function allowanceTokens(source: ChatSource, usage: TokenUsage): number {
   const { units, cached } = chatParts(usage);
   const price = CHAT[source];
   return units - cached + Math.round((cached * price.cached) / price.input);
+}
+
+export function boxSpend(seconds: number, cpuShare: number): Spend | null {
+  const units = whole(seconds);
+  return units > 0 ? { service: "box", provider: "cloudflare", units, micros: Math.round((units * hostHourlyUsd(Number.isFinite(cpuShare) ? cpuShare : 1) * 1_000_000) / 3600) } : null;
 }
 
 export function callSpend(service: "typing" | "decisions"): Spend {

@@ -8,7 +8,9 @@ import { route } from "../src/routes";
 import { TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY } from "../src/transcribe";
 import { DAY } from "../src/trial";
 import { HISTORY_DAYS, OWNER_RENEW_DAYS, TOP_INSTALLS, dayList, historyDays } from "../src/trial-registry";
-import { allowanceTokens, callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
+import { allowanceTokens, boxSpend, callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
+import { OWNER_BOX } from "../src/box-sleep";
+import { trialListing } from "../src/trial";
 import { INCLUDED_VOICES, VOICE_MODEL, includedVoices } from "../src/voice";
 import { ORIGIN, T0, apiRequest, body, siteverify, startTrial, trialKey, viaGateway, world } from "./fakes";
 
@@ -267,6 +269,27 @@ describe("estimated spend", () => {
     run.mockImplementation(async () => kimiAnswer as never);
     expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: chat }))).status).toBe(200);
     expect(spend()).toEqual([expect.objectContaining({ service: "chat", units: reserved + 42, micros: Math.round(reserved * 0.3) + 14 })]);
+  });
+});
+
+describe("cloud computer time", () => {
+  it("prices a personal box hour at its memory and disk, plus its processors by how busy they were", () => {
+    expect(boxSpend(3600, 0)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 113_040 });
+    expect(boxSpend(3600, 1)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 401_040 });
+    expect(boxSpend(0, 1)).toBeNull();
+    expect(isSpend(boxSpend(30, 0.1))).toBe(true);
+  });
+
+  it("charges a box's time to the person it belongs to: a home's trial, or the owner for the owner's box", async () => {
+    const { w, registry, spend, owner, guest } = await service();
+    expect((await startTrial(w, GUEST)).status).toBe(200);
+    const listing = (await registry.holder(guest))?.trial?.id;
+    expect(listing).toBeTruthy();
+    expect(await registry.recordPersonSpend({ person: trialListing(listing!), spend: boxSpend(60, 0)! })).toBe(true);
+    expect(await registry.recordPersonSpend({ person: OWNER_BOX, spend: boxSpend(120, 0)! })).toBe(true);
+    expect(await registry.recordPersonSpend({ person: trialListing("trl_gone"), spend: boxSpend(60, 0)! })).toBe(false);
+    expect(spend().filter((row) => row.service === "box").map((row) => [row.key_sha256, row.units])).toEqual(expect.arrayContaining([[guest, 60], [owner, 120]]));
+    expect(spend().filter((row) => row.service === "box")).toHaveLength(2);
   });
 });
 

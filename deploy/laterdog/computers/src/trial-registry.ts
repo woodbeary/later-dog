@@ -9,6 +9,7 @@ import { paidThrough, squareConfigured, subscription } from "./square";
 import { type TrialRecord, trialListing } from "./trial";
 import { PROVIDERS, type Provider, type Service, type Spend, isSpend } from "./usage-cost";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
+import { OWNER_BOX } from "./box-sleep";
 
 const RETRY_MS = 60 * MINUTE;
 const DAY_MS = 24 * 60 * MINUTE;
@@ -186,6 +187,23 @@ export class TrialRegistry extends DurableObject<Env> {
     const now = Date.now();
     this.prune(now);
     this.addSpend(input.keySha256, utcDay(now), input.spend);
+  }
+
+  recordPersonSpend(input: { person: string; spend: Spend }): boolean {
+    const keySha256 = this.keyOfPerson(input.person);
+    if (!keySha256) return false;
+    this.recordSpend({ keySha256, spend: input.spend });
+    return true;
+  }
+
+  private keyOfPerson(person: string): string | undefined {
+    const sql = this.ctx.storage.sql;
+    if (person === OWNER_BOX) {
+      return [...ownerKeys(this.env)].sort()[0] ?? sql.exec<{ key_sha256: string }>("SELECT key_sha256 FROM owner_homes ORDER BY key_sha256 LIMIT 1").toArray()[0]?.key_sha256;
+    }
+    const prefix = trialListing("");
+    if (!person.startsWith(prefix)) return undefined;
+    return sql.exec<{ key_sha256: string }>("SELECT key_sha256 FROM trials WHERE id = ?", person.slice(prefix.length)).toArray()[0]?.key_sha256;
   }
 
   allowUsage(input: { keySha256: string; kind: UsageKind; amount: number; perKey: number; total: number; spend?: Spend }): { ok: true; tier: Tier } | { ok: false; refusal: Refusal } {

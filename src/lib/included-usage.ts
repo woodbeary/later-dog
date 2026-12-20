@@ -94,6 +94,7 @@ export const SPEND_SERVICE_INFO: Record<SpendService, { label: LocaleKey; unit: 
   chat: { label: "usage.service.chat", unit: "tokens" },
   typing: { label: "usage.service.typing", unit: "suggestions" },
   decisions: { label: "usage.service.review", unit: "checks" },
+  box: { label: "usage.service.box", unit: "duration" },
 };
 
 export const PROVIDER_LABEL: Record<SpendProvider, LocaleKey> = {

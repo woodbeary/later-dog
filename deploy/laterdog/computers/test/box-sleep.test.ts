@@ -58,7 +58,7 @@ class Agent {
   };
 }
 
-function quietBox(options: { person: string; load?: number; working?: string[]; desktops?: string[] }) {
+function quietBox(options: { person: string; load?: number; working?: string[]; desktops?: string[]; charged?: Array<{ person: string; spend: unknown }> }) {
   const container = new FakeContainer();
   container.running = true;
   container.agent = new Agent(options.desktops);
@@ -71,7 +71,8 @@ function quietBox(options: { person: string; load?: number; working?: string[]; 
     if (/-newermt/.test(script)) return { stdout: "" };
     return undefined;
   };
-  const env = { BOX_STATE: { get: async () => null, head: async () => null, put: async () => undefined } } as unknown as Env;
+  const registry = { recordPersonSpend: async (input: { person: string; spend: unknown }) => { options.charged?.push(input); return true; } };
+  const env = { BOX_STATE: { get: async () => null, head: async () => null, put: async () => undefined }, TRIALS: { idFromName: (name: string) => name, get: () => registry } } as unknown as Env;
   const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
   const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
   storage.kv.put("box", { person: options.person, generation: 3, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });
@@ -122,6 +123,19 @@ describe("a customer's idle box goes to sleep", () => {
     await instance.alarm();
     expect(await asked).toEqual({ started: true, generation: 4 });
     expect(container.running).toBe(true);
+  }));
+
+  it("charges the time since its last check to its person, at most ten minutes for one check", () => timed(async () => {
+    const charged: Array<{ person: string; spend: unknown }> = [];
+    const { instance, storage } = quietBox({ person: "trial:trl_a", working: ["dog-a"], charged });
+    storage.kv.put("billed-at", START - 30_000);
+    await instance.alarm();
+    storage.kv.put("billed-at", START - 60 * 60_000);
+    await instance.alarm();
+    expect(charged).toEqual([
+      { person: "trial:trl_a", spend: { service: "box", provider: "cloudflare", units: 30, micros: 954 } },
+      { person: "trial:trl_a", spend: { service: "box", provider: "cloudflare", units: 600, micros: 19_080 } },
+    ]);
   }));
 
   it("keeps the owner's box running", () => timed(async () => {

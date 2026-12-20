@@ -15,7 +15,7 @@ export type UsageKind = typeof USAGE_KINDS[number];
 export const SPEND_PROVIDERS = ["elevenlabs", "cloudflare", "xai", "anthropic"] as const;
 export type SpendProvider = typeof SPEND_PROVIDERS[number];
 
-export const SPEND_SERVICES = ["dictation", "voice", "chat", "typing", "decisions"] as const;
+export const SPEND_SERVICES = ["dictation", "voice", "chat", "typing", "decisions", "box"] as const;
 export type SpendService = typeof SPEND_SERVICES[number];
 
 export const INSTALL_TIERS = ["trial", "home", "plan", "owner"] as const;
