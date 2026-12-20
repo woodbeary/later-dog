@@ -1,6 +1,6 @@
 import { BOX_PROFILES } from "./box-machine";
 import { profileKey } from "./box-routes";
-import { copyInParts } from "./box-store";
+import { copyHome, homeFacts, removeHome } from "./box-changes";
 
 export const KEEP_DAYS = 7;
 export const ROUND_LIMIT_MS = 10 * 60_000;
@@ -119,20 +119,21 @@ export function olderThanKept(keys: string[], keep = KEEP_DAYS): string[] {
 
 export async function keepDailyCopy(bucket: R2Bucket, person: string, dog: string, now: Date, keep?: string): Promise<string | undefined> {
   const key = profileKey(person, dog);
-  const head = await bucket.head(key);
-  if (!head) return undefined;
-  const day = (head.customMetadata?.savedAt ?? head.uploaded.toISOString()).slice(0, 10);
+  const facts = await homeFacts(bucket, key);
+  if (!facts) return undefined;
+  const day = facts.savedAt.slice(0, 10);
   if (day === now.toISOString().slice(0, 10)) return undefined;
   const daily = dailyKey(person, dog, day);
   if (await bucket.head(daily)) return undefined;
-  await copyInParts(bucket, key, daily, head.customMetadata ?? {});
+  await copyHome(bucket, key, daily);
   const listed = await bucket.list({ prefix: dailyPrefix(person, dog) });
-  for (const stale of olderThanKept(listed.objects.map((object) => object.key))) if (stale !== keep) await bucket.delete(stale);
+  for (const stale of olderThanKept(listed.objects.map((object) => object.key))) if (stale !== keep) await removeHome(bucket, stale);
   return daily;
 }
 
-export function savedLine(dog: string, bytes: number, ms: number, why: string): string {
-  return `laterdog computers: [box] saved ${dog} (${why}): ${bytes} bytes in ${ms} ms`;
+export function savedLine(dog: string, bytes: number, ms: number, why: string, changesBytes?: number): string {
+  const what = changesBytes === undefined ? `${bytes} bytes` : `${changesBytes} bytes of changes over its whole copy of ${bytes} bytes`;
+  return `laterdog computers: [box] saved ${dog} (${why}): ${what} in ${ms} ms`;
 }
 
 export function notSavedLine(dog: string, why: string, cause: string): string {

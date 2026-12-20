@@ -1,6 +1,8 @@
 import { BOX_PROFILES } from "./box-machine";
 
 export const SAVE_RUNS = "/var/tmp/laterdog-box-save";
+export const SAVE_LISTS = "/var/lib/laterdog-box-save";
+export const NO_LIST = "the box holds no list of this dog's last whole copy";
 export const PACK_LIMIT_MS = 12 * 60_000;
 export const PACK_EXIT_MS = 30_000;
 export const PACK_COMPRESSION = "gzip -1";
@@ -13,9 +15,10 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const FILES_CHANGED_WHILE_READ = 1;
 const KEPT_REASON = 100;
 
-export interface PackPlaces { profiles: string; runs: string }
+export interface PackPlaces { profiles: string; runs: string; lists: string }
 
-const BOX_PLACES: PackPlaces = { profiles: BOX_PROFILES, runs: SAVE_RUNS };
+const BOX_PLACES: PackPlaces = { profiles: BOX_PROFILES, runs: SAVE_RUNS, lists: SAVE_LISTS };
+const LISTED = "--no-check-device";
 
 export const packProgram = (dog: string, places: PackPlaces = BOX_PLACES): string => `${places.runs}/${dog}/pack.sh`;
 
@@ -34,27 +37,65 @@ export function clearPackScript(places: PackPlaces = BOX_PLACES): string {
   return ["set -u", ...clearLines(places.runs), "echo cleared"].join("\n");
 }
 
-export function beginPackScript(dog: string, places: PackPlaces = BOX_PLACES): string {
-  if (!DOG_ID.test(dog)) return "echo refused";
+function wholeLines(lists: string): string[] {
+  return [
+    "listed=()",
+    `if tar --version 2>/dev/null | grep -q 'GNU tar' && mkdir -p '${lists}' && rm -f '${lists}/next.snar'; then listed=(--listed-incremental='${lists}/next.snar' ${LISTED}); fi`,
+  ];
+}
+
+function changesLines(lists: string, run: string): string[] {
+  return [`cp -f '${lists}/base.snar' '${run}/work.snar' || { : > '${run}/pipe'; wait; echo 2 > '${run}/rc'; exit 0; }`, `listed=(--listed-incremental='${run}/work.snar' ${LISTED})`];
+}
+
+export function beginPackScript(dog: string, places: PackPlaces = BOX_PLACES, over?: string): string {
+  if (!DOG_ID.test(dog) || (over !== undefined && !SHA256.test(over))) return "echo refused";
   const run = `${places.runs}/${dog}`;
+  const lists = `${places.lists}/${dog}`;
   const excludes = PACK_EXCLUDES.map((pattern) => `--exclude='${pattern}'`).join(" ");
   return [
     "set -u",
     ...clearLines(places.runs),
     `[ -d '${places.profiles}/${dog}' ] || { echo missing; exit 0; }`,
+    ...(over ? [`[ -f '${lists}/base.snar' ] && [ "$(cat '${lists}/over' 2>/dev/null)" = '${over}' ] || { echo nolist; exit 0; }`] : []),
     "umask 077",
     `mkdir -p '${run}' && mkfifo '${run}/pipe' || { echo refused; exit 0; }`,
     `cat > '${run}/pack.sh' <<'LATERDOG_PACK' || { echo refused; exit 0; }`,
     `echo $$ > '${run}/pid'`,
+    "umask 077",
     "sum=$(command -v sha256sum || echo 'shasum -a 256')",
     `$sum < '${run}/pipe' | cut -d' ' -f1 > '${run}/sum' &`,
-    `tar -cf - --use-compress-program='${PACK_COMPRESSION}' ${excludes} -C '${places.profiles}' '${dog}' 2> '${run}/err' | tee '${run}/pipe'`,
+    ...(over ? changesLines(lists, run) : wholeLines(lists)),
+    `tar -cf - "\${listed[@]}" --use-compress-program='${PACK_COMPRESSION}' ${excludes} -C '${places.profiles}' '${dog}' 2> '${run}/err' | tee '${run}/pipe'`,
     "rc=${PIPESTATUS[0]}",
     "wait",
     `echo "$rc" > '${run}/rc'`,
     "LATERDOG_PACK",
     "echo started",
   ].join("\n");
+}
+
+export const LIST_EARLIER_S = 2;
+
+export function adoptListScript(dog: string, whole: string, places: PackPlaces = BOX_PLACES): string {
+  if (!DOG_ID.test(dog) || !SHA256.test(whole)) return "echo none";
+  const lists = `${places.lists}/${dog}`;
+  return [
+    `lists='${lists}'`,
+    `none() { rm -rf "$lists"; echo none; exit 0; }`,
+    `[ -f "$lists/next.snar" ] || none`,
+    `head -n 1 "$lists/next.snar" | grep -Eq '^GNU tar-[0-9.]+-2$' || none`,
+    `IFS= read -r -d '' at < <(tail -n +2 "$lists/next.snar") || none`,
+    `case "$at" in ''|*[!0-9]*) none ;; esac`,
+    `{ head -n 1 "$lists/next.snar"; tail -n +2 "$lists/next.snar" | { IFS= read -r -d '' was; printf '%s\\0' "$((was - ${LIST_EARLIER_S}))"; cat; }; } > "$lists/early.snar" || none`,
+    `rm -f "$lists/next.snar"`,
+    `mv -f "$lists/early.snar" "$lists/base.snar" && printf '%s' '${whole}' > "$lists/over" || none`,
+    "echo adopted",
+  ].join("\n");
+}
+
+export function dropListScript(dog: string, places: PackPlaces = BOX_PLACES): string {
+  return DOG_ID.test(dog) ? `rm -rf '${places.lists}/${dog}'; echo dropped` : "echo refused";
 }
 
 export function packStateScript(dog: string, places: PackPlaces = BOX_PLACES): string {
@@ -152,11 +193,12 @@ async function inParts(stream: ReadableStream<Uint8Array>, sink: PartSink, partB
   }
 }
 
-export async function packInParts(box: PackBox, dog: string, sink: PartSink, times: PackTimes = {}, places: PackPlaces = BOX_PLACES): Promise<Packed | string> {
+export async function packInParts(box: PackBox, dog: string, sink: PartSink, times: PackTimes = {}, places: PackPlaces = BOX_PLACES, over?: string): Promise<Packed | string> {
   const limitMs = times.limitMs ?? PACK_LIMIT_MS;
   const now = times.now ?? Date.now;
-  const begun = (await box.sh(beginPackScript(dog, places)))?.trim();
+  const begun = (await box.sh(beginPackScript(dog, places, over)))?.trim();
   if (begun === "missing") return "this dog has no home on the box";
+  if (begun === "nolist") return NO_LIST;
   if (begun !== "started") return `the box did not start the pack${begun ? ` (${begun.slice(-KEPT_REASON)})` : ""}`;
   const failed = (reason: string): string => `this dog's home could not be packed: ${reason}`;
   try {
