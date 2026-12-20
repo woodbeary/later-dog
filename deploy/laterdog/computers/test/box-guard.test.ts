@@ -569,7 +569,7 @@ describe("the personal box makes room on a full disk", () => {
     container.reply = (cmd) => {
       const script = cmd[2] ?? "";
       if (script.includes("df -B1")) return { stdout: `0.5 1/100 1\n4\n/dev/root ${19 * GB} ${usedGb * GB} ${(19 - usedGb) * GB} 50% /\n90\n` };
-      if (script.includes("LATERDOG_SPACE")) {
+      if (cmd[0] === "python3" && (cmd[3] ?? "").includes("FIDEDUPERANGE")) {
         usedGb = 7;
         return {
           stdout: [
@@ -594,5 +594,40 @@ describe("the personal box makes room on a full disk", () => {
     expect(said.filter((line) => line.includes("made room"))).toEqual([
       "laterdog computers: [box] made room: cleared 2.0 GB of caches and temp files and deduplicated 7.0 GB across 48 files; the box's disk now holds 7.0 of 19.0 GB",
     ]);
+  }));
+
+  it("resumes deduplication after 5 minutes instead of waiting 30 minutes when a pass hits the time budget", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    let usedGb = 16;
+    let passes = 0;
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script.includes("df -B1")) return { stdout: `0.5 1/100 1\n4\n/dev/root ${19 * GB} ${usedGb * GB} ${(19 - usedGb) * GB} 50% /\n90\n` };
+      if (cmd[0] === "python3" && (cmd[3] ?? "").includes("FIDEDUPERANGE")) {
+        passes += 1;
+        usedGb = passes === 1 ? 13 : 8;
+        return {
+          stdout: [
+            "caches_bytes=0",
+            "tmp_bytes=0",
+            `dedup_bytes=${(passes === 1 ? 3 : 5) * GB}`,
+            `dedup_files=${passes === 1 ? 40 : 120}`,
+            `dedup_status=${passes === 1 ? "budget" : "ok"}`,
+            `used_before=${(passes === 1 ? 16 : 13) * GB}`,
+            `used_after=${usedGb * GB}`,
+            `total_bytes=${19 * GB}`,
+          ].join("\n") + "\n",
+        };
+      }
+      return undefined;
+    };
+    running(instance, { "dog-a": START - 60_000 });
+    vi.setSystemTime(START + 6 * 60_000);
+    await instance.alarm();
+    expect(passes).toBe(1);
+    vi.setSystemTime(START + 11 * 60_000 + 1_000);
+    await instance.alarm();
+    expect(passes).toBe(2);
   }));
 });
