@@ -1,0 +1,159 @@
+import { describe, expect, it, vi } from "vitest";
+import { BOX_INSTANCE, PersonalBox } from "../src/box";
+import { OWNER_BOX, SLEEP_AFTER_MS, SLEEP_RETRY_MS, maySleep, type SleepFacts } from "../src/box-sleep";
+import { FakeContainer, fakeState } from "./fakes";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+}));
+
+const START = Date.parse("2026-12-20T12:00:00Z");
+const GB = 1024 ** 3;
+
+describe("when a box may sleep", () => {
+  const idle: SleepFacts = { person: "trial:trl_a", desktops: 0, streams: 0, keeping: false, askedAt: START - SLEEP_AFTER_MS, triedAt: 0, now: START, load1: 0.05 };
+
+  it("sleeps a customer's box after two hours with no request, desktop, stream or load", () => {
+    expect(maySleep(idle)).toBe(true);
+  });
+
+  it("never sleeps the owner's box", () => {
+    expect(maySleep({ ...idle, person: OWNER_BOX })).toBe(false);
+  });
+
+  it("stays awake while anything is going on or was asked for recently", () => {
+    expect(maySleep({ ...idle, desktops: 1 })).toBe(false);
+    expect(maySleep({ ...idle, streams: 1 })).toBe(false);
+    expect(maySleep({ ...idle, keeping: true })).toBe(false);
+    expect(maySleep({ ...idle, askedAt: START - SLEEP_AFTER_MS + 1 })).toBe(false);
+    expect(maySleep({ ...idle, load1: 0.6 })).toBe(false);
+    const { load1: _unread, ...unknownLoad } = idle;
+    expect(maySleep(unknownLoad)).toBe(false);
+  });
+
+  it("waits before trying again after a try that stayed awake", () => {
+    expect(maySleep({ ...idle, triedAt: START - SLEEP_RETRY_MS + 1 })).toBe(false);
+    expect(maySleep({ ...idle, triedAt: START - SLEEP_RETRY_MS })).toBe(true);
+  });
+});
+
+class Agent {
+  constructor(private readonly desktops: string[] = []) {}
+  readonly fetch = async (input: string): Promise<Response> => {
+    const path = new URL(input).pathname;
+    if (path === "/status") return Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: this.desktops.map((dog) => ({ dog })) });
+    if (path === "/profiles") return Response.json({ profiles: [{ dog: "dog-a" }, { dog: "dog-b" }] });
+    return Response.json({ error: { code: "not_found" } }, { status: 404 });
+  };
+}
+
+function quietBox(options: { person: string; load?: number; working?: string[]; desktops?: string[] }) {
+  const container = new FakeContainer();
+  container.running = true;
+  container.agent = new Agent(options.desktops);
+  const uids: Record<string, number> = {};
+  container.reply = (cmd) => {
+    const script = cmd[2] ?? "";
+    if (script.includes("df -B1")) return { stdout: `${options.load ?? 0.02} 0.1 0.1 1/100 1\n4\n/dev/root ${19 * GB} ${4 * GB} ${15 * GB} 20% /\n90\n` };
+    const uid = /pgrep -U (\d+)/.exec(script)?.[1];
+    if (uid) return { stdout: Object.entries(uids).some(([dog, id]) => String(id) === uid && options.working?.includes(dog)) ? "working\n" : "idle\n" };
+    if (/-newermt/.test(script)) return { stdout: "" };
+    return undefined;
+  };
+  const env = { BOX_STATE: { get: async () => null, head: async () => null, put: async () => undefined } } as unknown as Env;
+  const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
+  const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
+  storage.kv.put("box", { person: options.person, generation: 3, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });
+  storage.kv.put("dog-users", { next: 2003, dogs: { "dog-a": 2001, "dog-b": 2002 } });
+  Object.assign(uids, { "dog-a": 2001, "dog-b": 2002 });
+  storage.kv.put("asked-at", START - SLEEP_AFTER_MS - 60_000);
+  storage.kv.put("saved-at", START + 24 * 60 * 60_000);
+  storage.kv.put("room-checked-at", START + 24 * 60 * 60_000);
+  storage.kv.put("reaped-at", START + 24 * 60 * 60_000);
+  return { container, instance, storage };
+}
+
+const timed = async (run: (said: string[]) => Promise<void>) => {
+  vi.useFakeTimers({ now: START, toFake: ["Date"] });
+  const said: string[] = [];
+  vi.spyOn(console, "log").mockImplementation((line: string) => { said.push(line); });
+  vi.spyOn(console, "error").mockImplementation((line: string) => { said.push(line); });
+  try {
+    await run(said);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+};
+
+describe("a customer's idle box goes to sleep", () => {
+  it("saves its dogs, stops, and says so; the next request starts it on a new generation", () => timed(async (said) => {
+    const { container, instance } = quietBox({ person: "trial:trl_a" });
+    await instance.alarm();
+    expect(container.running).toBe(false);
+    expect(said.filter((line) => line.includes("went to sleep"))).toEqual([
+      "laterdog computers: [box] generation 3 went to sleep after 121 min with no request, desktop or running work; saved the 0 of 2 dogs with changes (2 had none), and the next request starts it again",
+    ]);
+    expect(await instance.ensure("trial:trl_a")).toEqual({ started: true, generation: 4 });
+    expect(container.running).toBe(true);
+    expect(said.some((line) => line.includes("found") && line.includes("stopped"))).toBe(false);
+  }));
+
+  it("a request that comes while the box is stopping waits for the stop and starts it again", () => timed(async () => {
+    const { container, instance } = quietBox({ person: "trial:trl_a" });
+    const destroy = container.destroy.bind(container);
+    let asked: Promise<{ started: boolean; generation: number }> | undefined;
+    container.destroy = async () => {
+      asked = instance.ensure("trial:trl_a");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await destroy();
+    };
+    await instance.alarm();
+    expect(await asked).toEqual({ started: true, generation: 4 });
+    expect(container.running).toBe(true);
+  }));
+
+  it("keeps the owner's box running", () => timed(async () => {
+    const { container, instance } = quietBox({ person: OWNER_BOX });
+    await instance.alarm();
+    expect(container.running).toBe(true);
+  }));
+
+  it("stays awake while a dog has programs running, says which, and looks again later", () => timed(async (said) => {
+    const { container, instance } = quietBox({ person: "trial:trl_a", working: ["dog-b"] });
+    await instance.alarm();
+    expect(container.running).toBe(true);
+    expect(said.filter((line) => line.includes("stays awake"))).toEqual([
+      "laterdog computers: [box] generation 3 stays awake: 1 dog has programs running (dog-b); it looks again after 30 min",
+    ]);
+    await instance.alarm();
+    expect(said.filter((line) => line.includes("stays awake"))).toHaveLength(1);
+  }));
+
+  it("stays awake while a desktop is open or the machine is busy", () => timed(async () => {
+    const open = quietBox({ person: "trial:trl_a", desktops: ["dog-a"] });
+    await open.instance.alarm();
+    expect(open.container.running).toBe(true);
+    const busy = quietBox({ person: "trial:trl_a", load: 1.4 });
+    await busy.instance.alarm();
+    expect(busy.container.running).toBe(true);
+  }));
+
+  it("stays awake when it was asked for within two hours", () => timed(async () => {
+    const { container, instance, storage } = quietBox({ person: "trial:trl_a" });
+    storage.kv.put("asked-at", START - 60_000);
+    await instance.alarm();
+    expect(container.running).toBe(true);
+  }));
+});
