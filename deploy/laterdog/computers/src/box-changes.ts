@@ -7,7 +7,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const HOME_KEY = /^box\/([^/]+)\/(?!changes\/)(.+)\.tgz$/;
 const HOME_PREFIX = /^box\/([^/]+)\/(?!changes\/)(.*)$/;
 
-function besidePrefix(key: string): string {
+export function besidePrefix(key: string): string {
   const found = HOME_KEY.exec(key);
   if (!found) throw new Error(`no place for changes beside ${key}`);
   return `box/${found[1]}/changes/${found[2]}.`;

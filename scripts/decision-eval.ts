@@ -59,6 +59,6 @@ else if (command === "score") score();
 else if (command === "rules") rules();
 else if (command === "probes") await probes();
 else {
-  console.error("Usage: decision-eval.ts plan [--out FILE] [--models clef,clef-flash] | score --responses FILE[,FILE] [--out FILE] [--markdown FILE] | rules [--repeats N] [--markdown FILE] | probes --responses FILE[,FILE] [--markdown FILE]");
+  console.error("Usage: decision-eval.ts plan [--out FILE] [--models clef,clef-flash,clef-2] | score --responses FILE[,FILE] [--out FILE] [--markdown FILE] | rules [--repeats N] [--markdown FILE] | probes --responses FILE[,FILE] [--markdown FILE]");
   process.exitCode = 2;
 }

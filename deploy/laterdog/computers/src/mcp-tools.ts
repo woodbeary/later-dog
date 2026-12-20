@@ -7,7 +7,7 @@ export const COMPUTER_SIZES = ["small", "standard", "large", "xlarge"] as const;
 export const CLICK_BUTTONS = ["left", "middle", "right"] as const;
 export const SCROLL_DIRECTIONS = ["up", "down", "left", "right"] as const;
 export const ACTIONS = ["click", "double_click", "type", "key", "scroll", "drag"] as const;
-export const DECIDE_TOOL_MODELS = ["clef", "clef-flash"] as const;
+export const DECIDE_TOOL_MODELS = ["clef", "clef-flash", "clef-2"] as const;
 
 export const SCREEN_MAX = 10_000;
 export const TYPE_MAX_CHARS = 1000;
@@ -248,7 +248,7 @@ export const TOOLS: readonly McpToolDefinition[] = [
           description: "Up to four JPEG, PNG or WebP images as base64 data URLs, each under 190,000 characters.",
         },
         computer_id: { ...computerId, description: "Optional. Adds a fresh screenshot of this computer as the last image. It counts toward the four." },
-        model: { type: "string", enum: DECIDE_TOOL_MODELS, description: "clef is the default; clef-flash is faster and less careful." },
+        model: { type: "string", enum: DECIDE_TOOL_MODELS, description: "clef-2 is the default; clef is the older model at the same price; clef-flash is cheaper and less careful." },
       },
       required: ["state", "questions"],
       additionalProperties: false,

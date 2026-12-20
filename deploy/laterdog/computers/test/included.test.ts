@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { CLEF_MODEL, KEY_CHECK_QUESTION, KEY_CHECK_STATE, ROOM_ROUTING_INSTRUCTIONS } from "../src/decide";
+import { DECIDE_DEFAULT_MODEL, KEY_CHECK_QUESTION, KEY_CHECK_STATE, ROOM_ROUTING_INSTRUCTIONS } from "../src/decide";
 import { DAY } from "../src/trial";
 import { INCLUDED_VOICES, VOICE_MODEL, audioBytes } from "../src/voice";
 import { ORIGIN, apiRequest, body, givePlan, siteverify, startTrial, trialKey, world, viaGateway } from "./fakes";
@@ -38,10 +38,10 @@ const routing = (criteria: Record<string, string> = { rex: "Rex", scout: "Scout"
 });
 const SIGNATURES = { png: "\x89PNG\r\n\x1a\n", jpeg: "\xff\xd8\xff\xe0", webp: "RIFF\0\0\0\0WEBPVP8 " } as const;
 const dataUrl = (type: keyof typeof SIGNATURES, tail = "pixels") => `data:image/${type};base64,${btoa(SIGNATURES[type] + tail)}`;
-const clefAnswer = { model: "clef", answers: { answer: { type: "choice", choice: "rex", probabilities: { rex: 0.98, scout: 0.01, __everyone__: 0.01 } } }, usage: { input_tokens: 297 } };
+const clefAnswer = { model: "clef-2", answers: { answer: { type: "choice", choice: "rex", probabilities: { rex: 0.98, scout: 0.01, __everyone__: 0.01 } } }, usage: { input_tokens: 297 } };
 
 async function included(vars: Record<string, string> = {}, elevenLabs: "ok" | "down" = "ok") {
-  const run = vi.fn(async (model: string) => (model === CLEF_MODEL ? clefAnswer : new Response("ID3-mp3-bytes").body));
+  const run = vi.fn(async (model: string) => (model === DECIDE_DEFAULT_MODEL ? clefAnswer : new Response("ID3-mp3-bytes").body));
   const gatewayRun = vi.fn(async () => elevenLabs === "down"
     ? new Response("{\"detail\":{\"status\":\"quota_exceeded\"}}", { status: 401 })
     : new Response("mp3-from-elevenlabs", { headers: { "content-type": "audio/mpeg" } }));
@@ -78,7 +78,7 @@ describe("included decisions", () => {
     const response = await w.fetch(apiRequest("POST", "/v1/systemone", key, { body: routing() }));
     expect(response.status).toBe(200);
     expect(await body(response)).toEqual(clefAnswer);
-    expect(run).toHaveBeenCalledWith(CLEF_MODEL, { model: "clef", state: roomState, questions: routing().questions }, await viaGateway(key));
+    expect(run).toHaveBeenCalledWith(DECIDE_DEFAULT_MODEL, { model: "clef-2", state: roomState, questions: routing().questions }, await viaGateway(key));
     const check = await w.fetch(apiRequest("POST", "/v1/systemone", key, {
       body: { state: KEY_CHECK_STATE, model: "jev-latest", questions: { answer: { type: "noul", instructions: KEY_CHECK_QUESTION } } },
     }));
@@ -101,7 +101,7 @@ describe("included decisions", () => {
   it("passes up to four images and a chosen Clef model on to the model", async () => {
     const { w, run, key } = await included();
     const photos = [dataUrl("png"), dataUrl("jpeg"), dataUrl("webp")];
-    for (const [selector, id] of [["clef-flash", "@cf/cloudflare/clef-flash"], ["clef-omni", "@cf/cloudflare/clef-omni"], ["clef", CLEF_MODEL]] as const) {
+    for (const [selector, id] of [["clef-flash", "@cf/cloudflare/clef-flash"], ["clef-omni", "@cf/cloudflare/clef-omni"], ["clef", "@cf/cloudflare/clef"], ["clef-2", DECIDE_DEFAULT_MODEL]] as const) {
       run.mockClear();
       const response = await w.fetch(apiRequest("POST", "/v1/systemone", key, { body: { ...routing(), model: selector, images: photos } }));
       expect(response.status).toBe(200);
@@ -109,7 +109,7 @@ describe("included decisions", () => {
     }
     run.mockClear();
     expect((await w.fetch(apiRequest("POST", "/v1/systemone", key, { body: { ...routing(), model: "gpt-9" } }))).status).toBe(200);
-    expect(run).toHaveBeenCalledWith(CLEF_MODEL, { model: "clef", state: roomState, questions: routing().questions }, await viaGateway(key));
+    expect(run).toHaveBeenCalledWith(DECIDE_DEFAULT_MODEL, { model: "clef-2", state: roomState, questions: routing().questions }, await viaGateway(key));
   });
 
   it("refuses unusable images before any model is called", async () => {
