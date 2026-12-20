@@ -696,7 +696,7 @@ Measured).
 Trial, home and plan keys (`ldt_…`) may use later.dog's included AI, voice, dictation and decisions. Each has a daily
 allowance per key and one for all keys together, reset at midnight UTC and kept in `TrialRegistry`.
 
-- Chat (`POST /v1/ai/chat/completions`): DeepSeek V4.1 Flash on Workers AI (`@cf/deepseek-ai/deepseek-v4.1-flash-1017`, `TRIAL_AI_WORKERS_MODEL`) first, xAI Grok when it does not answer. Cloudflare retired the earlier model, the Workers AI model K2.6, on 2026-11-20. A free
+- Chat (`POST /v1/ai/chat/completions`): DeepSeek V4.1 Flash on Workers AI (`@cf/deepseek-ai/deepseek-v4.1-flash-1214`, `TRIAL_AI_WORKERS_MODEL`) first, xAI Grok when it does not answer. Cloudflare retired `@cf/deepseek-ai/deepseek-v4.1-flash-1017` on 2026-12-28 and the earlier Workers AI model K2.6 on 2026-11-20. A free
   trial key gets 300,000 tokens a day, a home or plan key 1,500,000, and all keys together 100,000,000. Before calling a
   model the Worker reserves the request's estimate: its JSON size divided by 3 (an inline image counts as 2,000 tokens,
   not its base64 text) plus `max_tokens`. When the answer's usage arrives it keeps only what was used, or the whole

@@ -9,6 +9,7 @@ import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { DISK_REPORT_SCRIPT, diskReportLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceScript, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
@@ -32,6 +33,7 @@ const PUT_OFF_AT = "restart-put-off-at";
 const SEEN_RUNNING = "seen-running-at";
 const REAPED_AT = "reaped-at";
 const ROOM_CHECKED_AT = "room-checked-at";
+const RECLAIMED_AT = "reclaimed-at";
 const NO_ROOM_NOTED_AT = "no-room-noted-at";
 const ASKED_AT = "asked-at";
 const SLEPT_AT = "slept-at";
@@ -467,11 +469,29 @@ export class PersonalBox extends DurableObject<Env> {
     return went;
   }
 
+  private async reclaimSpace(options: ReclaimOptions = {}): Promise<ReclaimReport | undefined> {
+    const out = await this.root(reclaimSpaceScript(options), RECLAIM_TIMEOUT_MS);
+    return out !== undefined && out.includes("dedup_status=") ? readReclaim(out) : undefined;
+  }
+
   private async makeRoom(open: string[]): Promise<void> {
-    const disk = await this.usage();
-    const total = disk.diskTotalBytes ?? 0;
+    let disk = await this.usage();
+    let total = disk.diskTotalBytes ?? 0;
     let held = disk.diskUsedBytes ?? 0;
     if (!total || held / total < MAKE_ROOM_AT) return;
+    if (Date.now() - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= RECLAIM_EVERY_MS) {
+      this.ctx.storage.kv.put(RECLAIMED_AT, Date.now());
+      const report = await this.reclaimSpace();
+      if (report) {
+        const dropped = report.usedBefore !== undefined && report.usedAfter !== undefined && report.usedAfter < report.usedBefore;
+        if (reclaimedTotal(report) > 0 || dropped) await this.note("made-room", undefined, reclaimedSpaceLine(report));
+        const after = await this.usage();
+        disk = after.diskTotalBytes ? after : { ...disk, ...(report.usedAfter === undefined ? {} : { diskUsedBytes: report.usedAfter }), ...(report.totalBytes === undefined ? {} : { diskTotalBytes: report.totalBytes }) };
+        total = disk.diskTotalBytes ?? total;
+        held = disk.diskUsedBytes ?? held;
+        if (total && held / total < ROOM_ENOUGH_AT) return;
+      }
+    }
     const present = await this.presentDogs();
     if (!present) return;
     const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
@@ -533,12 +553,21 @@ export class PersonalBox extends DurableObject<Env> {
     const changes = await changesOver(this.env.BOX_STATE, profileKey(this.person(), dog), sha256);
     const changed = changes ? await this.env.BOX_STATE.get(changes.key) : null;
     const copy = { dog, savedAt: (changed && changes?.savedAt) || (saved.customMetadata?.savedAt ?? saved.uploaded.toISOString()), bytes: saved.size + (changed?.size ?? 0) };
+    const beforeDisk = await this.usage();
+    if (beforeDisk.diskTotalBytes && beforeDisk.diskUsedBytes !== undefined && beforeDisk.diskUsedBytes / beforeDisk.diskTotalBytes >= MAKE_ROOM_AT) {
+      const open = (await this.status())?.desktops.map((desktop) => desktop.dog) ?? [];
+      await this.makeRoom(open).catch(() => undefined);
+    }
     const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256, undefined, undefined, changed && changes ? { copy: changed.body, sha256: changes.sha256 } : undefined);
     const restored = went === true;
     if (restored) {
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: Date.now() });
       await this.root(dropListScript(dog));
+      if (copy.bytes >= POST_RESTORE_DEDUP_MIN_BYTES) {
+        const deduped = await this.reclaimSpace({ cleanCaches: false, cleanTmp: false, dedupBudgetS: POST_RESTORE_DEDUP_BUDGET_S }).catch(() => undefined);
+        if (deduped && deduped.dedupBytes > 0) await this.note("made-room", dog, reclaimedSpaceLine(deduped));
+      }
     }
     await this.note(restored ? "restored" : "not-restored", dog, restoredLine(dog, copy, restored ? "restored" : `could not restore (${went})`), !restored);
     return restored ? "restored" : "refused";

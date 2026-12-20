@@ -1,0 +1,584 @@
+import { BOX_PROFILES, PLACES } from "./box-machine";
+
+export const RECLAIM_EVERY_MS = 30 * 60_000;
+export const RECLAIM_TIMEOUT_MS = 90_000;
+export const POST_RESTORE_DEDUP_MIN_BYTES = 50 * 1024 * 1024;
+export const DEDUP_MIN_BYTES = 128 * 1024;
+export const DEDUP_BUDGET_S = 45;
+export const POST_RESTORE_DEDUP_BUDGET_S = 20;
+export const TMP_MAX_AGE_S = 3600;
+export const FRESH_SKIP_S = 60;
+
+export const CACHE_PACK_EXCLUDES = [
+  "home/.npm/_cacache",
+  "home/.npm/_logs",
+  "home/.local/share/pnpm/store",
+  "home/.pnpm-store",
+  "home/.cargo/registry/cache",
+  "home/.cargo/registry/src",
+  "home/.cargo/git/checkouts",
+  "home/.rustup/downloads",
+  "home/.rustup/tmp",
+  "home/.cache/pip",
+  "home/.cache/uv",
+  "home/.cache/yarn",
+  "home/.cache/go-build",
+  "home/.cache/node",
+  "home/.cache/ms-playwright-temp",
+  "home/.cache/bazel",
+  "home/.cache/turbo",
+  "home/.cache/typescript",
+  "home/.cache/chromium",
+  "home/.cache/fontconfig",
+  "home/.cache/mesa_shader_cache",
+  ".next/cache",
+  ".turbo/cache",
+  "node_modules/.cache",
+  "DawnGraphiteCache",
+  "DawnWebGPUCache",
+  "Service Worker/CacheStorage",
+  "Service Worker/ScriptCache",
+  "Crashpad",
+] as const;
+
+export interface ReclaimOptions {
+  profiles?: string;
+  places?: string;
+  aptCache?: string;
+  cleanCaches?: boolean;
+  cleanTmp?: boolean;
+  dedupBudgetS?: number;
+  minDedupBytes?: number;
+  tmpMaxAgeS?: number;
+  freshSkipS?: number;
+}
+
+export type DedupStatus = "ok" | "budget" | "unsupported" | "skipped" | "unknown";
+
+export interface ReclaimReport {
+  cachesBytes: number;
+  tmpBytes: number;
+  dedupBytes: number;
+  dedupFiles: number;
+  dedupStatus: DedupStatus;
+  usedBefore?: number;
+  usedAfter?: number;
+  totalBytes?: number;
+}
+
+const SAFE_PATH = /^\/[A-Za-z0-9_./-]{1,200}$/;
+
+function safePath(value: string, label: string): string {
+  if (!SAFE_PATH.test(value) || value.includes("..")) throw new Error(`Invalid ${label} path.`);
+  return value;
+}
+
+const PYTHON_RECLAIM = `import errno, fcntl, hashlib, os, re, struct, sys, time
+
+profiles, places, apt_cache = sys.argv[1], sys.argv[2], sys.argv[3]
+clean_caches = sys.argv[4] == "1"
+clean_tmp = sys.argv[5] == "1"
+dedup_budget = float(sys.argv[6])
+min_dedup = int(sys.argv[7])
+tmp_max_age = float(sys.argv[8])
+fresh_skip = float(sys.argv[9])
+
+DOG = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+HOME_CACHES = (
+    ".npm/_cacache",
+    ".npm/_logs",
+    ".local/share/pnpm/store",
+    ".pnpm-store",
+    ".cargo/registry/cache",
+    ".cargo/registry/src",
+    ".cargo/git/checkouts",
+    ".rustup/downloads",
+    ".rustup/tmp",
+    ".cache/pip",
+    ".cache/uv",
+    ".cache/yarn",
+    ".cache/go-build",
+    ".cache/node",
+    ".cache/ms-playwright-temp",
+    ".cache/bazel",
+    ".cache/turbo",
+    ".cache/typescript",
+    ".cache/chromium",
+    ".cache/fontconfig",
+    ".cache/mesa_shader_cache",
+    ".cache/laterdog-apt",
+)
+BROWSER_CACHE_NAMES = {
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "GrShaderCache",
+    "ShaderCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "Crashpad",
+    "OptGuideOnDeviceModel",
+    "CacheStorage",
+    "ScriptCache",
+}
+FIDEDUPERANGE = 0xC0189436
+FS_IOC_FIEMAP = 0xC020660B
+DEDUP_CHUNK = 16 * 1024 * 1024
+BLOCK = 4096
+
+def disk_stat(root):
+    try:
+        st = os.statvfs(root)
+        total = st.f_frsize * st.f_blocks
+        used = st.f_frsize * max(0, st.f_blocks - st.f_bfree)
+        return used, total
+    except OSError:
+        return None, None
+
+def safe_lstat(path):
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+def rm_stale_tree(root, cutoff, remove_root=True):
+    st = safe_lstat(root)
+    if st is None or os.path.islink(root):
+        return 0
+    if not os.path.isdir(root):
+        if st.st_mtime <= cutoff:
+            try:
+                os.unlink(root)
+                return st.st_size
+            except OSError:
+                return 0
+        return 0
+    freed = 0
+    for cur, dirs, files in os.walk(root, topdown=False, followlinks=False):
+        for name in files:
+            p = os.path.join(cur, name)
+            fst = safe_lstat(p)
+            if fst is None:
+                continue
+            if os.path.islink(p):
+                if fst.st_mtime <= cutoff:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                continue
+            if fst.st_mtime <= cutoff:
+                try:
+                    os.unlink(p)
+                    freed += fst.st_size
+                except OSError:
+                    pass
+        for name in dirs:
+            p = os.path.join(cur, name)
+            if os.path.islink(p):
+                continue
+            try:
+                os.rmdir(p)
+            except OSError:
+                pass
+    if remove_root:
+        try:
+            os.rmdir(root)
+        except OSError:
+            pass
+    return freed
+
+def clean_browser_caches(base, cutoff, max_depth=3):
+    if not os.path.isdir(base) or os.path.islink(base):
+        return 0
+    freed = 0
+    stack = [(base, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            if entry.name in BROWSER_CACHE_NAMES:
+                freed += rm_stale_tree(entry.path, cutoff, remove_root=False)
+            elif depth < max_depth:
+                stack.append((entry.path, depth + 1))
+    return freed
+
+def clean_project_caches(home, cutoff, max_depth=4):
+    if not os.path.isdir(home) or os.path.islink(home):
+        return 0
+    freed = 0
+    stack = [(home, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            name = entry.name
+            if name == ".git":
+                continue
+            if name in (".next", ".turbo", "node_modules"):
+                target = os.path.join(entry.path, ".cache" if name == "node_modules" else "cache")
+                if os.path.isdir(target) and not os.path.islink(target):
+                    freed += rm_stale_tree(target, cutoff, remove_root=True)
+                continue
+            if depth < max_depth:
+                stack.append((entry.path, depth + 1))
+    return freed
+
+def first_extent(fd):
+    if sys.platform != "linux":
+        return None
+    buf = bytearray(88)
+    struct.pack_into("=QQIIII", buf, 0, 0, 1 << 60, 0, 0, 1, 0)
+    try:
+        fcntl.ioctl(fd, FS_IOC_FIEMAP, buf, True)
+    except OSError:
+        return None
+    mapped = struct.unpack_from("=I", buf, 20)[0]
+    if mapped < 1:
+        return None
+    fe_logical, fe_physical, fe_length = struct.unpack_from("=QQQ", buf, 32)
+    if fe_physical == 0:
+        return None
+    return (fe_logical, fe_physical, fe_length)
+
+def dedup_pair(src_path, dst_path, size):
+    src_fd = dst_fd = -1
+    total = 0
+    try:
+        src_fd = os.open(src_path, os.O_RDONLY)
+        dst_fd = os.open(dst_path, os.O_RDONLY)
+        se = first_extent(src_fd)
+        de = first_extent(dst_fd)
+        if se is not None and de is not None and se == de and se[2] >= size:
+            return 0, "same"
+        buf = bytearray(56)
+        off = 0
+        while off < size:
+            want = min(DEDUP_CHUNK, size - off)
+            struct.pack_into("=QQHHIqQQiI", buf, 0, off, want, 1, 0, 0, dst_fd, off, 0, 0, 0)
+            try:
+                fcntl.ioctl(src_fd, FIDEDUPERANGE, buf, True)
+            except OSError as exc:
+                if exc.errno == errno.EINVAL and (want % BLOCK) != 0:
+                    aligned = (want // BLOCK) * BLOCK
+                    if aligned == 0:
+                        break
+                    struct.pack_into("=QQHHIqQQiI", buf, 0, off, aligned, 1, 0, 0, dst_fd, off, 0, 0, 0)
+                    try:
+                        fcntl.ioctl(src_fd, FIDEDUPERANGE, buf, True)
+                    except OSError as exc2:
+                        if exc2.errno in (errno.EOPNOTSUPP, errno.ENOTTY, errno.ENOSYS):
+                            return total, "unsupported"
+                        return total, "err"
+                    want = aligned
+                elif exc.errno in (errno.EOPNOTSUPP, errno.ENOTTY, errno.ENOSYS):
+                    return total, "unsupported"
+                else:
+                    return total, "err"
+            deduped, status = struct.unpack_from("=Qi", buf, 40)
+            if status != 0 or deduped <= 0:
+                break
+            total += deduped
+            off += deduped
+            if off < size and (off % BLOCK) != 0:
+                break
+        return total, "ok"
+    except OSError:
+        return total, "err"
+    finally:
+        if src_fd >= 0:
+            os.close(src_fd)
+        if dst_fd >= 0:
+            os.close(dst_fd)
+
+def quick_sample(path, size):
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+            mid_off = max(0, (size // 2) - 2048)
+            fh.seek(mid_off)
+            mid = fh.read(4096)
+            fh.seek(max(0, size - 4096))
+            tail = fh.read(4096)
+            return hashlib.blake2b(head + mid + tail, digest_size=16).digest()
+    except OSError:
+        return None
+
+def full_sha256(path, deadline):
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            while True:
+                if time.monotonic() > deadline:
+                    return None
+                chunk = fh.read(1048576)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.digest()
+    except OSError:
+        return None
+
+now = time.time()
+fresh_cutoff = now - fresh_skip
+used_before, total_bytes = disk_stat(profiles if os.path.isdir(profiles) else "/")
+caches_bytes = 0
+tmp_bytes = 0
+
+if clean_caches:
+    if os.path.isdir(profiles):
+        try:
+            dog_entries = list(os.scandir(profiles))
+        except OSError:
+            dog_entries = []
+        for entry in dog_entries:
+            if not DOG.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+            home = os.path.join(entry.path, "home")
+            if os.path.isdir(home) and not os.path.islink(home):
+                for rel in HOME_CACHES:
+                    caches_bytes += rm_stale_tree(os.path.join(home, rel), fresh_cutoff, remove_root=True)
+                caches_bytes += clean_project_caches(home, fresh_cutoff)
+                caches_bytes += clean_browser_caches(os.path.join(home, ".config", "chromium"), fresh_cutoff)
+            caches_bytes += clean_browser_caches(os.path.join(entry.path, "chromium"), fresh_cutoff)
+            caches_bytes += clean_browser_caches(os.path.join(entry.path, "chromium-headless"), fresh_cutoff)
+    if os.path.isdir(apt_cache) and not os.path.islink(apt_cache):
+        try:
+            for entry in os.scandir(apt_cache):
+                if entry.name.endswith(".deb") and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
+                    fst = safe_lstat(entry.path)
+                    if fst and fst.st_mtime <= fresh_cutoff:
+                        try:
+                            os.unlink(entry.path)
+                            caches_bytes += fst.st_size
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+if clean_tmp and os.path.isdir(places):
+    try:
+        place_entries = list(os.scandir(places))
+    except OSError:
+        place_entries = []
+    for entry in place_entries:
+        if not DOG.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            continue
+        dog_tmp = os.path.join(entry.path, "tmp")
+        if not os.path.isdir(dog_tmp) or os.path.islink(dog_tmp):
+            continue
+        present = os.path.exists(os.path.join(profiles, entry.name)) or os.path.exists(os.path.join(profiles, ".incoming-" + entry.name))
+        cutoff = now - tmp_max_age if present else fresh_cutoff
+        tmp_bytes += rm_stale_tree(dog_tmp, cutoff, remove_root=False)
+
+dedup_bytes = 0
+dedup_files = 0
+dedup_status = "skipped"
+
+if dedup_budget > 0:
+    if sys.platform != "linux":
+        dedup_status = "unsupported"
+    else:
+        deadline = time.monotonic() + dedup_budget
+        dedup_status = "ok"
+        by_size = {}
+        seen_inodes = set()
+        scan_roots = []
+        if os.path.isdir(profiles):
+            try:
+                for e in os.scandir(profiles):
+                    if DOG.match(e.name) and not e.is_symlink() and e.is_dir(follow_symlinks=False):
+                        scan_roots.append(e.path)
+            except OSError:
+                pass
+        if os.path.isdir(places):
+            try:
+                for e in os.scandir(places):
+                    if DOG.match(e.name) and not e.is_symlink() and e.is_dir(follow_symlinks=False):
+                        d = os.path.join(e.path, "data")
+                        if os.path.isdir(d) and not os.path.islink(d):
+                            scan_roots.append(d)
+            except OSError:
+                pass
+        for root in scan_roots:
+            if time.monotonic() > deadline:
+                dedup_status = "budget"
+                break
+            stack = [root]
+            while stack:
+                if time.monotonic() > deadline:
+                    dedup_status = "budget"
+                    break
+                cur = stack.pop()
+                try:
+                    it = os.scandir(cur)
+                except OSError:
+                    continue
+                with it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                                continue
+                            if not entry.is_file(follow_symlinks=False):
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if st.st_size < min_dedup or st.st_mtime > fresh_cutoff:
+                            continue
+                        inode_key = (st.st_dev, st.st_ino)
+                        if inode_key in seen_inodes:
+                            continue
+                        seen_inodes.add(inode_key)
+                        by_size.setdefault((st.st_dev, st.st_size), []).append(entry.path)
+        for (_, size), paths in sorted(by_size.items(), key=lambda kv: kv[0][1], reverse=True):
+            if len(paths) < 2:
+                continue
+            if time.monotonic() > deadline:
+                dedup_status = "budget"
+                break
+            by_sample = {}
+            for p in paths:
+                if time.monotonic() > deadline:
+                    dedup_status = "budget"
+                    break
+                sample = quick_sample(p, size)
+                if sample is not None:
+                    by_sample.setdefault(sample, []).append(p)
+            if dedup_status == "budget":
+                break
+            for spaths in by_sample.values():
+                if len(spaths) < 2:
+                    continue
+                by_hash = {}
+                for p in spaths:
+                    digest = full_sha256(p, deadline)
+                    if digest is None:
+                        if time.monotonic() > deadline:
+                            dedup_status = "budget"
+                            break
+                        continue
+                    by_hash.setdefault(digest, []).append(p)
+                if dedup_status == "budget":
+                    break
+                for hpaths in by_hash.values():
+                    if len(hpaths) < 2:
+                        continue
+                    src = hpaths[0]
+                    for dst in hpaths[1:]:
+                        if time.monotonic() > deadline:
+                            dedup_status = "budget"
+                            break
+                        done, st_code = dedup_pair(src, dst, size)
+                        if st_code == "unsupported":
+                            dedup_status = "unsupported"
+                            break
+                        if done > 0:
+                            dedup_bytes += done
+                            dedup_files += 1
+                    if dedup_status in ("unsupported", "budget"):
+                        break
+                if dedup_status in ("unsupported", "budget"):
+                    break
+            if dedup_status in ("unsupported", "budget"):
+                break
+
+if caches_bytes + tmp_bytes + dedup_bytes > 0:
+    try:
+        os.sync()
+    except OSError:
+        pass
+
+used_after, total_after = disk_stat(profiles if os.path.isdir(profiles) else "/")
+print(f"caches_bytes={caches_bytes}")
+print(f"tmp_bytes={tmp_bytes}")
+print(f"dedup_bytes={dedup_bytes}")
+print(f"dedup_files={dedup_files}")
+print(f"dedup_status={dedup_status}")
+if used_before is not None:
+    print(f"used_before={used_before}")
+if used_after is not None:
+    print(f"used_after={used_after}")
+if (total_after or total_bytes) is not None:
+    print(f"total_bytes={total_after or total_bytes}")
+`;
+
+export function reclaimSpaceScript(options: ReclaimOptions = {}): string {
+  const profiles = safePath(options.profiles ?? BOX_PROFILES, "profiles");
+  const places = safePath(options.places ?? PLACES, "places");
+  const aptCache = safePath(options.aptCache ?? "/var/cache/apt/archives", "aptCache");
+  const cleanCaches = options.cleanCaches === false ? "0" : "1";
+  const cleanTmp = options.cleanTmp === false ? "0" : "1";
+  const dedupBudgetS = Math.max(0, Math.min(120, Math.round(options.dedupBudgetS ?? DEDUP_BUDGET_S)));
+  const minDedupBytes = Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES));
+  const tmpMaxAgeS = Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S));
+  const freshSkipS = Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S));
+  return `python3 -I - '${profiles}' '${places}' '${aptCache}' '${cleanCaches}' '${cleanTmp}' '${dedupBudgetS}' '${minDedupBytes}' '${tmpMaxAgeS}' '${freshSkipS}' <<'LATERDOG_SPACE'\n${PYTHON_RECLAIM}LATERDOG_SPACE`;
+}
+
+const VALID_STATUS: readonly DedupStatus[] = ["ok", "budget", "unsupported", "skipped", "unknown"];
+
+export function readReclaim(out: string): ReclaimReport {
+  const values: Record<string, string> = {};
+  for (const line of out.split("\n")) {
+    const eq = line.indexOf("=");
+    if (eq > 0) values[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+  }
+  const num = (key: string): number | undefined => {
+    const raw = values[key];
+    if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) ? parsed : undefined;
+  };
+  const rawStatus = values.dedup_status as DedupStatus | undefined;
+  const dedupStatus: DedupStatus = rawStatus && VALID_STATUS.includes(rawStatus) ? rawStatus : "unknown";
+  const usedBefore = num("used_before");
+  const usedAfter = num("used_after");
+  const totalBytes = num("total_bytes");
+  return {
+    cachesBytes: num("caches_bytes") ?? 0,
+    tmpBytes: num("tmp_bytes") ?? 0,
+    dedupBytes: num("dedup_bytes") ?? 0,
+    dedupFiles: num("dedup_files") ?? 0,
+    dedupStatus,
+    ...(usedBefore === undefined ? {} : { usedBefore }),
+    ...(usedAfter === undefined ? {} : { usedAfter }),
+    ...(totalBytes === undefined ? {} : { totalBytes }),
+  };
+}
+
+export function reclaimedTotal(report: ReclaimReport): number {
+  return report.cachesBytes + report.tmpBytes + report.dedupBytes;
+}
+
+const formatBytes = (bytes: number): string => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / (1024 ** 2))} MB`;
+
+export function reclaimedSpaceLine(report: ReclaimReport): string {
+  const parts: string[] = [];
+  const cleared = report.cachesBytes + report.tmpBytes;
+  if (cleared > 0) parts.push(`cleared ${formatBytes(cleared)} of caches and temp files`);
+  if (report.dedupBytes > 0) parts.push(`deduplicated ${formatBytes(report.dedupBytes)} across ${report.dedupFiles} ${report.dedupFiles === 1 ? "file" : "files"}`);
+  const action = parts.length ? parts.join(" and ") : "found no reclaimable caches or duplicate files";
+  const disk = report.usedAfter !== undefined && report.totalBytes ? `; the box's disk now holds ${(report.usedAfter / 1024 ** 3).toFixed(1)} of ${(report.totalBytes / 1024 ** 3).toFixed(1)} GB` : "";
+  const note = report.dedupStatus === "budget" ? " (dedup hit time budget)" : report.dedupStatus === "unsupported" ? " (dedup unsupported on this filesystem)" : "";
+  return `laterdog computers: [box] made room: ${action}${disk}${note}`;
+}

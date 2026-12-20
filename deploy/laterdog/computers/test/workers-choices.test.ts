@@ -9,6 +9,7 @@ describe("Cloudflare models a person can choose", () => {
   });
 
   it("keeps the standing model for the default id and for names it does not list", () => {
+    expect(AI_WORKERS_MODEL).toBe("@cf/deepseek-ai/deepseek-v4.1-flash-1214");
     for (const asked of ["kimi-k2.6", "deepseek-v4", "", "toString", "constructor", "@cf/meta/llama-guard-3-8b"]) {
       expect(workersModelFor(asked, AI_WORKERS_MODEL)).toBe(AI_WORKERS_MODEL);
     }

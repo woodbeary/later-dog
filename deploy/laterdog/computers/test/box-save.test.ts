@@ -134,8 +134,33 @@ describe("the computers service packing a dog's home on the box", () => {
     expect(PARTS_AT_ONCE).toBe(3);
   });
 
-  it("leaves out what the box program's own pack leaves out", () => {
+  it("leaves out what the box program's own pack leaves out, including package and build caches while keeping source and installed packages", async () => {
     expect(PACK_EXCLUDES.map((pattern) => `--exclude=${pattern}`)).toEqual(BOX_PROGRAM_EXCLUDES);
+    const places = place();
+    mkdirSync(join(places.profiles, "dog-a", "home", ".local", "share", "pnpm", "store", "v10"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", ".npm", "_cacache"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "app", ".next", "cache"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "app", "node_modules", ".cache"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "app", "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(places.profiles, "dog-a", "home", ".local", "share", "pnpm", "store", "v10", "blob"), "skip-store");
+    writeFileSync(join(places.profiles, "dog-a", "home", ".npm", "_cacache", "blob"), "skip-npm");
+    writeFileSync(join(places.profiles, "dog-a", "home", "app", ".next", "cache", "blob"), "skip-next-cache");
+    writeFileSync(join(places.profiles, "dog-a", "home", "app", ".next", "BUILD_ID"), "keep-build-id");
+    writeFileSync(join(places.profiles, "dog-a", "home", "app", "node_modules", ".cache", "blob"), "skip-nm-cache");
+    writeFileSync(join(places.profiles, "dog-a", "home", "app", "node_modules", "pkg", "index.js"), "keep-pkg");
+    const got = gathered();
+    const packed = await packInParts(realBox, "dog-a", got.sink, { partBytes: 65_536 }, places);
+    if (typeof packed === "string") throw new Error(packed);
+    const copy = join(places.root, "caches.tgz");
+    writeFileSync(copy, got.whole());
+    const listed = execFileSync("tar", ["-tzf", copy], { encoding: "utf8" });
+    expect(listed).toContain("dog-a/home/notes.txt");
+    expect(listed).toContain("dog-a/home/app/.next/BUILD_ID");
+    expect(listed).toContain("dog-a/home/app/node_modules/pkg/index.js");
+    expect(listed).not.toContain("pnpm/store");
+    expect(listed).not.toContain("_cacache");
+    expect(listed).not.toContain(".next/cache");
+    expect(listed).not.toContain("node_modules/.cache");
   });
 
   it("says a dog has no home only when the folder is missing, and starts nothing", async () => {
