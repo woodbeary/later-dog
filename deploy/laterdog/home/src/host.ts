@@ -8,7 +8,7 @@ import { Container } from "@cloudflare/containers";
 import type { DurableObject } from "cloudflare:workers";
 import { parseActivity, restartCutsWork, signedActivityRequest, sleepDecision, type HomeActivity } from "./activity.ts";
 import { clearToRestart, personActs, settingsFingerprint, settingsWaiting } from "./settings-restart.ts";
-import { grantRequest, granted, includedKeyDue, ownerAccount } from "./included.ts";
+import { grantRequest, granted, includedKeyDue, includedName, ownerAccount } from "./included.ts";
 import { hex, randomToken, sha256 } from "./encoding.ts";
 import { bootstrapSecret, type HomeIdentity } from "./identity.ts";
 import { parsePairingGrant, signedPairingRequest, type PairingGrant } from "./pairing.ts";
@@ -110,6 +110,7 @@ export interface HomeRecord extends HomeIdentity {
   includedAt?: number;
   includedHome?: true;
   includedOwner?: true;
+  includedName?: string;
   readyAt?: number;
 }
 
@@ -435,7 +436,7 @@ abstract class HomeHost extends base {
     await this.ctx.storage.put(RECORD_KEY, record);
     this.record = record;
     this.envVars = await this.environment(record);
-    await this.grantIncluded(record);
+    await this.nameIncluded(await this.grantIncluded(record));
     await this.armMaintenance();
   }
 
@@ -448,7 +449,7 @@ abstract class HomeHost extends base {
       return;
     }
     await this.armMaintenance();
-    const record = await this.grantIncluded(known);
+    const record = await this.nameIncluded(await this.grantIncluded(known));
     if (!this.ctx.container?.running) return;
     if ((await this.ctx.storage.get<string>(STARTED_KEY)) === (record.includedKey ?? "")) return;
     const activity = await this.activity(record).catch(() => null);
@@ -503,6 +504,27 @@ abstract class HomeHost extends base {
   private async armMaintenance(): Promise<void> {
     this.deleteSchedules("maintain");
     await this.schedule(MAINTAIN_EVERY_S, "maintain");
+  }
+
+  private async nameIncluded(record: HomeRecord): Promise<HomeRecord> {
+    const name = includedName(record.machineId, String(this.env.HOME_HOST_SUFFIX));
+    if (!record.includedKey || !record.includedHome || record.includedName === name) return record;
+    try {
+      const response = await this.env.COMPUTERS.fetch(new Request("https://computers.internal/v1/homes/name", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ claim: hex(await sha256(record.includedKey)), name }),
+      }));
+      const answer = (await response.json().catch(() => null)) as { named?: unknown } | null;
+      if (!response.ok || answer?.named !== true) throw new Error(`naming answered ${response.status}`);
+    } catch (error) {
+      console.error(`laterdog home ${record.machineId}: not named at the computers service yet: ${error instanceof Error ? error.message : String(error)}`);
+      return record;
+    }
+    const next: HomeRecord = { ...record, includedName: name };
+    await this.ctx.storage.put(RECORD_KEY, next);
+    this.record = next;
+    return next;
   }
 
   private async grantIncluded(record: HomeRecord): Promise<HomeRecord> {

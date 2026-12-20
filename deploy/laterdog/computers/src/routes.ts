@@ -24,6 +24,7 @@ export type Route =
   | { kind: "trial_offer" }
   | { kind: "trial_grant" }
   | { kind: "home_grant" }
+  | { kind: "home_name" }
   | { kind: "trial_start" }
   | { kind: "decide" }
   | { kind: "mcp" }
@@ -103,6 +104,7 @@ export function route(method: string, pathname: string): Route {
   if (pathname === "/v1/trials") return method === "GET" ? { kind: "trial_offer" } : { kind: "method_not_allowed", allow: ["GET"] };
   if (pathname === "/v1/trials/grant") return method === "POST" ? { kind: "trial_grant" } : { kind: "method_not_allowed", allow: ["POST"] };
   if (pathname === "/v1/homes/grant") return method === "POST" ? { kind: "home_grant" } : { kind: "method_not_allowed", allow: ["POST"] };
+  if (pathname === "/v1/homes/name") return method === "POST" ? { kind: "home_name" } : { kind: "method_not_allowed", allow: ["POST"] };
   if (pathname === "/v1/trials/start") return method === "POST" ? { kind: "trial_start" } : { kind: "method_not_allowed", allow: ["POST"] };
   if (pathname === "/v1/systemone") return method === "POST" ? { kind: "decide" } : { kind: "method_not_allowed", allow: ["POST"] };
   if (pathname === "/mcp" || pathname === "/mcp/") return method === "POST" ? { kind: "mcp" } : { kind: "method_not_allowed", allow: ["POST"] };

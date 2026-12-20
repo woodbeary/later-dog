@@ -26,7 +26,7 @@ import {
 } from "./environments";
 import { type Collected, collect, json, outputText, within } from "./http";
 import { withoutFolderProgress } from "./folder-progress";
-import { type IdlePolicy, MINUTE, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
+import { type IdlePolicy, MINUTE, type SleepReason, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, commandEnv, redact } from "./inputs";
 import { route } from "./routes";
 import { engineRelayPath, serveProcessStream } from "./process-stream";
@@ -343,7 +343,7 @@ export class DogComputer extends DurableObject<Env> {
     });
   }
 
-  async retire(reason: "line" | "idle" | "max_awake" | "budget" | "request" = "request"): Promise<Result<{ retired: true }>> {
+  async retire(reason: "line" | SleepReason | "request" = "request"): Promise<Result<{ retired: true }>> {
     const outcome = await this.serially(async (): Promise<Result<{ retired: true; id: string; line?: string }>> => {
       const record = this.load();
       if (!record) return notFound();
@@ -542,7 +542,7 @@ export class DogComputer extends DurableObject<Env> {
     });
   }
 
-  async sleep(reason: "request" | "idle" | "max_awake" | "budget" = "request"): Promise<Result<ComputerView>> {
+  async sleep(reason: "request" | SleepReason = "request"): Promise<Result<ComputerView>> {
     const found = this.load();
     if (found?.kind === TASK_KIND) {
       const retired = await this.retire(reason);

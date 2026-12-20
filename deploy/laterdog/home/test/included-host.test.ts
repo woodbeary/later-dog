@@ -33,6 +33,7 @@ function cloud(homeAnswers = true, owners = "", ownerAnswers = true) {
   const claims: string[] = [];
   const asked: { claim: string; owner?: unknown }[] = [];
   const answers: number[] = [];
+  const names: { claim: string; name: string }[] = [];
   const env = {
     OWNER_ACCOUNTS: owners,
     HOME_SECRET: SECRET,
@@ -45,6 +46,10 @@ function cloud(homeAnswers = true, owners = "", ownerAnswers = true) {
     STATE: emptyBucket(),
     COMPUTERS: {
       fetch: async (request: Request) => {
+        if (new URL(request.url).pathname === "/v1/homes/name") {
+          names.push((await request.json()) as { claim: string; name: string });
+          return Response.json({ named: homeAnswers });
+        }
         const ask = (await request.json()) as { claim: string; owner?: unknown };
         claims.push(ask.claim);
         asked.push(ask);
@@ -60,7 +65,7 @@ function cloud(homeAnswers = true, owners = "", ownerAnswers = true) {
   const settle = async () => {
     for (let round = 0; round < 5; round += 1) await HOMES.settle();
   };
-  return { HOMES, env, claims, asked, answers, api: new HomesApi({} as never, env as never), settle };
+  return { HOMES, env, claims, asked, answers, names, api: new HomesApi({} as never, env as never), settle };
 }
 
 async function opened(homeAnswers = true, owners = "", ownerAnswers = true) {
@@ -83,6 +88,22 @@ afterEach(() => {
 });
 
 describe("a home's included later.dog key", () => {
+  it("tells the computers service its address once, under the key it was granted", async () => {
+    const { home, claims, names } = await opened();
+    const machineId = (await homeIdentity(SECRET, OWNER, SUFFIX)).machineId;
+    expect(names).toEqual([{ claim: claims[0], name: `${machineId}${SUFFIX}` }]);
+    now = T0 + 6 * 60 * 60_000;
+    await home.maintain();
+    expect(names).toHaveLength(1);
+  });
+
+  it("does not name a home the computers service has not made a home's grant", async () => {
+    const { home, names } = await opened(false);
+    now = T0 + 6 * 60 * 60_000;
+    await home.maintain();
+    expect(names).toEqual([]);
+  });
+
   it("renews the same key before its grant runs out, so the running home keeps working without a restart", async () => {
     const { home, claims, HOMES, settle } = await opened();
     expect(claims).toHaveLength(1);

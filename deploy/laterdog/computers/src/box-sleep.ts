@@ -4,6 +4,7 @@ export const OWNER_BOX = "registry";
 export const SLEEP_AFTER_MS = 2 * 60 * 60_000;
 export const SLEEP_LOAD = 0.3;
 export const SLEEP_RETRY_MS = 30 * 60_000;
+export const PROGRAMS_HOLD_MS = 6 * 60 * 60_000;
 
 export interface SleepFacts {
   person: string;
@@ -47,4 +48,13 @@ export function programsScript(uid: number): string {
 export function awakeForWorkLine(generation: number, working: DogPrograms[]): string {
   const named = working.map((one) => one.programs ? `${one.dog}: ${one.programs}` : one.dog).join("; ");
   return `laterdog computers: [box] generation ${generation} stays awake: ${working.length === 1 ? "1 dog has" : `${working.length} dogs have`} programs running (${named}); it looks again after ${minutes(SLEEP_RETRY_MS)} min`;
+}
+
+export function programsHold(askedAt: number, now: number): boolean {
+  return now - askedAt < PROGRAMS_HOLD_MS;
+}
+
+export function sleepsDespiteProgramsLine(generation: number, working: DogPrograms[], quietMs: number): string {
+  const named = working.map((one) => one.programs ? `${one.dog}: ${one.programs}` : one.dog).join("; ");
+  return `laterdog computers: [box] generation ${generation} sleeps with programs still running after ${Math.round(quietMs / 3_600_000)} h with no request (${named}); their files are saved first`;
 }
