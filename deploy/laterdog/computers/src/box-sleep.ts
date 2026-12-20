@@ -36,6 +36,15 @@ export function sleepPutOffLine(generation: number, keep: RestartKeep): string {
   return `laterdog computers: [box] generation ${generation} stays awake: ${why}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
 }
 
-export function awakeForWorkLine(generation: number, working: string[]): string {
-  return `laterdog computers: [box] generation ${generation} stays awake: ${working.length === 1 ? "1 dog has" : `${working.length} dogs have`} programs running (${working.join(", ")}); it looks again after ${minutes(SLEEP_RETRY_MS)} min`;
+export interface DogPrograms { dog: string; programs: string }
+
+export function programsScript(uid: number): string {
+  return Number.isSafeInteger(uid) && uid > 0
+    ? `ps -o comm= -U ${uid} 2>/dev/null | sort | uniq -c | sort -rn | head -6 | awk '{printf "%s%s x%s", (NR>1?", ":""), $2, $1}'`
+    : "echo unknown";
+}
+
+export function awakeForWorkLine(generation: number, working: DogPrograms[]): string {
+  const named = working.map((one) => one.programs ? `${one.dog}: ${one.programs}` : one.dog).join("; ");
+  return `laterdog computers: [box] generation ${generation} stays awake: ${working.length === 1 ? "1 dog has" : `${working.length} dogs have`} programs running (${named}); it looks again after ${minutes(SLEEP_RETRY_MS)} min`;
 }
