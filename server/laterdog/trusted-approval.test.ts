@@ -27,7 +27,7 @@ describe("createDesktopTrustedApprovalHandler", () => {
       modelSelection: { instanceId: "codex-1", model: "gpt-5" },
     });
     const replies: DesktopTrustedApprovalReply[] = [];
-    const broadcasted: Record<string, unknown>[] = [];
+    const broadcasted: object[] = [];
     const followed: Array<{ threadId: string; instanceId: string }> = [];
     const stopBot = vi.fn(async () => {
       if (options.stopError) throw options.stopError;

@@ -71,7 +71,7 @@ export interface CardResumesDeps {
   canAdmitDirectTurn(botId: string, threadId: string): boolean;
   runningTurnAdapter(bot: BotRecord, threadId: string): {
     capabilities: { queueing?: boolean };
-    steer?: (threadId: string, text: string, images: ReturnType<typeof steerWords>["images"], onRead?: () => void) => Promise<boolean>;
+    steer?: (threadId: string, text: string, images?: ReturnType<typeof steerWords>["images"], onRead?: () => void) => Promise<SteerOutcome>;
   } | undefined;
   groupQueues: Map<string, Promise<void>>;
   beginGroupTurnOperation(groupId: string, threadId: string, botIds: string[]): CardResumesGroupOperation;
@@ -112,7 +112,7 @@ export interface CardResumesDeps {
       cards: TakeoverCards,
     ): Array<{ wait: TakeoverWait; outcome: "done" | "skipped"; step: string }>;
     remove(wait: TakeoverWait): void;
-    waiting(key: string): TakeoverWait[];
+    waiting(key: string): readonly TakeoverWait[];
   };
   controlNotes: {
     drop(threadId: string): void;

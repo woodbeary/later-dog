@@ -15449,7 +15449,7 @@ startPhases.mark("boot", "computer runs and calls");
 const toolResults = new ToolResults();
 const fileLinks = new FileLinks();
 ROUTES.push(createFileLinkRoutes({ links: fileLinks }));
-const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
   let url: URL;
   try {
     url = new URL(req.url ?? "/", `http://localhost:${PORT}`);

@@ -12,7 +12,7 @@ export type DesktopTrustedApprovalReply =
       type: "approval-trusted-mode-result" | "approval-trusted-mode-commit-result";
       requestId: string;
       ok: boolean;
-      bot?: Record<string, unknown>;
+      bot?: object;
       error?: string;
     }
   | {
@@ -44,8 +44,8 @@ export interface DesktopTrustedApprovalDeps {
   supportsApprovalMode(selection: ModelSelection | undefined, mode: ApprovalMode): boolean;
   driverKindOf(instanceId: string): string | undefined;
   postReply(message: DesktopTrustedApprovalReply): boolean;
-  wireBot(bot: BotRecord): Record<string, unknown>;
-  wireTrustedApprovalBot(bot: BotRecord): Record<string, unknown>;
+  wireBot(bot: BotRecord): object;
+  wireTrustedApprovalBot(bot: BotRecord): object;
   stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void>;
   checkedTaskModelSwitch(
     target: BotRecord,
@@ -57,7 +57,7 @@ export interface DesktopTrustedApprovalDeps {
   ): { ok: true; selection: ModelSelection } | { ok: false; error: string };
   resetHostedTask?(current: ModelSelection, next: ModelSelection): Record<string, unknown>;
   followAccountPick(threadId: string, selection: ModelSelection): void;
-  broadcastBot(bot: Record<string, unknown>): void;
+  broadcastBot(bot: object): void;
 }
 
 export function createDesktopTrustedApprovalHandler(deps: DesktopTrustedApprovalDeps): (raw: unknown) => boolean {
@@ -267,7 +267,7 @@ export function createDesktopTrustedApprovalHandler(deps: DesktopTrustedApproval
       ? message.requestId
       : null;
     if (!requestId) return true;
-    const respond = (result: { ok: boolean; bot?: Record<string, unknown>; error?: string }) => {
+    const respond = (result: { ok: boolean; bot?: object; error?: string }) => {
       deps.postReply({
         type: "approval-trusted-mode-result",
         requestId,

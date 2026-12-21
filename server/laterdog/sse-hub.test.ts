@@ -64,9 +64,9 @@ function makeHub(replayMax = 3) {
     visibleTo: () => visibleAll,
     memberFrameContext: (visible) => ({
       visible,
-      threadOwner: () => undefined,
-      botById: () => undefined,
-      groupById: () => undefined,
+      webhookBot: () => undefined,
+      freshBot: () => undefined,
+      freshGroup: () => undefined,
     }),
     listBotIds: () => [],
     listGroupIds: () => [],
