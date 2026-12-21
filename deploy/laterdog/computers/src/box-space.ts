@@ -1,4 +1,8 @@
 import { BOX_PROFILES, PLACES } from "./box-machine";
+import { BROWSER_RECLAIM_NAMES, CACHE_PACK_EXCLUDES, DISPOSABLE_DIR_NAMES, DISPOSABLE_KEEP_MARKER, HOME_CACHE_DIRS, PROJECT_CACHE_DIRS } from "./box-disposable";
+import { PYTHON_PLACE_CLEAN_LIB } from "./box-place-clean";
+
+export { CACHE_PACK_EXCLUDES };
 
 export const RECLAIM_EVERY_MS = 30 * 60_000;
 export const RECLAIM_CONTINUE_MS = 5 * 60_000;
@@ -10,45 +14,6 @@ export const POST_RESTORE_DEDUP_BUDGET_S = 20;
 export const TMP_MAX_AGE_S = 3600;
 export const FRESH_SKIP_S = 60;
 
-export const CACHE_PACK_EXCLUDES = [
-  "home/.npm/_cacache",
-  "home/.npm/_logs",
-  "home/.npm/_npx",
-  "home/.local/share/pnpm/store",
-  "home/.pnpm-store",
-  "home/.pnpm-state",
-  "home/.cargo/registry/cache",
-  "home/.cargo/registry/src",
-  "home/.cargo/git/checkouts",
-  "home/.rustup/downloads",
-  "home/.rustup/tmp",
-  "home/.cache/pip",
-  "home/.cache/uv",
-  "home/.cache/yarn",
-  "home/.cache/go-build",
-  "home/.cache/node",
-  "home/.cache/ms-playwright-temp",
-  "home/.cache/bazel",
-  "home/.cache/turbo",
-  "home/.cache/typescript",
-  "home/.cache/wrangler",
-  "home/.cache/esbuild",
-  "home/.cache/swc",
-  "home/.cache/chromium",
-  "home/.cache/fontconfig",
-  "home/.cache/mesa_shader_cache",
-  "home/.wrangler/tmp",
-  ".wrangler/tmp",
-  ".next/cache",
-  ".turbo/cache",
-  "node_modules/.cache",
-  "DawnGraphiteCache",
-  "DawnWebGPUCache",
-  "Service Worker/CacheStorage",
-  "Service Worker/ScriptCache",
-  "Crashpad",
-] as const;
-
 export interface ReclaimOptions {
   profiles?: string;
   places?: string;
@@ -58,6 +23,7 @@ export interface ReclaimOptions {
   cleanCaches?: boolean;
   cleanTmp?: boolean;
   cleanSystemTmp?: boolean;
+  cleanRestedPlaces?: boolean;
   dedupBudgetS?: number;
   minDedupBytes?: number;
   tmpMaxAgeS?: number;
@@ -69,6 +35,7 @@ export type DedupStatus = "ok" | "budget" | "unsupported" | "skipped" | "unknown
 export interface ReclaimReport {
   cachesBytes: number;
   tmpBytes: number;
+  restedBytes?: number;
   dedupBytes: number;
   dedupFiles: number;
   dedupStatus: DedupStatus;
@@ -85,7 +52,7 @@ function safePath(value: string, label: string): string {
 }
 
 const PYTHON_RECLAIM = `import errno, fcntl, hashlib, os, re, stat, struct, sys, time
-
+${PYTHON_PLACE_CLEAN_LIB}
 profiles, places, apt_cache = sys.argv[1], sys.argv[2], sys.argv[3]
 clean_caches = sys.argv[4] == "1"
 clean_tmp = sys.argv[5] == "1"
@@ -96,38 +63,13 @@ fresh_skip = float(sys.argv[9])
 clean_system_tmp = len(sys.argv) > 10 and sys.argv[10] == "1"
 system_tmp = sys.argv[11] if len(sys.argv) > 11 else "/tmp"
 var_tmp = sys.argv[12] if len(sys.argv) > 12 else "/var/tmp"
+clean_rested_places = len(sys.argv) > 13 and sys.argv[13] == "1"
 
 DOG = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-HOME_CACHES = (
-    ".npm/_cacache",
-    ".npm/_logs",
-    ".npm/_npx",
-    ".local/share/pnpm/store",
-    ".pnpm-store",
-    ".pnpm-state",
-    ".cargo/registry/cache",
-    ".cargo/registry/src",
-    ".cargo/git/checkouts",
-    ".rustup/downloads",
-    ".rustup/tmp",
-    ".cache/pip",
-    ".cache/uv",
-    ".cache/yarn",
-    ".cache/go-build",
-    ".cache/node",
-    ".cache/ms-playwright-temp",
-    ".cache/bazel",
-    ".cache/turbo",
-    ".cache/typescript",
-    ".cache/wrangler",
-    ".cache/esbuild",
-    ".cache/swc",
-    ".cache/chromium",
-    ".cache/fontconfig",
-    ".cache/mesa_shader_cache",
-    ".cache/laterdog-apt",
-    ".wrangler/tmp",
-)
+KEEP_MARKER = ${JSON.stringify(DISPOSABLE_KEEP_MARKER)}
+HOME_CACHES = tuple(${JSON.stringify(HOME_CACHE_DIRS)})
+PROJECT_CACHE_SUBPATHS = tuple(${JSON.stringify(PROJECT_CACHE_DIRS)})
+DISPOSABLE_DIR_NAMES = set(${JSON.stringify(DISPOSABLE_DIR_NAMES)})
 SYSTEM_TMP_SKIP_NAMES = {
     ".X11-unix",
     ".ICE-unix",
@@ -145,23 +87,15 @@ SYSTEM_TMP_SKIP_PREFIXES = (
     "tmux-",
     "pulse-",
 )
-BROWSER_CACHE_NAMES = {
-    "Cache",
-    "Code Cache",
-    "GPUCache",
-    "GrShaderCache",
-    "ShaderCache",
-    "DawnGraphiteCache",
-    "DawnWebGPUCache",
-    "Crashpad",
-    "OptGuideOnDeviceModel",
-    "CacheStorage",
-    "ScriptCache",
-}
+BROWSER_CACHE_NAMES = set(${JSON.stringify(BROWSER_RECLAIM_NAMES)})
+DEDUP_UPPER_SUBDIRS = ("cli", "relay", "fs-tools")
 FIDEDUPERANGE = 0xC0189436
 FS_IOC_FIEMAP = 0xC020660B
 DEDUP_CHUNK = 16 * 1024 * 1024
 BLOCK = 4096
+
+def has_keep_marker(path):
+    return os.path.exists(os.path.join(path, KEEP_MARKER))
 
 def disk_stat(root):
     try:
@@ -320,13 +254,20 @@ def clean_browser_caches(base, cutoff, max_depth=3):
                 stack.append((entry.path, depth + 1))
     return freed
 
-def clean_project_caches(home, cutoff, max_depth=4):
+def clean_project_caches(home, cutoff, max_depth=5):
     if not os.path.isdir(home) or os.path.islink(home):
         return 0
+    project_tails = {}
+    for rel in PROJECT_CACHE_SUBPATHS:
+        head, _, tail = rel.partition("/")
+        if head and tail:
+            project_tails.setdefault(head, []).append(tail)
     freed = 0
     stack = [(home, 0)]
     while stack:
         cur, depth = stack.pop()
+        if has_keep_marker(cur):
+            continue
         try:
             entries = list(os.scandir(cur))
         except OSError:
@@ -338,12 +279,18 @@ def clean_project_caches(home, cutoff, max_depth=4):
             except OSError:
                 continue
             name = entry.name
-            if name == ".git":
+            if name in (".git", ".venv"):
                 continue
-            if name in (".next", ".turbo", "node_modules", ".wrangler"):
-                target = os.path.join(entry.path, ".cache" if name == "node_modules" else "tmp" if name == ".wrangler" else "cache")
-                if os.path.isdir(target) and not os.path.islink(target):
-                    freed += rm_stale_tree(target, cutoff, remove_root=True)
+            if name in DISPOSABLE_DIR_NAMES:
+                if not has_keep_marker(entry.path):
+                    freed += rm_stale_tree(entry.path, cutoff, remove_root=True)
+                continue
+            if name in project_tails:
+                if not has_keep_marker(entry.path):
+                    for tail in project_tails[name]:
+                        target = os.path.join(entry.path, tail)
+                        if os.path.isdir(target) and not os.path.islink(target) and not has_keep_marker(target):
+                            freed += rm_stale_tree(target, cutoff, remove_root=True)
                 continue
             if depth < max_depth:
                 stack.append((entry.path, depth + 1))
@@ -484,6 +431,7 @@ fresh_cutoff = now - fresh_skip
 used_before, total_bytes = disk_stat(profiles if os.path.isdir(profiles) else "/")
 caches_bytes = 0
 tmp_bytes = 0
+rested_bytes = 0
 
 if clean_caches:
     if os.path.isdir(profiles):
@@ -497,7 +445,9 @@ if clean_caches:
             home = os.path.join(entry.path, "home")
             if os.path.isdir(home) and not os.path.islink(home):
                 for rel in HOME_CACHES:
-                    caches_bytes += rm_stale_tree(os.path.join(home, rel), fresh_cutoff, remove_root=True)
+                    target = os.path.join(home, rel)
+                    if not has_keep_marker(target):
+                        caches_bytes += rm_stale_tree(target, fresh_cutoff, remove_root=True)
                 caches_bytes += clean_project_caches(home, fresh_cutoff)
                 caches_bytes += clean_browser_caches(os.path.join(home, ".config", "chromium"), fresh_cutoff)
             caches_bytes += clean_browser_caches(os.path.join(entry.path, "chromium"), fresh_cutoff)
@@ -516,6 +466,13 @@ if clean_caches:
         except OSError:
             pass
 
+def dog_profile_active(name):
+    return (
+        os.path.exists(os.path.join(profiles, name))
+        or os.path.exists(os.path.join(profiles, ".incoming-" + name))
+        or os.path.exists(os.path.join(profiles, ".leaving-" + name))
+    )
+
 if clean_tmp and os.path.isdir(places):
     try:
         place_entries = list(os.scandir(places))
@@ -527,9 +484,21 @@ if clean_tmp and os.path.isdir(places):
         dog_tmp = os.path.join(entry.path, "tmp")
         if not os.path.isdir(dog_tmp) or os.path.islink(dog_tmp):
             continue
-        present = os.path.exists(os.path.join(profiles, entry.name)) or os.path.exists(os.path.join(profiles, ".incoming-" + entry.name))
+        present = dog_profile_active(entry.name)
         cutoff = now - tmp_max_age if present else fresh_cutoff
         tmp_bytes += rm_stale_tree(dog_tmp, cutoff, remove_root=False)
+
+if clean_rested_places and os.path.isdir(places):
+    try:
+        rested_entries = list(os.scandir(places))
+    except OSError:
+        rested_entries = []
+    for entry in rested_entries:
+        if not DOG.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            continue
+        if dog_profile_active(entry.name):
+            continue
+        rested_bytes += clean_rested_place(entry.path, fresh_cutoff)
 
 if clean_system_tmp:
     seen_sys_tmp = set()
@@ -544,7 +513,7 @@ if clean_system_tmp:
         seen_sys_tmp.add(real_candidate)
         tmp_bytes += clean_system_tmp_dir(candidate, sys_cutoff)
 
-if caches_bytes + tmp_bytes > 0:
+if caches_bytes + tmp_bytes + rested_bytes > 0:
     try:
         os.sync()
     except OSError:
@@ -577,6 +546,12 @@ if dedup_budget > 0:
                         d = os.path.join(e.path, "data")
                         if os.path.isdir(d) and not os.path.islink(d):
                             scan_roots.append(d)
+                        upper = os.path.join(e.path, "engine-upper")
+                        if os.path.isdir(upper) and not os.path.islink(upper):
+                            for sub in DEDUP_UPPER_SUBDIRS:
+                                u = os.path.join(upper, sub)
+                                if os.path.isdir(u) and not os.path.islink(u):
+                                    scan_roots.append(u)
             except OSError:
                 pass
         for root in scan_roots:
@@ -676,7 +651,7 @@ if dedup_budget > 0:
             if dedup_status in ("unsupported", "budget"):
                 break
 
-if caches_bytes + tmp_bytes + dedup_bytes > 0:
+if caches_bytes + tmp_bytes + rested_bytes + dedup_bytes > 0:
     try:
         os.sync()
     except OSError:
@@ -685,6 +660,8 @@ if caches_bytes + tmp_bytes + dedup_bytes > 0:
 used_after, total_after = disk_stat(profiles if os.path.isdir(profiles) else "/")
 print(f"caches_bytes={caches_bytes}")
 print(f"tmp_bytes={tmp_bytes}")
+if rested_bytes > 0:
+    print(f"rested_bytes={rested_bytes}")
 print(f"dedup_bytes={dedup_bytes}")
 print(f"dedup_files={dedup_files}")
 print(f"dedup_status={dedup_status}")
@@ -705,11 +682,12 @@ export function reclaimSpaceArgv(options: ReclaimOptions = {}): string[] {
   const cleanCaches = options.cleanCaches === false ? "0" : "1";
   const cleanTmp = options.cleanTmp === false ? "0" : "1";
   const cleanSystemTmp = options.cleanSystemTmp === true ? "1" : "0";
+  const cleanRestedPlaces = (options.cleanRestedPlaces ?? (options.cleanCaches !== false && options.cleanTmp !== false)) ? "1" : "0";
   const dedupBudgetS = String(Math.max(0, Math.min(120, Math.round(options.dedupBudgetS ?? DEDUP_BUDGET_S))));
   const minDedupBytes = String(Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES)));
   const tmpMaxAgeS = String(Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S)));
   const freshSkipS = String(Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S)));
-  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp];
+  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp, cleanRestedPlaces];
 }
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
@@ -734,12 +712,14 @@ export function readReclaim(out: string): ReclaimReport {
   };
   const rawStatus = values.dedup_status as DedupStatus | undefined;
   const dedupStatus: DedupStatus = rawStatus && VALID_STATUS.includes(rawStatus) ? rawStatus : "unknown";
+  const restedBytes = num("rested_bytes");
   const usedBefore = num("used_before");
   const usedAfter = num("used_after");
   const totalBytes = num("total_bytes");
   return {
     cachesBytes: num("caches_bytes") ?? 0,
     tmpBytes: num("tmp_bytes") ?? 0,
+    ...(restedBytes === undefined ? {} : { restedBytes }),
     dedupBytes: num("dedup_bytes") ?? 0,
     dedupFiles: num("dedup_files") ?? 0,
     dedupStatus,
@@ -750,17 +730,20 @@ export function readReclaim(out: string): ReclaimReport {
 }
 
 export function reclaimedTotal(report: ReclaimReport): number {
-  return report.cachesBytes + report.tmpBytes + report.dedupBytes;
+  return report.cachesBytes + report.tmpBytes + (report.restedBytes ?? 0) + report.dedupBytes;
 }
 
 const formatBytes = (bytes: number): string => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / (1024 ** 2))} MB`;
+
+const joinParts = (parts: string[]): string => parts.length <= 2 ? parts.join(" and ") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 
 export function reclaimedSpaceLine(report: ReclaimReport): string {
   const parts: string[] = [];
   const cleared = report.cachesBytes + report.tmpBytes;
   if (cleared > 0) parts.push(`cleared ${formatBytes(cleared)} of caches and temp files`);
+  if ((report.restedBytes ?? 0) > 0) parts.push(`reclaimed ${formatBytes(report.restedBytes!)} from rested dogs`);
   if (report.dedupBytes > 0) parts.push(`deduplicated ${formatBytes(report.dedupBytes)} across ${report.dedupFiles} ${report.dedupFiles === 1 ? "file" : "files"}`);
-  const action = parts.length ? parts.join(" and ") : "found no reclaimable caches or duplicate files";
+  const action = parts.length ? joinParts(parts) : "found no reclaimable caches or duplicate files";
   const disk = report.usedAfter !== undefined && report.totalBytes ? `; the box's disk now holds ${(report.usedAfter / 1024 ** 3).toFixed(1)} of ${(report.totalBytes / 1024 ** 3).toFixed(1)} GB` : "";
   const note = report.dedupStatus === "budget" ? " (dedup hit time budget)" : report.dedupStatus === "unsupported" ? " (dedup unsupported on this filesystem)" : "";
   return `laterdog computers: [box] made room: ${action}${disk}${note}`;

@@ -1,4 +1,5 @@
 import { type MoveRecord, type RetirementRow, type StoredPackage, moveRecords, retirementCheck, storedPackages } from "./box-migrate";
+import { HEAVY_DOG_PROMOTE_BYTES } from "./box-keeping";
 import { personalBox } from "./box-routes";
 import type { ComputerView, DogComputer } from "./computer";
 import type { ComputerRegistry } from "./registry";
@@ -43,6 +44,7 @@ export function holdReason(row: RetirementRow, placed: Set<string>, keep: Set<st
   if (!row.package?.matches) return "Its stored package is missing or differs from the move record.";
   if (!row.dog) return "No dog is recorded for its move.";
   if (keep.has(row.dog)) return "Its dog is on the keep list.";
+  if (row.package.bytes !== null && row.package.bytes >= HEAVY_DOG_PROMOTE_BYTES) return "Its stored package is too large for a shared box, so its dedicated computer is kept.";
   if (!placed.has(row.dog)) return "Its dog is not placed on the box.";
   return null;
 }

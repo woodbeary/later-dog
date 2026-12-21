@@ -3,55 +3,9 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { PACK_EXCLUDE_PATTERNS } from "./box-disposable.mjs";
 
-export const PACK_EXCLUDES = [
-  "--exclude=home/.cache/laterdog-apt",
-  "--exclude=home/.cache/laterdog-apt.lock",
-  "--exclude=Cache",
-  "--exclude=Code Cache",
-  "--exclude=GPUCache",
-  "--exclude=GrShaderCache",
-  "--exclude=ShaderCache",
-  "--exclude=Singleton*",
-  "--exclude=*.tmp",
-  "--exclude=.Xauthority",
-  "--exclude=home/.npm/_cacache",
-  "--exclude=home/.npm/_logs",
-  "--exclude=home/.npm/_npx",
-  "--exclude=home/.local/share/pnpm/store",
-  "--exclude=home/.pnpm-store",
-  "--exclude=home/.pnpm-state",
-  "--exclude=home/.cargo/registry/cache",
-  "--exclude=home/.cargo/registry/src",
-  "--exclude=home/.cargo/git/checkouts",
-  "--exclude=home/.rustup/downloads",
-  "--exclude=home/.rustup/tmp",
-  "--exclude=home/.cache/pip",
-  "--exclude=home/.cache/uv",
-  "--exclude=home/.cache/yarn",
-  "--exclude=home/.cache/go-build",
-  "--exclude=home/.cache/node",
-  "--exclude=home/.cache/ms-playwright-temp",
-  "--exclude=home/.cache/bazel",
-  "--exclude=home/.cache/turbo",
-  "--exclude=home/.cache/typescript",
-  "--exclude=home/.cache/wrangler",
-  "--exclude=home/.cache/esbuild",
-  "--exclude=home/.cache/swc",
-  "--exclude=home/.cache/chromium",
-  "--exclude=home/.cache/fontconfig",
-  "--exclude=home/.cache/mesa_shader_cache",
-  "--exclude=home/.wrangler/tmp",
-  "--exclude=.wrangler/tmp",
-  "--exclude=.next/cache",
-  "--exclude=.turbo/cache",
-  "--exclude=node_modules/.cache",
-  "--exclude=DawnGraphiteCache",
-  "--exclude=DawnWebGPUCache",
-  "--exclude=Service Worker/CacheStorage",
-  "--exclude=Service Worker/ScriptCache",
-  "--exclude=Crashpad",
-];
+export const PACK_EXCLUDES = PACK_EXCLUDE_PATTERNS.map((pattern) => `--exclude=${pattern}`);
 export const PACK_LIMIT_MS = 300_000;
 const FILES_CHANGED_WHILE_READ = 1;
 const KEPT_WARNINGS = 2000;

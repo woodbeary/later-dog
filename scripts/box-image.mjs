@@ -14,6 +14,7 @@ export const FILES = [
   { from: "box-agent.mjs", to: "usr/local/lib/laterdog/box-agent.mjs", mode: 0o644 },
   { from: "box-shared.mjs", to: "usr/local/lib/laterdog/box-shared.mjs", mode: 0o644 },
   { from: "box-pack.mjs", to: "usr/local/lib/laterdog/box-pack.mjs", mode: 0o644 },
+  { from: "box-disposable.mjs", to: "usr/local/lib/laterdog/box-disposable.mjs", mode: 0o644 },
   { from: "box-answer.mjs", to: "usr/local/lib/laterdog/box-answer.mjs", mode: 0o644 },
   { from: "enter-dog", to: "usr/local/lib/laterdog/enter-dog", mode: 0o755 },
   { from: "dog-sudo", to: "usr/local/lib/laterdog/dog-sudo", mode: 0o755 },

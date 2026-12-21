@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, CRITICAL_RECLAIM_AT, CRITICAL_RECLAIM_MS, PersonalBox } from "../src/box";
-import { REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
+import { HEAVY_DOG_PROMOTE_BYTES, HEAVY_DOG_SAVE_BYTES, HEAVY_DOG_SAVE_EVERY_MS, REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { profileKey } from "../src/box-routes";
 import { besidePrefix, changesBeside, changesIncomingKey, changesSwitchKey } from "../src/box-changes";
@@ -681,5 +681,46 @@ describe("the personal box makes room on a full disk", () => {
     vi.setSystemTime(START + 30_000 + 2 * CRITICAL_RECLAIM_MS);
     await instance.alarm();
     expect(calls).toHaveLength(2);
+  }));
+
+  it("flushes registered WorkFolders before resting a dog and throttles >500 MiB dogs to 30m save rounds while noticing >=1.5 GiB dogs", () => timed(async () => {
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script.includes("df -B1")) return { stdout: `0.5 1/100 1\n4\n/dev/root ${19 * GB} ${15 * GB} ${4 * GB} 79% /\n90\n` };
+      if (script.includes(".leaving-dog-b")) return { stdout: `gone ${7 * 1024 * 1024}\n` };
+      if (/-newermt/.test(script)) return { stdout: "dog-a\ndog-b\n" };
+      return undefined;
+    };
+    const storage = running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    await instance.alarm();
+    const scripts = container.execs.map((one) => one.cmd[2] ?? "");
+    const flushAt = scripts.findIndex((s) => s.includes("flush-all") && s.includes("dog-b"));
+    const restAt = scripts.findIndex((s) => s.includes(".leaving-dog-b"));
+    expect(flushAt).toBeGreaterThanOrEqual(0);
+    expect(restAt).toBeGreaterThan(flushAt);
+
+    const savedDogs: string[] = [];
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { savedDogs.push(dog); return { dog }; };
+    const now = Date.now();
+    storage.kv.put("dog-saves", { "dog-a": now - 10 * 60_000, "dog-b": now - 10 * 60_000 });
+    storage.kv.put("dog-sizes", { "dog-a": HEAVY_DOG_SAVE_BYTES + 1, "dog-b": 10 * 1024 * 1024 });
+    storage.kv.put("saved-at", 0);
+    await (instance as unknown as { saveRound(open: string[]): Promise<void> }).saveRound([]);
+    expect(savedDogs).toEqual(["dog-b"]);
+
+    vi.setSystemTime(now + HEAVY_DOG_SAVE_EVERY_MS);
+    savedDogs.length = 0;
+    await (instance as unknown as { saveRound(open: string[]): Promise<void> }).saveRound([]);
+    expect(savedDogs).toEqual(["dog-a", "dog-b"]);
+
+    const warns: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((line: string) => { warns.push(line); });
+    const recordDogSize = (instance as unknown as { recordDogSize(dog: string, bytes: number): void }).recordDogSize.bind(instance);
+    recordDogSize("dog-huge", HEAVY_DOG_PROMOTE_BYTES);
+    recordDogSize("dog-huge", HEAVY_DOG_PROMOTE_BYTES + 1024);
+    expect(warns.filter((w) => w.includes("heavy dog dog-huge"))).toHaveLength(1);
   }));
 });

@@ -141,13 +141,21 @@ describe("the computers service packing a dog's home on the box", () => {
     mkdirSync(join(places.profiles, "dog-a", "home", ".npm", "_cacache"), { recursive: true });
     mkdirSync(join(places.profiles, "dog-a", "home", "app", ".next", "cache"), { recursive: true });
     mkdirSync(join(places.profiles, "dog-a", "home", "app", "node_modules", ".cache"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "app", "node_modules", ".vite"), { recursive: true });
     mkdirSync(join(places.profiles, "dog-a", "home", "app", "node_modules", "pkg"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "crate", "target", "debug", "incremental"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "crate", "target", "release"), { recursive: true });
+    mkdirSync(join(places.profiles, "dog-a", "home", "py", "__pycache__"), { recursive: true });
     writeFileSync(join(places.profiles, "dog-a", "home", ".local", "share", "pnpm", "store", "v10", "blob"), "skip-store");
     writeFileSync(join(places.profiles, "dog-a", "home", ".npm", "_cacache", "blob"), "skip-npm");
     writeFileSync(join(places.profiles, "dog-a", "home", "app", ".next", "cache", "blob"), "skip-next-cache");
     writeFileSync(join(places.profiles, "dog-a", "home", "app", ".next", "BUILD_ID"), "keep-build-id");
     writeFileSync(join(places.profiles, "dog-a", "home", "app", "node_modules", ".cache", "blob"), "skip-nm-cache");
+    writeFileSync(join(places.profiles, "dog-a", "home", "app", "node_modules", ".vite", "deps.js"), "skip-vite");
     writeFileSync(join(places.profiles, "dog-a", "home", "app", "node_modules", "pkg", "index.js"), "keep-pkg");
+    writeFileSync(join(places.profiles, "dog-a", "home", "crate", "target", "debug", "incremental", "dep.o"), "skip-rust-inc");
+    writeFileSync(join(places.profiles, "dog-a", "home", "crate", "target", "release", "app"), "keep-rust-bin");
+    writeFileSync(join(places.profiles, "dog-a", "home", "py", "__pycache__", "mod.pyc"), "skip-pyc");
     const got = gathered();
     const packed = await packInParts(realBox, "dog-a", got.sink, { partBytes: 65_536 }, places);
     if (typeof packed === "string") throw new Error(packed);
@@ -157,10 +165,14 @@ describe("the computers service packing a dog's home on the box", () => {
     expect(listed).toContain("dog-a/home/notes.txt");
     expect(listed).toContain("dog-a/home/app/.next/BUILD_ID");
     expect(listed).toContain("dog-a/home/app/node_modules/pkg/index.js");
+    expect(listed).toContain("dog-a/home/crate/target/release/app");
     expect(listed).not.toContain("pnpm/store");
     expect(listed).not.toContain("_cacache");
     expect(listed).not.toContain(".next/cache");
     expect(listed).not.toContain("node_modules/.cache");
+    expect(listed).not.toContain("node_modules/.vite");
+    expect(listed).not.toContain("target/debug/incremental");
+    expect(listed).not.toContain("__pycache__");
   });
 
   it("says a dog has no home only when the folder is missing, and starts nothing", async () => {

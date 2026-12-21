@@ -1,7 +1,74 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import { KEEP_DAYS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, writeJournal, madeRoomLine, noRoomLine, restScript, rested, DISK_REPORT_SCRIPT, diskReportLine } from "../src/box-keeping";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { KEEP_DAYS, HEAVY_DOG_PROMOTE_BYTES, HEAVY_DOG_SAVE_BYTES, HEAVY_DOG_SAVE_EVERY_MS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, heavyDogNoticeLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, saveDueForRound, writeJournal, madeRoomLine, noRoomLine, restScript, rested, DISK_REPORT_SCRIPT, diskReportLine } from "../src/box-keeping";
 import { profileKey } from "../src/box-routes";
 import { memoryBucket, workerStreams } from "./memory-bucket";
+
+const childProcessModule = "node:child_process";
+const cryptoModule = "node:crypto";
+const fsModule = "node:fs";
+const osModule = "node:os";
+const pathModule = "node:path";
+const { execFileSync } = await import(childProcessModule);
+const { createHash } = await import(cryptoModule);
+const { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } = await import(fsModule);
+const { tmpdir } = await import(osModule);
+const { join } = await import(pathModule);
+
+const tempRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function workFolderHash(logicalPath: string): string {
+  return createHash("sha256").update(logicalPath, "utf8").digest("hex");
+}
+
+function statStamp(fullPath: string): string {
+  const st = lstatSync(fullPath, { bigint: true });
+  return [st.dev, st.ino, st.size, st.mode, st.mtimeNs, st.ctimeNs].join(":");
+}
+
+function writeCheckedWorkFolder(
+  placeDir: string,
+  logicalPath: string,
+  opts: { aliases?: Array<{ name: string; target: string }>; uri?: string; guest?: string } = {},
+): { wfDir: string; hostPath: string } {
+  const rel = logicalPath.replace(/^\/data\//, "");
+  const hostPath = join(placeDir, "data", rel);
+  const wfDir = join(placeDir, "engine-upper", "work-folders", workFolderHash(logicalPath));
+  mkdirSync(wfDir, { recursive: true });
+  const uri = opts.uri ?? `https://home.example/api/work-folders/v1/dog-a/${workFolderHash(logicalPath)}`;
+  const guest = opts.guest ?? "cmp_test";
+  writeFileSync(
+    join(wfDir, "grant.json"),
+    JSON.stringify({
+      path: logicalPath,
+      grant: { baseUrl: uri, guestId: guest, accessToken: "t", refreshToken: "r", expiresAt: Date.now() + 60_000 },
+      ...(opts.aliases ? { aliases: opts.aliases } : {}),
+    }),
+  );
+  const aliasNames = new Set((opts.aliases ?? []).map((a) => a.name));
+  const files: Array<{ entry: { path: string; kind: string }; stamp: string }> = [];
+  const walk = (dir: string, prefix: string): void => {
+    for (const name of (readdirSync(dir) as string[]).sort()) {
+      if (!prefix && aliasNames.has(name)) continue;
+      const full = join(dir, name);
+      const childRel = prefix ? `${prefix}/${name}` : name;
+      const st = lstatSync(full, { bigint: true });
+      const kind = st.isDirectory() ? "dir" : st.isSymbolicLink() ? "link" : "file";
+      files.push({ entry: { path: childRel, kind }, stamp: statStamp(full) });
+      if (st.isDirectory()) walk(full, childRel);
+    }
+  };
+  walk(hostPath, "");
+  const rootSt = lstatSync(hostPath, { bigint: true });
+  writeFileSync(
+    join(wfDir, "checked.json"),
+    JSON.stringify({ version: 1, uri, guest, revision: "1", manifest: "m1", mode: 0o700, rootId: `${rootSt.dev}:${rootSt.ino}`, files }),
+  );
+  return { wfDir, hostPath };
+}
 
 beforeAll(workerStreams);
 
@@ -107,7 +174,105 @@ describe("a resting dog's home leaving the box", () => {
   });
 
   it("removes nothing for a dog, user or copy time it cannot trust", () => {
-    for (const script of [restScript("dog a'; rm -rf /", 30001, 1), restScript("dog-a", 0, 1), restScript("dog-a", 30001, 0), restScript("../x", 30001, 1)]) expect(script).toBe("echo 'kept unknown'");
+    for (const script of [
+      restScript("dog a'; rm -rf /", 30001, 1),
+      restScript("dog-a", 0, 1),
+      restScript("dog-a", 30001, 0),
+      restScript("../x", 30001, 1),
+      restScript("dog-a", 30001, 1, { profiles: "/tmp/../etc" }),
+      restScript("dog-a", 30001, 1, { places: "/tmp'; rm -rf /" }),
+    ]) expect(script).toBe("echo 'kept unknown'");
+  });
+
+  it("cleans verified-clean WorkFolders, ephemeral .laterdog mirrors, engine-upper, engine-work and tmp on rest while preserving dirty WorkFolders and unverified data", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-box-rest-")));
+    tempRoots.push(root);
+    const profiles = join(root, "profiles");
+    const places = join(root, "places");
+    const oldStamp = new Date(Date.now() - 3600 * 1000);
+    const age = (p: string) => utimesSync(p, oldStamp, oldStamp);
+
+    const dogCleanHome = join(profiles, "dog-clean", "home");
+    const dogCleanPlace = join(places, "dog-clean");
+    mkdirSync(dogCleanHome, { recursive: true });
+    writeFileSync(join(dogCleanHome, "notes.txt"), "saved-in-r2");
+    age(join(dogCleanHome, "notes.txt"));
+    age(dogCleanHome);
+    age(join(profiles, "dog-clean"));
+
+    mkdirSync(join(dogCleanPlace, "data", "reflow", "src"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", "reflow", "src", "main.rs"), new Uint8Array(64 * 1024).fill(7));
+    mkdirSync(join(dogCleanPlace, "data", ".laterdog", "workspaces", "dog-clean"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", ".laterdog", "workspaces", "dog-clean", "MEMORY.md"), new Uint8Array(16 * 1024).fill(3));
+    mkdirSync(join(dogCleanPlace, "data", ".laterdog-owned-work", "visible"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", ".laterdog-owned-work", "visible", "todo.md"), "synced");
+    symlinkSync("../../reflow", join(dogCleanPlace, "data", ".laterdog-owned-work", "visible", "reflow"));
+    mkdirSync(join(dogCleanPlace, "data", ".laterdog", "providers", "claude"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", ".laterdog", "providers", "claude", "session.jsonl"), new Uint8Array(32 * 1024).fill(5));
+    mkdirSync(join(dogCleanPlace, "data", ".laterdog", "attachments"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", ".laterdog", "attachments", "img.png"), new Uint8Array(8 * 1024).fill(9));
+    mkdirSync(join(dogCleanPlace, "data", ".laterdog", "engine-launch", "run1"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", ".laterdog", "engine-launch", "run1", "mcp.json"), "{}");
+    mkdirSync(join(dogCleanPlace, "data", "manual-untracked"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "data", "manual-untracked", "keep.txt"), "user-only-file");
+    mkdirSync(join(dogCleanPlace, "engine-upper", "cli", "claude"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "engine-upper", "cli", "claude", "bin.js"), new Uint8Array(48 * 1024).fill(2));
+    mkdirSync(join(dogCleanPlace, "engine-work", "work"), { recursive: true });
+    mkdirSync(join(dogCleanPlace, "engine"), { recursive: true });
+    mkdirSync(join(dogCleanPlace, "tmp"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "tmp", "scratch.tmp"), "gone");
+
+    writeCheckedWorkFolder(dogCleanPlace, "/data/reflow");
+    writeCheckedWorkFolder(dogCleanPlace, "/data/.laterdog/workspaces/dog-clean");
+    writeCheckedWorkFolder(dogCleanPlace, "/data/.laterdog-owned-work/visible", {
+      aliases: [{ name: "reflow", target: "/data/reflow" }],
+    });
+
+    const cleanOut = execFileSync("bash", ["-c", restScript("dog-clean", 39998, Date.now() - 60_000, { profiles, places })], { encoding: "utf8" });
+    const cleanOutcome = rested(cleanOut);
+    expect("goneBytes" in cleanOutcome && cleanOutcome.goneBytes).toBeGreaterThanOrEqual(160 * 1024);
+    expect(existsSync(join(profiles, "dog-clean"))).toBe(false);
+    expect(existsSync(join(dogCleanPlace, "data", "reflow"))).toBe(false);
+    expect(existsSync(join(dogCleanPlace, "data", ".laterdog"))).toBe(false);
+    expect(existsSync(join(dogCleanPlace, "data", ".laterdog-owned-work"))).toBe(false);
+    expect(existsSync(join(dogCleanPlace, "engine-upper"))).toBe(false);
+    expect(existsSync(join(dogCleanPlace, "engine-work"))).toBe(false);
+    expect(readdirSync(join(dogCleanPlace, "tmp"))).toEqual([]);
+    expect(existsSync(join(dogCleanPlace, "data", "manual-untracked", "keep.txt"))).toBe(true);
+
+    const dogDirtyHome = join(profiles, "dog-dirty", "home");
+    const dogDirtyPlace = join(places, "dog-dirty");
+    mkdirSync(dogDirtyHome, { recursive: true });
+    writeFileSync(join(dogDirtyHome, "notes.txt"), "saved");
+    age(join(dogDirtyHome, "notes.txt"));
+    age(dogDirtyHome);
+    age(join(profiles, "dog-dirty"));
+    mkdirSync(join(dogDirtyPlace, "data", "reflow"), { recursive: true });
+    writeFileSync(join(dogDirtyPlace, "data", "reflow", "app.ts"), "v1");
+    mkdirSync(join(dogDirtyPlace, "engine-upper", "cli"), { recursive: true });
+    writeFileSync(join(dogDirtyPlace, "engine-upper", "cli", "claude.js"), new Uint8Array(16 * 1024).fill(1));
+    mkdirSync(join(dogDirtyPlace, "engine-work"), { recursive: true });
+    const { wfDir } = writeCheckedWorkFolder(dogDirtyPlace, "/data/reflow");
+    writeFileSync(join(dogDirtyPlace, "data", "reflow", "app.ts"), "v2-uncommitted-edit");
+
+    const dirtyOut = execFileSync("bash", ["-c", restScript("dog-dirty", 39997, Date.now() - 60_000, { profiles, places })], { encoding: "utf8" });
+    expect("goneBytes" in rested(dirtyOut)).toBe(true);
+    expect(existsSync(join(dogDirtyPlace, "data", "reflow", "app.ts"))).toBe(true);
+    expect(existsSync(join(wfDir, "grant.json"))).toBe(true);
+    expect(existsSync(join(wfDir, "checked.json"))).toBe(true);
+    expect(existsSync(join(dogDirtyPlace, "engine-upper", "cli"))).toBe(false);
+    expect(existsSync(join(dogDirtyPlace, "engine-work"))).toBe(false);
+  });
+
+  it("throttles background save rounds for heavy dogs (>500 MiB) to 30 minutes and formats promotion notices above 1.5 GiB", () => {
+    const now = 10_000_000;
+    expect(saveDueForRound("small", now, { small: now - 10 * 60_000 }, { small: HEAVY_DOG_SAVE_BYTES - 1 })).toBe(true);
+    expect(saveDueForRound("heavy-never", now, {}, { "heavy-never": HEAVY_DOG_SAVE_BYTES })).toBe(true);
+    expect(saveDueForRound("heavy-recent", now, { "heavy-recent": now - 10 * 60_000 }, { "heavy-recent": HEAVY_DOG_SAVE_BYTES })).toBe(false);
+    expect(saveDueForRound("heavy-due", now, { "heavy-due": now - HEAVY_DOG_SAVE_EVERY_MS }, { "heavy-due": HEAVY_DOG_SAVE_BYTES })).toBe(true);
+    expect(heavyDogNoticeLine("dog-big", 2 * 1024 ** 3)).toBe(
+      `laterdog computers: [box] heavy dog dog-big (2.0 GB compressed) exceeds the ${(HEAVY_DOG_PROMOTE_BYTES / 1024 ** 3).toFixed(1)} GB shared-box threshold; keep its dedicated computer or move it off the shared box`,
+    );
   });
 
   it("reads what the box answered and takes anything unclear as kept", () => {
@@ -140,9 +305,9 @@ describe("the box journal", () => {
 });
 
 describe("the disk report", () => {
-  it("names the system folders, each dog's home and browser, the biggest folders and deleted files still held open, leaving out anything under 50 MB", () => {
-    const out = "# system\n2400000 /usr\n300000 /var/cache\n10 /tmp\n# dogs\n9000000 /var/lib/laterdog/dogs/aaa\n1200000 /home/dog/box/aaa\n# folders\n5000000 /var/lib/laterdog/dogs/aaa/home/proj/node_modules\n# held\n3\n";
-    expect(diskReportLine(out)).toBe("laterdog computers: [box] where the disk goes: system /usr 2.3 GB, /var/cache 293 MB; dogs home aaa 8.6 GB, browser aaa 1.1 GB; biggest folders home aaa/home/proj/node_modules 4.8 GB; 3 deleted files still held open");
+  it("names the system folders, each dog's place and home, the biggest folders and deleted files still held open, leaving out anything under 50 MB", () => {
+    const out = "# system\n2400000 /usr\n300000 /var/cache\n10 /tmp\n# dogs\n9000000 /var/lib/laterdog/dogs/aaa\n1200000 /home/dog/box/aaa\n# folders\n5000000 /var/lib/laterdog/dogs/aaa/data/proj/node_modules\n# held\n3\n";
+    expect(diskReportLine(out)).toBe("laterdog computers: [box] where the disk goes: system /usr 2.3 GB, /var/cache 293 MB; dogs dog-place aaa 8.6 GB, dog-home aaa 1.1 GB; biggest folders dog-place aaa/data/proj/node_modules 4.8 GB; 3 deleted files still held open");
     expect(diskReportLine("")).toBe("laterdog computers: [box] where the disk goes: system -; dogs -; biggest folders -; 0 deleted files still held open");
   });
 

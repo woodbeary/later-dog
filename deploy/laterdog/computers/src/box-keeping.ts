@@ -1,13 +1,31 @@
 import { BOX_PROFILES, PLACES } from "./box-machine";
+import { NOISE_DIR_NAMES } from "./box-disposable";
+import { PYTHON_REST_PLACE_CLEAN } from "./box-place-clean";
 import { profileKey } from "./box-routes";
 import { copyHome, homeFacts, removeHome } from "./box-changes";
 
 export const KEEP_DAYS = 7;
 export const ROUND_LIMIT_MS = 10 * 60_000;
 export const RESTART_RETRY_MS = 30 * 60_000;
-export const NOISE_DIRS = ["Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache", ".cache", ".npm", "run", "locks", "_cacache", ".pnpm-store", "Crashpad", "DawnGraphiteCache", "DawnWebGPUCache"] as const;
+export const HEAVY_DOG_SAVE_BYTES = 500 * 1024 * 1024;
+export const HEAVY_DOG_SAVE_EVERY_MS = 30 * 60_000;
+export const HEAVY_DOG_PROMOTE_BYTES = 1536 * 1024 * 1024;
+export const HEAVY_DOG_NOTICE_EVERY_MS = 6 * 60 * 60_000;
+export const NOISE_DIRS = NOISE_DIR_NAMES;
 
 export type DogSaves = Record<string, number>;
+export type DogSizes = Record<string, number>;
+
+export function saveDueForRound(dog: string, now: number, saves: DogSaves, sizes: DogSizes): boolean {
+  const bytes = sizes[dog] ?? 0;
+  if (bytes < HEAVY_DOG_SAVE_BYTES) return true;
+  const last = saves[dog];
+  return last === undefined || now - last >= HEAVY_DOG_SAVE_EVERY_MS;
+}
+
+export function heavyDogNoticeLine(dog: string, bytes: number): string {
+  return `laterdog computers: [box] heavy dog ${dog} (${(bytes / 1024 ** 3).toFixed(1)} GB compressed) exceeds the ${(HEAVY_DOG_PROMOTE_BYTES / 1024 ** 3).toFixed(1)} GB shared-box threshold; keep its dedicated computer or move it off the shared box`;
+}
 
 export interface CopyNote { dog: string; savedAt: string; bytes: number }
 
@@ -27,19 +45,30 @@ export const ROOM_CHECK_EVERY_MS = 5 * 60_000;
 export const NO_ROOM_NOTE_EVERY_MS = 30 * 60_000;
 
 const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_PATH = /^\/[A-Za-z0-9_./-]{1,200}$/;
+const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
-export function restScript(dog: string, uid: number, savedAt: number): string {
+export function restScript(dog: string, uid: number, savedAt: number, paths?: { profiles?: string; places?: string }): string {
   if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid <= 0 || !(savedAt > 0)) return "echo 'kept unknown'";
-  const home = `${BOX_PROFILES}/${dog}`;
-  const away = `${BOX_PROFILES}/.leaving-${dog}`;
+  const profiles = paths?.profiles ?? BOX_PROFILES;
+  const places = paths?.places ?? PLACES;
+  if (!SAFE_PATH.test(profiles) || profiles.includes("..") || !SAFE_PATH.test(places) || places.includes("..")) return "echo 'kept unknown'";
+  const home = `${profiles}/${dog}`;
+  const away = `${profiles}/.leaving-${dog}`;
+  const place = `${places}/${dog}`;
   const prune = NOISE_DIRS.map((name) => `-name '${name}'`).join(" -o ");
+  const cleanPlace = `python3 -I -c ${shellQuote(PYTHON_REST_PLACE_CLEAN)} '${place}' '${uid}'`;
   return [
     "set -u",
     `[ -d '${home}' ] || { echo 'kept missing'; exit 0; }`,
     `if pgrep -U ${uid} >/dev/null 2>&1; then echo 'kept working'; exit 0; fi`,
     `if [ -n "$(find '${home}' -xdev \\( ${prune} \\) -prune -o -newermt @${Math.floor(savedAt / 1000)} -print -quit 2>/dev/null)" ]; then echo 'kept changed'; exit 0; fi`,
     `kb=$(du -sk '${home}' 2>/dev/null | cut -f1)`,
-    `rm -rf '${away}' && mv '${home}' '${away}' && rm -rf '${away}' && { [ ! -d '${PLACES}/${dog}/tmp' ] || find '${PLACES}/${dog}/tmp' -mindepth 1 -delete 2>/dev/null || true; } && echo "gone \${kb:-0}"`,
+    `rm -rf '${away}' && mv '${home}' '${away}' && rm -rf '${away}' || exit 1`,
+    `[ ! -d '${place}/tmp' ] || find '${place}/tmp' -mindepth 1 -delete 2>/dev/null || true`,
+    `place_kb=$(${cleanPlace} 2>/dev/null || echo 0)`,
+    `case "$place_kb" in ''|*[!0-9]*) place_kb=0 ;; esac`,
+    `echo "gone $(( \${kb:-0} + place_kb ))"`,
   ].join("\n");
 }
 
@@ -194,7 +223,7 @@ export function diskReportLine(out: string): string {
   const sized = (rows: string[] = []) => rows.flatMap((row) => {
     const [kb, ...path] = row.split(/\s+/);
     const amount = Number(kb);
-    return Number.isFinite(amount) && amount >= 50 * 1024 ? [`${path.join(" ").replace("/var/lib/laterdog/dogs/", "home ").replace("/home/dog/box/", "browser ")} ${readable(amount)}`] : [];
+    return Number.isFinite(amount) && amount >= 50 * 1024 ? [`${path.join(" ").replace("/var/lib/laterdog/dogs/", "dog-place ").replace("/home/dog/box/", "dog-home ")} ${readable(amount)}`] : [];
   });
   return `laterdog computers: [box] where the disk goes: system ${sized(parts.system).join(", ") || "-"}; dogs ${sized(parts.dogs).join(", ") || "-"}; biggest folders ${sized(parts.folders).join(", ") || "-"}; ${Number(parts.held?.[0] ?? 0)} deleted files still held open`;
 }

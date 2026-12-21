@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, streamRoot, userFor, withRoom, type BoxDog } from "../src/box-machine";
+import { flushDogWorkFoldersScript } from "../src/box-place-clean";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 import { readContainerFile } from "./container-file";
 
@@ -167,6 +168,23 @@ describe("a dog's machine on the personal box", () => {
     expect(enter).toContain(bound);
     expect(enter.indexOf("unshare --mount --propagation private")).toBeLessThan(enter.indexOf(bound));
     expect(enter.indexOf(bound)).toBeLessThan(enter.indexOf("setpriv"));
+    const hideMounts = '/var/lib/laterdog/dogs/*/engine) umount -l "$m"';
+    expect(enter).toContain(hideMounts);
+    expect(enter.indexOf('mount --bind "$1/engine" /home/dog/.laterdog-engine')).toBeLessThan(enter.indexOf(hideMounts));
+    expect(enter.indexOf(hideMounts)).toBeLessThan(enter.indexOf("setpriv"));
+  });
+
+  it("flushes registered WorkFolders inside the dog's own namespace only when the dog is idle and mounted", () => {
+    const script = flushDogWorkFoldersScript("dog-1", 30001);
+    expect(script).toContain("mountpoint -q '/var/lib/laterdog/dogs/dog-1/engine'");
+    expect(script).toContain("[ -e '/run/netns/ldbox30001' ]");
+    expect(script).toContain("! pgrep -U 30001");
+    expect(script).toContain("compgen -G \"$d/*/grant.json\"");
+    expect(script).toContain("HOME='/home/dog/box/dog-1/home'");
+    expect(script).toContain(`'${ENTER_DOG}' 'dog-1' '30001' bash -c`);
+    expect(script).toContain("flush-all");
+    expect(flushDogWorkFoldersScript("bad dog", 30001)).toBe("exit 0");
+    expect(flushDogWorkFoldersScript("dog-1", 1000)).toBe("exit 0");
   });
 
   it("installs a dog's packages into its own home through sudo or apt, never as root", () => {
