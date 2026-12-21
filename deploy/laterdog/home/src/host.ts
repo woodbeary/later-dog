@@ -24,7 +24,7 @@ import { fetchThroughRestart } from "./connect-retry.ts";
 import { authorizedState, EMAIL_HOST, forgetHomeState, handleState, STATE_HOST, stateOwner } from "./state.ts";
 import { devCodeOn, handleDevCode } from "./dev-code.ts";
 import { alwaysOn, KEEP_UP_EVERY_S, personSleepAfter, RESTART_AFTER_STOP_S } from "./always-on.ts";
-import { afterCheck, ANSWER_CHECK_TIMEOUT_MS, NOT_ANSWERED_YET, stuckLine, within, type AnswerRecord } from "./hang-watch.ts";
+import { afterCheck, ANSWER_CHECK_TIMEOUT_MS, answeredWithin, awaitingFirstAnswer, NOT_ANSWERED_YET, stuckLine, within, type AnswerRecord } from "./hang-watch.ts";
 import {
   answerHeldQueueAsk, DESK_KEPT_MS, DESK_SAVE_EVERY_MS, deliveryOutcome, deskAnswerWithQueue, deskKey, deskKind, deskLimit, deskPrefix, deskSend, droppedStillKept, forgetScope, heldAnswersAnswer, heldAnswersAsk, heldForSameCard, heldQueueAsk, sameCardReceipt, heldSendsAnswer, heldSendsAsk, queuedReceipt, queuedSend, sendIdOf, withoutDropped,
   refusedSend, saveAnswer, savable, savedAnswer, withDropped, withQueued, type DeskBucket, type DeskKind, type DroppedSend, type QueuedSend,
@@ -55,6 +55,8 @@ export const HOME_PORT = 8080;
 const RECORD_KEY = "home";
 const SLOW_SETUP_MS = 3 * 60_000;
 export const BOOT_PORT_TIMEOUT_MS = 20 * 60_000;
+export const HOME_READ_TIMEOUT_MS = 30_000;
+export const DELIVERY_WAIT_MS = 30_000;
 export const STOP_GRACE_MS = 5 * 60_000;
 export const PAIR_WAKE_WAIT_MS = 15_000;
 const BUSY_MEMORY_MS = 10_000;
@@ -245,7 +247,7 @@ abstract class HomeHost extends base {
 
   override onStop({ exitCode, reason }: { exitCode: number; reason: string }): void {
     this.serverUp = false;
-    this.ctx.waitUntil(this.ctx.storage.put(ANSWER_KEY, NOT_ANSWERED_YET));
+    this.ctx.waitUntil(this.awaitFirstAnswer());
     console.error(`laterdog home ${this.record?.machineId ?? "unknown"}: stopped (${reason}, exit ${exitCode})`);
     const record = this.record;
     if (record && !this.removed && this.handover.holds() && alwaysOn(this.env.ALWAYS_ON_ACCOUNTS, record.accountId)) {
@@ -466,26 +468,32 @@ abstract class HomeHost extends base {
     if (!this.handover.holds()) return;
     await this.armKeepUp({ again: true });
     if (!this.ctx.container?.running) {
-      await this.ctx.storage.put(ANSWER_KEY, NOT_ANSWERED_YET);
+      await this.awaitFirstAnswer();
       this.boot(record, false);
       return;
     }
-    if (!this.booting && (await this.moveWhenAway(record))) return;
-    if (!this.booting && (await this.restartIntoNewSettings(record))) return;
-    if (!this.booting) await this.checkAnswering(record);
+    if (this.booting) return;
+    if (!(await this.answers(record))) return;
+    if (await this.moveWhenAway(record)) return;
+    await this.restartIntoNewSettings(record);
   }
 
-  private async checkAnswering(record: HomeRecord): Promise<void> {
+  private async answers(record: HomeRecord): Promise<boolean> {
     const previous = (await this.ctx.storage.get<AnswerRecord>(ANSWER_KEY)) ?? NOT_ANSWERED_YET;
-    const answered = await within(this.healthy(record), ANSWER_CHECK_TIMEOUT_MS, false);
+    const answered = await this.healthy(record);
     const now = Date.now();
     const { record: next, restart } = afterCheck(previous, answered, now);
     await this.ctx.storage.put(ANSWER_KEY, next);
-    if (!restart) return;
-    console.error(stuckLine(record.machineId, { ...previous, missed: previous.missed + 1 }, now));
+    if (!restart) return answered;
+    console.error(stuckLine(record.machineId, { ...previous, since: previous.since ?? now, missed: previous.missed + 1 }, now));
     this.serverUp = false;
     await this.destroy().catch(() => undefined);
     this.boot(record, false);
+    return false;
+  }
+
+  private async awaitFirstAnswer(): Promise<void> {
+    await this.ctx.storage.put(ANSWER_KEY, awaitingFirstAnswer(await this.ctx.storage.get<AnswerRecord>(ANSWER_KEY), Date.now()));
   }
 
   protected async moveWhenAway(_record: HomeRecord): Promise<boolean> {
@@ -510,13 +518,18 @@ abstract class HomeHost extends base {
     const name = includedName(record.machineId, String(this.env.HOME_HOST_SUFFIX));
     if (!record.includedKey || !record.includedHome || record.includedName === name) return record;
     try {
-      const response = await this.env.COMPUTERS.fetch(new Request("https://computers.internal/v1/homes/name", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ claim: hex(await sha256(record.includedKey)), name }),
-      }));
-      const answer = (await response.json().catch(() => null)) as { named?: unknown } | null;
-      if (!response.ok || answer?.named !== true) throw new Error(`naming answered ${response.status}`);
+      const body = JSON.stringify({ claim: hex(await sha256(record.includedKey)), name });
+      const named = await answeredWithin(async (signal) => {
+        const response = await this.env.COMPUTERS.fetch(new Request("https://computers.internal/v1/homes/name", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+          signal,
+        }));
+        const answer = (await response.json().catch(() => null)) as { named?: unknown } | null;
+        return response.ok && answer?.named === true ? "named" : `naming answered ${response.status}`;
+      }, HOME_READ_TIMEOUT_MS, `no answer within ${HOME_READ_TIMEOUT_MS / 1000} s`);
+      if (named !== "named") throw new Error(named);
     } catch (error) {
       console.error(`laterdog home ${record.machineId}: not named at the computers service yet: ${error instanceof Error ? error.message : String(error)}`);
       return record;
@@ -673,8 +686,11 @@ abstract class HomeHost extends base {
   protected async activity(record: HomeRecord): Promise<HomeActivity | null> {
     if (!this.ctx.container?.running) return null;
     const secret = await bootstrapSecret(this.env.HOME_SECRET, record.machineId);
-    const response = await this.containerFetch(await signedActivityRequest(record.origin, secret), HOME_PORT);
-    return response.ok ? parseActivity(await response.json().catch(() => null)) : null;
+    const asked = await signedActivityRequest(record.origin, secret);
+    return answeredWithin(async (signal) => {
+      const response = await this.containerFetch(new Request(asked, { signal }), HOME_PORT);
+      return response.ok ? parseActivity(await response.json().catch(() => null)) : null;
+    }, HOME_READ_TIMEOUT_MS, null);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -854,8 +870,11 @@ abstract class HomeHost extends base {
     if (!this.ctx.container?.running) return;
     try {
       const secret = await bootstrapSecret(this.env.HOME_SECRET, record.machineId);
-      const response = await this.containerFetch(await signedBrainRequest(record.origin, secret), HOME_PORT);
-      const brain = response.ok ? parseBrain(await response.json().catch(() => null)) : null;
+      const asked = await signedBrainRequest(record.origin, secret);
+      const brain = await answeredWithin(async (signal) => {
+        const response = await this.containerFetch(new Request(asked, { signal }), HOME_PORT);
+        return response.ok ? parseBrain(await response.json().catch(() => null)) : null;
+      }, HOME_READ_TIMEOUT_MS, null);
       if (!brain) return;
       this.brain = brain;
       this.brainLearnedAt = Date.now();
@@ -966,7 +985,7 @@ abstract class HomeHost extends base {
     if (this.cutover.closed()) return;
     const record = this.record;
     if (!record || this.removed || !this.outbox.length) return;
-    await this.delivering;
+    await within(this.delivering ?? Promise.resolve(), DELIVERY_WAIT_MS, undefined);
     const now = Date.now();
     const kept = this.outbox.filter((queued) => now - queued.at < DESK_GIVE_UP_MS);
     if (kept.length !== this.outbox.length) {
@@ -977,7 +996,7 @@ abstract class HomeHost extends base {
     }
     if (!this.outbox.length) return;
     const state = await this.machineState();
-    if (state === "serving") await this.deliverDesk(record);
+    if (state === "serving") await within(this.deliverDesk(record), DELIVERY_WAIT_MS, undefined);
     else if (state === "stopped") this.boot(record, true);
     if (this.outbox.length && (this.handover.holds() || this.frontDoor(record))) await this.armDesk();
   }
@@ -1204,8 +1223,9 @@ abstract class HomeHost extends base {
       start: async () => {
         this.signalledAt = null;
         this.serverUp = false;
-        await this.ctx.storage.put(ANSWER_KEY, NOT_ANSWERED_YET);
-        startedWith = this.ctx.container?.running ? null : await settingsFingerprint(this.envVars);
+        const fresh = !this.ctx.container?.running;
+        if (fresh) await this.awaitFirstAnswer();
+        startedWith = fresh ? await settingsFingerprint(this.envVars) : null;
         await this.startAndWaitForPorts(HOME_PORT, { portReadyTimeoutMS: BOOT_PORT_TIMEOUT_MS });
       },
       stop: () => this.quiet(),
@@ -1227,15 +1247,13 @@ abstract class HomeHost extends base {
     this.ctx.waitUntil(this.booting);
   }
 
-  private async healthy(record: HomeRecord): Promise<boolean> {
-    try {
-      const response = await this.containerFetch(new Request(`${record.origin}/api/health`), HOME_PORT);
+  private healthy(record: HomeRecord): Promise<boolean> {
+    return answeredWithin(async (signal) => {
+      const response = await this.containerFetch(new Request(`${record.origin}/api/health`, { signal }), HOME_PORT);
       if (!response.ok) return false;
       const body = (await response.json().catch(() => null)) as { app?: unknown } | null;
       return body?.app === "laterdog";
-    } catch {
-      return false;
-    }
+    }, ANSWER_CHECK_TIMEOUT_MS, false);
   }
 
   protected async keepRecord(record: HomeRecord): Promise<void> {

@@ -88,7 +88,7 @@ describe("an always-on home that stops answering", () => {
     clock.mockRestore();
   });
 
-  it("is left alone while it has not answered since it started, so a long restore is never cut short", async () => {
+  it("is given half an hour to first answer after it starts, so a long restore is never cut short, then twice as long", async () => {
     const clock = vi.spyOn(Date, "now");
     let now = Date.parse("2026-11-04T06:00:00Z");
     clock.mockImplementation(() => now);
@@ -102,11 +102,26 @@ describe("an always-on home that stops answering", () => {
     await h.host.keepUp();
     await h.settle();
     const starts = h.machine.starts;
-    for (let check = 0; check < 8; check += 1) {
-      now += 60_000;
-      await h.host.keepUp();
-    }
+    const checksFor = async (minutes: number) => {
+      for (let check = 0; check < minutes; check += 1) {
+        now += 60_000;
+        await h.host.keepUp();
+        await h.settle();
+      }
+    };
+    await checksFor(29);
     expect(h.machine.starts).toBe(starts);
+    await checksFor(1);
+    expect(h.machine.starts).toBe(starts + 1);
+    await checksFor(59);
+    expect(h.machine.starts).toBe(starts + 1);
+    await checksFor(1);
+    expect(h.machine.starts).toBe(starts + 2);
+    h.machine.serving = true;
+    await checksFor(1);
+    h.machine.serving = false;
+    await checksFor(4);
+    expect(h.machine.starts).toBe(starts + 3);
     clock.mockRestore();
   });
 });
