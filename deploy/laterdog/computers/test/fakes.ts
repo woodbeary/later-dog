@@ -314,5 +314,5 @@ export async function givePlan(w: World, key: string, status: "active" | "cancel
   const keySha256 = await sha256Hex(key);
   const registry = w.trials.named("trials");
   registry.planPending({ keySha256, ref: keySha256.slice(0, 32), linkId: "link", orderId: "order" });
-  await registry.applyPlan({ keySha256, customerId: "cust", subscriptionId: "sub", status, periodEnd, limitMs: 40 * 60 * MINUTE, graceMs: 3 * DAY });
+  await registry.applyPlan({ keySha256, customerId: "cust", subscriptionId: `sub-${keySha256.slice(0, 16)}`, status, periodEnd, limitMs: 40 * 60 * MINUTE, graceMs: 3 * DAY });
 }

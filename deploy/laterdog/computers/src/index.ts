@@ -41,7 +41,7 @@ import {
 } from "./trial";
 import { trialPage, trialPageHeaders } from "./trial-page";
 import { type Grant, type PlanRow, planPolicy, trials } from "./trial-registry";
-import { cancelSubscription, createPlanLink, customerPlan, orderCustomer, paidThrough, squareConfigured, subscription } from "./square";
+import { cancelSubscription, createPlanLink, datedEnd, deletePlanLink, findPurchase, paidThrough, planStatus, type SquareSubscription, squareConfigured, subscription } from "./square";
 import { messagePage, newNonce } from "./viewer";
 import { AURA_FORMAT, ELEVENLABS_ENGINE, type ElevenLabsVoice, type SpeechRequest, VOICE_CHARS_PER_DAY, VOICE_MODEL, audioBytes, auraSpeaker, elevenLabsBudget, elevenLabsFor, elevenLabsRequest, elevenLabsVoice, includedVoices, speechRequest, voiceInput } from "./voice";
 import { SCRIBE_URL, TRANSCRIBE_MAX_BYTES, TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY, TRANSCRIBE_SECONDS_TOTAL_PER_DAY, type Transcript, type TranscriptionRequest, scribeForm, scribeKey, scribeTimeout, scribeTranscript, takesGateway, transcribeInput, transcribeModel, transcriptFrom, transcriptionRequest } from "./transcribe";
@@ -149,12 +149,10 @@ async function identify(request: Request, env: Env, via: Via, settlePending = fa
     const keySha256 = await sha256Hex(token);
     if (!homeKeys.known(keySha256) && !(await allowed(env.TRIAL_API_LIMIT, networkKey(request)))) return { ok: false, response: apiError(TOO_MANY) };
     if (settlePending && squareConfigured(env)) {
-      const pending = await trials(env).planFor(keySha256);
-      if (pending?.status === "pending") {
-        await settlePlan(env, pending).catch((error) => {
-          console.error(`laterdog computers: plan check failed: ${error instanceof Error ? error.message : String(error)}`);
-        });
-      }
+      const plan = await trials(env).planFor(keySha256);
+      if (plan) await (plan.status === "pending" ? settlePlan(env, plan) : noteRenewal(env, plan)).catch((error) => {
+        console.error(`laterdog computers: plan check failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
     }
     const holder = await trials(env).holder(keySha256);
     if (!holder) return { ok: false, response: apiError(NO_TRIAL, CHALLENGE) };
@@ -452,7 +450,10 @@ function planView(plan: PlanRow) {
 }
 
 const PLANS_CLOSED: Refusal = { status: 503, code: "plans_closed", message: "later.dog Cloud isn't open for sign-ups yet." };
+const PLAN_PROCESSING: Refusal = { status: 409, code: "plan_processing", message: "Your payment went through and later.dog is setting your plan up. It shows here once Square confirms it." };
 const PLAN_REFRESH_MS = 6 * 60 * 60 * 1000;
+const PERIOD_CHECK_MS = 10 * 60 * 1000;
+const PAID_UNLINKED_HOLD_MS = 24 * 60 * 60 * 1000;
 
 function planKey(request: Request): string | null {
   if (request.headers.has("origin")) return null;
@@ -460,26 +461,41 @@ function planKey(request: Request): string | null {
   return token && TRIAL_TOKEN.test(token) ? token : null;
 }
 
-async function settlePlan(env: Env, plan: PlanRow): Promise<PlanRow> {
-  const registry = trials(env);
-  let customerId = plan.customer_id;
-  if (!customerId) {
-    const order = await orderCustomer(env, plan.order_id);
-    customerId = order.customerId;
-    if (!customerId) return plan;
-  }
-  const current = plan.subscription_id ? await subscription(env, plan.subscription_id) : await customerPlan(env, customerId);
-  const until = current ? paidThrough(current, Date.now()) : null;
-  if (!current || until === null) {
-    if (plan.status === "active" || plan.status === "canceled") registry.markPlan(plan.key_sha256, "ended");
-    return (await registry.planFor(plan.key_sha256)) ?? plan;
-  }
+async function applySubscription(env: Env, plan: PlanRow, current: SquareSubscription, until: number): Promise<void> {
   const policy = planPolicy(env);
-  await registry.applyPlan({
-    keySha256: plan.key_sha256, customerId, subscriptionId: current.id, status: current.status === "CANCELED" ? "canceled" : "active",
-    periodEnd: until, limitMs: policy.limitMs, graceMs: policy.graceMs,
+  await trials(env).applyPlan({
+    keySha256: plan.key_sha256, customerId: plan.customer_id ?? current.customerId ?? "", subscriptionId: current.id,
+    status: planStatus(current), periodEnd: until, limitMs: policy.limitMs, graceMs: policy.graceMs,
   });
-  return (await registry.planFor(plan.key_sha256)) ?? plan;
+}
+
+async function settlePlan(env: Env, plan: PlanRow): Promise<{ plan: PlanRow; paidAt: number | null }> {
+  const registry = trials(env);
+  const now = Date.now();
+  const linked = plan.status === "pending" ? null : plan.subscription_id;
+  const purchase = linked
+    ? { sub: await subscription(env, linked), paidAt: null }
+    : await findPurchase(env, await registry.checkoutsFor(plan.key_sha256), await registry.claimedByOthers(plan.key_sha256), now);
+  if (!purchase.sub && !linked) {
+    if (purchase.paidAt !== null) console.warn(`laterdog computers: paid plan order ${plan.order_id} has no subscription yet`);
+    return { plan, paidAt: purchase.paidAt };
+  }
+  const until = purchase.sub ? paidThrough(purchase.sub, now) : null;
+  if (purchase.sub && until !== null) {
+    await applySubscription(env, plan, purchase.sub, until);
+  } else if (plan.status === "active" || plan.status === "canceled") {
+    const lapsed = plan.period_end === null || now >= plan.period_end + planPolicy(env).graceMs;
+    await (lapsed ? registry.markPlan(plan.key_sha256, "ended") : registry.checkedPlan(plan.key_sha256));
+  }
+  return { plan: (await registry.planFor(plan.key_sha256)) ?? plan, paidAt: purchase.paidAt };
+}
+
+async function noteRenewal(env: Env, plan: PlanRow): Promise<void> {
+  const now = Date.now();
+  if (!plan.subscription_id || plan.status === "ended" || plan.period_end === null || now < plan.period_end || now - (plan.checked_at ?? 0) < PERIOD_CHECK_MS) return;
+  const current = await subscription(env, plan.subscription_id);
+  if (current && paidThrough(current, now) !== null && datedEnd(current) > now) await applySubscription(env, plan, current, datedEnd(current));
+  else await trials(env).checkedPlan(plan.key_sha256);
 }
 
 async function planRequest(op: "status" | "checkout" | "cancel", request: Request, env: Env, url: URL): Promise<Response> {
@@ -491,19 +507,37 @@ async function planRequest(op: "status" | "checkout" | "cancel", request: Reques
   let plan = await registry.planFor(keySha256);
   if (op === "status") {
     if (plan && squareConfigured(env) && (plan.status === "pending" || !plan.checked_at || Date.now() - plan.checked_at > PLAN_REFRESH_MS)) {
-      plan = await settlePlan(env, plan).catch((error) => {
+      const stale = plan;
+      plan = await settlePlan(env, stale).then((settled) => settled.plan, (error) => {
         console.error(`laterdog computers: plan check failed: ${error instanceof Error ? error.message : String(error)}`);
-        return plan;
+        return stale;
       });
     }
     return json({ plan: plan ? planView(plan) : { status: "none" } });
   }
   if (!squareConfigured(env)) return apiError(PLANS_CLOSED);
   if (op === "checkout") {
-    if (plan?.status === "active") return json({ plan: planView(plan) });
+    if (plan && (plan.status === "active" || (plan.status === "canceled" && (await planActive(env, keySha256))))) return json({ plan: planView(plan) });
+    if (plan?.status === "ended" && plan.subscription_id) {
+      const revived = await settlePlan(env, plan);
+      if (revived.plan.status === "active" || revived.plan.status === "canceled") return json({ plan: planView(revived.plan) });
+    }
+    if (plan?.status === "pending") {
+      const settled = await settlePlan(env, plan);
+      if (settled.plan.status === "active" || settled.plan.status === "canceled") return json({ plan: planView(settled.plan) });
+      if (settled.plan.status === "pending") {
+        if (settled.paidAt !== null) {
+          if (Date.now() - settled.paidAt < PAID_UNLINKED_HOLD_MS) return apiError(PLAN_PROCESSING);
+          console.warn(`laterdog computers: a payment for order ${plan.order_id} never became a plan; selling again, so check Square for a refund`);
+        }
+        await deletePlanLink(env, plan.link_id).catch((error) => {
+          console.warn(`laterdog computers: old checkout link stayed open: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
+    }
     const ref = newPlanRef();
     const link = await createPlanLink(env, { idempotencyKey: ref, redirectUrl: `${url.origin}/plan/done?ref=${ref}` });
-    registry.planPending({ keySha256, ref, linkId: link.id, orderId: link.orderId });
+    await registry.planPending({ keySha256, ref, linkId: link.id, orderId: link.orderId });
     return json({ url: link.url }, 201);
   }
   if (!plan?.subscription_id || plan.status !== "active") return apiError({ status: 404, code: "no_plan", message: "There is no later.dog Cloud plan to cancel." });
@@ -511,9 +545,9 @@ async function planRequest(op: "status" | "checkout" | "cancel", request: Reques
   const until = canceled ? paidThrough(canceled, Date.now()) : null;
   if (canceled && until !== null && plan.customer_id) {
     const policy = planPolicy(env);
-    await registry.applyPlan({ keySha256, customerId: plan.customer_id, subscriptionId: canceled.id, status: "canceled", periodEnd: until, limitMs: policy.limitMs, graceMs: 0 });
+    await registry.applyPlan({ keySha256, customerId: plan.customer_id, subscriptionId: canceled.id, status: "canceled", periodEnd: until, limitMs: policy.limitMs, graceMs: policy.graceMs });
   } else {
-    registry.markPlan(keySha256, "canceled");
+    await registry.markPlan(keySha256, "canceled");
   }
   return json({ plan: planView((await registry.planFor(keySha256)) ?? plan) });
 }
@@ -532,7 +566,8 @@ async function planDonePage(env: Env, url: URL): Promise<Response> {
   const ref = url.searchParams.get("ref") ?? "";
   const plan = /^[a-f0-9]{32}$/.test(ref) ? await trials(env).planByRef(ref) : null;
   if (!plan) return page(404, "We couldn't find that checkout", "Start again from later.dog.");
-  const settled = squareConfigured(env) ? await settlePlan(env, plan).catch(() => plan) : plan;
+  await trials(env).noteReturned(ref);
+  const settled = squareConfigured(env) ? await settlePlan(env, plan).then((result) => result.plan, () => plan) : plan;
   if (settled.status === "active" || settled.status === "canceled") {
     return page(200, "You're on later.dog Cloud", "Your cloud computer and included features are ready. later.dog picks this up by itself.", { openApp: { href: "laterdog://plan", label: "Open later.dog" } });
   }
