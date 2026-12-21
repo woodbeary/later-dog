@@ -9,7 +9,7 @@ import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { DISK_REPORT_SCRIPT, diskReportLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
-import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceScript, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
+import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
@@ -17,6 +17,9 @@ import { boxSpend } from "./usage-cost";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
+export const CRITICAL_RECLAIM_AT = 0.85;
+export const CRITICAL_RECLAIM_MS = 2 * 60_000;
+const EMERGENCY_RECLAIM: ReclaimOptions = { freshSkipS: 10, tmpMaxAgeS: 300, cleanSystemTmp: true };
 const DOG_USED = "dog-used";
 const USED_WRITE_EVERY_MS = 60_000;
 const RECORD = "box";
@@ -34,6 +37,7 @@ const SEEN_RUNNING = "seen-running-at";
 const REAPED_AT = "reaped-at";
 const ROOM_CHECKED_AT = "room-checked-at";
 const RECLAIMED_AT = "reclaimed-at";
+const RECLAIM_BUDGET = "reclaim-budget";
 const NO_ROOM_NOTED_AT = "no-room-noted-at";
 const ASKED_AT = "asked-at";
 const SLEPT_AT = "slept-at";
@@ -470,18 +474,45 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   private async reclaimSpace(options: ReclaimOptions = {}): Promise<ReclaimReport | undefined> {
-    const out = await this.root(reclaimSpaceScript(options), RECLAIM_TIMEOUT_MS);
-    return out !== undefined && out.includes("dedup_status=") ? readReclaim(out) : undefined;
+    try {
+      const child = await this.container().exec(reclaimSpaceArgv(options), { env: ROOT_ENV });
+      const result = await within(
+        Promise.all([
+          new Response(child.stdout as ReadableStream<Uint8Array>).text(),
+          child.stderr ? new Response(child.stderr as ReadableStream<Uint8Array>).text() : Promise.resolve(""),
+        ]),
+        RECLAIM_TIMEOUT_MS,
+      );
+      if (!result) {
+        console.error("laterdog computers: [box] space reclaim timed out");
+        return undefined;
+      }
+      const [out, err] = result;
+      if (out.includes("dedup_status=")) return readReclaim(out);
+      const detail = err.trim().slice(0, 300) || out.trim().slice(0, 300) || "no output";
+      console.error(`laterdog computers: [box] space reclaim returned no report: ${detail}`);
+      return undefined;
+    } catch (error) {
+      console.error(`laterdog computers: [box] space reclaim failed: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
   }
 
-  private async makeRoom(open: string[]): Promise<void> {
-    let disk = await this.usage();
+  private async makeRoom(open: string[], initialDisk?: BoxUsage): Promise<void> {
+    let disk = initialDisk?.diskTotalBytes ? initialDisk : await this.usage();
     let total = disk.diskTotalBytes ?? 0;
     let held = disk.diskUsedBytes ?? 0;
     if (!total || held / total < MAKE_ROOM_AT) return;
-    if (Date.now() - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= RECLAIM_EVERY_MS) {
+    const critical = held / total >= CRITICAL_RECLAIM_AT;
+    const reclaimInterval = critical
+      ? CRITICAL_RECLAIM_MS
+      : this.ctx.storage.kv.get<boolean>(RECLAIM_BUDGET)
+        ? RECLAIM_CONTINUE_MS
+        : RECLAIM_EVERY_MS;
+    if (Date.now() - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= reclaimInterval) {
       this.ctx.storage.kv.put(RECLAIMED_AT, Date.now());
-      const report = await this.reclaimSpace();
+      const report = await this.reclaimSpace(critical ? EMERGENCY_RECLAIM : {});
+      this.ctx.storage.kv.put(RECLAIM_BUDGET, report?.dedupStatus === "budget");
       if (report) {
         const dropped = report.usedBefore !== undefined && report.usedAfter !== undefined && report.usedAfter < report.usedBefore;
         if (reclaimedTotal(report) > 0 || dropped) await this.note("made-room", undefined, reclaimedSpaceLine(report));
@@ -556,7 +587,7 @@ export class PersonalBox extends DurableObject<Env> {
     const beforeDisk = await this.usage();
     if (beforeDisk.diskTotalBytes && beforeDisk.diskUsedBytes !== undefined && beforeDisk.diskUsedBytes / beforeDisk.diskTotalBytes >= MAKE_ROOM_AT) {
       const open = (await this.status())?.desktops.map((desktop) => desktop.dog) ?? [];
-      await this.makeRoom(open).catch(() => undefined);
+      await this.makeRoom(open, beforeDisk).catch(() => undefined);
     }
     const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256, undefined, undefined, changed && changes ? { copy: changed.body, sha256: changes.sha256 } : undefined);
     const restored = went === true;
@@ -765,17 +796,33 @@ export class PersonalBox extends DurableObject<Env> {
     this.ctx.storage.kv.put(SEEN_RUNNING, Date.now());
     const status = await this.status();
     await this.bill(record, status);
+    const now = Date.now();
+    const roomDue = now - (this.ctx.storage.kv.get<number>(ROOM_CHECKED_AT) ?? 0) >= ROOM_CHECK_EVERY_MS;
+    const critical = Boolean(status?.box.diskTotalBytes && status.box.diskUsedBytes !== undefined && status.box.diskUsedBytes / status.box.diskTotalBytes >= CRITICAL_RECLAIM_AT);
+    const criticalDue = critical && now - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= CRITICAL_RECLAIM_MS;
+    if (status && !this.keeping && (roomDue || criticalDue)) {
+      this.ctx.storage.kv.put(ROOM_CHECKED_AT, now);
+      await this.makeRoom(status.desktops.map((desktop) => desktop.dog), status.box).catch((error: unknown) => {
+        console.error(`laterdog computers: [box] could not make room: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    } else if (!status && !this.keeping && now - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= CRITICAL_RECLAIM_MS && roomDue) {
+      const disk = await this.usage();
+      if (disk.diskTotalBytes && disk.diskUsedBytes !== undefined && disk.diskUsedBytes / disk.diskTotalBytes >= CRITICAL_RECLAIM_AT) {
+        this.ctx.storage.kv.put(ROOM_CHECKED_AT, now);
+        this.ctx.storage.kv.put(RECLAIMED_AT, now);
+        const report = await this.reclaimSpace(EMERGENCY_RECLAIM).catch(() => undefined);
+        this.ctx.storage.kv.put(RECLAIM_BUDGET, report?.dedupStatus === "budget");
+        if (report) {
+          const dropped = report.usedBefore !== undefined && report.usedAfter !== undefined && report.usedAfter < report.usedBefore;
+          if (reclaimedTotal(report) > 0 || dropped) await this.note("made-room", undefined, reclaimedSpaceLine(report));
+        }
+      }
+    }
     const last = this.ctx.storage.kv.get<number>(SAVED_AT) ?? 0;
     if (status && !this.keeping && Date.now() - last >= SAVE_EVERY_MS) {
       this.ctx.storage.kv.put(SAVED_AT, Date.now());
       await this.saveRound(status.desktops.map((desktop) => desktop.dog)).catch((error: unknown) => {
         console.error(`laterdog computers: [box] save round failed: ${error instanceof Error ? error.message : String(error)}`);
-      });
-    }
-    if (status && !this.keeping && Date.now() - (this.ctx.storage.kv.get<number>(ROOM_CHECKED_AT) ?? 0) >= ROOM_CHECK_EVERY_MS) {
-      this.ctx.storage.kv.put(ROOM_CHECKED_AT, Date.now());
-      await this.makeRoom(status.desktops.map((desktop) => desktop.dog)).catch((error: unknown) => {
-        console.error(`laterdog computers: [box] could not make room: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
     if (Date.now() - (this.ctx.storage.kv.get<number>(REAPED_AT) ?? 0) >= REAP_EVERY_MS) {
