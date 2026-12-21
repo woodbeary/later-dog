@@ -17,6 +17,9 @@ import { boxSpend } from "./usage-cost";
 
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
+export const CRITICAL_RECLAIM_AT = 0.85;
+export const CRITICAL_RECLAIM_MS = 2 * 60_000;
+const EMERGENCY_RECLAIM: ReclaimOptions = { freshSkipS: 10, tmpMaxAgeS: 300, cleanSystemTmp: true };
 const DOG_USED = "dog-used";
 const USED_WRITE_EVERY_MS = 60_000;
 const RECORD = "box";
@@ -495,15 +498,20 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
-  private async makeRoom(open: string[]): Promise<void> {
-    let disk = await this.usage();
+  private async makeRoom(open: string[], initialDisk?: BoxUsage): Promise<void> {
+    let disk = initialDisk?.diskTotalBytes ? initialDisk : await this.usage();
     let total = disk.diskTotalBytes ?? 0;
     let held = disk.diskUsedBytes ?? 0;
     if (!total || held / total < MAKE_ROOM_AT) return;
-    const reclaimInterval = this.ctx.storage.kv.get<boolean>(RECLAIM_BUDGET) ? RECLAIM_CONTINUE_MS : RECLAIM_EVERY_MS;
+    const critical = held / total >= CRITICAL_RECLAIM_AT;
+    const reclaimInterval = critical
+      ? CRITICAL_RECLAIM_MS
+      : this.ctx.storage.kv.get<boolean>(RECLAIM_BUDGET)
+        ? RECLAIM_CONTINUE_MS
+        : RECLAIM_EVERY_MS;
     if (Date.now() - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= reclaimInterval) {
       this.ctx.storage.kv.put(RECLAIMED_AT, Date.now());
-      const report = await this.reclaimSpace();
+      const report = await this.reclaimSpace(critical ? EMERGENCY_RECLAIM : {});
       this.ctx.storage.kv.put(RECLAIM_BUDGET, report?.dedupStatus === "budget");
       if (report) {
         const dropped = report.usedBefore !== undefined && report.usedAfter !== undefined && report.usedAfter < report.usedBefore;
@@ -579,7 +587,7 @@ export class PersonalBox extends DurableObject<Env> {
     const beforeDisk = await this.usage();
     if (beforeDisk.diskTotalBytes && beforeDisk.diskUsedBytes !== undefined && beforeDisk.diskUsedBytes / beforeDisk.diskTotalBytes >= MAKE_ROOM_AT) {
       const open = (await this.status())?.desktops.map((desktop) => desktop.dog) ?? [];
-      await this.makeRoom(open).catch(() => undefined);
+      await this.makeRoom(open, beforeDisk).catch(() => undefined);
     }
     const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256, undefined, undefined, changed && changes ? { copy: changed.body, sha256: changes.sha256 } : undefined);
     const restored = went === true;
@@ -788,11 +796,27 @@ export class PersonalBox extends DurableObject<Env> {
     this.ctx.storage.kv.put(SEEN_RUNNING, Date.now());
     const status = await this.status();
     await this.bill(record, status);
-    if (status && !this.keeping && Date.now() - (this.ctx.storage.kv.get<number>(ROOM_CHECKED_AT) ?? 0) >= ROOM_CHECK_EVERY_MS) {
-      this.ctx.storage.kv.put(ROOM_CHECKED_AT, Date.now());
-      await this.makeRoom(status.desktops.map((desktop) => desktop.dog)).catch((error: unknown) => {
+    const now = Date.now();
+    const roomDue = now - (this.ctx.storage.kv.get<number>(ROOM_CHECKED_AT) ?? 0) >= ROOM_CHECK_EVERY_MS;
+    const critical = Boolean(status?.box.diskTotalBytes && status.box.diskUsedBytes !== undefined && status.box.diskUsedBytes / status.box.diskTotalBytes >= CRITICAL_RECLAIM_AT);
+    const criticalDue = critical && now - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= CRITICAL_RECLAIM_MS;
+    if (status && !this.keeping && (roomDue || criticalDue)) {
+      this.ctx.storage.kv.put(ROOM_CHECKED_AT, now);
+      await this.makeRoom(status.desktops.map((desktop) => desktop.dog), status.box).catch((error: unknown) => {
         console.error(`laterdog computers: [box] could not make room: ${error instanceof Error ? error.message : String(error)}`);
       });
+    } else if (!status && !this.keeping && now - (this.ctx.storage.kv.get<number>(RECLAIMED_AT) ?? 0) >= CRITICAL_RECLAIM_MS && roomDue) {
+      const disk = await this.usage();
+      if (disk.diskTotalBytes && disk.diskUsedBytes !== undefined && disk.diskUsedBytes / disk.diskTotalBytes >= CRITICAL_RECLAIM_AT) {
+        this.ctx.storage.kv.put(ROOM_CHECKED_AT, now);
+        this.ctx.storage.kv.put(RECLAIMED_AT, now);
+        const report = await this.reclaimSpace(EMERGENCY_RECLAIM).catch(() => undefined);
+        this.ctx.storage.kv.put(RECLAIM_BUDGET, report?.dedupStatus === "budget");
+        if (report) {
+          const dropped = report.usedBefore !== undefined && report.usedAfter !== undefined && report.usedAfter < report.usedBefore;
+          if (reclaimedTotal(report) > 0 || dropped) await this.note("made-room", undefined, reclaimedSpaceLine(report));
+        }
+      }
     }
     const last = this.ctx.storage.kv.get<number>(SAVED_AT) ?? 0;
     if (status && !this.keeping && Date.now() - last >= SAVE_EVERY_MS) {

@@ -18,10 +18,14 @@ function sandbox() {
   const profiles = join(root, "profiles");
   const places = join(root, "places");
   const aptCache = join(root, "apt");
+  const systemTmp = join(root, "sys-tmp");
+  const varTmp = join(root, "var-tmp");
   mkdirSync(profiles, { recursive: true });
   mkdirSync(places, { recursive: true });
   mkdirSync(aptCache, { recursive: true });
-  return { root, profiles, places, aptCache };
+  mkdirSync(systemTmp, { recursive: true });
+  mkdirSync(varTmp, { recursive: true });
+  return { root, profiles, places, aptCache, systemTmp, varTmp };
 }
 
 function writeAged(file: string, content: string | Uint8Array, ageSeconds: number): void {
@@ -175,6 +179,106 @@ describe("reclaiming space on a shared cloud computer", () => {
       "laterdog computers: [box] made room: deduplicated 100 MB across 1 file (dedup hit time budget)",
     );
     expect(CACHE_PACK_EXCLUDES).toContain("home/.local/share/pnpm/store");
+    expect(CACHE_PACK_EXCLUDES).toContain("home/.cache/wrangler");
+    expect(CACHE_PACK_EXCLUDES).toContain("home/.wrangler/tmp");
+    expect(CACHE_PACK_EXCLUDES).toContain("home/.npm/_npx");
+    expect(CACHE_PACK_EXCLUDES).toContain("home/.pnpm-state");
+    expect(CACHE_PACK_EXCLUDES).toContain("home/.cache/esbuild");
+    expect(CACHE_PACK_EXCLUDES).toContain("home/.cache/swc");
     expect(CACHE_PACK_EXCLUDES).toContain(".next/cache");
+  });
+
+  it("clears wrangler, npx, pnpm-state, esbuild, swc caches and stale /tmp + /var/tmp entries while skipping system runtime files, sockets/FIFOs and laterdog locks", () => {
+    const { root, profiles, places, aptCache, systemTmp, varTmp } = sandbox();
+    const dogHome = join(profiles, "dog-a", "home");
+    const staleWranglerCache = join(dogHome, ".cache", "wrangler", "blob");
+    const staleWranglerTmp = join(dogHome, ".wrangler", "tmp", "bundle.js");
+    const staleProjectWranglerTmp = join(dogHome, "app", ".wrangler", "tmp", "worker.js");
+    const keptProjectWranglerState = join(dogHome, "app", ".wrangler", "state", "d1.sqlite");
+    const staleNpx = join(dogHome, ".npm", "_npx", "abc", "index.js");
+    const stalePnpmState = join(dogHome, ".pnpm-state", "state.json");
+    const staleEsbuild = join(dogHome, ".cache", "esbuild", "bin");
+    const staleSwc = join(dogHome, ".cache", "swc", "core");
+    const staleSysFile = join(systemTmp, "wrangler-install-stale.tgz");
+    const staleSysDirFile = join(systemTmp, "npm-1234", "sub", "pack.tgz");
+    const freshSysFile = join(systemTmp, "active-build.tmp");
+    const staleVarTmpFile = join(varTmp, "old-dump.bin");
+    const protectedX11 = join(systemTmp, ".X11-unix", "X0");
+    const protectedIce = join(systemTmp, ".ICE-unix", "123");
+    const protectedXim = join(systemTmp, ".XIM-unix", "1");
+    const protectedFont = join(systemTmp, ".font-unix", "fs");
+    const protectedDbus = join(systemTmp, "dbus-session-123");
+    const protectedLaterdog = join(varTmp, "laterdog-box-save", "dog-a", "pack.sh");
+    const protectedLaterdogLock = join(systemTmp, "laterdog-agent.lock");
+    const keptOutside = join(root, "kept-outside.txt");
+    const sysSymlink = join(systemTmp, "stale-link");
+    const sysFifo = join(systemTmp, "stale-pipe");
+
+    writeAged(staleWranglerCache, new Uint8Array(4096).fill(1), 120);
+    writeAged(staleWranglerTmp, new Uint8Array(4096).fill(2), 120);
+    writeAged(staleProjectWranglerTmp, new Uint8Array(4096).fill(3), 120);
+    writeAged(keptProjectWranglerState, "keep-state", 7200);
+    writeAged(staleNpx, new Uint8Array(4096).fill(4), 120);
+    writeAged(stalePnpmState, new Uint8Array(4096).fill(5), 120);
+    writeAged(staleEsbuild, new Uint8Array(4096).fill(6), 120);
+    writeAged(staleSwc, new Uint8Array(4096).fill(7), 120);
+    writeAged(staleSysFile, new Uint8Array(8192).fill(8), 600);
+    writeAged(staleSysDirFile, new Uint8Array(8192).fill(9), 600);
+    const oldStamp = new Date(Date.now() - 600 * 1000);
+    utimesSync(join(systemTmp, "npm-1234"), oldStamp, oldStamp);
+    writeAged(freshSysFile, "still-running", 30);
+    writeAged(staleVarTmpFile, new Uint8Array(8192).fill(10), 600);
+    writeAged(protectedX11, "x11", 7200);
+    writeAged(protectedIce, "ice", 7200);
+    writeAged(protectedXim, "xim", 7200);
+    writeAged(protectedFont, "font", 7200);
+    writeAged(protectedDbus, "dbus", 7200);
+    writeAged(protectedLaterdog, "pack", 7200);
+    writeAged(protectedLaterdogLock, "lock", 7200);
+    writeAged(keptOutside, "never-unlink", 7200);
+    symlinkSync(keptOutside, sysSymlink);
+    execFileSync("mkfifo", [sysFifo]);
+    utimesSync(sysFifo, oldStamp, oldStamp);
+
+    const argv = reclaimSpaceArgv({
+      profiles,
+      places,
+      aptCache,
+      systemTmp,
+      varTmp,
+      cleanSystemTmp: true,
+      dedupBudgetS: 0,
+      freshSkipS: 10,
+      tmpMaxAgeS: 300,
+    });
+    const out = execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8" });
+    const report = readReclaim(out);
+
+    expect(existsSync(staleWranglerCache)).toBe(false);
+    expect(existsSync(staleWranglerTmp)).toBe(false);
+    expect(existsSync(staleProjectWranglerTmp)).toBe(false);
+    expect(existsSync(staleNpx)).toBe(false);
+    expect(existsSync(stalePnpmState)).toBe(false);
+    expect(existsSync(staleEsbuild)).toBe(false);
+    expect(existsSync(staleSwc)).toBe(false);
+    expect(existsSync(staleSysFile)).toBe(false);
+    expect(existsSync(join(systemTmp, "npm-1234"))).toBe(false);
+    expect(existsSync(staleVarTmpFile)).toBe(false);
+
+    expect(existsSync(keptProjectWranglerState)).toBe(true);
+    expect(existsSync(freshSysFile)).toBe(true);
+    expect(existsSync(protectedX11)).toBe(true);
+    expect(existsSync(protectedIce)).toBe(true);
+    expect(existsSync(protectedXim)).toBe(true);
+    expect(existsSync(protectedFont)).toBe(true);
+    expect(existsSync(protectedDbus)).toBe(true);
+    expect(existsSync(protectedLaterdog)).toBe(true);
+    expect(existsSync(protectedLaterdogLock)).toBe(true);
+    expect(existsSync(keptOutside)).toBe(true);
+    expect(existsSync(sysSymlink)).toBe(true);
+    expect(existsSync(sysFifo)).toBe(true);
+
+    expect(report.cachesBytes).toBe(7 * 4096);
+    expect(report.tmpBytes).toBe(3 * 8192);
   });
 });
