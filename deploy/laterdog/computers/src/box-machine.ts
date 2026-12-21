@@ -39,6 +39,7 @@ export function machineEnv(dog: BoxDog): Record<string, string> {
 export const MACHINE_READ_SCRIPT = `f=$1; [ -f "$f" ] || exit 44; size=$(stat -c %s -- "$f") || exit 1; [ "$size" -le ${FILE_MAX_BYTES} ] || exit 45; exec cat -- "$f"`;
 export const MACHINE_WRITE_SCRIPT = `f=$1; [ ! -d "$f" ] || exit 48; mkdir -p -- "$(dirname -- "$f")" || exit 47; cat > "$f"`;
 export const PLACES = "/var/lib/laterdog/dogs";
+export const PLACE_LOCKS = "/run/laterdog-box-locks";
 export const DOG_NETWORK_BASE = (10 << 24) | (201 << 16);
 
 export interface DogNetwork { namespace: string; hostLink: string; dogLink: string; hostAddress: string; dogAddress: string }
@@ -75,6 +76,9 @@ export function homeScript(dog: BoxDog): string {
   const upper = `${place}/engine-upper`;
   return [
     "set -e",
+    `install -d -o 0 -g 0 -m 700 '${PLACE_LOCKS}'`,
+    `exec 9>'${PLACE_LOCKS}/${dog.name}.lock'`,
+    "flock -x 9",
     `getent group ${id} >/dev/null || groupadd -g ${id} ${dogUser(dog.uid)}`,
     `getent passwd ${id} >/dev/null || useradd -u ${id} -g ${id} -M -d '${boxHome(dog.name)}' -s /bin/bash ${dogUser(dog.uid)}`,
     "chmod 711 /home/dog",

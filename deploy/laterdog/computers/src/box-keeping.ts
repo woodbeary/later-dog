@@ -1,4 +1,4 @@
-import { BOX_PROFILES, PLACES } from "./box-machine";
+import { BOX_PROFILES, PLACE_LOCKS, PLACES } from "./box-machine";
 import { NOISE_DIR_NAMES } from "./box-disposable";
 import { PYTHON_REST_PLACE_CLEAN } from "./box-place-clean";
 import { profileKey } from "./box-routes";
@@ -48,16 +48,17 @@ const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SAFE_PATH = /^\/[A-Za-z0-9_./-]{1,200}$/;
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
-export function restScript(dog: string, uid: number, savedAt: number, paths?: { profiles?: string; places?: string }): string {
+export function restScript(dog: string, uid: number, savedAt: number, paths?: { profiles?: string; places?: string; locks?: string }): string {
   if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid <= 0 || !(savedAt > 0)) return "echo 'kept unknown'";
   const profiles = paths?.profiles ?? BOX_PROFILES;
   const places = paths?.places ?? PLACES;
-  if (!SAFE_PATH.test(profiles) || profiles.includes("..") || !SAFE_PATH.test(places) || places.includes("..")) return "echo 'kept unknown'";
+  const locks = paths?.locks ?? PLACE_LOCKS;
+  if (!SAFE_PATH.test(profiles) || profiles.includes("..") || !SAFE_PATH.test(places) || places.includes("..") || !SAFE_PATH.test(locks) || locks.includes("..")) return "echo 'kept unknown'";
   const home = `${profiles}/${dog}`;
   const away = `${profiles}/.leaving-${dog}`;
   const place = `${places}/${dog}`;
   const prune = NOISE_DIRS.map((name) => `-name '${name}'`).join(" -o ");
-  const cleanPlace = `python3 -I -c ${shellQuote(PYTHON_REST_PLACE_CLEAN)} '${place}' '${uid}'`;
+  const cleanPlace = `python3 -I -c ${shellQuote(PYTHON_REST_PLACE_CLEAN)} '${place}' '${uid}' '${locks}'`;
   return [
     "set -u",
     `[ -d '${home}' ] || { echo 'kept missing'; exit 0; }`,

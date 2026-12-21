@@ -722,5 +722,13 @@ describe("the personal box makes room on a full disk", () => {
     recordDogSize("dog-huge", HEAVY_DOG_PROMOTE_BYTES);
     recordDogSize("dog-huge", HEAVY_DOG_PROMOTE_BYTES + 1024);
     expect(warns.filter((w) => w.includes("heavy dog dog-huge"))).toHaveLength(1);
+
+    (instance as unknown as { homes: Map<string, Promise<boolean>> }).homes.set("dog-awake", Promise.resolve(true));
+    (instance as unknown as { leaving: Map<string, Promise<unknown>> }).leaving.set("dog-resting", Promise.resolve());
+    container.execs.length = 0;
+    await (instance as unknown as { reclaimSpace(): Promise<unknown> }).reclaimSpace();
+    const reclaimCmd = container.execs.find((one) => one.cmd[0] === "python3")?.cmd;
+    expect(reclaimCmd?.[17]).toBe("/run/laterdog-box-locks");
+    expect((reclaimCmd?.[18] ?? "").split(",").sort()).toEqual(["dog-awake", "dog-resting"]);
   }));
 });

@@ -1,4 +1,4 @@
-import { BOX_PROFILES, PLACES } from "./box-machine";
+import { BOX_PROFILES, PLACE_LOCKS, PLACES } from "./box-machine";
 import { BROWSER_RECLAIM_NAMES, CACHE_PACK_EXCLUDES, DISPOSABLE_DIR_NAMES, DISPOSABLE_KEEP_MARKER, HOME_CACHE_DIRS, PROJECT_CACHE_DIRS } from "./box-disposable";
 import { PYTHON_PLACE_CLEAN_LIB } from "./box-place-clean";
 
@@ -17,6 +17,7 @@ export const FRESH_SKIP_S = 60;
 export interface ReclaimOptions {
   profiles?: string;
   places?: string;
+  locks?: string;
   aptCache?: string;
   systemTmp?: string;
   varTmp?: string;
@@ -24,6 +25,7 @@ export interface ReclaimOptions {
   cleanTmp?: boolean;
   cleanSystemTmp?: boolean;
   cleanRestedPlaces?: boolean;
+  skipDogs?: readonly string[];
   dedupBudgetS?: number;
   minDedupBytes?: number;
   tmpMaxAgeS?: number;
@@ -64,8 +66,11 @@ clean_system_tmp = len(sys.argv) > 10 and sys.argv[10] == "1"
 system_tmp = sys.argv[11] if len(sys.argv) > 11 else "/tmp"
 var_tmp = sys.argv[12] if len(sys.argv) > 12 else "/var/tmp"
 clean_rested_places = len(sys.argv) > 13 and sys.argv[13] == "1"
+place_locks = sys.argv[14] if len(sys.argv) > 14 and sys.argv[14] else "${PLACE_LOCKS}"
+raw_skip_dogs = sys.argv[15] if len(sys.argv) > 15 else ""
 
 DOG = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+SKIP_DOGS = {name for name in raw_skip_dogs.split(",") if DOG.match(name)}
 KEEP_MARKER = ${JSON.stringify(DISPOSABLE_KEEP_MARKER)}
 HOME_CACHES = tuple(${JSON.stringify(HOME_CACHE_DIRS)})
 PROJECT_CACHE_SUBPATHS = tuple(${JSON.stringify(PROJECT_CACHE_DIRS)})
@@ -468,7 +473,8 @@ if clean_caches:
 
 def dog_profile_active(name):
     return (
-        os.path.exists(os.path.join(profiles, name))
+        name in SKIP_DOGS
+        or os.path.exists(os.path.join(profiles, name))
         or os.path.exists(os.path.join(profiles, ".incoming-" + name))
         or os.path.exists(os.path.join(profiles, ".leaving-" + name))
     )
@@ -498,7 +504,7 @@ if clean_rested_places and os.path.isdir(places):
             continue
         if dog_profile_active(entry.name):
             continue
-        rested_bytes += clean_rested_place(entry.path, fresh_cutoff)
+        rested_bytes += clean_rested_place(entry.path, fresh_cutoff, None, place_locks, lambda n=entry.name: dog_profile_active(n))
 
 if clean_system_tmp:
     seen_sys_tmp = set()
@@ -673,9 +679,12 @@ if (total_after or total_bytes) is not None:
     print(f"total_bytes={total_after or total_bytes}")
 `;
 
+const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 export function reclaimSpaceArgv(options: ReclaimOptions = {}): string[] {
   const profiles = safePath(options.profiles ?? BOX_PROFILES, "profiles");
   const places = safePath(options.places ?? PLACES, "places");
+  const locks = safePath(options.locks ?? PLACE_LOCKS, "locks");
   const aptCache = safePath(options.aptCache ?? "/var/cache/apt/archives", "aptCache");
   const systemTmp = safePath(options.systemTmp ?? "/tmp", "systemTmp");
   const varTmp = safePath(options.varTmp ?? "/var/tmp", "varTmp");
@@ -683,11 +692,12 @@ export function reclaimSpaceArgv(options: ReclaimOptions = {}): string[] {
   const cleanTmp = options.cleanTmp === false ? "0" : "1";
   const cleanSystemTmp = options.cleanSystemTmp === true ? "1" : "0";
   const cleanRestedPlaces = (options.cleanRestedPlaces ?? (options.cleanCaches !== false && options.cleanTmp !== false)) ? "1" : "0";
+  const skipDogs = [...new Set((options.skipDogs ?? []).filter((dog) => DOG_ID.test(dog)))].join(",");
   const dedupBudgetS = String(Math.max(0, Math.min(120, Math.round(options.dedupBudgetS ?? DEDUP_BUDGET_S))));
   const minDedupBytes = String(Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES)));
   const tmpMaxAgeS = String(Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S)));
   const freshSkipS = String(Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S)));
-  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp, cleanRestedPlaces];
+  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp, cleanRestedPlaces, locks, skipDogs];
 }
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;

@@ -23,12 +23,18 @@ mount --bind "$1/group" /etc/group
 mount --bind "$1/codex" /etc/codex
 if [ -d "$1/browser-policies" ]; then mount --bind "$1/browser-policies" /etc/chromium/policies/managed; fi
 mount --bind /usr/local/lib/laterdog/dog-sudo /usr/bin/sudo
+mounts=()
 while read -r _ m _; do
   case "$m" in
     /var/lib/laterdog/dogs/*/*/engine) ;;
-    /var/lib/laterdog/dogs/*/engine) umount -l "$m" 2>/dev/null || true ;;
+    /var/lib/laterdog/dogs/*/engine) mounts+=("$m") ;;
   esac
 done < /proc/self/mounts
+if [ "${#mounts[@]}" -gt 0 ]; then
+  for m in "${mounts[@]}"; do
+    umount -l "$m" 2>/dev/null || true
+  done
+fi
 uid=$2
 shift 2
 cd "${LATERDOG_CWD:-$HOME}"

@@ -13,7 +13,7 @@ const osModule = "node:os";
 const pathModule = "node:path";
 const { execFileSync } = await import(childProcessModule);
 const { createHash } = await import(cryptoModule);
-const { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } = await import(fsModule);
+const { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } = await import(fsModule);
 const { tmpdir } = await import(osModule);
 const { join } = await import(pathModule);
 
@@ -27,12 +27,14 @@ function makePlace() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-place-clean-")));
   roots.push(root);
   const place = join(root, "dog-a");
+  const locks = join(root, "locks");
   mkdirSync(join(place, "data"), { recursive: true });
   mkdirSync(join(place, "engine-upper", "work-folders"), { recursive: true });
   mkdirSync(join(place, "engine-work"), { recursive: true });
   mkdirSync(join(place, "engine"), { recursive: true });
   mkdirSync(join(place, "tmp"), { recursive: true });
-  return { root, place };
+  mkdirSync(locks, { recursive: true });
+  return { root, place, locks };
 }
 
 function hashOf(logicalPath: string): string {
@@ -47,7 +49,7 @@ function stampOf(fullPath: string): string {
 function registerWorkFolder(
   place: string,
   logicalPath: string,
-  opts: { aliases?: Array<{ name: string; target: string }>; uri?: string; guest?: string; hashOverride?: string; checkedOverride?: unknown } = {},
+  opts: { aliases?: Array<{ name: string; target: string }>; linkProjects?: string[]; uri?: string; guest?: string; hashOverride?: string; checkedOverride?: unknown } = {},
 ) {
   const rel = logicalPath.replace(/^\/data\//, "");
   const hostPath = join(place, "data", rel);
@@ -58,7 +60,12 @@ function registerWorkFolder(
   const guest = opts.guest ?? "cmp_test";
   writeFileSync(
     join(wfDir, "grant.json"),
-    JSON.stringify({ path: logicalPath, grant: { baseUrl: uri, guestId: guest }, ...(opts.aliases ? { aliases: opts.aliases } : {}) }),
+    JSON.stringify({
+      path: logicalPath,
+      grant: { baseUrl: uri, guestId: guest },
+      ...(opts.aliases ? { aliases: opts.aliases } : {}),
+      ...(opts.linkProjects ? { linkProjects: opts.linkProjects } : {}),
+    }),
   );
   if (opts.checkedOverride !== undefined) {
     if (opts.checkedOverride !== null) writeFileSync(join(wfDir, "checked.json"), typeof opts.checkedOverride === "string" ? opts.checkedOverride : JSON.stringify(opts.checkedOverride));
@@ -82,8 +89,8 @@ function registerWorkFolder(
   return { wfDir, hostPath, uri, guest };
 }
 
-function runPlaceClean(place: string, uid = 39996): number {
-  const out = execFileSync("python3", ["-I", "-c", PYTHON_REST_PLACE_CLEAN, place, String(uid)], { encoding: "utf8" });
+function runPlaceClean(place: string, locks: string, uid = 39996): number {
+  const out = execFileSync("python3", ["-I", "-c", PYTHON_REST_PLACE_CLEAN, place, String(uid), locks], { encoding: "utf8" });
   return Number(out.trim());
 }
 
@@ -102,7 +109,7 @@ describe("unified disposable exclusion lists", () => {
 
 describe("safe rested-place WorkFolder verification and cleanup", () => {
   it("refuses to delete a WorkFolder when a file is added, deleted, chmodded or has release.json", () => {
-    const { place } = makePlace();
+    const { place, locks } = makePlace();
     mkdirSync(join(place, "data", "added"), { recursive: true });
     writeFileSync(join(place, "data", "added", "a.txt"), "ok");
     registerWorkFolder(place, "/data/added");
@@ -125,7 +132,7 @@ describe("safe rested-place WorkFolder verification and cleanup", () => {
     const relWf = registerWorkFolder(place, "/data/releasing");
     writeFileSync(join(relWf.wfDir, "release.json"), "{}");
 
-    runPlaceClean(place);
+    runPlaceClean(place, locks);
     expect(existsSync(join(place, "data", "added", "untracked.txt"))).toBe(true);
     expect(existsSync(join(place, "data", "deleted", "keep.txt"))).toBe(true);
     expect(existsSync(join(place, "data", "chmodded", "run.sh"))).toBe(true);
@@ -134,7 +141,7 @@ describe("safe rested-place WorkFolder verification and cleanup", () => {
   });
 
   it("never follows symlinks outside data and refuses tampered aliases, bad metadata, wrong hash dir or path traversal", () => {
-    const { root, place } = makePlace();
+    const { root, place, locks } = makePlace();
     const outside = join(root, "outside-dir");
     mkdirSync(outside, { recursive: true });
     writeFileSync(join(outside, "secret.txt"), "must-survive");
@@ -168,7 +175,7 @@ describe("safe rested-place WorkFolder verification and cleanup", () => {
     mkdirSync(join(place, "engine-upper", "work-folders", badTraversalHash), { recursive: true });
     writeFileSync(join(place, "engine-upper", "work-folders", badTraversalHash, "grant.json"), JSON.stringify({ path: "/data/../outside-dir", grant: { baseUrl: "u", guestId: "g" } }));
 
-    runPlaceClean(place);
+    runPlaceClean(place, locks);
     expect(existsSync(join(outside, "secret.txt"))).toBe(true);
     expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("must-survive");
     expect(existsSync(join(place, "data", ".laterdog-owned-work", "visible", "ok.txt"))).toBe(true);
@@ -178,15 +185,124 @@ describe("safe rested-place WorkFolder verification and cleanup", () => {
     expect(existsSync(join(place, "data", "wrong-uri", "f.txt"))).toBe(true);
   });
 
+  it("preserves .transcript-recovery, *.preserved files, uncheckpointed .jsonl transcripts and engine-upper/state while cleaning checkpointed providers and staging dirs", () => {
+    const older = new Date(Date.now() - 600_000);
+    const newer = new Date(Date.now() - 60_000);
+
+    const recovery = makePlace();
+    mkdirSync(join(recovery.place, "data", ".laterdog", "engine-launch", "run-123"), { recursive: true });
+    writeFileSync(join(recovery.place, "data", ".laterdog", "engine-launch", "run-123", "mcp.json"), "{}");
+    mkdirSync(join(recovery.place, "data", ".laterdog", "engine-launch", ".transcript-recovery"), { recursive: true });
+    writeFileSync(join(recovery.place, "data", ".laterdog", "engine-launch", ".transcript-recovery", "abc.jsonl"), "{\"type\":\"turn\"}\n");
+    mkdirSync(join(recovery.place, "data", ".laterdog", "attachments"), { recursive: true });
+    writeFileSync(join(recovery.place, "data", ".laterdog", "attachments", "a.png"), "png");
+    mkdirSync(join(recovery.place, "engine-upper", "state"), { recursive: true });
+    writeFileSync(join(recovery.place, "engine-upper", "state", "t1.json"), "[]");
+    mkdirSync(join(recovery.place, "engine-upper", "cli"), { recursive: true });
+    writeFileSync(join(recovery.place, "engine-upper", "cli", "claude.js"), new Uint8Array(8192).fill(1));
+    runPlaceClean(recovery.place, recovery.locks);
+    expect(existsSync(join(recovery.place, "data", ".laterdog", "engine-launch", "run-123"))).toBe(false);
+    expect(existsSync(join(recovery.place, "data", ".laterdog", "attachments"))).toBe(false);
+    expect(existsSync(join(recovery.place, "data", ".laterdog", "engine-launch", ".transcript-recovery", "abc.jsonl"))).toBe(true);
+    expect(existsSync(join(recovery.place, "engine-upper", "state", "t1.json"))).toBe(true);
+    expect(existsSync(join(recovery.place, "engine-upper", "cli"))).toBe(false);
+
+    const preserved = makePlace();
+    mkdirSync(join(preserved.place, "data", ".laterdog", "providers", "claude"), { recursive: true });
+    const aside = join(preserved.place, "data", ".laterdog", "providers", "claude", "s1.jsonl.preserved");
+    writeFileSync(aside, "aside");
+    utimesSync(aside, older, older);
+    mkdirSync(join(preserved.place, "engine-upper", "state"), { recursive: true });
+    writeFileSync(join(preserved.place, "engine-upper", "state", "t1.json"), "[]");
+    utimesSync(join(preserved.place, "engine-upper", "state", "t1.json"), newer, newer);
+    runPlaceClean(preserved.place, preserved.locks);
+    expect(existsSync(aside)).toBe(true);
+    expect(existsSync(join(preserved.place, "engine-upper", "state", "t1.json"))).toBe(true);
+
+    const uncheckpointed = makePlace();
+    mkdirSync(join(uncheckpointed.place, "data", ".laterdog", "providers", "claude"), { recursive: true });
+    const freshJsonl = join(uncheckpointed.place, "data", ".laterdog", "providers", "claude", "live.jsonl");
+    writeFileSync(freshJsonl, "{\"partial\":true}\n");
+    utimesSync(freshJsonl, newer, newer);
+    mkdirSync(join(uncheckpointed.place, "engine-upper", "state"), { recursive: true });
+    writeFileSync(join(uncheckpointed.place, "engine-upper", "state", "t1.json"), "[]");
+    utimesSync(join(uncheckpointed.place, "engine-upper", "state", "t1.json"), older, older);
+    runPlaceClean(uncheckpointed.place, uncheckpointed.locks);
+    expect(existsSync(freshJsonl)).toBe(true);
+    expect(existsSync(join(uncheckpointed.place, "engine-upper", "state", "t1.json"))).toBe(true);
+
+    const noReceipt = makePlace();
+    mkdirSync(join(noReceipt.place, "data", ".laterdog", "providers", "claude"), { recursive: true });
+    const orphanJsonl = join(noReceipt.place, "data", ".laterdog", "providers", "claude", "orphan.jsonl");
+    writeFileSync(orphanJsonl, "{\"orphan\":true}\n");
+    runPlaceClean(noReceipt.place, noReceipt.locks);
+    expect(existsSync(orphanJsonl)).toBe(true);
+
+    const checkpointed = makePlace();
+    mkdirSync(join(checkpointed.place, "data", ".laterdog", "providers", "claude"), { recursive: true });
+    const doneJsonl = join(checkpointed.place, "data", ".laterdog", "providers", "claude", "done.jsonl");
+    writeFileSync(doneJsonl, new Uint8Array(8192).fill(2));
+    utimesSync(doneJsonl, older, older);
+    mkdirSync(join(checkpointed.place, "data", ".laterdog", "engine-launch", ".transcript-recovery"), { recursive: true });
+    mkdirSync(join(checkpointed.place, "engine-upper", "state"), { recursive: true });
+    writeFileSync(join(checkpointed.place, "engine-upper", "state", "t1.json"), "[]");
+    utimesSync(join(checkpointed.place, "engine-upper", "state", "t1.json"), newer, newer);
+    const freed = runPlaceClean(checkpointed.place, checkpointed.locks);
+    expect(freed).toBeGreaterThanOrEqual(8);
+    expect(existsSync(join(checkpointed.place, "data", ".laterdog"))).toBe(false);
+    expect(existsSync(join(checkpointed.place, "engine-upper"))).toBe(false);
+  });
+
+  it("keeps clean shared projects transitively referenced by a dirty WorkFolder via aliases or linkProjects while reclaiming unreferenced clean projects", () => {
+    const { place, locks } = makePlace();
+    mkdirSync(join(place, "data", "reflow"), { recursive: true });
+    writeFileSync(join(place, "data", "reflow", "lib.rs"), "clean-aliased-project");
+    mkdirSync(join(place, "data", "base-lib"), { recursive: true });
+    writeFileSync(join(place, "data", "base-lib", "core.ts"), "clean-transitive-project");
+    mkdirSync(join(place, "data", "shared-lib"), { recursive: true });
+    writeFileSync(join(place, "data", "shared-lib", "index.ts"), "clean-linked-project");
+    mkdirSync(join(place, "data", "unreferenced"), { recursive: true });
+    writeFileSync(join(place, "data", "unreferenced", "old.txt"), new Uint8Array(8192).fill(4));
+    mkdirSync(join(place, "data", ".laterdog-owned-work", "visible"), { recursive: true });
+    writeFileSync(join(place, "data", ".laterdog-owned-work", "visible", "todo.md"), "v1");
+    symlinkSync("../../reflow", join(place, "data", ".laterdog-owned-work", "visible", "reflow"));
+    mkdirSync(join(place, "data", ".laterdog", "workspaces", "dog-a"), { recursive: true });
+    writeFileSync(join(place, "data", ".laterdog", "workspaces", "dog-a", "MEMORY.md"), "v1");
+
+    const reflowWf = registerWorkFolder(place, "/data/reflow");
+    const baseWf = registerWorkFolder(place, "/data/base-lib");
+    const sharedWf = registerWorkFolder(place, "/data/shared-lib", { linkProjects: ["/data/base-lib"] });
+    const unrefWf = registerWorkFolder(place, "/data/unreferenced");
+    registerWorkFolder(place, "/data/.laterdog-owned-work/visible", { aliases: [{ name: "reflow", target: "/data/reflow" }] });
+    registerWorkFolder(place, "/data/.laterdog/workspaces/dog-a", { linkProjects: ["/data/shared-lib"] });
+
+    writeFileSync(join(place, "data", ".laterdog-owned-work", "visible", "todo.md"), "v2-dirty");
+    writeFileSync(join(place, "data", ".laterdog", "workspaces", "dog-a", "MEMORY.md"), "v2-dirty");
+
+    const freed = runPlaceClean(place, locks);
+    expect(freed).toBeGreaterThanOrEqual(8);
+    expect(existsSync(join(place, "data", "unreferenced"))).toBe(false);
+    expect(existsSync(unrefWf.wfDir)).toBe(false);
+
+    expect(existsSync(join(place, "data", ".laterdog-owned-work", "visible", "todo.md"))).toBe(true);
+    expect(existsSync(join(place, "data", "reflow", "lib.rs"))).toBe(true);
+    expect(existsSync(join(reflowWf.wfDir, "checked.json"))).toBe(true);
+    expect(existsSync(join(place, "data", ".laterdog", "workspaces", "dog-a", "MEMORY.md"))).toBe(true);
+    expect(existsSync(join(place, "data", "shared-lib", "index.ts"))).toBe(true);
+    expect(existsSync(join(sharedWf.wfDir, "checked.json"))).toBe(true);
+    expect(existsSync(join(place, "data", "base-lib", "core.ts"))).toBe(true);
+    expect(existsSync(join(baseWf.wfDir, "checked.json"))).toBe(true);
+  });
+
   it("cleans stale WorkFolder metadata when the checkout directory is already absent and rejects unsafe flush paths", () => {
-    const { place } = makePlace();
+    const { place, locks } = makePlace();
     const missingHash = hashOf("/data/already-gone");
     const wfDir = join(place, "engine-upper", "work-folders", missingHash);
     mkdirSync(wfDir, { recursive: true });
     writeFileSync(join(wfDir, "grant.json"), JSON.stringify({ path: "/data/already-gone", grant: { baseUrl: "https://h/x", guestId: "g" } }));
     writeFileSync(join(place, "engine-upper", "cli.bin"), new Uint8Array(4096).fill(1));
 
-    const freedKb = runPlaceClean(place);
+    const freedKb = runPlaceClean(place, locks);
     expect(freedKb).toBeGreaterThanOrEqual(4);
     expect(existsSync(join(place, "engine-upper"))).toBe(false);
     expect(existsSync(join(place, "engine-work"))).toBe(false);

@@ -6,7 +6,7 @@ const cryptoModule = "node:crypto";
 const fsModule = "node:fs";
 const osModule = "node:os";
 const pathModule = "node:path";
-const { execFileSync } = await import(childProcessModule);
+const { execFileSync, spawn } = await import(childProcessModule);
 const { createHash } = await import(cryptoModule);
 const { existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } = await import(fsModule);
 const { tmpdir } = await import(osModule);
@@ -19,15 +19,17 @@ function sandbox() {
   roots.push(root);
   const profiles = join(root, "profiles");
   const places = join(root, "places");
+  const locks = join(root, "locks");
   const aptCache = join(root, "apt");
   const systemTmp = join(root, "sys-tmp");
   const varTmp = join(root, "var-tmp");
   mkdirSync(profiles, { recursive: true });
   mkdirSync(places, { recursive: true });
+  mkdirSync(locks, { recursive: true });
   mkdirSync(aptCache, { recursive: true });
   mkdirSync(systemTmp, { recursive: true });
   mkdirSync(varTmp, { recursive: true });
-  return { root, profiles, places, aptCache, systemTmp, varTmp };
+  return { root, profiles, places, locks, aptCache, systemTmp, varTmp };
 }
 
 function writeAged(file: string, content: string | Uint8Array, ageSeconds: number): void {
@@ -43,7 +45,7 @@ afterEach(() => {
 
 describe("reclaiming space on a shared cloud computer", () => {
   it("clears disposable caches and stale dog temp files while keeping user files, browser logins, active installs and symlink targets untouched", () => {
-    const { root, profiles, places, aptCache } = sandbox();
+    const { root, profiles, places, locks, aptCache } = sandbox();
     const dogHome = join(profiles, "dog-a", "home");
     const keptCode = join(dogHome, "app", "index.ts");
     const keptPkg = join(dogHome, "app", "node_modules", "pkg", "index.js");
@@ -92,7 +94,7 @@ describe("reclaiming space on a shared cloud computer", () => {
     mkdirSync(join(dogHome, ".cache"), { recursive: true });
     symlinkSync(keptOutside, join(dogHome, ".cache", "pip"));
 
-    const argv = reclaimSpaceArgv({ profiles, places, aptCache, dedupBudgetS: 5, freshSkipS: 60, tmpMaxAgeS: 3600 });
+    const argv = reclaimSpaceArgv({ profiles, places, locks, aptCache, dedupBudgetS: 5, freshSkipS: 60, tmpMaxAgeS: 3600 });
     expect(argv[0]).toBe("python3");
     expect(argv[1]).toBe("-I");
     expect(argv[2]).toBe("-c");
@@ -284,8 +286,8 @@ describe("reclaiming space on a shared cloud computer", () => {
     expect(report.tmpBytes).toBe(3 * 8192);
   });
 
-  it("reclaims orphaned rested-dog leak directories safely when WorkFolders match checked.json while protecting active, incoming, leaving, fresh, dirty and unverified places", () => {
-    const { profiles, places, aptCache } = sandbox();
+  it("reclaims orphaned rested-dog leak directories safely when WorkFolders match checked.json while protecting active, incoming, leaving, fresh, dirty, skipDogs, locked and unverified places", async () => {
+    const { profiles, places, locks, aptCache } = sandbox();
     const stamp = (p: string) => {
       const s = lstatSync(p, { bigint: true });
       return [s.dev, s.ino, s.size, s.mode, s.mtimeNs, s.ctimeNs].join(":");
@@ -335,6 +337,7 @@ describe("reclaiming space on a shared cloud computer", () => {
     writeAged(join(restedPlace, "data", ".laterdog-owned-work", "visible", "note.txt"), new Uint8Array(4 * 1024).fill(3), 7200);
     symlinkSync("../../reflow", join(restedPlace, "data", ".laterdog-owned-work", "visible", "reflow"));
     writeAged(join(restedPlace, "data", ".laterdog", "providers", "codex", "rollout.jsonl"), new Uint8Array(24 * 1024).fill(4), 7200);
+    writeAged(join(restedPlace, "engine-upper", "state", "thread-1.json"), "[]", 3600);
     writeAged(join(restedPlace, "data", ".laterdog", "attachments", "doc.pdf"), new Uint8Array(12 * 1024).fill(5), 7200);
     writeAged(join(restedPlace, "data", ".laterdog", "engine-launch", "r1", "settings.json"), new Uint8Array(2 * 1024).fill(6), 7200);
     writeAged(join(restedPlace, "engine-upper", "cli", "claude", "cli.js"), new Uint8Array(32 * 1024).fill(7), 7200);
@@ -344,6 +347,8 @@ describe("reclaiming space on a shared cloud computer", () => {
     registerChecked(restedPlace, "/data/.laterdog/workspaces/dog-rested");
     registerChecked(restedPlace, "/data/.laterdog-owned-work/visible", { aliases: [{ name: "reflow", target: "/data/reflow" }] });
     ageTree(join(restedPlace, "engine-upper"), 7200);
+    const receiptStamp = new Date(Date.now() - 3600 * 1000);
+    utimesSync(join(restedPlace, "engine-upper", "state", "thread-1.json"), receiptStamp, receiptStamp);
     utimesSync(restedPlace, new Date(Date.now() - 7200 * 1000), new Date(Date.now() - 7200 * 1000));
 
     const dirtyPlace = join(places, "dog-dirty");
@@ -385,28 +390,51 @@ describe("reclaiming space on a shared cloud computer", () => {
     writeAged(join(freshPlace, "data", "reflow", "new.ts"), "fresh-write", 5);
     registerChecked(freshPlace, "/data/reflow");
 
-    const argv = reclaimSpaceArgv({ profiles, places, aptCache, dedupBudgetS: 0, freshSkipS: 60, tmpMaxAgeS: 3600 });
-    const out = execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8" });
-    const report = readReclaim(out);
+    const skippedPlace = join(places, "dog-skipped");
+    writeAged(join(skippedPlace, "data", "reflow", "waking.ts"), "waking-dog", 7200);
+    ageTree(skippedPlace, 7200);
+    registerChecked(skippedPlace, "/data/reflow");
+    ageTree(skippedPlace, 7200);
 
-    expect(existsSync(join(restedPlace, "data", "reflow"))).toBe(false);
-    expect(existsSync(join(restedPlace, "data", ".laterdog"))).toBe(false);
-    expect(existsSync(join(restedPlace, "data", ".laterdog-owned-work"))).toBe(false);
-    expect(existsSync(join(restedPlace, "engine-upper"))).toBe(false);
-    expect(existsSync(join(restedPlace, "engine-work"))).toBe(false);
+    const lockedPlace = join(places, "dog-locked");
+    writeAged(join(lockedPlace, "data", "reflow", "busy.ts"), "locked-dog", 7200);
+    ageTree(lockedPlace, 7200);
+    registerChecked(lockedPlace, "/data/reflow");
+    ageTree(lockedPlace, 7200);
 
-    expect(existsSync(join(dirtyPlace, "data", "reflow", "app.ts"))).toBe(true);
-    expect(existsSync(join(dirtyWf, "grant.json"))).toBe(true);
-    expect(existsSync(join(dirtyPlace, "engine-upper", "cli"))).toBe(false);
+    const lockHolder = spawn("python3", ["-I", "-c", "import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600); fcntl.flock(fd, fcntl.LOCK_EX); print('locked', flush=True); time.sleep(30)", join(locks, "dog-locked.lock")], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        lockHolder.stdout.once("data", () => resolve());
+        lockHolder.once("error", reject);
+      });
+      const argv = reclaimSpaceArgv({ profiles, places, locks, aptCache, skipDogs: ["dog-skipped"], dedupBudgetS: 0, freshSkipS: 60, tmpMaxAgeS: 3600 });
+      const out = execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8" });
+      const report = readReclaim(out);
 
-    expect(existsSync(join(rebuildingPlace, "data", "reflow", "partial.ts"))).toBe(true);
-    expect(existsSync(join(activePlace, "data", "reflow", "live.ts"))).toBe(true);
-    expect(existsSync(join(incomingPlace, "data", "reflow", "in.ts"))).toBe(true);
-    expect(existsSync(join(leavingPlace, "data", "reflow", "out.ts"))).toBe(true);
-    expect(existsSync(join(freshPlace, "data", "reflow", "new.ts"))).toBe(true);
+      expect(existsSync(join(restedPlace, "data", "reflow"))).toBe(false);
+      expect(existsSync(join(restedPlace, "data", ".laterdog"))).toBe(false);
+      expect(existsSync(join(restedPlace, "data", ".laterdog-owned-work"))).toBe(false);
+      expect(existsSync(join(restedPlace, "engine-upper"))).toBe(false);
+      expect(existsSync(join(restedPlace, "engine-work"))).toBe(false);
 
-    expect(report.restedBytes).toBeGreaterThanOrEqual((64 + 16 + 4 + 24 + 12 + 2 + 32 + 8) * 1024);
-    expect(reclaimedTotal(report)).toBeGreaterThanOrEqual(report.restedBytes!);
+      expect(existsSync(join(dirtyPlace, "data", "reflow", "app.ts"))).toBe(true);
+      expect(existsSync(join(dirtyWf, "grant.json"))).toBe(true);
+      expect(existsSync(join(dirtyPlace, "engine-upper", "cli"))).toBe(false);
+
+      expect(existsSync(join(rebuildingPlace, "data", "reflow", "partial.ts"))).toBe(true);
+      expect(existsSync(join(activePlace, "data", "reflow", "live.ts"))).toBe(true);
+      expect(existsSync(join(incomingPlace, "data", "reflow", "in.ts"))).toBe(true);
+      expect(existsSync(join(leavingPlace, "data", "reflow", "out.ts"))).toBe(true);
+      expect(existsSync(join(freshPlace, "data", "reflow", "new.ts"))).toBe(true);
+      expect(existsSync(join(skippedPlace, "data", "reflow", "waking.ts"))).toBe(true);
+      expect(existsSync(join(lockedPlace, "data", "reflow", "busy.ts"))).toBe(true);
+
+      expect(report.restedBytes).toBeGreaterThanOrEqual((64 + 16 + 4 + 24 + 12 + 2 + 32 + 8) * 1024);
+      expect(reclaimedTotal(report)).toBeGreaterThanOrEqual(report.restedBytes!);
+    } finally {
+      lockHolder.kill("SIGKILL");
+    }
     expect(reclaimedSpaceLine({ cachesBytes: 1024 ** 3, tmpBytes: 0, restedBytes: 2 * 1024 ** 3, dedupBytes: 1024 ** 3, dedupFiles: 2, dedupStatus: "ok" })).toBe(
       "laterdog computers: [box] made room: cleared 1.0 GB of caches and temp files, reclaimed 2.0 GB from rested dogs and deduplicated 1.0 GB across 2 files",
     );

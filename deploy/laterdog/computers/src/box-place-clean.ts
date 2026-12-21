@@ -1,4 +1,4 @@
-import { BOX_PROFILES, ENTER_DOG, FIRST_DOG_UID, PLACES, boxHome } from "./box-machine";
+import { BOX_PROFILES, ENTER_DOG, FIRST_DOG_UID, PLACE_LOCKS, PLACES, boxHome } from "./box-machine";
 
 const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SAFE_PATH = /^\/[A-Za-z0-9_./-]{1,200}$/;
@@ -33,12 +33,12 @@ export function flushDogWorkFoldersScript(
   ].join("\n");
 }
 
-export const PYTHON_PLACE_CLEAN_LIB = `import hashlib, json, os, re, stat, subprocess, sys
+export const PYTHON_PLACE_CLEAN_LIB = `import fcntl, hashlib, json, os, re, stat, subprocess, sys
 
 FIRST_DOG_UID = ${FIRST_DOG_UID}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
-EPHEMERAL_DATA_DIRS = ("engine-launch", "attachments", "providers")
-DISPOSABLE_UPPER_DIRS = ("cli", "relay", "fs-tools", "run", "locks")
+PLACE_DOG_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+DISPOSABLE_UPPER_DIRS = ("cli", "relay", "fs-tools", "run", "locks", "turn-file-history")
 
 def place_lstat(path):
     try:
@@ -117,6 +117,28 @@ def prune_empty_tree(root):
         os.rmdir(root)
     except OSError:
         pass
+
+def acquire_place_lock(lock_dir, dog):
+    if not lock_dir or not PLACE_DOG_ID.match(dog):
+        return None
+    try:
+        os.makedirs(lock_dir, mode=0o700, exist_ok=True)
+    except OSError:
+        return None
+    lock_path = os.path.join(lock_dir, dog + ".lock")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = -1
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        return None
 
 def unescape_mount(value):
     return (
@@ -285,61 +307,84 @@ def no_symlink_host_path(place_data, rel):
             return None, False
     return cur, True
 
+def binding_dependencies(binding):
+    deps = set()
+    if not isinstance(binding, dict):
+        return deps
+    link_projects = binding.get("linkProjects")
+    if isinstance(link_projects, list):
+        for item in link_projects:
+            if isinstance(item, str) and item.startswith("/data/") and os.path.normpath(item) == item:
+                deps.add(item)
+    aliases = binding.get("aliases")
+    if isinstance(aliases, list):
+        for alias in aliases:
+            if not isinstance(alias, dict):
+                continue
+            name = alias.get("name")
+            if isinstance(name, str) and name and "/" not in name and name not in (".", ".."):
+                deps.add("/data/" + name)
+            target = alias.get("target")
+            if isinstance(target, str) and target.startswith("/data/") and os.path.normpath(target) == target:
+                deps.add(target)
+    return deps
+
 def verify_clean_workfolder(wf_dir, place_data):
     grant_file = os.path.join(wf_dir, "grant.json")
     try:
         with open(grant_file, "r", encoding="utf-8") as fh:
             binding = json.load(fh)
     except (OSError, ValueError):
-        return "dirty", None
+        return "dirty", None, None, set()
     if not isinstance(binding, dict):
-        return "dirty", None
+        return "dirty", None, None, set()
+    deps = binding_dependencies(binding)
     logical = binding.get("path")
     grant = binding.get("grant")
     if not isinstance(logical, str) or not isinstance(grant, dict):
-        return "dirty", None
+        return "dirty", None, None, deps
     if not logical.startswith("/data/") or os.path.normpath(logical) != logical:
-        return "dirty", None
+        return "dirty", None, None, deps
     if hashlib.sha256(logical.encode("utf-8")).hexdigest() != os.path.basename(wf_dir):
-        return "dirty", None
+        return "dirty", logical, None, deps
     rel = logical[len("/data/"):]
     host_path, exists = no_symlink_host_path(place_data, rel)
     if host_path is None:
-        return "dirty", None
+        return "dirty", logical, None, deps
     if os.path.exists(os.path.join(wf_dir, "rebuilding.json")) or os.path.exists(os.path.join(wf_dir, "release.json")):
-        return "dirty", host_path if exists else None
+        return "dirty", logical, host_path if exists else None, deps
     if not exists:
-        return "missing", None
+        return "missing", logical, None, deps
     checked_file = os.path.join(wf_dir, "checked.json")
     try:
         with open(checked_file, "r", encoding="utf-8") as fh:
             checked = json.load(fh)
     except (OSError, ValueError):
-        return "dirty", host_path
+        return "dirty", logical, host_path, deps
     if not isinstance(checked, dict) or checked.get("version") != 1:
-        return "dirty", host_path
+        return "dirty", logical, host_path, deps
     if checked.get("uri") != grant.get("baseUrl") or checked.get("guest") != grant.get("guestId"):
-        return "dirty", host_path
+        return "dirty", logical, host_path, deps
     root_id = checked.get("rootId")
     files_list = checked.get("files")
     if not isinstance(root_id, str) or not isinstance(files_list, list):
-        return "dirty", host_path
+        return "dirty", logical, host_path, deps
     root_st = place_lstat(host_path)
     if root_st is None or not stat.S_ISDIR(root_st.st_mode):
-        return "dirty", host_path
+        return "dirty", logical, host_path, deps
     if f"{root_st.st_dev}:{root_st.st_ino}" != root_id:
-        return "dirty", host_path
+        return "dirty", logical, host_path, deps
     expected = {}
     for item in files_list:
         if not isinstance(item, dict):
-            return "dirty", host_path
+            return "dirty", logical, host_path, deps
         entry = item.get("entry")
         stamp = item.get("stamp")
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(stamp, str):
-            return "dirty", host_path
+            return "dirty", logical, host_path, deps
         path = entry["path"]
         if path in expected:
-            return "dirty", host_path
+            return "dirty", logical, host_path, deps
         expected[path] = stamp
     aliases = {}
     if logical == "/data/.laterdog-owned-work/visible" and isinstance(binding.get("aliases"), list):
@@ -353,31 +398,31 @@ def verify_clean_workfolder(wf_dir, place_data):
         try:
             entries = list(os.scandir(abs_dir))
         except OSError:
-            return "dirty", host_path
+            return "dirty", logical, host_path, deps
         for entry in entries:
             child_rel = entry.name if not rel_dir else rel_dir + "/" + entry.name
             child_abs = entry.path
             st = place_lstat(child_abs)
             if st is None:
-                return "dirty", host_path
+                return "dirty", logical, host_path, deps
             if not rel_dir and entry.name in aliases:
                 if not stat.S_ISLNK(st.st_mode):
-                    return "dirty", host_path
+                    return "dirty", logical, host_path, deps
                 try:
                     if os.readlink(child_abs) != aliases[entry.name]:
-                        return "dirty", host_path
+                        return "dirty", logical, host_path, deps
                 except OSError:
-                    return "dirty", host_path
+                    return "dirty", logical, host_path, deps
                 continue
             st_str = f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mode}:{st.st_mtime_ns}:{st.st_ctime_ns}"
             if expected.get(child_rel) != st_str:
-                return "dirty", host_path
+                return "dirty", logical, host_path, deps
             matched += 1
             if stat.S_ISDIR(st.st_mode):
                 stack.append((child_rel, child_abs))
     if matched != len(expected):
-        return "dirty", host_path
-    return "clean", host_path
+        return "dirty", logical, host_path, deps
+    return "clean", logical, host_path, deps
 
 def overlaps_any(path, protected):
     p = path.rstrip("/")
@@ -387,74 +432,216 @@ def overlaps_any(path, protected):
             return True
     return False
 
-def clean_rested_place(place, cutoff=None, explicit_uid=None):
+def clean_engine_launch_dir(launch_dir):
+    st = place_lstat(launch_dir)
+    if st is None:
+        return 0, False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return rm_tree_all(launch_dir), False
+    freed = 0
+    preserve_state = False
+    try:
+        entries = list(os.scandir(launch_dir))
+    except OSError:
+        return 0, True
+    for entry in entries:
+        if entry.name == ".transcript-recovery":
+            rst = place_lstat(entry.path)
+            if rst is None:
+                continue
+            if stat.S_ISDIR(rst.st_mode) and not stat.S_ISLNK(rst.st_mode):
+                try:
+                    has_items = any(os.scandir(entry.path))
+                except OSError:
+                    preserve_state = True
+                    continue
+                if has_items:
+                    preserve_state = True
+                else:
+                    try:
+                        os.rmdir(entry.path)
+                    except OSError:
+                        preserve_state = True
+            else:
+                preserve_state = True
+            continue
+        freed += rm_tree_all(entry.path)
+    if not preserve_state:
+        try:
+            os.rmdir(launch_dir)
+        except OSError:
+            pass
+    return freed, preserve_state
+
+def providers_has_uncheckpointed_transcripts(providers_dir, state_dir):
+    max_state_ns = None
+    sst = place_lstat(state_dir)
+    if sst is not None:
+        if not stat.S_ISDIR(sst.st_mode):
+            return True
+        try:
+            for entry in os.scandir(state_dir):
+                if not entry.name.endswith(".json") or entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                fst = place_lstat(entry.path)
+                if fst is None:
+                    return True
+                if max_state_ns is None or fst.st_mtime_ns > max_state_ns:
+                    max_state_ns = fst.st_mtime_ns
+        except OSError:
+            return True
+    stack = [providers_dir]
+    while stack:
+        cur = stack.pop()
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            return True
+        for entry in entries:
+            est = place_lstat(entry.path)
+            if est is None:
+                return True
+            if stat.S_ISLNK(est.st_mode):
+                continue
+            if stat.S_ISDIR(est.st_mode):
+                stack.append(entry.path)
+                continue
+            if entry.name.endswith(".preserved"):
+                return True
+            if entry.name.endswith(".jsonl"):
+                if max_state_ns is None or est.st_mtime_ns > max_state_ns:
+                    return True
+    return False
+
+def clean_rested_place(place, cutoff=None, explicit_uid=None, lock_dir=None, active_check=None):
     st = place_lstat(place)
     if st is None or not stat.S_ISDIR(st.st_mode):
         return 0
-    if place_in_use(place, explicit_uid):
-        return 0
-    if cutoff is not None and place_has_fresh_activity(place, cutoff):
-        return 0
-    if not unmount_engine(place):
-        return 0
-    if place_in_use(place, explicit_uid):
-        return 0
-    place_data = os.path.join(place, "data")
-    upper = os.path.join(place, "engine-upper")
-    wf_root = os.path.join(upper, "work-folders")
-    clean_wfs = []
-    missing_wfs = []
-    dirty_wfs = []
-    protected = set()
-    if os.path.isdir(wf_root) and not os.path.islink(wf_root):
-        try:
-            wf_entries = list(os.scandir(wf_root))
-        except OSError:
-            wf_entries = []
-            dirty_wfs.append((wf_root, None))
-        for entry in wf_entries:
-            if not HEX64.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-                continue
-            verdict, host_path = verify_clean_workfolder(entry.path, place_data)
-            if verdict == "clean":
-                clean_wfs.append((entry.path, host_path))
-            elif verdict == "missing":
-                missing_wfs.append(entry.path)
+    lock_fd = None
+    if lock_dir:
+        lock_fd = acquire_place_lock(lock_dir, os.path.basename(place.rstrip("/")))
+        if lock_fd is None:
+            return 0
+    try:
+        if active_check is not None and active_check():
+            return 0
+        if place_in_use(place, explicit_uid):
+            return 0
+        if cutoff is not None and place_has_fresh_activity(place, cutoff):
+            return 0
+        if not unmount_engine(place):
+            return 0
+        if active_check is not None and active_check():
+            return 0
+        if place_in_use(place, explicit_uid):
+            return 0
+        place_data = os.path.join(place, "data")
+        upper = os.path.join(place, "engine-upper")
+        wf_root = os.path.join(upper, "work-folders")
+        state_dir = os.path.join(upper, "state")
+        wf_records = []
+        dirty_scan_err = False
+        if os.path.isdir(wf_root) and not os.path.islink(wf_root):
+            try:
+                wf_entries = list(os.scandir(wf_root))
+            except OSError:
+                wf_entries = []
+                dirty_scan_err = True
+            for entry in wf_entries:
+                if not HEX64.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+                verdict, logical, host_path, deps = verify_clean_workfolder(entry.path, place_data)
+                wf_records.append({
+                    "wf_dir": entry.path,
+                    "logical": logical,
+                    "host_path": host_path,
+                    "verdict": verdict,
+                    "deps": deps,
+                })
+        protected = set()
+        changed = True
+        while changed:
+            changed = False
+            needed_logicals = set()
+            for rec in wf_records:
+                if rec["verdict"] == "dirty":
+                    if rec["host_path"]:
+                        protected.add(rec["host_path"])
+                    for dep in rec["deps"]:
+                        needed_logicals.add(dep)
+                        rel = dep[len("/data/"):]
+                        dep_host, _ = no_symlink_host_path(place_data, rel)
+                        if dep_host:
+                            protected.add(dep_host)
+            for rec in wf_records:
+                if rec["verdict"] == "dirty":
+                    continue
+                if rec["logical"] and rec["logical"] in needed_logicals:
+                    rec["verdict"] = "dirty"
+                    changed = True
+                elif rec["verdict"] == "clean" and rec["host_path"] and overlaps_any(rec["host_path"], protected):
+                    rec["verdict"] = "dirty"
+                    changed = True
+        has_dirty_wfs = dirty_scan_err or any(rec["verdict"] == "dirty" for rec in wf_records)
+        freed = 0
+        for rec in wf_records:
+            if rec["verdict"] == "clean":
+                freed += rm_tree_all(rec["host_path"])
+                freed += rm_tree_all(rec["wf_dir"])
+            elif rec["verdict"] == "missing":
+                freed += rm_tree_all(rec["wf_dir"])
+        dot = os.path.join(place_data, ".laterdog")
+        preserve_state = False
+        attachments_dir = os.path.join(dot, "attachments")
+        if not overlaps_any(attachments_dir, protected):
+            freed += rm_tree_all(attachments_dir)
+        launch_dir = os.path.join(dot, "engine-launch")
+        if not overlaps_any(launch_dir, protected):
+            launch_freed, launch_keep = clean_engine_launch_dir(launch_dir)
+            freed += launch_freed
+            if launch_keep:
+                preserve_state = True
+        else:
+            preserve_state = True
+        providers_dir = os.path.join(dot, "providers")
+        pst = place_lstat(providers_dir)
+        if pst is not None:
+            if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+                if not overlaps_any(providers_dir, protected):
+                    freed += rm_tree_all(providers_dir)
+            elif overlaps_any(providers_dir, protected) or providers_has_uncheckpointed_transcripts(providers_dir, state_dir):
+                preserve_state = True
             else:
-                dirty_wfs.append((entry.path, host_path))
-                if host_path:
-                    protected.add(host_path)
-    freed = 0
-    for wf_dir, host_path in clean_wfs:
-        freed += rm_tree_all(host_path)
-        freed += rm_tree_all(wf_dir)
-    for wf_dir in missing_wfs:
-        freed += rm_tree_all(wf_dir)
-    dot = os.path.join(place_data, ".laterdog")
-    for name in EPHEMERAL_DATA_DIRS:
-        target = os.path.join(dot, name)
-        if not overlaps_any(target, protected):
-            freed += rm_tree_all(target)
-    for prune_dir in (
-        os.path.join(dot, "task-workspaces"),
-        os.path.join(dot, "workspaces"),
-        dot,
-        os.path.join(place_data, ".laterdog-owned-work"),
-    ):
-        if not overlaps_any(prune_dir, protected):
-            prune_empty_tree(prune_dir)
-    freed += rm_tree_contents(os.path.join(place, "tmp"))
-    if not dirty_wfs:
-        freed += rm_tree_all(upper)
-        freed += rm_tree_all(os.path.join(place, "engine-work"))
-    else:
-        for sub in DISPOSABLE_UPPER_DIRS:
-            freed += rm_tree_all(os.path.join(upper, sub))
-        freed += rm_tree_all(os.path.join(place, "engine-work"))
-    return freed
+                freed += rm_tree_all(providers_dir)
+        for prune_dir in (
+            os.path.join(dot, "task-workspaces"),
+            os.path.join(dot, "workspaces"),
+            dot,
+            os.path.join(place_data, ".laterdog-owned-work"),
+        ):
+            if not overlaps_any(prune_dir, protected):
+                prune_empty_tree(prune_dir)
+        freed += rm_tree_contents(os.path.join(place, "tmp"))
+        if not has_dirty_wfs and not preserve_state:
+            freed += rm_tree_all(upper)
+            freed += rm_tree_all(os.path.join(place, "engine-work"))
+        else:
+            for sub in DISPOSABLE_UPPER_DIRS:
+                freed += rm_tree_all(os.path.join(upper, sub))
+            if not has_dirty_wfs:
+                freed += rm_tree_all(wf_root)
+            freed += rm_tree_all(os.path.join(place, "engine-work"))
+        return freed
+    finally:
+        if lock_fd is not None:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
 `;
 
 export const PYTHON_REST_PLACE_CLEAN = `${PYTHON_PLACE_CLEAN_LIB}
-freed_bytes = clean_rested_place(sys.argv[1], None, int(sys.argv[2]))
+lock_dir = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "${PLACE_LOCKS}"
+freed_bytes = clean_rested_place(sys.argv[1], None, int(sys.argv[2]), lock_dir)
 print(freed_bytes // 1024)
 `;

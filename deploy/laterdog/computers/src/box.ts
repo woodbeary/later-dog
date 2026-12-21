@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { within } from "./http";
+import { collect, outputText, within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
@@ -428,12 +428,19 @@ export class PersonalBox extends DurableObject<Env> {
   private async flushDogWorkFolders(dog: string): Promise<void> {
     try {
       const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid)], { env: ROOT_ENV });
+      const out = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
+      const err = collect(child.stderr as ReadableStream<Uint8Array> | null, 2048);
       const code = await within(child.exitCode, WORK_FOLDER_FLUSH_TIMEOUT_MS);
       if (code === undefined) {
         try { child.kill?.(); } catch {}
+        await Promise.all([out.settle(2_000), err.settle(2_000)]);
         console.warn(`laterdog computers: [box] working folder flush for ${dog} timed out before resting; dirty folders will be kept`);
-      } else if (code !== 0) {
-        console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code} before resting; dirty folders will be kept`);
+      } else {
+        const [, stderr] = await Promise.all([out.settle(2_000), err.settle(2_000)]);
+        if (code !== 0) {
+          const detail = outputText(stderr).trim().slice(-300);
+          console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code} before resting; dirty folders will be kept${detail ? ` (${detail})` : ""}`);
+        }
       }
     } catch (error) {
       console.warn(`laterdog computers: [box] working folder flush for ${dog} failed before resting: ${error instanceof Error ? error.message : String(error)}`);
@@ -506,7 +513,8 @@ export class PersonalBox extends DurableObject<Env> {
 
   private async reclaimSpace(options: ReclaimOptions = {}): Promise<ReclaimReport | undefined> {
     try {
-      const child = await this.container().exec(reclaimSpaceArgv(options), { env: ROOT_ENV });
+      const skipDogs = [...new Set([...this.homes.keys(), ...this.leaving.keys(), ...(options.skipDogs ?? [])])];
+      const child = await this.container().exec(reclaimSpaceArgv({ ...options, skipDogs }), { env: ROOT_ENV });
       const result = await within(
         Promise.all([
           new Response(child.stdout as ReadableStream<Uint8Array>).text(),

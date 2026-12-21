@@ -208,7 +208,11 @@ describe("a resting dog's home leaving the box", () => {
     writeFileSync(join(dogCleanPlace, "data", ".laterdog-owned-work", "visible", "todo.md"), "synced");
     symlinkSync("../../reflow", join(dogCleanPlace, "data", ".laterdog-owned-work", "visible", "reflow"));
     mkdirSync(join(dogCleanPlace, "data", ".laterdog", "providers", "claude"), { recursive: true });
-    writeFileSync(join(dogCleanPlace, "data", ".laterdog", "providers", "claude", "session.jsonl"), new Uint8Array(32 * 1024).fill(5));
+    const providerTranscript = join(dogCleanPlace, "data", ".laterdog", "providers", "claude", "session.jsonl");
+    writeFileSync(providerTranscript, new Uint8Array(32 * 1024).fill(5));
+    age(providerTranscript);
+    mkdirSync(join(dogCleanPlace, "engine-upper", "state"), { recursive: true });
+    writeFileSync(join(dogCleanPlace, "engine-upper", "state", "thread-1.json"), "[]");
     mkdirSync(join(dogCleanPlace, "data", ".laterdog", "attachments"), { recursive: true });
     writeFileSync(join(dogCleanPlace, "data", ".laterdog", "attachments", "img.png"), new Uint8Array(8 * 1024).fill(9));
     mkdirSync(join(dogCleanPlace, "data", ".laterdog", "engine-launch", "run1"), { recursive: true });
@@ -228,7 +232,8 @@ describe("a resting dog's home leaving the box", () => {
       aliases: [{ name: "reflow", target: "/data/reflow" }],
     });
 
-    const cleanOut = execFileSync("bash", ["-c", restScript("dog-clean", 39998, Date.now() - 60_000, { profiles, places })], { encoding: "utf8" });
+    const locks = join(root, "locks");
+    const cleanOut = execFileSync("bash", ["-c", restScript("dog-clean", 39998, Date.now() - 60_000, { profiles, places, locks })], { encoding: "utf8" });
     const cleanOutcome = rested(cleanOut);
     expect("goneBytes" in cleanOutcome && cleanOutcome.goneBytes).toBeGreaterThanOrEqual(160 * 1024);
     expect(existsSync(join(profiles, "dog-clean"))).toBe(false);
@@ -255,7 +260,7 @@ describe("a resting dog's home leaving the box", () => {
     const { wfDir } = writeCheckedWorkFolder(dogDirtyPlace, "/data/reflow");
     writeFileSync(join(dogDirtyPlace, "data", "reflow", "app.ts"), "v2-uncommitted-edit");
 
-    const dirtyOut = execFileSync("bash", ["-c", restScript("dog-dirty", 39997, Date.now() - 60_000, { profiles, places })], { encoding: "utf8" });
+    const dirtyOut = execFileSync("bash", ["-c", restScript("dog-dirty", 39997, Date.now() - 60_000, { profiles, places, locks })], { encoding: "utf8" });
     expect("goneBytes" in rested(dirtyOut)).toBe(true);
     expect(existsSync(join(dogDirtyPlace, "data", "reflow", "app.ts"))).toBe(true);
     expect(existsSync(join(wfDir, "grant.json"))).toBe(true);
