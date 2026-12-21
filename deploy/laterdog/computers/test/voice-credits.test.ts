@@ -110,6 +110,7 @@ describe("spending ElevenLabs credits on purpose", () => {
     const sent = (gatewayRun.mock.calls as unknown as Array<[{ provider: string; headers: Record<string, unknown> }]>)[0]![0];
     expect(sent.provider).toBe("elevenlabs");
     expect(sent.headers).not.toHaveProperty("xi-api-key");
+    expect(sent.headers["cf-aig-no-wholesale"]).toBe(true);
     expect(JSON.parse(String(sent.headers["cf-aig-metadata"]))).toEqual((await viaGateway(key, "plan")).gateway.metadata);
     expect(sent.headers["cf-aig-collect-log"]).toBe(false);
     expect(await voicesFor(w, key)).toEqual(INCLUDED_VOICES);
@@ -185,7 +186,9 @@ describe("spending ElevenLabs credits on purpose", () => {
     expect(elevenLabsVoice(env({ ELEVENLABS_MODE: "byok", ELEVENLABS_CHARS_PER_DAY: "500", ELEVENLABS_PLAN_CHARS_PER_DAY: "-5" }))).toBeNull();
     const request = { voiceId: voice.voice_id, text: "Hi", outputFormat: "mp3_44100_64" };
     expect(elevenLabsRequest(request, "sk").headers).toHaveProperty("xi-api-key", "sk");
+    expect(elevenLabsRequest(request, "sk").headers).toHaveProperty("cf-aig-no-wholesale", true);
     expect(elevenLabsRequest(request).headers).not.toHaveProperty("xi-api-key");
+    expect(elevenLabsRequest(request).headers).toHaveProperty("cf-aig-no-wholesale", true);
   });
 });
 

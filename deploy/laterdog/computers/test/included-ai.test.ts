@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, WORKERS_MAX_OUTPUT_TOKENS, catalogStatus, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, streamedUsage, tokensOf, usableStream, usageOf } from "../src/ai";
+import { AI_BUSY, AI_DEFAULT_MODEL, AI_WORKERS_MODEL, WORKERS_CHOICES, WORKERS_MAX_OUTPUT_TOKENS, catalogStatus, catalogStatuses, chatRequest, grokTools, openAiStream, plainErrors, portablePattern, streamedTokens, streamedUsage, tokensOf, usableStream, usageOf } from "../src/ai";
+import { COMPLETE_DEFAULT_MODEL } from "../src/complete";
+import { DECIDE_MODELS } from "../src/decide";
+import { TRANSCRIBE_MODEL } from "../src/transcribe";
 import { DAY } from "../src/trial";
+import { VOICE_MODEL } from "../src/voice";
 import { ORIGIN, apiRequest, body, siteverify, startTrial, trialKey, world, viaGateway, viaWorkersChat } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
@@ -352,16 +356,38 @@ describe("the included AI", () => {
     expect(grokTools(bare)).toEqual(bare);
   });
 
-  it("tells a home whether the free model is still in the Workers AI catalog", async () => {
-    const listed = await ai({}, "ok", "ok", ["@cf/other/model", AI_WORKERS_MODEL]);
+  it("tells a home whether every configured Workers AI model is still in the catalog", async () => {
+    const listed = await ai({}, "ok", "ok", ["@cf/other/model", AI_WORKERS_MODEL, COMPLETE_DEFAULT_MODEL, VOICE_MODEL]);
     const ok = await listed.w.fetch(apiRequest("GET", "/v1/ai/models", listed.key));
     expect(ok.status).toBe(200);
-    expect(await body(ok)).toEqual({ workers: { model: AI_WORKERS_MODEL, listed: true, retiresOn: null }, grok: false });
+    const payload = await body(ok);
+    expect(payload.workers).toEqual({ model: AI_WORKERS_MODEL, listed: true, retiresOn: null });
+    expect(payload.grok).toBe(false);
+    expect(payload.models).toEqual(expect.arrayContaining([
+      { model: AI_WORKERS_MODEL, listed: true, retiresOn: null },
+      { model: COMPLETE_DEFAULT_MODEL, listed: true, retiresOn: null },
+      { model: VOICE_MODEL, listed: true, retiresOn: null },
+      { model: WORKERS_CHOICES["glm-5.3"], listed: false, retiresOn: null },
+      { model: TRANSCRIBE_MODEL, listed: false, retiresOn: null },
+      { model: DECIDE_MODELS["clef-2"], listed: false, retiresOn: null },
+    ]));
     const gone = await ai({ XAI_API_KEY: "xai-test" }, "ok", "retired", ["@cf/other/model"]);
-    expect(await body(await gone.w.fetch(apiRequest("GET", "/v1/ai/models", gone.key)))).toEqual({ workers: { model: AI_WORKERS_MODEL, listed: false, retiresOn: null }, grok: true });
+    const gonePayload = await body(await gone.w.fetch(apiRequest("GET", "/v1/ai/models", gone.key)));
+    expect(gonePayload.workers).toEqual({ model: AI_WORKERS_MODEL, listed: false, retiresOn: null });
+    expect(gonePayload.grok).toBe(true);
     expect((await gone.w.fetch(apiRequest("GET", "/v1/ai/models", trialKey("z")))).status).toBe(401);
     const soon = await catalogStatus({ models: async () => [{ name: "m", properties: [{ property_id: "planned_deprecation_date", value: "2027-01-05" }] }] }, "m");
     expect(soon).toEqual({ model: "m", listed: true, retiresOn: "2027-01-05" });
+    const scan = vi.fn(async () => [
+      { name: "a", properties: [] },
+      { name: "b", properties: [{ property_id: "planned_deprecation_date", value: "2027-01-05" }] },
+    ]);
+    expect(await catalogStatuses({ models: scan }, ["a", "b", "c", "a"])).toEqual([
+      { model: "a", listed: true, retiresOn: null },
+      { model: "b", listed: true, retiresOn: "2027-01-05" },
+      { model: "c", listed: false, retiresOn: null },
+    ]);
+    expect(scan).toHaveBeenCalledTimes(1);
     expect(await catalogStatus({ models: async () => { throw new Error("down"); } }, "m")).toEqual({ model: "m", listed: null, retiresOn: null });
   });
 });

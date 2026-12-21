@@ -1,6 +1,6 @@
 import type { Refusal } from "./auth";
 
-export const COMPLETE_DEFAULT_MODEL = "@cf/meta/llama-3.2-3b-instruct";
+export const COMPLETE_DEFAULT_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
 export const COMPLETE_MAX_BODY_BYTES = 16 * 1024;
 export const COMPLETE_MAX_PREFIX_CHARS = 1_500;
 export const COMPLETE_MAX_MESSAGES = 6;

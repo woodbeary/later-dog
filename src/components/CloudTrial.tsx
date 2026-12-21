@@ -11,7 +11,7 @@ export type PlanInfo = { status: "none" | "pending" | "active" | "canceled" | "e
 
 export type TrialStatus =
   | { state: "none" }
-  | { state: "offered"; minutes: number; days: number; ai?: true }
+  | { state: "offered"; minutes: number; days: number; planOffered?: true; ai?: true }
   | { state: "pending"; url: string }
   | { state: "active"; minutes: number; minutesLeft: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true }
   | { state: "used_up"; minutes: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true }
@@ -25,8 +25,9 @@ export const onPlan = (status: TrialStatus | null) =>
   (status?.state === "active" || status?.state === "used_up") && (status.plan?.status === "active" || status.plan?.status === "canceled");
 
 export const mayBuyPlan = (status: TrialStatus | null) =>
-  !onPlan(status) && (status?.state === "used_up" || status?.state === "ended" || status?.state === "active") && status.planOffered === true
-  && (status.state !== "active" || status.minutesLeft < 10);
+  !onPlan(status)
+  && (status?.state === "offered" || status?.state === "active" || status?.state === "used_up" || status?.state === "ended")
+  && status.planOffered === true;
 
 const TRIAL_PATH = "/api/computers/trial";
 const POLL_MS: Partial<Record<TrialStatus["state"], number>> = { pending: 3_000, active: 30_000 };
@@ -170,7 +171,7 @@ export function CloudTrialRow() {
           <div data-cloud-trial="ended" className="flex flex-wrap gap-2 sm:justify-end">{buyButton}</div>
         </SettingRow>
       ) : status?.state === "none" ? null : status && (
-        <SettingRow title={paid ? t("vm.plan.title") : t("vm.trial.title")} subtitle={trialSubtitle(status)}>
+        <SettingRow title={paid ? t("vm.plan.title") : t("vm.trial.title")} subtitle={checkingOut ? t("vm.plan.checkingOut") : trialSubtitle(status)}>
           <div data-cloud-trial={paid ? "plan" : status.state} className="flex flex-wrap gap-2 sm:justify-end">
             {mayBuyPlan(status) && buyButton}
             {paid && "plan" in status && status.plan?.status === "active" && (

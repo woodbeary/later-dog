@@ -4,9 +4,9 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, NO_USAGE, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, asksWorkers, choosesWorkersModel, workersModelFor, catalogStatus, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
+import { AI_DEFAULT_MODEL, NO_USAGE, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, WORKERS_CHOICES, asksWorkers, choosesWorkersModel, workersModelFor, catalogStatuses, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
-import { DECIDE_MAX_IMAGE_BODY_BYTES, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
+import { DECIDE_MAX_IMAGE_BODY_BYTES, DECIDE_MODELS, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
 import { FILE_MAX_BYTES, JSON_MAX_BYTES, parseCreate, parseExec, parseIdempotencyKey, parsePath, parseRename } from "./inputs";
 import { type McpBackend, handleMcp } from "./mcp";
@@ -138,7 +138,7 @@ function countryOf(request: Request): string | undefined {
   return typeof country === "string" ? country : undefined;
 }
 
-async function identify(request: Request, env: Env, via: Via): Promise<Identified> {
+async function identify(request: Request, env: Env, via: Via, settlePending = false): Promise<Identified> {
   if (via === "binding") {
     if (request.headers.has("origin")) return { ok: false, response: apiError(BROWSER_ORIGIN) };
     return { ok: true, caller: { registry: registry(env) } };
@@ -147,6 +147,14 @@ async function identify(request: Request, env: Env, via: Via): Promise<Identifie
   if (token !== null && TRIAL_TOKEN.test(token) && !request.headers.has("origin")) {
     const keySha256 = await sha256Hex(token);
     if (!homeKeys.known(keySha256) && !(await allowed(env.TRIAL_API_LIMIT, networkKey(request)))) return { ok: false, response: apiError(TOO_MANY) };
+    if (settlePending && squareConfigured(env)) {
+      const pending = await trials(env).planFor(keySha256);
+      if (pending?.status === "pending") {
+        await settlePlan(env, pending).catch((error) => {
+          console.error(`laterdog computers: plan check failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
+    }
     const holder = await trials(env).holder(keySha256);
     if (!holder) return { ok: false, response: apiError(NO_TRIAL, CHALLENGE) };
     const { trial, fullAllowance, home } = holder;
@@ -509,9 +517,9 @@ async function planRequest(op: "status" | "checkout" | "cancel", request: Reques
   return json({ plan: planView((await registry.planFor(keySha256)) ?? plan) });
 }
 
-function htmlPage(status: number, title: string, message: string, openApp?: { href: string; label: string }): Response {
+function htmlPage(status: number, title: string, message: string, options: { openApp?: { href: string; label: string }; reloadMs?: number } = {}): Response {
   const nonce = newNonce();
-  return new Response(messagePage({ title, message, nonce, ...(openApp ? { openApp } : {}) }), { status, headers: trialPageHeaders(nonce) });
+  return new Response(messagePage({ title, message, nonce, ...options }), { status, headers: trialPageHeaders(nonce) });
 }
 
 function newPlanRef(): string {
@@ -525,9 +533,9 @@ async function planDonePage(env: Env, url: URL): Promise<Response> {
   if (!plan) return page(404, "We couldn't find that checkout", "Start again from later.dog.");
   const settled = squareConfigured(env) ? await settlePlan(env, plan).catch(() => plan) : plan;
   if (settled.status === "active" || settled.status === "canceled") {
-    return page(200, "You're on later.dog Cloud", "Your cloud computer and included features are ready. later.dog picks this up by itself.", { href: "laterdog://plan", label: "Open later.dog" });
+    return page(200, "You're on later.dog Cloud", "Your cloud computer and included features are ready. later.dog picks this up by itself.", { openApp: { href: "laterdog://plan", label: "Open later.dog" } });
   }
-  return page(202, "Almost there", "Square hasn't confirmed the payment yet. Refresh this page in a moment.");
+  return page(202, "Almost there", "Square hasn't confirmed the payment yet. Refresh this page in a moment.", { reloadMs: 4_000 });
 }
 
 const CHECK_NEEDED: Refusal = { status: 403, code: "check_needed", message: "Start the free trial from the page later.dog opens, which runs a quick browser check." };
@@ -1014,10 +1022,11 @@ async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: Gatewa
 
 const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", message: `The free model takes prompts of up to about ${AI_MAX_PROMPT_TOKENS / 1000}k tokens. Start a new chat or send less.` };
 
-type ChatAttempt = { provider: ChatSource; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatResult> };
+type ChatAttempt = { provider: ChatSource; model?: string; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatResult> };
 
 function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAttempt[] {
-  const workers: ChatAttempt = { provider: "workers", budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, asked, metadata) };
+  const model = workersModelFor(asked, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
+  const workers: ChatAttempt = { provider: "workers", model, budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, asked, metadata) };
   const key = env.XAI_API_KEY?.trim();
   if (!key) return [workers];
   const grok = (budget: TokenBudget): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata) });
@@ -1034,15 +1043,15 @@ function chatAttempts(env: Env, request: ChatRequest, asked: string): ChatAttemp
   return [{ provider: "anthropic", budget: AI_BUDGET, cap: anthropicBudget(env), answer: (metadata) => anthropicAnswer(env, body, metadata) }, ...standing];
 }
 
-function settleChat(reservation: Reservation, source: ChatSource, usage: TokenUsage): Promise<void> {
+function settleChat(reservation: Reservation, source: ChatSource, usage: TokenUsage, model?: string): Promise<void> {
   const counted = usage.total > 0 ? usage : { ...NO_USAGE, total: reservation.reserved };
-  return reservation.settle(allowanceTokens(source, counted), chatSpend(source, counted));
+  return reservation.settle(allowanceTokens(source, counted, model), chatSpend(source, counted, model));
 }
 
-function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: Waiter, source: ChatSource): Promise<Response> | Response {
-  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage)).then(() => json(result.answer, 200, { "x-ai-engine": source }));
+function deliverChat(result: ChatAnswer, reservation: Reservation, waitUntil: Waiter, source: ChatSource, model?: string): Promise<Response> | Response {
+  if ("answer" in result) return settleChat(reservation, source, usageOf(result.answer.usage), model).then(() => json(result.answer, 200, { "x-ai-engine": source }));
   const [toClient, toCount] = result.stream.tee();
-  waitUntil(streamedUsage(toCount).then((usage) => settleChat(reservation, source, usage)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
+  waitUntil(streamedUsage(toCount).then((usage) => settleChat(reservation, source, usage, model)).catch((error) => console.error(`laterdog computers: counting chat tokens failed: ${String(error)}`)));
   return new Response(toClient, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-ai-engine": source } });
 }
 
@@ -1073,8 +1082,12 @@ async function chatModelsRequest(request: Request, env: Env): Promise<Response> 
   if (!(await keyAllowed(env, keySha256, "refuse"))) return apiError(TOO_MANY);
   if (!(await trials(env).tierFor(keySha256))) return apiError(NO_TRIAL, CHALLENGE);
   if (!env.AI) return apiError(NOT_INCLUDED);
-  const workers = await catalogStatus(env.AI as unknown as ModelCatalog, env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL);
-  return json({ workers, grok: Boolean(env.XAI_API_KEY?.trim()) }, 200, { "cache-control": "no-store" });
+  const standing = env.TRIAL_AI_WORKERS_MODEL?.trim() || AI_WORKERS_MODEL;
+  const typing = env.TYPING_AI_MODEL?.trim() || COMPLETE_DEFAULT_MODEL;
+  const configured = [standing, ...Object.values(WORKERS_CHOICES), typing, VOICE_MODEL, transcribeModel(env), ...Object.values(DECIDE_MODELS)];
+  const models = await catalogStatuses(env.AI as unknown as ModelCatalog, configured);
+  const workers = models[0] ?? { model: standing, listed: null, retiresOn: null };
+  return json({ workers, models, grok: Boolean(env.XAI_API_KEY?.trim()) }, 200, { "cache-control": "no-store" });
 }
 
 async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
@@ -1110,7 +1123,7 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
     const result = await attempt.answer(gatewayMetadata(keySha256, held.reservation.tier));
     if (!("failed" in result)) {
       if (failures.length) console.warn(`laterdog computers: chat answered by ${attempt.provider} after: ${failures.map((failure) => failure.failed).join("; ")}`);
-      return await deliverChat(result, reservation, waitUntil, attempt.provider);
+      return await deliverChat(result, reservation, waitUntil, attempt.provider, attempt.model);
     }
     failures.push(result);
     await reservation.refund();
@@ -1266,7 +1279,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       case "collection":
       case "environments":
       case "computer": {
-        const identified = await identify(request, env, via);
+        const identified = await identify(request, env, via, target.kind === "trial" && target.op === "status");
         if (!identified.ok) return identified.response;
         const { caller } = identified;
         if (target.kind === "pool") return await poolRequest(target.op, target.chat, request, env, caller);

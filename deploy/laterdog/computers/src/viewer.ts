@@ -175,11 +175,14 @@ connect();
 `;
 }
 
-export function messagePage(options: { title: string; message: string; nonce: string; openApp?: { href: string; label: string } }): string {
-  const { title, message, nonce, openApp } = options;
+export function messagePage(options: { title: string; message: string; nonce: string; openApp?: { href: string; label: string }; reloadMs?: number }): string {
+  const { title, message, nonce, openApp, reloadMs } = options;
+  const reload = typeof reloadMs === "number" && Number.isFinite(reloadMs) && reloadMs > 0
+    ? `<script nonce="${nonce}">window.setTimeout(() => { location.reload(); }, ${Math.floor(reloadMs)});</script>`
+    : "";
   const action = openApp
     ? `<p class="open"><a href="${escapeHtml(openApp.href)}">${escapeHtml(openApp.label)}</a></p><script nonce="${nonce}">window.setTimeout(() => { location.href = ${JSON.stringify(openApp.href).replace(/</g, "\\u003c")}; }, 400);</script>`
-    : "";
+    : reload;
   return `<!doctype html>
 <html lang="en">
 <head>
