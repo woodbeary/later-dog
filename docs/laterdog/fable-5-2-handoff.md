@@ -86,7 +86,7 @@ Note on the immediate post-`#623` rollout bridge: PR `#624` (`agy/box-image-roll
 
 | Surface | Proven Live State | Remaining to Prove Live |
 | --- | --- | --- |
-| **Cloud home (`he6e3bd4d404f3dfb6be1a40b-home`)** | Rolled back to `rel-89b3c7a23997` after `rel-3be4e90fcc11` (activated 18:37Z) hit a live Node server freeze at 19:04:28Z (`dev-code.mjs` and `laterdog-save` stayed alive while HTTP `/api/health` timed out). | **HOLD Cloud home releases until the 19:04:28Z Node freeze root cause is diagnosed, fixed, and merged on `origin/main`.** Check `node scripts/release.mjs status` and `git log` first; once the fix is merged and verified on an isolated/test home, release safely via `scripts/release.mjs now --wait 1`. |
+| **Cloud home (`he6e3bd4d404f3dfb6be1a40b-home`)** | **Live Incident Status (2026-12-21 19:04Z):** `rel-3be4e90fcc11` (activated 18:37Z) froze its Node server at `19:04:28Z` (`dev-code.mjs` and `laterdog-save` remained alive while HTTP `/api/health` timed out) and was rolled back via emergency `scripts/release.mjs rollback --hand-over` to `rel-89b3c7a23997` pending root-cause diagnosis. | **HOLD Cloud home releases until the 2026-12-21 19:04Z Node freeze root cause is fixed, proven, and merged on `origin/main`.** Check `node scripts/release.mjs status` and `git log -n 10 origin/main` at session start; only after confirming the fix SHA is landed and verified on an isolated/test home, release safely via `scripts/release.mjs now --wait 1`. |
 | **`laterdog-computers` Worker** | Verified live at version `92d3afd7-6f00-436b-9db0-78f97884d1a5` (Worker-only deploy from `d2c7d6189`, 0 container restarts, `GET /healthz` 200, `GET /v1/trials` 200, 100 events / 0 errors / 0 5xx in `o11y`). | Deploy `#621`–`#623`, the rebuilt box image digest, and `TRIAL_AI_FIRST: "xai"`; verify `GET /v1/box/placements`, `/v1/artifacts/*`, and 0 errors in `o11y`. |
 | **`PersonalBox` shard `628ade1f` (`box:registry`, colo `DFW`, hint `wnam`)** | Disk stabilized at **10.4 of 18.6 GB** after dedup; heavy dog `74259685` (`3.8 GB compressed`) saving cleanly on 30-minute intervals with 0 failures and emitting the heavy-dog promotion notice. | Promote heavy dogs (`b73ed631` at 8.31 GiB compressed, `74259685` at 3.8 GiB, and other `>1.5 GiB` candidates) onto dedicated sleeping `lean` 20 GB `DogComputer` VMs and confirm `box:registry` drops below 25% disk usage (`<4.65 GiB / 18.6 GiB`) with zero data loss. |
 | **R2 dog footprint baseline (`laterdog-box-state`, `box/registry/profiles/`)** | Measured across 139 dogs (34.95 GiB compressed): 8 dogs `>1.0 GiB` consume 57% of total storage (`b73ed631` 8.31 GiB, `74259685` 3.04–3.8 GiB, `13e1e9d2` 2.08 GiB, `cb7bb205` 1.89 GiB, `89e6b9ea` 1.61 GiB, `7aecd3c8` 1.50 GiB, `3ec8e21d` 1.04 GiB, `6da62b09` 1.01 GiB); 78 dogs are `<50 MiB` (56 are `<10 MiB`). | Re-measure R2 profile churn and shared-box disk headroom after heavy-dog promotions settle. |
@@ -231,7 +231,7 @@ Execute these lanes in order unless Jacob prioritizes a specific lane. Every cod
 
 **Architectural Invariants:**
 
-- Never release a post-`89b3c7a23997` bundle to Jacob's live Cloud home until the 19:04:28Z Node server freeze (observed on `rel-3be4e90fcc11`) has a proven root cause, merged fix on `origin/main`, and isolated/test-home verification.
+- Never release a post-`89b3c7a23997` bundle to Jacob's live Cloud home until the 2026-12-21 19:04:28Z Node server freeze (observed on `rel-3be4e90fcc11` and rolled back to `rel-89b3c7a23997`) has a proven root cause, merged fix SHA on `origin/main`, and isolated/test-home verification.
 - Never promote a dog while it has an active running turn or unsaved desktop edits unless `POST /v1/box/desktops/:dog/promote` flushes and verifies SHA-256 checksums on both the Worker stream and the target container before committing `tier: "dedicated"`.
 - Never delete an R2 profile during promotion; shared-box cleanup runs only after `DogPlacementRecord` atomically commits `tier: "dedicated"`.
 - Keep Workers AI daily usage strictly inside the 10,000 free daily Neurons (`@cf/ibm-granite/granite-4.0-h-micro` typing + `@cf/cloudflare/clef-2` decisions).
@@ -311,12 +311,13 @@ Execute these lanes in order unless Jacob prioritizes a specific lane. Every cod
 **Owned Files and Seams:**
 
 - Environment build & commit indexing: `deploy/laterdog/computers/src/environments.ts`, new code-graph Durable Object and indexer modules under `deploy/laterdog/computers/src/` (and container indexer tooling in `scripts/box-image.mjs` / `Dockerfile.box`)
-- MCP serving: `deploy/laterdog/computers/src/mcp.ts`, `deploy/laterdog/computers/src/mcp-tools.ts`, `server/laterdog/mcp.ts`, `server/mcp-bridge.ts`
+- Guest-daemon multiplexing & MCP serving: `deploy/laterdog/computers/container/box-agent.mjs`, `deploy/laterdog/computers/src/mcp.ts`, `deploy/laterdog/computers/src/mcp-tools.ts`, `server/laterdog/mcp.ts`, `server/mcp-bridge.ts`
 - Benchmarks: new reproducible benchmark script under `scripts/` or `evals/` validated against [benchmark-checklist/SKILL.md](../../.agents/skills/benchmark-checklist/SKILL.md)
 
 **Architectural Invariants:**
 
 - Index once per `(repository, commitSha)` using Tree-sitter and/or SCIP, storing queryable symbol/edge tables in Durable Object SQLite and cold index snapshots in R2, triggered automatically during `environments.ts` builds and incremental `git fetch` maintenance.
+- Multiplex MCP access to the Shared Code Graph and cold-blob artifact helpers through the existing guest daemon (`deploy/laterdog/computers/container/box-agent.mjs`) so dogs reach both services with zero extra open container ports and zero R2 or Worker credentials stored inside the container filesystem.
 - Expose three deterministic, bounded, read-only MCP tools to every dog working on that repository:
   - `cg_symbol`: resolve definitions, signatures, file paths, and exact line ranges for a symbol or file.
   - `cg_callers`: return direct and transitive callers/importers of a symbol with bounded depth and pagination.
@@ -327,7 +328,7 @@ Execute these lanes in order unless Jacob prioritizes a specific lane. Every cod
 **Done Means:**
 
 1. Tree-sitter/SCIP indexing runs cleanly inside `environments.ts` repository builds and persists a commit-keyed graph in DO SQLite + R2 with incremental updates on new commits.
-2. `cg_symbol`, `cg_callers`, and `cg_impact` are live over MCP with schema validation, strict tenant isolation tests, staleness reporting, and bounded response sizes.
+2. `cg_symbol`, `cg_callers`, and `cg_impact` are live over MCP (multiplexed through `box-agent.mjs` with zero extra open container ports alongside artifact helpers) with schema validation, strict tenant isolation tests, staleness reporting, and bounded response sizes.
 3. A fair, repeated, end-to-end benchmark (adhering to [benchmark-checklist/SKILL.md](../../.agents/skills/benchmark-checklist/SKILL.md)) comparing identical coding navigation tasks on `woodbeary/later-dog` with and without the MCP code graph measures token and tool-call reductions against the target of **~50% fewer tokens and ~65% fewer tool calls per coding turn**, with verbatim measurements recorded in the PR.
 4. Full `deploy/laterdog/computers` checks, Worker dry-run, and the 20-part remote merge gate (`scripts/train.mjs`) pass with `VERDICT: PASS`.
 
@@ -371,25 +372,29 @@ Execute these lanes in order unless Jacob prioritizes a specific lane. Every cod
 **Owned Files and Seams:**
 
 - Cost-tiered routing: `server/drivers/openai-compat.ts`, `deploy/laterdog/computers/src/ai.ts`, `deploy/laterdog/computers/src/index.ts`, `server/laterdog/account-choice.ts`, `server/usage-ledger.ts`, `server/model-prices.ts`
+- Fleet warm-pool and snapshot lifecycle: `deploy/laterdog/computers/src/pool-line.ts`, `deploy/laterdog/computers/src/computer.ts`, `deploy/laterdog/computers/src/environments.ts`, `deploy/laterdog/computers/src/task-line.ts`
 - Closed-loop specialization: `src/components/SoulField.tsx`, `src/components/bot-settings/SkillsSection.tsx`, `server/skill-learn.ts`, `server/skills.ts`, `evals/skill-bench/`, new specialization pipeline under `server/laterdog/`
 
 **Architectural Invariants:**
 
+- **Lookahead Warm Pools and Two-Stage Idle Suspend (`PoolLine` / `DogComputer`):** Maintain a bounded lookahead warm pool on `PoolLine` for instant stateless turn dispatch, and run a two-stage idle suspend lifecycle on `DogComputer`: Stage 1 keeps the VM briefly warm-parked across rapid back-to-back turns without paying snapshot overhead, and Stage 2 runs pre-sleep trim plus durable `snapshotContainer()` commit into `$0/hr` sleep on sustained idle.
 - **Cost-Tiered Model Routing:**
   - Support routing high-context (up to 1M context) terminal output grinding, log triage, summarization, and routine monitoring turns to low-cost OpenAI-compatible inference endpoints running `nvidia/Nemotron-Labs-Cascade-3-30B-A3B` (3B-active MoE), while preserving Anthropic (`$500/mo`) and xAI (`$9,000`) credits for frontier planning, architecture, and code review.
   - Never silently override an explicitly pinned dog model or user-selected account; record requested, routed, and actual reported model + cost transparently in `server/usage-ledger.ts`.
   - Escalate cleanly to a frontier model if the low-cost tier fails tool schemas, hits repeated retries, or detects high-risk mutations.
-- **Closed-Loop "Specialize this Dog" Workflow:**
+- **Closed-Loop "Specialize this Dog" Workflow (Cloudflare-Native Golden-Snapshot Rollouts):**
   - Mine a dog's approved turns versus user-corrected turns (never leaking secrets, vault values, or cross-dog private data).
   - Partition mined examples using **strict temporal and group holdout splits** (no conversation or task family split across train and holdout).
   - Run **Automated Prompt Optimization (APO)** on the dog's Soul and Skills first; keep optional LoRA/SFT dataset export on open weights strictly scoped to high-volume structured extraction tasks where prompt optimization plateaus.
-  - Gate promotion on held-out evaluation: evaluate candidate Soul/Skill revisions against the current baseline on the held-out split (`evals/skill-bench/` harness), store full versioned diff + metrics, and **automatically revert** if held-out score does not strictly beat baseline or regresses safety assertions.
+  - Execute parallel candidate vs. baseline evaluation rollouts directly on Cloudflare (`$244K` credits, no separate Kubernetes cluster required) by forking isolated machines from a single pre-baked golden snapshot via `environments.ts` + `TaskLine` + native Container Snapshots.
+  - Gate promotion on held-out evaluation: score candidate Soul/Skill revisions against the current baseline on the held-out split (`evals/skill-bench/` harness), store full versioned diff + metrics, and **automatically revert** if held-out score does not strictly beat baseline or regresses safety assertions.
 
 **Done Means:**
 
-1. `nvidia/Nemotron-Labs-Cascade-3-30B-A3B` works end-to-end through `server/drivers/openai-compat.ts` and cost-tiered routing policy, with accurate context-window handling, transparent ledger attribution, pinned-model respect, and automatic frontier escalation on failure.
-2. "Specialize this Dog" runs end-to-end on isolated fixtures: mines approved vs. corrected turns with verified temporal/group holdout separation, proposes Soul + Skill edits via APO, scores candidate vs. baseline on the held-out split, promotes only on statistically clean wins, and auto-reverts on non-improvement or regression.
-3. Unit, integration, and `evals/skill-bench/` tests prove zero train/holdout leakage, automatic rollback on regression, and zero secret retention in mined examples; the 20-part remote merge gate (`scripts/train.mjs`) returns `VERDICT: PASS`.
+1. Lookahead warm pools (`PoolLine`) and two-stage idle suspend (`DogComputer` warm-park vs. durable `snapshotContainer()`) are tested and verified without breaking sleep budgets or pre-sleep hygiene.
+2. `nvidia/Nemotron-Labs-Cascade-3-30B-A3B` works end-to-end through `server/drivers/openai-compat.ts` and cost-tiered routing policy, with accurate context-window handling, transparent ledger attribution, pinned-model respect, and automatic frontier escalation on failure.
+3. "Specialize this Dog" runs end-to-end on isolated fixtures (and supports parallel Cloudflare-native golden-snapshot rollouts via `environments.ts` + `TaskLine`): mines approved vs. corrected turns with verified temporal/group holdout separation, proposes Soul + Skill edits via APO, scores candidate vs. baseline on the held-out split, promotes only on statistically clean wins, and auto-reverts on non-improvement or regression.
+4. Unit, integration, and `evals/skill-bench/` tests prove zero train/holdout leakage, automatic rollback on regression, and zero secret retention in mined examples; the 20-part remote merge gate (`scripts/train.mjs`) returns `VERDICT: PASS`.
 
 ---
 
@@ -401,12 +406,13 @@ Execute these lanes in order unless Jacob prioritizes a specific lane. Every cod
 
 **Owned Files and Seams:**
 
-- Evaluation harness: `evals/README.md`, `evals/types.ts`, `evals/scenarios/`, `evals/runners/`, `evals/scorers/`, `evals/live/config.json`
+- Evaluation harness & parallel rollout fleet: `evals/README.md`, `evals/types.ts`, `evals/scenarios/`, `evals/runners/`, `evals/scorers/`, `evals/live/config.json`, `deploy/laterdog/computers/src/environments.ts`, `deploy/laterdog/computers/src/task-line.ts`
 - Security targets under test: `server/laterdog/vault.ts`, `server/laterdog/run-vault.ts`, `deploy/laterdog/computers/src/artifacts.ts`, `deploy/laterdog/computers/src/mcp.ts`, Lane C controls
 - CI / verification scripts: `scripts/`, `docs/verification/`
 
 **Architectural Invariants:**
 
+- **Cloudflare-Native Golden-Snapshot Forking for Eval & Red-Team Fleets:** Run parallel `Kaggle Benchmarks` tracks and `NVIDIA/garak` sweeps by forking disposable worker machines from a golden container snapshot (`environments.ts` + `TaskLine` + native Container Snapshots) directly on Cloudflare (`$244K` credits, no separate Kubernetes cluster required), ensuring every rollout starts from an identical byte-for-byte state and cleans up automatically on completion.
 - **Part 1 — `NVIDIA/garak` Automated Security Gate:** Wire `NVIDIA/garak` indirect prompt-injection, tool-hijacking, and Vault/artifact secret-exfiltration probes against isolated `later.dog` fixtures (never live production or live user data). Gate passes only at **0% unauthorized action execution and 0% Vault/artifact secret exfiltration**.
 - **Part 2 — `Revyl` Visual and Latency Regression Checks:** Integrate `Revyl` end-to-end UI visual diff and interaction latency checks for desktop and iOS (`later-dog-phone`) flows so every candidate release compares before/after screenshots and frame/interaction latency reproducibly.
 - **Part 3 — Open Reproducible 5-Track `Kaggle Benchmarks` Suite:** Build and publish an open, reproducible 5-track suite under `evals/` runnable locally and via `kaggle benchmarks init`, `kaggle benchmarks push`, and `kaggle benchmarks run`:
