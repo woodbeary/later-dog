@@ -47,7 +47,7 @@ const pathModule = "node:path";
 const processModule = "node:process";
 const { execFileSync, spawnSync } = await import(childProcessModule);
 const { createHash } = await import(cryptoModule);
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } = await import(fsModule);
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } = await import(fsModule);
 const { tmpdir } = await import(osModule);
 const { dirname, join } = await import(pathModule);
 const { env: nodeEnv } = await import(processModule);
@@ -357,6 +357,8 @@ describe("real-filesystem streaming unpack with SHA-256 verification and chromiu
     writeFileSync(join(home, "notes.txt"), "updated-notes");
     writeFileSync(join(home, "added.txt"), "incremental-addition");
     writeFileSync(join(chrom, "Cookies"), "cookie-v2");
+    const later = new Date(Date.now() + 10_000);
+    for (const changed of [join(home, "notes.txt"), join(chrom, "Cookies")]) utimesSync(changed, later, later);
     const incSnar = join(root, "inc.snar");
     writeFileSync(incSnar, readFileSync(snarFile));
     const changesFile = join(root, "changes.tgz");
