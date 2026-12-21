@@ -39,7 +39,7 @@ import {
   autoContinuedLine, endsSentWork, handoffRunNote, onePerTeammate, ownersWork, roomHandoffResult, roomTurnMinutes, runsUnattended,
   stalledTurnOutcome, stoppedWorkLine, turnStallDetail, type HandoffRunResult,
 } from "./laterdog/long-work.ts";
-import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput, requestSourceForCard } from "./guarded-requests.ts";
+import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput } from "./guarded-requests.ts";
 import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
 import { CLOUD_COMPUTER_BUSY_ERROR } from "../shared/computer-contention.ts";
@@ -49,7 +49,6 @@ import { canWorkOnCloud, type CloudEngine } from "../shared/cloud-computer.ts";
 import {
   approvalModeFor,
   modelSwitchNeedsAsk,
-  isEmergencyApprovalDowngrade,
   isApprovalMode,
   type ApprovalMode,
 } from "../shared/approval-mode.ts";
@@ -62,7 +61,6 @@ import {
   credentialIsConfigured,
   isPendingCredentialRequest,
   isCredentialTargetId,
-  VAULT_SECRET_TARGET,
   type CredentialTargetId,
 } from "../shared/credential-request.ts";
 
@@ -195,14 +193,14 @@ import { cloudComputerRpc, computerToolsFor } from "./cloud-computer-tools.ts";
 import { asksOnlyWhichComputerToolsExist } from "./laterdog/tool-list-ahead.ts";
 import { pageToolsEnabled } from "./laterdog/page-tools.ts";
 import { TeamComputers, teamComputerAssignment, teamComputerCreate, teamComputerOwner, type TeamComputerRecord } from "./team-computers.ts";
-import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SecretRequestCardData, type SteerQueueReason, type WireBot, type WireComputerCommand, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
+import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type SteerQueueReason, type WireBot, type WireComputerCommand, type WireGroup, type WireTask, type WireWaitingOn } from "../shared/wire.ts";
 import { waitingOn } from "./laterdog/waiting-on.ts";
 import { personAsk } from "./laterdog/asks-person.ts";
 import { engineRefusesEffort, fittedEffort, offeredEffortLevels } from "./laterdog/effort-levels.ts";
 import { isPersistentQuestionCard } from "../shared/ask-question.ts";
 import { autoPickedAnswer, QUESTION_AUTOPICK_MS as QUESTION_AUTOPICK_DEFAULT_MS, questionPicks } from "../shared/question-autopick.ts";
 import { decidesAtOnce, questionWaitMs } from "./laterdog/full-access-asks.ts";
-import { connectorNeedKey, SharedNeeds, waitingOnCardLine, type NeedCard } from "./laterdog/shared-needs.ts";
+import { connectorNeedKey, waitingOnCardLine, type NeedCard } from "./laterdog/shared-needs.ts";
 import { requestCardResolution } from "./laterdog/native-request-resolution.ts";
 import { canUseMcpServer, parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts";
 import type { TeamComputersPayload } from "../shared/team-computer.ts";
@@ -579,7 +577,6 @@ import {
   parseSkillMd,
   scanSkillText,
   listSkills,
-  listStagedSkillWrites,
   isSkillName,
   storedSkillPackageStamps,
   skillsSystemPrompt,
@@ -588,7 +585,8 @@ import { fetchSkillFromSource } from "./skill-fetch.ts";
 import { pickBotName } from "./names.ts";
 import { botSkillTemplateSchema, newBotDefaultsOrBuiltIn, newBotDefaultsSchema, resolveBotCreationDefaults } from "./new-bot-defaults.ts";
 import { learnSource } from "./skill-learn.ts";
-import type { SkillRequestCardData } from "../shared/skill-request.ts";
+import { createSkillRequests, sendSkillResolution, stagedSkillListing } from "./laterdog/skill-requests.ts";
+import { createCardResumes, credentialDesktopHandoff, phoneSecretSubmissionKey } from "./laterdog/card-resumes.ts";
 import { checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
 import {
   buildSystemPrompt,
@@ -794,10 +792,8 @@ import {
   type AdminActor,
 } from "./admin-activity.ts";
 import {
-  frameForMember,
   memberBody,
   memberBot,
-  noteSeen,
   notFoundFor,
   audienceEquals,
   memberGroup,
@@ -811,13 +807,13 @@ import {
   VisibleSet,
   type FrameContext,
   type PathSubject,
-  type StreamSeen,
   type ThreadOwner,
   type Viewer,
 } from "./bot-visibility.ts";
 import { brandForAnyone, describeBrand, loadBrand } from "./brand.ts";
-import { deliverSseFrame, keepSseAlive } from "./sse-fanout.ts";
-import { openStreamWatch, streamWatchSkips } from "./stream-watch.ts";
+import { createSseHub } from "./laterdog/sse-hub.ts";
+import { createDesktopTrustedApprovalHandler, type DesktopTrustedApprovalReply } from "./laterdog/trusted-approval.ts";
+import { createEventsRoute } from "./routes/events.ts";
 import { createStreamWatchRoutes } from "./routes/stream-watch.ts";
 import { createReactRoute } from "./routes/react.ts";
 import { createSendMessageRoute } from "./routes/send-message.ts";
@@ -828,11 +824,6 @@ import type { PlanItem } from "../shared/dog-plan.ts";
 import {
   PHONE_SECRET_PROTOCOL_VERSION,
   PhoneSecretBridge,
-  PhoneSecretError,
-  PhoneSecretSubmissionRegistry,
-  assertPhoneSecretRequestMatches,
-  phoneSecretOperationId,
-  type PhoneSecretContext,
 } from "./phone-secret.ts";
 import { guardBody, json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
 import { LOCAL_TOOLS_TOKEN_PATTERN, localToolsBodyRefusal, signsItselfOut, typedMessageAuthority } from "./laterdog/local-tools-scope.ts";
@@ -930,13 +921,11 @@ import { latestTurnAnswer, lookedAtImage, postTurnImage } from "./laterdog/turn-
 import { mountsAutoCloud } from "./laterdog/auto-cloud.ts";
 import { steerWords } from "./laterdog/steer-images.ts";
 import { askedToo, sendQueuedAsNextTurn, steerWhileRunning, withAskedQueueId } from "./laterdog/queued-steer.ts";
-import { steerParkedResume } from "./laterdog/resume-steer.ts";
-import { updatesByChat } from "./laterdog/parked-updates.ts";
 import { openPersonRequest } from "./laterdog/person-request.ts";
 import { asksToCloseQuestion, closeQuestion } from "./laterdog/close-question.ts";
 import { openQuestion, typedReplyAnswer } from "./laterdog/typed-answer.ts";
-import { finishTakeover, TakeoverWaits, takeoverResumePrompt, type TakeoverCards, type TakeoverWait } from "./laterdog/takeover.ts";
-import { HAND_BACK_ACTION, heldTakeoverCards, takeoversToHandBack } from "./laterdog/takeover-hand-back.ts";
+import { TakeoverWaits, type TakeoverWait } from "./laterdog/takeover.ts";
+import { HAND_BACK_ACTION } from "./laterdog/takeover-hand-back.ts";
 import { SecureForms, secureFormMessageText, secureFormRetryText } from "./laterdog/secure-form.ts";
 import { SETTLE_AFTER_START_MS, SETTLE_TAIL, settleFormsAnsweredInChat } from "./laterdog/secure-form-settle.ts";
 import { ChatsAtHand } from "./laterdog/chats-at-hand.ts";
@@ -983,7 +972,6 @@ import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, st
 import { ownerHome } from "./laterdog/owner-home.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
-import { isOpenTakeover, type TakeoverRequestCardData } from "../shared/takeover.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
 import { SEND_DELIVERIES, waitsForTurn, type SendDelivery } from "../shared/send-delivery.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
@@ -1062,9 +1050,9 @@ import {
   type GoogleClient,
   type PendingGoogleAuth,
 } from "./laterdog/google.ts";
-import { DeviceApprovalWatcher, deviceApprovalOutcome, deviceApprovalResumePrompt } from "./laterdog/device-approval.ts";
-import { deviceApprovalAnswer, deviceApprovalExpiredNotice, deviceApprovalNeedsYou, deviceApprovalRenewPrompt, deviceApprovalRenewable } from "./laterdog/device-approval-wait.ts";
-import { isOpenDeviceApproval, type DeviceApprovalCardData, type DeviceApprovalEndedBy } from "../shared/device-approval.ts";
+import { DeviceApprovalWatcher } from "./laterdog/device-approval.ts";
+import { deviceApprovalAnswer, deviceApprovalNeedsYou } from "./laterdog/device-approval-wait.ts";
+import { isOpenDeviceApproval, type DeviceApprovalCardData } from "../shared/device-approval.ts";
 import { createSecureFormRoutes } from "./routes/secure-forms.ts";
 import { createNeedsYouDismissRoute } from "./routes/needs-you.ts";
 import { createVaultRoutes } from "./routes/vault.ts";
@@ -2978,23 +2966,7 @@ type DesktopPrivateMessage = BrowserCleanupWireRequest | {
   requestId: string;
   target: string;
   value: string;
-} | {
-  type: "approval-trusted-mode-result" | "approval-trusted-mode-commit-result";
-  requestId: string;
-  ok: boolean;
-  bot?: ReturnType<typeof wireBot>;
-  error?: string;
-} | {
-  type: "approval-trusted-mode-confirm-result";
-  requestId: string;
-  ok: boolean;
-  error?: string;
-} | {
-  type: "approval-trusted-mode-activate-result" | "approval-trusted-mode-finalize-result";
-  requestId: string;
-  ok: boolean;
-  error?: string;
-};
+} | DesktopTrustedApprovalReply;
 function postDesktopPrivateMessage(message: DesktopPrivateMessage): boolean {
   if (!utilityParentPort) return false;
   try {
@@ -3539,7 +3511,7 @@ function releaseTurnResources(owner: TurnOwner | undefined): void {
     stopScreenPoller(teamTurn.botId, owner.threadId);
     teamComputerTurns.delete(owner.threadId);
   }
-  if (pendingComputerResumes.size > 0) queueMicrotask(drainComputerResumes);
+  if (cardResumes.hasAnyComputerResumes()) queueMicrotask(drainComputerResumes);
 }
 
 async function bindTurnComputer(owner: TurnOwner, resource: string, exclusive = false): Promise<void> {
@@ -3781,7 +3753,7 @@ function requestedTaskBot(botId: string, rawThreadId: unknown): BotRecord {
 }
 
 async function interruptDirectThread(botId: string, threadId: string, options?: { preserveComputerResume?: boolean; by?: HandoffEnd; endSentWork?: boolean }): Promise<void> {
-  if (!options?.preserveComputerResume && pendingComputerResumes.delete(threadId)
+  if (!options?.preserveComputerResume && cardResumes.deleteComputerResume(threadId)
       && store.taskByThread(botId, threadId)?.activity === "parked.computer") {
     store.setTaskActivity(botId, threadId, "idle");
   }
@@ -3833,7 +3805,7 @@ function noteTeammatesLeftRunning(botId: string, threadId: string, running: Room
 }
 
 async function interruptAllDirectThreads(botId: string): Promise<void> {
-  const threads = store.tasks(botId).filter((task) => task.busy || directTurnDispatchClaims.has(task.threadId) || roomHandoffs.activeDirect(task.threadId) || pendingComputerResumes.has(task.threadId));
+  const threads = store.tasks(botId).filter((task) => task.busy || directTurnDispatchClaims.has(task.threadId) || roomHandoffs.activeDirect(task.threadId) || cardResumes.hasComputerResume(task.threadId));
   for (const task of threads) {
     cancelDirectTurnDispatch(botId, task.threadId);
     revokeInternalCapabilitiesForThread(task.threadId);
@@ -5116,381 +5088,20 @@ function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: 
   return approvalModeForTurn(bot, Boolean(orchestration?.roomHandoffId), threadId);
 }
 
-function handleDesktopTrustedApprovalMessage(raw: unknown): boolean {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const message = raw as Record<string, unknown>;
-  const grantTarget = (bot: BotRecord) => bot.approvalGrant?.threadOnly
-    ? store.projectBotForTask(bot.id, bot.approvalGrant.threadId!) : bot;
-  const grantBusy = (bot: BotRecord) => bot.approvalGrant?.threadOnly
-    ? threadBusy(bot.id, bot.approvalGrant.threadId!) : bot.busy ||
-      Boolean(bot.approvalGrant?.allThreads && store.tasks(bot.id).some(task => threadBusy(bot.id, task.threadId)));
-  const grantSupported = (bot: BotRecord, mode: ApprovalMode) => supportsApprovalMode(
-    grantTarget(bot)?.modelSelection, mode) &&
-    (!bot.approvalGrant?.allThreads || store.tasks(bot.id).every(task => supportsApprovalMode(
-      task.modelSelection ?? bot.modelSelection, mode)));
-  const clearGrant = (bot: BotRecord) => store.patchBot(bot.id, {
-    ...(!bot.approvalGrant?.threadOnly ? { approvalMode: "ask" as const, autoApprove: false } : {}),
-    approvalGrant: undefined,
-  });
-  const threadCanReceiveGrant = (bot: BotRecord): boolean => {
-    const threadId = bot.approvalGrant?.threadId;
-    if (!threadId) return true;
-    const target = store.projectBotForTask(bot.id, threadId);
-    return Boolean(target && !threadBusy(bot.id, threadId) && (bot.approvalGrant?.threadOnly ||
-      registry.cliTarget(target.modelSelection.instanceId)?.driverKind === registry.cliTarget(bot.modelSelection.instanceId)?.driverKind));
-  };
-  if (message.type === "approval-trusted-mode-commit") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    if (!botId || !mode) return true;
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "committed" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode) &&
-      !grantBusy(bot) &&
-      threadCanReceiveGrant(bot) &&
-      grantSupported(bot, mode)
-    ) {
-      if (bot.approvalGrant.allThreads && mode === "full") {
-        store.setAllThreadApprovalMode(botId, mode);
-      } else if (bot.approvalGrant.refreshPermissions && bot.approvalGrant.threadId) {
-        store.refreshTaskPermissions(botId, bot.approvalGrant.threadId);
-      } else if (bot.approvalGrant.threadId) {
-        store.patchTask(botId, bot.approvalGrant.threadId, { approvalMode: mode, autoApprove: false });
-      }
-      if (bot.approvalGrant) store.patchBot(botId, { approvalGrant: undefined });
-      postDesktopPrivateMessage({ type: "approval-trusted-mode-commit-result", requestId, ok: true, bot: wireBot(store.bot(botId)!) });
-    } else if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-      postDesktopPrivateMessage({ type: "approval-trusted-mode-commit-result", requestId, ok: false });
-    } else {
-      postDesktopPrivateMessage({ type: "approval-trusted-mode-commit-result", requestId, ok: false });
-    }
-    return true;
-  }
-  if (message.type === "approval-trusted-mode-confirm") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    const confirm = (ok: boolean, error?: string) => {
-      postDesktopPrivateMessage({
-        type: "approval-trusted-mode-confirm-result",
-        requestId,
-        ok,
-        ...(error ? { error } : {}),
-      });
-    };
-    if (!botId || !mode) {
-      confirm(false, "The approval confirmation was invalid");
-      return true;
-    }
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "prepared" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode)
-    ) {
-      if (!grantSupported(bot, mode)) {
-        clearGrant(bot);
-        confirm(false, "This provider does not support the selected approval level");
-        return true;
-      }
-      store.patchBot(botId, {
-        approvalGrant: { ...bot.approvalGrant, requestId, mode, phase: "confirmed" },
-      });
-      confirm(true);
-      return true;
-    }
-    if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-    }
-    confirm(false, "The approval confirmation no longer matches this dog");
-    return true;
-  }
-  if (message.type === "approval-trusted-mode-activate") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    const activate = (ok: boolean, error?: string) => {
-      postDesktopPrivateMessage({
-        type: "approval-trusted-mode-activate-result",
-        requestId,
-        ok,
-        ...(error ? { error } : {}),
-      });
-    };
-    if (!botId || !mode) {
-      activate(false, "The approval activation was invalid");
-      return true;
-    }
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "confirmed" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode)
-    ) {
-      if (grantBusy(bot) || !grantSupported(bot, mode)) {
-        clearGrant(bot);
-        activate(false, grantBusy(bot)
-          ? "Stop this dog's turn before changing its approval level"
-          : "This provider does not support the selected approval level");
-        return true;
-      }
-      store.patchBot(botId, { approvalGrant: { ...bot.approvalGrant, requestId, mode, phase: "activated" } });
-      activate(true);
-      return true;
-    }
-    if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-    }
-    activate(false, "The approval activation no longer matches this dog");
-    return true;
-  }
-  if (message.type === "approval-trusted-mode-finalize") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    const finalize = (ok: boolean, error?: string) => {
-      postDesktopPrivateMessage({
-        type: "approval-trusted-mode-finalize-result",
-        requestId,
-        ok,
-        ...(error ? { error } : {}),
-      });
-    };
-    if (!botId || !mode) {
-      finalize(false, "The approval finalization was invalid");
-      return true;
-    }
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "activated" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode) &&
-      !grantBusy(bot) &&
-      threadCanReceiveGrant(bot) &&
-      grantSupported(bot, mode)
-    ) {
-      store.patchBot(botId, { approvalGrant: { ...bot.approvalGrant, requestId, mode, phase: "committed" } });
-      finalize(true);
-      return true;
-    }
-    if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-    }
-    finalize(false, bot?.busy
-      ? "Stop this dog's turn before changing its approval level"
-      : "The approval finalization no longer matches this dog");
-    return true;
-  }
-  if (message.type !== "approval-trusted-mode-set") return false;
-  const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-    ? message.requestId
-    : null;
-  if (!requestId) return true;
-  const respond = (result: { ok: boolean; bot?: ReturnType<typeof wireBot>; error?: string }) => {
-    postDesktopPrivateMessage({
-      type: "approval-trusted-mode-result",
-      requestId,
-      ...result,
-    });
-  };
-  const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-    ? message.botId
-    : null;
-  if (!botId) {
-    respond({ ok: false, error: "The bot id is invalid" });
-    return true;
-  }
-  const mode = isApprovalMode(message.mode) ? message.mode : null;
-  if (!mode) {
-    respond({ ok: false, error: "The approval mode is invalid" });
-    return true;
-  }
-  const existing = store.bot(botId);
-  if (!existing) {
-    respond({ ok: false, error: "No such bot" });
-    return true;
-  }
-  const currentMode = approvalModeFor(existing);
-  const threadId = message.threadId;
-  if (message.allThreads !== undefined && (typeof message.allThreads !== "boolean" ||
-    (message.allThreads && (threadId !== undefined || message.threadOnly === true ||
-      message.modelSelection !== undefined || message.updateBotDefault !== undefined ||
-      (mode !== "full" && mode !== "ask"))))) {
-    respond({ ok: false, error: "Invalid all-threads approval scope" });
-    return true;
-  }
-  if (message.allThreads === true && mode === "ask") {
-    const updated = store.setAllThreadApprovalMode(botId, "ask")!;
-    void stopBotForEmergencyApprovalDowngrade(botId).then(
-      () => respond({ ok: true, bot: wireBot(store.bot(botId) ?? updated) }),
-      () => respond({ ok: false, error: "Approval was reset to Heel, but an active turn could not be stopped" }),
-    );
-    return true;
-  }
-  if (message.allThreads === true && (existing.approvalGrant || store.tasks(botId).some(task =>
-      threadBusy(botId, task.threadId) || !supportsApprovalMode(
-        task.modelSelection ?? existing.modelSelection, mode)))) {
-    respond({ ok: false, error: "Finish this dog's active turns and approval changes first. Every thread's provider must support Full access." });
-    return true;
-  }
-  if (message.threadOnly !== undefined && typeof message.threadOnly !== "boolean") {
-    respond({ ok: false, error: "Invalid thread approval scope" });
-    return true;
-  }
-  if (message.refreshPermissions !== undefined && message.refreshPermissions !== true) {
-    respond({ ok: false, error: "Invalid permission refresh" });
-    return true;
-  }
-  if (message.refreshPermissions === true) {
-    const target = typeof threadId === "string" ? store.projectBotForTask(botId, threadId) : null;
-    const savedMode = approvalModeFor({ ...existing, approvalGrant: undefined });
-    if (message.threadOnly !== true || !target || message.allThreads === true || message.modelSelection !== undefined || message.updateBotDefault !== undefined || savedMode !== mode) {
-      respond({ ok: false, error: "Choose this dog's approval level in its settings before refreshing a thread" });
-      return true;
-    }
-    if (existing.approvalGrant || threadBusy(botId, target.threadId)) {
-      respond({ ok: false, error: "Stop this thread and finish its pending approval change first" });
-      return true;
-    }
-    if (!supportsApprovalMode(target.modelSelection, mode)) {
-      respond({ ok: false, error: "This thread's provider does not support that approval level" });
-      return true;
-    }
-    if (mode === "full" || mode === "custom") {
-      store.patchBot(botId, { approvalGrant: { requestId, mode, phase: "prepared", threadId: target.threadId, threadOnly: true, refreshPermissions: true } });
-    } else if (!store.refreshTaskPermissions(botId, target.threadId)) {
-      respond({ ok: false, error: "That thread is no longer available" });
-      return true;
-    }
-    respond({ ok: true, bot: wireTrustedApprovalBot(store.bot(botId)!) });
-    return true;
-  }
-  if (message.threadOnly === true) {
-    const target = typeof threadId === "string" ? store.projectBotForTask(botId, threadId) : null;
-    if (!target || message.modelSelection !== undefined || message.updateBotDefault !== undefined) {
-      respond({ ok: false, error: "Choose an existing thread for this approval change" });
-      return true;
-    }
-    const clearsOwnGrant = mode === "ask" && existing.approvalGrant?.threadOnly && existing.approvalGrant.threadId === threadId;
-    if ((existing.approvalGrant && !clearsOwnGrant) || threadBusy(botId, target.threadId)) {
-      respond({ ok: false, error: "Stop this thread and finish its pending approval change first" });
-      return true;
-    }
-    if (!supportsApprovalMode(target.modelSelection, mode)) {
-      respond({ ok: false, error: "This thread's provider does not support that approval level" });
-      return true;
-    }
-    if (mode === "full" || mode === "custom") {
-      store.patchBot(botId, { approvalGrant: { requestId, mode, phase: "prepared", threadId: target.threadId, threadOnly: true } });
-    } else {
-      if (clearsOwnGrant) clearGrant(existing);
-      store.patchTask(botId, target.threadId, { approvalMode: mode, autoApprove: mode === "auto", alwaysAllow: [] });
-    }
-    respond({ ok: true, bot: wireTrustedApprovalBot(store.bot(botId)!) });
-    return true;
-  }
-  if (message.modelSelection !== undefined) {
-    const target = typeof threadId === "string" ? store.projectBotForTask(botId, threadId) : null;
-    if (mode !== "ask" || !target || typeof message.updateBotDefault !== "boolean") {
-      respond({ ok: false, error: "A confirmed model switch must select a thread and Ask permissions" });
-      return true;
-    }
-    const checked = checkedTaskModelSwitch(target, message.modelSelection, message.updateBotDefault, true, false, true);
-    if (!checked.ok) { respond({ ok: false, error: checked.error }); return true; }
-    try {
-      store.switchTaskModel(botId, threadId as string, checked.selection, message.updateBotDefault, true,
-        { ...hostedModels?.resetTask(target.modelSelection, checked.selection), ownerModelSelection: checked.selection });
-      followAccountPick(threadId as string, checked.selection);
-      const fresh = { ...wireBot(store.bot(botId)!), approvalMode: approvalModeFor(store.bot(botId)!) };
-      broadcast({ kind: "bot", bot: fresh });
-      respond({ ok: true, bot: fresh });
-    } catch {
-      respond({ ok: false, error: "The model switch could not be saved. No settings were changed." });
-    }
-    return true;
-  }
-  if (threadId !== undefined) {
-    const target = typeof threadId === "string" && /^[\w-]{1,128}$/.test(threadId)
-      ? store.projectBotForTask(botId, threadId) : null;
-    if (!target || (mode !== "full" && mode !== "custom") || currentMode !== mode || existing.approvalGrant) {
-      respond({ ok: false, error: "Choose this dog's approval level in its settings before applying it to an existing thread" });
-      return true;
-    }
-    if (threadBusy(botId, threadId as string) ||
-      registry.cliTarget(target.modelSelection.instanceId)?.driverKind !== registry.cliTarget(existing.modelSelection.instanceId)?.driverKind) {
-      respond({ ok: false, error: "Stop this thread and use the dog's provider before applying its approval level" });
-      return true;
-    }
-  }
-  const emergencyDowngrade = existing.busy && isEmergencyApprovalDowngrade(currentMode, mode);
-  const clearsPendingElevation = mode === "ask" && existing.approvalGrant !== undefined;
-  if (existing.busy && !emergencyDowngrade && !clearsPendingElevation) {
-    respond({ ok: false, error: "Stop this dog's turn before changing its approval level" });
-    return true;
-  }
-  if (!supportsApprovalMode(existing.modelSelection, mode)) {
-    respond({
-      ok: false,
-      error: mode === "full"
-        ? "This provider does not support Full access"
-        : "Custom approval settings are available only for Codex dogs",
-    });
-    return true;
-  }
-  const updated = store.patchBot(botId, {
-    approvalMode: mode,
-    autoApprove: mode === "auto",
-    approvalGrant: mode === "full" || mode === "custom"
-      ? { requestId, mode, phase: "prepared", ...(typeof threadId === "string" ? { threadId } : {}), ...(message.allThreads === true ? { allThreads: true } : {}) }
-      : undefined,
-  });
-  if (!updated) {
-    respond({ ok: false, error: "No such bot" });
-    return true;
-  }
-  if (emergencyDowngrade) {
-    void stopBotForEmergencyApprovalDowngrade(updated.id).then(
-      () => respond({ ok: true, bot: wireBot(store.bot(updated.id) ?? updated) }),
-      (error) => respond({
-        ok: false,
-        error: `Approval was reset to Heel, but the active turn could not be stopped: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      }),
-    );
-    return true;
-  }
-  respond({ ok: true, bot: wireTrustedApprovalBot(updated) });
-  return true;
-}
+const handleDesktopTrustedApprovalMessage = createDesktopTrustedApprovalHandler({
+  store,
+  threadBusy,
+  supportsApprovalMode,
+  driverKindOf: (instanceId) => registry.cliTarget(instanceId)?.driverKind,
+  postReply: postDesktopPrivateMessage,
+  wireBot,
+  wireTrustedApprovalBot,
+  stopBotForEmergencyApprovalDowngrade,
+  checkedTaskModelSwitch,
+  resetHostedTask: hostedModels ? (current, next) => hostedModels.resetTask(current, next) : undefined,
+  followAccountPick,
+  broadcastBot: (bot) => broadcast({ kind: "bot", bot }),
+});
 
 const storedAvatarExists = (avatarUrl: string): boolean =>
   attachmentExists(avatarUrl.slice("/api/attachments/".length));
@@ -5971,7 +5582,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
     objectInbox?.changed();
   },
   activity: node => node.groupId ? undefined : handoffActivity(watchdog.snapshot(node.threadId)),
-  turnRunning: node => threadBusy(node.botId, node.threadId) || directTurnDispatchClaims.has(node.threadId) || pendingComputerResumes.has(node.threadId),
+  turnRunning: node => threadBusy(node.botId, node.threadId) || directTurnDispatchClaims.has(node.threadId) || cardResumes.hasComputerResume(node.threadId),
   onAccountWait: node => batteryContinuationPending(node.threadId) || limitHold.holds(node.threadId),
   released: node => {
     if (node.joined) return;
@@ -6374,7 +5985,7 @@ function cancelGroupTurnOperations(
   },
   by: HandoffEnd = outcome.status === "limit-reached" ? "limit" : "interrupted",
 ) {
-  pendingComputerResumes.delete(threadId);
+  cardResumes.deleteComputerResume(threadId);
   roomHandoffs.cancelRoom(groupId, threadId, by);
   for (const operation of groupTurnOperations.get(groupId) ?? []) {
     if (operation.threadId !== threadId) continue;
@@ -6562,28 +6173,11 @@ function messageWindow(threadId: string, messageId: string, limit: number) {
   return { messages: all.slice(start, stop).map(slimMessage), hasMore: start > 0 };
 }
 
-interface SseClient {
-  res: ServerResponse;
-  admin: boolean;
-  screens: boolean;
-  sessionId?: string;
-  backpressured: boolean;
-  viewer: Viewer;
-  seen: StreamSeen;
-  watchId?: string;
-  watch?: Set<string>;
-  close: () => void;
-}
-const sseClients = new Set<SseClient>();
-
-let audienceChangedAt = 0;
-function audienceChanged(): void {
-  botBroadcasts.flush();
-  audienceChangedAt = lastSeq;
-  for (const client of sseClients) {
-    if (client.viewer.kind === "member") client.close();
-  }
-}
+const configuredSseHeartbeatMs = Number(process.env.LATERDOG_SSE_HEARTBEAT_MS);
+const SSE_HEARTBEAT_MS =
+  Number.isFinite(configuredSseHeartbeatMs) && configuredSseHeartbeatMs > 0
+    ? configuredSseHeartbeatMs
+    : 15_000;
 const desktopViewer = createDesktopViewer({
   target: (id) => {
     if (id.startsWith("vps/")) {
@@ -6611,12 +6205,31 @@ const desktopViewer = createDesktopViewer({
     return holds() ? holds : undefined;
   },
 });
+const sseHub = createSseHub({
+  heartbeatMs: SSE_HEARTBEAT_MS,
+  revalidateEmailSessions: () => sessions.revalidateEmailSessions(),
+  configForClient: (payload) => configForAccess(payload as ReturnType<typeof configStatus>, false),
+  viewerFor,
+  visibleTo,
+  memberFrameContext,
+  listBotIds: () => store.bots.map((bot) => bot.id),
+  listGroupIds: () => store.groups.map((group) => group.id),
+  servedWindow,
+  isSessionLive: (sessionId) => sessions.isLive(sessionId),
+  flushBotBroadcasts: () => botBroadcasts.flush(),
+  closeAuxiliaryStreams: (sessionId) => {
+    browserLive.closeForOwner(sessionId);
+    desktopViewer.closeForOwner(sessionId);
+  },
+});
+function audienceChanged(): void {
+  sseHub.audienceChanged();
+}
 function closeSessionStreams(sessionId: string): void {
-  browserLive.closeForOwner(sessionId);
-  desktopViewer.closeForOwner(sessionId);
-  for (const client of sseClients) {
-    if (client.sessionId === sessionId) client.close();
-  }
+  sseHub.closeSessionStreams(sessionId);
+}
+function broadcast(payload: Record<string, unknown>, options?: { adminOnly?: boolean }): void {
+  sseHub.broadcast(payload, options);
 }
 sessions.onSessionRevoked((sessionId) => {
   providerAuthSessions.revokeOwner(sessionId);
@@ -6624,60 +6237,6 @@ sessions.onSessionRevoked((sessionId) => {
   closeSessionStreams(sessionId);
   ownerOnlyCache.clear();
 });
-
-const STREAM_ID = randomUUID().slice(0, 8);
-const REPLAY_MAX = 500;
-const configuredSseHeartbeatMs = Number(process.env.LATERDOG_SSE_HEARTBEAT_MS);
-const SSE_HEARTBEAT_MS =
-  Number.isFinite(configuredSseHeartbeatMs) && configuredSseHeartbeatMs > 0
-    ? configuredSseHeartbeatMs
-    : 15_000;
-let lastSeq = 0;
-const replayBuffer: Array<{ seq: number; kind: string; frame: string | null; clientFrame: string | null; payload: Record<string, unknown> | null }> = [];
-
-const wants = (client: SseClient, kind: string) => kind !== "screen" || client.screens;
-
-function cursorSeq(raw: string | string[] | undefined): number | null {
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (!value) return null;
-  const [stream, seq] = value.split(":");
-  if (stream !== STREAM_ID) return null;
-  const parsed = Number(seq);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
-}
-
-function broadcast(payload: Record<string, unknown>, options: { adminOnly?: boolean } = {}) {
-  sessions.revalidateEmailSessions();
-  const seq = ++lastSeq;
-  const kind = String(payload.kind ?? "");
-  const frame = `id: ${STREAM_ID}:${seq}\ndata: ${JSON.stringify({ ...payload, seq })}\n\n`;
-  const clientFrame = options.adminOnly
-    ? null
-    : kind === "config"
-      ? `id: ${STREAM_ID}:${seq}\ndata: ${JSON.stringify({ ...configForAccess(payload as ReturnType<typeof configStatus>, false), seq })}\n\n`
-      : frame;
-  replayBuffer.push({ seq, kind, frame: kind === "screen" ? null : frame, clientFrame: kind === "screen" ? null : clientFrame, payload: kind === "screen" ? null : payload });
-  if (replayBuffer.length > REPLAY_MAX) replayBuffer.shift();
-  for (const client of Array.from(sseClients)) {
-    if (!wants(client, kind) || streamWatchSkips(client, payload)) continue;
-    const out = client.admin ? frame : clientFrame === null ? null : memberFrame(client, seq, payload, clientFrame);
-    if (out === null) continue;
-    if (deliverSseFrame(client, kind, out) === "disconnected") client.close();
-  }
-}
-
-function memberFrame(client: SseClient, seq: number, payload: Record<string, unknown>, clientFrame: string | null): string | null {
-  if (clientFrame === null) return null;
-  if (client.viewer.kind === "all") return clientFrame;
-  const visible = visibleTo(client.viewer);
-  if (visible.everything) {
-    noteSeen(payload, client.seen);
-    return clientFrame;
-  }
-  const narrowed = frameForMember(payload, memberFrameContext(visible), client.seen);
-  if (!narrowed) return null;
-  return narrowed === payload ? clientFrame : `id: ${STREAM_ID}:${seq}\ndata: ${JSON.stringify({ ...narrowed, seq })}\n\n`;
-}
 onSteeredQueueChange(() => broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() }));
 
 const toolMessageByItem = new Map<string, string>();
@@ -7271,7 +6830,7 @@ const stallWatch = createStallWatch({
       requestOpen: watchdog.snapshot(threadId)?.waitingOnHuman === true || delegatedNeedsYou(threadId),
       helpers: helpersWorkingIn(threadId) + computerJobs.count(threadId),
       usageWait: threadId in limitHold.waiting() || limitHold.waitsOnPerson(threadId) || batteryContinuationPending(threadId),
-      queued: hasQueuedSteeredMessages(botId, threadId) || pendingComputerResumes.has(threadId),
+      queued: hasQueuedSteeredMessages(botId, threadId) || cardResumes.hasComputerResume(threadId),
       stoppedByPerson: pickupStops.stopped(threadId),
       mayContinue: mayCarryOnByItself(threadId),
       routine: (at) => Boolean(routines?.runDuring(threadId, at)),
@@ -14058,10 +13617,6 @@ function resolveReplyTarget(threadId: string, value: unknown): Message | undefin
 }
 
 const CONNECTOR_SLUG = /^[a-z0-9][a-z0-9_-]{0,80}$/;
-const pendingConnectorResumes = new Map<
-  string,
-  { botId: string; threadId: string; resumeKey: string; labels: string[] }
->();
 
 function messageFileRootsForThread(senderId: string, threadId: string): string[] {
   const directBot = store.botByThread(threadId);
@@ -14161,995 +13716,76 @@ function proposalPersistence(botId: string, threadId: string, opensCard = true) 
     : { ok: true as const };
 }
 
-function skillProposalPersistence(botId: string, threadId: string, opensCard = true) {
-  if (!store.bot(botId)) {
-    return { ok: false as const, status: 403, error: "unknown sender" };
-  }
-  if (!connectorThread(botId, threadId)) {
-    return { ok: false as const, status: 403, error: "source conversation does not belong to sender" };
-  }
-  if (!opensCard || fullAccessForSource(botId, threadId)) return { ok: true as const };
-  const openRequests = store.activePath(threadId).filter(
-    (message) =>
-      message.card?.skillRequest?.botId === botId &&
-      !message.card.answered &&
-      !message.card.dismissed,
-  ).length;
-  return openRequests >= 8
-    ? { ok: false as const, status: 429, error: "confirm or cancel an existing learned-skill card first" }
-    : { ok: true as const };
-}
+const {
+  skillProposalPersistence,
+  stagedSkillCleanupsForThread,
+  rejectDeletedThreadSkillStages,
+  appendSkillRequestCard,
+  resolveSkillRequest,
+} = createSkillRequests({
+  dataDir: DATA_DIR,
+  store,
+  connectorThread,
+  fullAccessForSource,
+});
 
-function stagedSkillListing(staged: ReturnType<typeof listStagedSkillWrites>[number]) {
-  const { files: _files, baseSha256: _baseSha256, baseAppliedStageId: _baseAppliedStageId, ...listing } = staged;
-  return listing;
-}
-
-function stagedSkillCleanupsForThread(threadId: string): Array<{ botId: string; stagedId: string }> {
-  const directOwner = store.botByThread(threadId)?.id;
-  const seen = new Set<string>();
-  const cleanups: Array<{ botId: string; stagedId: string }> = [];
-  for (const message of store.messagesFor(threadId)) {
-    const request = message.card?.skillRequest;
-    const botId = message.from?.botId ?? directOwner;
-    if (!request || !botId) continue;
-    const key = `${botId}:${request.stagedId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    cleanups.push({ botId, stagedId: request.stagedId });
-  }
-  return cleanups;
-}
-
-function rejectDeletedThreadSkillStages(cleanups: Array<{ botId: string; stagedId: string }>): void {
-  for (const cleanup of cleanups) void skillsCall(cleanup.botId, "rejectStagedSkillWrite", cleanup.botId, cleanup.stagedId).catch(() => {});
-}
-
-function skillCardCopy(staged: { action: "create" | "update"; name: string; gist: string; warnings: string[] }): {
-  title: string;
-  subtitle: string;
-  tool: string;
-} {
-  const warnings = staged.warnings.length ? `\n\nWarnings:\n- ${staged.warnings.join("\n- ")}` : "";
-  return {
-    title: staged.action === "create"
-      ? `Enable trick "${staged.name}"?`
-      : `Update trick "${staged.name}"?`,
-    subtitle: `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${warnings}`,
-    tool: "stage_skill",
-  };
-}
-
-function appendSkillRequestCard(args: {
-  botId: string;
-  threadId: string;
-  applied?: boolean;
-  previous?: SkillRequestCardData["previous"];
-  staged: {
-    id: string;
-    action: "create" | "update";
-    name: string;
-    gist: string;
-    source: string;
-    files: Array<{ path: string; content: string }>;
-    sha256: string;
-    warnings: string[];
-  };
-}): { requestId: string; summary: string } {
-  const requestId = randomUUID();
-  const copy = skillCardCopy(args.staged);
-  const payload: SkillRequestCardData = {
-    version: 1,
-    requestId,
-    botId: args.botId,
-    threadId: args.threadId,
-    stagedId: args.staged.id,
-    action: args.staged.action,
-    name: args.staged.name,
-    gist: args.staged.gist,
-    source: args.staged.source,
-    preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "",
-    sha256: args.staged.sha256,
-    warnings: args.staged.warnings,
-    createdAt: Date.now(),
-    ...(args.applied && args.previous ? { previous: args.previous } : {}),
-  };
-  const from = store.bot(args.botId);
-  store.appendMessage(args.threadId, {
-    role: "bot",
-    kind: "options",
-    from: from ? { botId: from.id, name: from.name, color: from.color } : undefined,
-    card: {
-      title: copy.title,
-      subtitle: copy.subtitle,
-      options: args.applied ? [] : [args.staged.action === "create" ? "Enable" : "Update", "Deny"],
-      ...(args.applied ? { answered: "allow", autoApplied: true, title: `Trick "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}` } : {}),
-      requestId,
-      tool: copy.tool,
-      skillRequest: payload,
-    },
-  });
-  return {
-    requestId,
-    summary: `${copy.title} ${args.staged.gist}`.trim(),
-  };
-}
-
-async function resolveSkillRequest(args: {
-  botId: string;
-  botName?: string;
-  threadId: string;
-  requestId: string;
-  behavior: "allow" | "deny" | "answer";
-  reviewedSha256?: string;
-}): Promise<
-  | { claimed: false }
-  | { claimed: true; status: number; error: string }
-  | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true }> {
-  const message = store.messagesFor(args.threadId).find(
-    (candidate) => candidate.card?.requestId === args.requestId && candidate.card.skillRequest,
-  );
-  const card = message?.card;
-  const request = card?.skillRequest;
-  if (!request || !card || !message) return { claimed: false };
-  if (request.botId !== args.botId) {
-    return { claimed: true, status: 403, error: "this skill request belongs to a different bot" };
-  }
-  if (card.answered || card.dismissed) {
-    const cleanup = await skillsCall(args.botId, "rejectStagedSkillWrite", args.botId, request.stagedId);
-    if ("applied" in cleanup && cleanup.applied && card.answered !== "allow") {
-      store.patchMessage(args.threadId, message.id, {
-        card: { ...card, answered: "allow", dismissed: false, held: undefined },
-      });
-      return { claimed: true, outcome: "allowed-once", alreadySettled: true };
-    }
-    return { claimed: true, outcome: card.answered === "allow" ? "allowed-once" : "rejected", alreadySettled: true };
-  }
-  if (args.behavior !== "allow") {
-    const rejected = await skillsCall(args.botId, "rejectStagedSkillWrite", args.botId, request.stagedId);
-    if ("error" in rejected && rejected.error !== "no such staged skill") {
-      return { claimed: true, status: 409, error: rejected.error };
-    }
-    if ("applied" in rejected) {
-      store.patchMessage(args.threadId, message.id, {
-        card: { ...card, answered: "allow", dismissed: false, held: undefined },
-      });
-      appendDecision(DATA_DIR, {
-        threadId: args.threadId,
-        requestId: args.requestId,
-        botId: args.botId,
-        botName: args.botName,
-        tool: card.tool,
-        summary: card.subtitle,
-        decision: "user-approved",
-        source: "user",
-      });
-      return { claimed: true, outcome: "allowed-once" };
-    }
-    store.patchMessage(args.threadId, message.id, {
-      card: { ...card, answered: "deny", dismissed: true, held: undefined },
-    });
-    appendDecision(DATA_DIR, {
-      threadId: args.threadId,
-      requestId: args.requestId,
-      botId: args.botId,
-      botName: args.botName,
-      tool: card.tool,
-      summary: card.subtitle,
-      decision: "user-denied",
-      source: "user",
-    });
-    return { claimed: true, outcome: "rejected" };
-  }
-  if (typeof request.preview !== "string" || typeof request.sha256 !== "string") {
-    return {
-      claimed: true,
-      status: 409,
-      error: "this proposal was created by an older build — deny it and ask the dog to create it again",
-    };
-  }
-  if (args.reviewedSha256 !== request.sha256) {
-    return {
-      claimed: true,
-      status: 409,
-      error: "reviewedSha256 must match the skill shown on the approval card",
-    };
-  }
-  const previewSha256 = createHash("sha256").update(request.preview).digest("hex");
-  if (previewSha256 !== request.sha256) {
-    return { claimed: true, status: 422, error: "the skill preview changed after review — deny and recreate it" };
-  }
-  const staged = await skillsCall(args.botId, "getStagedSkillWrite", args.botId, request.stagedId);
-  if (!staged) {
-    const replayed = await skillsCall(args.botId, "applyStagedSkillWrite", args.botId, request.stagedId, {
-      expectedSha256: request.sha256,
-    });
-    if (
-      "error" in replayed ||
-      replayed.name !== request.name ||
-      replayed.source !== request.source
-    ) {
-      return {
-        claimed: true,
-        status: 422,
-        error: "the staged skill no longer matches this approval card",
-      };
-    }
-    const patched = store.patchMessage(args.threadId, message.id, {
-      card: { ...card, answered: "allow", held: undefined },
-    });
-    if (!patched) {
-      return { claimed: true, status: 409, error: "the learned-skill approval card is no longer available" };
-    }
-    appendDecision(DATA_DIR, {
-      threadId: args.threadId,
-      requestId: args.requestId,
-      botId: args.botId,
-      botName: args.botName,
-      tool: card.tool,
-      summary: card.subtitle,
-      decision: "user-approved",
-      source: "user",
-    });
-    return { claimed: true, outcome: "allowed-once" };
-  }
-  if (
-    request.requestId !== args.requestId ||
-    request.threadId !== args.threadId ||
-    staged.action !== request.action ||
-    staged.name !== request.name ||
-    staged.source !== request.source ||
-    staged.sha256 !== request.sha256
-  ) {
-    return { claimed: true, status: 422, error: "the staged skill no longer matches this approval card" };
-  }
-  const applied = await skillsCall(args.botId, "applyStagedSkillWrite", args.botId, request.stagedId, {
-    expectedSha256: request.sha256,
-    onApplied: () => {
-      const patched = store.patchMessage(args.threadId, message.id, {
-        card: { ...card, answered: "allow", held: undefined },
-      });
-      if (!patched) throw new Error("the learned-skill approval card is no longer available");
-    },
-  });
-  if ("error" in applied) {
-    store.patchMessage(args.threadId, message.id, {
-      card: { ...card, held: applied.error },
-    });
-    return { claimed: true, status: 422, error: applied.error };
-  }
-  appendDecision(DATA_DIR, {
-    threadId: args.threadId,
-    requestId: args.requestId,
-    botId: args.botId,
-    botName: args.botName,
-    tool: card.tool,
-    summary: card.subtitle,
-    decision: "user-approved",
-    source: "user",
-  });
-  return { claimed: true, outcome: "allowed-once" };
-}
-
-function sendSkillResolution(
-  res: ServerResponse,
-  result: Awaited<ReturnType<typeof resolveSkillRequest>>,
-): boolean {
-  if (!result.claimed) return false;
-  if ("error" in result) {
-    json(res, result.status, { error: result.error });
-    return true;
-  }
-  json(res, 200, { ok: true, outcome: result.outcome, alreadySettled: result.alreadySettled });
-  return true;
-}
-
-function connectorMessage(botId: string, threadId: string, messageId: string) {
-  if (!connectorThread(botId, threadId)) return null;
-  const message = store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
-  return message?.kind === "connector" && message.connector ? message : null;
-}
-
-function connectorCards(threadId: string, resumeKey: string) {
-  return store.messagesFor(threadId).filter(
-    (message) => message.kind === "connector" && message.connector?.resumeKey === resumeKey,
-  );
-}
-
-function markConnectorResumeFailed(threadId: string, resumeKey: string, error: string) {
-  for (const message of connectorCards(threadId, resumeKey)) {
-    if (!message.connector) continue;
-    store.patchMessage(threadId, message.id, {
-      connector: { ...message.connector, resumed: false, error: error.slice(0, 180) },
-    });
-  }
-}
-
-function steerNoteIntoTurn(botId: string, threadId: string, prompt: string, onRead: () => void): Promise<SteerOutcome> | null {
-  const bot = store.bot(botId);
-  if (!bot || store.groupByThread(threadId) || !threadBusy(botId, threadId)) return null;
-  const adapter = runningTurnInstance(bot, threadId)?.adapter;
-  if (!adapter?.capabilities.queueing || !adapter.steer) return null;
-  const words = steerWords(prompt);
-  return steerWhileRunning(() => adapter.steer!(threadId, words.text, words.images, onRead), () => threadBusy(botId, threadId));
-}
-
-function steerResumeIntoTurn<Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>, key: string, entry: Entry, prompt: string): void {
-  const bot = store.bot(entry.botId);
-  if (!bot || store.groupByThread(entry.threadId) || !threadBusy(entry.botId, entry.threadId)) return;
-  const adapter = runningTurnInstance(bot, entry.threadId)?.adapter;
-  if (!adapter?.capabilities.queueing || !adapter.steer) return;
-  const words = steerWords(prompt);
-  void steerParkedResume(parked, key, entry, {
-    steer: (onRead) => adapter.steer!(entry.threadId, words.text, words.images, onRead),
-    running: () => threadBusy(entry.botId, entry.threadId),
-  });
-}
-
-function dispatchConnectorResume(entry: { botId: string; threadId: string; resumeKey: string; labels: string[] }) {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  const names = entry.labels.join(", ");
-  const prompt = `later.dog connection update: the person securely connected ${names}. Continue the task that paused for this connection. Do not ask them to connect it again.`;
-  if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
-    const key = `${entry.threadId}:${entry.resumeKey}`;
-    pendingConnectorResumes.set(key, entry);
-    steerResumeIntoTurn(pendingConnectorResumes, key, entry, prompt);
-    return;
-  }
-  if (owner.group) {
-    const groupId = owner.group.id;
-    const operation = beginGroupTurnOperation(groupId, entry.threadId, [entry.botId]);
-    const previous = groupQueues.get(groupId) ?? Promise.resolve();
-    const next = previous.then(async () => {
-      if (operation.cancelled) return;
-      const current = connectorThread(entry.botId, entry.threadId);
-      if (!current?.group) return;
-      if (current.bot.busy) {
-        pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
-        return;
-      }
-      await runGroupMemberTurn(
-        current.group.id,
-        entry.threadId,
-        entry.botId,
-        0,
-        new Set(),
-        prompt,
-        (message) => markConnectorResumeFailed(entry.threadId, entry.resumeKey, message),
-        () => operation.cancelled,
-        () => groupProviderHandshakeStarted(operation),
-        () => groupProviderHandshakeSettled(operation),
-      );
-    });
-    const tracked = next.finally(() => finishGroupTurnOperation(groupId, operation));
-    groupQueues.set(
-      groupId,
-      tracked.catch((error) => {
-        markConnectorResumeFailed(entry.threadId, entry.resumeKey, error instanceof Error ? error.message : String(error));
-      }),
-    );
-    return;
-  }
-  void startTurn(entry.botId, prompt, {
-    threadId: entry.threadId,
-    cardContinuation: true,
-    onDispatchError: (message) => markConnectorResumeFailed(entry.threadId, entry.resumeKey, message),
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    if (isTurnAdmissionBlocked(error)) pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
-    else markConnectorResumeFailed(entry.threadId, entry.resumeKey, message);
-  });
-}
-
-function maybeResumeConnectors(botId: string, threadId: string, resumeKey: string) {
-  const cards = connectorCards(threadId, resumeKey);
-  if (!cards.length || cards.some((message) => message.connector?.dismissed || message.connector?.status !== "connected")) return false;
-  if (cards.every((message) => message.connector?.resumed)) return true;
-  const labels = cards.map((message) => message.connector!.label);
-  for (const message of cards) {
-    store.patchMessage(threadId, message.id, { connector: { ...message.connector!, resumed: true, error: undefined } });
-  }
-  dispatchConnectorResume({ botId, threadId, resumeKey, labels });
-  for (const message of cards) {
-    for (const waiter of connectorNeeds.settled(connectorNeedKey(message.connector!), threadId, message.id)) {
-      dispatchConnectorResume({ botId: waiter.botId, threadId: waiter.threadId, resumeKey: waiter.ref, labels: [message.connector!.label] });
-    }
-  }
-  return true;
-}
-
-function drainConnectorResumes() {
-  for (const [key, entry] of pendingConnectorResumes) {
-    if (!canAdmitDirectTurn(entry.botId, entry.threadId)) continue;
-    pendingConnectorResumes.delete(key);
-    dispatchConnectorResume(entry);
-  }
-}
-
-type ComputerResumeEntry = {
-  botId: string;
-  threadId: string;
-  resource: string;
-  generation: string;
-  afterMessageId?: string;
-};
-const pendingComputerResumes = new Map<string, ComputerResumeEntry>();
-
-function registerComputerResume(entry: ComputerResumeEntry): void {
-  pendingComputerResumes.set(entry.threadId, entry);
-  queueMicrotask(drainComputerResumes);
-}
-
-function markComputerResumeFailed(entry: ComputerResumeEntry, message: string): void {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  store.appendMessage(entry.threadId, {
-    role: "bot", kind: "activity",
-    ...(owner.group ? { from: { botId: owner.bot.id, name: owner.bot.name, color: owner.bot.color } } : {}),
-    tool: { name: `Parked turn could not continue: ${message.slice(0, 160)}`, ok: false },
-  });
-}
-
-function dispatchComputerResume(entry: ComputerResumeEntry): void {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  const prompt = "later.dog computer update: the computer this conversation waited for is free again. Continue the task that parked waiting for it.";
-  if (owner.group) {
-    const groupId = owner.group.id;
-    const operation = beginGroupTurnOperation(groupId, entry.threadId, [entry.botId]);
-    const previous = groupQueues.get(groupId) ?? Promise.resolve();
-    const next = previous.then(async () => {
-      if (operation.cancelled) return;
-      const current = connectorThread(entry.botId, entry.threadId);
-      if (!current?.group) return;
-      if (current.bot.busy) {
-        pendingComputerResumes.set(entry.threadId, entry);
-        return;
-      }
-      await runGroupMemberTurn(
-        current.group.id,
-        entry.threadId,
-        entry.botId,
-        0,
-        new Set(),
-        prompt,
-        (message) => markComputerResumeFailed(entry, message),
-        () => operation.cancelled,
-        () => groupProviderHandshakeStarted(operation),
-        () => groupProviderHandshakeSettled(operation),
-      );
-    });
-    const tracked = next.finally(() => finishGroupTurnOperation(groupId, operation));
-    groupQueues.set(
-      groupId,
-      tracked.catch((error) => {
-        markComputerResumeFailed(entry, error instanceof Error ? error.message : String(error));
-      }),
-    );
-    return;
-  }
-  void startTurn(entry.botId, prompt, {
-    threadId: entry.threadId,
-    cardContinuation: true,
-    onDispatchError: (message) => markComputerResumeFailed(entry, message),
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    if (isTurnAdmissionBlocked(error)) pendingComputerResumes.set(entry.threadId, entry);
-    else markComputerResumeFailed(entry, message);
-  });
-}
-
-function drainComputerResumes(): void {
-  for (const [key, entry] of pendingComputerResumes) {
-    if (!connectorThread(entry.botId, entry.threadId)) {
-      pendingComputerResumes.delete(key);
-      continue;
-    }
-    const latestUser = store.activePath(entry.threadId).findLast((message) => message.role === "user")?.id;
-    if (entry.afterMessageId !== undefined && latestUser !== entry.afterMessageId) {
-      pendingComputerResumes.delete(key);
-      continue;
-    }
-    const activeGeneration = activeInternalGenerationByThread.get(entry.threadId);
-    if (activeGeneration !== undefined && activeGeneration !== entry.generation) {
-      pendingComputerResumes.delete(key);
-      continue;
-    }
-    if (threadBusy(entry.botId, entry.threadId)) continue;
-    if (!turnResources.free(entry.resource)) continue;
-    pendingComputerResumes.delete(key);
-    dispatchComputerResume(entry);
-  }
-}
-
-type SecretResumeEntry = {
-  botId: string;
-  threadId: string;
-  messageId: string;
-  label: string;
-  outcome: "provided" | "dismissed";
-  vaultName?: string;
-};
-const pendingSecretResumes = new Map<string, SecretResumeEntry>();
-const credentialNeeds = new SharedNeeds();
-const connectorNeeds = new SharedNeeds();
-const phoneSecretSubmissions = new PhoneSecretSubmissionRegistry();
-
-function claimPhoneSecretBotDeletion(botId: string): (() => void) | null {
-  const scopes = [
-    { botId },
-    ...store.groups
-      .filter((group) => group.memberIds.includes(botId))
-      .map((group) => ({ groupId: group.id })),
-  ];
-  const releases: Array<() => void> = [];
-  for (const scope of scopes) {
-    const release = phoneSecretSubmissions.claimMutation(scope);
-    if (!release) {
-      for (const undo of releases.reverse()) undo();
-      return null;
-    }
-    releases.push(release);
-  }
-  return () => {
-    for (const release of releases.reverse()) release();
-  };
-}
-
-function phoneSecretSubmissionKey(threadId: string, messageId: string, requestKey: string): string {
-  return `${threadId}:${messageId}:${requestKey}`;
-}
-
-function credentialDesktopHandoff(label: string): string {
-  return `Securely provide the ${label} from later.dog on your phone or computer. It is never added to chat.`;
-}
-
-function vaultCardHandoff(label: string): string {
-  return `Securely provide the ${label} from later.dog on your phone or computer. It goes to your vault and is never added to chat.`;
-}
-
-function secretCardSaved(secret: SecretRequestCardData): boolean {
-  if (secret.target !== VAULT_SECRET_TARGET) return credentialIsConfigured(cfg, secret.target);
-  const name = secret.vaultName;
-  return Boolean(name && vaultStore.secrets().some((item) => item.site === name));
-}
-
-function saveVaultCard(botId: string, threadId: string, messageId: string, value: string): { status: number; body: Record<string, unknown> } {
-  const message = secretMessage(botId, threadId, messageId);
-  const secret = message?.secret;
-  if (!message || !secret || secret.target !== VAULT_SECRET_TARGET || !secret.vaultName) return { status: 404, body: { error: "no such vault request" } };
-  if (secret.dismissed) return { status: 409, body: { error: "this request was dismissed" } };
-  if (secret.superseded) return { status: 409, body: { error: "this request was replaced by a newer one" } };
-  if (!value) return { status: 400, body: { error: "Paste the value first." } };
-  if (!secret.provided) {
-    try {
-      vaultStore.saveSecret(secret.vaultName, value, store.bot(botId)?.name ?? "a dog");
-    } catch (error) {
-      return { status: 409, body: { error: error instanceof Error ? error.message : String(error) } };
-    }
-  }
-  if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { error: "this request is no longer available" } };
-  const state = currentSecretState(botId, threadId, message.id);
-  return state ? { status: 200, body: state } : { status: 409, body: { error: "this request is no longer available" } };
-}
-
-function askForVaultSecret(input: { name: string; label: string; reason: string; senderId: string; threadId: string }): { text: string } | { error: string; status: number } {
-  const from = store.bot(input.senderId);
-  const owner = from ? connectorThread(from.id, input.threadId) : null;
-  if (!from || !owner) return { error: "source conversation does not belong to sender", status: 403 };
-  if (!vaultStore.available) return { error: "The vault is part of later.dog Cloud, and this later.dog has none. Tell the person in one line what the key is for and that saving it needs later.dog Cloud; never ask them to paste it into chat.", status: 409 };
-  const message = store.appendMessage(input.threadId, {
-    role: "bot",
-    kind: "secret",
-    text: vaultCardHandoff(input.label),
-    ...(owner.group ? { from: { botId: from.id, name: from.name, color: from.color } } : {}),
-    secret: {
-      target: VAULT_SECRET_TARGET,
-      vaultName: input.name,
-      label: input.label,
-      description: `${input.reason || `${from.name} needs it to carry on.`} It is saved in your vault as ${input.name}; ${from.name} can use it but never read it back.`,
-      placeholder: "Paste it here",
-      helpUrl: "",
-      requestKey: randomUUID(),
-    },
-  });
-  for (const prior of store.activePath(input.threadId)) {
-    if (prior.id === message.id || prior.kind !== "secret" || !prior.secret) continue;
-    if (prior.secret.target !== VAULT_SECRET_TARGET || prior.secret.vaultName !== input.name) continue;
-    if (prior.secret.provided || prior.secret.dismissed || prior.secret.superseded) continue;
-    store.patchMessage(input.threadId, prior.id, { secret: { ...prior.secret, superseded: true } });
-  }
-  return { text: `A sealed card asking for the ${input.label} is showing; it saves as ${input.name}. End your turn now: later.dog wakes you when they save it or decline.` };
-}
-
-function secretMessage(botId: string, threadId: string, messageId: string): Message | null {
-  const owner = connectorThread(botId, threadId);
-  if (!owner) return null;
-  const message = store.activePath(threadId).find((candidate) => candidate.id === messageId);
-  if (owner.group && message?.from?.botId !== botId) return null;
-  return message?.kind === "secret" && message.secret ? message : null;
-}
-
-function currentSecretState(botId: string, threadId: string, messageId: string) {
-  const message = secretMessage(botId, threadId, messageId);
-  if (!message?.secret) return null;
-  return {
-    provided: message.secret.provided === true,
-    resumed: message.secret.resumed === true,
-  };
-}
-
-function markSecretResumeFailed(threadId: string, messageId: string, error: string) {
-  const message = store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
-  if (!message?.secret) return;
-  store.patchMessage(threadId, message.id, {
-    secret: { ...message.secret, resumed: false, error: error.slice(0, 180) },
-  });
-}
-
-function dispatchSecretResume(entry: SecretResumeEntry) {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  const prompt =
-    entry.outcome === "provided"
-      ? `later.dog credential update: the person securely provided ${entry.label}.${entry.vaultName ? ` It is in the vault as ${entry.vaultName}: hand it to a command by that name with the vault field of your command tools.` : ""} Continue the task that paused for it. You do not receive the secret and must not ask them to paste it into chat.`
-      : `later.dog credential update: the person declined to provide ${entry.label}. Continue without it if possible, or briefly explain the limitation. Do not ask them to paste it into chat.`;
-  if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
-    const key = `${entry.threadId}:${entry.messageId}`;
-    pendingSecretResumes.set(key, entry);
-    steerResumeIntoTurn(pendingSecretResumes, key, entry, prompt);
-    return;
-  }
-  if (owner.group) {
-    const groupId = owner.group.id;
-    const operation = beginGroupTurnOperation(groupId, entry.threadId, [entry.botId]);
-    const previous = groupQueues.get(groupId) ?? Promise.resolve();
-    const next = previous.then(async () => {
-      if (operation.cancelled) return;
-      const current = connectorThread(entry.botId, entry.threadId);
-      if (!current?.group) return;
-      if (current.bot.busy) {
-        pendingSecretResumes.set(`${entry.threadId}:${entry.messageId}`, entry);
-        return;
-      }
-      await runGroupMemberTurn(
-        current.group.id,
-        entry.threadId,
-        entry.botId,
-        0,
-        new Set(),
-        prompt,
-        (message) => markSecretResumeFailed(entry.threadId, entry.messageId, message),
-        () => operation.cancelled,
-        () => groupProviderHandshakeStarted(operation),
-        () => groupProviderHandshakeSettled(operation),
-      );
-    });
-    const tracked = next.finally(() => finishGroupTurnOperation(groupId, operation));
-    groupQueues.set(
-      groupId,
-      tracked.catch((error) => {
-        markSecretResumeFailed(
-          entry.threadId,
-          entry.messageId,
-          error instanceof Error ? error.message : String(error),
-        );
-      }),
-    );
-    return;
-  }
-  void startTurn(entry.botId, prompt, {
-    threadId: entry.threadId,
-    cardContinuation: true,
-    onDispatchError: (message) => markSecretResumeFailed(entry.threadId, entry.messageId, message),
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    if (isTurnAdmissionBlocked(error)) {
-      pendingSecretResumes.set(`${entry.threadId}:${entry.messageId}`, entry);
-    } else {
-      markSecretResumeFailed(entry.threadId, entry.messageId, message);
-    }
-  });
-}
-
-function dismissSecretCard(botId: string, threadId: string, messageId: string): boolean {
-  const message = secretMessage(botId, threadId, messageId);
-  if (!message?.secret || message.secret.superseded) return false;
-  if (phoneSecretSubmissions.has(phoneSecretSubmissionKey(threadId, message.id, message.secret.requestKey))) return false;
-  return resumeSecretCard(botId, threadId, message.id, "dismissed");
-}
-
-function resumeSecretCard(botId: string, threadId: string, messageId: string, outcome: SecretResumeEntry["outcome"]) {
-  const message = secretMessage(botId, threadId, messageId);
-  if (!message?.secret) return false;
-  if (message.secret.resumed) return true;
-  store.patchMessage(threadId, message.id, {
-    secret: {
-      ...message.secret,
-      provided: outcome === "provided" ? true : message.secret.provided,
-      dismissed: outcome === "dismissed" ? true : message.secret.dismissed,
-      resumed: true,
-      error: undefined,
-    },
-  });
-  dispatchSecretResume({ botId, threadId, messageId, label: message.secret.label, outcome, ...(message.secret.vaultName ? { vaultName: message.secret.vaultName } : {}) });
-  for (const waiter of credentialNeeds.settled(message.secret.target, threadId, message.id)) dispatchSecretResume({ botId: waiter.botId, threadId: waiter.threadId, messageId: waiter.ref, label: message.secret.label, outcome });
-  return true;
-}
-
-async function provideSecretFromPhone(
-  context: PhoneSecretContext,
-  authenticatedDeviceId: string,
-): Promise<{ provided: boolean; resumed: boolean }> {
-  const owner = connectorThread(context.botId, context.threadId);
-  const message = secretMessage(context.botId, context.threadId, context.messageId);
-  if (!owner || !message?.secret) throw new PhoneSecretError("No such credential request", 404);
-  if (message.secret.dismissed) throw new PhoneSecretError("This credential request was dismissed", 409);
-  if (message.secret.superseded) throw new PhoneSecretError("This credential request was superseded by a newer one", 409);
-  assertPhoneSecretRequestMatches(context, authenticatedDeviceId, {
-    target: message.secret.target,
-    requestKey: message.secret.requestKey,
-  });
-  const operationId = phoneSecretOperationId(context);
-  if (message.secret.phoneOperationId && message.secret.phoneOperationId !== operationId) {
-    throw new PhoneSecretError(
-      "This credential request was already completed by another submission",
-      409,
-    );
-  }
-  if (message.secret.phoneOperationId === operationId && !message.secret.provided) {
-    if (!secretCardSaved(message.secret)) {
-      throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
-    }
-    if (!resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
-      throw new PhoneSecretError("This credential request is no longer available", 409);
-    }
-    const recovered = currentSecretState(context.botId, context.threadId, context.messageId);
-    if (!recovered) throw new PhoneSecretError("This credential request is no longer available", 409);
-    return recovered;
-  }
-  if (message.secret.provided) {
-    if (message.secret.phoneOperationId !== operationId) {
-      throw new PhoneSecretError(
-        "This credential request was already completed by another submission",
-        409,
-      );
-    }
-    if (!secretCardSaved(message.secret)) {
-      throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
-    }
-    if (!message.secret.resumed && !resumeSecretCard(
-      context.botId,
-      context.threadId,
-      context.messageId,
-      "provided",
-    )) {
-      throw new PhoneSecretError("This credential request is no longer available", 409);
-    }
-    const recovered = currentSecretState(context.botId, context.threadId, context.messageId);
-    if (!recovered) throw new PhoneSecretError("This credential request is no longer available", 409);
-    return recovered;
-  }
-
-  const submissionKey = phoneSecretSubmissionKey(context.threadId, context.messageId, context.requestKey);
-  await phoneSecretSubmissions.run({
-    cardKey: submissionKey,
-    botId: context.botId,
-    threadId: context.threadId,
-    ...(owner.group ? { groupId: owner.group.id } : {}),
-  }, operationId, async () => {
-    await phoneSecrets.provide(context);
-    const current = secretMessage(context.botId, context.threadId, context.messageId);
-    if (!current?.secret || current.secret.requestKey !== context.requestKey) {
-      throw new PhoneSecretError("This credential request is no longer available", 409);
-    }
-    if (current.secret.dismissed) {
-      throw new PhoneSecretError("This credential request was dismissed", 409);
-    }
-    if (current.secret.superseded) {
-      throw new PhoneSecretError("This credential request was superseded by a newer one", 409);
-    }
-    if (!secretCardSaved(current.secret)) {
-      throw new PhoneSecretError(`${current.secret.label} was not saved yet`, 409);
-    }
-    store.patchMessage(context.threadId, current.id, {
-      secret: { ...current.secret, phoneOperationId: operationId },
-    });
-    if (!resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
-      throw new PhoneSecretError("This credential request is no longer available", 409);
-    }
-  });
-  const settled = currentSecretState(context.botId, context.threadId, context.messageId);
-  if (!settled) throw new PhoneSecretError("This credential request is no longer available", 409);
-  return settled;
-}
-
-function drainSecretResumes() {
-  for (const [key, entry] of pendingSecretResumes) {
-    if (!canAdmitDirectTurn(entry.botId, entry.threadId)) continue;
-    pendingSecretResumes.delete(key);
-    dispatchSecretResume(entry);
-  }
-}
-
-type TakeoverResumeEntry = TakeoverWait & { prompt: string };
-const pendingTakeoverResumes = new Map<string, TakeoverResumeEntry>();
-
-function takeoverMessage(wait: TakeoverWait): Message | null {
-  const owner = connectorThread(wait.botId, wait.threadId);
-  if (!owner) return null;
-  const message = store.activePath(wait.threadId).find((candidate) => candidate.id === wait.messageId);
-  if (owner.group && message?.from?.botId !== wait.botId) return null;
-  return message?.kind === "options" && message.card?.takeoverRequest ? message : null;
-}
-
-const takeoverCards: TakeoverCards = {
-  read: (wait) => takeoverMessage(wait)?.card?.takeoverRequest ?? null,
-  write: (wait, next) => {
-    const message = takeoverMessage(wait);
-    if (message?.card) store.patchMessage(wait.threadId, message.id, { card: { ...message.card, takeoverRequest: next } });
-  },
-};
-
-function settleTakeoverWaits(key: string, snapshot: { held: boolean; helpReason: string | null }): void {
-  for (const settled of takeoverWaits.settle(key, { held: snapshot.held, helpOpen: snapshot.helpReason !== null }, takeoverCards)) {
-    queueMicrotask(() => dispatchTakeoverResume({ ...settled.wait, prompt: takeoverResumePrompt(settled.outcome, settled.step) }));
-  }
-}
-
-function endTakeover(wait: TakeoverWait, outcome: "done" | "skipped" | "replied", controlKey: string): TakeoverRequestCardData | null {
-  controlNotes.drop(wait.threadId);
-  const card = takeoverCards.read(wait);
-  const next = card && finishTakeover(card, outcome, { leased: computerControl.leased(controlKey) });
-  if (!card || !next) return null;
-  takeoverCards.write(wait, next);
-  takeoverWaits.remove(wait);
-  const control = computerControl.snapshot(controlKey);
-  if (control.held) computerControl.release(controlKey);
-  else if (control.helpReason !== null) computerControl.dismissHelp(controlKey);
-  if (outcome !== "replied") dispatchTakeoverResume({ ...wait, prompt: takeoverResumePrompt(outcome, card.step) });
-  return next;
-}
-
-function deviceApprovalMessage(botId: string, threadId: string, messageId: string): Message | null {
-  const owner = connectorThread(botId, threadId);
-  if (!owner) return null;
-  const message = store.activePath(threadId).find((candidate) => candidate.id === messageId);
-  if (owner.group && message?.from?.botId !== botId) return null;
-  return message?.kind === "options" && message.card?.deviceApproval ? message : null;
-}
-
-function endDeviceApproval(botId: string, threadId: string, messageId: string, endedBy: DeviceApprovalEndedBy): DeviceApprovalCardData | null {
-  deviceApprovals.remove({ threadId, messageId });
-  const message = deviceApprovalMessage(botId, threadId, messageId);
-  const card = message?.card?.deviceApproval;
-  if (!message?.card || !card || !isOpenDeviceApproval(card)) return null;
-  const next: DeviceApprovalCardData = { ...card, status: deviceApprovalOutcome(endedBy), endedBy, ...(endedBy === "expiry" ? { renew: "offered" as const } : {}) };
-  store.patchMessage(threadId, message.id, { card: { ...message.card, deviceApproval: next } });
-  if (endedBy === "expiry") noticeDeviceApprovalExpired(botId, threadId, next);
-  else if (endedBy !== "reply" && endedBy !== "replaced") {
-    dispatchTakeoverResume({ botId, threadId, messageId, prompt: deviceApprovalResumePrompt(card, endedBy) });
-  }
-  return next;
-}
-
-function noticeDeviceApprovalExpired(botId: string, threadId: string, card: DeviceApprovalCardData): void {
-  const owner = connectorThread(botId, threadId);
-  if (!owner) return;
-  announceHelpersChanged(threadId);
-  notify(composeNotification("takeover", owner.bot, threadId, deviceApprovalExpiredNotice(card), { group: owner.group ? { id: owner.group.id, name: owner.group.name } : undefined }));
-}
-
-function renewDeviceApproval(botId: string, threadId: string, messageId: string): DeviceApprovalCardData | null {
-  const message = deviceApprovalMessage(botId, threadId, messageId);
-  const card = message?.card?.deviceApproval;
-  if (!message?.card || !card || !deviceApprovalRenewable(card)) return null;
-  const next: DeviceApprovalCardData = { ...card, renew: "asked" };
-  store.patchMessage(threadId, message.id, { card: { ...message.card, deviceApproval: next } });
-  announceHelpersChanged(threadId);
-  dispatchTakeoverResume({ botId, threadId, messageId, prompt: deviceApprovalRenewPrompt(card) });
-  return next;
-}
-
-function answerDeviceApprovalsByTyping(threadId: string): void {
-  for (const wait of deviceApprovals.waitingIn(threadId)) {
-    if (wait.check || wait.pid) continue;
-    endDeviceApproval(wait.botId, threadId, wait.messageId, "reply");
-  }
-}
-
-function handBackTakeovers(bot: BotRecord, controlKey: string): number {
-  const threads = [...new Set([bot.threadId, ...store.tasks(bot.id).map((task) => task.threadId)])]
-    .map((threadId) => ({ threadId, messages: store.activePath(threadId) }));
-  const ending = takeoversToHandBack(takeoverWaits.waiting(controlKey), heldTakeoverCards(bot.id, threads), takeoverCards.read);
-  for (const wait of ending) endTakeover(wait, "done", controlKey);
-  return ending.length;
-}
-
-function answerTakeoverByTyping(botId: string, threadId: string): void {
-  const bot = store.bot(botId);
-  if (!bot) return;
-  for (const message of store.activePath(threadId)) {
-    const request = message.kind === "options" ? message.card?.takeoverRequest : undefined;
-    if (!request || !isOpenTakeover(request.status)) continue;
-    endTakeover({ botId: message.from?.botId ?? botId, threadId, messageId: message.id }, "replied", (store.bot(message.from?.botId ?? botId) ?? bot).id);
-  }
-}
-
-function markTakeoverResumeFailed(entry: TakeoverWait, error: string): void {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  store.appendMessage(entry.threadId, {
-    role: "bot", kind: "activity",
-    ...(owner.group ? { from: { botId: owner.bot.id, name: owner.bot.name, color: owner.bot.color } } : {}),
-    tool: { name: `Could not pick the task back up: ${error.slice(0, 160)}`, ok: false },
-  });
-}
-
-function dispatchTakeoverResume(entry: TakeoverResumeEntry): void {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  const key = `${entry.threadId}:${entry.messageId}`;
-  if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
-    pendingTakeoverResumes.set(key, entry);
-    steerResumeIntoTurn(pendingTakeoverResumes, key, entry, entry.prompt);
-    return;
-  }
-  if (owner.group) {
-    const groupId = owner.group.id;
-    const operation = beginGroupTurnOperation(groupId, entry.threadId, [entry.botId]);
-    const previous = groupQueues.get(groupId) ?? Promise.resolve();
-    const next = previous.then(async () => {
-      if (operation.cancelled) return;
-      const current = connectorThread(entry.botId, entry.threadId);
-      if (!current?.group) return;
-      if (current.bot.busy) {
-        pendingTakeoverResumes.set(key, entry);
-        return;
-      }
-      await runGroupMemberTurn(
-        current.group.id,
-        entry.threadId,
-        entry.botId,
-        0,
-        new Set(),
-        entry.prompt,
-        (message) => markTakeoverResumeFailed(entry, message),
-        () => operation.cancelled,
-        () => groupProviderHandshakeStarted(operation),
-        () => groupProviderHandshakeSettled(operation),
-      );
-    });
-    const tracked = next.finally(() => finishGroupTurnOperation(groupId, operation));
-    groupQueues.set(
-      groupId,
-      tracked.catch((error) => markTakeoverResumeFailed(entry, error instanceof Error ? error.message : String(error))),
-    );
-    return;
-  }
-  const requestMessageId = requestSourceForCard(store.messagesFor(entry.threadId), entry.messageId);
-  void startTurn(entry.botId, entry.prompt, {
-    threadId: entry.threadId,
-    cardContinuation: true,
-    ...(requestMessageId ? { requestMessageId } : {}),
-    onDispatchError: (message) => markTakeoverResumeFailed(entry, message),
-  }).catch((error) => {
-    if (isTurnAdmissionBlocked(error)) pendingTakeoverResumes.set(key, entry);
-    else markTakeoverResumeFailed(entry, error instanceof Error ? error.message : String(error));
-  });
-}
-
-function drainTakeoverResumes(): void {
-  for (const [key, entry] of pendingTakeoverResumes) {
-    if (!connectorThread(entry.botId, entry.threadId)) pendingTakeoverResumes.delete(key);
-  }
-  for (const { keys, entry } of updatesByChat(pendingTakeoverResumes)) {
-    if (!canAdmitDirectTurn(entry.botId, entry.threadId)) continue;
-    for (const key of keys) pendingTakeoverResumes.delete(key);
-    dispatchTakeoverResume(entry);
-  }
-}
+const cardResumes = createCardResumes({
+  store,
+  cfg,
+  connectorThread,
+  threadBusy,
+  canAdmitDirectTurn,
+  runningTurnAdapter: (bot, threadId) => runningTurnInstance(bot, threadId)?.adapter,
+  groupQueues,
+  beginGroupTurnOperation,
+  finishGroupTurnOperation: (groupId, operation) => finishGroupTurnOperation(groupId, operation as GroupTurnOperation),
+  groupProviderHandshakeStarted: (operation) => groupProviderHandshakeStarted(operation as GroupTurnOperation),
+  groupProviderHandshakeSettled: (operation) => groupProviderHandshakeSettled(operation as GroupTurnOperation),
+  runGroupMemberTurn,
+  startDirectResumeTurn: (botId, prompt, opts) => startTurn(botId, prompt, opts),
+  activeInternalGeneration: (threadId) => activeInternalGenerationByThread.get(threadId),
+  turnResourceFree: (resource) => turnResources.free(resource),
+  vaultStore,
+  phoneSecrets,
+  takeoverWaits,
+  controlNotes,
+  computerControl,
+  deviceApprovals,
+  announceHelpersChanged,
+  notifyTakeover: (bot, threadId, detail, group) => notify(composeNotification("takeover", bot, threadId, detail, { group })),
+});
+const {
+  credentialNeeds,
+  connectorNeeds,
+  phoneSecretSubmissions,
+  takeoverCards,
+  steerNoteIntoTurn,
+  connectorMessage,
+  maybeResumeConnectors,
+  drainConnectorResumes,
+  registerComputerResume,
+  drainComputerResumes,
+  claimPhoneSecretBotDeletion,
+  secretCardSaved,
+  saveVaultCard,
+  askForVaultSecret,
+  secretMessage,
+  currentSecretState,
+  dismissSecretCard,
+  resumeSecretCard,
+  provideSecretFromPhone,
+  drainSecretResumes,
+  settleTakeoverWaits,
+  endTakeover,
+  deviceApprovalMessage,
+  endDeviceApproval,
+  renewDeviceApproval,
+  answerDeviceApprovalsByTyping,
+  handBackTakeovers,
+  answerTakeoverByTyping,
+  dispatchTakeoverResume,
+  drainTakeoverResumes,
+} = cardResumes;
 
 const secureForms = new SecureForms({
   inThread: (botId, threadId) => {
@@ -15891,7 +14527,8 @@ ROUTES.push(createCoordinatorRoutes({
     return coordinatorSetting;
   },
 }));
-ROUTES.push(createStreamWatchRoutes({ clients: () => sseClients }));
+ROUTES.push(createStreamWatchRoutes({ clients: () => sseHub.clients }));
+ROUTES.push(createEventsRoute({ attach: sseHub.attachClient }));
 ROUTES.push(createThreadHistoryRoutes({
   known: (threadId) => Boolean(store.botByThread(threadId) || store.groupByThread(threadId)),
   kept: () => Boolean(historyWriter && historyWriter.mode !== "off"),
@@ -16812,7 +15449,7 @@ startPhases.mark("boot", "computer runs and calls");
 const toolResults = new ToolResults();
 const fileLinks = new FileLinks();
 ROUTES.push(createFileLinkRoutes({ links: fileLinks }));
-const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
   let url: URL;
   try {
     url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
@@ -19076,69 +17713,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       return json(res, 405, { error: "method not allowed" });
     }
-    if (method === "GET" && path === "/api/events") {
-      const viewer = viewerFor(auth);
-      const visibleNow = visibleTo(viewer);
-      const client: SseClient = {
-        res,
-        admin: auth.scopes.includes("admin"),
-        screens: url.searchParams.get("screens") !== "off",
-        backpressured: false,
-        viewer,
-        seen: viewer.kind === "all" ? { bots: new Set(), groups: new Set() } : {
-          bots: new Set(store.bots.filter((bot) => visibleNow.bot(bot.id)).map((bot) => bot.id)),
-          groups: new Set(store.groups.filter((group) => visibleNow.group(group.id)).map((group) => group.id)),
-        },
-        close: () => {},
-      };
-      if (auth.kind === "session") client.sessionId = auth.session.id;
-      openStreamWatch(client, url.searchParams);
-      res.writeHead(200, {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
-        connection: "keep-alive",
-        "x-accel-buffering": "no",
-      });
-
-      const since =
-        cursorSeq(req.headers["last-event-id"]) ??
-        cursorSeq(url.searchParams.get("since") ?? undefined);
-      const resumed =
-        since !== null &&
-        since <= lastSeq &&
-        (replayBuffer.length === 0 ? since === lastSeq : replayBuffer[0].seq <= since + 1) &&
-        !(viewer.kind === "member" && audienceChangedAt > 0 && since <= audienceChangedAt);
-      res.write(
-        `data: ${JSON.stringify({
-          kind: "hello",
-          cursor: `${STREAM_ID}:${lastSeq}`,
-          resumed,
-          ...servedWindow(),
-          ...(client.watchId ? { watch: client.watchId } : {}),
-        })}\n\n`,
-      );
-      if (resumed) {
-        for (const buffered of replayBuffer) {
-          if (buffered.seq <= since || !wants(client, buffered.kind) || (buffered.payload && streamWatchSkips(client, buffered.payload))) continue;
-          const frame = client.admin
-            ? buffered.frame
-            : buffered.payload
-              ? memberFrame(client, buffered.seq, buffered.payload, buffered.clientFrame)
-              : buffered.clientFrame;
-          if (frame) res.write(frame);
-        }
-      }
-
-      sseClients.add(client);
-      req.socket.setTimeout(0);
-      client.close = keepSseAlive(req, client, {
-        heartbeatMs: SSE_HEARTBEAT_MS,
-        live: () => !client.sessionId || sessions.isLive(client.sessionId),
-        onClose: () => sseClients.delete(client),
-      });
-      return;
-    }
-
     const requirePinnedClientThread = (botId: string, threadId: unknown): void => {
       if (threadId === undefined &&
         (auth.kind === "session" || req.headers["x-laterdog-companion"] === "1") &&
@@ -22849,7 +21423,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 400, { error: "limit must be a positive whole number" });
       }
       await flushDecisionLog(DATA_DIR);
-      await flushDecisionLog(DATA_DIR);
       return json(res, 200, { decisions: readDecisions(DATA_DIR, parsedLimit ?? 200) });
     }
     if (method === "GET" && (path === "/api/admin-activity" || path === "/api/admin-activity.csv")) {
@@ -24442,7 +23015,7 @@ const OPEN_CARD_TAIL = 40;
 
 function chatInUse(botId: string, threadId: string): boolean {
   return threadAtWork(threadId) || threadBusy(botId, threadId) || directTurnDispatchClaims.has(threadId)
-    || hasQueuedSteeredMessages(botId, threadId) || limitHold.holds(threadId) || pendingComputerResumes.has(threadId)
+    || hasQueuedSteeredMessages(botId, threadId) || limitHold.holds(threadId) || cardResumes.hasComputerResume(threadId)
     || store.hasPendingRequest(threadId) || roomHandoffs.activeDirect(threadId) || roomHandoffs.handedOut(threadId).length > 0
     || registry.instances().some(instance => instance.adapter.hasSession(threadId))
     || store.openInTail(threadId, OPEN_CARD_TAIL);
