@@ -3018,6 +3018,10 @@ const browserCleanup: BrowserCleanupCoordinator = new BrowserCleanupCoordinator(
   },
 });
 const phoneSecrets = new PhoneSecretBridge(postDesktopPrivateMessage);
+let desktopTrustedApprovalHandler: ((raw: unknown) => boolean) | undefined;
+function handleDesktopTrustedApprovalMessage(raw: unknown): boolean {
+  return desktopTrustedApprovalHandler ? desktopTrustedApprovalHandler(raw) : false;
+}
 utilityParentPort?.on("message", (event) => {
   const message = event?.data;
   try {
@@ -5088,7 +5092,7 @@ function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: 
   return approvalModeForTurn(bot, Boolean(orchestration?.roomHandoffId), threadId);
 }
 
-const handleDesktopTrustedApprovalMessage = createDesktopTrustedApprovalHandler({
+desktopTrustedApprovalHandler = createDesktopTrustedApprovalHandler({
   store,
   threadBusy,
   supportsApprovalMode,
