@@ -112,6 +112,9 @@ describe("the box image", () => {
       expect(appended).toContain(`{ from: "${file}", to: "usr/local/lib/laterdog/${file}"`);
       expect(copied.split(" ")).toContain(file);
     }
+    for (const tool of readdirSync(join(cwd(), "container/dog-bin"))) {
+      expect(appended).toContain(`{ from: "dog-bin/${tool}", to: "usr/local/lib/laterdog/bin/${tool}", mode: 0o755 }`);
+    }
   });
 
   it("bakes checksum-pinned read-only /opt/laterdog-tools into both box-image.mjs and Dockerfile.box and prepends it to PATH", async () => {
