@@ -798,6 +798,7 @@ export interface AppState {
   consumedQueueIds: Record<string, true>;
   backgroundThreadEvents: Record<string, Array<Extract<Action, { type: "messageAdded" | "messagePatched" | "linkPreviewsLearned" | "threadActive" | "optimisticMessageRemoved" }>>>;
   loadingOlder: Record<string, true>;
+  previewThreads: Record<string, true>;
   transcriptGeneration: Record<string, number>;
 }
 
@@ -904,6 +905,7 @@ export type Action =
       sections?: string[];
       computerControl: Record<string, { held: boolean; helpReason: string | null }>;
       botQueuedMessages?: AppState["pendingQueued"];
+      previewThreads?: Record<string, true>;
     }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
   | { type: "sections"; sections: string[] }
@@ -973,6 +975,7 @@ export type Action =
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string }
   | { type: "olderMessages"; threadId: string; generation: number; messages: Message[]; hasMore: boolean }
+  | { type: "threadHydrated"; threadId: string; generation: number; messages: Message[]; hasMore: boolean; activeLeafId?: string | null }
   | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string; sendId?: string }
   | { type: "cardAnswered"; botId: string; messageId: string; answer: string; groupId?: string }
   | { type: "cardAnswerFailed"; botId: string; messageId: string; groupId?: string }
@@ -1341,6 +1344,7 @@ function baseReducer(state: AppState, action: Action): AppState {
         selectedId,
         backgroundThreadEvents: {},
         loadingOlder: {},
+        previewThreads: action.previewThreads ?? {},
         transcriptGeneration: {},
         modelVariantSessions: {},
         paneErrors: afterPaneRefresh(state.paneErrors, "chat"),
@@ -1372,6 +1376,24 @@ function baseReducer(state: AppState, action: Action): AppState {
         loadingOlder,
         bots: state.bots.map((bot) => (bot.threadId === action.threadId ? prepend(bot) : bot)),
         groups: state.groups.map((group) => (group.threadId === action.threadId ? prepend(group) : group)),
+      };
+    }
+    case "threadHydrated": {
+      const { [action.threadId]: _loaded, ...previewThreads } = state.previewThreads;
+      if ((state.transcriptGeneration[action.threadId] ?? 0) !== action.generation) {
+        return { ...state, previewThreads };
+      }
+      const apply = <T extends { messages: Message[]; threadId: string; hasMore?: boolean; activeLeafId?: string | null }>(owner: T): T => ({
+        ...owner,
+        messages: mergeHydratedThread(owner.messages, action.messages),
+        hasMore: action.hasMore,
+        ...(action.activeLeafId !== undefined ? { activeLeafId: action.activeLeafId } : {}),
+      });
+      return {
+        ...state,
+        previewThreads,
+        bots: state.bots.map((bot) => (bot.threadId === action.threadId ? apply(bot) : bot)),
+        groups: state.groups.map((group) => (group.threadId === action.threadId ? apply(group) : group)),
       };
     }
     case "sectionDeleted":
@@ -1421,6 +1443,9 @@ function baseReducer(state: AppState, action: Action): AppState {
     }
     case "groupPatched": {
       const fenced = action.group.messages ? bumpTranscriptGeneration(state, action.group.threadId) : state;
+      const previewThreads = action.group.messages && action.group.threadId && fenced.previewThreads[action.group.threadId]
+        ? Object.fromEntries(Object.entries(fenced.previewThreads).filter(([threadId]) => threadId !== action.group.threadId))
+        : fenced.previewThreads;
       const exists = fenced.groups.some((g) => g.id === action.group.id);
       const groups = exists
         ? fenced.groups.map((g) => (g.id === action.group.id ? {
@@ -1434,7 +1459,7 @@ function baseReducer(state: AppState, action: Action): AppState {
             hasMore: action.group.messages ? Boolean(action.group.hasMore) : g.hasMore,
           } : g))
         : [{ ...(action.group as Group), messages: action.group.messages ?? [] }, ...fenced.groups];
-      return { ...fenced, groups };
+      return { ...fenced, previewThreads, groups };
     }
     case "groupDeleted": {
       const groups = state.groups.filter((g) => g.id !== action.groupId);
@@ -2103,7 +2128,8 @@ function baseReducer(state: AppState, action: Action): AppState {
       }));
       for (const frame of state.backgroundThreadEvents[action.bot.threadId] ?? []) switched = reducer(switched, frame);
       const { [action.bot.threadId]: _settled, ...backgroundThreadEvents } = switched.backgroundThreadEvents;
-      switched = { ...switched, backgroundThreadEvents };
+      const { [action.bot.threadId]: _full, ...previewThreads } = switched.previewThreads;
+      switched = { ...switched, backgroundThreadEvents, previewThreads };
       return reconcileModelVariantSessions(reconcileSnapshotQueues(switched, [action.bot]));
     }
     case "newBot":
@@ -2149,6 +2175,7 @@ export const initialState: AppState = {
   modelVariantSessions: {},
   backgroundThreadEvents: {},
   loadingOlder: {},
+  previewThreads: {},
   transcriptGeneration: {},
   bots: [],
   groups: [],
@@ -2266,6 +2293,43 @@ export function duplicateProfileFor(source: Bot) {
 }
 
 export const MESSAGE_PAGE_SIZE = 200;
+export const SNAPSHOT_PREVIEW_MESSAGES = 2;
+export const SNAPSHOT_PATH = `/api/bots?messages=${SNAPSHOT_PREVIEW_MESSAGES}&count=shown&steps=brief`;
+
+export function botReconcilePath(botId: string): string {
+  return `/api/bots?messages=0&bot=${encodeURIComponent(botId)}`;
+}
+
+export function needsFullThread(chat: { hasMore?: boolean; messages?: Message[] }): boolean {
+  return Boolean(chat.hasMore) || (chat.messages ?? []).some((message) => message.kind === "activity");
+}
+
+export function mergeHydratedThread(current: readonly Message[], fetched: readonly Message[]): Message[] {
+  if (fetched.length === 0) {
+    return current.filter((message) => message.id.startsWith("optimistic-") || message.id.startsWith("desk-"));
+  }
+  const fetchedIds = new Set(fetched.map((message) => message.id));
+  let lastShared = -1;
+  for (let i = current.length - 1; i >= 0; i -= 1) {
+    if (fetchedIds.has(current[i]!.id)) {
+      lastShared = i;
+      break;
+    }
+  }
+  const lastFetchedAt = fetched.at(-1)?.at ?? 0;
+  const tail = current.filter((message, index) => {
+    if (fetchedIds.has(message.id)) return false;
+    if (message.id.startsWith("optimistic-") || message.id.startsWith("desk-")) return true;
+    if (lastShared >= 0) return index > lastShared;
+    return message.at >= lastFetchedAt;
+  });
+  return tail.length > 0 ? [...fetched, ...tail] : [...fetched];
+}
+
+function withoutMessages(bot: BotAnnouncement): BotAnnouncement {
+  const { messages: _messages, hasMore: _hasMore, ...meta } = bot;
+  return meta;
+}
 
 
 type TrustedApprovalBridge = {
@@ -2464,14 +2528,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     dispatch: rawDispatch,
     fallbackPane: () => selectedPane(stateRef.current),
   }), []);
+  const hydratingThreads = useRef(new Set<string>()).current;
+  const ensureThreadLoaded = useCallback((threadId: string | undefined | null, force = false) => {
+    if (!threadId || hydratingThreads.has(threadId) || (!force && !stateRef.current.previewThreads[threadId])) return;
+    hydratingThreads.add(threadId);
+    const generation = stateRef.current.transcriptGeneration[threadId] ?? 0;
+    void api<{ messages?: Message[]; hasMore?: boolean; activeLeafId?: string | null }>(
+      `/api/threads/${encodeURIComponent(threadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`,
+    )
+      .then((page) => {
+        if (!Array.isArray(page?.messages)) return;
+        rawDispatch({
+          type: "threadHydrated",
+          threadId,
+          generation,
+          messages: page.messages,
+          hasMore: Boolean(page.hasMore),
+          activeLeafId: page.activeLeafId ?? null,
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        hydratingThreads.delete(threadId);
+      });
+  }, [hydratingThreads]);
   const botPatchQueue = useMemo(
     () =>
       createBotPatchQueue({
         send: (botId, patch, signal, currentBot) =>
           persistBotUpdate(botId, patch, signal, api, window.laterdog?.approvals, currentBot),
         reconcile: async (botId, signal) => {
-          const result: { bots: BotAnnouncement[] } = await api(`/api/bots?messages=${MESSAGE_PAGE_SIZE}`, { signal });
-          return result.bots.find((candidate) => candidate.id === botId) ?? null;
+          const result: { bots: BotAnnouncement[] } = await api(botReconcilePath(botId), { signal });
+          const found = result.bots.find((candidate) => candidate.id === botId) ?? null;
+          return found ? withoutMessages(found) : null;
         },
         onAuthoritative: (bot, optimisticOverlay) => {
           rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...optimisticOverlay }) });
@@ -2595,11 +2684,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         reportError(error, shownPaneOr(stateRef.current, chatPane(threadId)));
         if (taskWrites.get(threadId) === pending) {
           pending.patch = {};
-          void api(`/api/bots?messages=${MESSAGE_PAGE_SIZE}`).then(({ bots }) => {
+          void api(botReconcilePath(botId)).then(({ bots }) => {
             if (taskWrites.get(threadId) !== pending) return;
             const bot = bots.find((candidate: Bot) => candidate.id === botId);
             if (bot) {
-              rawDispatch({ type: "botPatched", bot: withTaskWrites(bot) });
+              rawDispatch({ type: "botPatched", bot: withTaskWrites(withoutMessages(bot)) });
               taskWrites.delete(threadId);
             }
           }).catch(() => {});
@@ -2695,7 +2784,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ) rawDispatch(action);
       switch (action.type) {
         case "loadOlderMessages": {
-          if (olderPagesInFlight.has(action.threadId)) break;
+          if (olderPagesInFlight.has(action.threadId) || hydratingThreads.has(action.threadId)) break;
           olderPagesInFlight.add(action.threadId);
           const current = stateRef.current;
           const owner = [...current.bots, ...current.groups].find((candidate) => candidate.threadId === action.threadId)
@@ -3047,6 +3136,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           } else if (group?.unread) {
             api(`/api/groups/${action.id}/read`, { method: "POST" }).catch(() => {});
           }
+          ensureThreadLoaded(bot?.threadId ?? group?.threadId);
           break;
         }
         case "createGroup":
@@ -3176,7 +3266,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     };
     return wrapped;
-  }, [botPatchQueue, sendOutbox, paneErrors]);
+  }, [botPatchQueue, ensureThreadLoaded, hydratingThreads, sendOutbox, paneErrors]);
 
   useEffect(() => {
     let alive = true;
@@ -3290,23 +3380,63 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (alive && answer) flushSync(() => rawDispatch({ type: "liveCallLookup", call: answer.call, since, seq }));
         })
         .catch(() => {});
-      const chat = () =>
-        api(`/api/bots?messages=${MESSAGE_PAGE_SIZE}`).then(({ bots, groups, sections, computerControl, botQueuedMessages }) => {
-          if (!alive) return;
-          rawDispatch({
-            type: "hydrate",
-            bots,
-            groups: groups ?? [],
-            sections: sections ?? [],
-            computerControl: computerControl ?? {},
-            botQueuedMessages,
-          });
-          const outbox = sendOutbox();
-          const pending = outbox.pending(bots ?? [], groups ?? [], botQueuedMessages);
-          if (pending.length > 0) rawDispatch({ type: "outboxShown", items: pending });
-          void outbox.settleHeld(bots ?? [], groups ?? [], botQueuedMessages);
-          outbox.resume();
+      const chat = async () => {
+        const previous = stateRef.current;
+        const previousSelected = previous.selectedId
+          ? [...previous.bots, ...previous.groups].find((candidate) => candidate.id === previous.selectedId)
+          : undefined;
+        const prefetchThreadId = previousSelected &&
+          (previous.restored || previous.previewThreads[previousSelected.threadId] || needsFullThread(previousSelected) || previousSelected.messages.length > SNAPSHOT_PREVIEW_MESSAGES)
+          ? previousSelected.threadId
+          : null;
+        const prefetchPromise = prefetchThreadId
+          ? api<{ messages?: Message[]; hasMore?: boolean; activeLeafId?: string | null }>(
+              `/api/threads/${encodeURIComponent(prefetchThreadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`,
+            ).catch(() => null)
+          : Promise.resolve(null);
+        const [{ bots, groups, sections, computerControl, botQueuedMessages }, prefetched] = await Promise.all([
+          api(SNAPSHOT_PATH),
+          prefetchPromise,
+        ]);
+        if (!alive) return;
+        const fullThread = prefetchThreadId && Array.isArray(prefetched?.messages) ? prefetched : null;
+        const previewThreads: Record<string, true> = {};
+        const hydratedBots: Bot[] = (bots ?? []).map((bot: Bot) => {
+          if (fullThread && bot.threadId === prefetchThreadId) {
+            return { ...bot, messages: fullThread.messages!, hasMore: Boolean(fullThread.hasMore), activeLeafId: fullThread.activeLeafId ?? bot.activeLeafId };
+          }
+          if (needsFullThread(bot)) previewThreads[bot.threadId] = true;
+          return bot;
         });
+        const hydratedGroups: Group[] = (groups ?? []).map((group: Group) => {
+          if (fullThread && group.threadId === prefetchThreadId) {
+            return { ...group, messages: fullThread.messages!, hasMore: Boolean(fullThread.hasMore) };
+          }
+          if (needsFullThread(group)) previewThreads[group.threadId] = true;
+          return group;
+        });
+        rawDispatch({
+          type: "hydrate",
+          bots: hydratedBots,
+          groups: hydratedGroups,
+          sections: sections ?? [],
+          computerControl: computerControl ?? {},
+          botQueuedMessages,
+          previewThreads,
+        });
+        const selectedId = previous.selectedId &&
+          (hydratedBots.some((bot) => bot.id === previous.selectedId) || hydratedGroups.some((group) => group.id === previous.selectedId))
+          ? previous.selectedId
+          : (mainDogId(hydratedBots) ?? "");
+        const selectedThread = hydratedBots.find((bot) => bot.id === selectedId)?.threadId
+          ?? hydratedGroups.find((group) => group.id === selectedId)?.threadId;
+        if (selectedThread && previewThreads[selectedThread]) ensureThreadLoaded(selectedThread, true);
+        const outbox = sendOutbox();
+        const pending = outbox.pending(hydratedBots, hydratedGroups, botQueuedMessages);
+        if (pending.length > 0) rawDispatch({ type: "outboxShown", items: pending });
+        void outbox.settleHeld(hydratedBots, hydratedGroups, botQueuedMessages);
+        outbox.resume();
+      };
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,
         load: () => loadPeripheral(part, false),
