@@ -38,6 +38,7 @@ describe("the cloud computer facade", () => {
   let runsAt = 0;
   let failsAt = 0;
   let pollStepMs = 0;
+  let onStartingPoll: (() => void) | null = null;
   let dropCreateAnswer = false;
   let trialOne = false;
   let concurrentCreate: string | null = null;
@@ -98,6 +99,11 @@ describe("the cloud computer facade", () => {
           if (pollStepMs) vi.setSystemTime(Date.now() + pollStepMs);
           if (failsAt && computer.state === "starting" && Date.now() >= failsAt) Object.assign(computer, { state: "error", error: "The desktop did not become ready within 5 minutes." });
           if (runsAt && computer.state === "starting" && Date.now() >= runsAt) computer.state = "running";
+          if (computer.state === "starting" && onStartingPoll) {
+            const notify = onStartingPoll;
+            onStartingPoll = null;
+            notify();
+          }
           return send(200, { computer });
         }
         if (!action && method === "PATCH") { Object.assign(computer, JSON.parse(body)); return send(200, { computer }); }
@@ -129,7 +135,7 @@ describe("the cloud computer facade", () => {
 
   beforeEach(() => {
     fleet.clear(); keys.clear(); failures.clear(); requests.length = 0;
-    wakeTo = "running"; startsOnPoll = false; runsAt = 0; failsAt = 0; pollStepMs = 0; dropCreateAnswer = false; trialOne = false; concurrentCreate = null; frame = JPEG;
+    wakeTo = "running"; startsOnPoll = false; runsAt = 0; failsAt = 0; pollStepMs = 0; onStartingPoll = null; dropCreateAnswer = false; trialOne = false; concurrentCreate = null; frame = JPEG;
     vi.stubEnv("LATERDOG_COMPUTERS_API", `http://127.0.0.1:${port}/v1`);
     vi.stubEnv("LATERDOG_COMPUTERS_KEY_FILE", join(keyDir, "computers-key"));
   });
@@ -580,8 +586,18 @@ describe("the cloud computer facade", () => {
   describe("waking a computer for run_on_computer", () => {
     const wakes = () => ours().filter((request) => request.method === "POST" && request.path.endsWith("/wake")).length;
     const sleeping = (botId: string) => { const computer = add(botId, "sleeping"); wakeTo = "starting"; pollStepMs = 10_000; return computer; };
-    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-10T01:00:00Z")); });
-    afterEach(() => { vi.useRealTimers(); });
+    let savedWakePoll: string | undefined;
+    beforeEach(() => {
+      savedWakePoll = process.env.LATERDOG_COMPUTER_WAKE_POLL_MS;
+      process.env.LATERDOG_COMPUTER_WAKE_POLL_MS = "1";
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-10T01:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      if (savedWakePoll === undefined) delete process.env.LATERDOG_COMPUTER_WAKE_POLL_MS;
+      else process.env.LATERDOG_COMPUTER_WAKE_POLL_MS = savedWakePoll;
+    });
 
     it("opens one native engine after a 184-second snapshot boot without replacing or rewaking its computer", async () => {
       const bot = "dog-native-cold";
@@ -601,10 +617,10 @@ describe("the cloud computer facade", () => {
       const bot = "dog-cancelled-engine";
       sleeping(bot);
       const abort = new AbortController();
+      onStartingPoll = () => abort.abort();
       const opening = computers.engineComputer(bot, abort.signal);
-      await vi.waitFor(() => expect(wakes()).toBe(1));
-      abort.abort();
       await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+      expect(wakes()).toBe(1);
       expect(ours().filter(request => request.path.endsWith("/exec"))).toHaveLength(0);
       expect(creates()).toHaveLength(0);
     });
@@ -651,9 +667,8 @@ describe("the cloud computer facade", () => {
       sleeping("dog-heavy-stop");
       let wanted = true;
       runsAt = Date.now() + 200_000;
+      onStartingPoll = () => { wanted = false; };
       const run = computers.heavyRunBox("dog-heavy-stop", { budgetMs: 290_000, wanted: () => wanted });
-      await vi.waitFor(() => expect(wakes()).toBe(1));
-      wanted = false;
       await expect(run).rejects.toThrow(/did not start/);
       expect(wakes()).toBe(1);
     });
@@ -920,5 +935,13 @@ describe("the size of the owner's dogs' cloud computers", () => {
     expect(needsResize({ size: "xlarge" }, "xlarge")).toBe(false);
     expect(needsResize({ size: "standard" }, undefined)).toBe(false);
     expect(needsResize({}, "xlarge")).toBe(false);
+  });
+
+  it("keeps the 400ms wake poll interval by default unless explicitly overridden for isolated tests", async () => {
+    const { WAKE_POLL_MS, computerWakePollMs } = await import("./computers.ts");
+    expect(computerWakePollMs({})).toBe(WAKE_POLL_MS);
+    expect(computerWakePollMs({ LATERDOG_COMPUTER_WAKE_POLL_MS: "1" })).toBe(1);
+    expect(computerWakePollMs({ LATERDOG_COMPUTER_WAKE_POLL_MS: "0" })).toBe(WAKE_POLL_MS);
+    expect(computerWakePollMs({ LATERDOG_COMPUTER_WAKE_POLL_MS: "soon" })).toBe(WAKE_POLL_MS);
   });
 });

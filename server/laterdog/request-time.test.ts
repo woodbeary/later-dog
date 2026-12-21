@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -61,5 +62,8 @@ describe("how long a request may take to arrive", () => {
     const server = createHomeServer(() => {});
     expect(server.requestTimeout).toBe(WHOLE_REQUEST_LIMIT_MS);
     expect(server.headersTimeout).toBeLessThanOrEqual(60_000);
+    expect(server.timeout).toBe(0);
+    const indexSource = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
+    expect(indexSource).toContain("createHomeServer(handleRequest)");
   });
 });

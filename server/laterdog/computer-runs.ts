@@ -18,6 +18,12 @@ export const MAX_BRING_BACK_BYTES = 512 * 1024 * 1024;
 export const WAIT_IN_ONE_CALL_MS = 4 * 60_000;
 export const MAX_RUN_MS = 2 * 60 * 60_000;
 export const POLL_MS = 10_000;
+export const LEAST_POLL_MS = 50;
+
+export function computerRunPollMs(env: NodeJS.ProcessEnv = process.env): number {
+  const override = Number(env.LATERDOG_COMPUTER_RUN_POLL_MS);
+  return override > 0 ? Math.max(LEAST_POLL_MS, override) : POLL_MS;
+}
 export const OUTPUT_TAIL_CHARS = 12_000;
 const EXEC_MS = 110_000;
 const POLL_EXEC_MS = 30_000;
@@ -289,6 +295,7 @@ export class ComputerRuns {
   readonly #stateDir: string;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
+  readonly #pollMs: number;
   readonly #windowLookMs: number;
 
   readonly #syncFolder?: SyncRunFolder;
@@ -297,13 +304,14 @@ export class ComputerRuns {
   readonly #bringBackRoom: (record: RunRecord) => BringBackRoom;
   readonly #mask?: MaskRunOutput;
 
-  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; windowLookMs?: number; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput } = {}) {
+  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; pollMs?: number; windowLookMs?: number; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput } = {}) {
     this.#syncFolder = options.syncFolder;
     this.#mask = options.mask;
     this.#bringBackRoom = options.bringBackRoom ?? (() => ROOM_FOR_EVERYTHING);
     this.#stateDir = stateDir;
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+    this.#pollMs = options.pollMs ?? computerRunPollMs();
     this.#windowLookMs = options.windowLookMs ?? WINDOW_LOOK_MS;
   }
 
@@ -514,7 +522,7 @@ export class ComputerRuns {
       if (state.done) return { ...state, lost: false };
       if (await this.gone(box, record)) return { ...state, lost: true };
       if (left() <= 0 || (!box.durableJobs && this.#now() - record.startedAt >= MAX_RUN_MS)) return { ...state, lost: false };
-      await this.#sleep(Math.min(POLL_MS, left()));
+      await this.#sleep(Math.min(this.#pollMs, left()));
     }
   }
 

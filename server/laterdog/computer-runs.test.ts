@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ComputerJob, ComputerJobs, JOB_CHECK_MS } from "./computer-jobs.ts";
-import { bringBackList, bringBackRoom, changesSince, ComputerRuns, MAX_BRING_BACK_BYTES, parts, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
+import { bringBackList, bringBackRoom, changesSince, ComputerRuns, computerRunPollMs, LEAST_POLL_MS, MAX_BRING_BACK_BYTES, parts, POLL_MS, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
 import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
 
 const ENVIRONMENTS_MODULE = "../../deploy/laterdog/computers/src/environments.ts";
@@ -767,4 +767,12 @@ it("runs in the assigned guest folder, records its checkpoint before completion,
   expect(local.commands.some(command => command.includes("tar -") || command.includes("python3 -c"))).toBe(false);
   expect(await resumed.ended(box, started)).toMatchObject({ exitCode: 0 });
   expect(actions).toHaveLength(3);
+});
+
+it("polls a running cloud job every ten seconds by default, with bounded overrides for isolated tests", () => {
+  expect(computerRunPollMs({})).toBe(POLL_MS);
+  expect(computerRunPollMs({ LATERDOG_COMPUTER_RUN_POLL_MS: "250" })).toBe(250);
+  expect(computerRunPollMs({ LATERDOG_COMPUTER_RUN_POLL_MS: "5" })).toBe(LEAST_POLL_MS);
+  expect(computerRunPollMs({ LATERDOG_COMPUTER_RUN_POLL_MS: "0" })).toBe(POLL_MS);
+  expect(computerRunPollMs({ LATERDOG_COMPUTER_RUN_POLL_MS: "soon" })).toBe(POLL_MS);
 });

@@ -26,11 +26,21 @@ function unlistedE2eSeconds(weights: ShardWeights): number {
   return e2e.length % 2 ? e2e[middle] : (e2e[middle - 1] + e2e[middle]) / 2;
 }
 
+export function fileSeconds(key: string, weights: ShardWeights, e2eSeconds = unlistedE2eSeconds(weights)): number {
+  return Object.hasOwn(weights, key) ? weights[key] : E2E.test(key) ? e2eSeconds : UNLISTED_SECONDS;
+}
+
+export function sortKeysByDuration(keys: readonly string[], weights: ShardWeights): number[] {
+  const e2eSeconds = unlistedE2eSeconds(weights);
+  const seconds = keys.map((key) => fileSeconds(key, weights, e2eSeconds));
+  return keys.map((_, i) => i)
+    .sort((a, b) => seconds[b] - seconds[a] || (keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0));
+}
+
 export function planShards(keys: readonly string[], weights: ShardWeights, count: number) {
   const e2eSeconds = unlistedE2eSeconds(weights);
-  const seconds = keys.map((key) => Object.hasOwn(weights, key) ? weights[key] : E2E.test(key) ? e2eSeconds : UNLISTED_SECONDS);
-  const order = keys.map((_, i) => i)
-    .sort((a, b) => seconds[b] - seconds[a] || (keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0));
+  const seconds = keys.map((key) => fileSeconds(key, weights, e2eSeconds));
+  const order = sortKeysByDuration(keys, weights);
   const loads = Array.from({ length: count }, () => 0);
   const shardOf: number[] = [];
   for (const i of order) {
@@ -43,6 +53,12 @@ export function planShards(keys: readonly string[], weights: ShardWeights, count
 }
 
 export class DurationSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const weights = loadShardWeights(this.ctx.config.root);
+    const keys = files.map((spec) => weightKey(this.ctx.config.root, spec.moduleId) ?? spec.moduleId);
+    return sortKeysByDuration(keys, weights).map((i) => files[i]!);
+  }
+
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { root, shard } = this.ctx.config;
     if (!shard) return files;
