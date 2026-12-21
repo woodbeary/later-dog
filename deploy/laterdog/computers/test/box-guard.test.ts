@@ -314,6 +314,62 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(await instance.restore("dog-a")).toBe("refused");
   });
 
+  const unlisted = (profiles: () => Response) => ({ fetch: async (input: string) => (new URL(input).pathname === "/profiles" ? profiles() : Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: [] })) }) as never;
+  const scriptsOf = (container: FakeContainer) => container.execs.map((one) => one.cmd[2] ?? "");
+
+  it("gives a dog no home at all when its saved copy cannot be brought back, so nothing can ever be saved over that copy", async () => {
+    const { container, bucket, instance, key, ready } = changesBox(true);
+    await ready();
+    container.agent = unlisted(() => Response.json({ profiles: [] }));
+    container.reply = (cmd) => ((cmd[2] ?? "").includes(".incoming-dog-a") ? { stdout: "unreadable tar exit 2\n" } : undefined);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const from = container.execs.length;
+    try {
+      expect((await instance.open("dog-a"))?.status).toBe(422);
+      expect((await instance.open("dog-a"))?.status).toBe(422);
+    } finally {
+      said.mockRestore();
+    }
+    const ran = scriptsOf(container).slice(from);
+    expect(ran.filter((script) => script.includes(".incoming-dog-a"))).toHaveLength(2);
+    expect(ran.some((script) => script.includes("useradd"))).toBe(false);
+    expect(new TextDecoder().decode(bucket.objects.get(key)!.bytes)).toBe("the whole copy");
+  });
+
+  it("leaves a home alone when the box cannot list its homes, instead of unpacking the saved copy over it", async () => {
+    const { container, instance, ready } = changesBox(true);
+    await ready();
+    container.agent = unlisted(() => new Response("busy", { status: 500 }));
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const from = container.execs.length;
+    try {
+      expect(await instance.restore("dog-a")).toBe("refused");
+    } finally {
+      said.mockRestore();
+    }
+    expect(scriptsOf(container).slice(from).some((script) => script.includes(".incoming-dog-a"))).toBe(false);
+  });
+
+  it("makes no room while going back, where making room would wait on the very save the going back holds", async () => {
+    const { container, instance, ready } = changesBox(true);
+    await ready();
+    container.agent = unlisted(() => Response.json({ profiles: [] }));
+    container.reply = (cmd) => ((cmd[2] ?? "").includes("echo staged") || (cmd[2] ?? "").includes(".incoming-dog-a") ? { stdout: "ok\n" } : undefined);
+    const inner = instance as unknown as { usage(): Promise<unknown>; makeRoom(): Promise<void> };
+    vi.spyOn(inner, "usage").mockResolvedValue({ diskTotalBytes: 100, diskUsedBytes: 90 });
+    const made = vi.spyOn(inner, "makeRoom").mockResolvedValue(undefined);
+    await instance.restore("dog-a", { room: false });
+    expect(made).not.toHaveBeenCalled();
+    await instance.restore("dog-a");
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts a new dog on the first box however large the saved homes there are, where its shared sign-ins and tools live", async () => {
+    const state = fakeState({ alarm: null } as never, new FakeContainer());
+    state.storage.kv.put("placement", { dogs: { heavy: 0 }, used: { heavy: Date.now() }, weights: { heavy: 40 * 1024 ** 3 } });
+    expect(new PersonalBox(state, { BOX_STATE: memoryBucket() } as unknown as Env).place("new-dog", 30)).toBe(0);
+  });
+
   it("keeps the last good copy when the copy that arrives is not the one the box packed", async () => {
     workerStreams();
     const container = new FakeContainer();

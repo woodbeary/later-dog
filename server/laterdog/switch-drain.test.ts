@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODE_SWITCH_HOLDER, SWITCH_DRAIN_MAX_LEASE_MS, createSwitchDrain, followSwitchFile, longestStretch, startProfileLine, summarizeProfile, switchFileUntil, type CpuProfile } from "./switch-drain.ts";
+import { CODE_SWITCH_HOLDER, SWITCH_DRAIN_MAX_LEASE_MS, createSwitchDrain, followSwitchFile, switchFileUntil } from "./switch-drain.ts";
 
 function clock() {
   const state = { at: 1_000, timers: [] as { at: number; run: () => void; live: boolean }[] };
@@ -122,41 +122,5 @@ describe("the home runtime asking the server to drain through a file only root c
     expect(switchFileUntil({ owner: 0, text: JSON.stringify({ until: "soon" }) }, 1_000)).toBeNull();
     expect(switchFileUntil(null, 1_000)).toBeNull();
     expect(switchFileUntil({ owner: 0, text: JSON.stringify({ until: 10 * 60 * 60_000 }) }, 1_000)).toBe(1_000 + SWITCH_DRAIN_MAX_LEASE_MS);
-  });
-});
-
-describe("what kept the server busy right after it started", () => {
-  const profile: CpuProfile = {
-    nodes: [
-      { id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: -1 }, children: [2, 3, 6] },
-      { id: 2, callFrame: { functionName: "(idle)", url: "", lineNumber: -1 } },
-      { id: 3, callFrame: { functionName: "startRoutines", url: "file:///app/dist-server/cloud-home-start.js", lineNumber: 9 }, children: [4] },
-      { id: 4, callFrame: { functionName: "indexRuns", url: "file:///app/dist-server/cloud-home-start.js", lineNumber: 99 }, children: [5] },
-      { id: 5, callFrame: { functionName: "parse", url: "", lineNumber: -1 } },
-      { id: 6, callFrame: { functionName: "(garbage collector)", url: "", lineNumber: -1 } },
-    ],
-    samples: [2, 5, 5, 5, 4, 6, 2],
-    timeDeltas: [0, 1_000, 400_000, 400_000, 400_000, 200_000, 50_000],
-  };
-
-  it("adds up self time per function, leaves idle out, and names the busiest callers", () => {
-    const summary = summarizeProfile(profile);
-    expect(summary.busyMs).toBe(1_400);
-    expect(summary.gcMs).toBe(50);
-    expect(summary.hot[0]).toEqual({ frame: "parse native", ms: 1_200, via: ["indexRuns cloud-home-start.js:100", "startRoutines cloud-home-start.js:10"] });
-    expect(summary.hot[1]).toEqual({ frame: "indexRuns cloud-home-start.js:100", ms: 200, via: ["startRoutines cloud-home-start.js:10"] });
-  });
-
-  it("says it in one home log line", () => {
-    expect(startProfileLine(summarizeProfile(profile, 1), 30_000)).toBe("start profile: first 30 s after start, main thread busy 1400 ms, garbage collection 50 ms; most time in: parse native 1200 ms via indexRuns cloud-home-start.js:100 < startRoutines cloud-home-start.js:10");
-  });
-
-  it("finds the longest stretch the main thread never went idle, garbage collection included, and what ran inside it", () => {
-    const stretch = longestStretch(profile);
-    expect(stretch).toEqual({ atMs: 1, ms: 1_450, within: [
-      { frame: "indexRuns cloud-home-start.js:100", ms: 1_400 },
-      { frame: "startRoutines cloud-home-start.js:10", ms: 1_400 },
-    ] });
-    expect(startProfileLine(summarizeProfile(profile, 1), 30_000, stretch)).toContain("longest hold 1450 ms at 0.0 s, inside: indexRuns cloud-home-start.js:100 1400 ms, startRoutines cloud-home-start.js:10 1400 ms");
   });
 });

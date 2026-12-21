@@ -71,6 +71,7 @@
     "TASK_MACHINES_MAX": "100",
     "POOL_HOSTS_MAX": "40",
     "BOX_DOGS_PER_BOX": "30",
+    "BOX_DOG_QUOTA_BYTES": "0",
     "RETIRE_DAILY": "delete",
     "RETIRE_DAILY_MAX": "10",
     "RETIRE_KEEP_DOGS": "c70dbb3d-ec97-48b1-8cdc-36aaf56b2387",

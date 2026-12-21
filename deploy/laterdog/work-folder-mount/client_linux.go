@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	metadataCallTimeout = 15 * time.Second
-	dataCallTimeout     = 60 * time.Second
+	metadataCallTimeout  = 15 * time.Second
+	dataCallTimeout      = 60 * time.Second
+	interruptedCallGrace = 4 * time.Second
 )
 
 func callTimeout(op string) time.Duration {
@@ -42,6 +43,7 @@ type adapter struct {
 	root   string
 	client *http.Client
 	limit  chan struct{}
+	grace  time.Duration
 }
 
 func newAdapter(socket, root string) *adapter {
@@ -49,12 +51,20 @@ func newAdapter(socket, root string) *adapter {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		}}
-	return &adapter{root: root, client: &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, limit: make(chan struct{}, 32)}
+	return &adapter{root: root, client: &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, limit: make(chan struct{}, 32), grace: interruptedCallGrace}
 }
 
 func (a *adapter) call(parent context.Context, v request) (response, syscall.Errno) {
-	ctx, cancel := context.WithTimeout(parent, callTimeout(v.Op))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), callTimeout(v.Op))
 	defer cancel()
+	stop := context.AfterFunc(parent, func() {
+		select {
+		case <-time.After(a.grace):
+			cancel()
+		case <-ctx.Done():
+		}
+	})
+	defer stop()
 	select {
 	case a.limit <- struct{}{}:
 		defer func() { <-a.limit }()

@@ -32,6 +32,7 @@ export const PLACEMENT_QUIET_MS = 14 * 24 * 60 * 60_000;
 export const PLACEMENT_TOUCH_MS = 60 * 60_000;
 
 export interface PlaceInOptions {
+  byWeight?: boolean;
   weightBytes?: number;
   maxShardBytes?: number;
 }
@@ -76,7 +77,7 @@ export function placeIn(
   }
   const maxPerBox = Math.max(1, perBox);
   const dogWeight = hasIncomingWeight ? Math.floor(incomingWeight) : (existingWeights?.[dog] ?? 0);
-  const useWeights = activeWeighted || dogWeight > 0;
+  const useWeights = options?.byWeight !== false && (activeWeighted || dogWeight > 0);
   let shard = 0;
   if (!useWeights) {
     while ((counts[shard] ?? 0) >= maxPerBox) shard += 1;
