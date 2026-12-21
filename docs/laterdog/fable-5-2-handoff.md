@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (21 December, about 3:15 PM Pacific)
+### 2.0 Where the work stands (21 December, about 3:40 PM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -83,16 +83,18 @@ Update this section after anything lands, deploys or publishes.
 - Phone: title centring, "Waiting for you", credits wording (later-dog-phone #364), published to
   beta.
 - A box save kept everything but any `Cache` folder, `Singleton*` or `*.tmp` file (#636). Gate
-  `VERDICT: PASS`, computers deployed code-only (version c1110009). Still to check: a save round
-  saved every present dog's home after that deploy (`[box] saved` lines).
+  `VERDICT: PASS`, computers deployed code-only (version c1110009). Checked in the log: after it,
+  all six dogs whose homes were on the shared computers got a full save (23:06 to 23:21 UTC), with
+  no failed save.
+- Cleanup hardening (#637) passed the gate, landed (45c4aa629) and computers was deployed
+  code-only (version 480be66d, healthz 200).
 - The rebuilt box image (8810ccf2) passed on the test service (read-only tools, no view of other
   dogs' mounts). Live computers still runs 695aec82.
 
 **In flight**
 
-- #637, cleanup hardening: its train was running on the Mac (log in
-  `/Volumes/fable-work/scratch/trainlogs/train-637.log`). If it landed, deploy computers
-  code-only.
+- This note (#638): its train was stopped part way by the session switch; land it with the next
+  train.
 - Phone: no word behind the clock in chats, and a refresh spinner below the header. Branch
   `claude/clock-and-spinner` in `/Volumes/fable-work/PHONE/fix` (3 commits, not pushed). Phone
   suite 538 files passed, iOS bundle 8,070,572 of 8,071,168 bytes. Left: one iPhone look at the
@@ -108,20 +110,21 @@ Update this section after anything lands, deploys or publishes.
 
 **Next, in order**
 
-1. Check the save round; land and deploy #637.
-2. Full computers deploy of the new image, only while no dog is working on the box and after
-   every present dog has a new full save.
-3. Finish the phone change.
-4. Finish the dog move, then move the heavy dogs one at a time, smallest first. b73ed631 may not
+1. Full computers deploy of the new image (pinned on main, not yet live), only while no dog is
+   working on a shared computer and after every present dog has a new full save. At 3:30 PM two
+   dogs were working, one of them on a shared computer, so it waits. First settle whether the 8.3 GB
+   dog comes back within the restore's 20 minutes on a fresh computer.
+2. Finish the phone change.
+3. Finish the dog move, then move the heavy dogs one at a time, smallest first. b73ed631 may not
    fit a 20 GB computer.
-5. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
+4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
    questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
    the security session and draft #635.
-6. Lane C: map and plan in `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`; nobody has
+5. Lane C: map and plan in `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`; nobody has
    challenged the plan yet.
-7. Lanes D to G, then present Lane H's checklist.
+6. Lanes D to G, then present Lane H's checklist.
 
-**Another session is working too.** The security and billing work has its own private handoff,
+**Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless
 the user asks you to take it over. It is on a local branch
 `private/security-fixes` (computers usage-reserve.ts, ai.ts, trial-registry.ts; home account
