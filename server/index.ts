@@ -545,7 +545,7 @@ import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, syncMemo
 import { MOUNTED_FOLDER_ANSWER_MS, MountedFolderStalled, mountedFolderGate, mountedFoldersActive, type FolderWait } from "./laterdog/mounted-folder-gate.ts";
 import { coldStart } from "./laterdog/cold-start-glance.ts";
 import { MountDown } from "./laterdog/mount-guard.ts";
-import { dogFiles, dogFoldersMounted, guardMountedFolders, mountGuard } from "./laterdog/dog-mounts.ts";
+import { dogFiles, dogFoldersMounted, guardMountedFolders, mountGuard, onMountedFolder, realFolderPath } from "./laterdog/dog-mounts.ts";
 import { wakeDogFolderAhead } from "./laterdog/folder-wake.ts";
 import { armSyncTripwire, onMountedSyncCall } from "./laterdog/sync-tripwire.ts";
 import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-thread.ts";
@@ -876,7 +876,6 @@ import { createTurnPhases, earlySnapshot, type EarlySnapshot } from "./laterdog/
 import { createToolFences, FILES_STILL_SAVING } from "./laterdog/tool-fence.ts";
 import { engineWaitEvent } from "./laterdog/engine-waiting.ts";
 import { watchEventLoop } from "./laterdog/loop-watch.ts";
-import { createHoldProfiler } from "./laterdog/hold-profile.ts";
 import { keepWarm } from "./laterdog/keep-warm.ts";
 import { instanceTouchedBy } from "./laterdog/snapshot-cache.ts";
 import { createEmailMeRoute } from "./routes/email-me.ts";
@@ -1288,8 +1287,7 @@ const turnPhases = createTurnPhases({ log: (line) => console.log(line) });
 keepSkillsPrompts(join(DATA_DIR, "skills-prompts.json"));
 const startPhases = createTurnPhases({ log: (line) => console.log(line), name: "server start" });
 startPhases.begin("boot");
-const holdProfiler = createHoldProfiler({ log: (line) => console.warn(line) });
-if (CLOUD_HOME) watchEventLoop({ log: (line) => { console.warn(line); holdProfiler.heard(line); }, context: () => turnPhases.current() });
+if (CLOUD_HOME) watchEventLoop({ log: (line) => console.warn(line), context: () => turnPhases.current() });
 let coordinatorSetting: CoordinatorSetting = readCoordinatorSetting(DATA_DIR);
 const capabilitySigner = CLOUD_HOME ? turnCapabilitySigner({ home: CLOUD_HOME.machineId, bootstrapSecret: CLOUD_HOME.bootstrapSecret }) : null;
 const objectQueue = CLOUD_HOME ? new ObjectQueue({ origin: CLOUD_HOME.publicOrigin, home: CLOUD_HOME.machineId, bootstrapSecret: CLOUD_HOME.bootstrapSecret }) : null;
@@ -2431,11 +2429,11 @@ function removeAlwaysAllowed(botId: string, itemId: string): boolean {
 
 const COMMAND_ALLOWLIST_DRIVERS = new Set(["claudeAgent", "codex", "grokAgent", "cursorAgent"]);
 
-function commandAllowlistResponse(bot: BotRecord): CommandAllowlistResponse {
+async function commandAllowlistResponse(bot: BotRecord): Promise<CommandAllowlistResponse> {
   const instance = registry.get(bot.modelSelection.instanceId);
   const task = store.taskByThread(bot.id, bot.threadId);
   let cwd = task?.cwd !== undefined ? task.cwd : bot.cwd ?? join(realpathSync(DATA_DIR), "task-workspaces", bot.id, bot.threadId);
-  if (cwd && existsSync(cwd)) cwd = realpathSync(cwd);
+  if (cwd) cwd = (await realFolderPath(cwd)) ?? cwd;
   return {
     rules: commandAllowlist.list(bot.id),
     supported: COMMAND_ALLOWLIST_DRIVERS.has(instance?.driverKind ?? ""),
@@ -7152,7 +7150,7 @@ const TOOL_RESULT_SPILL_MAX = 512 * 1024;
 
 const DIGESTS_AFTER_COMPACTION = 2;
 const heavyCommandGuard = new HeavyCommandGuard();
-const chatSpace = createChatSpace({ workspacesDir: TASK_WORKSPACES_DIR, tempRoot: chatTempRoot(), dataDir: DATA_DIR });
+const chatSpace = createChatSpace({ workspacesDir: TASK_WORKSPACES_DIR, tempRoot: chatTempRoot(), dataDir: DATA_DIR, mounted: onMountedFolder });
 const onComputerMounts = insideMounts(homeMountPaths(DATA_DIR, homedir(), mountedFolderLayout));
 function homeDiskDecision(threadId: string, payload: Record<string, unknown>): Record<string, unknown> | null {
   if (!CLOUD_HOME) return null;
@@ -19285,13 +19283,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
     if (m && ["GET", "POST", "DELETE"].includes(method)) {
       if (!canManageCommandAllowlist(auth)) return json(res, 403, { error: "Only the owner or an admin can manage command permissions." });
       const bot = requestedTaskBot(m[1], url.searchParams.get("threadId") ?? undefined);
-      if (method === "GET" && !m[2]) return json(res, 200, commandAllowlistResponse(bot));
+      if (method === "GET" && !m[2]) return json(res, 200, await commandAllowlistResponse(bot));
       if (method === "POST" && !m[2]) {
         return json(res, 409, { error: "Saved commands are no longer kept. Each command asks.", why: "stopped" });
       }
       if (method === "DELETE" && m[2]) {
         commandAllowlist.remove(bot.id, m[2]);
-        return json(res, 200, commandAllowlistResponse(bot));
+        return json(res, 200, await commandAllowlistResponse(bot));
       }
       return json(res, 405, { error: "Unsupported command allowlist operation" });
     }
