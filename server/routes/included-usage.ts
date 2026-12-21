@@ -82,6 +82,13 @@ const reportBody = z.object({
       .transform((rows) => rows.flatMap((row) => isOne(SPEND_SERVICES, row.service) ? [{ ...row, service: row.service }] : [])),
   })).max(MAX_ROWS),
   grants: grantSpend,
+  plans: z.object({
+    active: amount,
+    canceled: amount,
+    pending: amount,
+    ended: amount,
+    mrrCents: amount,
+  }).optional(),
 });
 
 const grantsAnswer = z.object({ grants: grantSpend });

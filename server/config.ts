@@ -408,7 +408,7 @@ const appConfigSchema = z.object({
   typing: z.object({
     accountId: z.string().trim().max(64).refine((value) => !value || /^[0-9a-f]{32}$/i.test(value), "a Cloudflare account id is 32 letters and digits").optional(),
     token: optionalText,
-    model: z.string().trim().max(200).refine((value) => !value || /^@cf\/[A-Za-z0-9._/-]+$/.test(value), "a Workers AI model id looks like @cf/meta/llama-3.2-3b-instruct").optional(),
+    model: z.string().trim().max(200).refine((value) => !value || /^@cf\/[A-Za-z0-9._/-]+$/.test(value), "a Workers AI model id looks like @cf/ibm-granite/granite-4.0-h-micro").optional(),
   }).optional(),
   live: z.object({
     key: optionalText,

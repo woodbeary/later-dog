@@ -29,6 +29,20 @@ const CHAT: Record<ChatSource, { provider: Provider; input: number; cached: numb
   workers: { provider: "cloudflare", input: 0.3, cached: 0.006, output: 1.2 },
 };
 
+const WORKERS_CHAT: Record<string, { input: number; cached: number; output: number }> = {
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214": { input: 0.3, cached: 0.006, output: 1.2 },
+  "@cf/zai-org/glm-5.3": { input: 1.4, cached: 0.26, output: 4.4 },
+  "@cf/openai/gpt-oss-120b": { input: 0.35, cached: 0.35, output: 0.75 },
+  "@cf/qwen/qwen3.8-27b": { input: 0.45, cached: 0.05, output: 3.2 },
+};
+
+function chatPrice(source: ChatSource, model?: string) {
+  if (source === "workers" && model && Object.hasOwn(WORKERS_CHAT, model)) {
+    return { provider: "cloudflare" as const, ...WORKERS_CHAT[model]! };
+  }
+  return CHAT[source];
+}
+
 const CALL: Record<"typing" | "decisions", { provider: Provider; micros: number }> = {
   typing: { provider: "cloudflare", micros: 28 },
   decisions: { provider: "cloudflare", micros: 480 },
@@ -55,16 +69,16 @@ function chatParts(usage: TokenUsage) {
   return { units, output, cached, fresh: units - output - cached };
 }
 
-export function chatSpend(source: ChatSource, usage: TokenUsage): Spend | null {
+export function chatSpend(source: ChatSource, usage: TokenUsage, model?: string): Spend | null {
   const { units, output, cached, fresh } = chatParts(usage);
   if (units === 0) return null;
-  const price = CHAT[source];
+  const price = chatPrice(source, model);
   return { service: "chat", provider: price.provider, units, micros: Math.round(fresh * price.input + cached * price.cached + output * price.output) };
 }
 
-export function allowanceTokens(source: ChatSource, usage: TokenUsage): number {
+export function allowanceTokens(source: ChatSource, usage: TokenUsage, model?: string): number {
   const { units, cached } = chatParts(usage);
-  const price = CHAT[source];
+  const price = chatPrice(source, model);
   return units - cached + Math.round((cached * price.cached) / price.input);
 }
 

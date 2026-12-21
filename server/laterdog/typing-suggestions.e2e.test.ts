@@ -92,7 +92,7 @@ describe.skipIf(process.platform === "win32")("typing suggestions in the real se
 
   it("says in Settings what is set up, without a token", async () => {
     const config = (await api("GET", "/api/config")).body;
-    expect(config.typing).toEqual({ enabled: true, smarter: true, included: true, cloudflare: { configured: false, accountId: "", model: "@cf/meta/llama-3.2-3b-instruct" }, ranking: false });
+    expect(config.typing).toEqual({ enabled: true, smarter: true, included: true, cloudflare: { configured: false, accountId: "", model: "@cf/ibm-granite/granite-4.0-h-micro" }, ranking: false });
     expect(config.features.typingSuggestions).toBe(true);
   });
 

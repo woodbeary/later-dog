@@ -23,6 +23,20 @@ describe("the daily free model check", () => {
     ]);
     expect(modelWarnings({ workers: { model: "m", listed: true, retiresOn: null }, grok: true })).toEqual([]);
     expect(modelWarnings({ workers: { model: "m", listed: null, retiresOn: null }, grok: true })).toEqual([]);
+    expect(modelWarnings({
+      workers: { model: "m", listed: true, retiresOn: "2027-01-05" },
+      models: [
+        { model: "m", listed: true, retiresOn: "2027-01-05" },
+        { model: "@cf/meta/llama-3.2-3b-instruct", listed: false, retiresOn: null },
+        { model: "@cf/zai-org/glm-5.3", listed: true, retiresOn: "2027-02-01" },
+        { model: "@cf/deepgram/aura-2-en", listed: true, retiresOn: null },
+      ],
+      grok: true,
+    })).toEqual([
+      "[included-ai] WARNING: Cloudflare retires m on 2027-01-05; move TRIAL_AI_WORKERS_MODEL in deploy/laterdog/computers to a current model before then.",
+      "[included-ai] WARNING: @cf/meta/llama-3.2-3b-instruct is no longer in Cloudflare's Workers AI catalog; update deploy/laterdog/computers to a current model.",
+      "[included-ai] WARNING: Cloudflare retires @cf/zai-org/glm-5.3 on 2027-02-01; update deploy/laterdog/computers to a current model before then.",
+    ]);
   });
 
   it("says when the check itself cannot be answered, and does nothing without a key", async () => {
