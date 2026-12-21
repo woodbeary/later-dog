@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { DATA_DIR, type AppConfig } from "./config.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
+import { cloudComputerSettingsWakeBudgetMs } from "./laterdog/cloud-start.ts";
 import {
   adoptResolvedBoat,
   beginBoatCreate,
@@ -899,7 +900,7 @@ export async function findBoat(cfg: AppConfig, botId: string) {
   return found;
 }
 
-export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000, watch: WakeWatch = {}) {
+export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = cloudComputerSettingsWakeBudgetMs(), watch: WakeWatch = {}) {
   cfg = snapshotBoatConfig(cfg);
   const boat = await findBoat(cfg, botId);
   if (!boat) return null;

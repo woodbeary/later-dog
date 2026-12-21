@@ -63,18 +63,30 @@ export function roomToRestore(space: HomeSpace | null): boolean {
 
 export const FIRST_SWEEP_MS = MINUTE;
 export const SWEEP_CHECK_MS = 15_000;
+export const LEAST_ARCHIVE_SWEEP_MS = 50;
+
+export function archiveFirstSweepMs(env: NodeJS.ProcessEnv = process.env): number {
+  const override = Number(env.LATERDOG_ARCHIVE_SWEEP_FIRST_MS);
+  return override > 0 ? Math.max(LEAST_ARCHIVE_SWEEP_MS, override) : FIRST_SWEEP_MS;
+}
+
+export function archiveSweepCheckMs(env: NodeJS.ProcessEnv = process.env): number {
+  const override = Number(env.LATERDOG_ARCHIVE_SWEEP_CHECK_MS);
+  return override > 0 ? Math.max(LEAST_ARCHIVE_SWEEP_MS, override) : SWEEP_CHECK_MS;
+}
 
 export interface ArchiveSweepsDeps {
   scan(): Promise<void>;
   space(): HomeSpace | null;
   warn?(line: string): void;
   now?: () => number;
+  firstSweepMs?: number;
   checkMs?: number;
 }
 
 export function startArchiveSweeps(deps: ArchiveSweepsDeps): () => void {
   const now = deps.now ?? Date.now;
-  let rested = now() - CALM_SWEEP.everyMs + FIRST_SWEEP_MS;
+  let rested = now() - CALM_SWEEP.everyMs + (deps.firstSweepMs ?? archiveFirstSweepMs());
   let running = false;
   const check = () => {
     if (running || now() - rested < CALM_SWEEP.everyMs) return;
@@ -86,7 +98,7 @@ export function startArchiveSweeps(deps: ArchiveSweepsDeps): () => void {
       rested = now();
     });
   };
-  const timer = setInterval(check, deps.checkMs ?? SWEEP_CHECK_MS);
+  const timer = setInterval(check, deps.checkMs ?? archiveSweepCheckMs());
   timer.unref();
   return () => clearInterval(timer);
 }

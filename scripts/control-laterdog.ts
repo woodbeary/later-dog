@@ -362,6 +362,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.LATERDOG_TEST_ORG_LIBRARY_KEY) childEnv.LATERDOG_TEST_ORG_LIBRARY_KEY = parentEnv.LATERDOG_TEST_ORG_LIBRARY_KEY;
   if (parentEnv.LATERDOG_TEST_VAULT_KEY) childEnv.LATERDOG_TEST_VAULT_KEY = parentEnv.LATERDOG_TEST_VAULT_KEY;
   if (/^[1-9]\d{0,8}$/.test(parentEnv.LATERDOG_COMPUTER_JOB_CHECK_MS ?? "")) childEnv.LATERDOG_COMPUTER_JOB_CHECK_MS = parentEnv.LATERDOG_COMPUTER_JOB_CHECK_MS;
+  if (/^[1-9]\d{0,8}$/.test(parentEnv.LATERDOG_COMPUTER_RUN_POLL_MS ?? "")) childEnv.LATERDOG_COMPUTER_RUN_POLL_MS = parentEnv.LATERDOG_COMPUTER_RUN_POLL_MS;
+  if (parentEnv.NODE_COMPILE_CACHE) childEnv.NODE_COMPILE_CACHE = parentEnv.NODE_COMPILE_CACHE;
   const liveUrl = parentEnv.LATERDOG_OPENAI_LIVE_URL?.trim() ?? "";
   if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(liveUrl)) {
     childEnv.LATERDOG_OPENAI_LIVE_URL = liveUrl;
@@ -479,7 +481,7 @@ export async function launchVerificationServer(
         if (body?.app === "laterdog") break;
       } catch {}
       if (Date.now() >= deadline) throw new Error(`verification server did not become ready; see ${logPath}`);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
   } catch (error) {
     await waitForExit(child, { signal: "SIGTERM" });

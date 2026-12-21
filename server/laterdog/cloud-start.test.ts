@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CLOUD_COMPUTER_BOOT_MS, CLOUD_COMPUTER_START_MARGIN_MS, cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, startRetryingPassingFailures, stillStarting } from "./cloud-start.ts";
+import { CLOUD_COMPUTER_BOOT_MS, CLOUD_COMPUTER_SETTINGS_WAKE_MS, CLOUD_COMPUTER_START_MARGIN_MS, cloudComputerSettingsWakeBudgetMs, cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, startRetryingPassingFailures, stillStarting } from "./cloud-start.ts";
 
 const serviceDown = () => Object.assign(new Error("upstream unavailable"), { boatCode: "service_unavailable" });
 
@@ -57,6 +57,11 @@ describe("how long a turn waits for its cloud computer to start", () => {
     expect(cloudComputerStartBudgetMs({ LATERDOG_CLOUD_COMPUTER_START_BUDGET_MS: "10" })).toBe(1_000);
     expect(cloudComputerStartBudgetMs({ LATERDOG_CLOUD_COMPUTER_START_BUDGET_MS: "0" })).toBe(CLOUD_COMPUTER_BOOT_MS + CLOUD_COMPUTER_START_MARGIN_MS);
     expect(cloudComputerStartBudgetMs({ LATERDOG_CLOUD_COMPUTER_START_BUDGET_MS: "soon" })).toBe(CLOUD_COMPUTER_BOOT_MS + CLOUD_COMPUTER_START_MARGIN_MS);
+    expect(cloudComputerSettingsWakeBudgetMs({})).toBe(CLOUD_COMPUTER_SETTINGS_WAKE_MS);
+    expect(cloudComputerSettingsWakeBudgetMs({ LATERDOG_CLOUD_COMPUTER_SETTINGS_WAKE_BUDGET_MS: "4000" })).toBe(4_000);
+    expect(cloudComputerSettingsWakeBudgetMs({ LATERDOG_CLOUD_COMPUTER_SETTINGS_WAKE_BUDGET_MS: "10" })).toBe(1_000);
+    expect(cloudComputerSettingsWakeBudgetMs({ LATERDOG_CLOUD_COMPUTER_SETTINGS_WAKE_BUDGET_MS: "0" })).toBe(CLOUD_COMPUTER_SETTINGS_WAKE_MS);
+    expect(cloudComputerSettingsWakeBudgetMs({ LATERDOG_CLOUD_COMPUTER_SETTINGS_WAKE_BUDGET_MS: "soon" })).toBe(CLOUD_COMPUTER_SETTINGS_WAKE_MS);
   });
 
   it("hands the wake only what is left of the turn's budget, never nothing", () => {

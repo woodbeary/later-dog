@@ -14,8 +14,9 @@ const FAKE_CLAUDE = join(ROOT, "server/testing/fake-claude-cli.ts");
 const INCLUDED = `box_laterdog_${randomUUID()}`;
 const FRAME = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
 const CALL_WAIT_MS = 1_500;
-const START_BUDGET_MS = 20_000;
-const SLOW_WAKE_MS = 65_000;
+const START_BUDGET_MS = 6_000;
+const SETTINGS_WAKE_BUDGET_MS = 4_000;
+const SLOW_WAKE_MS = 6_000;
 const STILL_STARTING = "The cloud computer is still starting. This call was not performed. Take a fresh screenshot in a moment.";
 const DID_NOT_START = "Your cloud computer did not start, so this call was not performed, and its screen tools will not work in this turn; waiting longer will not help. "
   + "Carry on without it: do light work in your folder here, and tell the person what you could not do. "
@@ -171,6 +172,7 @@ describe("a slow cloud computer start", () => {
         LATERDOG_CLOUD_BOAT_TOKEN: INCLUDED,
         LATERDOG_CLOUD_COMPUTER_START_WAIT_MS: String(CALL_WAIT_MS),
         LATERDOG_CLOUD_COMPUTER_START_BUDGET_MS: String(startBudgetMs),
+        LATERDOG_CLOUD_COMPUTER_SETTINGS_WAKE_BUDGET_MS: String(SETTINGS_WAKE_BUDGET_MS),
         LATERDOG_CLOUD_COMPUTER_RETRY_PAUSE_MS: "300",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -277,7 +279,7 @@ describe("a slow cloud computer start", () => {
   };
 
   it("a newer turn after Stop keeps the same wake and gets the computer, with one wake", async () => {
-    hold.wakeMs = 8_000;
+    hold.wakeMs = 4_000;
     try {
       const { bot } = await sleepingComputer("Newer waker");
       const before = { creates: creates(), resumes: resumes() };
@@ -299,7 +301,7 @@ describe("a slow cloud computer start", () => {
   }, 60_000);
 
   it("a Settings wake that joins a turn's wake still reports ready after that turn is stopped", async () => {
-    hold.wakeMs = 8_000;
+    hold.wakeMs = 4_000;
     try {
       const { bot } = await sleepingComputer("Joined by settings");
       const before = { creates: creates(), resumes: resumes() };
@@ -334,10 +336,10 @@ describe("a slow cloud computer start", () => {
       expect(await fromSettings).toBe("AbortError");
       await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId });
       await until(() => task(bot.id), current => current?.busy === false, 20_000);
-      await new Promise(resolve => setTimeout(resolve, 4_000));
+      await new Promise(resolve => setTimeout(resolve, 3_500));
       const settled = polls();
       Object.assign(row, { state: "archived", readyAt: undefined });
-      await new Promise(resolve => setTimeout(resolve, 6_000));
+      await new Promise(resolve => setTimeout(resolve, 3_500));
       expect(polls()).toBe(settled);
       expect(resumes()).toBe(before.resumes + 1);
       expect(creates()).toBe(before.creates);
@@ -348,7 +350,7 @@ describe("a slow cloud computer start", () => {
   }, 90_000);
 
   it("a Settings wake whose POST body was read and finished stays joined after Stop and reports ready", async () => {
-    hold.wakeMs = 9_000;
+    hold.wakeMs = 4_500;
     try {
       const { bot } = await sleepingComputer("Connected settings");
       const before = { creates: creates(), resumes: resumes() };
@@ -370,7 +372,7 @@ describe("a slow cloud computer start", () => {
 
   it("a turn that joins a Settings wake fails fast when the computer reports an error, without waking it again", async () => {
     hold.wakeMs = 10 * 60_000;
-    hold.failWakeAfterMs = 2_500;
+    hold.failWakeAfterMs = 1_500;
     try {
       const { bot } = await sleepingComputer("Failing waker");
       const before = { creates: creates(), resumes: resumes() };
@@ -380,7 +382,7 @@ describe("a slow cloud computer start", () => {
       const started = Date.now();
       expect(await screenshot(sent)).toEqual({ isError: true, content: [{ type: "text", text: STILL_STARTING }] });
       const [row] = await until(() => carryingOnRows(bot.id), found => found.length > 0, 15_000);
-      expect(Date.now() - started).toBeLessThan(START_BUDGET_MS - 5_000);
+      expect(Date.now() - started).toBeLessThan(START_BUDGET_MS);
       expect(row.tool.name).toBe("Failing waker's cloud computer didn't start; Failing waker is carrying on without it.");
       expect((await fromSettings).body).toMatchObject({ ready: false });
       expect(resumes()).toBe(before.resumes + 1);
@@ -405,7 +407,7 @@ describe("a slow cloud computer start", () => {
       await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId });
       await until(() => task(bot.id), current => current?.busy === false, 20_000);
       Object.assign(row, { state: "archived", readyAt: undefined });
-      await new Promise(resolve => setTimeout(resolve, 6_000));
+      await new Promise(resolve => setTimeout(resolve, 3_500));
       expect(resumes()).toBe(before.resumes + 1);
       expect(creates()).toBe(before.creates);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -414,9 +416,9 @@ describe("a slow cloud computer start", () => {
     }
   }, 90_000);
 
-  it("a wake slower than the old one-minute wait still attaches within the start budget, with one wake and no create", async () => {
+  it("a wake slower than the Settings wake budget still attaches within the start budget, with one wake and no create", async () => {
     if (child) await waitForExit(child, { signal: "SIGTERM" });
-    await launch(SLOW_WAKE_MS + 25_000);
+    await launch(SLOW_WAKE_MS + 10_000);
     hold.wakeMs = SLOW_WAKE_MS;
     try {
       const { bot } = await sleepingComputer("Slow waker");
@@ -438,7 +440,7 @@ describe("a slow cloud computer start", () => {
     }
   }, SLOW_WAKE_MS + 90_000);
 
-  it("a turn that joins a one-minute Settings wake keeps waiting while the computer is still starting, with one wake and no create", async () => {
+  it("a turn that joins a Settings wake keeps waiting past the Settings wake budget while the computer is still starting, with one wake and no create", async () => {
     hold.wakeMs = SLOW_WAKE_MS;
     try {
       const { bot } = await sleepingComputer("Settings first");
