@@ -65,6 +65,8 @@ describe("using a limit reset from later.dog", () => {
     expect(sent()).toEqual([{ path: "/api/plan-usage/reset", instanceId: "codex", attemptId: expect.stringMatching(/^[\w-]{8,64}$/) }]);
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Limits refilled.");
     expect(onRedeemed).toHaveBeenCalledTimes(1);
+    await click(button("Use a limit reset"));
+    expect(host.querySelector('[role="status"]')).toBeNull();
   });
 
   it("tries the same attempt again after a failure, so one reset is never used twice", async () => {
@@ -74,6 +76,7 @@ describe("using a limit reset from later.dog", () => {
     await click(button("Use a limit reset"));
     await click(button("Use reset"));
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Codex did not answer. Check your usage before trying again.");
+    expect(onRedeemed).toHaveBeenCalledTimes(1);
     await click(button("Use reset"));
     const [first, second] = sent();
     expect(second?.attemptId).toBe(first?.attemptId);

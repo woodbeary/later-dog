@@ -49,7 +49,7 @@ describe("using a limit reset", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ outcome: "reset" });
     expect(redeem).toHaveBeenCalledWith("attempt-0001");
-    expect(deps.reread).toHaveBeenCalledWith("codex");
+    expect(deps.reread).toHaveBeenCalledWith("codex", "reset");
   });
 
   it("refuses a body it cannot trust", async () => {
@@ -80,6 +80,18 @@ describe("using a limit reset", () => {
     release();
     expect((await first).status).toBe(200);
     expect(redeem).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries an unsettled attempt under the same id until Codex gives an answer", async () => {
+    const redeem = vi.fn()
+      .mockRejectedValueOnce(new UsageResetError("Codex did not answer. Check your usage before trying again."))
+      .mockResolvedValueOnce("alreadyRedeemed")
+      .mockResolvedValueOnce("reset");
+    const { post } = await serve({ redeemer: () => redeem });
+    expect((await post(ask)).status).toBe(502);
+    expect((await post({ instanceId: "codex", attemptId: "attempt-0002" })).status).toBe(200);
+    expect((await post({ instanceId: "codex", attemptId: "attempt-0003" })).status).toBe(200);
+    expect(redeem.mock.calls.map(([attempt]) => attempt)).toEqual(["attempt-0001", "attempt-0001", "attempt-0003"]);
   });
 
   it("passes on why Codex could not use it", async () => {

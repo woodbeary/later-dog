@@ -956,6 +956,23 @@ export class AccountBattery {
     return true;
   }
 
+  limitResetUsed(instanceId: string, accounts: readonly BatteryAccount[]): string[] {
+    const used = accounts.find((account) => account.instanceId === instanceId);
+    const shared = used ? accounts.filter((other) => other.instanceId !== instanceId && sameLogin(used, other)).map((other) => other.instanceId) : [];
+    const login = [instanceId, ...shared];
+    const cleared = login.map((id) => this.troubles.clear(id, ["usage_limit"])).some(Boolean);
+    const ended = Object.entries(this.state.resting)
+      .filter(([key, rest]) => login.includes(restOwner(key)) && restWhy(rest) === "usage")
+      .map(([key]) => key);
+    for (const key of ended) delete this.state.resting[key];
+    if (ended.length) {
+      this.save();
+      noteAccount("recovered", instanceId, { rests: ended.length, model: null });
+    }
+    if (cleared || ended.length) this.options.onChange?.();
+    return login;
+  }
+
   forget(instanceId: string): void {
     const rests = Object.keys(this.state.resting).filter((key) => restOwner(key) === instanceId);
     let changed = rests.length > 0;

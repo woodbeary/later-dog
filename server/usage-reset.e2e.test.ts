@@ -10,7 +10,12 @@ import { readJsonLines } from "./testing/json-lines.ts";
 const FAKE_CODEX = fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url));
 const FAKE_USAGE = new URL("./testing/fake-codex-usage.mjs", import.meta.url).href;
 
-it("picks up a waiting chat as soon as its Codex reset is used", async () => {
+const LIMITS = [
+  { how: "a full window", app: {}, percent: "100" },
+  { how: "only a worded time", app: { FAKE_CODEX_USAGE_LIMIT_PERCENT: "90", FAKE_CODEX_USAGE_LIMIT_MESSAGE: "You've hit your usage limit. Try again in 2 days." }, percent: "90" },
+];
+
+it.each(LIMITS)("picks up a chat waiting on $how as soon as its Codex reset is used", async ({ app, percent }) => {
   const fixture = await launchVerificationServer({});
   const { dataDir, url, logPath } = fixture.info;
   const gate = join(dataDir, "codex-out-of-usage");
@@ -33,13 +38,13 @@ it("picks up a waiting chat as soon as its Codex reset is used", async () => {
     const config = JSON.parse(readFileSync(configPath, "utf8"));
     config.instances.codex = {
       driver: "codex", displayName: "Codex", config: { cli: FAKE_CODEX },
-      environment: { FAKE_CODEX_MODE: "usage-limit", FAKE_CODEX_USAGE_LIMIT_GATE: gate, FAKE_CODEX_USAGE_RESETS_IN: "7200", FAKE_CODEX_CALLS_LOG: calls },
+      environment: { FAKE_CODEX_MODE: "usage-limit", FAKE_CODEX_USAGE_LIMIT_GATE: gate, FAKE_CODEX_USAGE_RESETS_IN: "7200", FAKE_CODEX_CALLS_LOG: calls, ...app },
     };
     writeFileSync(configPath, JSON.stringify(config));
     const log = openSync(logPath, "a", 0o600);
     server = spawn(process.execPath, ["--experimental-strip-types", "--import", FAKE_USAGE, fileURLToPath(new URL("./index.ts", import.meta.url))], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), FAKE_CODEX_USAGE_CALLS: calls, FAKE_CODEX_USAGE_GATE: gate },
+      env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), FAKE_CODEX_USAGE_CALLS: calls, FAKE_CODEX_USAGE_GATE: gate, FAKE_CODEX_USAGE_PERCENT: percent },
       stdio: ["ignore", log, log],
     });
     closeSync(log);

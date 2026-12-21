@@ -65,6 +65,7 @@ export function LimitReset({ provider, onRedeemed, className }: { provider: Plan
       onRedeemed();
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("limitReset.failed"));
+      onRedeemed();
     } finally {
       setUsing(false);
     }
@@ -72,9 +73,8 @@ export function LimitReset({ provider, onRedeemed, className }: { provider: Plan
 
   return (
     <div data-limit-reset="codex" className={cn("flex flex-col items-start gap-1.5 text-[12px]", className)}>
-      {said ? (
-        <p role="status" className="text-ink-secondary">{said}</p>
-      ) : asking ? (
+      {said && <p role="status" className="text-ink-secondary">{said}</p>}
+      {asking ? (
         <>
           <p className="text-ink">{t("limitReset.confirm")}</p>
           <div className="flex gap-2">
@@ -86,7 +86,7 @@ export function LimitReset({ provider, onRedeemed, className }: { provider: Plan
         </>
       ) : available ? (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" data-limit-reset-ask onClick={() => setAsking(true)} className={pill}>{t("limitReset.use")}</button>
+          <button type="button" data-limit-reset-ask onClick={() => { setSaid(null); setError(null); setAsking(true); }} className={pill}>{t("limitReset.use")}</button>
           <span className="text-ink-secondary">{t("limitReset.available", { count: available })}</span>
         </div>
       ) : null}

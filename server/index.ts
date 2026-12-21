@@ -14700,9 +14700,10 @@ const rewindRouteDeps: RewindRouteDeps = {
 ROUTES.push(createRewindRoutes(rewindRouteDeps));
 ROUTES.push(createUsageResetRoutes({
   redeemer: (instanceId) => registry.get(instanceId)?.redeemUsageReset,
-  reread: async (instanceId) => {
-    const account = planAccountsFromInstances(instanceConfigs(cfg)).find((candidate) => candidate.id === instanceId);
-    if (account) await loadPlanUsage({ accounts: [account], refresh: true });
+  reread: async (instanceId, outcome) => {
+    const login = outcome === "reset" || outcome === "alreadyRedeemed" ? accountBattery.limitResetUsed(instanceId, batteryAccounts()) : [instanceId];
+    const accounts = planAccountsFromInstances(instanceConfigs(cfg)).filter((candidate) => login.includes(candidate.id));
+    if (accounts.length) await loadPlanUsage({ accounts, refresh: true });
     accountBattery.noteReadings(batteryAccounts());
     limitHold.recheck();
   },

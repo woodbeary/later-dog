@@ -5,7 +5,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 export interface UsageResetRouteDeps {
   redeemer(instanceId: string): ((attemptId: string) => Promise<UsageResetOutcome>) | undefined;
-  reread(instanceId: string): Promise<void>;
+  reread(instanceId: string, outcome: UsageResetOutcome): Promise<void>;
 }
 
 const resetRequest = z.object({
@@ -15,6 +15,7 @@ const resetRequest = z.object({
 
 export function createUsageResetRoutes(deps: UsageResetRouteDeps): RouteHandler {
   const redeeming = new Set<string>();
+  const unsettled = new Map<string, string>();
   return async ({ req, res, path, method, json, readBody }) => {
     if (path !== "/api/plan-usage/reset" || method !== "POST") return PASS;
     if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
@@ -27,10 +28,13 @@ export function createUsageResetRoutes(deps: UsageResetRouteDeps): RouteHandler 
     if (!redeem) return json(res, 409, { error: "This account cannot use a reset from here." });
     if (redeeming.has(instanceId)) return json(res, 409, { error: "A reset is already being used on this account." });
     redeeming.add(instanceId);
+    const attempt = unsettled.get(instanceId) ?? attemptId;
+    unsettled.set(instanceId, attempt);
     res.setHeader("cache-control", "no-store");
     try {
-      const outcome = await redeem(attemptId);
-      await deps.reread(instanceId).catch(() => undefined);
+      const outcome = await redeem(attempt);
+      unsettled.delete(instanceId);
+      await deps.reread(instanceId, outcome).catch(() => undefined);
       return json(res, 200, { outcome });
     } catch (error) {
       if (!(error instanceof UsageResetError)) throw error;
