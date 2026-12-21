@@ -121,7 +121,9 @@ Update this section after anything lands, deploys or publishes.
    challenged the plan yet.
 7. Lanes D to G, then present Lane H's checklist.
 
-**Another session is working too.** The security session is on a local branch
+**Another session is working too.** The security and billing work has its own private handoff,
+`/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless
+the user asks you to take it over. It is on a local branch
 `private/security-fixes` (computers usage-reserve.ts, ai.ts, trial-registry.ts; home account
 deletion; release runner; scripts/train.mjs; control-plane device tokens; later box-machine.ts,
 box-agent.mjs, box-shared.mjs, engines.rs). One train at a time. Its report is private, in
