@@ -963,7 +963,7 @@ const holdingGit = (dataDir: string, hold: string, held: string) => {
     'import { existsSync, writeFileSync } from "node:fs";',
     'import { spawnSync } from "node:child_process";',
     "const args = process.argv.slice(2);",
-    `if (args[0] !== "--version" && existsSync(${JSON.stringify(hold)})) {`,
+    `if (args[0] === "write-tree" && existsSync(${JSON.stringify(hold)})) {`,
     `  writeFileSync(${JSON.stringify(held)}, "held");`,
     `  while (existsSync(${JSON.stringify(hold)})) await new Promise((r) => setTimeout(r, 20));`,
     "}",
@@ -978,7 +978,7 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   await f.api(`/api/bots/${f.chief.id}`, { cwd: project }, "PATCH");
   const hold = join(f.dataDir, "git.hold");
   const held = join(f.dataDir, "git.held");
-  await f.restart(() => {}, "SIGTERM", { PATH: [holdingGit(f.dataDir, hold, held), dirname(process.execPath)].join(delimiter) });
+  await f.restart(() => {}, "SIGTERM", { PATH: [holdingGit(f.dataDir, hold, held), dirname(process.execPath)].join(delimiter), LATERDOG_HOOKS: "0" });
   await warmUp(f);
   f.plan[f.lead.id] = { reply: "SETUP_SOUL_RESULT", gateFile: f.gate("lead") };
   f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "Reviewed" }] };
