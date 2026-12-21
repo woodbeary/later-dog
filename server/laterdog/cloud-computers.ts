@@ -6,13 +6,26 @@ import WebSocket from "ws";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export const COMPUTER_ID = /^cmp_[A-Za-z0-9_-]{1,64}$/;
+export const DOG_ID = /^[\w-]{1,64}$/;
 export const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+export const MAX_ARTIFACT_BYTES = 512 * 1024 * 1024;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const ARTIFACT_PATH_MAX_CHARS = 512;
+const SHA256_HEX = /^[a-f0-9]{64}$/i;
+
+function hasControlChars(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 const JSON_TYPE = { "content-type": "application/json" };
 const UPDATE_TIMEOUT_MS = 11 * 60_000;
+const PROMOTE_TIMEOUT_MS = 12 * 60_000;
 
 export class ComputersConfigError extends Error { readonly status = 409; }
 
@@ -149,6 +162,130 @@ const trialBody = z.object({ trial: z.object({ state: z.enum(["active", "used_up
 export type TrialView = z.infer<typeof trialBody>["trial"] & { plan?: PlanInfo; planOffered?: boolean; included?: IncludedService[] };
 const checkoutBody = z.union([z.object({ url: z.string().url().max(4096) }), z.object({ plan: planInfo })]);
 
+const boxPlacementTierSchema = z.enum(["shared", "dedicated"]);
+export type BoxPlacementTier = z.infer<typeof boxPlacementTierSchema>;
+const boxPromoteReasonSchema = z.enum(["disk_threshold", "repository", "manual"]);
+export type BoxPromoteReason = z.infer<typeof boxPromoteReasonSchema>;
+const boxMigrationSchema = z.object({
+  to: boxPlacementTierSchema,
+  leaseId: z.string().min(1).max(128),
+  startedAt: z.number().finite(),
+});
+const boxDogPlacementSchema = z.object({
+  dog: z.string().regex(DOG_ID),
+  tier: boxPlacementTierSchema,
+  shard: z.number().int().min(0).optional(),
+  computerId: z.string().regex(COMPUTER_ID).optional(),
+  diskBytes: z.number().finite().min(0).optional(),
+  promotedReason: boxPromoteReasonSchema.optional(),
+  migrating: boxMigrationSchema.optional(),
+  updatedAt: z.number().finite().optional(),
+});
+export type BoxDogPlacement = z.infer<typeof boxDogPlacementSchema>;
+
+const boxPromotionCandidateSchema = z.union([
+  z.string().regex(DOG_ID).transform((dog) => ({ dog })),
+  z.object({
+    dog: z.string().regex(DOG_ID),
+    bytes: z.number().finite().min(0).optional(),
+    diskBytes: z.number().finite().min(0).optional(),
+    shard: z.number().int().min(0).optional(),
+  }).transform((entry) => ({
+    dog: entry.dog,
+    ...(entry.bytes !== undefined ? { bytes: entry.bytes } : entry.diskBytes !== undefined ? { bytes: entry.diskBytes } : {}),
+    ...(entry.shard !== undefined ? { shard: entry.shard } : {}),
+  })),
+]);
+export interface BoxPromotionCandidate {
+  dog: string;
+  bytes?: number;
+  shard?: number;
+}
+export interface BoxPlacements {
+  dogs: Record<string, number>;
+  placements: Record<string, BoxDogPlacement>;
+  heavyThresholdBytes?: number;
+  promotionCandidates: BoxPromotionCandidate[];
+}
+
+const boxPlacementsBody = z.object({
+  dogs: z.record(z.string().regex(DOG_ID), z.number().int().min(0)).optional(),
+  placements: z.union([
+    z.record(z.string().regex(DOG_ID), boxDogPlacementSchema),
+    z.array(boxDogPlacementSchema).max(10_000),
+  ]).optional(),
+  heavyThresholdBytes: z.number().finite().min(0).optional(),
+  promotionCandidates: z.array(boxPromotionCandidateSchema).max(10_000).optional(),
+});
+
+const boxPromotePayloadSchema = z.object({
+  dog: z.string().regex(DOG_ID).optional(),
+  tier: boxPlacementTierSchema.optional(),
+  computerId: z.string().regex(COMPUTER_ID).optional(),
+  placement: boxDogPlacementSchema.optional(),
+  reused: z.boolean().optional(),
+  bytes: z.number().finite().min(0).optional(),
+  sha256: z.string().regex(SHA256_HEX).optional(),
+});
+
+const boxPromoteBody = z.union([
+  z.object({ error: z.object({ code: z.string().optional(), message: z.string().optional(), status: z.number().int().optional() }) }),
+  z.object({ promoted: boxPromotePayloadSchema }),
+  boxPromotePayloadSchema,
+]);
+
+export interface BoxPromotionResult {
+  dog: string;
+  tier: "dedicated";
+  computerId: string;
+  placement?: BoxDogPlacement;
+  reused?: boolean;
+  bytes?: number;
+  sha256?: string;
+}
+
+const artifactEntrySchema = z.object({
+  path: z.string().min(1).max(ARTIFACT_PATH_MAX_CHARS),
+  bytes: z.number().int().min(0),
+  uploadedAt: z.string().min(1).max(64),
+  etag: z.string().max(256),
+  contentType: z.string().min(1).max(256),
+  sha256: z.string().regex(SHA256_HEX).optional(),
+});
+export type ArtifactEntry = z.infer<typeof artifactEntrySchema>;
+
+const artifactListingBody = z.object({
+  dog: z.string().regex(DOG_ID),
+  objects: z.array(artifactEntrySchema).max(10_000),
+  totalBytes: z.number().int().min(0),
+  truncated: z.boolean(),
+  cursor: z.string().min(1).max(2048).optional(),
+});
+export type ArtifactListing = z.infer<typeof artifactListingBody>;
+
+const artifactPutBody = z.object({
+  dog: z.string().regex(DOG_ID),
+  path: z.string().min(1).max(ARTIFACT_PATH_MAX_CHARS),
+  bytes: z.number().int().min(0),
+  etag: z.string().max(256),
+  contentType: z.string().min(1).max(256).optional(),
+  sha256: z.string().regex(SHA256_HEX).optional(),
+});
+export type ArtifactPutResult = z.infer<typeof artifactPutBody>;
+
+export interface ArtifactObject {
+  bytes: Buffer;
+  contentType: string;
+  etag?: string;
+  sha256?: string;
+}
+
+const artifactDeleteBody = z.object({
+  deleted: z.literal(true),
+  dog: z.string().regex(DOG_ID),
+  path: z.string().min(1).max(ARTIFACT_PATH_MAX_CHARS),
+});
+
 const unexpected = (what = "an unexpected answer") => new ComputersApiError(`later.dog's computers service returned ${what}`, 502, "invalid_response");
 
 function refusalMessage(status: number, theirs: string, keyFile: string, trial: boolean): string {
@@ -162,6 +299,29 @@ function refusalMessage(status: number, theirs: string, keyFile: string, trial: 
 function computerPath(id: string): string {
   if (!COMPUTER_ID.test(id)) throw Object.assign(new Error("invalid cloud computer id"), { status: 400 });
   return id;
+}
+function dogPath(dog: string): string {
+  if (!DOG_ID.test(dog)) throw Object.assign(new Error("invalid dog id"), { status: 400 });
+  return encodeURIComponent(dog);
+}
+function encodedArtifactPath(path: string): string {
+  if (
+    !path ||
+    path.length > ARTIFACT_PATH_MAX_CHARS ||
+    path.startsWith("/") ||
+    path.endsWith("/") ||
+    path.includes("\\") ||
+    hasControlChars(path)
+  ) {
+    throw Object.assign(new Error("invalid artifact path"), { status: 400 });
+  }
+  const segments = path.split("/");
+  for (const segment of segments) {
+    if (segment === "" || segment === "." || segment === "..") {
+      throw Object.assign(new Error("invalid artifact path"), { status: 400 });
+    }
+  }
+  return segments.map((segment) => encodeURIComponent(segment)).join("/");
 }
 function filesPath(id: string, path: string): string {
   if (!path || path.length > 4096 || path.includes("\0")) throw Object.assign(new Error("invalid file path"), { status: 400 });
@@ -211,8 +371,14 @@ export class ComputersClient {
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
-      response = await this.#fetch(`${this.api}${path}`, { method, body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        headers: { accept, ...headers, authorization: `Bearer ${this.#key}` } });
+      const init: RequestInit & { duplex?: "half" } = {
+        method,
+        body,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers: { accept, ...headers, authorization: `Bearer ${this.#key}` },
+        ...(typeof ReadableStream !== "undefined" && body instanceof ReadableStream ? { duplex: "half" } : {}),
+      };
+      response = await this.#fetch(`${this.api}${path}`, init);
     } catch (error) {
       if (signal?.aborted) throw error;
       throw new ComputersApiError(timeout.aborted ? "later.dog's computers service did not answer in time" : "later.dog's computers service could not be reached", 0, undefined, { cause: error });
@@ -377,5 +543,164 @@ export class ComputersClient {
     try { response = await this.#send("/trial", { method: "DELETE", timeoutMs: 30_000 }); }
     catch (error) { if (error instanceof ComputersApiError && error.httpStatus === 401) return; throw error; }
     await this.#read(response, z.object({ ended: z.literal(true) }));
+  }
+
+  async boxPlacements(options: { signal?: AbortSignal } = {}): Promise<BoxPlacements> {
+    const body = await this.#read(await this.#send("/box/placements", { timeoutMs: 15_000, signal: options.signal }), boxPlacementsBody);
+    const placements: Record<string, BoxDogPlacement> = {};
+    if (Array.isArray(body.placements)) {
+      for (const record of body.placements) placements[record.dog] = record;
+    } else if (body.placements) {
+      for (const [key, record] of Object.entries(body.placements)) {
+        if (record.dog !== key) throw unexpected("a mismatched dog placement entry");
+        placements[key] = record;
+      }
+    }
+    return {
+      dogs: body.dogs ?? {},
+      placements,
+      ...(body.heavyThresholdBytes !== undefined ? { heavyThresholdBytes: body.heavyThresholdBytes } : {}),
+      promotionCandidates: body.promotionCandidates ?? [],
+    };
+  }
+
+  async promoteBoxDog(
+    dog: string,
+    options: { size?: string; reason?: BoxPromoteReason; signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<BoxPromotionResult> {
+    const id = dogPath(dog);
+    const payload = {
+      ...(options.size ? { size: options.size } : {}),
+      ...(options.reason ? { reason: options.reason } : {}),
+    };
+    const response = await this.#send(`/box/desktops/${id}/promote`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers: JSON_TYPE,
+      timeoutMs: options.timeoutMs ?? PROMOTE_TIMEOUT_MS,
+      signal: options.signal,
+    });
+    const parsed = await this.#read(response, boxPromoteBody);
+    if ("error" in parsed) {
+      const code = typeof parsed.error.code === "string" && /^[a-z0-9_]{1,64}$/.test(parsed.error.code) ? parsed.error.code : undefined;
+      const status = typeof parsed.error.status === "number" && parsed.error.status >= 400 && parsed.error.status < 600 ? parsed.error.status : 500;
+      const message = (parsed.error.message ?? "").trim().slice(0, 300) || `later.dog's computers service could not promote that dog (${status})`;
+      throw new ComputersApiError(message, status, code);
+    }
+    const detail = "promoted" in parsed ? parsed.promoted : parsed;
+    const computerId = detail.computerId ?? detail.placement?.computerId;
+    if (!computerId || !COMPUTER_ID.test(computerId)) throw unexpected("a promotion answer without a valid computer id");
+    if (detail.dog && detail.dog !== dog) throw unexpected("a promotion answer for a different dog");
+    if (detail.placement && detail.placement.dog !== dog) throw unexpected("a promotion placement for a different dog");
+    return {
+      dog,
+      tier: "dedicated",
+      computerId,
+      ...(detail.placement ? { placement: detail.placement } : {}),
+      ...(detail.reused !== undefined ? { reused: detail.reused } : {}),
+      ...(detail.bytes !== undefined ? { bytes: detail.bytes } : {}),
+      ...(detail.sha256 ? { sha256: detail.sha256 } : {}),
+    };
+  }
+
+  async listArtifacts(
+    dog: string,
+    cursor?: string,
+    options: { limit?: number; prefix?: string; signal?: AbortSignal } = {},
+  ): Promise<ArtifactListing> {
+    const params = new URLSearchParams();
+    if (cursor) params.set("cursor", cursor);
+    if (options.limit !== undefined) {
+      if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 1000) {
+        throw Object.assign(new Error("invalid artifact list limit"), { status: 400 });
+      }
+      params.set("limit", String(options.limit));
+    }
+    if (options.prefix !== undefined && options.prefix !== "") {
+      encodedArtifactPath(options.prefix);
+      params.set("prefix", options.prefix);
+    }
+    const query = params.size ? `?${params.toString()}` : "";
+    const listing = await this.#read(
+      await this.#send(`/artifacts/${dogPath(dog)}${query}`, { timeoutMs: 30_000, signal: options.signal }),
+      artifactListingBody,
+    );
+    if (listing.dog !== dog) throw unexpected("an artifact listing for a different dog");
+    return listing;
+  }
+
+  async putArtifact(
+    dog: string,
+    path: string,
+    body: Uint8Array | Buffer | ReadableStream<Uint8Array> | string,
+    contentType = "application/octet-stream",
+    options: { sha256?: string; signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<ArtifactPutResult> {
+    if (options.sha256 !== undefined && !SHA256_HEX.test(options.sha256)) {
+      throw Object.assign(new Error("invalid artifact sha256"), { status: 400 });
+    }
+    const headers: Record<string, string> = {
+      "content-type": contentType,
+      ...(options.sha256 ? { "x-laterdog-sha256": options.sha256.toLowerCase() } : {}),
+    };
+    const payload = typeof body === "string" || body instanceof ReadableStream ? body : Uint8Array.from(body);
+    const result = await this.#read(
+      await this.#send(`/artifacts/${dogPath(dog)}/${encodedArtifactPath(path)}`, {
+        method: "PUT",
+        body: payload,
+        headers,
+        timeoutMs: options.timeoutMs ?? 120_000,
+        signal: options.signal,
+      }),
+      artifactPutBody,
+    );
+    if (result.dog !== dog || result.path !== path) throw unexpected("an artifact upload answer for a different object");
+    return result;
+  }
+
+  async getArtifact(
+    dog: string,
+    path: string,
+    options: { maxBytes?: number; signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<ArtifactObject | null> {
+    const maxBytes = options.maxBytes ?? MAX_ARTIFACT_BYTES;
+    let response: Response;
+    try {
+      response = await this.#send(`/artifacts/${dogPath(dog)}/${encodedArtifactPath(path)}`, {
+        accept: "*/*",
+        timeoutMs: options.timeoutMs ?? 120_000,
+        signal: options.signal,
+      });
+    } catch (error) {
+      if (error instanceof ComputersApiError && error.httpStatus === 404) return null;
+      throw error;
+    }
+    const bytes = await readCapped(response, maxBytes, () => new ComputersApiError(`that artifact is larger than ${maxBytes} bytes`, 413, "artifact_too_large"));
+    const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+    const etag = response.headers.get("etag") ?? undefined;
+    const sha256 = response.headers.get("x-laterdog-sha256") ?? undefined;
+    return {
+      bytes,
+      contentType,
+      ...(etag ? { etag } : {}),
+      ...(sha256 ? { sha256 } : {}),
+    };
+  }
+
+  async deleteArtifact(dog: string, path: string, options: { signal?: AbortSignal } = {}): Promise<boolean> {
+    let response: Response;
+    try {
+      response = await this.#send(`/artifacts/${dogPath(dog)}/${encodedArtifactPath(path)}`, {
+        method: "DELETE",
+        timeoutMs: 30_000,
+        signal: options.signal,
+      });
+    } catch (error) {
+      if (error instanceof ComputersApiError && error.httpStatus === 404) return false;
+      throw error;
+    }
+    const parsed = await this.#read(response, artifactDeleteBody);
+    if (parsed.dog !== dog || parsed.path !== path) throw unexpected("an artifact deletion answer for a different object");
+    return true;
   }
 }

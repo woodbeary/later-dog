@@ -12,7 +12,15 @@ import {
 } from "./laterdog/cloud-computers.ts";
 import type { RunBox } from "./laterdog/computer-runs.ts";
 import { boxMachine } from "./laterdog/box-machine.ts";
-import { workOnBox } from "./laterdog/box-screen.ts";
+import { screenOnBox, workOnBox } from "./laterdog/box-screen.ts";
+import {
+  dogPlacementCache,
+  poolFastPathEnabled,
+  resolveDogExecution,
+  type DogExecutionResolution,
+  type DogPlacementCache,
+  type ExecutionTier,
+} from "./laterdog/dog-runtime.ts";
 import type { JobComputer } from "./laterdog/computer-jobs.ts";
 import { refuseRetiredDog, retiredDog } from "./laterdog/retired-dogs.ts";
 
@@ -542,16 +550,55 @@ async function workComputer(client: ComputersClient, botId: string, repository?:
   return createOwn(client, botId, ownName(botId), wantedSize(cfg), repository);
 }
 
+async function promotedComputer(client: ComputersClient, id: string, signal?: AbortSignal): Promise<OwnComputer | null> {
+  signal?.throwIfAborted();
+  const found = await client.get(id, { signal }).catch(() => null);
+  signal?.throwIfAborted();
+  if (!found) {
+    dogPlacementCache.invalidate(client.api);
+    return null;
+  }
+  const cfg = ownComputersChosen() ? loadConfig() : {};
+  await fitSize(client, cfg, found.id, signal);
+  return own(found);
+}
+
+function tryOwnClient(): ComputersClient | null {
+  try {
+    return ownClient();
+  } catch {
+    return null;
+  }
+}
+
 export async function heavyRunBox(botId: string, options: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string } = {}): Promise<{ box: RunBox }> {
   if (!computersSelected()) throw Object.assign(new Error("Cloud computers are not set up here, so run it in your own folder instead."), { status: 409 });
   refuseRetiredDog(botId);
+  let placedDedicated: OwnComputer | null = null;
   if (workOnBox(botId)) {
-    const machine = boxMachine(botId);
-    if (options.expectedId && options.expectedId !== machine.box.computerId) throw new Error("The computer which started this job is no longer assigned to its dog.");
-    return { box: machine.box };
+    const client = tryOwnClient();
+    const resolution = await resolveDogExecution({
+      dog: botId,
+      client,
+      workOnSharedBox: true,
+      hasActiveBoxScreen: screenOnBox(botId),
+      hasRepository: Boolean(options.repository),
+      needsShell: true,
+      statelessTurn: false,
+    });
+    if (resolution.target === "dedicated" && resolution.dedicatedComputerId && client) {
+      placedDedicated = await promotedComputer(client, resolution.dedicatedComputerId);
+    }
+    if (!placedDedicated) {
+      const machine = boxMachine(botId);
+      if (options.expectedId && options.expectedId !== machine.box.computerId) throw new Error("The computer which started this job is no longer assigned to its dog.");
+      return { box: machine.box };
+    }
   }
   const client = ownClient();
-  const computer = options.expectedId ? await findOwn(client, botId) : await workComputer(client, botId, options.repository);
+  const computer = placedDedicated
+    ? placedDedicated
+    : options.expectedId ? await findOwn(client, botId) : await workComputer(client, botId, options.repository);
   if (!computer || options.expectedId && computer.id !== options.expectedId) throw new Error("The computer which started this job is no longer assigned to its dog.");
   const entry = computer.state;
   const refusedStart = entry === "running" ? undefined : starts.failure(computer.id);
@@ -592,12 +639,38 @@ export async function heavyRunBox(botId: string, options: { repository?: string;
 export async function jobComputer(botId: string): Promise<JobComputer> {
   if (!computersSelected()) return { state: "unsure" };
   if (retiredDog(botId)) return { state: "gone" };
-  if (workOnBox(botId)) return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false } };
+  let placedDedicatedId: string | undefined;
+  if (workOnBox(botId)) {
+    const client = tryOwnClient();
+    const resolution = await resolveDogExecution({
+      dog: botId,
+      client,
+      workOnSharedBox: true,
+      hasActiveBoxScreen: screenOnBox(botId),
+      needsShell: true,
+      statelessTurn: false,
+    });
+    if (resolution.target === "dedicated" && resolution.dedicatedComputerId && client) {
+      placedDedicatedId = resolution.dedicatedComputerId;
+    } else {
+      return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false } };
+    }
+  }
   const client = ownClient();
-  let computer = await findOwn(client, botId);
-  if (computer?.state === "running" && computer.durableJobs === undefined) {
-    const current = await client.get(computer.id);
-    computer = current && current.name === computer.name ? own(current) : null;
+  let computer: OwnComputer | null;
+  if (placedDedicatedId) {
+    const current = await client.get(placedDedicatedId).catch(() => null);
+    computer = current ? own(current) : null;
+    if (!computer) {
+      dogPlacementCache.invalidate(client.api);
+      return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false } };
+    }
+  } else {
+    computer = await findOwn(client, botId);
+    if (computer?.state === "running" && computer.durableJobs === undefined) {
+      const current = await client.get(computer.id);
+      computer = current && current.name === computer.name ? own(current) : null;
+    }
   }
   if (!computer) return { state: "gone" };
   if (computer.state === "archived") return { state: "asleep" };
@@ -626,25 +699,109 @@ export async function previousProjectComputer(botId: string, id: string): Promis
   };
 }
 
-export async function engineComputer(botId: string, signal?: AbortSignal): Promise<{ box: RunBox; stream: () => ReturnType<ComputersClient["process"]>; home?: string }> {
+export interface EnsureDogComputerOptions {
+  repository?: string;
+  signal?: AbortSignal;
+  placementCache?: DogPlacementCache;
+  poolFastPathEnabled?: boolean;
+  statelessTurn?: boolean;
+  needsBrowser?: boolean;
+  needsShell?: boolean;
+  needsFileState?: boolean;
+  hasWorkFolder?: boolean;
+  dedicatedRequested?: boolean;
+  savedBytes?: number;
+}
+
+export type EnsuredDogComputer =
+  | { tier: "pool"; resolution: DogExecutionResolution }
+  | {
+    tier: "shared" | "dedicated";
+    resolution: DogExecutionResolution;
+    box: RunBox;
+    stream: () => ReturnType<ComputersClient["process"]>;
+    home?: string;
+  };
+
+export async function ensureDogComputer(botId: string, options: EnsureDogComputerOptions = {}): Promise<EnsuredDogComputer> {
   if (!computersSelected()) throw new Error("Cloud computers are not configured.");
   refuseRetiredDog(botId);
-  if (workOnBox(botId)) return boxMachine(botId, signal);
-  const client = ownClient();
-  const computer = await workComputer(client, botId, undefined, signal);
-  const ready = await waitRunning(client, computer.id, ENGINE_BOOT_BUDGET_MS, undefined, { wanted: () => !signal?.aborted }, signal);
-  signal?.throwIfAborted();
+  const onSharedBox = workOnBox(botId);
+  const client = tryOwnClient();
+  const resolution = await resolveDogExecution({
+    dog: botId,
+    client,
+    cache: options.placementCache,
+    workOnSharedBox: onSharedBox,
+    hasActiveBoxScreen: screenOnBox(botId),
+    dedicatedRequested: options.dedicatedRequested,
+    hasRepository: Boolean(options.repository),
+    hasWorkFolder: options.hasWorkFolder,
+    needsBrowser: options.needsBrowser,
+    needsShell: options.needsShell,
+    needsFileState: options.needsFileState,
+    statelessTurn: options.statelessTurn,
+    poolFastPathEnabled: poolFastPathEnabled(process.env, options.poolFastPathEnabled),
+    savedBytes: options.savedBytes,
+    signal: options.signal,
+  });
+
+  if (resolution.target === "pool") {
+    return { tier: "pool", resolution };
+  }
+
+  if (resolution.target === "shared") {
+    return { tier: "shared", resolution, ...boxMachine(botId, options.signal) };
+  }
+
+  const activeClient = client ?? ownClient();
+  let computer: OwnComputer | null = null;
+  if (resolution.dedicatedComputerId) {
+    computer = await promotedComputer(activeClient, resolution.dedicatedComputerId, options.signal);
+    if (!computer && onSharedBox) {
+      return { tier: "shared", resolution: { ...resolution, target: "shared" }, ...boxMachine(botId, options.signal) };
+    }
+  }
+  if (!computer) computer = await workComputer(activeClient, botId, options.repository, options.signal);
+  const ready = await waitRunning(
+    activeClient,
+    computer.id,
+    ENGINE_BOOT_BUDGET_MS,
+    options.repository,
+    { wanted: () => !options.signal?.aborted },
+    options.signal,
+  );
+  options.signal?.throwIfAborted();
   if (!ready) throw new Error("The dog's cloud computer could not start.");
   return {
+    tier: "dedicated",
+    resolution,
     box: {
       computerId: ready.id,
-      exec: (command, timeoutMs) => runOwn(client, ready.id, command, { timeoutMs, signal }),
-      write: (path, bytes) => client.writeFile(ready.id, path, bytes, { signal }),
-      read: (path) => client.readFile(ready.id, path, { signal }),
+      exec: (command, timeoutMs) => runOwn(activeClient, ready.id, command, { timeoutMs, signal: options.signal }),
+      write: (path, bytes) => activeClient.writeFile(ready.id, path, bytes, { signal: options.signal }),
+      read: (path) => activeClient.readFile(ready.id, path, { signal: options.signal }),
     },
-    stream: () => { signal?.throwIfAborted(); return client.process(ready.id); },
+    stream: () => { options.signal?.throwIfAborted(); return activeClient.process(ready.id); },
   };
 }
+
+export async function engineComputer(botId: string, signal?: AbortSignal): Promise<{ box: RunBox; stream: () => ReturnType<ComputersClient["process"]>; home?: string }> {
+  const ensured = await ensureDogComputer(botId, {
+    signal,
+    needsShell: true,
+    statelessTurn: false,
+    poolFastPathEnabled: false,
+  });
+  if (ensured.tier === "pool") throw new Error("Tier-0 pool cannot open a computer engine directly.");
+  return {
+    box: ensured.box,
+    stream: ensured.stream,
+    ...(ensured.home !== undefined ? { home: ensured.home } : {}),
+  };
+}
+
+export type { ExecutionTier };
 
 export async function taskMachineComputer(id: string, signal?: AbortSignal): Promise<{ box: RunBox; stream: () => ReturnType<ComputersClient["process"]> }> {
   if (!computersSelected()) throw new Error("Cloud computers are not configured.");

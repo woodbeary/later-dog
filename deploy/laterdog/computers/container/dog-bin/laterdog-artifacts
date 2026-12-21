@@ -1,0 +1,302 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: laterdog-artifacts <command> [args]
+
+Commands:
+  list [--cursor <token>] [--prefix <rel-path>]   List cold-blob artifacts for this dog
+  put <local-file> <remote-path>                  Upload a cold blob to Worker-signed R2 storage
+  get <remote-path> <local-file>                  Download a cold blob (use - for stdout)
+  head <remote-path>                              Show metadata headers for a cold blob
+  rm <remote-path>                                Delete a cold blob
+  info                                            Show configuration and storage guidance
+
+Environment:
+  LATERDOG_COMPUTERS_API       Computers Worker API URL (e.g. https://cloud.later.dog/v1)
+  LATERDOG_COMPUTERS_KEY       Bearer key (or LATERDOG_COMPUTERS_KEY_FILE)
+  LATERDOG_DOG_ID              Dog identifier
+
+Storage guidance:
+  /mnt/artifacts and laterdog-artifacts store cold blobs (media, exports, datasets,
+  recordings, archives) in R2 through the Worker with zero R2 keys inside the container.
+  NEVER store live .git repositories, node_modules, cargo target/, or SQLite databases here.
+EOF
+}
+
+die() {
+  printf 'laterdog-artifacts: %s\n' "$1" >&2
+  exit 1
+}
+
+normalize_api() {
+  raw="${LATERDOG_COMPUTERS_API:-}"
+  [ -n "$raw" ] || die "LATERDOG_COMPUTERS_API is not set."
+  raw="${raw%/}"
+  case "$raw" in
+    http://*|https://*) ;;
+    *) die "LATERDOG_COMPUTERS_API must start with http:// or https://." ;;
+  esac
+  case "$raw" in
+    */v1) printf '%s' "$raw" ;;
+    *) printf '%s/v1' "$raw" ;;
+  esac
+}
+
+load_key() {
+  key="${LATERDOG_COMPUTERS_KEY:-}"
+  if [ -z "$key" ] && [ -n "${LATERDOG_COMPUTERS_KEY_FILE:-}" ]; then
+    [ -r "$LATERDOG_COMPUTERS_KEY_FILE" ] || die "LATERDOG_COMPUTERS_KEY_FILE is not readable."
+    key="$(tr -d '\r\n' < "$LATERDOG_COMPUTERS_KEY_FILE")"
+  fi
+  [ -n "$key" ] || die "LATERDOG_COMPUTERS_KEY is not set."
+  case "$key" in
+    *'"'*|*\\*|*'	'*|*' '*) die "LATERDOG_COMPUTERS_KEY contains unsupported characters." ;;
+  esac
+  printf '%s' "$key"
+}
+
+load_dog() {
+  dog="${LATERDOG_DOG_ID:-}"
+  [ -n "$dog" ] || die "LATERDOG_DOG_ID is not set."
+  case "$dog" in
+    *[!A-Za-z0-9_-]*) die "LATERDOG_DOG_ID must contain only letters, digits, dashes, or underscores." ;;
+  esac
+  if [ "${#dog}" -gt 64 ]; then
+    die "LATERDOG_DOG_ID must be at most 64 characters."
+  fi
+  printf '%s' "$dog"
+}
+
+validate_remote_path() {
+  rel="$1"
+  [ -n "$rel" ] || die "Remote path must not be empty."
+  if [ "${#rel}" -gt 512 ]; then
+    die "Remote path must be at most 512 characters."
+  fi
+  case "$rel" in
+    /*|*/|*\\*|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*)
+      die "Remote path must be relative with no leading/trailing slash, backslash, or dot traversal."
+      ;;
+  esac
+}
+
+warn_if_hot_path() {
+  case "$1" in
+    .git|.git/*|*/.git|*/.git/*|node_modules|node_modules/*|*/node_modules|*/node_modules/*|*.sqlite|*.sqlite3|*.db)
+      printf 'laterdog-artifacts: warning: R2 artifacts are for cold blobs (media/exports/archives), NEVER for .git, node_modules, or SQLite.\n' >&2
+      ;;
+  esac
+}
+
+encode_path() {
+  printf '%s' "$1" | LC_ALL=C od -An -v -tx1 | LC_ALL=C awk '
+    BEGIN {
+      for (i = 0; i < 256; i++) {
+        hex = sprintf("%02x", i)
+        if ((i >= 48 && i <= 57) || (i >= 65 && i <= 90) || (i >= 97 && i <= 122) || i == 45 || i == 46 || i == 47 || i == 95 || i == 126) {
+          map[hex] = sprintf("%c", i)
+        } else {
+          map[hex] = sprintf("%%%02X", i)
+        }
+      }
+    }
+    {
+      for (i = 1; i <= NF; i++) {
+        printf "%s", map[tolower($i)]
+      }
+    }
+  '
+}
+
+encode_query() {
+  printf '%s' "$1" | LC_ALL=C od -An -v -tx1 | LC_ALL=C awk '
+    BEGIN {
+      for (i = 0; i < 256; i++) {
+        hex = sprintf("%02x", i)
+        if ((i >= 48 && i <= 57) || (i >= 65 && i <= 90) || (i >= 97 && i <= 122) || i == 45 || i == 46 || i == 95 || i == 126) {
+          map[hex] = sprintf("%c", i)
+        } else {
+          map[hex] = sprintf("%%%02X", i)
+        }
+      }
+    }
+    {
+      for (i = 1; i <= NF; i++) {
+        printf "%s", map[tolower($i)]
+      }
+    }
+  '
+}
+
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    printf ''
+  fi
+}
+
+cmd="${1:-info}"
+[ "$#" -gt 0 ] && shift
+
+case "$cmd" in
+  -h|--help|help)
+    usage
+    exit 0
+    ;;
+  info)
+    api_state="${LATERDOG_COMPUTERS_API:-not set}"
+    dog_state="${LATERDOG_DOG_ID:-not set}"
+    if [ -n "${LATERDOG_COMPUTERS_KEY:-}" ]; then
+      key_state="configured (env)"
+    elif [ -n "${LATERDOG_COMPUTERS_KEY_FILE:-}" ] && [ -r "${LATERDOG_COMPUTERS_KEY_FILE:-}" ]; then
+      key_state="configured (file)"
+    else
+      key_state="not configured"
+    fi
+    cat <<EOF
+laterdog-artifacts (Worker-signed R2 cold-blob offload)
+  API:  ${api_state}
+  Dog:  ${dog_state}
+  Auth: ${key_state} (zero R2 credentials inside container)
+
+Cold-blob policy:
+  Use laterdog-artifacts (and /mnt/artifacts) for cold blobs: media, exports, datasets,
+  recordings, and archives so they consume zero local 20 GB container disk.
+  NEVER use R2 artifacts for live .git repos, node_modules, cargo target/, or SQLite files.
+EOF
+    exit 0
+    ;;
+esac
+
+command -v curl >/dev/null 2>&1 || die "curl is required."
+api="$(normalize_api)"
+key="$(load_key)"
+dog="$(load_dog)"
+
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT INT TERM
+tmp_out="$tmp_dir/out"
+
+curl_auth_config() {
+  printf 'header = "Authorization: Bearer %s"\n' "$key"
+}
+
+check_http_status() {
+  status="$1"
+  case "$status" in
+    2??) return 0 ;;
+    *)
+      if [ -s "$tmp_out" ]; then
+        cat "$tmp_out" >&2
+        printf '\n' >&2
+      fi
+      die "request failed with HTTP ${status}"
+      ;;
+  esac
+}
+
+case "$cmd" in
+  list)
+    query=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --cursor)
+          [ "$#" -ge 2 ] || die "--cursor requires a value."
+          val="$(encode_query "$2")"
+          query="${query:+${query}&}cursor=${val}"
+          shift 2
+          ;;
+        --prefix)
+          [ "$#" -ge 2 ] || die "--prefix requires a value."
+          validate_remote_path "$2"
+          val="$(encode_query "$2")"
+          query="${query:+${query}&}prefix=${val}"
+          shift 2
+          ;;
+        --limit)
+          [ "$#" -ge 2 ] || die "--limit requires a value."
+          val="$(encode_query "$2")"
+          query="${query:+${query}&}limit=${val}"
+          shift 2
+          ;;
+        *)
+          die "Unknown list option: $1"
+          ;;
+      esac
+    done
+    url="${api}/artifacts/${dog}${query:+?${query}}"
+    status="$(curl_auth_config | curl -sS --config - -o "$tmp_out" -w '%{http_code}' -H 'Accept: application/json' "$url")"
+    check_http_status "$status"
+    cat "$tmp_out"
+    printf '\n'
+    ;;
+  put)
+    [ "$#" -eq 2 ] || die "Usage: laterdog-artifacts put <local-file> <remote-path>"
+    local_file="$1"
+    remote_path="$2"
+    [ -f "$local_file" ] || die "Local file does not exist or is not a regular file: ${local_file}"
+    validate_remote_path "$remote_path"
+    warn_if_hot_path "$remote_path"
+    encoded="$(encode_path "$remote_path")"
+    url="${api}/artifacts/${dog}/${encoded}"
+    digest="$(file_sha256 "$local_file")"
+    content_type="${LATERDOG_ARTIFACT_CONTENT_TYPE:-application/octet-stream}"
+    if [ -n "$digest" ]; then
+      status="$(curl_auth_config | curl -sS --config - -o "$tmp_out" -w '%{http_code}' -H "Content-Type: ${content_type}" -H "x-laterdog-sha256: ${digest}" -T "$local_file" "$url")"
+    else
+      status="$(curl_auth_config | curl -sS --config - -o "$tmp_out" -w '%{http_code}' -H "Content-Type: ${content_type}" -T "$local_file" "$url")"
+    fi
+    check_http_status "$status"
+    cat "$tmp_out"
+    printf '\n'
+    ;;
+  get)
+    [ "$#" -eq 2 ] || die "Usage: laterdog-artifacts get <remote-path> <local-file>"
+    remote_path="$1"
+    local_file="$2"
+    validate_remote_path "$remote_path"
+    encoded="$(encode_path "$remote_path")"
+    url="${api}/artifacts/${dog}/${encoded}"
+    if [ "$local_file" = "-" ]; then
+      status="$(curl_auth_config | curl -sS --config - -o "$tmp_out" -w '%{http_code}' "$url")"
+      check_http_status "$status"
+      cat "$tmp_out"
+    else
+      status="$(curl_auth_config | curl -sS --config - -o "$tmp_out" -w '%{http_code}' "$url")"
+      check_http_status "$status"
+      dest_dir="$(dirname "$local_file")"
+      [ -d "$dest_dir" ] || mkdir -p "$dest_dir"
+      mv "$tmp_out" "$local_file" 2>/dev/null || { cp "$tmp_out" "$local_file" && rm -f "$tmp_out"; }
+    fi
+    ;;
+  head)
+    [ "$#" -eq 1 ] || die "Usage: laterdog-artifacts head <remote-path>"
+    remote_path="$1"
+    validate_remote_path "$remote_path"
+    encoded="$(encode_path "$remote_path")"
+    url="${api}/artifacts/${dog}/${encoded}"
+    status="$(curl_auth_config | curl -sS --config - -I -o "$tmp_out" -w '%{http_code}' "$url")"
+    check_http_status "$status"
+    cat "$tmp_out"
+    ;;
+  rm)
+    [ "$#" -eq 1 ] || die "Usage: laterdog-artifacts rm <remote-path>"
+    remote_path="$1"
+    validate_remote_path "$remote_path"
+    encoded="$(encode_path "$remote_path")"
+    url="${api}/artifacts/${dog}/${encoded}"
+    status="$(curl_auth_config | curl -sS --config - -X DELETE -o "$tmp_out" -w '%{http_code}' -H 'Accept: application/json' "$url")"
+    check_http_status "$status"
+    cat "$tmp_out"
+    printf '\n'
+    ;;
+  *)
+    usage >&2
+    die "Unknown command: ${cmd}"
+    ;;
+esac
