@@ -26,6 +26,7 @@ export const FILES = [
   { from: "dog-apt", to: "usr/local/lib/laterdog/dog-apt", mode: 0o755 },
   { from: "dog-bin/apt", to: "usr/local/lib/laterdog/bin/apt", mode: 0o755 },
   { from: "dog-bin/apt-get", to: "usr/local/lib/laterdog/bin/apt-get", mode: 0o755 },
+  { from: "dog-bin/laterdog-artifacts", to: "usr/local/lib/laterdog/bin/laterdog-artifacts", mode: 0o755 },
 ];
 
 export const NETWORK_PACKAGES = [

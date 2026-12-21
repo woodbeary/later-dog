@@ -15,6 +15,7 @@ import { placedObject } from "../../../../shared/placement.ts";
 export const HOME_IMAGE = "home";
 export const FORWARD_MEMORY_MS = 15_000;
 export const SAVE_READ_MS = 10_000;
+export const MACHINE_READ_MS = 10_000;
 const INSTANCES: Record<HomeSize, MachineInstance> = { standard: "standard-1", large: "standard-4" };
 const DIGEST = /(?:^|@)sha256:([a-f0-9]{64})$/;
 
@@ -127,7 +128,7 @@ export class CloudHome extends homeHost(MachineHost) {
   protected override async moveWhenAway(record: HomeRecord): Promise<boolean> {
     const container = this.ctx.container;
     if (!container?.running) return false;
-    const drift = machineDrift(await container.inspect().catch(() => null), this.machineStart());
+    const drift = machineDrift(await within(container.inspect().catch(() => null), MACHINE_READ_MS, null), this.machineStart());
     if (!drift) return false;
     const now = Date.now();
     const held = moveHeld(await this.activity(record).catch(() => null), now) ?? (cleanSave(await this.saveStatus(), now) ? null : "unsaved");

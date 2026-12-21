@@ -1,4 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { within } from "./hang-watch.ts";
 
 export type MachineInstance = "standard-1" | "standard-4";
 export type MachineStatus = "stopped" | "running" | "healthy";
@@ -52,6 +53,7 @@ const SCHEDULES_KEY = "machine-schedules";
 const STATUS_KEY = "machine-status";
 export const MACHINE_LINGER_MS = 20 * 60_000;
 export const MACHINE_CHECK_MS = 60_000;
+export const SCHEDULED_PATIENCE_MS = 2 * 60_000;
 export const PORT_READY_MS = 20_000;
 const PORT_PING_MS = 5_000;
 const PORT_POLL_MS = 300;
@@ -371,10 +373,15 @@ export abstract class MachineHost extends DurableObject<Env> {
         console.error(`laterdog home: no ${entry.callback} to run`);
         continue;
       }
-      try {
-        await (callback as () => unknown).call(this);
-      } catch (error) {
-        console.error(`laterdog home: ${entry.callback} failed: ${said(error)}`);
+      const ran = (async () => { await (callback as () => unknown).call(this); })().then(
+        () => true,
+        (error: unknown) => {
+          console.error(`laterdog home: ${entry.callback} failed: ${said(error)}`);
+          return true;
+        },
+      );
+      if (!(await within(ran, SCHEDULED_PATIENCE_MS, false))) {
+        console.error(`laterdog home: ${entry.callback} has run for over ${SCHEDULED_PATIENCE_MS / 1000} s; what is due after it goes ahead`);
       }
     }
   }
