@@ -62,7 +62,7 @@ describe("personal box routes", () => {
 
   it("takes a dog back only to a copy named by kind and name, and answers on a kept-open connection", async () => {
     const asked: unknown[] = [];
-    const box = { place: async () => 0, ensure: async () => ({ started: false }), goBack: async (dog: string, copy: unknown, stop: boolean) => { asked.push({ dog, copy, stop }); return { went: false, why: "working" }; } };
+    const box = { route: async () => ({ own: false, shard: 0 }), refusal: async () => undefined, ensure: async () => ({ started: false }), goBack: async (dog: string, copy: unknown, stop: boolean) => { asked.push({ dog, copy, stop }); return { went: false, why: "working" }; } };
     const boxes = { idFromName: (name: string) => name, get: () => box } as never;
     const owner = { person: "registry", trial: false, computers: async () => [], computer: () => { throw new Error("no computer"); } };
     const post = (body: string) => boxRequest({ op: "goBack", dog: "dog-1" }, new Request("https://x/v1/box/desktops/dog-1/go-back", { method: "POST", body }), { boxes, state: {} as R2Bucket }, owner);

@@ -86,6 +86,7 @@ export type NotBack =
   | "could not keep the current state"
   | "could not set the copy"
   | "could not bring the copy back"
+  | "moved"
   | RestKept;
 
 export interface WentTo { copy: CopyRef; savedAt: string; before?: string }

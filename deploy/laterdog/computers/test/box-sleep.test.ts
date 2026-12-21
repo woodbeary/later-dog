@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, PersonalBox } from "../src/box";
 import { OWNER_BOX, SLEEP_AFTER_MS, SLEEP_RETRY_MS, maySleep, type SleepFacts } from "../src/box-sleep";
-import { FakeContainer, fakeState } from "./fakes";
+import { FakeContainer, fakeState, loneBoxes } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -72,7 +72,7 @@ function quietBox(options: { person: string; load?: number; working?: string[]; 
     return undefined;
   };
   const registry = { recordPersonSpend: async (input: { person: string; spend: unknown }) => { options.charged?.push(input); return true; } };
-  const env = { BOX_STATE: { get: async () => null, head: async () => null, put: async () => undefined }, TRIALS: { idFromName: (name: string) => name, get: () => registry } } as unknown as Env;
+  const env = { BOX: loneBoxes, BOX_STATE: { get: async () => null, head: async () => null, put: async () => undefined }, TRIALS: { idFromName: (name: string) => name, get: () => registry } } as unknown as Env;
   const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
   const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
   storage.kv.put("box", { person: options.person, generation: 3, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });

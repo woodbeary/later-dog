@@ -4,11 +4,11 @@ import { FILE_MAX_BYTES, parseExec, parsePath } from "./inputs";
 import type { MachineAnswer } from "./box-machine";
 import type { PersonalBox } from "./box";
 import type { ComputerView } from "./computer";
-import { inventoryRow, moveProfile, moveRecords, retirementCheck, storedPackages, type MovableComputer } from "./box-migrate";
+import { inventoryRow, moveRecords, retirementCheck, storedPackages } from "./box-migrate";
 import { placedObject } from "../../../../shared/placement";
 import { copyRef, savedCopies } from "./box-go-back";
 import { HEAVY_DOG_PROMOTE_BYTES } from "./box-keeping";
-import { buildPlacementsView, parsePromoteBody, savedProfilesFromBucket } from "./box-promote";
+import { buildPlacementsView, parseMoveBody, savedProfilesFromBucket } from "./box-promote";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -23,7 +23,7 @@ const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id 
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
-const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard|\/copies|\/go-back|\/promote)?$/;
+const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard|\/copies|\/go-back|\/promote|\/demote)?$/;
 export const BOX_DOGS_PER_BOX = 200;
 export const SHARD_WEIGHT_TARGET_BYTES = 10 * 1024 ** 3;
 
@@ -112,7 +112,7 @@ export const ownBoxName = (person: string, dog: string): string => `box:${person
 export type BoxRoute =
   | { op: "view" | "start" | "stop" | "profiles" | "placements" | "inventory" | "retirement" | "sharedTools" | "installTools" }
   | { op: "move"; dog: string; computer: string }
-  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard" | "copies" | "goBack" | "promote"; dog: string }
+  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard" | "copies" | "goBack" | "promote" | "demote"; dog: string }
   | { op: "method_not_allowed"; allow: string[] };
 
 export function boxRoute(method: string, pathname: string): BoxRoute | undefined {
@@ -141,6 +141,7 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   if (match[2] === "/copies") return method === "GET" ? { op: "copies", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (match[2] === "/go-back") return method === "POST" ? { op: "goBack", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/promote") return method === "POST" ? { op: "promote", dog } : { op: "method_not_allowed", allow: ["POST"] };
+  if (match[2] === "/demote") return method === "POST" ? { op: "demote", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/input") return method === "POST" ? { op: "input", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/viewer") return method === "GET" ? { op: "viewer", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (method === "POST") return { op: "open", dog };
@@ -175,7 +176,6 @@ export interface BoxOwner {
   person: string;
   trial: boolean;
   computers(): Promise<ComputerView[]>;
-  computer(id: string): MovableComputer;
 }
 
 export interface BoxPlace {
@@ -184,17 +184,22 @@ export interface BoxPlace {
   perBox?: number;
 }
 
-export async function boxFor(place: BoxPlace, person: string, dog: string): Promise<DurableObjectStub<PersonalBox>> {
+export async function boxFor(place: BoxPlace, person: string, dog: string): Promise<{ box: DurableObjectStub<PersonalBox>; own: boolean }> {
   const directory = personalBox(place.boxes, person);
-  const shard = await directory.place(dog, place.perBox ?? BOX_DOGS_PER_BOX);
-  return shard === 0 ? directory : placedObject(place.boxes, shardName(person, shard));
+  const at = await directory.route(dog, place.perBox ?? BOX_DOGS_PER_BOX);
+  if (at.own) return { box: placedObject(place.boxes, ownBoxName(person, dog)), own: true };
+  return { box: at.shard === 0 ? directory : placedObject(place.boxes, shardName(person, at.shard)), own: false };
 }
 
-async function shards(place: BoxPlace, person: string): Promise<Array<{ shard: number; box: DurableObjectStub<PersonalBox>; dogs: number }>> {
-  const placement = await personalBox(place.boxes, person).placements();
+async function boxes(place: BoxPlace, person: string) {
+  const directory = personalBox(place.boxes, person);
+  const [placement, owned] = await Promise.all([directory.placements(), directory.ownDogs()]);
   const counts = new Map<number, number>([[0, 0]]);
-  for (const shard of Object.values(placement.dogs)) counts.set(shard, (counts.get(shard) ?? 0) + 1);
-  return [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: shard === 0 ? personalBox(place.boxes, person) : placedObject(place.boxes, shardName(person, shard)) }));
+  for (const [dog, shard] of Object.entries(placement.dogs)) counts.set(shard, (counts.get(shard) ?? 0) + (owned.includes(dog) ? 0 : 1));
+  return {
+    shared: [...counts].sort(([a], [b]) => a - b).map(([shard, dogs]) => ({ shard, dogs, box: shard === 0 ? directory : placedObject(place.boxes, shardName(person, shard)) })),
+    own: owned.map((dog) => ({ dog, box: placedObject(place.boxes, ownBoxName(person, dog)) })),
+  };
 }
 
 const machineAnswer = (answer: MachineAnswer): Response => answer.bytes
@@ -208,18 +213,21 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
   if (route.op === "method_not_allowed") return json({ error: { code: "method_not_allowed", message: "Method not allowed." } }, 405, { allow: route.allow.join(", ") });
   if ("dog" in route && !validDog(route.dog)) return apiError(BAD_DOG);
   if (route.op === "copies") return json({ copies: await savedCopies(place.state, person, route.dog) });
-  const box = "dog" in route && route.op !== "move" && route.op !== "promote" ? await boxFor(place, person, route.dog) : personalBox(namespace, person);
+  const { box, own } = "dog" in route && route.op !== "move" && route.op !== "promote" && route.op !== "demote" ? await boxFor(place, person, route.dog) : { box: personalBox(namespace, person), own: false };
   switch (route.op) {
     case "view": {
-      const all = await shards(place, person);
-      const statuses = await Promise.all(all.map(async ({ shard, box: one, dogs }) => ({ shard, dogs, status: (await one.status()) ?? null })));
-      return json({ box: statuses[0]?.status ?? null, maxDesktops: BOX_DESKTOPS, perBox: place.perBox ?? BOX_DOGS_PER_BOX, shards: statuses });
+      const all = await boxes(place, person);
+      const statuses = await Promise.all(all.shared.map(async ({ shard, box: one, dogs }) => ({ shard, dogs, status: (await one.status()) ?? null })));
+      const owned = await Promise.all(all.own.map(async ({ dog, box: one }) => ({ own: dog, dogs: 1, status: (await one.status()) ?? null })));
+      return json({ box: statuses[0]?.status ?? null, maxDesktops: BOX_DESKTOPS, perBox: place.perBox ?? BOX_DOGS_PER_BOX, shards: [...statuses, ...owned] });
     }
     case "start":
       return json({ box: await box.ensure(person) }, 202);
-    case "stop":
-      for (const { box: one } of (await shards(place, person)).reverse()) await one.stop();
+    case "stop": {
+      const all = await boxes(place, person);
+      for (const { box: one } of [...all.own, ...all.shared.reverse()]) await one.stop();
       return json({ stopped: true });
+    }
     case "inventory": {
       const moved = new Map((await moveRecords(place.state, person)).map((record) => [record.computer, record]));
       const computers = await owner.computers();
@@ -234,7 +242,7 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     case "move": {
       if (!COMPUTER_ID.test(route.computer)) return apiError(NOT_YOURS);
       if (!(await owner.computers()).some((view) => view.id === route.computer)) return apiError(NOT_YOURS);
-      const moving = moveProfile({ computer: owner.computer(route.computer), computerId: route.computer, dog: route.dog, person, bucket: place.state })
+      const moving = box.importComputer(person, route.dog, route.computer)
         .then((moved) => moved.ok ? { moved } : { error: { code: moved.code, message: moved.message, status: moved.status } })
         .catch((error: unknown) => ({ error: { code: "move_failed", message: error instanceof Error ? error.message : String(error), status: 500 } }));
       return keptOpenJson(moving);
@@ -249,40 +257,36 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
       ]);
       return json(buildPlacementsView({ placement, records, saved, heavyThresholdBytes: HEAVY_DOG_PROMOTE_BYTES }));
     }
-    case "promote": {
+    case "promote":
+    case "demote": {
       const rawText = await request.text();
       let rawBody: unknown;
       if (rawText.trim() !== "") {
         try { rawBody = JSON.parse(rawText); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
       }
-      const parsed = parsePromoteBody(rawBody);
+      const parsed = parseMoveBody(rawBody);
       if (!parsed.ok) return apiError(parsed.refusal);
-      const leaseId = crypto.randomUUID();
-      const leased = await box.acquirePromoteLease(route.dog, leaseId);
-      if (leased.status === "conflict") {
-        return json({ error: { code: "promotion_in_progress", message: `Promotion for ${route.dog} is already in progress.`, migrating: leased.migrating } }, 409);
-      }
-      if (leased.status === "already_dedicated") {
-        return json({ ok: true, alreadyDedicated: true, dog: route.dog, computerId: leased.record.computerId, placement: leased.record, cleanedOnBox: false });
-      }
-      const promoting = box.promoteDog(person, route.dog, { size: parsed.value.size, reason: parsed.value.reason, leaseId })
-        .then((outcome) => (outcome.ok ? outcome : { ok: false, error: { code: outcome.code, message: outcome.message, status: outcome.status } }))
-        .catch(async (error: unknown) => {
-          await box.rollbackPromoteLease(route.dog, leaseId).catch(() => undefined);
-          return { ok: false, error: { code: "promote_failed", message: error instanceof Error ? error.message : String(error), status: 500 } };
-        });
-      return keptOpenJson(promoting);
+      const to = route.op === "promote" ? "dedicated" : "shared";
+      const ask = { ...parsed.value, perBox: place.perBox ?? BOX_DOGS_PER_BOX };
+      const early = await box.relocate(person, route.dog, to, { ...ask, checkOnly: true });
+      if (!early.ok) return apiError(early);
+      return keptOpenJson(box.relocate(person, route.dog, to, ask)
+        .then((moved) => (moved.ok ? moved : { ok: false, error: { code: moved.code, message: moved.message, status: moved.status } }))
+        .catch((error: unknown) => ({ ok: false, error: { code: "move_failed", message: error instanceof Error ? error.message : String(error), status: 500 } })));
     }
     case "sharedTools": {
-      const all = await shards(place, person);
-      return json({ shards: await Promise.all(all.map(async ({ shard, box: one }) => ({ shard, tools: await one.sharedTools() }))) });
+      const all = await boxes(place, person);
+      return json({ shards: await Promise.all(all.shared.map(async ({ shard, box: one }) => ({ shard, tools: await one.sharedTools() }))) });
     }
     case "installTools": {
       let body: unknown;
       try { body = JSON.parse(await request.text()); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
-      const all = await shards(place, person);
-      const targets = all.length ? all.map(({ box: one }) => one) : [box];
-      const installing = Promise.all(targets.map(async (one) => { await one.ensure(person); return one.installTools(body); }))
+      const all = await boxes(place, person);
+      const installing = Promise.all([
+        ...all.shared.map(async ({ box: one }) => { await one.ensure(person); return one.installTools(body); }),
+        ...all.own.map(async ({ box: one }) => ((await one.running()) ? one.installTools(body) : null)),
+      ])
+        .then((given) => given.filter((answer) => answer !== null))
         .then((answers) => answers.find((answer) => answer && answer.status !== 200) ?? answers[0] ?? { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } })
         .then((answer) => answer!.status === 200 ? answer!.body : { error: { ...(answer!.body as { error?: object }).error, status: answer!.status } });
       return keptOpenJson(installing);
@@ -296,12 +300,13 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     case "shareLogin": {
       let body: { site?: unknown };
       try { body = JSON.parse(await request.text()) as { site?: unknown }; } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
-      await box.ensure(person);
+      if (!own) await box.ensure(person);
       const shared = await box.shareLogin(route.dog, body.site);
       return shared ? json(shared.body, shared.status) : apiError(NOT_STARTED);
     }
     case "save": {
-      const saved = await box.save(route.dog);
+      const { saved, refusal } = await box.saveAsked(route.dog);
+      if (refusal) return apiError(refusal);
       return saved ? json({ saved }) : apiError(NO_PROFILE);
     }
     case "goBack": {
@@ -309,6 +314,8 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
       try { body = JSON.parse(await request.text()) as { copy?: unknown; stop?: unknown }; } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
       const copy = copyRef(body.copy);
       if (!copy) return apiError(BAD_COPY);
+      const refusal = await box.refusal(route.dog, person);
+      if (refusal) return apiError(refusal);
       await box.ensure(person);
       return keptOpenJson(box.goBack(route.dog, copy, body.stop === true).then((went) => ({ went }), (error: unknown) => ({ error: { code: "go_back_failed", message: error instanceof Error ? error.message : String(error) } })));
     }

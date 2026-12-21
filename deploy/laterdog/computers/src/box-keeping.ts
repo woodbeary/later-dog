@@ -103,10 +103,16 @@ export function holdScript(uids: number[], hold: boolean): string {
   return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
 }
 
-export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unlisted?: true }
+export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unlisted?: true; moving?: string[] }
 
 export function restartMayGo(keep: RestartKeep): boolean {
-  return !keep.unlisted && keep.failed.length === 0;
+  return !keep.unlisted && keep.failed.length === 0 && !keep.moving?.length;
+}
+
+export function putOffReason(keep: RestartKeep): string {
+  if (keep.unlisted) return "the box did not say which dogs are on it";
+  if (keep.moving?.length) return `${keep.moving.join(", ")} is moving to or from it`;
+  return `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
 }
 
 export function keptLine(keep: RestartKeep): string {
@@ -122,7 +128,7 @@ export function diskNote(disk: DiskUse): string {
 }
 
 export function restartPutOffLine(generation: number, keep: RestartKeep, disk: DiskUse, retryMs = RESTART_RETRY_MS): string {
-  const why = keep.unlisted ? "the box did not say which dogs are on it, so none could be saved" : `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
+  const why = keep.unlisted ? `${putOffReason(keep)}, so none could be saved` : putOffReason(keep);
   return `laterdog computers: [box] generation ${generation} keeps running and does not restart: ${why}${diskNote(disk)}; it tries again after ${Math.round(retryMs / 60_000)} min`;
 }
 
@@ -185,7 +191,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "promoted" | "not-promoted" | "moved" | "not-moved";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "moved" | "not-moved";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 

@@ -1218,7 +1218,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       const owner = identified.caller;
       return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX }, {
         person: registryName(owner), trial: trialLimited(owner) && !owner.home,
-        computers: async () => await owner.registry.list(), computer: (id) => computer(env, id),
+        computers: async () => await owner.registry.list(),
       });
     }
     const artifacts = artifactsRoute(request.method, url.pathname);

@@ -2,11 +2,10 @@ import { DurableObject } from "cloudflare:workers";
 import { collect, outputText, within } from "./http";
 import { BOX_DESKTOPS, ownBoxName, personalBox, placeIn, profileKey, shardName, validDog, type Placement } from "./box-routes";
 import { BOX_PROFILES, FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
-import type { ExecInput, Size } from "./inputs";
+import type { ExecInput } from "./inputs";
 import { dogQuotaBytes, parseDogQuotaUsage, readDogQuotaUsageScript, type DogQuotaUsage } from "./box-quota";
-import { PROMOTE_LEASE_STALE_MS, PROMOTE_WAKE_MS, acquireDogPromoteLease, commitDogPromotePlacement, promoteDogToDedicated, readVerifiedProfileMetadata, rollbackDogPromoteLease, unpackProfileToComputer, type DogPlacementMap, type DogPlacementMigration, type DogPlacementRecord, type PromoteOutcome, type PromotedReason } from "./box-promote";
-import { DOGS_UNLISTED, DOG_ELSEWHERE, DOG_MOVING, HOLDER_UNKNOWN, MOVE_LOST, MOVE_RUNNING, NO_ROOM_THERE, OWN_COMPUTER, dropDogMove, holderOf, leftBehind, moveRefusal, samePin, startDogMove, stillWorking, type CopyPin, type Holder, type MoveRefusal, type MoveStep } from "./box-promote";
-import { awake, moveProfile, type MoveOutcome } from "./box-migrate";
+import { DOGS_UNLISTED, DOG_ELSEWHERE, DOG_MOVING, HOLDER_UNKNOWN, MOVE_LOST, MOVE_RUNNING, NO_ROOM_THERE, OWN_COMPUTER, dropDogMove, finishDogMove, holderOf, leftBehind, moveDog, moveRefusal, readVerifiedProfileMetadata, samePin, startDogMove, stillWorking, type BoxSpot, type CopyPin, type Departed, type DogPlacementMap, type DogPlacementRecord, type DogPlacementTier, type Holder, type MovePorts, type MoveRefusal, type MoveStep, type PromotedReason } from "./box-promote";
+import { moveProfile, type MoveOutcome } from "./box-migrate";
 import { NO_LIST, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
 import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, changesUnder, dropChanges, removeHome, savesChanges, type ChangesCopy } from "./box-changes";
 import { unpackFromStream, type UnpackRun } from "./box-restore";
@@ -16,7 +15,7 @@ import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES,
 import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript, leftoversScript, readLeftovers } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
-import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
+import { awakeForWorkLine, maySleep, ownAwakeLine, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
 import { boxSpend } from "./usage-cost";
 
@@ -97,6 +96,7 @@ const SLEEP_TRIED_AT = "sleep-tried-at";
 const BILLED_AT = "billed-at";
 const LONGEST_BILL_MS = 10 * 60_000;
 const SHA256 = /^[0-9a-f]{64}$/;
+const HELD_ELSEWHERE = "another computer holds this dog now";
 const PLACEMENT = "placement";
 const DOG_PLACEMENTS = "dog-placements";
 const USERS = "dog-users";
@@ -106,6 +106,9 @@ const DOG_UNPACKED = "dog-unpacked";
 const DOG_ASKED = "dog-asked";
 export const MOVE_QUIET_ASK_MS = 5 * 60_000;
 export const MOVE_QUIET_SCREEN_MS = 10 * 60_000;
+export const MOVE_AFTER_DEPLOY_MS = 5 * 60_000;
+const OWN_INSTANCE = { ...NAMED_CUSTOM_INSTANCES.lean! };
+const MOVE_STEP_MS = { readiness: 5 * 60_000, prepare: 10 * 60_000, depart: 40 * 60_000, arrive: 50 * 60_000, check: 5 * 60_000, drop: 15 * 60_000 };
 const DRAIN_MS = 15_000;
 const CLOSE_LIMIT_MS = 90_000;
 const MEASURE_LIMIT_MS = 2 * 60_000;
@@ -125,16 +128,38 @@ const FILES_UNREAD = moveRefusal(503, "box_unresponsive", "The files outside the
 const LEFTOVER_HOME = moveRefusal(409, "leftover_home", "A home for this dog is already on that computer and has changed since its last save.");
 const CHANGED_WHILE_MOVING = moveRefusal(409, "changed", "The dog's files changed while it was moving.");
 const ARRIVAL_LOST = moveRefusal(409, "arrival_lost", "The computer it was moving to no longer holds its home.");
+const MOVE_SLOW = moveRefusal(504, "move_timeout", "A step of the move did not finish in time.");
+const MOVE_TOO_SOON = moveRefusal(503, "too_soon", "This version of the service went live too recently; move a dog at least five minutes after a deploy.");
+const OLD_DEDICATED = moveRefusal(409, "legacy_dedicated", "This dog's record names a computer of its own from before; reconcile it by hand first.");
+const OWN_SIGN_INS = moveRefusal(409, "own_computer", "This dog has its own computer, so sign-ins cannot be shared from it.");
+const SHARE_WAITS = moveRefusal(409, "dog_moving", "A dog on this computer is moving, so sign-ins cannot be shared right now; try again in a few minutes.");
 
-const fits = (disk: BoxUsage, need = 0): boolean =>
-  Boolean(disk.diskTotalBytes) && disk.diskUsedBytes !== undefined && (disk.diskUsedBytes + need) / disk.diskTotalBytes! < CRITICAL_RECLAIM_AT;
+const bounded = async <T>(step: Promise<MoveStep<T>>, ms: number): Promise<MoveStep<T>> => (await within(step, ms)) ?? MOVE_SLOW;
+const refusedBody = (refusal: MoveRefusal) => ({ error: { code: refusal.code, message: refusal.message } });
+const refusedAnswer = (refusal: MoveRefusal): BoxAnswer => ({ status: refusal.status, body: refusedBody(refusal) });
+const refusedMachine = (refusal: MoveRefusal): MachineAnswer => ({ status: refusal.status, body: refusedBody(refusal) });
+const refusedResponse = (refusal: MoveRefusal): Response => Response.json(refusedBody(refusal), { status: refusal.status });
+
+const DISK_UNREAD = moveRefusal(503, "box_unresponsive", "The computer did not say how much room its disk has.");
+
+function roomRefusal(disk: BoxUsage, need = 0): MoveRefusal | undefined {
+  if (!disk.diskTotalBytes || disk.diskUsedBytes === undefined) return DISK_UNREAD;
+  return (disk.diskUsedBytes + need) / disk.diskTotalBytes < CRITICAL_RECLAIM_AT ? undefined : NO_ROOM_THERE;
+}
 
 interface Directory {
   holdersOf(dogs: string[]): Promise<Record<string, Holder>> | Record<string, Holder>;
   movingWith(dog: string, leaseId: string): Promise<boolean> | boolean;
+  sharedTools(): Promise<SharedLayer>;
 }
 
-export interface Departed { present: boolean; copy: CopyPin; bytes: number; unpackedBytes?: number }
+type Mover = Pick<PersonalBox, "moveReadiness" | "prepareArrival" | "departFor" | "arriveFrom" | "recheckSource" | "holdsArrival" | "dropCopy">;
+
+export interface MoveAsk { stop: boolean; reason: PromotedReason; perBox: number; checkOnly?: boolean }
+
+export type MoveResult =
+  | { ok: true; dog: string; tier: DogPlacementTier; placement?: DogPlacementRecord; bytes?: number; cleaned: boolean; already?: true }
+  | MoveRefusal;
 
 
 
@@ -225,7 +250,7 @@ export class PersonalBox extends DurableObject<Env> {
     if (!image) throw new Error('No "box" image is configured for this Worker.');
     const slept = this.ctx.storage.kv.get<number>(SLEPT_AT) !== undefined;
     const foundStopped = !container.running && record.generation > 0 && !slept;
-    const targetInstance = boxInstance(this.env);
+    const targetInstance = this.ownDog() ? boxInstance({ BOX_INSTANCE: "lean" }) : boxInstance(this.env);
     const targetInstanceKey = boxInstanceKey(targetInstance);
     if (container.running && record.key && record.image === image && record.instance === targetInstanceKey) {
       this.ctx.storage.kv.put(RECORD, record);
@@ -364,6 +389,11 @@ export class PersonalBox extends DurableObject<Env> {
     const started = Date.now();
     try {
       const saved = await this.saveOnce(dog, keep);
+      if (saved === HELD_ELSEWHERE) {
+        this.fenced.add(dog);
+        console.log(notSavedLine(dog, why, saved));
+        return undefined;
+      }
       if (typeof saved === "string") {
         await this.note("not-saved", dog, notSavedLine(dog, why, `${saved}${diskNote(await this.usage())}`), true);
         return undefined;
@@ -371,6 +401,10 @@ export class PersonalBox extends DurableObject<Env> {
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: started });
       this.recordDogSize(dog, saved.bytes + (saved.changesBytes ?? 0));
+      if (this.ownDog() === dog) {
+        const unpacked = await this.homeBytes(dog);
+        if (unpacked !== undefined) this.recordUnpacked(dog, unpacked);
+      }
       await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, why, saved.changesBytes));
       return saved;
     } catch (error) {
@@ -424,6 +458,7 @@ export class PersonalBox extends DurableObject<Env> {
       const packed = await storeInParts(bucket, incoming, (sink) => packInParts(this.packBox(), dog, sink, {}, undefined, whole.sha256));
       if (typeof packed === "string") return packed;
       await this.keepDaily(dog, keep);
+      if (await this.refusal(dog)) return HELD_ELSEWHERE;
       await copyInParts(bucket, incoming, changesBeside(key, whole.sha256), { sha256: packed.sha256, savedAt, over: whole.sha256 });
       return { dog, bytes: whole.bytes, sha256: whole.sha256, savedAt, changesBytes: packed.bytes };
     } finally {
@@ -440,7 +475,7 @@ export class PersonalBox extends DurableObject<Env> {
       if (typeof packed === "string") return packed;
       if (options.settled && packed.changed) return "files changed while it was being packed";
       await this.keepDaily(dog, keep);
-      if (options.publish && !(await options.publish())) return "another computer holds this dog now";
+      if (!(await (options.publish?.() ?? this.refusal(dog).then((refusal) => !refusal)))) return HELD_ELSEWHERE;
       const moved = (await bucket.head(key))?.customMetadata;
       const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
       await copyInParts(bucket, incoming, key, { sha256: packed.sha256, savedAt, ...kept });
@@ -467,9 +502,24 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
+  private async standing(dogs: string[]): Promise<{ held: string[]; moving: string[]; away: string[] } | undefined> {
+    const asked = [...new Set(dogs)];
+    if (!asked.length) return { held: [], moving: [], away: [] };
+    const person = this.record()?.person;
+    const holders = person ? await this.holdersFor(person, asked) : undefined;
+    if (!person || !holders) return undefined;
+    const held = asked.filter((dog) => this.isHere(person, dog, holders[dog]!));
+    const moving = asked.filter((dog) => holders[dog]!.at === "moving");
+    return { held, moving, away: asked.filter((dog) => !held.includes(dog) && !moving.includes(dog)) };
+  }
+
   private async keepBeforeRestart(why = "before a restart"): Promise<RestartKeep> {
-    const present = await this.presentDogs();
-    if (!present) return { present: [], saved: [], failed: [], unlisted: true };
+    const listed = await this.presentDogs();
+    if (!listed) return { present: [], saved: [], failed: [], unlisted: true };
+    const where = await this.standing([...listed, ...this.moveDogs]);
+    if (!where) return { present: listed, saved: [], failed: listed.length ? listed : [...this.moveDogs] };
+    const present = listed.filter((dog) => where.held.includes(dog));
+    if (where.moving.length) return { present, saved: [], failed: [], moving: where.moving };
     if (!present.length) return { present, saved: [], failed: [] };
     this.keeping = true;
     try {
@@ -503,7 +553,7 @@ export class PersonalBox extends DurableObject<Env> {
     if (placement && Object.hasOwn(placement.dogs, dog) && placement.weights?.[dog] !== bytes) {
       this.ctx.storage.kv.put(PLACEMENT, { ...placement, weights: { ...placement.weights, [dog]: bytes } });
     }
-    if (bytes < HEAVY_DOG_PROMOTE_BYTES) return;
+    if (bytes < HEAVY_DOG_PROMOTE_BYTES || this.ownDog()) return;
     const now = Date.now();
     const noticed = this.ctx.storage.kv.get<Record<string, number>>(HEAVY_NOTICED_AT) ?? {};
     if (now - (noticed[dog] ?? 0) < HEAVY_DOG_NOTICE_EVERY_MS) return;
@@ -535,6 +585,7 @@ export class PersonalBox extends DurableObject<Env> {
 
   private rest(dog: string, savedAt: number): Promise<Rested> {
     const turn = this.saving.then(async (): Promise<Rested> => {
+      if (!(await this.standing([dog]))?.held.includes(dog)) return { kept: "in use" };
       if (!(await this.env.BOX_STATE.head(profileKey(this.person(), dog)))) return { kept: "unsaved" };
       if (!this.restedSince(dog)) return { kept: "in use" };
       this.homes.delete(dog);
@@ -557,8 +608,7 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   goBack(dog: string, copy: CopyRef, stop: boolean): Promise<WentBack> {
-    const turn = this.saving.then(() => this.goBackNow(dog, copy, stop));
-    this.saving = turn.catch(() => undefined);
+    const turn = this.using(dog, (): WentBack => ({ went: false, why: "moved" }), () => this.onSaving(() => this.goBackNow(dog, copy, stop)));
     this.gate(dog, turn);
     return turn;
   }
@@ -597,10 +647,16 @@ export class PersonalBox extends DurableObject<Env> {
     return went;
   }
 
+  private async untouchable(): Promise<string[]> {
+    const listed = (await this.presentDogs()) ?? [];
+    const where = await this.standing([...listed, ...this.moveDogs]);
+    return where ? [...where.moving, ...where.away] : [...new Set([...listed, ...this.moveDogs])];
+  }
+
   private async reclaimSpace(options: ReclaimOptions = {}): Promise<ReclaimReport | undefined> {
     try {
       const skipDogs = [...new Set([...this.homes.keys(), ...this.leaving.keys(), ...(options.skipDogs ?? [])])];
-      const child = await this.container().exec(reclaimSpaceArgv({ ...options, skipDogs }), { env: ROOT_ENV });
+      const child = await this.container().exec(reclaimSpaceArgv({ ...options, skipDogs, keepDogs: await this.untouchable() }), { env: ROOT_ENV });
       const result = await within(
         Promise.all([
           new Response(child.stdout as ReadableStream<Uint8Array>).text(),
@@ -648,7 +704,9 @@ export class PersonalBox extends DurableObject<Env> {
         if (total && held / total < ROOM_ENOUGH_AT) return;
       }
     }
-    const present = await this.presentDogs();
+    if (this.ownDog()) return;
+    const listed = await this.presentDogs();
+    const present = listed && (await this.standing(listed))?.held;
     if (!present) return;
     const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
     const resting = (dog: string) => !open.includes(dog) && saves[dog] !== undefined && this.restedSince(dog);
@@ -674,21 +732,26 @@ export class PersonalBox extends DurableObject<Env> {
 
   private async saveRound(open: string[]): Promise<void> {
     const started = Date.now();
-    const present = (await this.presentDogs()) ?? open;
+    const listed = (await this.presentDogs()) ?? open;
+    const where = await this.standing([...listed, ...open]);
+    if (!where) return;
+    const present = listed.filter((dog) => where.held.includes(dog));
     const changed = await this.changedSinceSaved(present).catch((error: unknown) => {
       console.error(`laterdog computers: [box] could not check which dogs changed: ${error instanceof Error ? error.message : String(error)}`);
       return present;
     });
     const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
     const sizes = this.ctx.storage.kv.get<DogSizes>(DOG_SIZES) ?? {};
-    const due = oldestSavedFirst([...new Set([...open, ...changed])].filter((dog) => saveDueForRound(dog, started, saves, sizes)), saves);
+    const due = oldestSavedFirst([...new Set([...open.filter((dog) => where.held.includes(dog)), ...changed])].filter((dog) => saveDueForRound(dog, started, saves, sizes)), saves);
     if (!due.length) return;
     const saved: string[] = [];
     const failed: string[] = [];
     const waiting: string[] = [];
     for (const dog of due) {
       if (this.keeping || Date.now() - started > ROUND_LIMIT_MS) { waiting.push(dog); continue; }
-      ((await this.save(dog, open.includes(dog) ? "desktop open" : "files changed")) ? saved : failed).push(dog);
+      this.fenced.delete(dog);
+      if (await this.save(dog, open.includes(dog) ? "desktop open" : "files changed")) saved.push(dog);
+      else (this.fenced.delete(dog) ? waiting : failed).push(dog);
     }
     await this.note("round", undefined, roundLine(saved, failed, Date.now() - started, waiting), failed.length > 0);
   }
@@ -761,7 +824,34 @@ export class PersonalBox extends DurableObject<Env> {
     });
   }
 
-  async open(dog: string): Promise<BoxAnswer | undefined> {
+  private count(of: Map<string, number>, dog: string, by: number): void {
+    const left = (of.get(dog) ?? 0) + by;
+    if (left > 0) of.set(dog, left);
+    else of.delete(dog);
+  }
+
+  private async using<T>(dog: string, refused: (refusal: MoveRefusal) => T, work: () => Promise<T>, person?: string): Promise<T> {
+    this.count(this.busy, dog, 1);
+    try {
+      const refusal = await this.refusal(dog, person);
+      return refusal ? refused(refusal) : await work();
+    } finally {
+      this.count(this.busy, dog, -1);
+    }
+  }
+
+  private noteAsked(dog: string): void {
+    this.ctx.storage.kv.put(DOG_ASKED, { ...this.ctx.storage.kv.get<Record<string, number>>(DOG_ASKED), [dog]: Date.now() });
+  }
+
+  open(dog: string): Promise<BoxAnswer | undefined> {
+    return this.using(dog, refusedAnswer, () => {
+      this.noteAsked(dog);
+      return this.openNow(dog);
+    });
+  }
+
+  private async openNow(dog: string): Promise<BoxAnswer | undefined> {
     if (!(await this.agentUp(AGENT_START_MS))) return undefined;
     if (!(await this.dogHome(dog))) return this.refusedHomes.has(dog) ? PROFILE_REFUSED : BOX_STARTING;
     const restored = await this.restore(dog);
@@ -770,13 +860,22 @@ export class PersonalBox extends DurableObject<Env> {
     return opened?.body.desktop ? { ...opened, body: { ...opened.body, profile: restored } } : opened;
   }
 
-  async close(dog: string): Promise<BoxAnswer | undefined> {
-    const closed = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" });
-    if (closed?.status === 200) await this.save(dog, "desktop closed");
-    return closed;
+  close(dog: string): Promise<BoxAnswer | undefined> {
+    return this.using(dog, refusedAnswer, async () => {
+      const closed = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" });
+      if (closed?.status === 200) await this.save(dog, "desktop closed");
+      return closed;
+    });
   }
 
-  async run(dog: string, body: unknown): Promise<{ status: number; text: string } | undefined> {
+  run(dog: string, body: unknown): Promise<{ status: number; text: string } | undefined> {
+    return this.using(dog, (refusal) => ({ status: refusal.status, text: JSON.stringify(refusedBody(refusal)) }), () => {
+      this.noteAsked(dog);
+      return this.runNow(dog, body);
+    });
+  }
+
+  private async runNow(dog: string, body: unknown): Promise<{ status: number; text: string } | undefined> {
     const call = () => this.agent(`/desktops/${encodeURIComponent(dog)}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, RUN_TIMEOUT_MS);
     if (!(await this.agentUp(AGENT_START_MS))) return undefined;
     let response = await call();
@@ -789,15 +888,20 @@ export class PersonalBox extends DurableObject<Env> {
     return response ? { status: response.status, text: await response.text() } : undefined;
   }
 
-  async input(dog: string, body: unknown): Promise<BoxAnswer | undefined> {
-    return this.answer(`/desktops/${encodeURIComponent(dog)}/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  input(dog: string, body: unknown): Promise<BoxAnswer | undefined> {
+    return this.using(dog, refusedAnswer, () => {
+      this.noteAsked(dog);
+      return this.answer(`/desktops/${encodeURIComponent(dog)}/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    });
   }
 
-  async screenshot(dog: string): Promise<{ status: number; png?: ArrayBuffer; body?: BoxAnswer["body"] } | undefined> {
-    const response = await this.agent(`/desktops/${encodeURIComponent(dog)}/screenshot`);
-    if (!response) return undefined;
-    if (response.status === 200) return { status: 200, png: await response.arrayBuffer() };
-    return { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+  screenshot(dog: string): Promise<{ status: number; png?: ArrayBuffer; body?: BoxAnswer["body"] } | undefined> {
+    return this.using(dog, (refusal): { status: number; png?: ArrayBuffer; body?: BoxAnswer["body"] } => refusedAnswer(refusal), async () => {
+      const response = await this.agent(`/desktops/${encodeURIComponent(dog)}/screenshot`);
+      if (!response) return undefined;
+      if (response.status === 200) return { status: 200, png: await response.arrayBuffer() };
+      return { status: response.status, body: (await response.json()) as BoxAnswer["body"] };
+    });
   }
 
   place(dog: string, perBox: number): number {
@@ -814,42 +918,8 @@ export class PersonalBox extends DurableObject<Env> {
     return this.ctx.storage.kv.get<DogPlacementMap>(DOG_PLACEMENTS) ?? {};
   }
 
-  acquirePromoteLease(
-    dog: string,
-    leaseId: string,
-    now: number = Date.now(),
-    staleMs: number = PROMOTE_LEASE_STALE_MS,
-  ):
-    | { status: "acquired"; record: DogPlacementRecord; resumedFrom?: string }
-    | { status: "already_dedicated"; record: DogPlacementRecord }
-    | { status: "conflict"; migrating: DogPlacementMigration } {
-    const records = this.dogPlacements();
-    const outcome = acquireDogPromoteLease(records, this.placements(), dog, leaseId, now, staleMs);
-    if (outcome.status === "acquired") {
-      this.ctx.storage.kv.put(DOG_PLACEMENTS, outcome.records);
-      return { status: "acquired", record: outcome.record, ...(outcome.resumedFrom ? { resumedFrom: outcome.resumedFrom } : {}) };
-    }
-    return outcome;
-  }
-
-  commitPromotePlacement(
-    dog: string,
-    leaseId: string,
-    update: { computerId: string; promotedReason: PromotedReason; diskBytes?: number; updatedAt: number },
-  ): { ok: true; placement: DogPlacementRecord } | { ok: false; status: 409; code: "lease_lost"; message: string } {
-    const committed = commitDogPromotePlacement(this.dogPlacements(), dog, leaseId, update);
-    if (!committed.ok) return committed;
-    this.ctx.storage.kv.put(DOG_PLACEMENTS, committed.records);
-    return { ok: true, placement: committed.record };
-  }
-
-  rollbackPromoteLease(dog: string, leaseId: string, now: number = Date.now()): boolean {
-    const rolled = rollbackDogPromoteLease(this.dogPlacements(), dog, leaseId, now);
-    if (rolled.changed) this.ctx.storage.kv.put(DOG_PLACEMENTS, rolled.records);
-    return rolled.changed;
-  }
-
   private readonly movers = new Map<string, string>();
+  private readonly fenced = new Set<string>();
   private readonly busy = new Map<string, number>();
   private readonly dogStreams = new Map<string, number>();
   private readonly moveDogs = new Set<string>();
@@ -939,9 +1009,11 @@ export class PersonalBox extends DurableObject<Env> {
     return this.isHere(person, dog, holder) ? undefined : DOG_ELSEWHERE;
   }
 
-  async saveAsked(dog: string): Promise<{ saved?: SavedProfile; refusal?: MoveRefusal }> {
-    const saved = await this.save(dog);
-    return saved ? { saved } : {};
+  saveAsked(dog: string): Promise<{ saved?: SavedProfile; refusal?: MoveRefusal }> {
+    return this.using(dog, (refusal): { saved?: SavedProfile; refusal?: MoveRefusal } => ({ refusal }), async () => {
+      const saved = await this.save(dog);
+      return saved ? { saved } : {};
+    });
   }
 
   async running(): Promise<boolean> {
@@ -1063,7 +1135,7 @@ export class PersonalBox extends DurableObject<Env> {
         await this.makeRoom((await this.status())?.desktops.map((desktop) => desktop.dog) ?? [], disk).catch(() => undefined);
         disk = await this.usage();
       }
-      return fits(disk, need) ? { ok: true, generation: this.record()!.generation } : NO_ROOM_THERE;
+      return roomRefusal(disk, need) ?? { ok: true, generation: this.record()!.generation };
     });
   }
 
@@ -1148,7 +1220,8 @@ export class PersonalBox extends DurableObject<Env> {
       this.forget(dog);
       const brought = await this.restore(dog, { room: false, pinned: copy });
       if (brought !== "restored") return moveRefusal(502, "restore_failed", "The saved copy could not be brought onto the computer it was moving to.");
-      if (!fits(await this.usage())) return NO_ROOM_THERE;
+      const short = roomRefusal(await this.usage());
+      if (short) return short;
       this.markUsed(dog);
       const unpackedBytes = await this.homeBytes(dog);
       if (unpackedBytes !== undefined) this.recordUnpacked(dog, unpackedBytes);
@@ -1202,6 +1275,106 @@ export class PersonalBox extends DurableObject<Env> {
     return true;
   }
 
+  private boxAt(person: string, dog: string, spot: BoxSpot): Mover {
+    if (spot === 0) return this;
+    return placedObject(this.env.BOX, spot === "own" ? ownBoxName(person, dog) : shardName(person, spot)) as unknown as Mover;
+  }
+
+  async relocate(person: string, dog: string, to: DogPlacementTier, ask: MoveAsk): Promise<MoveResult> {
+    if (!validDog(dog)) return moveRefusal(400, "invalid_dog", "A dog id has 1 to 64 letters, digits, dashes or underscores.");
+    if (!(Date.now() - Date.parse(this.env.CF_VERSION_METADATA?.timestamp ?? "") >= MOVE_AFTER_DEPLOY_MS)) return MOVE_TOO_SOON;
+    if (this.movers.has(dog)) return MOVE_RUNNING;
+    const record = this.settledPlacement(dog);
+    if (record?.computerId) return OLD_DEDICATED;
+    const from: BoxSpot = record?.tier === "dedicated" ? "own" : (this.placements().dogs[dog] ?? 0);
+    const wanted = to === "dedicated";
+    if ((from === "own") === wanted) return this.finishMove(person, dog, to, ask);
+    if (ask.checkOnly) {
+      const ready = await bounded(this.boxAt(person, dog, from).moveReadiness(dog, ask.stop), MOVE_STEP_MS.readiness);
+      return ready.ok ? { ok: true, dog, tier: record?.tier ?? "shared", cleaned: false } : ready;
+    }
+    const target: BoxSpot = wanted ? "own" : this.place(dog, ask.perBox);
+    const leaseId = crypto.randomUUID();
+    this.movers.set(dog, leaseId);
+    try {
+      this.writePlacement(startDogMove(record, dog, { to, leaseId, startedAt: Date.now(), ...(target === "own" ? {} : { shard: target }) }));
+      const moved = await moveDog(this.movePorts(person, dog, leaseId, from, to, ask), from, target);
+      const where = to === "dedicated" ? "to its own computer" : "back to a shared computer";
+      if (!moved.ok) {
+        await this.note("not-moved", dog, `laterdog computers: [box] did not move ${dog} ${where}: ${moved.code} (${moved.message}); it is where it was`, true);
+        return moved;
+      }
+      await this.note("moved", dog, `laterdog computers: [box] moved ${dog} ${where} (${moved.bytes} bytes stored; reason ${ask.reason}${ask.stop ? "; programs stopped" : ""}${moved.cleaned ? "" : "; the copy it left is not cleared yet"})`);
+      return { ok: true, dog, tier: to, placement: this.dogPlacements()[dog]!, bytes: moved.bytes, cleaned: moved.cleaned };
+    } finally {
+      this.movers.delete(dog);
+    }
+  }
+
+  private async finishMove(person: string, dog: string, tier: DogPlacementTier, ask: MoveAsk): Promise<MoveResult> {
+    const leftover = this.dogPlacements()[dog]?.leftover;
+    const done = (cleaned: boolean): MoveResult => {
+      const placement = this.dogPlacements()[dog];
+      return { ok: true, dog, tier, ...(placement ? { placement } : {}), cleaned, already: true };
+    };
+    if (ask.checkOnly || leftover === undefined) return done(leftover === undefined);
+    this.movers.set(dog, crypto.randomUUID());
+    try {
+      return done((await this.dropLeftover(person, dog, leftover)).ok);
+    } finally {
+      this.movers.delete(dog);
+    }
+  }
+
+  private async dropLeftover(person: string, dog: string, spot: BoxSpot): Promise<MoveStep> {
+    const dropped = await bounded(this.boxAt(person, dog, spot).dropCopy(person, dog), MOVE_STEP_MS.drop);
+    const record = this.dogPlacements()[dog];
+    if (dropped.ok && record?.leftover === spot) {
+      const { leftover: _cleared, ...kept } = record;
+      this.writePlacement(kept);
+    }
+    return dropped;
+  }
+
+  private movePorts(person: string, dog: string, leaseId: string, source: BoxSpot, to: DogPlacementTier, ask: MoveAsk): MovePorts {
+    const at = (spot: BoxSpot) => this.boxAt(person, dog, spot);
+    return {
+      readiness: (from) => bounded(at(from).moveReadiness(dog, ask.stop), MOVE_STEP_MS.readiness),
+      prepare: (spot, need) => bounded(at(spot).prepareArrival(person, dog, leaseId, spot === "own", need), MOVE_STEP_MS.prepare),
+      spare: (full) => {
+        const record = this.dogPlacements()[dog];
+        if (full === "own" || !record?.migrating) return undefined;
+        const next = Math.max(full, ...Object.values(this.placements().dogs)) + 1;
+        this.writePlacement({ ...record, migrating: { ...record.migrating, shard: next } });
+        return next;
+      },
+      depart: (from) => bounded(at(from).departFor(person, dog, leaseId, ask.stop), MOVE_STEP_MS.depart),
+      arrive: (spot, copy) => bounded(at(spot).arriveFrom(person, dog, leaseId, copy), MOVE_STEP_MS.arrive),
+      recheck: (from, present) => bounded(at(from).recheckSource(person, dog, leaseId, present), MOVE_STEP_MS.check),
+      holds: (spot, generation) => bounded(at(spot).holdsArrival(dog, generation), MOVE_STEP_MS.check),
+      stored: async () => {
+        const stored = await readVerifiedProfileMetadata(this.env.BOX_STATE, profileKey(person, dog));
+        return stored.ok ? { sha256: stored.profile.sha256, ...(stored.profile.changes ? { changes: stored.profile.changes.sha256 } : {}) } : undefined;
+      },
+      commit: (spot, departed) => {
+        const record = this.dogPlacements()[dog];
+        if (!record || !this.movingWith(dog, leaseId)) return false;
+        const shard = typeof spot === "number" ? spot : typeof source === "number" ? source : undefined;
+        this.writePlacement(finishDogMove(record, { to, left: source, diskBytes: departed.bytes, reason: ask.reason, ...(shard === undefined ? {} : { shard }), ...(departed.unpackedBytes === undefined ? {} : { unpackedBytes: departed.unpackedBytes }) }, Date.now()));
+        if (spot !== "own") {
+          const placement = this.placements();
+          this.ctx.storage.kv.put(PLACEMENT, { ...placement, dogs: { ...placement.dogs, [dog]: spot } });
+        }
+        return true;
+      },
+      abandon: (reached) => {
+        const record = this.dogPlacements()[dog];
+        if (record?.migrating?.leaseId === leaseId) this.writePlacement(dropDogMove(record, Date.now(), reached));
+      },
+      drop: (spot) => this.dropLeftover(person, dog, spot),
+    };
+  }
+
   private async removeOwnBox(dog: string): Promise<void> {
     await this.note("moved", dog, `laterdog computers: [box] removed the own computer of ${dog}; its home is in storage`);
     if (this.ctx.container?.running) await this.ctx.container.destroy();
@@ -1218,136 +1391,18 @@ export class PersonalBox extends DurableObject<Env> {
     return out === undefined ? [] : parseDogQuotaUsage(out);
   }
 
-  async saveForPromote(
-    person: string,
-    dog: string,
-  ): Promise<{ ok: true; presentOnBox: boolean; savedAtMs?: number } | { ok: false; status: number; code: string; message: string }> {
-    if (!this.ctx.container?.running) return { ok: true, presentOnBox: false };
-    const present = await this.presentDogs();
-    if (!present) return { ok: false, status: 503, code: "box_unresponsive", message: "The personal box is running but did not list its dogs." };
-    if (!present.includes(dog)) return { ok: true, presentOnBox: false };
-    await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" }).catch(() => undefined);
-    await this.flushDogWorkFolders(dog);
-    const started = Date.now();
-    const turn = this.saving.then(async (): Promise<SavedProfile | undefined> => {
-      try {
-        const saved = await this.saveWhole(dog, profileKey(person, dog));
-        if (typeof saved === "string") {
-          await this.note("not-saved", dog, notSavedLine(dog, "before promotion", `${saved}${diskNote(await this.usage())}`), true);
-          return undefined;
-        }
-        const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
-        this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: started });
-        this.recordDogSize(dog, saved.bytes);
-        await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, "before promotion"));
-        return saved;
-      } catch (error) {
-        await this.note("not-saved", dog, notSavedLine(dog, "before promotion", error instanceof Error ? error.message : String(error)), true);
-        return undefined;
-      }
-    });
-    this.saving = turn.catch(() => undefined);
-    const saved = await turn;
-    if (!saved) return { ok: false, status: 502, code: "save_failed", message: `Could not save ${dog} from the personal box before promotion.` };
-    return { ok: true, presentOnBox: true, savedAtMs: started };
-  }
-
-  async restPromoted(dog: string, savedAtMs?: number): Promise<{ cleaned: boolean; outcome?: Rested }> {
-    if (!this.ctx.container?.running) return { cleaned: true };
-    const turn = this.saving.then(async (): Promise<{ cleaned: boolean; outcome?: Rested }> => {
-      if (!this.ctx.container?.running) return { cleaned: true };
-      const savedAt = savedAtMs ?? (this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {})[dog] ?? 0;
-      if (!(savedAt > 0)) return { cleaned: false, outcome: { kept: "unsaved" } };
-      await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" }).catch(() => undefined);
-      this.homes.delete(dog);
-      await this.flushDogWorkFolders(dog);
-      const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
-      const outcome = rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
-      if (!("kept" in outcome)) {
-        await this.root(dropListScript(dog));
-        return { cleaned: true, outcome };
-      }
-      return { cleaned: outcome.kept === "missing", outcome };
-    });
-    this.saving = turn.catch(() => undefined);
-    this.gate(dog, turn);
-    return turn;
-  }
-
-  async promoteDog(
-    person: string,
-    dog: string,
-    options: { size: Size; reason: PromotedReason; leaseId?: string },
-  ): Promise<PromoteOutcome> {
-    const shard = this.placements().dogs[dog] ?? 0;
-    const shardBox = shard === 0 ? this : placedObject(this.env.BOX, shardName(person, shard));
-    const reg = placedObject(this.env.REGISTRY, person);
-    const outcome = await promoteDogToDedicated(
-      {
-        now: () => Date.now(),
-        newLeaseId: () => crypto.randomUUID(),
-        acquireLease: async (targetDog, leaseId, now, staleMs) => this.acquirePromoteLease(targetDog, leaseId, now, staleMs),
-        ensureSaved: async (targetDog) => shardBox.saveForPromote(person, targetDog),
-        readProfile: (targetDog) => readVerifiedProfileMetadata(this.env.BOX_STATE, profileKey(person, targetDog)),
-        ensureComputer: async (input) => {
-          const existingList = await reg.list();
-          const byId = input.existingComputerId ? existingList.find((item) => item.id === input.existingComputerId) : undefined;
-          if (byId) return { ok: true, computerId: byId.id, reused: true };
-          const byName = existingList.find((item) => item.name === input.name);
-          if (byName) return { ok: true, computerId: byName.id, reused: true };
-          const reservation = await reg.reserve({ name: input.name, size: input.size, idempotencyKey: input.idempotencyKey });
-          if (!reservation.ok) return { ok: false, status: reservation.refusal.status, code: reservation.refusal.code, message: reservation.refusal.message };
-          const stub = placedObject(this.env.COMPUTER, reservation.id);
-          let initResult: Awaited<ReturnType<typeof stub.init>>;
-          try {
-            initResult = await stub.init({
-              id: reservation.id,
-              name: reservation.name,
-              size: reservation.size,
-              ...(person !== "registry" ? { registry: person, ...(person.startsWith("trial:") ? { trial: person.slice("trial:".length) } : {}), fullAllowance: true } : { fullAllowance: true }),
-            });
-          } catch (error) {
-            initResult = { ok: false, refusal: { status: 502, code: "start_failed", message: error instanceof Error ? error.message : String(error) } };
-          }
-          if (!initResult.ok) {
-            if (!reservation.replayed) {
-              await stub.remove().catch(() => undefined);
-              await reg.remove(reservation.id).catch(() => undefined);
-            }
-            return { ok: false, status: initResult.refusal.status, code: initResult.refusal.code, message: initResult.refusal.message };
-          }
-          return { ok: true, computerId: reservation.id, reused: reservation.replayed };
-        },
-        wakeComputer: async (computerId) => {
-          const stub = placedObject(this.env.COMPUTER, computerId);
-          const ready = await awake(stub, PROMOTE_WAKE_MS);
-          return ready ? { ok: true } : { ok: false, status: 503, code: "computer_asleep", message: `Dedicated computer ${computerId} did not become ready.` };
-        },
-        unpackProfile: (computerId, targetDog, profile) => unpackProfileToComputer(placedObject(this.env.COMPUTER, computerId), this.env.BOX_STATE, targetDog, profile),
-        commitPlacement: async (targetDog, leaseId, update) => this.commitPromotePlacement(targetDog, leaseId, update),
-        rollbackLease: async (targetDog, leaseId, now) => { this.rollbackPromoteLease(targetDog, leaseId, now); },
-        restOnBox: async (targetDog, savedAtMs) => shardBox.restPromoted(targetDog, savedAtMs),
-      },
-      { person, dog, size: options.size, reason: options.reason, ...(options.leaseId ? { leaseId: options.leaseId } : {}) },
-    );
-    if (outcome.ok) {
-      const line = outcome.alreadyDedicated
-        ? `laterdog computers: [box] ${dog} is already dedicated on computer ${outcome.computerId}`
-        : `laterdog computers: [box] promoted ${dog} to dedicated computer ${outcome.computerId} (${outcome.bytes ?? 0} bytes, cleaned=${outcome.cleanedOnBox})`;
-      await this.note("promoted", dog, line);
-    } else {
-      await this.note("not-promoted", dog, `laterdog computers: [box] could not promote ${dog}: ${outcome.code} (${outcome.message})`, true);
-    }
-    return outcome;
-  }
-
   private shared(): SharedLayer {
     return this.ctx.storage.kv.get<SharedLayer>(SHARED) ?? { tools: {}, logins: {} };
   }
 
+  private async layerToReplay(): Promise<SharedLayer> {
+    if (!this.ownDog()) return this.shared();
+    return { tools: (await this.directoryOf(this.person()).sharedTools()).tools, logins: {} };
+  }
+
   private replayShared(): Promise<void> {
     this.sharedReplay ??= (async () => {
-      const layer = this.shared();
+      const layer = await this.layerToReplay();
       if (Object.keys(layer.logins).length) await this.agent("/shared/logins", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ logins: layer.logins }) });
       for (const [manager, packages] of Object.entries(layer.tools)) {
         if (packages.length) await this.agent("/shared/tools", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ manager, packages }) }, SHARED_TIMEOUT_MS);
@@ -1375,17 +1430,41 @@ export class PersonalBox extends DurableObject<Env> {
     return answer;
   }
 
-  async codexGuard(dog: string, files: unknown): Promise<MachineAnswer> {
-    const script = codexGuardScript(this.dog(dog), files);
-    if (!script) return { status: 400, body: { error: { code: "bad_guard", message: "Send the Codex guard files: requirements.toml and laterdog-hooks/guard.cjs." } } };
-    if (!(await this.dogHome(dog))) return NO_MACHINE;
-    const child = await this.container().exec(["/bin/bash", "-c", script], { env: ROOT_ENV });
-    const code = await within(child.exitCode, HOME_READY_MS);
-    return code === 0 ? { status: 200, body: { installed: true } } : { status: 502, body: { error: { code: "guard_failed", message: `The Codex guard could not be installed (exit ${code}).` } } };
+  codexGuard(dog: string, files: unknown): Promise<MachineAnswer> {
+    return this.using(dog, refusedMachine, async () => {
+      this.noteAsked(dog);
+      const script = codexGuardScript(this.dog(dog), files);
+      if (!script) return { status: 400, body: { error: { code: "bad_guard", message: "Send the Codex guard files: requirements.toml and laterdog-hooks/guard.cjs." } } };
+      if (!(await this.dogHome(dog))) return NO_MACHINE;
+      const child = await this.container().exec(["/bin/bash", "-c", script], { env: ROOT_ENV });
+      const code = await within(child.exitCode, HOME_READY_MS);
+      return code === 0 ? { status: 200, body: { installed: true } } : { status: 502, body: { error: { code: "guard_failed", message: `The Codex guard could not be installed (exit ${code}).` } } };
+    });
+  }
+
+  private async moveOnThisBox(): Promise<MoveRefusal | undefined> {
+    const listed = await this.presentDogs();
+    if (!listed) return DOGS_UNLISTED;
+    const where = await this.standing([...listed, ...this.moveDogs]);
+    if (!where) return HOLDER_UNKNOWN;
+    return where.moving.length || where.away.some((dog) => listed.includes(dog)) ? SHARE_WAITS : undefined;
   }
 
   async shareLogin(dog: string, site: unknown): Promise<BoxAnswer | undefined> {
+    this.sharing += 1;
+    try {
+      return await this.using(dog, refusedAnswer, () => this.shareLoginNow(dog, site));
+    } finally {
+      this.sharing -= 1;
+    }
+  }
+
+  private async shareLoginNow(dog: string, site: unknown): Promise<BoxAnswer | undefined> {
+    if (this.ownDog()) return refusedAnswer(OWN_SIGN_INS);
+    this.noteAsked(dog);
     if (!(await this.dogHome(dog))) return BOX_STARTING;
+    const inTheWay = await this.moveOnThisBox();
+    if (inTheWay) return refusedAnswer(inTheWay);
     await this.replayShared();
     const response = await this.agent("/shared/logins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: dog, site }) }, RUN_TIMEOUT_MS);
     if (!response) return undefined;
@@ -1422,7 +1501,7 @@ export class PersonalBox extends DurableObject<Env> {
           return false;
         }
         this.refusedHomes.delete(dog);
-        const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog), dogQuotaBytes(this.env))], { env: ROOT_ENV });
+        const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog), this.ownDog() ? 0 : dogQuotaBytes(this.env))], { env: ROOT_ENV });
         const code = await within(child.exitCode, HOME_READY_MS);
         if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
         return code === 0;
@@ -1438,19 +1517,23 @@ export class PersonalBox extends DurableObject<Env> {
     return this.dogHome(dog);
   }
 
-  async machineExec(person: string, dog: string, input: ExecInput): Promise<MachineAnswer> {
-    if (!(await this.machine(person, dog))) return NO_MACHINE;
-    return machineExec((argv, options) => this.container().exec(argv, options), this.dog(dog), input);
+  private usingMachine(person: string, dog: string, work: () => Promise<MachineAnswer>): Promise<MachineAnswer> {
+    return this.using(dog, refusedMachine, async () => {
+      this.noteAsked(dog);
+      return (await this.machine(person, dog)) ? work() : NO_MACHINE;
+    }, person);
   }
 
-  async machineRead(person: string, dog: string, path: string): Promise<MachineAnswer> {
-    if (!(await this.machine(person, dog))) return NO_MACHINE;
-    return machineRead((argv, options) => this.container().exec(argv, options), this.dog(dog), path);
+  machineExec(person: string, dog: string, input: ExecInput): Promise<MachineAnswer> {
+    return this.usingMachine(person, dog, () => machineExec((argv, options) => this.container().exec(argv, options), this.dog(dog), input));
   }
 
-  async machineWrite(person: string, dog: string, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
-    if (!(await this.machine(person, dog))) return NO_MACHINE;
-    return machineWrite((argv, options) => this.container().exec(argv, options), this.dog(dog), path, bytes);
+  machineRead(person: string, dog: string, path: string): Promise<MachineAnswer> {
+    return this.usingMachine(person, dog, () => machineRead((argv, options) => this.container().exec(argv, options), this.dog(dog), path));
+  }
+
+  machineWrite(person: string, dog: string, path: string, bytes: Uint8Array): Promise<MachineAnswer> {
+    return this.usingMachine(person, dog, () => machineWrite((argv, options) => this.container().exec(argv, options), this.dog(dog), path, bytes));
   }
 
   async stop(): Promise<void> {
@@ -1508,12 +1591,13 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   private async bill(record: BoxRecord, status: BoxStatus | undefined): Promise<void> {
+    const own = this.ownDog();
     const now = Date.now();
     const since = Math.max(this.ctx.storage.kv.get<number>(BILLED_AT) ?? now, now - LONGEST_BILL_MS);
     const seconds = Math.floor(Math.max(0, now - since) / 1000);
     this.ctx.storage.kv.put(BILLED_AT, since + seconds * 1000);
-    const cpus = status?.box.cpus || 4;
-    const spend = boxSpend(seconds, (status?.box.load1 ?? cpus) / cpus);
+    const cpus = status?.box.cpus || (own ? OWN_INSTANCE.vcpu : 4);
+    const spend = boxSpend(seconds, (status?.box.load1 ?? cpus) / cpus, own ? OWN_INSTANCE : "standard-4");
     if (!spend) return;
     try {
       await trials(this.env).recordPersonSpend({ person: record.person, spend });
@@ -1525,7 +1609,8 @@ export class PersonalBox extends DurableObject<Env> {
   private async sleepIfIdle(record: BoxRecord, status: BoxStatus): Promise<boolean> {
     const now = Date.now();
     const askedAt = this.ctx.storage.kv.get<number>(ASKED_AT) ?? record.startedAt;
-    const facts = { person: record.person, desktops: status.desktops.length, streams: this.streams, keeping: this.keeping, askedAt, triedAt: this.ctx.storage.kv.get<number>(SLEEP_TRIED_AT) ?? 0, now, ...(status.box.load1 === undefined ? {} : { load1: status.box.load1 }) };
+    const own = this.ownDog();
+    const facts = { person: record.person, own: Boolean(own), desktops: status.desktops.length, streams: this.streams, keeping: this.keeping, askedAt, triedAt: this.ctx.storage.kv.get<number>(SLEEP_TRIED_AT) ?? 0, now, ...(status.box.load1 === undefined ? {} : { load1: status.box.load1 }) };
     if (!maySleep(facts)) return false;
     this.ctx.storage.kv.put(SLEEP_TRIED_AT, now);
     const present = await this.presentDogs();
@@ -1534,7 +1619,7 @@ export class PersonalBox extends DurableObject<Env> {
       const programs = (await this.root(programsScript(this.dog(dog).uid)))?.trim();
       if (programs !== "") working.push({ dog, programs: programs ?? "" });
     }
-    if (working.length && programsHold(askedAt, now)) {
+    if (working.length && (own || programsHold(askedAt, now))) {
       await this.note("sleep-put-off", undefined, awakeForWorkLine(record.generation, working));
       return false;
     }
@@ -1542,6 +1627,12 @@ export class PersonalBox extends DurableObject<Env> {
     const kept = await this.keepBeforeRestart("before sleeping");
     if (!restartMayGo(kept)) {
       await this.note("sleep-put-off", undefined, sleepPutOffLine(record.generation, kept), true);
+      return false;
+    }
+    const outside = own ? await this.ownStaysAwake(own, present) : undefined;
+    if (outside) {
+      await this.holdDogs(kept.present, false);
+      await this.note("sleep-put-off", undefined, ownAwakeLine(record.generation, outside), true);
       return false;
     }
     if (this.streams > 0 || (this.ctx.storage.kv.get<number>(ASKED_AT) ?? askedAt) !== askedAt) {
@@ -1559,6 +1650,17 @@ export class PersonalBox extends DurableObject<Env> {
     return true;
   }
 
+  private async ownStaysAwake(own: string, listed: string[] | undefined): Promise<string | undefined> {
+    const where = listed && (await this.standing([...listed, own]));
+    if (!listed || !where) return "it could not confirm which computer holds its dog";
+    const strays = where.away.filter((dog) => listed.includes(dog));
+    if (strays.length && (await this.changedSinceSaved(strays).catch(() => strays)).length) return "a home it no longer holds has changes";
+    await this.flushDogWorkFolders(own);
+    const left = await this.leftovers(own);
+    if (!left) return "the files outside its dog's saved home could not be listed";
+    return left.count ? `${left.count} outside its dog's saved home (${left.found.slice(0, 5).map((item) => item.path).join(", ")})` : undefined;
+  }
+
   private async reapOrphans(): Promise<void> {
     const child = await this.container().exec(["/bin/bash", "-c", reapScript(this.instance)], { env: ROOT_ENV });
     const out = new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer());
@@ -1568,18 +1670,29 @@ export class PersonalBox extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const dog = url.searchParams.get("dog") ?? "";
+    const noDesktop = () => Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
     if (url.pathname === "/process") {
       const person = url.searchParams.get("person") ?? "";
       if (!validDog(dog) || !person) return Response.json({ error: { code: "invalid_dog", message: "Name the dog." } }, { status: 400 });
-      if (!(await this.machine(person, dog))) return Response.json((NO_MACHINE.body), { status: NO_MACHINE.status });
-      return machineProcess((argv, options) => this.container().exec(argv, options), this.dog(dog), request, { begin: () => { this.streams += 1; }, end: () => { this.streams -= 1; } }, this.instance);
+      return this.using(dog, refusedResponse, async () => {
+        this.noteAsked(dog);
+        if (!(await this.machine(person, dog))) return Response.json((NO_MACHINE.body), { status: NO_MACHINE.status });
+        const stream = {
+          begin: () => { this.streams += 1; this.count(this.dogStreams, dog, 1); },
+          end: () => { this.streams -= 1; this.count(this.dogStreams, dog, -1); this.noteAsked(dog); },
+        };
+        return machineProcess((argv, options) => this.container().exec(argv, options), this.dog(dog), request, stream, this.instance);
+      }, person);
     }
-    const container = this.ctx.container;
-    if (!validDog(dog) || !container?.running) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
-    const desktop = (await this.status())?.desktops.find((candidate) => candidate.dog === dog);
-    if (!desktop) return Response.json({ error: { code: "no_desktop", message: "This dog has no desktop open." } }, { status: 404 });
-    await this.agent(`/desktops/${encodeURIComponent(dog)}/touch`, { method: "POST" });
-    return container.getTcpPort(desktop.viewerPort).fetch("http://box/websockify", { headers: request.headers });
+    if (!validDog(dog)) return noDesktop();
+    return this.using(dog, refusedResponse, async () => {
+      const container = this.ctx.container;
+      if (!container?.running) return noDesktop();
+      if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade.", { status: 426 });
+      const desktop = (await this.status())?.desktops.find((candidate) => candidate.dog === dog);
+      if (!desktop) return noDesktop();
+      await this.agent(`/desktops/${encodeURIComponent(dog)}/touch`, { method: "POST" });
+      return container.getTcpPort(desktop.viewerPort).fetch("http://box/websockify", { headers: request.headers });
+    });
   }
 }

@@ -7,7 +7,7 @@ import { besidePrefix, changesBeside, changesIncomingKey, changesSwitchKey } fro
 import { applyChangesScript, unpackScript } from "../src/box-restore";
 import { adoptListScript, beginPackScript, clearPackScript, packProgram, packStateScript } from "../src/box-save";
 import { incomingKey } from "../src/box-store";
-import { FakeContainer, fakeState } from "./fakes";
+import { FakeContainer, fakeState, loneBoxes } from "./fakes";
 import { memoryBucket, workerStreams } from "./memory-bucket";
 
 const cryptoModule = "node:crypto";
@@ -51,7 +51,7 @@ function everyDogChanged(cmd: string[]): { stdout: string } | undefined {
 function box(saved: (key: string) => unknown = () => null) {
   const container = new FakeContainer();
   container.reply = everyDogChanged;
-  const env = { BOX_STATE: { get: async () => null, head: async (key: string) => saved(key), put: async () => undefined } } as unknown as Env;
+  const env = { BOX: loneBoxes, BOX_STATE: { get: async () => null, head: async (key: string) => saved(key), put: async () => undefined } } as unknown as Env;
   const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
   const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
   container.agent = agent;
@@ -209,7 +209,7 @@ describe("the personal box restarts without losing a dog's files", () => {
       return script === clearPackScript() ? { stdout: "cleared\n" } : undefined;
     };
     const bucket = memoryBucket();
-    const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+    const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX: loneBoxes, BOX_STATE: bucket } as unknown as Env);
     const agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
     container.agent = agent;
     await instance.ensure("person-1");
@@ -244,7 +244,7 @@ describe("the personal box restarts without losing a dog's files", () => {
     const bucket = memoryBucket();
     const key = profileKey("person-1", "dog-a");
     const wholeAt = new Date(Date.now() - wholeAge).toISOString();
-    const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+    const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX: loneBoxes, BOX_STATE: bucket } as unknown as Env);
     container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
     const ran = (): string[] => container.execs.map((one) => (one.cmd[0] === "/bin/bash" && one.cmd[1] !== "-c" ? `run ${one.cmd[1]}` : one.cmd[2] ?? "")).filter((script) => /pack|laterdog-box-save/.test(script));
     const ready = async (): Promise<void> => {
@@ -367,7 +367,7 @@ describe("the personal box restarts without losing a dog's files", () => {
   it("puts a new dog on the first box however large the saved homes there are, where its shared sign-ins and tools live", async () => {
     const state = fakeState({ alarm: null } as never, new FakeContainer());
     state.storage.kv.put("placement", { dogs: { heavy: 0 }, used: { heavy: Date.now() }, weights: { heavy: 40 * 1024 ** 3 } });
-    expect(new PersonalBox(state, { BOX_STATE: memoryBucket() } as unknown as Env).place("new-dog", 30)).toBe(0);
+    expect(new PersonalBox(state, { BOX: loneBoxes, BOX_STATE: memoryBucket() } as unknown as Env).place("new-dog", 30)).toBe(0);
   });
 
   it("keeps the last good copy when the copy that arrives is not the one the box packed", async () => {
@@ -383,7 +383,7 @@ describe("the personal box restarts without losing a dog's files", () => {
     bucket.objects.set(profileKey("person-1", "dog-a"), { bytes: new TextEncoder().encode("last good"), customMetadata: { sha256: "d".repeat(64), savedAt: new Date().toISOString() }, uploaded: new Date() });
     const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX: loneBoxes, BOX_STATE: bucket } as unknown as Env);
       container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
       await instance.ensure("person-1");
       expect(await instance.save("dog-a")).toBeUndefined();
@@ -410,7 +410,7 @@ describe("the personal box restarts without losing a dog's files", () => {
     const lines: string[] = [];
     const said = vi.spyOn(console, "error").mockImplementation((line: string) => { lines.push(line); });
     try {
-      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX_STATE: bucket } as unknown as Env);
+      const instance = new PersonalBox(fakeState({ alarm: null } as never, container), { BOX: loneBoxes, BOX_STATE: bucket } as unknown as Env);
       container.agent = new FakeBoxAgent(() => (container.starts.at(-1) as { env?: Record<string, string> } | undefined)?.env?.LATERDOG_BOX_KEY);
       await instance.ensure("person-1");
       expect(await instance.save("dog-a")).toBeUndefined();
