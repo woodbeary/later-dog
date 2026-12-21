@@ -6,7 +6,21 @@ import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
 import { DESKTOP_LINK_TTL_SECONDS, signDesktopToken, verifyDesktopToken } from "./desktop-token";
 import { BROWSER_DEFAULT_SCRIPT } from "./browser-default";
-import { CARRY_HOME, CARRY_MAX_BYTES, CARRY_TIMEOUT_MS, type Carry, PACK_SCRIPT, UNPACK_SCRIPT, carryPartKey, partsStream, storeParts } from "./carry";
+import {
+  CARRY_HOME,
+  CARRY_MAX_BYTES,
+  CARRY_TIMEOUT_MS,
+  type Carry,
+  PACK_SCRIPT,
+  PRE_SLEEP_TRIM_SCRIPT,
+  PRE_SLEEP_TRIM_TIMEOUT_MS,
+  UNPACK_SCRIPT,
+  carryPartKey,
+  formatPreSleepTrimLine,
+  parsePreSleepTrim,
+  partsStream,
+  storeParts,
+} from "./carry";
 import {
   BUILD_STUCK_MS,
   type BuildReport,
@@ -27,7 +41,7 @@ import {
 import { type Collected, collect, json, outputText, within } from "./http";
 import { withoutFolderProgress } from "./folder-progress";
 import { type IdlePolicy, MINUTE, QUIET_LIMIT_MS, type SleepReason, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
-import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, commandEnv, redact } from "./inputs";
+import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, type SizeInstance, commandEnv, containerInstance, describeInstance, redact, sameInstance } from "./inputs";
 import { route } from "./routes";
 import { engineRelayPath, serveProcessStream } from "./process-stream";
 import { trialListing, trialPolicy } from "./trial";
@@ -95,6 +109,7 @@ interface ComputerRecord {
   id: string;
   name: string;
   size: Size;
+  activeInstance?: SizeInstance;
   state: State;
   kind?: typeof TASK_KIND;
   line?: string;
@@ -110,6 +125,7 @@ interface ComputerRecord {
   snapshotAt?: number;
   image?: string;
   carry?: Carry;
+  carryEnvironment?: RecordEnvironment;
   error?: string;
   lastStart?: StartRecord;
   registry?: string;
@@ -452,11 +468,28 @@ export class DogComputer extends DurableObject<Env> {
   }
 
   async change(input: { name?: string; size?: Size }): Promise<Result<ComputerView>> {
+    let instanceChanged: { from: SizeInstance; to: SizeInstance; deferred: boolean } | undefined;
     const record = this.update((r) => {
       if (input.name !== undefined) r.name = input.name;
-      if (input.size !== undefined) r.size = input.size;
+      if (input.size !== undefined) {
+        const previous = SIZES[r.size];
+        const next = SIZES[input.size];
+        if (!sameInstance(previous, next)) {
+          instanceChanged = {
+            from: previous,
+            to: next,
+            deferred: (r.state === "running" || r.state === "starting") && !sameInstance(r.activeInstance ?? previous, next),
+          };
+        }
+        r.size = input.size;
+      }
     });
     if (!record) return notFound();
+    if (instanceChanged) {
+      console.log(
+        `laterdog computers: ${record.id} instance changed from ${describeInstance(instanceChanged.from)} to ${describeInstance(instanceChanged.to)}${instanceChanged.deferred ? " (takes effect on next start)" : ""}`,
+      );
+    }
     await this.publish();
     return ok(view(record));
   }
@@ -527,8 +560,26 @@ export class DogComputer extends DurableObject<Env> {
           ? fail(413, "too_large", `Its files are larger than ${CARRY_MAX_BYTES / (1024 * 1024 * 1024)} GB, so they can't come along. Remove some, then update again.`)
           : fail(502, "pack_failed", `Its files could not be gathered, so the computer was left as it was: ${packed.why}`);
       }
+      const priorEnvironment = saved.environment;
+      let nextEnvironment: RecordEnvironment | undefined;
+      if (priorEnvironment && !(record.trial && !record.fullAllowance)) {
+        try {
+          const plan = await this.planEnvironment(priorEnvironment.repository, record.registry ?? "registry");
+          nextEnvironment = plan?.snapshot
+            ? { repository: priorEnvironment.repository, key: plan.key, pending: { snapshot: plan.snapshot, image: plan.image } }
+            : { repository: priorEnvironment.repository, key: plan?.key ?? priorEnvironment.key };
+        } catch (error) {
+          console.warn(`laterdog computers: ${record.id} could not plan environment ${priorEnvironment.repository} during update: ${describeError(error)}`);
+          nextEnvironment = { repository: priorEnvironment.repository, key: priorEnvironment.key };
+        }
+      }
       this.update((r) => {
         r.carry = { parts: packed.parts, bytes: packed.bytes, ...(saved.snapshot ? { from: saved.snapshot } : {}) };
+        if (priorEnvironment) {
+          r.carryEnvironment = priorEnvironment;
+          if (nextEnvironment) r.environment = nextEnvironment;
+          delete r.maintenance;
+        }
         delete r.snapshot;
       });
       console.log(`laterdog computers: ${record.id} updating to the current image with ${packed.bytes} bytes of files in ${packed.parts} parts`);
@@ -568,6 +619,7 @@ export class DogComputer extends DurableObject<Env> {
         try {
           const saved = await within((async () => {
             await this.quitBrowser(record.id);
+            await this.preSleepTrim(record.id);
             await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
             await this.flushWorkFolders();
             return container.snapshotContainer({ name: `${record.id}-g${record.generation}` });
@@ -948,6 +1000,28 @@ export class DogComputer extends DurableObject<Env> {
     }
   }
 
+  private async preSleepTrim(id: string): Promise<void> {
+    try {
+      const result = await within(
+        this.run(["bash", "-c", PRE_SLEEP_TRIM_SCRIPT], { timeoutMs: PRE_SLEEP_TRIM_TIMEOUT_MS, cap: 4096, user: DOG, cwd: CARRY_HOME }),
+        PRE_SLEEP_TRIM_TIMEOUT_MS + 12_000,
+      );
+      if (!result || result.timedOut) {
+        console.warn(`laterdog computers: ${id} pre-sleep trim timed out after ${PRE_SLEEP_TRIM_TIMEOUT_MS} ms; continuing to snapshot`);
+        return;
+      }
+      if (result.exitCode !== 0) {
+        const detail = outputText(result.stderr).trim();
+        console.warn(`laterdog computers: ${id} pre-sleep trim failed (exit ${result.exitCode}${detail ? `: ${detail.slice(-200)}` : ""}); continuing to snapshot`);
+        return;
+      }
+      const report = parsePreSleepTrim(outputText(result.stdout));
+      if (report) console.log(formatPreSleepTrimLine(id, report));
+    } catch (error) {
+      console.warn(`laterdog computers: ${id} pre-sleep trim failed: ${describeError(error)}; continuing to snapshot`);
+    }
+  }
+
   private async setBrowserDefault(id: string): Promise<void> {
     try {
       const result = await this.run(["bash", "-c", BROWSER_DEFAULT_SCRIPT], { timeoutMs: 5_000, cap: 1024, user: DOG });
@@ -1233,14 +1307,20 @@ export class DogComputer extends DurableObject<Env> {
   private async recordRunningCost(stop: boolean): Promise<void> {
     const now = Date.now();
     let seconds = 0;
+    let instance: SizeInstance | undefined;
     const record = this.update((r) => {
       if (r.meteredUntil === undefined) return;
       const ms = Math.max(0, now - r.meteredUntil);
       seconds = stop ? Math.round(ms / 1000) : Math.floor(ms / 1000);
-      if (stop) delete r.meteredUntil;
-      else r.meteredUntil += seconds * 1000;
+      instance = r.activeInstance ?? SIZES[r.size];
+      if (stop) {
+        delete r.meteredUntil;
+        delete r.activeInstance;
+      } else {
+        r.meteredUntil += seconds * 1000;
+      }
     });
-    const spend = record ? machineSpend(seconds, SIZES[record.size], 0) : null;
+    const spend = record && instance ? machineSpend(seconds, instance, 0) : null;
     if (!record || !spend) return;
     try {
       await trials(this.env).recordPersonSpend({ person: record.trial ? trialListing(record.trial) : OWNER_BOX, spend });
@@ -1313,7 +1393,10 @@ export class DogComputer extends DurableObject<Env> {
       return budget;
     }
     const now = Date.now();
+    let instance!: ReturnType<typeof containerInstance>;
     const record = this.update((r) => {
+      instance = containerInstance(r.size);
+      r.activeInstance = instance;
       r.generation += 1;
       r.state = "starting";
       r.desktopDrawn = false;
@@ -1337,7 +1420,7 @@ export class DogComputer extends DurableObject<Env> {
     })!;
     const common = {
       enableInternet: true,
-      instance: SIZES[record.size],
+      instance,
       env: { LATERDOG_COMPUTER_ID: record.id },
       labels: { computer: record.id, generation: String(record.generation) },
     };
@@ -1383,7 +1466,7 @@ export class DogComputer extends DurableObject<Env> {
       console.error(`laterdog computers: ${record.id} could not set the inactivity timeout: ${describeError(error)}`);
     }
     console.log(
-      `laterdog computers: ${record.id} starting (generation ${record.generation}, ${SIZES[record.size]}, ${record.snapshot ? `snapshot ${record.snapshot.id} of ${record.snapshot.size} bytes` : pending ? `environment ${record.environment!.key}` : "fresh image"}); running=${container.running}`,
+      `laterdog computers: ${record.id} starting (generation ${record.generation}, ${describeInstance(instance)}, ${record.snapshot ? `snapshot ${record.snapshot.id} of ${record.snapshot.size} bytes` : pending ? `environment ${record.environment!.key}` : "fresh image"}); running=${container.running}`,
     );
     await this.ctx.storage.setAlarm(Date.now() + READY_POLL_MS);
     await this.publish();
@@ -1442,6 +1525,7 @@ export class DogComputer extends DurableObject<Env> {
           r.snapshot = { id: after.id, size: after.size, ...(after.name ? { name: after.name } : {}) };
           r.snapshotAt = Date.now();
           delete r.carry;
+          delete r.carryEnvironment;
         });
         if (kept?.generation !== record.generation || kept.carry) return false;
       } catch (error) {
@@ -1471,6 +1555,10 @@ export class DogComputer extends DurableObject<Env> {
     this.dropCarry(carry.parts);
     this.update((r) => {
       if (carry.from) r.snapshot = carry.from;
+      if (r.carryEnvironment) {
+        r.environment = r.carryEnvironment;
+        delete r.carryEnvironment;
+      }
       delete r.carry;
     });
   }
