@@ -513,6 +513,52 @@ def providers_has_uncheckpointed_transcripts(providers_dir, state_dir):
                     return True
     return False
 
+def work_folder_records(place_data, wf_root):
+    wf_records = []
+    dirty_scan_err = False
+    if os.path.isdir(wf_root) and not os.path.islink(wf_root):
+        try:
+            wf_entries = list(os.scandir(wf_root))
+        except OSError:
+            wf_entries = []
+            dirty_scan_err = True
+        for entry in wf_entries:
+            if not HEX64.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+            verdict, logical, host_path, deps = verify_clean_workfolder(entry.path, place_data)
+            wf_records.append({
+                "wf_dir": entry.path,
+                "logical": logical,
+                "host_path": host_path,
+                "verdict": verdict,
+                "deps": deps,
+            })
+    protected = set()
+    changed = True
+    while changed:
+        changed = False
+        needed_logicals = set()
+        for rec in wf_records:
+            if rec["verdict"] == "dirty":
+                if rec["host_path"]:
+                    protected.add(rec["host_path"])
+                for dep in rec["deps"]:
+                    needed_logicals.add(dep)
+                    rel = dep[len("/data/"):]
+                    dep_host, _ = no_symlink_host_path(place_data, rel)
+                    if dep_host:
+                        protected.add(dep_host)
+        for rec in wf_records:
+            if rec["verdict"] == "dirty":
+                continue
+            if rec["logical"] and rec["logical"] in needed_logicals:
+                rec["verdict"] = "dirty"
+                changed = True
+            elif rec["verdict"] == "clean" and rec["host_path"] and overlaps_any(rec["host_path"], protected):
+                rec["verdict"] = "dirty"
+                changed = True
+    return wf_records, protected, dirty_scan_err
+
 def clean_rested_place(place, cutoff=None, explicit_uid=None, lock_dir=None, active_check=None):
     st = place_lstat(place)
     if st is None or not stat.S_ISDIR(st.st_mode):
@@ -539,49 +585,7 @@ def clean_rested_place(place, cutoff=None, explicit_uid=None, lock_dir=None, act
         upper = os.path.join(place, "engine-upper")
         wf_root = os.path.join(upper, "work-folders")
         state_dir = os.path.join(upper, "state")
-        wf_records = []
-        dirty_scan_err = False
-        if os.path.isdir(wf_root) and not os.path.islink(wf_root):
-            try:
-                wf_entries = list(os.scandir(wf_root))
-            except OSError:
-                wf_entries = []
-                dirty_scan_err = True
-            for entry in wf_entries:
-                if not HEX64.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-                    continue
-                verdict, logical, host_path, deps = verify_clean_workfolder(entry.path, place_data)
-                wf_records.append({
-                    "wf_dir": entry.path,
-                    "logical": logical,
-                    "host_path": host_path,
-                    "verdict": verdict,
-                    "deps": deps,
-                })
-        protected = set()
-        changed = True
-        while changed:
-            changed = False
-            needed_logicals = set()
-            for rec in wf_records:
-                if rec["verdict"] == "dirty":
-                    if rec["host_path"]:
-                        protected.add(rec["host_path"])
-                    for dep in rec["deps"]:
-                        needed_logicals.add(dep)
-                        rel = dep[len("/data/"):]
-                        dep_host, _ = no_symlink_host_path(place_data, rel)
-                        if dep_host:
-                            protected.add(dep_host)
-            for rec in wf_records:
-                if rec["verdict"] == "dirty":
-                    continue
-                if rec["logical"] and rec["logical"] in needed_logicals:
-                    rec["verdict"] = "dirty"
-                    changed = True
-                elif rec["verdict"] == "clean" and rec["host_path"] and overlaps_any(rec["host_path"], protected):
-                    rec["verdict"] = "dirty"
-                    changed = True
+        wf_records, protected, dirty_scan_err = work_folder_records(place_data, wf_root)
         has_dirty_wfs = dirty_scan_err or any(rec["verdict"] == "dirty" for rec in wf_records)
         freed = 0
         for rec in wf_records:
@@ -645,3 +649,117 @@ lock_dir = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "${PLACE_LOCKS}
 freed_bytes = clean_rested_place(sys.argv[1], None, int(sys.argv[2]), lock_dir)
 print(freed_bytes // 1024)
 `;
+
+export const DOG_SCRATCH: readonly string[] = ["/var/tmp", "/dev/shm", "/run/lock"];
+
+export const PYTHON_LEFTOVERS = `${PYTHON_PLACE_CLEAN_LIB}
+place = sys.argv[1]
+uid = int(sys.argv[2])
+scratch = sys.argv[3:]
+found = []
+problems = []
+
+def report(kind, path):
+    found.append(kind + " " + path.replace(chr(10), " "))
+
+def entries_under(root, skip):
+    st = place_lstat(root)
+    if st is None or root in skip:
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        yield root, st
+        return
+    def unread(error):
+        if not isinstance(error, FileNotFoundError):
+            problems.append(error.filename or root)
+    for cur, dirs, files in os.walk(root, onerror=unread, followlinks=False):
+        below = []
+        for name in dirs:
+            path = os.path.join(cur, name)
+            here = place_lstat(path)
+            if path in skip or here is None:
+                continue
+            if stat.S_ISLNK(here.st_mode):
+                yield path, here
+            else:
+                below.append(name)
+        dirs[:] = below
+        for name in files:
+            path = os.path.join(cur, name)
+            here = place_lstat(path)
+            if path not in skip and here is not None:
+                yield path, here
+
+def carries_data(st):
+    return stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)
+
+if os.path.isdir(place):
+    data = os.path.join(place, "data")
+    upper = os.path.join(place, "engine-upper")
+    inside = lambda path: "/data" + path[len(data):]
+    records, protected, unread_folders = work_folder_records(data, os.path.join(upper, "work-folders"))
+    if unread_folders:
+        problems.append(os.path.join(upper, "work-folders"))
+    skip = set()
+    for record in records:
+        if record["verdict"] == "dirty":
+            report("folder", record["logical"] or record["wf_dir"])
+        if record["host_path"] and record["verdict"] in ("clean", "dirty"):
+            skip.add(record["host_path"])
+    dot = os.path.join(data, ".laterdog")
+    attachments = os.path.join(dot, "attachments")
+    launch = os.path.join(dot, "engine-launch")
+    providers = os.path.join(dot, "providers")
+    if not overlaps_any(attachments, protected):
+        skip.add(attachments)
+    if not overlaps_any(launch, protected):
+        recovery = os.path.join(launch, ".transcript-recovery")
+        parked = place_lstat(recovery)
+        if parked is not None and (not stat.S_ISDIR(parked.st_mode) or os.listdir(recovery)):
+            report("transcript", inside(recovery))
+        skip.add(launch)
+    if not overlaps_any(providers, protected):
+        here = place_lstat(providers)
+        if here is not None and stat.S_ISDIR(here.st_mode) and providers_has_uncheckpointed_transcripts(providers, os.path.join(upper, "state")):
+            report("transcript", inside(providers))
+        skip.add(providers)
+    for path, st in entries_under(data, skip):
+        if carries_data(st):
+            report("file", inside(path))
+    policies = os.path.join(place, "browser-policies")
+    if os.path.isdir(policies):
+        for name in os.listdir(policies):
+            if name not in ("laterdog.json", "laterdog-egress.json"):
+                report("file", "/etc/chromium/policies/managed/" + name)
+
+for root in scratch:
+    for path, st in entries_under(root, set()):
+        if st.st_uid == uid and carries_data(st):
+            report("file", path)
+
+for problem in problems:
+    print("unread " + problem)
+for line in found[:50]:
+    print(line)
+print("done " + str(len(found) + len(problems)))
+`;
+
+export function leftoversScript(dog: string, uid: number, paths: { places?: string; scratch?: readonly string[]; owner?: number } = {}): string {
+  if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid < FIRST_DOG_UID) return "echo refused";
+  const place = `${checkedPath(paths.places ?? PLACES, "places")}/${dog}`;
+  const scratch = (paths.scratch ?? DOG_SCRATCH).map((path) => `'${checkedPath(path, "scratch")}'`);
+  return `python3 -I -c '${PYTHON_LEFTOVERS.replace(/'/g, "'\\''")}' '${place}' '${paths.owner ?? uid}' ${scratch.join(" ")}`;
+}
+
+export interface Leftover { kind: "file" | "folder" | "transcript" | "unread"; path: string }
+
+export function readLeftovers(out: string | undefined): { found: Leftover[]; count: number } | undefined {
+  const lines = (out ?? "").split("\n").filter(Boolean);
+  const done = /^done (\d+)$/.exec(lines.at(-1) ?? "");
+  if (!done) return undefined;
+  const found = lines.flatMap((line) => {
+    const said = /^(file|folder|transcript|unread) (.+)$/.exec(line);
+    return said ? [{ kind: said[1] as Leftover["kind"], path: said[2]! }] : [];
+  });
+  return { found, count: Number(done[1]) };
+}

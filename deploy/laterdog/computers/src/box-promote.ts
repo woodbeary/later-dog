@@ -22,7 +22,10 @@ export interface DogPlacementMigration {
   to: DogPlacementTier;
   leaseId: string;
   startedAt: number;
+  shard?: number;
 }
+
+export type BoxSpot = "own" | number;
 
 export interface DogPlacementRecord {
   dog: string;
@@ -30,12 +33,88 @@ export interface DogPlacementRecord {
   shard?: number;
   computerId?: string;
   diskBytes?: number;
+  unpackedBytes?: number;
   promotedReason?: PromotedReason;
   migrating?: DogPlacementMigration;
+  leftover?: BoxSpot;
   updatedAt: number;
 }
 
 export type DogPlacementMap = Record<string, DogPlacementRecord>;
+
+export type Holder =
+  | { at: "own" }
+  | { at: "shared"; shard: number }
+  | { at: "moving"; leaseId: string }
+  | { at: "nowhere" };
+
+export function holderOf(record: DogPlacementRecord | undefined, shard: number): Holder {
+  if (record?.computerId) return { at: "nowhere" };
+  if (record?.migrating) return { at: "moving", leaseId: record.migrating.leaseId };
+  return record?.tier === "dedicated" ? { at: "own" } : { at: "shared", shard };
+}
+
+export function startDogMove(record: DogPlacementRecord | undefined, dog: string, move: DogPlacementMigration): DogPlacementRecord {
+  return { ...(record ?? { dog, tier: "shared" }), migrating: move, updatedAt: move.startedAt };
+}
+
+export function dropDogMove(record: DogPlacementRecord, now: number): DogPlacementRecord {
+  const { migrating, ...kept } = record;
+  const reached = migrating?.to === "dedicated" ? "own" : migrating?.shard;
+  return { ...kept, ...(reached !== undefined ? { leftover: reached } : {}), updatedAt: now };
+}
+
+export interface DogMoveFacts {
+  to: DogPlacementTier;
+  left: BoxSpot;
+  shard?: number;
+  diskBytes?: number;
+  unpackedBytes?: number;
+  reason?: PromotedReason;
+}
+
+export function finishDogMove(record: DogPlacementRecord, facts: DogMoveFacts, now: number): DogPlacementRecord {
+  const shard = facts.shard ?? record.shard;
+  return {
+    dog: record.dog,
+    tier: facts.to,
+    ...(shard !== undefined ? { shard } : {}),
+    ...(facts.diskBytes !== undefined ? { diskBytes: facts.diskBytes } : {}),
+    ...(facts.unpackedBytes !== undefined ? { unpackedBytes: facts.unpackedBytes } : {}),
+    ...(facts.to === "dedicated" ? { promotedReason: facts.reason ?? "manual" } : {}),
+    leftover: facts.left,
+    updatedAt: now,
+  };
+}
+
+export interface CopyPin { sha256: string; changes?: string }
+
+export const samePin = (one: CopyPin | undefined, other: CopyPin | undefined): boolean =>
+  one !== undefined && other !== undefined && one.sha256 === other.sha256 && one.changes === other.changes;
+
+export interface MoveRefusal { ok: false; status: number; code: string; message: string }
+
+export type MoveStep<T = object> = ({ ok: true } & T) | MoveRefusal;
+
+export const moveRefusal = (status: number, code: string, message: string): MoveRefusal => ({ ok: false, status, code, message });
+
+export const DOG_MOVING = moveRefusal(409, "dog_moving", "This dog is moving to another computer; try again in a few minutes.");
+export const DOG_ELSEWHERE = moveRefusal(409, "dog_moved", "This dog's computer has moved; try again.");
+export const HOLDER_UNKNOWN = moveRefusal(503, "box_starting", "The computer could not confirm that it holds this dog; try again in a few seconds.");
+export const MOVE_RUNNING = moveRefusal(409, "move_in_progress", "This dog is already being moved.");
+export const MOVE_LOST = moveRefusal(409, "move_lost", "This move is no longer in charge of the dog, so it did nothing.");
+export const DOGS_UNLISTED = moveRefusal(503, "box_unresponsive", "The computer is running but did not say which dogs are on it.");
+export const NO_ROOM_THERE = moveRefusal(409, "no_room", "The computer it would move to does not have the room for this dog.");
+export const OWN_COMPUTER = moveRefusal(409, "own_computer", "This dog has its own computer.");
+
+export const stillWorking = (why: string): MoveRefusal =>
+  moveRefusal(409, "dog_working", `The dog is still working: ${why}. Move it when it is idle, or send "stop": true to end its programs.`);
+
+export function leftBehind(found: ReadonlyArray<{ path: string }>, count: number): MoveRefusal {
+  const named = found.slice(0, 10).map((item) => item.path).join(", ");
+  const more = count > 10 ? ` and ${count - 10} more` : "";
+  return moveRefusal(409, "dog_leftovers", `Files outside the dog's saved home would be lost: ${named}${more}. Move them into the home or delete them, then try again.`);
+}
 
 export interface StoredProfileSummary {
   dog: string;

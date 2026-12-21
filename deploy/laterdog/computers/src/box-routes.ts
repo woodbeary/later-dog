@@ -107,6 +107,7 @@ export function placeIn(
 }
 
 export const shardName = (person: string, shard: number): string => shard === 0 ? `box:${person}` : `box:${person}#${shard}`;
+export const ownBoxName = (person: string, dog: string): string => `box:${person}~${dog}`;
 
 export type BoxRoute =
   | { op: "view" | "start" | "stop" | "profiles" | "placements" | "inventory" | "retirement" | "sharedTools" | "installTools" }

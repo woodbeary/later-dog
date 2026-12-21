@@ -58,6 +58,11 @@ export function workingScript(uid: number): string {
   return Number.isSafeInteger(uid) && uid > 0 ? `if pgrep -U ${uid} >/dev/null 2>&1; then echo working; else echo idle; fi` : "echo working";
 }
 
+export function stopProgramsScript(uid: number): string {
+  if (!Number.isSafeInteger(uid) || uid <= 0) return "echo refused";
+  return `pkill -KILL -U ${uid}\nfor attempt in $(seq 1 50); do pgrep -U ${uid} >/dev/null 2>&1 || break; sleep 0.1; done`;
+}
+
 export interface GoBackPorts {
   facts(key: string): Promise<CopyFacts | undefined>;
   copy(from: string, to: string, savedAt?: string): Promise<void>;
