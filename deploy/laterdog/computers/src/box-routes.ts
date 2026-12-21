@@ -7,6 +7,8 @@ import type { ComputerView } from "./computer";
 import { inventoryRow, moveProfile, moveRecords, retirementCheck, storedPackages, type MovableComputer } from "./box-migrate";
 import { placedObject } from "../../../../shared/placement";
 import { copyRef, savedCopies } from "./box-go-back";
+import { HEAVY_DOG_PROMOTE_BYTES } from "./box-keeping";
+import { buildPlacementsView, parsePromoteBody, savedProfilesFromBucket } from "./box-promote";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -21,36 +23,94 @@ const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id 
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
-const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard|\/copies|\/go-back)?$/;
+const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard|\/copies|\/go-back|\/promote)?$/;
 export const BOX_DOGS_PER_BOX = 200;
+export const SHARD_WEIGHT_TARGET_BYTES = 10 * 1024 ** 3;
 
-export interface Placement { dogs: Record<string, number>; used?: Record<string, number> }
+export interface Placement { dogs: Record<string, number>; used?: Record<string, number>; weights?: Record<string, number> }
 export const PLACEMENT_QUIET_MS = 14 * 24 * 60 * 60_000;
 export const PLACEMENT_TOUCH_MS = 60 * 60_000;
 
-export function placeIn(placement: Placement, dog: string, perBox: number, now = Date.now()): { shard: number; placement: Placement; changed: boolean } {
+export interface PlaceInOptions {
+  weightBytes?: number;
+  maxShardBytes?: number;
+}
+
+export function placeIn(
+  placement: Placement,
+  dog: string,
+  perBox: number,
+  now = Date.now(),
+  options?: PlaceInOptions,
+): { shard: number; placement: Placement; changed: boolean } {
   const used = placement.used ?? {};
+  const existingWeights = placement.weights;
+  const incomingWeight = options?.weightBytes;
+  const hasIncomingWeight = incomingWeight !== undefined && Number.isFinite(incomingWeight) && incomingWeight >= 0;
+  const nextWeights = hasIncomingWeight
+    ? { ...existingWeights, [dog]: Math.floor(incomingWeight) }
+    : existingWeights;
   const known = placement.dogs[dog];
   if (known !== undefined) {
-    if (now - (used[dog] ?? 0) < PLACEMENT_TOUCH_MS) return { shard: known, placement, changed: false };
-    return { shard: known, placement: { dogs: placement.dogs, used: { ...used, [dog]: now } }, changed: true };
+    const weightChanged = hasIncomingWeight && existingWeights?.[dog] !== Math.floor(incomingWeight);
+    if (now - (used[dog] ?? 0) < PLACEMENT_TOUCH_MS && !weightChanged) return { shard: known, placement, changed: false };
+    return {
+      shard: known,
+      placement: { dogs: placement.dogs, used: { ...used, [dog]: now }, ...(nextWeights ? { weights: nextWeights } : {}) },
+      changed: true,
+    };
   }
   const counts: number[] = [];
+  const shardBytes: number[] = [];
+  let maxExisting = 0;
+  let activeWeighted = false;
   for (const [other, shard] of Object.entries(placement.dogs)) {
+    if (shard > maxExisting) maxExisting = shard;
     if (now - (used[other] ?? now) >= PLACEMENT_QUIET_MS) continue;
     counts[shard] = (counts[shard] ?? 0) + 1;
+    const w = existingWeights?.[other];
+    if (w !== undefined && w > 0) {
+      activeWeighted = true;
+      shardBytes[shard] = (shardBytes[shard] ?? 0) + w;
+    }
   }
+  const maxPerBox = Math.max(1, perBox);
+  const dogWeight = hasIncomingWeight ? Math.floor(incomingWeight) : (existingWeights?.[dog] ?? 0);
+  const useWeights = activeWeighted || dogWeight > 0;
   let shard = 0;
-  while ((counts[shard] ?? 0) >= Math.max(1, perBox)) shard += 1;
-  return { shard, placement: { dogs: { ...placement.dogs, [dog]: shard }, used: { ...used, [dog]: now } }, changed: true };
+  if (!useWeights) {
+    while ((counts[shard] ?? 0) >= maxPerBox) shard += 1;
+  } else {
+    const maxShardBytes = options?.maxShardBytes ?? SHARD_WEIGHT_TARGET_BYTES;
+    let chosen: number | undefined;
+    for (let candidate = 0; candidate <= maxExisting; candidate += 1) {
+      const count = counts[candidate] ?? 0;
+      if (count >= maxPerBox) continue;
+      const bytes = shardBytes[candidate] ?? 0;
+      if (count > 0 && bytes + dogWeight > maxShardBytes) continue;
+      if (
+        chosen === undefined ||
+        bytes < (shardBytes[chosen] ?? 0) ||
+        (bytes === (shardBytes[chosen] ?? 0) && count < (counts[chosen] ?? 0))
+      ) {
+        chosen = candidate;
+      }
+    }
+    shard = chosen ?? maxExisting + 1;
+  }
+  return {
+    shard,
+    placement: { dogs: { ...placement.dogs, [dog]: shard }, used: { ...used, [dog]: now }, ...(nextWeights ? { weights: nextWeights } : {}) },
+    changed: true,
+  };
 }
 
 export const shardName = (person: string, shard: number): string => shard === 0 ? `box:${person}` : `box:${person}#${shard}`;
 
 export type BoxRoute =
-  | { op: "view" | "start" | "stop" | "profiles" | "inventory" | "retirement" | "sharedTools" | "installTools" }
+  | { op: "view" | "start" | "stop" | "profiles" | "placements" | "inventory" | "retirement" | "sharedTools" | "installTools" }
   | { op: "move"; dog: string; computer: string }
-  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard" | "copies" | "goBack"; dog: string }
+  | { op: "open" | "close" | "screenshot" | "viewer" | "input" | "save" | "run" | "exec" | "process" | "readFile" | "writeFile" | "shareLogin" | "codexGuard" | "copies" | "goBack" | "promote"; dog: string }
   | { op: "method_not_allowed"; allow: string[] };
 
 export function boxRoute(method: string, pathname: string): BoxRoute | undefined {
@@ -58,6 +118,7 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
     const op = ({ GET: "view", POST: "start", DELETE: "stop" } as const)[method as "GET" | "POST" | "DELETE"];
     return op ? { op } : { op: "method_not_allowed", allow: ["GET", "POST", "DELETE"] };
   }
+  if (pathname === "/v1/box/placements") return method === "GET" ? { op: "placements" } : { op: "method_not_allowed", allow: ["GET"] };
   if (pathname === "/v1/box/retirement") return method === "GET" ? { op: "retirement" } : { op: "method_not_allowed", allow: ["GET"] };
   if (pathname === "/v1/box/moves") return method === "GET" ? { op: "inventory" } : { op: "method_not_allowed", allow: ["GET"] };
   const move = MOVE_PATH.exec(pathname);
@@ -77,6 +138,7 @@ export function boxRoute(method: string, pathname: string): BoxRoute | undefined
   if (match[2] === "/save") return method === "POST" ? { op: "save", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/copies") return method === "GET" ? { op: "copies", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (match[2] === "/go-back") return method === "POST" ? { op: "goBack", dog } : { op: "method_not_allowed", allow: ["POST"] };
+  if (match[2] === "/promote") return method === "POST" ? { op: "promote", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/input") return method === "POST" ? { op: "input", dog } : { op: "method_not_allowed", allow: ["POST"] };
   if (match[2] === "/viewer") return method === "GET" ? { op: "viewer", dog } : { op: "method_not_allowed", allow: ["GET"] };
   if (method === "POST") return { op: "open", dog };
@@ -144,7 +206,7 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
   if (route.op === "method_not_allowed") return json({ error: { code: "method_not_allowed", message: "Method not allowed." } }, 405, { allow: route.allow.join(", ") });
   if ("dog" in route && !validDog(route.dog)) return apiError(BAD_DOG);
   if (route.op === "copies") return json({ copies: await savedCopies(place.state, person, route.dog) });
-  const box = "dog" in route && route.op !== "move" ? await boxFor(place, person, route.dog) : personalBox(namespace, person);
+  const box = "dog" in route && route.op !== "move" && route.op !== "promote" ? await boxFor(place, person, route.dog) : personalBox(namespace, person);
   switch (route.op) {
     case "view": {
       const all = await shards(place, person);
@@ -177,6 +239,38 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     }
     case "profiles":
       return json({ profiles: await box.saved() });
+    case "placements": {
+      const [placement, records, saved] = await Promise.all([
+        box.placements(),
+        box.dogPlacements(),
+        savedProfilesFromBucket(place.state, person),
+      ]);
+      return json(buildPlacementsView({ placement, records, saved, heavyThresholdBytes: HEAVY_DOG_PROMOTE_BYTES }));
+    }
+    case "promote": {
+      const rawText = await request.text();
+      let rawBody: unknown;
+      if (rawText.trim() !== "") {
+        try { rawBody = JSON.parse(rawText); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      }
+      const parsed = parsePromoteBody(rawBody);
+      if (!parsed.ok) return apiError(parsed.refusal);
+      const leaseId = crypto.randomUUID();
+      const leased = await box.acquirePromoteLease(route.dog, leaseId);
+      if (leased.status === "conflict") {
+        return json({ error: { code: "promotion_in_progress", message: `Promotion for ${route.dog} is already in progress.`, migrating: leased.migrating } }, 409);
+      }
+      if (leased.status === "already_dedicated") {
+        return json({ ok: true, alreadyDedicated: true, dog: route.dog, computerId: leased.record.computerId, placement: leased.record, cleanedOnBox: false });
+      }
+      const promoting = box.promoteDog(person, route.dog, { size: parsed.value.size, reason: parsed.value.reason, leaseId })
+        .then((outcome) => (outcome.ok ? outcome : { ok: false, error: { code: outcome.code, message: outcome.message, status: outcome.status } }))
+        .catch(async (error: unknown) => {
+          await box.rollbackPromoteLease(route.dog, leaseId).catch(() => undefined);
+          return { ok: false, error: { code: "promote_failed", message: error instanceof Error ? error.message : String(error), status: 500 } };
+        });
+      return keptOpenJson(promoting);
+    }
     case "sharedTools": {
       const all = await shards(place, person);
       return json({ shards: await Promise.all(all.map(async ({ shard, box: one }) => ({ shard, tools: await one.sharedTools() }))) });

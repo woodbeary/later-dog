@@ -1,8 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { collect, outputText, within } from "./http";
-import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
+import { BOX_DESKTOPS, placeIn, profileKey, shardName, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
-import type { ExecInput } from "./inputs";
+import type { ExecInput, Size } from "./inputs";
+import { dogQuotaBytes, parseDogQuotaUsage, readDogQuotaUsageScript, type DogQuotaUsage } from "./box-quota";
+import { PROMOTE_LEASE_STALE_MS, PROMOTE_WAKE_MS, acquireDogPromoteLease, commitDogPromotePlacement, promoteDogToDedicated, readVerifiedProfileMetadata, rollbackDogPromoteLease, unpackProfileToComputer, type DogPlacementMap, type DogPlacementMigration, type DogPlacementRecord, type PromoteOutcome, type PromotedReason } from "./box-promote";
+import { awake } from "./box-migrate";
 import { NO_LIST, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
 import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, changesUnder, dropChanges, removeHome, savesChanges, type ChangesCopy } from "./box-changes";
 import { unpackFromStream, type UnpackRun } from "./box-restore";
@@ -11,13 +14,58 @@ import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, wo
 import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
-import { reportPlacement } from "../../../../shared/placement";
+import { placedObject, reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
 import { boxSpend } from "./usage-cost";
 
+declare global {
+  interface Env {
+    BOX_DOG_QUOTA_BYTES?: string;
+    BOX_INSTANCE?: string;
+  }
+}
+
 export const BOX_AGENT_PORT = 7070;
 export const BOX_INSTANCE = "standard-4";
+export type BoxInstance = "lite" | "standard-1" | "standard-2" | "standard-3" | "standard-4" | ContainerStartResources;
+
+const PRESET_INSTANCES = new Set(["lite", "standard-1", "standard-2", "standard-3", "standard-4"]);
+const NAMED_CUSTOM_INSTANCES: Record<string, ContainerStartResources> = {
+  lean: { vcpu: 2, memoryMib: 4096, diskMb: 20000 },
+  "lean-20g": { vcpu: 2, memoryMib: 4096, diskMb: 20000 },
+  micro: { vcpu: 1, memoryMib: 2048, diskMb: 12000 },
+  "micro-12g": { vcpu: 1, memoryMib: 2048, diskMb: 12000 },
+};
+
+function validResources(value: unknown): value is ContainerStartResources {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { vcpu, memoryMib, diskMb } = value as { vcpu?: unknown; memoryMib?: unknown; diskMb?: unknown };
+  return (
+    typeof vcpu === "number" && Number.isFinite(vcpu) && vcpu >= 0.0625 && vcpu <= 4 &&
+    typeof memoryMib === "number" && Number.isInteger(memoryMib) && memoryMib >= 256 && memoryMib <= 12288 &&
+    typeof diskMb === "number" && Number.isInteger(diskMb) && diskMb >= 2000 && diskMb <= 20000
+  );
+}
+
+export function boxInstance(env?: { BOX_INSTANCE?: string }): BoxInstance {
+  const raw = env?.BOX_INSTANCE?.trim();
+  if (!raw) return BOX_INSTANCE;
+  if (PRESET_INSTANCES.has(raw)) return raw as "lite" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
+  if (Object.hasOwn(NAMED_CUSTOM_INSTANCES, raw)) return { ...NAMED_CUSTOM_INSTANCES[raw]! };
+  if (raw.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (validResources(parsed)) return { vcpu: parsed.vcpu, memoryMib: parsed.memoryMib, diskMb: parsed.diskMb };
+    } catch {}
+  }
+  console.warn(`laterdog computers: [box] ignoring invalid BOX_INSTANCE "${raw}"; using ${BOX_INSTANCE}`);
+  return BOX_INSTANCE;
+}
+
+export function boxInstanceKey(instance: BoxInstance): string {
+  return typeof instance === "string" ? instance : `custom:${instance.vcpu}:${instance.memoryMib}:${instance.diskMb}`;
+}
 export const CRITICAL_RECLAIM_AT = 0.85;
 export const CRITICAL_RECLAIM_MS = 2 * 60_000;
 const EMERGENCY_RECLAIM: ReclaimOptions = { freshSkipS: 10, tmpMaxAgeS: 300, cleanSystemTmp: true };
@@ -49,6 +97,7 @@ const BILLED_AT = "billed-at";
 const LONGEST_BILL_MS = 10 * 60_000;
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLACEMENT = "placement";
+const DOG_PLACEMENTS = "dog-placements";
 const USERS = "dog-users";
 const SHARED = "shared-layer";
 export interface SharedLayer { tools: Record<string, string[]>; logins: Record<string, string> }
@@ -147,13 +196,15 @@ export class PersonalBox extends DurableObject<Env> {
     if (!image) throw new Error('No "box" image is configured for this Worker.');
     const slept = this.ctx.storage.kv.get<number>(SLEPT_AT) !== undefined;
     const foundStopped = !container.running && record.generation > 0 && !slept;
-    if (container.running && record.key && record.image === image && record.instance === BOX_INSTANCE) {
+    const targetInstance = boxInstance(this.env);
+    const targetInstanceKey = boxInstanceKey(targetInstance);
+    if (container.running && record.key && record.image === image && record.instance === targetInstanceKey) {
       this.ctx.storage.kv.put(RECORD, record);
       return { started: false, generation: record.generation };
     }
     if (container.running) {
       if (Date.now() - (this.ctx.storage.kv.get<number>(PUT_OFF_AT) ?? 0) < RESTART_RETRY_MS) return { started: false, generation: record.generation };
-      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${!record.key ? "started without a key" : record.image !== image ? "new image" : `machine size ${record.instance ?? "standard-3"} to ${BOX_INSTANCE}`}); holding its dogs and saving those with changes first`);
+      console.log(`laterdog computers: [box] restarting generation ${record.generation} on the current box program (${!record.key ? "started without a key" : record.image !== image ? "new image" : `machine size ${record.instance ?? "standard-3"} to ${targetInstanceKey}`}); holding its dogs and saving those with changes first`);
       const kept = await this.keepBeforeRestart();
       if (!restartMayGo(kept)) {
         this.ctx.storage.kv.put(PUT_OFF_AT, Date.now());
@@ -170,13 +221,13 @@ export class PersonalBox extends DurableObject<Env> {
       const copies = await this.saved().then((all) => all.map((copy) => ({ dog: copy.dog, savedAt: copy.savedAt, bytes: copy.bytes })), () => []);
       await this.note("found-stopped", undefined, foundStoppedLine(record.generation, this.ctx.storage.kv.get<number>(SEEN_RUNNING), copies), true);
     }
-    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: BOX_INSTANCE };
+    const next = { ...record, person, generation: record.generation + 1, startedAt: Date.now(), key: newBoxKey(), image, instance: targetInstanceKey };
     this.ctx.storage.kv.put(RECORD, next);
     this.ctx.storage.kv.delete(SLEPT_AT);
     this.ctx.storage.kv.put(BILLED_AT, Date.now());
     container.start({
       image,
-      instance: BOX_INSTANCE,
+      instance: targetInstance,
       enableInternet: true,
       entrypoint: AGENT,
       env: { LATERDOG_BOX_PORT: String(BOX_AGENT_PORT), LATERDOG_BOX_DESKTOPS: String(BOX_DESKTOPS), LATERDOG_BOX_KEY: next.key },
@@ -417,6 +468,10 @@ export class PersonalBox extends DurableObject<Env> {
   private recordDogSize(dog: string, bytes: number): void {
     const sizes = this.ctx.storage.kv.get<DogSizes>(DOG_SIZES) ?? {};
     if (sizes[dog] !== bytes) this.ctx.storage.kv.put(DOG_SIZES, { ...sizes, [dog]: bytes });
+    const placement = this.ctx.storage.kv.get<Placement>(PLACEMENT);
+    if (placement && Object.hasOwn(placement.dogs, dog) && placement.weights?.[dog] !== bytes) {
+      this.ctx.storage.kv.put(PLACEMENT, { ...placement, weights: { ...placement.weights, [dog]: bytes } });
+    }
     if (bytes < HEAVY_DOG_PROMOTE_BYTES) return;
     const now = Date.now();
     const noticed = this.ctx.storage.kv.get<Record<string, number>>(HEAVY_NOTICED_AT) ?? {};
@@ -714,6 +769,174 @@ export class PersonalBox extends DurableObject<Env> {
     return this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} };
   }
 
+  dogPlacements(): DogPlacementMap {
+    return this.ctx.storage.kv.get<DogPlacementMap>(DOG_PLACEMENTS) ?? {};
+  }
+
+  acquirePromoteLease(
+    dog: string,
+    leaseId: string,
+    now: number = Date.now(),
+    staleMs: number = PROMOTE_LEASE_STALE_MS,
+  ):
+    | { status: "acquired"; record: DogPlacementRecord; resumedFrom?: string }
+    | { status: "already_dedicated"; record: DogPlacementRecord }
+    | { status: "conflict"; migrating: DogPlacementMigration } {
+    const records = this.dogPlacements();
+    const outcome = acquireDogPromoteLease(records, this.placements(), dog, leaseId, now, staleMs);
+    if (outcome.status === "acquired") {
+      this.ctx.storage.kv.put(DOG_PLACEMENTS, outcome.records);
+      return { status: "acquired", record: outcome.record, ...(outcome.resumedFrom ? { resumedFrom: outcome.resumedFrom } : {}) };
+    }
+    return outcome;
+  }
+
+  commitPromotePlacement(
+    dog: string,
+    leaseId: string,
+    update: { computerId: string; promotedReason: PromotedReason; diskBytes?: number; updatedAt: number },
+  ): { ok: true; placement: DogPlacementRecord } | { ok: false; status: 409; code: "lease_lost"; message: string } {
+    const committed = commitDogPromotePlacement(this.dogPlacements(), dog, leaseId, update);
+    if (!committed.ok) return committed;
+    this.ctx.storage.kv.put(DOG_PLACEMENTS, committed.records);
+    return { ok: true, placement: committed.record };
+  }
+
+  rollbackPromoteLease(dog: string, leaseId: string, now: number = Date.now()): boolean {
+    const rolled = rollbackDogPromoteLease(this.dogPlacements(), dog, leaseId, now);
+    if (rolled.changed) this.ctx.storage.kv.put(DOG_PLACEMENTS, rolled.records);
+    return rolled.changed;
+  }
+
+  async quotaUsage(): Promise<DogQuotaUsage[]> {
+    if (!this.ctx.container?.running) return [];
+    const out = await this.root(readDogQuotaUsageScript(), 60_000);
+    return out === undefined ? [] : parseDogQuotaUsage(out);
+  }
+
+  async saveForPromote(
+    person: string,
+    dog: string,
+  ): Promise<{ ok: true; presentOnBox: boolean; savedAtMs?: number } | { ok: false; status: number; code: string; message: string }> {
+    if (!this.ctx.container?.running) return { ok: true, presentOnBox: false };
+    const present = await this.presentDogs();
+    if (!present) return { ok: false, status: 503, code: "box_unresponsive", message: "The personal box is running but did not list its dogs." };
+    if (!present.includes(dog)) return { ok: true, presentOnBox: false };
+    await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" }).catch(() => undefined);
+    await this.flushDogWorkFolders(dog);
+    const started = Date.now();
+    const turn = this.saving.then(async (): Promise<SavedProfile | undefined> => {
+      try {
+        const saved = await this.saveWhole(dog, profileKey(person, dog));
+        if (typeof saved === "string") {
+          await this.note("not-saved", dog, notSavedLine(dog, "before promotion", `${saved}${diskNote(await this.usage())}`), true);
+          return undefined;
+        }
+        const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
+        this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: started });
+        this.recordDogSize(dog, saved.bytes);
+        await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, "before promotion"));
+        return saved;
+      } catch (error) {
+        await this.note("not-saved", dog, notSavedLine(dog, "before promotion", error instanceof Error ? error.message : String(error)), true);
+        return undefined;
+      }
+    });
+    this.saving = turn.catch(() => undefined);
+    const saved = await turn;
+    if (!saved) return { ok: false, status: 502, code: "save_failed", message: `Could not save ${dog} from the personal box before promotion.` };
+    return { ok: true, presentOnBox: true, savedAtMs: started };
+  }
+
+  async restPromoted(dog: string, savedAtMs?: number): Promise<{ cleaned: boolean; outcome?: Rested }> {
+    if (!this.ctx.container?.running) return { cleaned: true };
+    const turn = this.saving.then(async (): Promise<{ cleaned: boolean; outcome?: Rested }> => {
+      if (!this.ctx.container?.running) return { cleaned: true };
+      const savedAt = savedAtMs ?? (this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {})[dog] ?? 0;
+      if (!(savedAt > 0)) return { cleaned: false, outcome: { kept: "unsaved" } };
+      await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" }).catch(() => undefined);
+      this.homes.delete(dog);
+      await this.flushDogWorkFolders(dog);
+      const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
+      const outcome = rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
+      if (!("kept" in outcome)) {
+        await this.root(dropListScript(dog));
+        return { cleaned: true, outcome };
+      }
+      return { cleaned: outcome.kept === "missing", outcome };
+    });
+    this.saving = turn.catch(() => undefined);
+    this.gate(dog, turn);
+    return turn;
+  }
+
+  async promoteDog(
+    person: string,
+    dog: string,
+    options: { size: Size; reason: PromotedReason; leaseId?: string },
+  ): Promise<PromoteOutcome> {
+    const shard = this.placements().dogs[dog] ?? 0;
+    const shardBox = shard === 0 ? this : placedObject(this.env.BOX, shardName(person, shard));
+    const reg = placedObject(this.env.REGISTRY, person);
+    const outcome = await promoteDogToDedicated(
+      {
+        now: () => Date.now(),
+        newLeaseId: () => crypto.randomUUID(),
+        acquireLease: async (targetDog, leaseId, now, staleMs) => this.acquirePromoteLease(targetDog, leaseId, now, staleMs),
+        ensureSaved: async (targetDog) => shardBox.saveForPromote(person, targetDog),
+        readProfile: (targetDog) => readVerifiedProfileMetadata(this.env.BOX_STATE, profileKey(person, targetDog)),
+        ensureComputer: async (input) => {
+          const existingList = await reg.list();
+          const byId = input.existingComputerId ? existingList.find((item) => item.id === input.existingComputerId) : undefined;
+          if (byId) return { ok: true, computerId: byId.id, reused: true };
+          const byName = existingList.find((item) => item.name === input.name);
+          if (byName) return { ok: true, computerId: byName.id, reused: true };
+          const reservation = await reg.reserve({ name: input.name, size: input.size, idempotencyKey: input.idempotencyKey });
+          if (!reservation.ok) return { ok: false, status: reservation.refusal.status, code: reservation.refusal.code, message: reservation.refusal.message };
+          const stub = placedObject(this.env.COMPUTER, reservation.id);
+          let initResult: Awaited<ReturnType<typeof stub.init>>;
+          try {
+            initResult = await stub.init({
+              id: reservation.id,
+              name: reservation.name,
+              size: reservation.size,
+              ...(person !== "registry" ? { registry: person, ...(person.startsWith("trial:") ? { trial: person.slice("trial:".length) } : {}), fullAllowance: true } : { fullAllowance: true }),
+            });
+          } catch (error) {
+            initResult = { ok: false, refusal: { status: 502, code: "start_failed", message: error instanceof Error ? error.message : String(error) } };
+          }
+          if (!initResult.ok) {
+            if (!reservation.replayed) {
+              await stub.remove().catch(() => undefined);
+              await reg.remove(reservation.id).catch(() => undefined);
+            }
+            return { ok: false, status: initResult.refusal.status, code: initResult.refusal.code, message: initResult.refusal.message };
+          }
+          return { ok: true, computerId: reservation.id, reused: reservation.replayed };
+        },
+        wakeComputer: async (computerId) => {
+          const stub = placedObject(this.env.COMPUTER, computerId);
+          const ready = await awake(stub, PROMOTE_WAKE_MS);
+          return ready ? { ok: true } : { ok: false, status: 503, code: "computer_asleep", message: `Dedicated computer ${computerId} did not become ready.` };
+        },
+        unpackProfile: (computerId, targetDog, profile) => unpackProfileToComputer(placedObject(this.env.COMPUTER, computerId), this.env.BOX_STATE, targetDog, profile),
+        commitPlacement: async (targetDog, leaseId, update) => this.commitPromotePlacement(targetDog, leaseId, update),
+        rollbackLease: async (targetDog, leaseId, now) => { this.rollbackPromoteLease(targetDog, leaseId, now); },
+        restOnBox: async (targetDog, savedAtMs) => shardBox.restPromoted(targetDog, savedAtMs),
+      },
+      { person, dog, size: options.size, reason: options.reason, ...(options.leaseId ? { leaseId: options.leaseId } : {}) },
+    );
+    if (outcome.ok) {
+      const line = outcome.alreadyDedicated
+        ? `laterdog computers: [box] ${dog} is already dedicated on computer ${outcome.computerId}`
+        : `laterdog computers: [box] promoted ${dog} to dedicated computer ${outcome.computerId} (${outcome.bytes ?? 0} bytes, cleaned=${outcome.cleanedOnBox})`;
+      await this.note("promoted", dog, line);
+    } else {
+      await this.note("not-promoted", dog, `laterdog computers: [box] could not promote ${dog}: ${outcome.code} (${outcome.message})`, true);
+    }
+    return outcome;
+  }
+
   private shared(): SharedLayer {
     return this.ctx.storage.kv.get<SharedLayer>(SHARED) ?? { tools: {}, logins: {} };
   }
@@ -790,7 +1013,7 @@ export class PersonalBox extends DurableObject<Env> {
         if (!(await this.agentUp(AGENT_START_MS))) return false;
         void this.replayShared();
         const restored = await this.restore(dog).catch(() => "refused" as const);
-        const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog))], { env: ROOT_ENV });
+        const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog), dogQuotaBytes(this.env))], { env: ROOT_ENV });
         const code = await within(child.exitCode, HOME_READY_MS);
         if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
         return code === 0 && restored !== "refused";

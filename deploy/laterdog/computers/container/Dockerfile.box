@@ -1,6 +1,20 @@
 ARG DESKTOP_IMAGE
 FROM ${DESKTOP_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends nftables iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends nftables iproute2 ripgrep jq fd-find sqlite3 btrfs-progs && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p /opt/laterdog-tools/bin /opt/laterdog-tools/pnpm \
+  && ln -sf /usr/bin/rg /opt/laterdog-tools/bin/rg \
+  && ln -sf /usr/bin/jq /opt/laterdog-tools/bin/jq \
+  && ln -sf /usr/bin/fdfind /opt/laterdog-tools/bin/fd \
+  && ln -sf /usr/bin/sqlite3 /opt/laterdog-tools/bin/sqlite3 \
+  && ln -sf /usr/bin/btrfs /opt/laterdog-tools/bin/btrfs \
+  && ln -sf /usr/bin/gh /opt/laterdog-tools/bin/gh \
+  && curl -fsSL https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz -o /tmp/pnpm.tgz \
+  && echo "bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80  /tmp/pnpm.tgz" | sha256sum -c - \
+  && tar -xzf /tmp/pnpm.tgz --strip-components=1 -C /opt/laterdog-tools/pnpm \
+  && rm -f /tmp/pnpm.tgz \
+  && printf '#!/bin/sh\nexec node /opt/laterdog-tools/pnpm/bin/pnpm.cjs "$@"\n' > /opt/laterdog-tools/bin/pnpm \
+  && chmod 0755 /opt/laterdog-tools/bin/pnpm \
+  && chmod -R go-w /opt/laterdog-tools
 COPY box-agent.mjs box-shared.mjs box-pack.mjs box-disposable.mjs box-answer.mjs /usr/local/lib/laterdog/
 COPY --chmod=0755 enter-dog dog-sudo dog-start dog-apt /usr/local/lib/laterdog/
 COPY --chmod=0644 dog-env.sh /usr/local/lib/laterdog/dog-env.sh
