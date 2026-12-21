@@ -3,6 +3,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import { endsSentWork, stoppedWorkLine } from "./laterdog/long-work.ts";
+import { createCardResumes } from "./laterdog/card-resumes.ts";
+import type { BotRecord, Message } from "./store.ts";
 
 const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 function section(start: string, end: string) {
@@ -96,7 +98,11 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
     closeOpenApprovals: (threadId: string) => approvals.delete(threadId),
     finalizeDelegationWatch() {}, routines: { failThread() {} },
     settleDirectFollowup: (generation: string) => settled.push(generation),
-    pendingComputerResumes,
+    cardResumes: {
+      hasAnyComputerResumes: () => pendingComputerResumes.size > 0,
+      hasComputerResume: (threadId: string) => pendingComputerResumes.has(threadId),
+      deleteComputerResume: (threadId: string) => pendingComputerResumes.delete(threadId),
+    },
     drainComputerResumes: () => { resumeDrains.push(pendingComputerResumes.size); },
     queueMicrotask: (run: () => void) => { microtasks.push(run); },
   });
@@ -240,45 +246,70 @@ it("queues the parked-computer resume drain only when a parked turn waits behind
   expect(f.resumeDrains).toEqual([1]);
 });
 
-const resumeDrainCode = ts.transpileModule([
-  section("type ComputerResumeEntry = {", "function markComputerResumeFailed("),
-  section("function drainComputerResumes(", "type SecretResumeEntry"),
-].join("\n"), { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
-
 function resumeDrainFixture() {
   const dispatched: string[] = [];
   const state = { threadExists: true, busy: false, seatFree: true, latestUser: "u1" };
   const activeInternalGenerationByThread = new Map<string, string>([["t", "g1"]]);
-  const context = vm.createContext({
-    connectorThread: () => (state.threadExists ? { bot: { id: "b" } } : null),
-    store: { activePath: () => [{ role: "user", id: state.latestUser }] },
+  const bot = { id: "b", name: "B", color: "#000" } as unknown as BotRecord;
+  const resumes = createCardResumes({
+    store: {
+      bot: () => bot,
+      bots: [bot],
+      groups: [],
+      tasks: () => [],
+      groupByThread: () => undefined,
+      messagesFor: () => [],
+      activePath: () => [{ role: "user", id: state.latestUser } as Message],
+      appendMessage: () => ({ id: "m" } as Message),
+      patchMessage: () => null,
+    },
+    cfg: {},
+    connectorThread: () => (state.threadExists ? { bot, group: undefined } : null),
     threadBusy: () => state.busy,
-    turnResources: { free: () => state.seatFree },
-    activeInternalGenerationByThread,
-    dispatchComputerResume: (entry: { threadId: string }) => { dispatched.push(entry.threadId); },
-    queueMicrotask: (run: () => void) => { run(); },
+    canAdmitDirectTurn: () => !state.busy,
+    runningTurnAdapter: () => undefined,
+    groupQueues: new Map(),
+    beginGroupTurnOperation: () => ({ cancelled: false }),
+    finishGroupTurnOperation: () => {},
+    groupProviderHandshakeStarted: () => {},
+    groupProviderHandshakeSettled: () => {},
+    runGroupMemberTurn: async () => {},
+    startDirectResumeTurn: async (_botId, _prompt, opts) => {
+      dispatched.push(opts.threadId);
+    },
+    activeInternalGeneration: (threadId) => activeInternalGenerationByThread.get(threadId),
+    turnResourceFree: () => state.seatFree,
+    vaultStore: { available: false, secrets: () => [], saveSecret: () => {} },
+    phoneSecrets: { provide: async () => {} },
+    takeoverWaits: { settle: () => [], remove: () => {}, waiting: () => [] },
+    controlNotes: { drop: () => {} },
+    computerControl: { leased: () => false, snapshot: () => ({ held: false, helpReason: null }), release: () => {}, dismissHelp: () => {} },
+    deviceApprovals: { remove: () => {}, waitingIn: () => [] },
+    announceHelpersChanged: () => {},
+    notifyTakeover: () => {},
   });
-  vm.runInContext(resumeDrainCode, context, { filename: "index.ts (parked resume drain fixture)" });
   return {
     dispatched,
     activeInternalGenerationByThread,
     state,
     register: (overrides: Partial<{ generation: string; afterMessageId: string }> = {}) =>
-      context.registerComputerResume({ botId: "b", threadId: "t", resource: "computer:host", generation: "g1", afterMessageId: "u1", ...overrides }),
-    drain: () => context.drainComputerResumes(),
+      resumes.registerComputerResume({ botId: "b", threadId: "t", resource: "computer:host", generation: "g1", afterMessageId: "u1", ...overrides }),
+    drain: () => resumes.drainComputerResumes(),
   };
 }
 
-it("dispatches a parked resume immediately when the seat is already free at registration", () => {
+it("dispatches a parked resume immediately when the seat is already free at registration", async () => {
   const f = resumeDrainFixture();
   f.register();
+  await Promise.resolve();
   expect(f.dispatched).toEqual(["t"]);
 });
 
-it("keeps a parked resume through its own busy settle window and dispatches on the next drain", () => {
+it("keeps a parked resume through its own busy settle window and dispatches on the next drain", async () => {
   const f = resumeDrainFixture();
   f.state.busy = true;
   f.register();
+  await Promise.resolve();
   f.drain();
   expect(f.dispatched).toEqual([]);
   f.state.busy = false;
