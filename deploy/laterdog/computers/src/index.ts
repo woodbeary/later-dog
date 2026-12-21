@@ -16,6 +16,7 @@ import { type ComputerOp, type PoolOp, type TaskLineOp, type TrialOp, route } fr
 import type { PoolLine } from "./pool-line";
 import { parseEngineSpec } from "./pool-policy";
 import { BOX_DOGS_PER_BOX, boxRequest, boxRoute } from "./box-routes";
+import { artifactsRequest, artifactsRoute } from "./artifacts-routes";
 import { knownHomeKeys } from "./home-keys";
 import { runRetireDaily } from "./retire-daily";
 import type { TaskLine } from "./task-line";
@@ -1218,6 +1219,15 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX }, {
         person: registryName(owner), trial: trialLimited(owner) && !owner.home,
         computers: async () => await owner.registry.list(), computer: (id) => computer(env, id),
+      });
+    }
+    const artifacts = artifactsRoute(request.method, url.pathname);
+    if (artifacts) {
+      const identified = await identify(request, env, via);
+      if (!identified.ok) return identified.response;
+      const owner = identified.caller;
+      return await artifactsRequest(artifacts, request, { bucket: env.BOX_STATE }, {
+        person: registryName(owner), trial: trialLimited(owner) && !owner.home,
       });
     }
     switch (target.kind) {
