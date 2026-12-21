@@ -3,7 +3,7 @@ import { smarterSuggestionsEnabled, typingSuggestionsEnabled } from "../config.t
 import { trialAi } from "./included-trial.ts";
 import { finishCompletion, looksSecret, typingModelInput, type TypingRequest } from "./typing-context.ts";
 
-export const TYPING_DEFAULT_MODEL = "@cf/meta/llama-3.2-3b-instruct";
+export const TYPING_DEFAULT_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
 export const TYPING_INCLUDED_TIMEOUT_MS = 1_500;
 export const TYPING_DIRECT_TIMEOUT_MS = 2_000;
 export const TYPING_BACKOFF_MS = 5 * 60_000;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DAY } from "../src/trial";
-import { ORIGIN, T0, apiRequest, body, trialKey, world } from "./fakes";
+import { ORIGIN, T0, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -91,14 +91,44 @@ describe("later.dog Cloud through Square", () => {
     expect(sq.state.links).toBe(1);
   });
 
-  it("waits on the checkout page until Square knows who paid", async () => {
+  it("waits on the checkout page with auto-reload until Square knows who paid, and settles when the app polls /v1/trial", async () => {
     const { w, key, sq } = await paid();
     sq.state.customer = null;
     const redirect = (await checkout(w, key), sq.calls[0]!.body.checkout_options.redirect_url as string);
     const page = await done(w, redirect);
     expect(page.status).toBe(202);
+    expect(await page.text()).toContain("location.reload()");
     expect((await w.fetch(apiRequest("GET", "/v1/trial", key))).status).toBe(401);
     expect((await w.fetch(new Request(`${ORIGIN}/plan/done?ref=${"0".repeat(32)}`))).status).toBe(404);
+
+    sq.state.customer = "CUST1";
+    const settled = await w.fetch(apiRequest("GET", "/v1/trial", key));
+    expect(settled.status).toBe(200);
+    expect(await body(settled)).toMatchObject({
+      trial: { state: "active", minutes: 2400, minutesLeft: 2400 },
+      plan: { status: "active" },
+    });
+  });
+
+  it("settles a pending upgrade for an existing active trial when the app polls /v1/trial", async () => {
+    const { w, key, sq } = await paid();
+    const realFetch = globalThis.fetch;
+    const verify = siteverify();
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes("turnstile")) return verify(String(input), init);
+      return realFetch(input, init);
+    }));
+    expect((await startTrial(w, key)).status).toBe(200);
+    sq.state.customer = null;
+    expect((await checkout(w, key)).status).toBe(201);
+    const pending = await body(await w.fetch(apiRequest("GET", "/v1/trial", key)));
+    expect(pending.trial.minutes).toBe(30);
+    expect(pending.plan).toEqual({ status: "pending" });
+
+    sq.state.customer = "CUST1";
+    const upgraded = await body(await w.fetch(apiRequest("GET", "/v1/trial", key)));
+    expect(upgraded.trial.minutes).toBe(2400);
+    expect(upgraded.plan.status).toBe("active");
   });
 
   it("keeps a paid computer through renewals, and ends it only after a cancelled plan runs out", async () => {

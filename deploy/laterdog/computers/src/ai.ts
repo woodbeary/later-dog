@@ -423,20 +423,31 @@ export type CatalogStatus = { model: string; listed: boolean | null; retiresOn: 
 const CATALOG_PAGE = 100;
 const CATALOG_PAGES = 10;
 
-export async function catalogStatus(catalog: ModelCatalog, model: string): Promise<CatalogStatus> {
+export async function catalogStatuses(catalog: ModelCatalog, models: readonly string[]): Promise<CatalogStatus[]> {
+  const unique = [...new Set(models.filter(Boolean))];
+  if (!unique.length) return [];
+  const found = new Map<string, CatalogStatus>();
   try {
     for (let page = 1; page <= CATALOG_PAGES; page++) {
       const entries = await catalog.models({ page, per_page: CATALOG_PAGE });
-      const entry = entries.find((candidate) => candidate.name === model);
-      if (entry) {
+      for (const entry of entries) {
+        if (!unique.includes(entry.name) || found.has(entry.name)) continue;
         const retires = entry.properties?.find((property) => property.property_id === "planned_deprecation_date")?.value;
-        return { model, listed: true, retiresOn: typeof retires === "string" && retires ? retires : null };
+        found.set(entry.name, { model: entry.name, listed: true, retiresOn: typeof retires === "string" && retires ? retires : null });
       }
-      if (entries.length < CATALOG_PAGE) return { model, listed: false, retiresOn: null };
+      if (found.size === unique.length) break;
+      if (entries.length < CATALOG_PAGE) {
+        return unique.map((model) => found.get(model) ?? { model, listed: false, retiresOn: null });
+      }
     }
-    return { model, listed: null, retiresOn: null };
+    return unique.map((model) => found.get(model) ?? { model, listed: null, retiresOn: null });
   } catch (error) {
     console.error(`laterdog computers: reading the Workers AI catalog failed: ${error instanceof Error ? error.message : String(error)}`);
-    return { model, listed: null, retiresOn: null };
+    return unique.map((model) => ({ model, listed: null, retiresOn: null }));
   }
+}
+
+export async function catalogStatus(catalog: ModelCatalog, model: string): Promise<CatalogStatus> {
+  const [status] = await catalogStatuses(catalog, [model]);
+  return status ?? { model, listed: null, retiresOn: null };
 }

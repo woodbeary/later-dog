@@ -31,6 +31,14 @@ export type InstallUsage = { owner: boolean; tier: Tier; today: string; days: Us
 
 export type Grant = { provider: Provider; usd: number; since: string };
 
+export type PlanSummary = {
+  active: number;
+  canceled: number;
+  pending: number;
+  ended: number;
+  mrrCents: number;
+};
+
 export type OwnerReport = {
   today: string;
   days: string[];
@@ -40,6 +48,7 @@ export type OwnerReport = {
   spend: { day: string; service: Service; provider: Provider; units: number; micros: number }[];
   top: { label: string; tier: Tier | null; owner: boolean; micros: number; services: { service: Service; units: number; micros: number }[] }[];
   grants: (Grant & { spentMicros: number })[];
+  plans: PlanSummary;
 };
 
 export type PlanRow = {
@@ -362,7 +371,25 @@ export class TrialRegistry extends DurableObject<Env> {
       ).toArray(),
       top,
       grants: this.grants(),
+      plans: this.planSummary(Date.now()),
     };
+  }
+
+  private planSummary(now: number): PlanSummary {
+    const graceMs = planPolicy(this.env).graceMs;
+    const rawPrice = Number(this.env.PLAN_PRICE_CENTS ?? "1000");
+    const priceCents = Number.isFinite(rawPrice) && rawPrice > 0 ? Math.round(rawPrice) : 1000;
+    let active = 0;
+    let canceled = 0;
+    let pending = 0;
+    let ended = 0;
+    for (const row of this.ctx.storage.sql.exec<{ status: PlanRow["status"]; period_end: number | null }>("SELECT status, period_end FROM plans")) {
+      if (row.status === "pending") pending += 1;
+      else if (row.status === "active" && (row.period_end === null || now < row.period_end + graceMs)) active += 1;
+      else if (row.status === "canceled" && row.period_end !== null && now < row.period_end + graceMs) canceled += 1;
+      else ended += 1;
+    }
+    return { active, canceled, pending, ended, mrrCents: active * priceCents };
   }
 
   private grants(): (Grant & { spentMicros: number })[] {

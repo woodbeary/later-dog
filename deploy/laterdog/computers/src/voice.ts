@@ -108,6 +108,7 @@ export function elevenLabsRequest(request: SpeechRequest, key?: string) {
       "Content-Type": "application/json",
       accept: "audio/mpeg",
       "cf-aig-collect-log": false,
+      "cf-aig-no-wholesale": true,
       "cf-aig-request-timeout": 30_000,
     },
     query: { text: request.text, model_id: ELEVENLABS_MODEL_ID },

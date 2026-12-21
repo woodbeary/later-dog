@@ -66,6 +66,14 @@ export interface TopInstall {
   services: ServiceSpend[];
 }
 
+export interface PlanSummary {
+  active: number;
+  canceled: number;
+  pending: number;
+  ended: number;
+  mrrCents: number;
+}
+
 export interface OwnerReport {
   today: string;
   days: string[];
@@ -75,6 +83,7 @@ export interface OwnerReport {
   spend: { day: string; service: SpendService; provider: SpendProvider; units: number; micros: number }[];
   top: TopInstall[];
   grants: GrantSpend[];
+  plans?: PlanSummary;
 }
 
 export function grantProblem(grants: readonly Grant[]): "count" | "provider" | "amount" | "date" | "duplicate" | null {

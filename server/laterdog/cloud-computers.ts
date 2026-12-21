@@ -36,7 +36,7 @@ export const trialStateFile = (): string => join(dataDir(), "computers-trial.jso
 export const INCLUDED_SERVICES = ["decisions", "voice", "ai"] as const;
 export type IncludedService = typeof INCLUDED_SERVICES[number];
 const includedList = z.array(z.string().max(32)).max(16).transform((list) => list.filter((name): name is IncludedService => (INCLUDED_SERVICES as readonly string[]).includes(name)));
-const trialSchema = z.object({ api: z.string().min(1).max(2048), confirmed: z.literal(true).optional(), ended: z.literal(true).optional(), included: includedList.optional() }).strict();
+const trialSchema = z.object({ api: z.string().min(1).max(2048), confirmed: z.literal(true).optional(), ended: z.literal(true).optional(), planCheckout: z.literal(true).optional(), included: includedList.optional() }).strict();
 export type SavedTrial = z.infer<typeof trialSchema>;
 
 export function savedTrial(): SavedTrial | null {
