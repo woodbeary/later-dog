@@ -11,6 +11,12 @@ describe("model context window fallback", () => {
     }
     expect(modelContextWindow("claude-sonnet-5")).toBe(200_000);
     expect(modelContextWindow("claude-sonnet-5-5")).toBe(1_000_000);
+    for (const model of ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5.6", "openrouter/anthropic/claude-sonnet-5-6"]) {
+      expect(modelContextWindow(model), model).toBe(1_000_000);
+    }
+    for (const model of ["claude-haiku-5-6", "claude-opus-5-60", "claude-sonnet-5-6-local"]) {
+      expect(modelContextWindow(model), model).toBe(200_000);
+    }
     expect(modelContextWindow("claude-sonnet-5.5")).toBe(1_000_000);
     expect(modelContextWindow("openrouter/anthropic/claude-sonnet-5-5")).toBe(1_000_000);
     expect(modelContextWindow("anthropic.claude-sonnet-5-5")).toBe(1_000_000);

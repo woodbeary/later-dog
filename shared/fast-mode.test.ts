@@ -18,6 +18,12 @@ describe("modelHasFastMode", () => {
     }
   });
 
+  it("keeps fast mode off Opus 5.6, which the Claude API runs at standard speed only", () => {
+    for (const model of ["claude-opus-5-6", "claude-opus-5-6[1m]", "anthropic/claude-opus-5.6", "Opus 5.6"]) {
+      expect(modelHasFastMode(model), model).toBe(false);
+    }
+  });
+
   it("keeps fast mode off every model outside the Opus family", () => {
     for (const model of ["claude-sonnet-5-5", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-fable-5-2", "gpt-5.5", "sonnet", ""]) {
       expect(modelHasFastMode(model), model).toBe(false);

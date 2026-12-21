@@ -21,6 +21,10 @@ describe("readClaudeModelCatalog", () => {
       { id: "claude-fable-5", label: "Claude Fable 5", contextWindow: 1_000_000, effortLevels, defaultEffort: "high" },
     ]);
     const ids = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
+    for (const [id, label, older] of [["claude-opus-5-6", "Claude Opus 5.6", "claude-opus-5-5"], ["claude-sonnet-5-6", "Claude Sonnet 5.6", "claude-sonnet-5-5"]] as const) {
+      expect(STATIC_CLAUDE_MODELS.options[ids.indexOf(id)]).toEqual({ id, label, contextWindow: 1_000_000, effortLevels, defaultEffort: "medium" });
+      expect(ids.indexOf(id)).toBe(ids.indexOf(older) - 1);
+    }
     expect(STATIC_CLAUDE_MODELS.options[ids.indexOf("claude-opus-5-5")]).toEqual({
       id: "claude-opus-5-5",
       label: "Claude Opus 5.5",
@@ -37,7 +41,7 @@ describe("readClaudeModelCatalog", () => {
       defaultEffort: "medium",
     });
     expect(ids.indexOf("claude-sonnet-5-5")).toBe(ids.indexOf("claude-sonnet-5") - 1);
-    expect(STATIC_CLAUDE_MODELS.default).toBe("claude-opus-5-5");
+    expect(STATIC_CLAUDE_MODELS.default).toBe("claude-opus-5-6");
     expect(STATIC_CLAUDE_MODELS.options[ids.indexOf("claude-haiku-4-5")]?.effortLevels).toEqual([]);
     expect(STATIC_CLAUDE_MODELS.options[ids.indexOf("claude-haiku-5-5")]).toEqual({
       id: "claude-haiku-5-5",
@@ -52,10 +56,10 @@ describe("readClaudeModelCatalog", () => {
   it("offers the Opus 4.8, 4.7 and 4.6 and Sonnet 4.6 rows after their family's newest, with the effort each one takes", () => {
     const ids = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
     const row = (id: string) => STATIC_CLAUDE_MODELS.options[ids.indexOf(id)];
-    expect(ids.slice(ids.indexOf("claude-opus-5-5"), ids.indexOf("claude-opus-4-6") + 1))
-      .toEqual(["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"]);
-    expect(ids.slice(ids.indexOf("claude-sonnet-5-5"), ids.indexOf("claude-sonnet-4-6") + 1))
-      .toEqual(["claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"]);
+    expect(ids.slice(ids.indexOf("claude-opus-5-6"), ids.indexOf("claude-opus-4-6") + 1))
+      .toEqual(["claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6"]);
+    expect(ids.slice(ids.indexOf("claude-sonnet-5-6"), ids.indexOf("claude-sonnet-4-6") + 1))
+      .toEqual(["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"]);
     expect(row("claude-opus-4-8")).toEqual({ id: "claude-opus-4-8", label: "Claude Opus 4.8", effortLevels: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" });
     expect(row("claude-opus-4-7")?.effortLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(row("claude-opus-4-6")?.effortLevels).toEqual(["low", "medium", "high", "max"]);
@@ -85,7 +89,7 @@ describe("readClaudeModelCatalog", () => {
     );
 
     expect(readClaudeModelCatalog({ HOME: home })).toEqual({
-      default: "claude-opus-5-5",
+      default: "claude-opus-5-6",
       options: [
         ...STATIC_CLAUDE_MODELS.options,
         { id: "my-local-opus", label: "Local Opus", custom: true },
