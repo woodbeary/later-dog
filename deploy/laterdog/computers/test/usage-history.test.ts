@@ -8,7 +8,8 @@ import { route } from "../src/routes";
 import { TRANSCRIBE_MODEL, TRANSCRIBE_SECONDS_PER_DAY } from "../src/transcribe";
 import { DAY } from "../src/trial";
 import { HISTORY_DAYS, OWNER_RENEW_DAYS, TOP_INSTALLS, dayList, historyDays } from "../src/trial-registry";
-import { allowanceTokens, boxSpend, machineSpend, callSpend, chatSpend, dictationSpend, isSpend, voiceSpend } from "../src/usage-cost";
+import { SIZES } from "../src/inputs";
+import { allowanceTokens, boxSpend, callSpend, chatSpend, dictationSpend, instanceShape, isSpend, machineSpend, voiceSpend } from "../src/usage-cost";
 import { OWNER_BOX } from "../src/box-sleep";
 import { trialListing } from "../src/trial";
 import { INCLUDED_VOICES, VOICE_MODEL, includedVoices } from "../src/voice";
@@ -303,6 +304,21 @@ describe("cloud computer time", () => {
 
   it("prices each machine size by its memory and disk", () => {
     expect(["standard-1", "standard-2", "standard-3", "standard-4"].map((size) => machineSpend(3600, size as "standard-1", 0)?.micros)).toEqual([38_016, 57_024, 76_032, 113_040]);
+    expect(instanceShape("standard-4")).toEqual({ vcpus: 4, memoryGib: 12, diskGb: 20 });
+    expect(instanceShape(SIZES.lean)).toEqual({ vcpus: 2, memoryGib: 4, diskGb: 20 });
+    expect(instanceShape(SIZES.micro)).toEqual({ vcpus: 1, memoryGib: 2, diskGb: 12 });
+    expect(instanceShape({ vcpu: 0.5, memoryMib: 512, diskMb: 2500 })).toEqual({ vcpus: 0.5, memoryGib: 0.5, diskGb: 2.5 });
+    expect(instanceShape({ vcpu: -1, memoryMib: Number.NaN, diskMb: Number.POSITIVE_INFINITY })).toEqual({ vcpus: 0, memoryGib: 0, diskGb: 0 });
+    expect(machineSpend(3600, SIZES.lean, 0)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 41_040 });
+    expect(machineSpend(3600, SIZES.lean, 0.2)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 69_840 });
+    expect(machineSpend(3600, SIZES.lean, 1)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 185_040 });
+    expect(machineSpend(3600, SIZES.micro, 0)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 21_024 });
+    expect(machineSpend(3600, SIZES.micro, 0.2)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 35_424 });
+    expect(machineSpend(3600, SIZES.micro, 1)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 93_024 });
+    expect(machineSpend(3600, { vcpu: 4, memoryMib: 12288, diskMb: 20000 }, 0)).toEqual(machineSpend(3600, "standard-4", 0));
+    expect(boxSpend(3600, 0, SIZES.lean)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 41_040 });
+    expect(boxSpend(3600, 0, SIZES.micro)).toEqual({ service: "box", provider: "cloudflare", units: 3600, micros: 21_024 });
+    expect(isSpend(machineSpend(60, SIZES.lean, 0.5))).toBe(true);
   });
 
   it("charges a box's time to the person it belongs to: a home's trial, or the owner for the owner's box", async () => {

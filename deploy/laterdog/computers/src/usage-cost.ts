@@ -83,25 +83,39 @@ export function allowanceTokens(source: ChatSource, usage: TokenUsage, model?: s
 }
 
 export type Instance = "standard-1" | "standard-2" | "standard-3" | "standard-4";
+export type CustomInstanceSpec = { readonly vcpu: number; readonly memoryMib: number; readonly diskMb: number };
+export type InstanceSpec = Instance | CustomInstanceSpec;
+export type InstanceShape = { vcpus: number; memoryGib: number; diskGb: number };
 
-export const INSTANCE_SHAPES: Record<Instance, { vcpus: number; memoryGib: number; diskGb: number }> = {
+export const INSTANCE_SHAPES: Record<Instance, InstanceShape> = {
   "standard-1": { vcpus: 0.5, memoryGib: 4, diskGb: 8 },
   "standard-2": { vcpus: 1, memoryGib: 6, diskGb: 12 },
   "standard-3": { vcpus: 2, memoryGib: 8, diskGb: 16 },
   "standard-4": { vcpus: 4, memoryGib: 12, diskGb: 20 },
 };
 
-export function machineSpend(seconds: number, instance: Instance, cpuShare: number): Spend | null {
+const nonNegative = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+
+export function instanceShape(spec: InstanceSpec): InstanceShape {
+  if (typeof spec === "string") return INSTANCE_SHAPES[spec];
+  return {
+    vcpus: nonNegative(spec.vcpu),
+    memoryGib: nonNegative(spec.memoryMib) / 1024,
+    diskGb: nonNegative(spec.diskMb) / 1000,
+  };
+}
+
+export function machineSpend(seconds: number, instance: InstanceSpec, cpuShare: number): Spend | null {
   const units = whole(seconds);
   if (units === 0) return null;
-  const shape = INSTANCE_SHAPES[instance];
+  const shape = instanceShape(instance);
   const share = Number.isFinite(cpuShare) ? Math.min(1, Math.max(0, cpuShare)) : 1;
   const usdPerSecond = shape.memoryGib * MEMORY_GIB_SECOND_USD + shape.diskGb * DISK_GB_SECOND_USD + shape.vcpus * share * VCPU_SECOND_USD;
   return { service: "box", provider: "cloudflare", units, micros: Math.round(units * usdPerSecond * 1_000_000) };
 }
 
-export function boxSpend(seconds: number, cpuShare: number): Spend | null {
-  return machineSpend(seconds, "standard-4", cpuShare);
+export function boxSpend(seconds: number, cpuShare: number, instance: InstanceSpec = "standard-4"): Spend | null {
+  return machineSpend(seconds, instance, cpuShare);
 }
 
 export function callSpend(service: "typing" | "decisions"): Spend {

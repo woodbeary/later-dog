@@ -1,7 +1,42 @@
 import type { Refusal } from "./auth";
 
-export const SIZES = { small: "standard-1", standard: "standard-2", large: "standard-3", xlarge: "standard-4" } as const;
+export type PresetInstance = "standard-1" | "standard-2" | "standard-3" | "standard-4";
+
+export interface CustomInstanceResources {
+  readonly vcpu: number;
+  readonly memoryMib: number;
+  readonly diskMb: number;
+}
+
+export type SizeInstance = PresetInstance | CustomInstanceResources;
+
+export const SIZES = {
+  small: "standard-1",
+  standard: "standard-2",
+  large: "standard-3",
+  xlarge: "standard-4",
+  lean: { vcpu: 2, memoryMib: 4096, diskMb: 20000 },
+  micro: { vcpu: 1, memoryMib: 2048, diskMb: 12000 },
+} as const satisfies Record<string, SizeInstance>;
 export type Size = keyof typeof SIZES;
+
+export function isCustomInstance(spec: SizeInstance): spec is CustomInstanceResources {
+  return typeof spec === "object" && spec !== null;
+}
+
+export function containerInstance(size: Size): PresetInstance | { vcpu: number; memoryMib: number; diskMb: number } {
+  const spec = SIZES[size];
+  return typeof spec === "string" ? spec : { vcpu: spec.vcpu, memoryMib: spec.memoryMib, diskMb: spec.diskMb };
+}
+
+export function describeInstance(spec: SizeInstance): string {
+  return typeof spec === "string" ? spec : `${spec.vcpu}vcpu/${spec.memoryMib}MiB/${spec.diskMb}MB`;
+}
+
+export function sameInstance(a: SizeInstance, b: SizeInstance): boolean {
+  if (typeof a === "string" || typeof b === "string") return a === b;
+  return a.vcpu === b.vcpu && a.memoryMib === b.memoryMib && a.diskMb === b.diskMb;
+}
 
 export const EXEC_DEFAULT_TIMEOUT_MS = 120_000;
 export const EXEC_MAX_TIMEOUT_MS = 600_000;

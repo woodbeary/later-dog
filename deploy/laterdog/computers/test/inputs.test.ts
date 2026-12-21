@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXEC_DEFAULT_TIMEOUT_MS, SIZES, parseCreate, parseExec, parseIdempotencyKey, parsePath, parseRename } from "../src/inputs";
+import { EXEC_DEFAULT_TIMEOUT_MS, SIZES, containerInstance, describeInstance, isCustomInstance, parseCreate, parseExec, parseIdempotencyKey, parsePath, parseRename, sameInstance } from "../src/inputs";
 
 describe("parseCreate", () => {
   it("defaults to a standard computer", () => {
@@ -10,12 +10,35 @@ describe("parseCreate", () => {
     expect(parseCreate({ name: "  Rex's computer ", size: "large" })).toEqual({ ok: true, value: { name: "Rex's computer", size: "large" } });
     for (const size of Object.keys(SIZES)) expect(parseCreate({ size })).toMatchObject({ ok: true, value: { size } });
   });
-  it("maps sizes onto Cloudflare instance types", () => {
-    expect(SIZES).toEqual({ small: "standard-1", standard: "standard-2", large: "standard-3", xlarge: "standard-4" });
+  it("maps sizes onto Cloudflare instance types and custom resource shapes", () => {
+    expect(SIZES).toEqual({
+      small: "standard-1",
+      standard: "standard-2",
+      large: "standard-3",
+      xlarge: "standard-4",
+      lean: { vcpu: 2, memoryMib: 4096, diskMb: 20000 },
+      micro: { vcpu: 1, memoryMib: 2048, diskMb: 12000 },
+    });
+    expect(isCustomInstance(SIZES.small)).toBe(false);
+    expect(isCustomInstance(SIZES.lean)).toBe(true);
+    expect(isCustomInstance(SIZES.micro)).toBe(true);
+    expect(containerInstance("xlarge")).toBe("standard-4");
+    const lean = containerInstance("lean");
+    expect(lean).toEqual({ vcpu: 2, memoryMib: 4096, diskMb: 20000 });
+    expect(lean).not.toBe(SIZES.lean);
+    expect(describeInstance(SIZES.standard)).toBe("standard-2");
+    expect(describeInstance(SIZES.lean)).toBe("2vcpu/4096MiB/20000MB");
+    expect(describeInstance(SIZES.micro)).toBe("1vcpu/2048MiB/12000MB");
+    expect(sameInstance(SIZES.small, "standard-1")).toBe(true);
+    expect(sameInstance(SIZES.small, SIZES.large)).toBe(false);
+    expect(sameInstance(SIZES.lean, { vcpu: 2, memoryMib: 4096, diskMb: 20000 })).toBe(true);
+    expect(sameInstance(SIZES.lean, SIZES.micro)).toBe(false);
+    expect(sameInstance(SIZES.xlarge, { vcpu: 4, memoryMib: 12288, diskMb: 20000 })).toBe(false);
   });
   it("refuses unknown sizes and bad names", () => {
     expect(parseCreate({ size: "huge" })).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_size" } });
     expect(parseCreate({ size: "toString" })).toMatchObject({ ok: false, refusal: { code: "invalid_size" } });
+    expect(parseCreate({ size: { vcpu: 2, memoryMib: 4096, diskMb: 20000 } })).toMatchObject({ ok: false, refusal: { code: "invalid_size" } });
     expect(parseCreate({ name: "" })).toMatchObject({ ok: false, refusal: { code: "invalid_name" } });
     expect(parseCreate({ name: "x".repeat(65) })).toMatchObject({ ok: false, refusal: { code: "invalid_name" } });
     expect(parseCreate({ name: "bell\u0007" })).toMatchObject({ ok: false, refusal: { code: "invalid_name" } });
@@ -30,8 +53,11 @@ describe("parseRename", () => {
     expect(parseRename({ name: "Fido" })).toEqual({ ok: true, value: { name: "Fido" } });
     expect(parseRename({})).toMatchObject({ ok: false, refusal: { code: "invalid_body" } });
     expect(parseRename({ size: "xlarge" })).toEqual({ ok: true, value: { size: "xlarge" } });
+    expect(parseRename({ size: "lean" })).toEqual({ ok: true, value: { size: "lean" } });
+    expect(parseRename({ size: "micro" })).toEqual({ ok: true, value: { size: "micro" } });
     expect(parseRename({ name: "Fido", size: "large" })).toEqual({ ok: true, value: { name: "Fido", size: "large" } });
     expect(parseRename({ size: "huge" })).toMatchObject({ ok: false, refusal: { code: "invalid_size" } });
+    expect(parseRename({ size: { vcpu: 1, memoryMib: 2048, diskMb: 12000 } })).toMatchObject({ ok: false, refusal: { code: "invalid_size" } });
     expect(parseRename(undefined)).toMatchObject({ ok: false, refusal: { code: "invalid_body" } });
   });
 });

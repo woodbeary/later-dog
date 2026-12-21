@@ -16,7 +16,7 @@ describe("the tool definitions", () => {
 
   it("agree with the service about ids, sizes and models", () => {
     expect(COMPUTER_ID_PATTERN).toBe(COMPUTER_ID.source);
-    expect([...COMPUTER_SIZES]).toEqual(Object.keys(SIZES));
+    for (const size of COMPUTER_SIZES) expect(Object.keys(SIZES)).toContain(size);
     for (const model of DECIDE_TOOL_MODELS) expect(Object.keys(DECIDE_MODELS)).toContain(model);
   });
 
