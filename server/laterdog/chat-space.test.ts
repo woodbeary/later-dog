@@ -177,3 +177,16 @@ describe("a chat's bytes on the home", () => {
     expect(chats.bytes("chat-a")).toBeNull();
   });
 });
+
+it("asks nothing of a mounted task folder, where each dog's look would be a call to the folder service", () => {
+  const root = scratch("chat-space-mounted-");
+  const workspaces = join(root, "task-workspaces");
+  mkdirSync(join(workspaces, "dog-1", "thread-1"), { recursive: true });
+  const temp = join(root, "temp");
+  const asked: string[] = [];
+  const found = chatFolders(workspaces, temp, "thread-1", (path) => { asked.push(path); return true; });
+  expect(asked).toEqual([workspaces]);
+  expect(found).toHaveLength(1);
+  expect(found[0]!.startsWith(temp)).toBe(true);
+  expect(chatFolders(workspaces, temp, "thread-1")).toContain(join(workspaces, "dog-1", "thread-1"));
+});
