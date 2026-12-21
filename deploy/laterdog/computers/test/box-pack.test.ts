@@ -93,10 +93,19 @@ describe("packing a dog's home on the box", () => {
 });
 
 describe("the box image", () => {
-  it("holds every module the box program imports, by either way the image is built", () => {
+  it("holds every module the box program imports, directly or transitively, by either way the image is built", () => {
     const read = (path: string): string => readFileSync(join(cwd(), path), "utf8");
-    const imported = [...read("container/box-agent.mjs").matchAll(/from "\.\/([\w-]+\.mjs)"/g)].map((found) => found[1]);
-    expect(imported).toEqual(expect.arrayContaining(["box-shared.mjs", "box-pack.mjs", "box-answer.mjs"]));
+    const seen = new Set<string>();
+    const queue = ["box-agent.mjs"];
+    while (queue.length) {
+      const current = queue.shift()!;
+      for (const found of read(`container/${current}`).matchAll(/from "\.\/([\w-]+\.mjs)"/g)) {
+        const dep = found[1]!;
+        if (!seen.has(dep)) { seen.add(dep); queue.push(dep); }
+      }
+    }
+    const imported = [...seen];
+    expect(imported).toEqual(expect.arrayContaining(["box-shared.mjs", "box-pack.mjs", "box-disposable.mjs", "box-answer.mjs"]));
     const appended = read("../../../scripts/box-image.mjs");
     const copied = read("container/Dockerfile.box").split("\n").filter((line) => line.startsWith("COPY ")).join(" ");
     for (const file of imported) {

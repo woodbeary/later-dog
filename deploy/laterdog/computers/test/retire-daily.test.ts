@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MoveRecord, StoredPackage } from "../src/box-migrate";
+import { HEAVY_DOG_PROMOTE_BYTES } from "../src/box-keeping";
 import { boxPersons, retireDaily, retireSettings, type RetireDeps } from "../src/retire-daily";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {}, WorkerEntrypoint: class {} }));
@@ -68,6 +69,24 @@ describe("the daily retire of old dog computers", () => {
     expect(retireSettings({})).toMatchObject({ mode: "off", max: 10 });
     expect(retireSettings({ RETIRE_DAILY: "delete", RETIRE_DAILY_MAX: "3", RETIRE_KEEP_DOGS: " a, b ," })).toEqual({ mode: "delete", max: 3, keep: new Set(["a", "b"]) });
     expect(retireSettings({ RETIRE_DAILY: "yes", RETIRE_DAILY_MAX: "-1" })).toMatchObject({ mode: "off", max: 10 });
+  });
+
+  it("holds dedicated computers for heavy dogs whose stored package is at or above the 1.5 GiB shared-box threshold", async () => {
+    const { deps, removed } = world({
+      packages: async () => new Map([
+        ["cmp_due", { key: "k", bytes: HEAVY_DOG_PROMOTE_BYTES, sha256: "x", matches: true }],
+        ["cmp_due2", stored(true)],
+        ["cmp_woke", stored(true)],
+        ["cmp_kept", stored(true)],
+        ["cmp_offbox", stored(true)],
+        ["cmp_nopackage", stored(false)],
+      ]),
+    });
+    const [outcome] = await retireDaily(deps, { mode: "delete", max: 10, keep: new Set(["keep"]) });
+    expect(removed).toEqual(["cmp_due2"]);
+    expect(outcome!.retired).toEqual(["cmp_due2"]);
+    const why = Object.fromEntries(outcome!.held.map((held) => [held.computer, held.why]));
+    expect(why.cmp_due).toMatch(/too large for a shared box/);
   });
 
   it("finds every person with box state in storage", async () => {

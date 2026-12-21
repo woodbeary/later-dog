@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { within } from "./http";
+import { collect, outputText, within } from "./http";
 import { BOX_DESKTOPS, placeIn, profileKey, validDog, type Placement } from "./box-routes";
 import { FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
@@ -8,7 +8,8 @@ import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, chang
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
-import { DISK_REPORT_SCRIPT, diskReportLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, savedLine, writeJournal, type BoxEventKind, type DogSaves, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
@@ -32,6 +33,8 @@ const KEEP_AWAKE_MS = 30_000;
 const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
 const DOG_SAVES = "dog-saves";
+const DOG_SIZES = "dog-sizes";
+const HEAVY_NOTICED_AT = "heavy-noticed-at";
 const PUT_OFF_AT = "restart-put-off-at";
 const SEEN_RUNNING = "seen-running-at";
 const REAPED_AT = "reaped-at";
@@ -287,6 +290,7 @@ export class PersonalBox extends DurableObject<Env> {
       }
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: started });
+      this.recordDogSize(dog, saved.bytes + (saved.changesBytes ?? 0));
       await this.note("saved", dog, savedLine(dog, saved.bytes, Date.now() - started, why, saved.changesBytes));
       return saved;
     } catch (error) {
@@ -410,11 +414,45 @@ export class PersonalBox extends DurableObject<Env> {
     return Date.now() - (this.used.get(dog) ?? this.ctx.storage.kv.get<Record<string, number>>(DOG_USED)?.[dog] ?? this.woke) >= REST_AFTER_MS;
   }
 
+  private recordDogSize(dog: string, bytes: number): void {
+    const sizes = this.ctx.storage.kv.get<DogSizes>(DOG_SIZES) ?? {};
+    if (sizes[dog] !== bytes) this.ctx.storage.kv.put(DOG_SIZES, { ...sizes, [dog]: bytes });
+    if (bytes < HEAVY_DOG_PROMOTE_BYTES) return;
+    const now = Date.now();
+    const noticed = this.ctx.storage.kv.get<Record<string, number>>(HEAVY_NOTICED_AT) ?? {};
+    if (now - (noticed[dog] ?? 0) < HEAVY_DOG_NOTICE_EVERY_MS) return;
+    this.ctx.storage.kv.put(HEAVY_NOTICED_AT, { ...noticed, [dog]: now });
+    console.warn(heavyDogNoticeLine(dog, bytes));
+  }
+
+  private async flushDogWorkFolders(dog: string): Promise<void> {
+    try {
+      const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid)], { env: ROOT_ENV });
+      const out = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
+      const err = collect(child.stderr as ReadableStream<Uint8Array> | null, 2048);
+      const code = await within(child.exitCode, WORK_FOLDER_FLUSH_TIMEOUT_MS);
+      if (code === undefined) {
+        try { child.kill?.(); } catch {}
+        await Promise.all([out.settle(2_000), err.settle(2_000)]);
+        console.warn(`laterdog computers: [box] working folder flush for ${dog} timed out before resting; dirty folders will be kept`);
+      } else {
+        const [, stderr] = await Promise.all([out.settle(2_000), err.settle(2_000)]);
+        if (code !== 0) {
+          const detail = outputText(stderr).trim().slice(-300);
+          console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code} before resting; dirty folders will be kept${detail ? ` (${detail})` : ""}`);
+        }
+      }
+    } catch (error) {
+      console.warn(`laterdog computers: [box] working folder flush for ${dog} failed before resting: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   private rest(dog: string, savedAt: number): Promise<Rested> {
     const turn = this.saving.then(async (): Promise<Rested> => {
       if (!(await this.env.BOX_STATE.head(profileKey(this.person(), dog)))) return { kept: "unsaved" };
       if (!this.restedSince(dog)) return { kept: "in use" };
       this.homes.delete(dog);
+      await this.flushDogWorkFolders(dog);
       const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
       const outcome = rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
       if (!("kept" in outcome)) await this.root(dropListScript(dog));
@@ -475,7 +513,8 @@ export class PersonalBox extends DurableObject<Env> {
 
   private async reclaimSpace(options: ReclaimOptions = {}): Promise<ReclaimReport | undefined> {
     try {
-      const child = await this.container().exec(reclaimSpaceArgv(options), { env: ROOT_ENV });
+      const skipDogs = [...new Set([...this.homes.keys(), ...this.leaving.keys(), ...(options.skipDogs ?? [])])];
+      const child = await this.container().exec(reclaimSpaceArgv({ ...options, skipDogs }), { env: ROOT_ENV });
       const result = await within(
         Promise.all([
           new Response(child.stdout as ReadableStream<Uint8Array>).text(),
@@ -554,7 +593,9 @@ export class PersonalBox extends DurableObject<Env> {
       console.error(`laterdog computers: [box] could not check which dogs changed: ${error instanceof Error ? error.message : String(error)}`);
       return present;
     });
-    const due = oldestSavedFirst([...new Set([...open, ...changed])], this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {});
+    const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
+    const sizes = this.ctx.storage.kv.get<DogSizes>(DOG_SIZES) ?? {};
+    const due = oldestSavedFirst([...new Set([...open, ...changed])].filter((dog) => saveDueForRound(dog, started, saves, sizes)), saves);
     if (!due.length) return;
     const saved: string[] = [];
     const failed: string[] = [];
@@ -594,9 +635,10 @@ export class PersonalBox extends DurableObject<Env> {
     if (restored) {
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
       this.ctx.storage.kv.put(DOG_SAVES, { ...saves, [dog]: Date.now() });
+      this.recordDogSize(dog, copy.bytes);
       await this.root(dropListScript(dog));
       if (copy.bytes >= POST_RESTORE_DEDUP_MIN_BYTES) {
-        const deduped = await this.reclaimSpace({ cleanCaches: false, cleanTmp: false, dedupBudgetS: POST_RESTORE_DEDUP_BUDGET_S }).catch(() => undefined);
+        const deduped = await this.reclaimSpace({ cleanCaches: false, cleanTmp: false, cleanRestedPlaces: false, dedupBudgetS: POST_RESTORE_DEDUP_BUDGET_S }).catch(() => undefined);
         if (deduped && deduped.dedupBytes > 0) await this.note("made-room", dog, reclaimedSpaceLine(deduped));
       }
     }
