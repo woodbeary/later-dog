@@ -43,6 +43,7 @@ import { withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
+import { redeemCodexReset } from "../laterdog/usage-reset.ts";
 import { codexUsageLimit, type CodexRateLimits } from "../laterdog/usage-limit.ts";
 import { withContainerAccess } from "../laterdog/codex-container-sandbox.ts";
 import { leftoverProgramsNotice } from "../laterdog/unconfirmed-stop.ts";
@@ -704,6 +705,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       return env;
     };
     const catalogEnv = childEnv();
+    const redeemsItsUsageLogin = !plan && !config.managed && codexHome(catalogEnv) === codexHome({ ...process.env, ...input.environment });
     const planAuth = plan ? new ChatGptPlanAuthController({ directory: planDirectory }) : null;
     let planGeneration = 0;
     let planSigningOut = false;
@@ -2181,6 +2183,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     },
     refreshModels,
     ...(plan ? { authenticationMethod: "browser-pkce" as const } : {}),
+    ...(redeemsItsUsageLogin ? { redeemUsageReset: (attemptId: string) => redeemCodexReset({ cli: config.cli, env: childEnv(), attemptId }) } : {}),
     startAuthentication: async () => {
       if (planUnavailable) throw new Error(planUnavailable);
       if (planSigningOut || disposed) throw new Error("This account is being disconnected. Wait before signing in again.");

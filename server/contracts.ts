@@ -2,6 +2,7 @@
 import type { ApprovalMode } from "../shared/approval-mode.ts";
 import type { ToolScope } from "../shared/tool-scope.ts";
 import type { EffortLevel } from "../shared/wire.ts";
+import type { UsageResetOutcome } from "../shared/usage-reset.ts";
 import type {
   DriverKind, EngineForkPoint, InstanceId, ModelVariantOption, RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
@@ -314,6 +315,7 @@ export interface ProviderInstance {
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;
   readonly signOut?: () => Promise<void>;
+  readonly redeemUsageReset?: (attemptId: string) => Promise<UsageResetOutcome>;
   readonly adapter: ProviderAdapter;
   snapshot(): Promise<ProviderSnapshot>;
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;

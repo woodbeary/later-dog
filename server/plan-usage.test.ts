@@ -128,6 +128,15 @@ describe("plan usage parsers", () => {
     expect(parseCodexUsage({ rate_limit: windows }).credits).toBeUndefined();
   });
 
+  it("counts the limit resets Codex says are ready to use", () => {
+    const windows = { primary_window: { used_percent: 10, limit_window_seconds: 18_000, reset_at: 1_800_000_000 } };
+    expect(parseCodexUsage({ rate_limit: windows, rate_limit_reset_credits: { available_count: 2 } }).resets).toEqual({ available: 2 });
+    for (const available_count of [0, -1, 1.5, "2", null]) {
+      expect(parseCodexUsage({ rate_limit: windows, rate_limit_reset_credits: { available_count } }).resets).toBeUndefined();
+    }
+    expect(parseCodexUsage({ rate_limit: windows }).resets).toBeUndefined();
+  });
+
   it("reads Claude's extra usage as credits: none when off, no cap as unlimited, else what is left of the monthly cap", () => {
     const body = (extra_usage: unknown) => ({ five_hour: { utilization: 100, resets_at: "2026-11-20T09:20:00Z" }, seven_day: { utilization: 40 }, extra_usage });
     expect(parseClaudeUsage(body({ is_enabled: false, monthly_limit: null, used_credits: null, utilization: null })).credits)

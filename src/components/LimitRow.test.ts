@@ -122,6 +122,32 @@ describe("the limit message", () => {
     expect(button("Continue on Codex")).toBeTruthy();
   });
 
+  it("offers Claude's reset page while it waits, and not once the limit is over", async () => {
+    await render(limit({ kind: "session" }));
+    expect(card()!.querySelector('[data-limit-reset="claude"]')?.textContent).toContain("Check for a limit reset on claude.ai");
+    expect(fixture.api).not.toHaveBeenCalled();
+    publish({ config: { accountBattery: battery({ claude: { until: inHours(-1) } }) } });
+    await settle();
+    expect(card()!.querySelector("[data-limit-reset]")).toBeNull();
+  });
+
+  it("offers a ready Codex reset in the message", async () => {
+    publish({
+      instances: [claude("claude", "Personal"), chatgpt("chatgpt", "Codex")],
+      config: { accountBattery: battery({ chatgpt: { until: inHours(2), kind: "weekly" } }) },
+    });
+    const closed = { available: false, remainingPercent: null, usedPercent: null, resetsAt: null };
+    fixture.api.mockResolvedValue({ fetchedAt: inHours(0), providers: [{
+      id: "chatgpt", name: "Codex", driver: "codex", plan: "Plus", ok: true, error: null,
+      fiveHour: closed, weekly: closed, extra: [], models: [], resets: { available: 1 },
+    }] });
+    await render(limit({ instanceId: "chatgpt", kind: "weekly" }));
+    await settle();
+    expect(fixture.api).toHaveBeenCalledWith("/api/plan-usage");
+    expect(button("Use a limit reset")).toBeTruthy();
+    expect(words()).toContain("1 available");
+  });
+
   it("restores Retry after a restart forgets the held turn and the account resets", async () => {
     publish({ config: { accountBattery: {
       ...battery({ claude: { until: inHours(2) }, "claude-work": { until: inHours(4) } }, true),

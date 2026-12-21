@@ -270,6 +270,16 @@ process.stdin.on("data", (chunk) => {
         out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
         break;
       }
+      case "account/rateLimitResetCredit/consume": {
+        const outcome = process.env.FAKE_CODEX_RESET_OUTCOME ?? "reset";
+        if (outcome === "hang") break;
+        if (outcome === "unsupported") {
+          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+          break;
+        }
+        out({ jsonrpc: "2.0", id: msg.id, result: { outcome } });
+        break;
+      }
       case "model/list":
         if (msg.params?.cursor === "page-2") {
           const listedLate = msg.params?.includeHidden === true && listedModelPages++ < Number(process.env.FAKE_CODEX_UNLISTED_TRIES ?? 0);
