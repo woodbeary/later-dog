@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AI_WORKERS_MODEL, WORKERS_CHOICES, asksWorkers, choosesWorkersModel, workersModelFor } from "../src/ai";
+import { AI_WORKERS_MODEL, WORKERS_CHOICES, choosesWorkersModel, workersModelFor } from "../src/ai";
 
 describe("Cloudflare models a person can choose", () => {
   it("sends each listed choice to its own Workers AI model", () => {
@@ -18,9 +18,7 @@ describe("Cloudflare models a person can choose", () => {
   it("counts every choice as a Workers AI request", () => {
     for (const asked of Object.keys(WORKERS_CHOICES)) {
       expect(choosesWorkersModel(asked)).toBe(true);
-      expect(asksWorkers(asked)).toBe(true);
     }
     expect(choosesWorkersModel("kimi-k2.6")).toBe(false);
-    expect(asksWorkers("grok-4.3")).toBe(false);
   });
 });

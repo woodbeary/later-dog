@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { PACK_EXCLUDE_PATTERNS } from "../src/box-disposable";
 import {
-  CARRY_EXCLUDE_PATTERNS,
   PACK_SCRIPT,
   PRE_SLEEP_TRIM_PRESSURE_PERCENT,
   PRE_SLEEP_TRIM_SCRIPT,
@@ -13,7 +11,7 @@ import {
   parsePreSleepTrim,
   preSleepTrimScript,
 } from "../src/carry";
-import { MAINTENANCE_SCRIPT, builderName } from "../src/environments";
+import { builderName } from "../src/environments";
 import { MINUTE } from "../src/idle";
 import { SIZES } from "../src/inputs";
 import { QUIT_BROWSER_SCRIPT } from "../src/quit-browser";
@@ -69,7 +67,6 @@ const isPack = (cmd: string[]) => cmd.includes(PACK_SCRIPT);
 const isUnpack = (cmd: string[]) => cmd.includes(UNPACK_SCRIPT);
 const isTrim = (cmd: string[]) => cmd.includes(PRE_SLEEP_TRIM_SCRIPT);
 const isQuit = (cmd: string[]) => cmd.includes(QUIT_BROWSER_SCRIPT);
-const isMaintenance = (cmd: string[]) => cmd.at(-1) === MAINTENANCE_SCRIPT;
 const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0]));
 
 async function read(w: World, id: string) {
@@ -136,123 +133,38 @@ describe("custom container instance sizing on DogComputer", () => {
   });
 });
 
-describe("unified thin carry pack script", () => {
-  it("unifies every pattern from box-disposable PACK_EXCLUDE_PATTERNS into CARRY_EXCLUDE_PATTERNS", () => {
-    for (const pattern of PACK_EXCLUDE_PATTERNS) {
-      const expected = pattern.startsWith("home/") ? pattern.slice("home/".length) : pattern;
-      expect(CARRY_EXCLUDE_PATTERNS, pattern).toContain(expected);
-    }
-    for (const extra of [".cache", ".laterdog-engine/cli", "node_modules", "target/debug", ".venv"]) {
-      expect(CARRY_EXCLUDE_PATTERNS).toContain(extra);
-    }
-  });
-
-  it("keeps dotfiles, auth, Chromium cookies, work-folders, release binaries and .laterdog-keep trees while skipping caches and heavy build dirs", () => {
+describe("the files an update carries", () => {
+  it("carries every file a dog made to the updated computer, leaving only the home cache and the browser's own caches and locks", () => {
     const srcHome = tempDir("laterdog-carry-src-");
     const dstHome = tempDir("laterdog-carry-dst-");
-
-    writeAged(join(srcHome, ".bashrc"), "export EDITOR=vim\n", 100);
-    writeAged(join(srcHome, ".gitconfig"), "[user]\nname = Dog\n", 100);
-    writeAged(join(srcHome, ".ssh", "id_ed25519"), "PRIVATE-KEY", 100);
-    writeAged(join(srcHome, ".claude", ".credentials.json"), '{"ok":true}', 100);
-    writeAged(join(srcHome, ".codex", "auth.json"), '{"token":"abc"}', 100);
-    writeAged(join(srcHome, ".laterdog-engine", "work-folders", "wf1", "grant.json"), '{"id":"wf1"}', 100);
-    writeAged(join(srcHome, ".config", "chromium", "Local State"), '{"os_crypt":{}}', 100);
-    writeAged(join(srcHome, ".config", "chromium", "Default", "Network", "Cookies"), "sqlite-cookies", 100);
-    writeAged(join(srcHome, "notes", "report [final] *.md"), "# Notes\n", 100);
-    writeAged(join(srcHome, "app", "src", "index.ts"), "export const x = 1;\n", 100);
-    writeAged(join(srcHome, "crate", "target", "release", "app"), "release-bin", 100);
-
-    writeAged(join(srcHome, ".laterdog-engine", "cli", "claude", "bin"), "huge-cli", 100);
-    writeAged(join(srcHome, ".npm", "_cacache", "blob"), "npm-cache", 100);
-    writeAged(join(srcHome, ".local", "share", "pnpm", "store", "v10", "x"), "pnpm-store", 100);
-    writeAged(join(srcHome, ".cargo", "registry", "cache", "crate.crate"), "cargo-cache", 100);
-    writeAged(join(srcHome, ".cache", "pip", "wheel.whl"), "pip-cache", 100);
-    writeAged(join(srcHome, ".cache", "misc", "temp.bin"), "misc-cache", 100);
-    writeAged(join(srcHome, ".config", "chromium", "Default", "Cache", "data_0"), "browser-cache", 100);
-    writeAged(join(srcHome, ".config", "chromium", "Default", "Code Cache", "js", "x"), "code-cache", 100);
-    writeAged(join(srcHome, ".config", "chromium", "Default", "Service Worker", "CacheStorage", "obj"), "sw-cache", 100);
-    writeAged(join(srcHome, ".config", "chromium", "Crashpad", "dump"), "crash-dump", 100);
-    symlinkSync("host-1234", join(srcHome, ".config", "chromium", "SingletonLock"));
-    writeAged(join(srcHome, ".config", "chromium", "SingletonCookie"), "cookie-lock", 100);
-    writeAged(join(srcHome, ".Xauthority"), "xauth", 100);
-    writeAged(join(srcHome, "scratch.tmp"), "tmp-file", 100);
-    writeAged(join(srcHome, "app", "node_modules", "pkg", "index.js"), "huge-nm", 100);
-    writeAged(join(srcHome, "app", ".venv", "bin", "python"), "venv-py", 100);
-    writeAged(join(srcHome, "app", "__pycache__", "mod.pyc"), "pyc", 100);
-    writeAged(join(srcHome, "app", ".next", "cache", "webpack"), "next-cache", 100);
-    writeAged(join(srcHome, "app", ".git", "HEAD"), "ref: refs/heads/main\n", 100);
-    writeAged(join(srcHome, "app", ".git", "laterdog-installed-lock"), "old-lock-hash\n", 100);
-    writeAged(join(srcHome, "crate", "target", "debug", "deps.rlib"), "debug-build", 100);
-    writeAged(join(srcHome, "crate", "target", "release", "incremental", "dep.o"), "rel-inc", 100);
-    writeAged(join(srcHome, "crate", "target", "doc", "index.html"), "rustdoc", 100);
-
-    writeAged(join(srcHome, "kept-proj", ".laterdog-keep"), "", 100);
-    writeAged(join(srcHome, "kept-proj", "node_modules", "saved", "index.js"), "kept-nm", 100);
-    writeAged(join(srcHome, "kept-proj", "target", "debug", "saved.bin"), "kept-debug", 100);
-    writeAged(join(srcHome, "kept-direct", "node_modules", ".laterdog-keep"), "", 100);
-    writeAged(join(srcHome, "kept-direct", "node_modules", "pinned.js"), "pinned-nm", 100);
-    writeAged(join(srcHome, ".cache", "kept-cache", ".laterdog-keep"), "", 100);
-    writeAged(join(srcHome, ".cache", "kept-cache", "model.bin"), "kept-cache-blob", 100);
+    const kept = [
+      [".ssh", "id_ed25519"], [".laterdog-engine", "work-folders", "wf1", "grant.json"], [".laterdog-engine", "cli", "claude", "bin"],
+      [".config", "chromium", "Default", "Network", "Cookies"], ["notes", "report [final] *.md"],
+      ["app", "node_modules", "pkg", "index.js"], ["app", ".venv", "bin", "python"], ["app", "src", "Cache", "Store.php"],
+      ["app", "src", "SingletonRegistry.java"], ["app", "scratch.tmp"], ["app", "__pycache__", "mod.pyc"],
+      ["crate", "target", "debug", "deps.rlib"], [".npm", "_cacache", "blob"], ["Downloads", "GPUCache", "data"],
+    ];
+    const dropped = [
+      [".cache", "pip", "wheel.whl"], [".config", "chromium", "SingletonCookie"], [".config", "chromium", "ShaderCache", "s"],
+      [".config", "chromium", "Default", "Cache", "data_0"], [".config", "chromium", "Default", "Code Cache", "js", "x"],
+      [".config", "chromium", "Crashpad", "dump"],
+    ];
+    for (const path of [...kept, ...dropped]) writeAged(join(srcHome, ...path), path.join("/"), 100);
 
     const archive = execFileSync("bash", ["-c", carryPackScript(srcHome)], { maxBuffer: 16 * 1024 * 1024 });
-    expect(archive.byteLength).toBeGreaterThan(0);
     execFileSync("tar", ["-C", dstHome, "-xzpf", "-"], { input: archive });
 
-    expect(readFileSync(join(dstHome, ".bashrc"), "utf8")).toBe("export EDITOR=vim\n");
-    expect(readFileSync(join(dstHome, ".gitconfig"), "utf8")).toContain("Dog");
-    expect(readFileSync(join(dstHome, ".ssh", "id_ed25519"), "utf8")).toBe("PRIVATE-KEY");
-    expect(readFileSync(join(dstHome, ".claude", ".credentials.json"), "utf8")).toBe('{"ok":true}');
-    expect(readFileSync(join(dstHome, ".codex", "auth.json"), "utf8")).toBe('{"token":"abc"}');
-    expect(readFileSync(join(dstHome, ".laterdog-engine", "work-folders", "wf1", "grant.json"), "utf8")).toBe('{"id":"wf1"}');
-    expect(readFileSync(join(dstHome, ".config", "chromium", "Default", "Network", "Cookies"), "utf8")).toBe("sqlite-cookies");
-    expect(readFileSync(join(dstHome, "notes", "report [final] *.md"), "utf8")).toBe("# Notes\n");
-    expect(readFileSync(join(dstHome, "app", "src", "index.ts"), "utf8")).toBe("export const x = 1;\n");
-    expect(readFileSync(join(dstHome, "app", ".git", "HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
-    expect(readFileSync(join(dstHome, "crate", "target", "release", "app"), "utf8")).toBe("release-bin");
-
-    expect(readFileSync(join(dstHome, "kept-proj", "node_modules", "saved", "index.js"), "utf8")).toBe("kept-nm");
-    expect(readFileSync(join(dstHome, "kept-proj", "target", "debug", "saved.bin"), "utf8")).toBe("kept-debug");
-    expect(readFileSync(join(dstHome, "kept-direct", "node_modules", "pinned.js"), "utf8")).toBe("pinned-nm");
-    expect(readFileSync(join(dstHome, ".cache", "kept-cache", "model.bin"), "utf8")).toBe("kept-cache-blob");
-
-    for (const skipped of [
-      join(dstHome, ".laterdog-engine", "cli"),
-      join(dstHome, ".npm", "_cacache"),
-      join(dstHome, ".local", "share", "pnpm", "store"),
-      join(dstHome, ".cargo", "registry", "cache"),
-      join(dstHome, ".cache", "pip"),
-      join(dstHome, ".cache", "misc"),
-      join(dstHome, ".config", "chromium", "Default", "Cache"),
-      join(dstHome, ".config", "chromium", "Default", "Code Cache"),
-      join(dstHome, ".config", "chromium", "Default", "Service Worker", "CacheStorage"),
-      join(dstHome, ".config", "chromium", "Crashpad"),
-      join(dstHome, ".config", "chromium", "SingletonLock"),
-      join(dstHome, ".config", "chromium", "SingletonCookie"),
-      join(dstHome, ".Xauthority"),
-      join(dstHome, "scratch.tmp"),
-      join(dstHome, "app", "node_modules"),
-      join(dstHome, "app", ".venv"),
-      join(dstHome, "app", "__pycache__"),
-      join(dstHome, "app", ".next", "cache"),
-      join(dstHome, "app", ".git", "laterdog-installed-lock"),
-      join(dstHome, "crate", "target", "debug"),
-      join(dstHome, "crate", "target", "release", "incremental"),
-      join(dstHome, "crate", "target", "doc"),
-    ]) {
-      expect(existsSync(skipped), skipped).toBe(false);
-    }
+    for (const path of kept) expect(readFileSync(join(dstHome, ...path), "utf8"), path.join("/")).toBe(path.join("/"));
+    for (const path of dropped) expect(existsSync(join(dstHome, ...path)), path.join("/")).toBe(false);
   });
 });
 
 describe("pre-sleep disk hygiene script", () => {
-  it("always cleans stale /tmp (>1h) and disposable caches while preserving Rust targets below 75% disk usage", () => {
+  it("cleans disposable caches, leaves /tmp to the home's own upkeep and keeps Rust targets below 75% disk usage", () => {
     const root = tempDir("laterdog-trim-low-");
     const home = join(root, "home");
-    const tmpDir = join(root, "tmp");
     const outside = join(root, "outside.txt");
     mkdirSync(home, { recursive: true });
-    mkdirSync(tmpDir, { recursive: true });
 
     writeAged(outside, "never-touch", 7200);
     writeAged(join(home, ".npm", "_cacache", "a.blob"), new Uint8Array(8192).fill(1), 10);
@@ -270,20 +182,13 @@ describe("pre-sleep disk hygiene script", () => {
     mkdirSync(join(home, ".cache"), { recursive: true });
     symlinkSync(outside, join(home, ".cache", "uv"));
 
-    writeAged(join(tmpDir, "stale.log"), new Uint8Array(6144).fill(9), 7200);
-    writeAged(join(tmpDir, "fresh.log"), "recent-tmp", 120);
-    writeAged(join(tmpDir, ".X11-unix", "X0"), "x11", 7200);
-    writeAged(join(tmpDir, "laterdog-ipc.sock"), "ipc", 7200);
-    writeAged(join(tmpDir, "dbus-session"), "dbus", 7200);
-
-    const out = execFileSync("bash", ["-c", preSleepTrimScript({ home, tmpDir, tmpMaxAgeS: 3600, pressurePercent: 101 })], { encoding: "utf8" });
+    const out = execFileSync("bash", ["-c", preSleepTrimScript({ home, pressurePercent: 101 })], { encoding: "utf8" });
     const report = parsePreSleepTrim(out);
     expect(report).not.toBeNull();
     expect(report!.trimmedRust).toBe(false);
     expect(report!.cachesBytes).toBe(8192 + 4096 + 4096 + 2048 + 2048);
-    expect(report!.tmpBytes).toBe(6144);
     expect(report!.rustBytes).toBe(0);
-    expect(report!.reclaimedBytes).toBe(8192 + 4096 + 4096 + 2048 + 2048 + 6144);
+    expect(report!.reclaimedBytes).toBe(8192 + 4096 + 4096 + 2048 + 2048);
     expect(report!.totalBytes).toBeGreaterThan(0);
 
     expect(existsSync(join(home, ".npm", "_cacache", "a.blob"))).toBe(false);
@@ -291,16 +196,11 @@ describe("pre-sleep disk hygiene script", () => {
     expect(existsSync(join(home, ".config", "chromium", "Default", "Code Cache", "js", "c"))).toBe(false);
     expect(existsSync(join(home, "app", "__pycache__", "m.pyc"))).toBe(false);
     expect(existsSync(join(home, "app", "node_modules", ".vite", "deps.js"))).toBe(false);
-    expect(existsSync(join(tmpDir, "stale.log"))).toBe(false);
 
     expect(existsSync(outside)).toBe(true);
     expect(existsSync(join(home, ".config", "chromium", "Default", "Network", "Cookies"))).toBe(true);
     expect(existsSync(join(home, "app", "node_modules", "pkg", "index.js"))).toBe(true);
     expect(existsSync(join(home, "kept-proj", "__pycache__", "saved.pyc"))).toBe(true);
-    expect(existsSync(join(tmpDir, "fresh.log"))).toBe(true);
-    expect(existsSync(join(tmpDir, ".X11-unix", "X0"))).toBe(true);
-    expect(existsSync(join(tmpDir, "laterdog-ipc.sock"))).toBe(true);
-    expect(existsSync(join(tmpDir, "dbus-session"))).toBe(true);
     expect(existsSync(join(home, "crate", "target", "debug", "build.o"))).toBe(true);
     expect(existsSync(join(home, "crate", "target", "release", "incremental", "r.o"))).toBe(true);
     expect(existsSync(join(home, "crate", "target", "doc", "index.html"))).toBe(true);
@@ -309,9 +209,7 @@ describe("pre-sleep disk hygiene script", () => {
   it("also trims Rust target/debug, target/release/incremental, and target/doc at >=75% disk usage while honoring .laterdog-keep and keeping release binaries", () => {
     const root = tempDir("laterdog-trim-high-");
     const home = join(root, "home");
-    const tmpDir = join(root, "tmp");
     mkdirSync(home, { recursive: true });
-    mkdirSync(tmpDir, { recursive: true });
 
     writeAged(join(home, "crate", "target", "debug", "deps", "lib.rlib"), new Uint8Array(16384).fill(1), 10);
     writeAged(join(home, "crate", "target", "release", "incremental", "inc.o"), new Uint8Array(8192).fill(2), 10);
@@ -323,8 +221,10 @@ describe("pre-sleep disk hygiene script", () => {
     writeAged(join(home, "kept-target", "target", "doc", "kept.html"), "kept-doc", 10);
     writeAged(join(home, "kept-sub", "target", "debug", ".laterdog-keep"), "", 10);
     writeAged(join(home, "kept-sub", "target", "debug", "pinned.rlib"), "pinned-debug", 10);
+    for (const crate of ["crate", "kept-crate", "kept-target", "kept-sub"]) writeAged(join(home, crate, "target", "CACHEDIR.TAG"), "Signature", 10);
+    writeAged(join(home, "site", "target", "doc", "brief.md"), "a folder of the dog's own that is named target", 10);
 
-    const out = execFileSync("bash", ["-c", preSleepTrimScript({ home, tmpDir, pressurePercent: 0 })], { encoding: "utf8" });
+    const out = execFileSync("bash", ["-c", preSleepTrimScript({ home, pressurePercent: 0 })], { encoding: "utf8" });
     const report = parsePreSleepTrim(out);
     expect(report).not.toBeNull();
     expect(report!.trimmedRust).toBe(true);
@@ -338,6 +238,11 @@ describe("pre-sleep disk hygiene script", () => {
     expect(existsSync(join(home, "kept-crate", "target", "debug", "saved.rlib"))).toBe(true);
     expect(existsSync(join(home, "kept-target", "target", "doc", "kept.html"))).toBe(true);
     expect(existsSync(join(home, "kept-sub", "target", "debug", "pinned.rlib"))).toBe(true);
+    expect(existsSync(join(home, "site", "target", "doc", "brief.md"))).toBe(true);
+  });
+
+  it("never looks at /tmp, where a dog may be working when its computer goes to sleep", () => {
+    expect(PRE_SLEEP_TRIM_SCRIPT).not.toMatch(/(?<![\w.])\/tmp\b/);
   });
 
   it("parses and formats pre-sleep trim reports cleanly across edge cases", () => {
@@ -349,9 +254,8 @@ describe("pre-sleep disk hygiene script", () => {
     const parsed = parsePreSleepTrim(
       [
         "caches_bytes=52428800",
-        "tmp_bytes=10485760",
         "rust_bytes=1073741824",
-        "reclaimed_bytes=1136656384",
+        "reclaimed_bytes=1126170624",
         "trimmed_rust=1",
         "used_before=17179869184",
         "used_after=16043212800",
@@ -361,9 +265,8 @@ describe("pre-sleep disk hygiene script", () => {
     );
     expect(parsed).toEqual({
       cachesBytes: 52_428_800,
-      tmpBytes: 10_485_760,
       rustBytes: 1_073_741_824,
-      reclaimedBytes: 1_136_656_384,
+      reclaimedBytes: 1_126_170_624,
       trimmedRust: true,
       usedBefore: 17_179_869_184,
       usedAfter: 16_043_212_800,
@@ -371,10 +274,10 @@ describe("pre-sleep disk hygiene script", () => {
       usedPercent: 75,
     });
     expect(formatPreSleepTrimLine("cmp_abcdefghij23", parsed!)).toBe(
-      "laterdog computers: cmp_abcdefghij23 pre-sleep trim reclaimed 1.1 GB (caches 50 MB, tmp 10 MB, rust 1.0 GB); disk holds 14.9 of 20.0 GB (75%)",
+      "laterdog computers: cmp_abcdefghij23 pre-sleep trim reclaimed 1.0 GB (caches 50 MB, rust 1.0 GB); disk holds 14.9 of 20.0 GB (75%)",
     );
     expect(
-      formatPreSleepTrimLine("cmp_abcdefghij23", { cachesBytes: 0, tmpBytes: 0, rustBytes: 0, reclaimedBytes: 0, trimmedRust: false }),
+      formatPreSleepTrimLine("cmp_abcdefghij23", { cachesBytes: 0, rustBytes: 0, reclaimedBytes: 0, trimmedRust: false }),
     ).toBe("laterdog computers: cmp_abcdefghij23 pre-sleep trim reclaimed 0 MB");
   });
 });
@@ -396,7 +299,6 @@ describe("DogComputer pre-sleep trim lifecycle", () => {
         ? {
             stdout: [
               "caches_bytes=20971520",
-              "tmp_bytes=5242880",
               "rust_bytes=0",
               "reclaimed_bytes=26214400",
               "trimmed_rust=0",
@@ -461,7 +363,7 @@ describe("DogComputer pre-sleep trim lifecycle", () => {
   });
 });
 
-describe("seamless image-upgrade carry with an environment", () => {
+describe("updating a computer that has a repository environment", () => {
   const REPO = "acme/site";
 
   async function readyEnvironment(w: World, snapshotBase: number): Promise<string> {
@@ -472,7 +374,7 @@ describe("seamless image-upgrade carry with an environment", () => {
     return key;
   }
 
-  it("boots from the new image's ready environment snapshot, unpacks thin carry on top, and runs maintenance", async () => {
+  it("boots the new image itself and brings the whole home over it, so a file the dog deleted does not come back from the environment's checkout", async () => {
     const w = await world();
     await readyEnvironment(w, 100);
     const created = await w.fetch(apiRequest("POST", "/v1/computers", OWNER_KEY, { body: { size: "lean", repository: REPO } }));
@@ -480,80 +382,17 @@ describe("seamless image-upgrade carry with an environment", () => {
     await w.advance(MINUTE);
 
     fakeImages.desktop = `${FAKE_IMAGE}@sha256:v2`;
-    const newEnvKey = await readyEnvironment(w, 200);
-
+    await readyEnvironment(w, 200);
     const container = w.containers.get(id)!;
-    const carried = new Uint8Array([1, 2, 3, 4, 5]);
-    container.reply = (cmd) => {
-      if (isPack(cmd)) return { stdout: carried };
-      if (isMaintenance(cmd)) return { stdout: "laterdog-maintenance fetched=1 installed=0\n" };
-      return undefined;
-    };
+    container.reply = (cmd) => (isPack(cmd) ? { stdout: new Uint8Array([1, 2, 3, 4, 5]) } : undefined);
 
     const updated = await w.fetch(apiRequest("POST", `/v1/computers/${id}/update`, OWNER_KEY));
     expect(updated.status).toBe(200);
-    expect(container.starts.at(-1)).toMatchObject({ instance: SIZES.lean, containerSnapshot: { id: "snapshot-201" } });
+    expect(container.starts.at(-1)).toMatchObject({ image: `${FAKE_IMAGE}@sha256:v2`, instance: SIZES.lean });
+    expect(container.starts.at(-1)).not.toHaveProperty("containerSnapshot");
 
     await w.advance(MINUTE);
     expect(container.execs.some((entry) => isUnpack(entry.cmd))).toBe(true);
-    expect(container.execs.some((entry) => isMaintenance(entry.cmd))).toBe(true);
-    const current = await read(w, id);
-    expect(current.state).toBe("running");
-    expect(current.environment).toMatchObject({ repository: REPO, restoredFrom: "snapshot-201", maintenance: { fetched: "yes", installed: "no" } });
-    const listed = (await body(await w.fetch(apiRequest("GET", "/v1/environments", OWNER_KEY)))).environments;
-    expect(listed.some((env: { key: string; state: string }) => env.key === newEnvKey && env.state === "fresh")).toBe(true);
-  });
-
-  it("starts building the new image's environment and rehydrates via maintenance when no new environment snapshot exists yet", async () => {
-    const w = await world();
-    await readyEnvironment(w, 100);
-    const created = await w.fetch(apiRequest("POST", "/v1/computers", OWNER_KEY, { body: { size: "lean", repository: REPO } }));
-    const id = (await body(created)).computer.id as string;
-    await w.advance(MINUTE);
-
-    fakeImages.desktop = `${FAKE_IMAGE}@sha256:v3`;
-    const container = w.containers.get(id)!;
-    container.reply = (cmd) => {
-      if (isPack(cmd)) return { stdout: new Uint8Array([9, 8, 7]) };
-      if (isMaintenance(cmd)) return { stdout: "laterdog-maintenance fetched=1 installed=1\n" };
-      return undefined;
-    };
-
-    const updated = await w.fetch(apiRequest("POST", `/v1/computers/${id}/update`, OWNER_KEY));
-    expect(updated.status).toBe(200);
-    expect(container.starts.at(-1)).toMatchObject({ image: `${FAKE_IMAGE}@sha256:v3`, instance: SIZES.lean });
-
-    await w.advance(MINUTE);
-    const current = await read(w, id);
-    expect(current.state).toBe("running");
-    expect(current.environment).toMatchObject({ repository: REPO, maintenance: { fetched: "yes", installed: "yes" } });
-    expect(current.environment.restoredFrom).toBeUndefined();
-    const envs = (await body(await w.fetch(apiRequest("GET", "/v1/environments", OWNER_KEY)))).environments;
-    expect(envs).toEqual([expect.objectContaining({ repository: REPO, state: "fresh" })]);
-  });
-
-  it("restores the prior environment record cleanly if unpack fails during an image update", async () => {
-    const w = await world();
-    await readyEnvironment(w, 100);
-    const created = await w.fetch(apiRequest("POST", "/v1/computers", OWNER_KEY, { body: { size: "lean", repository: REPO } }));
-    const id = (await body(created)).computer.id as string;
-    await w.advance(MINUTE);
-
-    fakeImages.desktop = `${FAKE_IMAGE}@sha256:v4`;
-    await readyEnvironment(w, 300);
-
-    const container = w.containers.get(id)!;
-    container.reply = (cmd) => {
-      if (isPack(cmd)) return { stdout: new Uint8Array([1, 2, 3]) };
-      if (isUnpack(cmd)) return { exitCode: 2, stderr: "corrupt archive" };
-      return undefined;
-    };
-
-    await w.fetch(apiRequest("POST", `/v1/computers/${id}/update`, OWNER_KEY));
-    await w.advance(MINUTE);
-    const current = await read(w, id);
-    expect(current.state).toBe("running");
-    expect(current.environment).toMatchObject({ repository: REPO, restoredFrom: "snapshot-101" });
-    expect(container.starts.at(-1)).toMatchObject({ containerSnapshot: { id: "snapshot-1" } });
+    expect((await read(w, id)).state).toBe("running");
   });
 });

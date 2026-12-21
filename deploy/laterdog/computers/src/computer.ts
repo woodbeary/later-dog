@@ -125,7 +125,6 @@ interface ComputerRecord {
   snapshotAt?: number;
   image?: string;
   carry?: Carry;
-  carryEnvironment?: RecordEnvironment;
   error?: string;
   lastStart?: StartRecord;
   registry?: string;
@@ -560,26 +559,8 @@ export class DogComputer extends DurableObject<Env> {
           ? fail(413, "too_large", `Its files are larger than ${CARRY_MAX_BYTES / (1024 * 1024 * 1024)} GB, so they can't come along. Remove some, then update again.`)
           : fail(502, "pack_failed", `Its files could not be gathered, so the computer was left as it was: ${packed.why}`);
       }
-      const priorEnvironment = saved.environment;
-      let nextEnvironment: RecordEnvironment | undefined;
-      if (priorEnvironment && !(record.trial && !record.fullAllowance)) {
-        try {
-          const plan = await this.planEnvironment(priorEnvironment.repository, record.registry ?? "registry");
-          nextEnvironment = plan?.snapshot
-            ? { repository: priorEnvironment.repository, key: plan.key, pending: { snapshot: plan.snapshot, image: plan.image } }
-            : { repository: priorEnvironment.repository, key: plan?.key ?? priorEnvironment.key };
-        } catch (error) {
-          console.warn(`laterdog computers: ${record.id} could not plan environment ${priorEnvironment.repository} during update: ${describeError(error)}`);
-          nextEnvironment = { repository: priorEnvironment.repository, key: priorEnvironment.key };
-        }
-      }
       this.update((r) => {
         r.carry = { parts: packed.parts, bytes: packed.bytes, ...(saved.snapshot ? { from: saved.snapshot } : {}) };
-        if (priorEnvironment) {
-          r.carryEnvironment = priorEnvironment;
-          if (nextEnvironment) r.environment = nextEnvironment;
-          delete r.maintenance;
-        }
         delete r.snapshot;
       });
       console.log(`laterdog computers: ${record.id} updating to the current image with ${packed.bytes} bytes of files in ${packed.parts} parts`);
@@ -1525,7 +1506,6 @@ export class DogComputer extends DurableObject<Env> {
           r.snapshot = { id: after.id, size: after.size, ...(after.name ? { name: after.name } : {}) };
           r.snapshotAt = Date.now();
           delete r.carry;
-          delete r.carryEnvironment;
         });
         if (kept?.generation !== record.generation || kept.carry) return false;
       } catch (error) {
@@ -1555,10 +1535,6 @@ export class DogComputer extends DurableObject<Env> {
     this.dropCarry(carry.parts);
     this.update((r) => {
       if (carry.from) r.snapshot = carry.from;
-      if (r.carryEnvironment) {
-        r.environment = r.carryEnvironment;
-        delete r.carryEnvironment;
-      }
       delete r.carry;
     });
   }
