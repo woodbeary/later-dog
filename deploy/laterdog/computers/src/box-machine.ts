@@ -1,6 +1,7 @@
 import { collect, outputText } from "./http";
 import { FILE_MAX_BYTES, commandEnv, redact, type ExecInput } from "./inputs";
 import { engineRelayPath, runProcessStream, type ProcessStreamHost, type StreamSocket } from "./process-stream";
+import { DEFAULT_DOG_QUOTA_BYTES, subvolumeAndQuotaScript } from "./box-quota";
 
 export const BOX_PROFILES = "/home/dog/box";
 export const ENTER_DOG = "/usr/local/lib/laterdog/enter-dog";
@@ -70,7 +71,7 @@ export const BROWSER_POLICIES = "browser-policies";
 export const SHARED_BROWSER_POLICY = "/etc/chromium/policies/managed/laterdog.json";
 export const ENGINE_TOP = ["cli", "relay", "fs-tools", "run", "state", "locks", "turn-file-history", "work-folders"];
 
-export function homeScript(dog: BoxDog): string {
+export function homeScript(dog: BoxDog, quotaBytes: number = DEFAULT_DOG_QUOTA_BYTES): string {
   const place = `${PLACES}/${dog.name}`;
   const id = String(dog.uid);
   const upper = `${place}/engine-upper`;
@@ -84,6 +85,7 @@ export function homeScript(dog: BoxDog): string {
     "chmod 711 /home/dog",
     `install -d -o 0 -g 0 -m 711 '${BOX_PROFILES}' /var/lib/laterdog '${PLACES}' '${place}'`,
     `install -d -o 0 -g 0 -m 755 /data /etc/codex '${ENGINE_ROOT}'`,
+    subvolumeAndQuotaScript(`${BOX_PROFILES}/${dog.name}`, quotaBytes),
     `install -d -o ${id} -g ${id} -m 700 '${BOX_PROFILES}/${dog.name}'`,
     `[ -z "$(find '${BOX_PROFILES}/${dog.name}' ! -uid ${id} -print -quit)" ] || chown -R -h ${id}:${id} '${BOX_PROFILES}/${dog.name}'`,
     `install -d -o ${id} -g ${id} -m 700 '${boxHome(dog.name)}' '${place}/data' '${place}/tmp' '${place}/engine-work'`,

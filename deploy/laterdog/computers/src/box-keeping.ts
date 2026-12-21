@@ -65,7 +65,7 @@ export function restScript(dog: string, uid: number, savedAt: number, paths?: { 
     `if pgrep -U ${uid} >/dev/null 2>&1; then echo 'kept working'; exit 0; fi`,
     `if [ -n "$(find '${home}' -xdev \\( ${prune} \\) -prune -o -newermt @${Math.floor(savedAt / 1000)} -print -quit 2>/dev/null)" ]; then echo 'kept changed'; exit 0; fi`,
     `kb=$(du -sk '${home}' 2>/dev/null | cut -f1)`,
-    `rm -rf '${away}' && mv '${home}' '${away}' && rm -rf '${away}' || exit 1`,
+    `{ [ ! -e '${away}' ] || btrfs subvolume delete '${away}' >/dev/null 2>&1 || rm -rf '${away}'; } && mv '${home}' '${away}' && { btrfs subvolume delete '${away}' >/dev/null 2>&1 || rm -rf '${away}'; } || exit 1`,
     `[ ! -d '${place}/tmp' ] || find '${place}/tmp' -mindepth 1 -delete 2>/dev/null || true`,
     `place_kb=$(${cleanPlace} 2>/dev/null || echo 0)`,
     `case "$place_kb" in ''|*[!0-9]*) place_kb=0 ;; esac`,
@@ -185,7 +185,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "promoted" | "not-promoted";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 
