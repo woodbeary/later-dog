@@ -38,6 +38,7 @@ export interface ChatSpaceDeps {
   workspacesDir: string;
   tempRoot: string;
   dataDir?: string;
+  mounted?: (path: string) => boolean;
   folders?: (threadId: string) => string[];
   walk?: (paths: readonly string[]) => Promise<number>;
   now?: () => number;
@@ -71,8 +72,9 @@ export function chatOfFolder(workspacesDir: string, folder: string): string | nu
   return threadId || null;
 }
 
-export function chatFolders(workspacesDir: string, tempRoot: string, threadId: string): string[] {
-  const owned = entries(workspacesDir).map((botId) => join(workspacesDir, botId, threadId)).filter((dir) => {
+export function chatFolders(workspacesDir: string, tempRoot: string, threadId: string, mounted: (path: string) => boolean = () => false): string[] {
+  const listed = mounted(workspacesDir) ? [] : entries(workspacesDir).map((botId) => join(workspacesDir, botId, threadId));
+  const owned = listed.filter((dir) => {
     try { return statSync(dir).isDirectory(); } catch { return false; }
   });
   return [...owned, chatTempDir(tempRoot, threadId)];
@@ -86,7 +88,7 @@ function deviceOf(path: string | undefined): number | undefined {
 export function createChatSpace(deps: ChatSpaceDeps): ChatSpace {
   const now = deps.now ?? Date.now;
   const freshMs = deps.freshMs ?? CHAT_SPACE_FRESH_MS;
-  const folders = deps.folders ?? ((threadId: string) => chatFolders(deps.workspacesDir, deps.tempRoot, threadId));
+  const folders = deps.folders ?? ((threadId: string) => chatFolders(deps.workspacesDir, deps.tempRoot, threadId, deps.mounted));
   const dev = deviceOf(deps.dataDir);
   const walk = deps.walk ?? ((paths: readonly string[]) => folderBytes(paths, dev === undefined ? {} : { dev }));
   const known = new Map<string, { measured: number; at: number; growth: number }>();
