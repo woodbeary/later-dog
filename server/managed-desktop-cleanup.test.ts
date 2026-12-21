@@ -250,7 +250,7 @@ function resumeDrainFixture() {
   const dispatched: string[] = [];
   const state = { threadExists: true, busy: false, seatFree: true, latestUser: "u1" };
   const activeInternalGenerationByThread = new Map<string, string>([["t", "g1"]]);
-  const bot = { id: "b", name: "B", color: "#000" } as BotRecord;
+  const bot = { id: "b", name: "B", color: "#000" } as unknown as BotRecord;
   const resumes = createCardResumes({
     store: {
       bot: () => bot,
