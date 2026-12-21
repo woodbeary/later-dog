@@ -23,6 +23,7 @@ export interface FakeStart {
 export interface FakeMachine {
   running: boolean;
   serving: boolean;
+  wedged: boolean;
   starts: number;
   signals: number;
   exit: (() => void) | null;
@@ -73,6 +74,7 @@ function presentedSession(request: Request): string | undefined {
 }
 
 function homeAnswer(namespace: string, request: Request, machine: FakeMachine): Response | Promise<Response> {
+  if (machine.wedged) return new Promise<Response>((_, reject) => request.signal.addEventListener("abort", () => reject(new Error("The request was given up on")), { once: true }));
   if (!machine.serving) return new Response(null, { status: 502 });
   const path = new URL(request.url).pathname;
   const custom = world.answers.get(`${request.method} ${path}`);
@@ -143,13 +145,14 @@ function bootMachine(id: FakeId, machine: FakeMachine): void {
 
 function exitMachine(id: FakeId, machine: FakeMachine): void {
   machine.running = false;
+  machine.wedged = false;
   machine.exit = null;
   world.live.get(id.name)?.delete(id.namespace);
   for (const ended of machine.ended.splice(0)) ended();
 }
 
 export function fakeContext(id: FakeId, storage = new FakeStorage()) {
-  const machine: FakeMachine = { running: false, serving: true, starts: 0, signals: 0, exit: null, started: null, intercepts: new Map(), lingerMs: null, execs: [], ended: [] };
+  const machine: FakeMachine = { running: false, serving: true, wedged: false, starts: 0, signals: 0, exit: null, started: null, intercepts: new Map(), lingerMs: null, execs: [], ended: [] };
   const pending: Promise<unknown>[] = [];
   return {
     id,
@@ -331,6 +334,15 @@ export class FakeNamespace<T> {
     const object = this.build(ctx);
     this.objects.set(key, object);
     this.contexts.set(key, ctx);
+    return object;
+  }
+
+  resetObject(name: string): T {
+    const key = this.idFromName(name).toString();
+    const ctx = this.contexts.get(key);
+    if (!ctx || !this.build) throw new Error(`${this.name} has no home ${name}`);
+    const object = this.build(ctx);
+    this.objects.set(key, object);
     return object;
   }
 
