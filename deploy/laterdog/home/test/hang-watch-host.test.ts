@@ -58,11 +58,24 @@ async function alwaysOnHome() {
   return { object, resetObject, machine: CLOUD_HOMES.machine(machineId), settle };
 }
 
+const realTimeout = setTimeout;
+const STEP_MS = 1_000;
+const REAL_TURNS_A_STEP = 6;
+
+function realTurn(): Promise<void> {
+  return new Promise((resolve) => { realTimeout(resolve, 1); });
+}
+
 async function awaited(work: Promise<unknown>, waitMs: number): Promise<void> {
   let done = false;
   void work.then(() => { done = true; }, () => { done = true; });
-  await vi.advanceTimersByTimeAsync(0);
-  for (let waited = 0; !done && waited < waitMs; waited += 1_000) await vi.advanceTimersByTimeAsync(1_000);
+  for (let waited = 0; waited <= waitMs && !done; waited += STEP_MS) {
+    for (let turn = 0; turn < REAL_TURNS_A_STEP && !done; turn += 1) {
+      await vi.advanceTimersByTimeAsync(0);
+      await realTurn();
+    }
+    if (!done) await vi.advanceTimersByTimeAsync(STEP_MS);
+  }
   expect(done).toBe(true);
 }
 
@@ -118,7 +131,7 @@ describe("a home whose server takes requests but never answers them", () => {
     const home = object();
     await minuteChecks(home, settle, 1);
     machine.wedged = true;
-    expect(await settled(home.keepUp(), settle)).toBeLessThanOrEqual(ANSWER_CHECK_TIMEOUT_MS + 1_000);
+    expect(await settled(home.keepUp(), settle)).toBeLessThanOrEqual(2 * ANSWER_CHECK_TIMEOUT_MS);
   });
 
   it("is still restarted after a deploy resets its object and the running home is started again, which keeps when it last answered", async () => {

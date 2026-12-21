@@ -518,13 +518,18 @@ abstract class HomeHost extends base {
     const name = includedName(record.machineId, String(this.env.HOME_HOST_SUFFIX));
     if (!record.includedKey || !record.includedHome || record.includedName === name) return record;
     try {
-      const response = await this.env.COMPUTERS.fetch(new Request("https://computers.internal/v1/homes/name", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ claim: hex(await sha256(record.includedKey)), name }),
-      }));
-      const answer = (await response.json().catch(() => null)) as { named?: unknown } | null;
-      if (!response.ok || answer?.named !== true) throw new Error(`naming answered ${response.status}`);
+      const body = JSON.stringify({ claim: hex(await sha256(record.includedKey)), name });
+      const named = await answeredWithin(async (signal) => {
+        const response = await this.env.COMPUTERS.fetch(new Request("https://computers.internal/v1/homes/name", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+          signal,
+        }));
+        const answer = (await response.json().catch(() => null)) as { named?: unknown } | null;
+        return response.ok && answer?.named === true ? "named" : `naming answered ${response.status}`;
+      }, HOME_READ_TIMEOUT_MS, `no answer within ${HOME_READ_TIMEOUT_MS / 1000} s`);
+      if (named !== "named") throw new Error(named);
     } catch (error) {
       console.error(`laterdog home ${record.machineId}: not named at the computers service yet: ${error instanceof Error ? error.message : String(error)}`);
       return record;

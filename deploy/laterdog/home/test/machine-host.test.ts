@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("cloudflare:workers", async () => await import("./fake-containers.ts"));
 
 const { FAKE_IMAGE, FakeId, fakeContext, resetWorld } = await import("./fake-containers.ts");
-const { HomeOutbound, MACHINE_CHECK_MS, MACHINE_LINGER_MS, MachineHost } = await import("../src/machine-host.ts");
+const { HomeOutbound, MACHINE_CHECK_MS, MACHINE_LINGER_MS, MachineHost, SCHEDULED_PATIENCE_MS } = await import("../src/machine-host.ts");
 type MachineStop = import("../src/machine-host.ts").MachineStop;
 type MachineStart = import("../src/machine-host.ts").MachineStart;
 
@@ -24,6 +24,11 @@ class Box extends MachineHost {
   async tick(): Promise<void> {
     this.ran.push("tick");
   }
+
+  async neverDone(): Promise<void> {
+    this.ran.push("neverDone");
+    await new Promise<never>(() => {});
+  }
 }
 
 Box.outboundHandlers = {
@@ -39,6 +44,7 @@ async function turns(count = 5): Promise<void> {
 }
 
 beforeEach(() => resetWorld());
+afterEach(() => { vi.useRealTimers(); });
 
 describe("the engine a home owns", () => {
   it("starts one computer for everyone who asks at once, on the image and size the home names, with its hosts routed", async () => {
@@ -99,6 +105,23 @@ describe("the engine a home owns", () => {
     await home.alarm();
     expect(home.stops).toHaveLength(1);
     expect(await ctx.storage.getAlarm()).toBeNull();
+  });
+
+  it("goes on to what is due next when one scheduled check never finishes, and says which one it left", async () => {
+    const { box: home } = box();
+    await home.startAndWaitForPorts();
+    await home.schedule(0, "neverDone");
+    await home.schedule(0, "tick");
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const alarm = home.alarm();
+    await vi.advanceTimersByTimeAsync(SCHEDULED_PATIENCE_MS - 1);
+    expect(home.ran).toEqual(["neverDone"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await alarm;
+    expect(home.ran).toEqual(["neverDone", "tick"]);
+    expect(said.mock.calls.map(([line]) => String(line))).toEqual([`laterdog home: neverDone has run for over ${SCHEDULED_PATIENCE_MS / 1000} s; what is due after it goes ahead`]);
+    said.mockRestore();
   });
 
   it("asks the computer to stop once nothing has used it for its sleep time", async () => {
