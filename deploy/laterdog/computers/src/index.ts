@@ -4,7 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex } from "./auth";
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
-import { AI_DEFAULT_MODEL, NO_USAGE, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, WORKERS_CHOICES, asksWorkers, choosesWorkersModel, workersModelFor, catalogStatuses, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
+import { AI_DEFAULT_MODEL, WORKERS_MAX_OUTPUT_TOKENS, NO_USAGE, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, WORKERS_CHOICES, choosesWorkersModel, workersModelFor, catalogStatuses, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECIDE_MODELS, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
@@ -952,9 +952,9 @@ type ChatResult = ChatAnswer | ChatFailure;
 
 const isAnswer = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value) && !(value instanceof ReadableStream);
 
-async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata): Promise<ChatResult> {
+async function grokAnswer(env: Env, request: ChatRequest, key: string, metadata: GatewayMetadata, maxOutput?: number): Promise<ChatResult> {
   try {
-    const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(grokRequest(request, key), metadata));
+    const upstream = await env.AI.gateway(gatewayId(env)).run(withMetadata(grokRequest(request, key, maxOutput), metadata));
     if (upstream.ok && upstream.body) {
       if (request.stream) {
         const stream = await usableStream(plainErrors(upstream.body));
@@ -1030,9 +1030,9 @@ function standingAttempts(env: Env, request: ChatRequest, asked: string): ChatAt
   const workers: ChatAttempt = { provider: "workers", model, budget: AI_BUDGET, answer: (metadata) => workersAnswer(env, request, asked, metadata) };
   const key = env.XAI_API_KEY?.trim();
   if (!key) return [workers];
-  const grok = (budget: TokenBudget): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata) });
+  const grok = (budget: TokenBudget, maxOutput?: number): ChatAttempt => ({ provider: "grok", budget, answer: (metadata) => grokAnswer(env, request, key, metadata, maxOutput) });
   if (asked.startsWith("grok")) return [grok(GROK_BUDGET), workers, grok(AI_BUDGET)];
-  if (!asksWorkers(asked) && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET), workers];
+  if (!choosesWorkersModel(asked) && env.TRIAL_AI_FIRST?.trim() === "xai") return [grok(AI_BUDGET, WORKERS_MAX_OUTPUT_TOKENS), workers];
   return [workers, grok(AI_BUDGET)];
 }
 

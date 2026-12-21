@@ -357,8 +357,8 @@ function grokQuery(request: ChatRequest): ChatRequest {
   return query;
 }
 
-export function grokRequest(asked: ChatRequest, key: string) {
-  const request = outputCapped(asked, AI_MAX_OUTPUT_TOKENS);
+export function grokRequest(asked: ChatRequest, key: string, maxOutput = AI_MAX_OUTPUT_TOKENS) {
+  const request = outputCapped(asked, maxOutput);
   return {
     provider: "grok",
     endpoint: "v1/chat/completions",
@@ -385,8 +385,6 @@ export const WORKERS_CHOICES: Readonly<Record<WorkersChoice, string>> = {
 export const choosesWorkersModel = (asked: string): asked is WorkersChoice => Object.hasOwn(WORKERS_CHOICES, asked);
 
 export const workersModelFor = (asked: string, standing: string) => (choosesWorkersModel(asked) ? WORKERS_CHOICES[asked] : standing);
-
-export const asksWorkers = (asked: string) => asked.startsWith("kimi") || asked.startsWith("deepseek") || choosesWorkersModel(asked);
 
 export function providerFailure(name: string, status: number): ChatFailure {
   if (status === 429) return { failed: `${name} is at capacity (429)`, busy: true };

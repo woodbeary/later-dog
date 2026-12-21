@@ -145,8 +145,12 @@ export interface BoxAnswer {
 
 const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } };
 
+const BOX_STARTING: BoxAnswer = { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
+const PROFILE_REFUSED: BoxAnswer = { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved home could not be brought back, so its computer was not opened. The saved copy is kept." } } };
+
 export class PersonalBox extends DurableObject<Env> {
   private homes = new Map<string, Promise<boolean>>();
+  private readonly refusedHomes = new Set<string>();
   private sharedReplay: Promise<void> | undefined;
   private streams = 0;
   private readonly instance = crypto.randomUUID();
@@ -559,7 +563,7 @@ export class PersonalBox extends DurableObject<Env> {
           return { kept: "unknown" };
         }
       },
-      bringBack: (name) => this.restore(name),
+      bringBack: (name) => this.restore(name, { room: false }),
       moment: () => new Date().toISOString(),
     }, { person, dog, latest: profileKey(person, dog), copy, stop });
     await this.note(went.went === false ? "not-went-back" : "went-back", dog, wentBackLine(dog, went), went.went === false);
@@ -662,10 +666,14 @@ export class PersonalBox extends DurableObject<Env> {
     await this.note("round", undefined, roundLine(saved, failed, Date.now() - started, waiting), failed.length > 0);
   }
 
-  async restore(dog: string): Promise<"present" | "restored" | "none" | "refused"> {
+  async restore(dog: string, { room = true }: { room?: boolean } = {}): Promise<"present" | "restored" | "none" | "refused"> {
     const listed = await this.agent("/profiles");
-    const present = listed?.status === 200 ? ((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.some((profile) => profile.dog === dog) : false;
-    if (present) return "present";
+    if (listed?.status !== 200) {
+      await listed?.body?.cancel();
+      console.error(`laterdog computers: [box] could not restore ${dog}: the box did not list its homes (${listed?.status ?? "no answer"})`);
+      return "refused";
+    }
+    if (((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.some((profile) => profile.dog === dog)) return "present";
     const saved = await this.env.BOX_STATE.get(profileKey(this.person(), dog));
     if (!saved) {
       await this.note("restored", dog, restoredLine(dog, undefined, "started"));
@@ -681,7 +689,7 @@ export class PersonalBox extends DurableObject<Env> {
     const changed = changes ? await this.env.BOX_STATE.get(changes.key) : null;
     const copy = { dog, savedAt: (changed && changes?.savedAt) || (saved.customMetadata?.savedAt ?? saved.uploaded.toISOString()), bytes: saved.size + (changed?.size ?? 0) };
     const beforeDisk = await this.usage();
-    if (beforeDisk.diskTotalBytes && beforeDisk.diskUsedBytes !== undefined && beforeDisk.diskUsedBytes / beforeDisk.diskTotalBytes >= MAKE_ROOM_AT) {
+    if (room && beforeDisk.diskTotalBytes && beforeDisk.diskUsedBytes !== undefined && beforeDisk.diskUsedBytes / beforeDisk.diskTotalBytes >= MAKE_ROOM_AT) {
       const open = (await this.status())?.desktops.map((desktop) => desktop.dog) ?? [];
       await this.makeRoom(open, beforeDisk).catch(() => undefined);
     }
@@ -722,9 +730,9 @@ export class PersonalBox extends DurableObject<Env> {
 
   async open(dog: string): Promise<BoxAnswer | undefined> {
     if (!(await this.agentUp(AGENT_START_MS))) return undefined;
-    if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
+    if (!(await this.dogHome(dog))) return this.refusedHomes.has(dog) ? PROFILE_REFUSED : BOX_STARTING;
     const restored = await this.restore(dog);
-    if (restored === "refused") return { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved home could not be brought back, so its computer was not opened." } } };
+    if (restored === "refused") return PROFILE_REFUSED;
     const opened = await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uid: this.dog(dog).uid }) });
     return opened?.body.desktop ? { ...opened, body: { ...opened.body, profile: restored } } : opened;
   }
@@ -760,7 +768,7 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   place(dog: string, perBox: number): number {
-    const placed = placeIn(this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} }, dog, perBox);
+    const placed = placeIn(this.ctx.storage.kv.get<Placement>(PLACEMENT) ?? { dogs: {} }, dog, perBox, Date.now(), { byWeight: false });
     if (placed.changed) this.ctx.storage.kv.put(PLACEMENT, placed.placement);
     return placed.shard;
   }
@@ -981,7 +989,7 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   async shareLogin(dog: string, site: unknown): Promise<BoxAnswer | undefined> {
-    if (!(await this.dogHome(dog))) return { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
+    if (!(await this.dogHome(dog))) return BOX_STARTING;
     await this.replayShared();
     const response = await this.agent("/shared/logins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: dog, site }) }, RUN_TIMEOUT_MS);
     if (!response) return undefined;
@@ -1013,10 +1021,15 @@ export class PersonalBox extends DurableObject<Env> {
         if (!(await this.agentUp(AGENT_START_MS))) return false;
         void this.replayShared();
         const restored = await this.restore(dog).catch(() => "refused" as const);
+        if (restored === "refused") {
+          this.refusedHomes.add(dog);
+          return false;
+        }
+        this.refusedHomes.delete(dog);
         const child = await this.container().exec(["/bin/bash", "-c", homeScript(this.dog(dog), dogQuotaBytes(this.env))], { env: ROOT_ENV });
         const code = await within(child.exitCode, HOME_READY_MS);
         if (code !== 0) console.error(`laterdog computers: [box] could not prepare ${dog}'s home: exit ${code} ${new TextDecoder().decode(await new Response(child.stderr as ReadableStream<Uint8Array>).arrayBuffer()).slice(0, 300)}`);
-        return code === 0 && restored !== "refused";
+        return code === 0;
       })();
       this.homes.set(dog, ready);
       void ready.then((done) => { if (!done) this.homes.delete(dog); }, () => this.homes.delete(dog));

@@ -117,8 +117,19 @@ describe("the included AI", () => {
     expect(gateway).toHaveBeenCalledWith("default");
     const sent = gatewayRun.mock.calls[0]![0] as { provider: string; endpoint: string; headers: Record<string, unknown>; query: Record<string, unknown> };
     expect(sent).toMatchObject({ provider: "grok", endpoint: "v1/chat/completions", headers: { Authorization: "Bearer xai-test", "cf-aig-collect-log": false, "cf-aig-metadata": JSON.stringify((await viaGateway(key)).gateway.metadata) } });
-    expect(sent.query).toEqual({ model: AI_DEFAULT_MODEL, stream: false, messages: chat(false).messages, max_tokens: 8_000 });
+    expect(sent.query).toEqual({ model: AI_DEFAULT_MODEL, stream: false, messages: chat(false).messages, max_tokens: 32_000 });
     expect(await used()).toBe(true);
+  });
+
+  it("sends the app's standing model to Grok first and a model the person picked to Workers AI first", async () => {
+    const { w, key, gatewayRun, run } = await ai();
+    const standing = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "kimi-k2.6" }) }));
+    expect(standing.headers.get("x-ai-engine")).toBe("grok");
+    expect((gatewayRun.mock.calls[0]![0] as { query: { model: string } }).query.model).toBe(AI_DEFAULT_MODEL);
+    expect(run).not.toHaveBeenCalled();
+    const picked = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "glm-5.3" }) }));
+    expect(picked.headers.get("x-ai-engine")).toBe("workers");
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("streams the answer back and charges the tokens the stream reports", async () => {

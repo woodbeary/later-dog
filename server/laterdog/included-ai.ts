@@ -114,7 +114,7 @@ export function servedNote(served: ChatServedBy, asked: string): ChatServedNote 
     return note(`${name ?? "Another model"} is answering instead of free Grok.`);
   }
   if (engine === "workers") return !name ? undefined : name === chosen ? back : note(`${name} is answering instead of ${chosen}.`);
-  if (engine === "grok") return note(`${capitalized(chosen)} isn't available, so Grok is answering.`);
+  if (engine === "grok") return note(`Grok is answering instead of ${chosen}.`);
   return note(`${name ?? "Another model"} is answering instead of ${chosen}.`);
 }
 
