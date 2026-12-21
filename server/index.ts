@@ -14706,6 +14706,7 @@ ROUTES.push(createUsageResetRoutes({
     const account = planAccountsFromInstances(instanceConfigs(cfg)).find((candidate) => candidate.id === instanceId);
     if (account) await loadPlanUsage({ accounts: [account], refresh: true });
     accountBattery.noteReadings(batteryAccounts());
+    limitHold.recheck();
   },
 }));
 ROUTES.push(createContinueOnRoutes({
@@ -21393,12 +21394,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 
     if (method === "GET" && path === "/api/plan-usage") {
       res.setHeader("cache-control", "no-store");
-      const report = await loadPlanUsage({
-        accounts: planAccountsFromInstances(instanceConfigs(cfg)),
-        refresh: url.searchParams.get("refresh") === "1",
-      });
+      const reread = url.searchParams.get("refresh") === "1";
+      const report = await loadPlanUsage({ accounts: planAccountsFromInstances(instanceConfigs(cfg)), refresh: reread });
       const accounts = batteryAccounts();
       accountBattery.noteReadings(accounts);
+      if (reread) limitHold.recheck();
       return json(res, 200, withAccountLimits(withRedeemableResets(report, (instanceId) => Boolean(registry.get(instanceId)?.redeemUsageReset)), (instanceId) => {
         const account = accounts.find((candidate) => candidate.instanceId === instanceId);
         return account ? accountBattery.limitsOf(account, accounts) : undefined;
