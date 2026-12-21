@@ -725,9 +725,7 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
 - Tool schemas sent to Grok keep only regular expressions every JSON-schema reader takes: a bare `[` inside a
   character class is escaped, and a `pattern` (or `patternProperties` key) with lookaround, backreferences or named
   groups is left out. The home still checks every tool call against the original schema.
-- `GET /v1/ai/models` (a key or a chat grant) answers whether the Workers AI model is still in Cloudflare's catalog and
-  its planned retirement date, if any: `{"workers":{"model":"…","listed":true,"retiresOn":null},"grok":true}`. Homes
-  ask once a day and write a warning to their log when the model is gone or has a date.
+- `GET /v1/ai/models` (a key or a chat grant) answers whether the configured Workers AI models (the standing chat model, selectable chat choices, typing, speech, transcription and decisions) are still in Cloudflare's catalog and their planned retirement dates, if any: `{"workers":{"model":"…","listed":true,"retiresOn":null},"models":[…],"grok":true}`. Homes ask once a day and write a warning to their log when any model is gone or has a date.
 - Asking for a `grok…` model sends a home or plan key to Grok first, from its own allowance of 200,000 Grok tokens a day
   (20,000,000 for all keys). When that is used up, the request goes to the Workers AI model. A free trial key's Grok pick goes to the Workers AI model;
   it reaches Grok only when the Workers AI model does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
@@ -770,8 +768,9 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   (1,000 when unset; `0` or anything that is not a whole number turns ElevenLabs off), and `ELEVENLABS_CHARS_PER_DAY`
   stays one daily budget for all plan keys together on top of that. Both are reserved before each call and given back
   when ElevenLabs fails. When either is used up, or ElevenLabs answers anything but audio, the speech comes from
-  Aura-2; the voice list shows the ElevenLabs labels only to plan keys. The defaults (`off`, `0`, `1000`) keep everyone
-  on Aura-2. The ElevenLabs credit is a one-time balance, so its own quota stays the hard cap.
+  Aura-2; the voice list shows the ElevenLabs labels only to plan and owner keys. `wrangler.jsonc` runs `secret` mode
+  with a 100,000-character daily deployment cap (`$5/day`) and `1,000` characters per plan key (`$0.05/day`), while
+  free trial and free home keys stay on Aura-2. The ElevenLabs credit is a one-time balance, so its own quota stays the hard cap.
 - Spoken audio is kept in the edge Cache API for 30 days, keyed by the SHA-256 of engine, voice, format and text, because
   the AI Gateway does not cache audio. A repeat is served from the cache with no model call and no ElevenLabs
   characters; it still counts against the key's own daily characters. Responses say which engine spoke in
@@ -847,7 +846,7 @@ Who gets one:
 | `DELETE /v1/trial` | `{ ended: true }`. Deletes the trial's computers and ends it now. Its network stays used until the window ends. |
 | `POST /v1/trials/start`, no key | Body `{ "claim": "<64 hex>", "turnstile": "<token>" }`. Starts a trial for an app that ran the Turnstile check itself, with the same checks as the page: the token must pass siteverify for this hostname, the action `trial` and this claim. 201 with `{ trial, included }`, 200 when that claim already has one, 403 `check_needed` without a token (the app then opens `/trial` instead), 403 `check_failed`, 429 when the network or the day is used up or the rate limiter is down, 502 when siteverify cannot be reached. |
 | `POST /v1/trials/grant`, owner's key | Body `{ "claim": "<64 hex>" }`, the claim from a trial link. Starts that trial without the browser check and without using a network's trial or the day's count, for gifting a trial or testing the whole flow. 201 with `{ trial }`, 200 when that claim already has one, 403 `owner_only` for a trial key. |
-| `POST /v1/complete`, a trial or plan key | Typing suggestions. Body `{ prefix, dog?, messages?: [{ role: "person" \| "dog", text }], phrasing?: string[] }`: the text typed so far, the dog's name, at most 6 recent messages (400 characters each) and at most 3 of the person's own phrases. It answers `{ completion, model }`, where `completion` is the next few words (empty when the model has nothing to add). It runs `TYPING_AI_MODEL` (default `@cf/meta/llama-3.2-3b-instruct`) on Workers AI through the AI Gateway with 20 output tokens and temperature 0.2, logs and stores no text, and counts one `completions` use per call against `COMPLETIONS_PER_DAY` (4,000) per installation. 401 without a live key, 403 with an `Origin`, 413 over 16 KB, 422 for a bad body, 429 over the day's allowance, 502 when the model does not answer, 503 without the `AI` binding. |
+| `POST /v1/complete`, a trial or plan key | Typing suggestions. Body `{ prefix, dog?, messages?: [{ role: "person" \| "dog", text }], phrasing?: string[] }`: the text typed so far, the dog's name, at most 6 recent messages (400 characters each) and at most 3 of the person's own phrases. It answers `{ completion, model }`, where `completion` is the next few words (empty when the model has nothing to add). It runs `TYPING_AI_MODEL` (default `@cf/ibm-granite/granite-4.0-h-micro`) on Workers AI through the AI Gateway with 20 output tokens and temperature 0.2, logs and stores no text, and counts one `completions` use per call against `COMPLETIONS_PER_DAY` (4,000) per installation. 401 without a live key, 403 with an `Origin`, 413 over 16 KB, 422 for a bad body, 429 over the day's allowance, 502 when the model does not answer, 503 without the `AI` binding. |
 | `GET /trial?claim=` | The page with the check (HTML). |
 | `POST /trial` | The form. It answers with a page: 200 when the trial started, else 400, 403, 413, 415, 429 (the network had a trial, or the day's trials are taken), 502 (siteverify could not be reached) or 503 (trials are off). |
 

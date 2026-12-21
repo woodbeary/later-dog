@@ -155,7 +155,7 @@ export function toolDecisionFrom(body: unknown): { ok: true; decision: Decision 
   if (!images.ok) return images;
   if (byteLength(body) > DECIDE_MAX_IMAGE_BODY_BYTES) return tooLarge("The question and its images are too large. Send smaller images.");
   const model = typeof body.model === "string" && (TOOL_MODELS as readonly string[]).includes(body.model) ? (body.model as DecideModel) : DECIDE_DEFAULT_SELECTOR;
-  if (body.model !== undefined && model !== body.model) return refuse("model must be clef or clef-flash.");
+  if (body.model !== undefined && model !== body.model) return refuse("model must be clef, clef-flash or clef-2.");
   const entries = Object.entries(body.questions);
   if (entries.length < 1 || entries.length > DECIDE_TOOL_MAX_QUESTIONS) return refuse(`Ask one to ${DECIDE_TOOL_MAX_QUESTIONS} questions at a time.`);
   const questions: Record<string, ToolQuestion> = {};

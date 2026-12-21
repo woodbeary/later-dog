@@ -346,7 +346,9 @@ describe("later.dog Cloud from the app", () => {
     expect(await cancelPlan(options)).toMatchObject({ state: "active", plan: { status: "canceled" } });
   });
 
-  it("makes a fresh key to buy with after the free trial has ended", async () => {
+  it("makes a fresh key to buy with after the free trial has ended without resetting the ended trial or flipping to a free-trial check", async () => {
+    service.offer = { offered: true, minutes: 30, days: 7, planOffered: true };
+    expect(await trialStatus(options)).toEqual({ state: "offered", minutes: 30, days: 7, planOffered: true });
     const started = await startTrial(options);
     service.claim(started.state === "pending" ? started.url : "");
     await trialStatus(options);
@@ -356,7 +358,26 @@ describe("later.dog Cloud from the app", () => {
     expect(await startPlan(options)).toEqual({ state: "checkout", url: "https://square.link/u/fixture" });
     expect(savedKey()).not.toBe(before);
     expect(mode(keyFile())).toBe(0o600);
-    expect(saved()).toEqual({ api: API });
+    expect(saved()).toEqual({ api: API, confirmed: true, ended: true, planCheckout: true });
+    expect(await trialStatus(options)).toEqual({ state: "ended", planOffered: true });
+    expect(await rejection(startTrial(options))).toMatchObject({ status: 409, message: "This installation has used its free trial" });
+
+    service.paid.set(sha256(savedKey()), "active");
+    expect(await trialStatus(options)).toEqual({ state: "active", minutes: 2400, minutesLeft: 2340, expiresAt: EXPIRES, plan: { status: "active", periodEnd: EXPIRES } });
+    expect(saved()).toEqual({ api: API, confirmed: true });
+  });
+
+  it("offers and starts a paid plan directly before any free trial, without turning into a pending free trial while checkout is open", async () => {
+    service.offer = { offered: true, minutes: 30, days: 7, planOffered: true };
+    expect(await trialStatus(options)).toEqual({ state: "offered", minutes: 30, days: 7, planOffered: true });
+    expect(await startPlan(options)).toEqual({ state: "checkout", url: "https://square.link/u/fixture" });
+    const key = savedKey();
+    expect(saved()).toEqual({ api: API, planCheckout: true });
+    expect(await trialStatus(options)).toEqual({ state: "offered", minutes: 30, days: 7, planOffered: true });
+
+    service.paid.set(sha256(key), "active");
+    expect(await trialStatus(options)).toEqual({ state: "active", minutes: 2400, minutesLeft: 2340, expiresAt: EXPIRES, plan: { status: "active", periodEnd: EXPIRES } });
+    expect(saved()).toEqual({ api: API, confirmed: true });
   });
 });
 

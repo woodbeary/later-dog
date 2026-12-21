@@ -134,6 +134,12 @@ describe("the included usage routes", () => {
     });
     expect(calls.map((sent) => sent.url)).toEqual([`${API}/usage/owner?days=30`]);
 
+    const withPlans = { ...REPORT, plans: { active: 2, canceled: 1, pending: 0, ended: 1, mrrCents: 2000 } };
+    reply = () => answer(200, withPlans);
+    const nextReport = await call("GET", "/api/owner-usage?days=7");
+    expect(nextReport.status).toBe(200);
+    expect(nextReport.body.report).toMatchObject({ plans: withPlans.plans });
+
     reply = () => answer(404, { error: { code: "not_found", message: "Not found." } });
     expect(await call("GET", "/api/owner-usage?days=14")).toMatchObject({ status: 200, body: { report: null } });
     reply = () => answer(401, { error: { code: "unauthorized", message: "This free trial has ended or has not started yet." } });

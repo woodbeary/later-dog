@@ -10,7 +10,7 @@ export const DEFAULT_TRIAL_API = `${COMPUTERS_SERVICE_ORIGIN}/v1`;
 
 export type TrialStatus =
   | { state: "none" }
-  | { state: "offered"; minutes: number; days: number; ai?: true }
+  | { state: "offered"; minutes: number; days: number; planOffered?: true; ai?: true }
   | { state: "pending"; url: string }
   | { state: "active"; minutes: number; minutesLeft: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true }
   | { state: "used_up"; minutes: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true }
@@ -20,7 +20,7 @@ export interface TrialOptions { otherComputers: () => boolean; cloudHome?: boole
 
 const OFFER_TIMEOUT_MS = 15_000;
 const MAX_OFFER_BYTES = 64 * 1024;
-const offerBody = z.object({ offered: z.boolean(), minutes: z.number().int().min(1).max(600), days: z.number().int().min(1).max(90), included: z.array(z.string().max(32)).max(16).optional() });
+const offerBody = z.object({ offered: z.boolean(), minutes: z.number().int().min(1).max(600), days: z.number().int().min(1).max(90), included: z.array(z.string().max(32)).max(16).optional(), planOffered: z.literal(true).optional() });
 
 const refused = (message: string) => Object.assign(new Error(message), { status: 409 });
 const HOME_KEY = "This computer is part of your later.dog Cloud.";
@@ -106,24 +106,33 @@ async function offer(options: TrialOptions): Promise<TrialStatus> {
     if (!response.ok) { await response.body?.cancel().catch(() => {}); return { state: "none" }; }
     const body = offerBody.safeParse(JSON.parse((await readCapped(response, MAX_OFFER_BYTES, () => new Error("too large"))).toString("utf8")));
     if (!body.success || !body.data.offered) return { state: "none" };
+    planOpenCache = { api, at: Date.now(), open: body.data.planOffered === true };
     const ai = body.data.included?.includes("ai") === true;
-    return { state: "offered", minutes: body.data.minutes, days: body.data.days, ...(ai ? { ai: true as const } : {}) };
+    return {
+      state: "offered",
+      minutes: body.data.minutes,
+      days: body.data.days,
+      ...(body.data.planOffered ? { planOffered: true as const } : {}),
+      ...(ai ? { ai: true as const } : {}),
+    };
   } catch { return { state: "none" }; }
 }
 
 async function current(options: TrialOptions): Promise<TrialStatus> {
   const saved = savedTrial();
   if (!saved) return offer(options);
-  const key = saved.ended ? null : readKey();
+  const key = !saved.ended || saved.planCheckout ? readKey() : null;
   if (key) {
     const trial = await client(saved, options).trial();
     if (trial) {
+      if (trial.planOffered !== undefined) planOpenCache = { api: saved.api, at: Date.now(), open: trial.planOffered === true };
       const included = trial.included;
-      if (!saved.confirmed || JSON.stringify(saved.included ?? null) !== JSON.stringify(included ?? null)) {
+      if (!saved.confirmed || saved.ended || saved.planCheckout || JSON.stringify(saved.included ?? null) !== JSON.stringify(included ?? null)) {
         save({ api: saved.api, confirmed: true, ...(included ? { included } : {}) });
       }
       return view(trial);
     }
+    if (saved.planCheckout) return saved.ended ? finished(options) : offer(options);
     if (!saved.confirmed) return { state: "pending", url: trialPage(saved.api, key) };
   }
   if (!saved.confirmed) { forget(); return offer(options); }
@@ -145,7 +154,10 @@ export function startTrial(options: TrialOptions): Promise<TrialStatus> {
     const saved = savedTrial();
     if (saved?.confirmed) throw refused(saved.ended ? "This installation has used its free trial" : "The free trial has already started");
     const pending = saved ? readKey() : null;
-    if (saved && pending) return { state: "pending", url: trialPage(saved.api, pending) };
+    if (saved && pending) {
+      if (saved.planCheckout) save({ api: saved.api });
+      return { state: "pending", url: trialPage(saved.api, pending) };
+    }
     if (options.otherComputers()) throw refused("Cloud computers are already set up here");
     const api = trialApi();
     if (!api) throw refused("Free trials are not offered by this version of later.dog");
@@ -206,15 +218,19 @@ export type PlanCheckout = { state: "checkout"; url: string } | TrialStatus;
 export function startPlan(options: TrialOptions): Promise<PlanCheckout> {
   return serial(async () => {
     if (options.cloudHome) throw refused(HOME_KEY);
-    const api = savedTrial()?.api ?? trialApi();
+    const prior = savedTrial();
+    const api = prior?.api ?? trialApi();
     if (!api) throw refused("later.dog Cloud is not offered by this version of later.dog");
     let key = readKey();
     if (!key) {
       key = `ldt_${randomBytes(32).toString("base64url")}`;
       writeFileAtomic(trialKeyFile(), `${key}\n`, { mode: 0o600 });
-      save({ api });
+      save({ api, planCheckout: true, ...(prior?.ended ? { confirmed: true, ended: true } : {}) });
+    } else if (!prior || !prior.confirmed || prior.ended) {
+      save({ api, planCheckout: true, ...(prior?.ended ? { confirmed: true, ended: true } : {}) });
     }
     const checkout = await client({ api }, options).planCheckout();
+    planOpenCache = { api, at: Date.now(), open: true };
     if ("url" in checkout) return { state: "checkout", url: checkout.url };
     return current(options);
   });

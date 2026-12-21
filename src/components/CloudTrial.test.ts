@@ -179,4 +179,31 @@ describe("the free trial row", () => {
     expect(trialSubtitle({ state: "none" })).toBe("");
     expect(trialSubtitle({ state: "ended" })).toBe("");
   });
+
+  it("offers the $10/month plan right away whenever planOffered is true, and polls until checkout finishes", async () => {
+    let paid = false;
+    fixture.serve = (method) => {
+      if (method === "PLAN POST") return { state: "checkout", url: "https://square.link/u/checkout" };
+      return paid
+        ? { state: "active", minutes: 2400, minutesLeft: 2400, expiresAt: "2026-11-17T12:00:00.000Z", planOffered: true, plan: { status: "active", periodEnd: "2026-11-17T12:00:00.000Z" } }
+        : { state: "active", minutes: 30, minutesLeft: 25, expiresAt: "2026-10-17T12:00:00.000Z", planOffered: true };
+    };
+    await mount();
+    expect(button("Keep going for $10/month")).not.toBeNull();
+    await click("Keep going for $10/month");
+    expect(fixture.open).toHaveBeenCalledExactlyOnceWith("https://square.link/u/checkout");
+    expect(text()).toContain("Finish checking out in your browser");
+
+    paid = true;
+    await wait(4_000);
+    expect(text()).toContain("40 hours left this month");
+    expect(button("Cancel plan")).not.toBeNull();
+  });
+
+  it("offers the $10/month plan alongside Start free trial before any trial has started", async () => {
+    fixture.serve = () => ({ ...offered, planOffered: true });
+    await mount();
+    expect(button("Start free trial")).not.toBeNull();
+    expect(button("Keep going for $10/month")).not.toBeNull();
+  });
 });

@@ -5,8 +5,15 @@ export const MODEL_WATCH_FIRST_MS = 10 * 60 * 1000;
 const MODEL_WATCH_TIMEOUT_MS = 20_000;
 const MOVE = "free chat goes to Grok until TRIAL_AI_WORKERS_MODEL in deploy/laterdog/computers names a current model";
 
+export interface ModelEntryStatus {
+  model?: unknown;
+  listed?: unknown;
+  retiresOn?: unknown;
+}
+
 export interface ModelStatus {
-  workers?: { model?: unknown; listed?: unknown; retiresOn?: unknown };
+  workers?: ModelEntryStatus;
+  models?: ModelEntryStatus[];
   grok?: unknown;
 }
 
@@ -22,6 +29,12 @@ export function modelWarnings(status: ModelStatus): string[] {
   const warnings: string[] = [];
   if (workers.listed === false) warnings.push(`[included-ai] WARNING: ${model} is no longer in Cloudflare's Workers AI catalog; ${MOVE}.`);
   else if (typeof workers.retiresOn === "string" && workers.retiresOn) warnings.push(`[included-ai] WARNING: Cloudflare retires ${model} on ${workers.retiresOn}; move TRIAL_AI_WORKERS_MODEL in deploy/laterdog/computers to a current model before then.`);
+  for (const entry of Array.isArray(status.models) ? status.models : []) {
+    const id = typeof entry?.model === "string" ? entry.model : "";
+    if (!id || id === model) continue;
+    if (entry.listed === false) warnings.push(`[included-ai] WARNING: ${id} is no longer in Cloudflare's Workers AI catalog; update deploy/laterdog/computers to a current model.`);
+    else if (typeof entry.retiresOn === "string" && entry.retiresOn) warnings.push(`[included-ai] WARNING: Cloudflare retires ${id} on ${entry.retiresOn}; update deploy/laterdog/computers to a current model before then.`);
+  }
   if (status.grok === false) warnings.push("[included-ai] WARNING: the free models have no Grok fallback (no XAI_API_KEY on the computers Worker).");
   return warnings;
 }

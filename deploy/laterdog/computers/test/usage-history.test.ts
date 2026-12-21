@@ -12,7 +12,7 @@ import { allowanceTokens, boxSpend, machineSpend, callSpend, chatSpend, dictatio
 import { OWNER_BOX } from "../src/box-sleep";
 import { trialListing } from "../src/trial";
 import { INCLUDED_VOICES, VOICE_MODEL, includedVoices } from "../src/voice";
-import { ORIGIN, T0, apiRequest, body, siteverify, startTrial, trialKey, viaGateway, world } from "./fakes";
+import { ORIGIN, T0, apiRequest, body, givePlan, siteverify, startTrial, trialKey, viaGateway, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -137,6 +137,12 @@ describe("what each call is estimated to cost", () => {
     expect(allowanceTokens("grok", { total: 45_000, output: 200, cached: 44_000 })).toBe(12_000);
     expect(allowanceTokens("workers", { total: 45_000, output: 200, cached: 0 })).toBe(45_000);
     expect(allowanceTokens("workers", { total: 1_000, output: 900, cached: 5_000 })).toBe(902);
+    expect(chatSpend("workers", { total: 1_000_000, output: 100_000, cached: 800_000 }, "@cf/zai-org/glm-5.3")).toMatchObject({ provider: "cloudflare", micros: 788_000 });
+    expect(allowanceTokens("workers", { total: 45_000, output: 200, cached: 44_000 }, "@cf/zai-org/glm-5.3")).toBe(9_171);
+    expect(chatSpend("workers", { total: 1_000_000, output: 100_000, cached: 800_000 }, "@cf/openai/gpt-oss-120b")).toMatchObject({ provider: "cloudflare", micros: 390_000 });
+    expect(allowanceTokens("workers", { total: 45_000, output: 200, cached: 44_000 }, "@cf/openai/gpt-oss-120b")).toBe(45_000);
+    expect(chatSpend("workers", { total: 1_000_000, output: 100_000, cached: 800_000 }, "@cf/qwen/qwen3.8-27b")).toMatchObject({ provider: "cloudflare", micros: 405_000 });
+    expect(allowanceTokens("workers", { total: 45_000, output: 200, cached: 44_000 }, "@cf/qwen/qwen3.8-27b")).toBe(5_889);
   });
 
   it("prices typing suggestions and decisions per call, and takes only well-formed spend", () => {
@@ -269,6 +275,21 @@ describe("estimated spend", () => {
     run.mockImplementation(async () => kimiAnswer as never);
     expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: chat }))).status).toBe(200);
     expect(spend()).toEqual([expect.objectContaining({ service: "chat", units: reserved + 42, micros: Math.round(reserved * 0.3) + 14 })]);
+  });
+
+  it("prices selectable Workers AI chat models at their own rates and cached allowance ratios", async () => {
+    const { w, run, spend, used, guest } = await service();
+    expect((await startTrial(w, GUEST)).status).toBe(200);
+    run.mockImplementation(async () => ({
+      id: "glm1",
+      object: "chat.completion",
+      model: "@cf/zai-org/glm-5.3",
+      choices: [{ index: 0, message: { role: "assistant", content: "Done" } }],
+      usage: { prompt_tokens: 44_800, completion_tokens: 200, total_tokens: 45_000, prompt_tokens_details: { cached_tokens: 44_000 } },
+    }) as never);
+    expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: { ...chat, model: "glm-5.3" } }))).status).toBe(200);
+    expect(spend()).toEqual([expect.objectContaining({ service: "chat", provider: "cloudflare", units: 45_000, micros: 13_440 })]);
+    expect(used(guest, "ai_tokens")).toBe(9_171);
   });
 });
 
@@ -458,6 +479,22 @@ describe("the owner's report", () => {
       expect((await put(bad)).status, JSON.stringify(bad)).toBe(422);
     }
     expect((await body(await put([]))).grants).toEqual([]);
+  });
+
+  it("summarizes paid, canceled, pending and ended subscriptions with monthly recurring revenue", async () => {
+    const { w, registry } = await service({ PLAN_PRICE_CENTS: "1000" });
+    const activeOne = trialKey("a");
+    const activeTwo = trialKey("b");
+    const canceled = trialKey("c");
+    const pending = trialKey("d");
+    const expired = trialKey("e");
+    await givePlan(w, activeOne, "active", T0 + 30 * DAY);
+    await givePlan(w, activeTwo, "active", T0 + 20 * DAY);
+    await givePlan(w, canceled, "canceled", T0 + 10 * DAY);
+    await givePlan(w, expired, "canceled", T0 - 5 * DAY);
+    registry.planPending({ keySha256: await sha256Hex(pending), ref: "0".repeat(32), linkId: "l", orderId: "o" });
+    const report = await body(await w.fetch(apiRequest("GET", "/v1/usage/owner?days=7", OWNER)));
+    expect(report.plans).toEqual({ active: 2, canceled: 1, pending: 1, ended: 1, mrrCents: 2000 });
   });
 });
 
