@@ -85,6 +85,9 @@ describe("tasks", () => {
     store.titleTaskFromFirstMessage(bot.id, "something else entirely");
     expect(store.activeTask(bot.id)!.title).toBe("Audit the payroll spreadsheet");
     expect(titleFromMessage("x".repeat(80))).toHaveLength(48);
+    expect(titleFromMessage("What is inside this zip? List every file with its size, please")).toBe("What is inside this zip? List every file with…");
+    expect(titleFromMessage("Book the flights to Lisbon for the whole team xx and the hotel")).toBe("Book the flights to Lisbon for the whole team…");
+    expect(titleFromMessage(`Read ${"a".repeat(80)}`)).toHaveLength(48);
   });
 
   it("returns the task it named, so a caller knows which title it may replace", async () => {

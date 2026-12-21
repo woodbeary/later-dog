@@ -54,6 +54,7 @@ import { TalkLine } from "./TalkLine";
 import { foldTeams } from "@/lib/team-block";
 import { foldTalk } from "@/lib/talk-runs";
 import { ExchangeViewHost } from "./ExchangeViewHost";
+import { CHAT_COLUMN } from "@/lib/chat-column";
 import { foldExchanges, expandedExchange, quietTranscriptItemShown, shownToPerson } from "@/lib/quiet-lines";
 import { RecoveredLine } from "./RecoveredLine";
 import { freshenDogName } from "@/lib/dog-refs";
@@ -1220,7 +1221,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
       >
         <div
           ref={transcriptRef}
-          className="glass-scroller-content mx-auto flex w-full max-w-[672px] flex-col gap-3 px-5"
+          className={cn("glass-scroller-content flex flex-col gap-3 px-5", CHAT_COLUMN)}
           style={{ paddingBottom: composerDock.pad }}
           role="log"
           aria-live="off"
@@ -1322,7 +1323,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
       ))}
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2]">
-      <div data-composer-column className="mx-auto w-full max-w-[672px]">
+      <div data-composer-column className={CHAT_COLUMN}>
       <LiveCallBar bot={bot} />
       {!takeoverOpen && <NeedsYouRow botId={bot.id} name={bot.name} />}
       <PaneErrorLine panes={[chatPane(bot.threadId)]} look="tray" />

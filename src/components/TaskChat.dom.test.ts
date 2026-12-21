@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeExchange, openExchange } from "@/lib/exchange-view";
 import { setLocale } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import type { TaskView } from "@/state/task-view";
@@ -86,5 +87,17 @@ describe("an open task", () => {
     expect(host.textContent).toContain("Couldn't open this task.");
     act(() => button("Try again")!.click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openTask", botId: "olive", threadId: "flights" });
+  });
+});
+
+describe("the dogs' chat opened from a task", () => {
+  it("covers the task bar, so only its own title and Close chat stay", () => {
+    show(view());
+    expect(host.querySelector("[data-task-bar]")).not.toBeNull();
+    act(() => openExchange("dogs"));
+    expect(host.querySelector("[data-task-bar]")).toBeNull();
+    expect(host.querySelector("[data-chat-thread]")).not.toBeNull();
+    act(() => closeExchange());
+    expect(host.querySelector("[data-task-bar]")).not.toBeNull();
   });
 });

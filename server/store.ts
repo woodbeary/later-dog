@@ -280,7 +280,9 @@ export function threadTitleFrom(title?: string): string {
 
 export function titleFromMessage(text: string): string {
   const line = text.trim().split("\n")[0]!.trim();
-  return line.length > 48 ? `${line.slice(0, 47)}…` : line || UNTITLED_TASK;
+  if (line.length <= 48) return line || UNTITLED_TASK;
+  const lastWordEnd = line.lastIndexOf(" ", 47);
+  return `${line.slice(0, lastWordEnd >= 24 ? lastWordEnd : 47).trimEnd()}…`;
 }
 
 export function titleFromLlm(raw: string): string | null {

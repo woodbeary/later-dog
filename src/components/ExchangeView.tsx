@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { dogIn, sameItems, useStoreSelector } from "@/state/store-selectors";
 import { activeLocale, t } from "@/lib/i18n";
 import { closeExchange } from "@/lib/exchange-view";
+import { CHAT_COLUMN } from "@/lib/chat-column";
+import { cn } from "@/lib/cn";
 import { BotAvatar } from "./Avatar";
 import { Transcript } from "./RoomTranscript";
 
@@ -45,8 +47,8 @@ export default function ExchangeView({ groupId }: { groupId: string }) {
           ))}
         </div>
       </header>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
-        <div className="flex w-full flex-col gap-3" role="log" aria-label={group.name}>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pb-4">
+        <div className={cn("flex flex-col gap-3 px-5", CHAT_COLUMN)} role="log" aria-label={group.name}>
           {group.messages.length === 0 ? (
             <p className="py-10 text-center text-[13px] text-ink-secondary">{t("chat.exchange.empty")}</p>
           ) : (

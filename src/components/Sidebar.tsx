@@ -250,6 +250,14 @@ function StackedDogs({ members, density, busyBotId }: { members: Bot[]; density:
   );
 }
 
+function sidebarRowClass(iconOnly: boolean, selected: boolean): string {
+  return cn(
+    "flex w-full items-center rounded-row text-left outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+    iconOnly ? "justify-center px-1 py-1.5" : "min-h-[52px] gap-3 px-2.5 py-2",
+    selected ? "bg-card" : "hover:bg-card",
+  );
+}
+
 export function GroupListItem({
   group,
   density,
@@ -291,11 +299,7 @@ export function GroupListItem({
         const rect = e.currentTarget.getBoundingClientRect();
         onMenu({ groupId: group.id, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
       }}
-      className={cn(
-        "relative flex w-full items-center rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-        density === "icons" ? "justify-center px-1 py-1.5" : "gap-3 py-2 pl-2 pr-2",
-        selected ? "bg-raised/70" : "hover:bg-raised/40",
-      )}
+      className={cn("relative", sidebarRowClass(density === "icons", selected))}
       title={density === "icons" ? group.name : undefined}
       aria-label={density === "icons" ? `${group.name}${group.unread ? ` · ${t("task.unread")}` : ""}` : undefined}
     >
@@ -305,11 +309,11 @@ export function GroupListItem({
       </span>
       <div className={cn("min-w-0 flex-1", density === "icons" && "hidden")}>
         <div className="flex items-baseline justify-between gap-2">
-          <span className="truncate text-[14px] font-semibold text-ink">{group.name}</span>
+          <span className="truncate text-[14px] leading-5 font-medium text-ink">{group.name}</span>
           {selected && last && <span className="shrink-0 text-[10px] text-ink-secondary">{formatTime(last.at)}</span>}
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] text-ink-secondary">{groupPreview(group, dogs, instances, showToolCalls)}</span>
+          <span className="truncate text-[13px] leading-[17px] text-ink-secondary">{groupPreview(group, dogs, instances, showToolCalls)}</span>
           <StatusDot kind={group.unread ? "unread" : null} />
         </div>
       </div>
@@ -947,13 +951,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const avatarSize = iconOnly ? 44 : 32;
   const visible = useVisibleMessages(bot);
   const title = bot.title.trim();
-  const rowClass = cn(
-    "flex w-full items-center rounded-row text-left outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-    iconOnly
-      ? "justify-center px-1 py-1.5"
-      : "min-h-[52px] gap-3 px-2.5 py-2",
-    selected ? "bg-card" : "hover:bg-card",
-  );
+  const rowClass = sidebarRowClass(iconOnly, selected);
   const facts = useSteadyFacts(dogRowFacts(bot, pendingQueued));
   const { working, unread } = facts;
   const look = useBotLook({ ...bot, messages: visible });
