@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BaseSequencer, type TestSequencerConstructor, type TestSpecification, type Vitest } from "vitest/node";
 import viteConfig from "../../vite.config.ts";
-import { DurationSequencer, SHARD_WEIGHTS_FILE, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
+import { DurationSequencer, SHARD_WEIGHTS_FILE, loadShardWeights, planShards, sortKeysByDuration, weightKey } from "./duration-sequencer.ts";
 import { buildWeights, gateReportFiles, parseGateReports, parseVitestLog, repoPath } from "./update-shard-weights.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -92,6 +92,13 @@ describe("vitest shard balance", () => {
     const elsewhere = FILES.map((file) => ({ moduleId: path.join(ROOT, "..", "elsewhere", file) }) as TestSpecification);
     await new DurationSequencer(context(1, 4, (line) => lines.push(line))).shard(elsewhere);
     expect(lines[1]).toMatch(/^::warning title=duration-sequencer::Only 0 of \d+ weighted test files were found/);
+  });
+
+  it("sorts heaviest files first so parallel workers never leave a long file at the tail", async () => {
+    const sample = ["scripts/testing/duration-sequencer.test.ts", "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts"];
+    const ordered = (await new DurationSequencer(context(1, 4)).sort(specs(sample))).map((spec) => keyOf(spec));
+    expect(ordered).toEqual(["server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts", "scripts/testing/duration-sequencer.test.ts"]);
+    expect(sortKeysByDuration(["a.test.ts", "b.e2e.test.ts", "c.test.ts"], { "b.e2e.test.ts": 40, "c.test.ts": 10 })).toEqual([1, 2, 0]);
   });
 });
 

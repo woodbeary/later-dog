@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createArchiver, serveArchive } from "../runtime/archive.mjs";
 import {
-  CALM_SWEEP, FIRST_SWEEP_MS, FULL_SWEEP, LEAST_IDLE_MS, LEAST_PASS_BYTES, SWEEP_CHECK_MS, archiveMoveSteps, archiveScanThenSweep, archiveSweep,
+  CALM_SWEEP, FIRST_SWEEP_MS, FULL_SWEEP, LEAST_ARCHIVE_SWEEP_MS, LEAST_IDLE_MS, LEAST_PASS_BYTES, SWEEP_CHECK_MS,
+  archiveFirstSweepMs, archiveMoveSteps, archiveScanThenSweep, archiveSweep, archiveSweepCheckMs,
   roomFor, roomToRestore, startArchiveSweeps,
 } from "../../../../server/laterdog/archive-pressure.ts";
 import { planFor } from "../../../../server/laterdog/budget-upkeep.ts";
@@ -435,6 +436,17 @@ it("paces calm sweeps a minute after start and every five minutes, and leaves a 
   const before = scans.length;
   await vi.advanceTimersByTimeAsync(10 * MINUTE);
   expect(scans).toHaveLength(before);
+});
+
+it("keeps production archive sweep defaults unless explicitly overridden for isolated tests", () => {
+  expect(archiveFirstSweepMs({})).toBe(FIRST_SWEEP_MS);
+  expect(archiveSweepCheckMs({})).toBe(SWEEP_CHECK_MS);
+  expect(archiveFirstSweepMs({ LATERDOG_ARCHIVE_SWEEP_FIRST_MS: "200" })).toBe(200);
+  expect(archiveSweepCheckMs({ LATERDOG_ARCHIVE_SWEEP_CHECK_MS: "100" })).toBe(100);
+  expect(archiveFirstSweepMs({ LATERDOG_ARCHIVE_SWEEP_FIRST_MS: "5" })).toBe(LEAST_ARCHIVE_SWEEP_MS);
+  expect(archiveSweepCheckMs({ LATERDOG_ARCHIVE_SWEEP_CHECK_MS: "5" })).toBe(LEAST_ARCHIVE_SWEEP_MS);
+  expect(archiveFirstSweepMs({ LATERDOG_ARCHIVE_SWEEP_FIRST_MS: "0" })).toBe(FIRST_SWEEP_MS);
+  expect(archiveSweepCheckMs({ LATERDOG_ARCHIVE_SWEEP_CHECK_MS: "soon" })).toBe(SWEEP_CHECK_MS);
 });
 
 it("never overlaps calm sweeps, survives a failing one, and stays out of the way while the home is full", async () => {

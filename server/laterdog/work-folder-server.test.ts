@@ -70,6 +70,7 @@ it("keeps missing known chat folders through the production background sweep and
         LATERDOG_CLOUD_ROLE: "home", LATERDOG_CLOUD_MACHINE_ID: "archive-verification-home",
         LATERDOG_CLOUD_ADMIN_URL: "https://cloud.example.test", LATERDOG_PUBLIC_URL: `https://${host}`,
         LATERDOG_CLOUD_ARCHIVE_URL: service!.url,
+        LATERDOG_ARCHIVE_SWEEP_FIRST_MS: "200", LATERDOG_ARCHIVE_SWEEP_CHECK_MS: "100",
       } : {}),
     }, stdio: ["ignore", fd, fd, "pipe"] });
     (child.stdio[3] as NodeJS.WritableStream).end(JSON.stringify(asCloud ? { LATERDOG_CLOUD_BOOTSTRAP_SECRET: secret, LATERDOG_CLOUD_ARCHIVE_TOKEN: token } : {}));

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import * as boat from "./boat.ts";
-import { CLOUD_COMPUTER_BOOT_MS, cloudComputerStartBudgetMs } from "./laterdog/cloud-start.ts";
+import { CLOUD_COMPUTER_BOOT_MS, cloudComputerSettingsWakeBudgetMs, cloudComputerStartBudgetMs } from "./laterdog/cloud-start.ts";
 import { REFUSED_START_SPACING_MS, REFUSED_START_TRIES, START_REFUSED_CODE, bootFailure, createStartWatch, didNotStart } from "./laterdog/computer-start.ts";
 import type { BoatIdentityInspection, ManagedBoatInventory, ManagedBoatInventoryInstance, ManagedBoatMutationClaim, ManagedBoatOwner } from "./boat.ts";
 import { DATA_DIR, loadConfig, type AppConfig } from "./config.ts";
@@ -58,6 +58,11 @@ export const ENGINE_BOOT_BUDGET_MS = CLOUD_COMPUTER_BOOT_MS + 60_000;
 const JOIN_BUDGET_MS = 90_000;
 const EXEC_BUDGET_MS = 60_000;
 export const WAKE_POLL_MS = 400;
+
+export function computerWakePollMs(env: NodeJS.ProcessEnv = process.env): number {
+  const override = Number(env.LATERDOG_COMPUTER_WAKE_POLL_MS);
+  return override > 0 ? Math.max(1, override) : WAKE_POLL_MS;
+}
 const MAX_CREATE_HOPS = 10;
 const TRIAL_STOPS = new Set(["trial_used_up", "trial_ended", "trials_off"]);
 const QUIESCE_BROWSER = [
@@ -175,7 +180,7 @@ async function waitRunning(client: ComputersClient, id: string, budgetMs: number
           }
         }
       }
-      await pause(Math.min(WAKE_POLL_MS, Math.max(0, deadline - Date.now())));
+      await pause(Math.min(computerWakePollMs(), Math.max(0, deadline - Date.now())));
     }
   } catch (error) {
     if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
@@ -320,7 +325,7 @@ export async function findBoat(cfg: AppConfig, botId: string) {
   return computersSelected() ? findOwn(ownClient(), botId) : boat.findBoat(cfg, botId);
 }
 
-export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = 60_000, watch: boat.WakeWatch = {}) {
+export async function readyBoat(cfg: AppConfig, botId: string, budgetMs = cloudComputerSettingsWakeBudgetMs(), watch: boat.WakeWatch = {}) {
   if (!computersSelected()) return boat.readyBoat(cfg, botId, budgetMs, watch);
   const client = ownClient();
   const computer = await findOwn(client, botId);

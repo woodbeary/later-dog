@@ -17,8 +17,8 @@ export const MACHINE_SHAPE = { vcpu: 4, memoryGib: 12, diskGb: 20 };
 export const PRICES = { vcpuSecond: 0.00002, memoryGibSecond: 0.0000025, diskGbSecond: 0.00000007 };
 export const PUBLIC_REPOSITORY = "https://github.com/woodbeary/later-dog.git";
 export const MERGE_IDENTITY = { name: "later.dog gate", email: "gate@later.dog" };
-export const POLL_MS = 30_000;
-export const BOOT_POLL_MS = 10_000;
+export const POLL_MS = 10_000;
+export const BOOT_POLL_MS = 5_000;
 export const QUEUE_POLL_MIN_MS = 10_000;
 export const LEASE_RENEW_MS = 45_000;
 export const PATIENCE_MS = 50_000;
@@ -124,6 +124,7 @@ export function partScript({ repository, head, main, mergedAt, names, run, part,
   const installs = [...new Set(steps.filter((step) => step.install).map((step) => `(cd ${shellQuote(step.cwd)} && ${step.install}) >> ../logs/00-install-more.log 2>&1 || { tail -20 ../logs/00-install-more.log; exit 22; }`))];
   const env = [
     `LATERDOG_GATE_LOGS="$PWD/../logs"`,
+    `NODE_COMPILE_CACHE="$work/compile-cache"`,
     ...(noBrowser ? ["LATERDOG_GATE_NO_BROWSER=1"] : [`${UI_TESTS_ON}=1`]),
     ...(unavailable.length ? [`LATERDOG_GATE_UNAVAILABLE=${shellQuote(unavailable.join(","))}`] : []),
   ];

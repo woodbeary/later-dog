@@ -202,6 +202,7 @@ describe("remote merge gate", () => {
     const common = { repository: "https://example.invalid/r.git", head: "a".repeat(40), main: "b".repeat(40), mergedAt: 1, names: ["suite 1/16", "edge"], run: "0a1b2c3d", part: 1, unavailable: [] };
     const script = partScript({ ...common, noBrowser: false });
     expect(script).toContain(`${UI_TESTS_ON}=1`);
+    expect(script).toContain('NODE_COMPILE_CACHE="$work/compile-cache"');
     expect(script).not.toContain("LATERDOG_GATE_NO_BROWSER");
     expect(script).toContain("setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- env ");
     expect(script).toMatch(/--bounding-set=-all -- env .* node scripts\/merge-gate\.mjs --only 'suite 1\/16,edge'/);
