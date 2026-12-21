@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { PACK_EXCLUDES as BOX_PACK_EXCLUDES } from "../container/box-pack.mjs";
-import { CACHE_PACK_EXCLUDES, DISPOSABLE_DIR_NAMES, HOME_CACHE_DIRS, NOISE_DIR_NAMES, PACK_EXCLUDE_PATTERNS, PROJECT_CACHE_DIRS } from "../src/box-disposable";
-import { NOISE_DIRS } from "../src/box-keeping";
+import { packExcludes } from "../container/box-pack.mjs";
+import { CACHE_PACK_EXCLUDES, DISPOSABLE_DIR_NAMES, HOME_CACHE_DIRS, NOISE_ANYWHERE, NOISE_IN_BROWSER, PACK_EXCLUDE_PATTERNS, PROJECT_CACHE_DIRS, dogPackExcludes } from "../src/box-disposable";
+import { noisePrune } from "../src/box-keeping";
 import { PYTHON_REST_PLACE_CLEAN, flushDogWorkFoldersScript } from "../src/box-place-clean";
-import { PACK_EXCLUDES as SAVE_PACK_EXCLUDES } from "../src/box-save";
 import { CACHE_PACK_EXCLUDES as SPACE_CACHE_EXCLUDES } from "../src/box-space";
 
 const childProcessModule = "node:child_process";
@@ -96,10 +95,10 @@ function runPlaceClean(place: string, locks: string, uid = 39996): number {
 
 describe("unified disposable exclusion lists", () => {
   it("keeps box-space, box-save, box-keeping and container/box-pack derived from one deduplicated source", () => {
-    expect(SAVE_PACK_EXCLUDES).toEqual(PACK_EXCLUDE_PATTERNS);
-    expect(BOX_PACK_EXCLUDES).toEqual(PACK_EXCLUDE_PATTERNS.map((pattern) => `--exclude=${pattern}`));
+    expect(dogPackExcludes("dog-a").slice(0, PACK_EXCLUDE_PATTERNS.length)).toEqual(PACK_EXCLUDE_PATTERNS);
+    expect(packExcludes("dog-a")).toEqual(dogPackExcludes("dog-a").map((pattern) => `--exclude=${pattern}`));
     expect(SPACE_CACHE_EXCLUDES).toEqual(CACHE_PACK_EXCLUDES);
-    expect(NOISE_DIRS).toEqual(NOISE_DIR_NAMES);
+    for (const name of [...NOISE_ANYWHERE, ...NOISE_IN_BROWSER]) expect(noisePrune("/home/dog/box/dog-a")).toContain(`-name '${name}'`);
     expect(new Set(PACK_EXCLUDE_PATTERNS).size).toBe(PACK_EXCLUDE_PATTERNS.length);
     expect(new Set(HOME_CACHE_DIRS).size).toBe(HOME_CACHE_DIRS.length);
     expect(new Set(PROJECT_CACHE_DIRS).size).toBe(PROJECT_CACHE_DIRS.length);

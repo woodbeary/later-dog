@@ -79,18 +79,13 @@ export const BROWSER_RECLAIM_NAMES = [
 export const PACK_TRANSIENT_EXCLUDES = [
   "home/.cache/laterdog-apt",
   "home/.cache/laterdog-apt.lock",
-  ...BROWSER_CORE_CACHE_NAMES,
-  "Singleton*",
-  "*.tmp",
   ".Xauthority",
 ];
 
 export const CACHE_PACK_EXCLUDES = [
   ...HOME_CACHE_DIRS.filter((dir) => dir !== ".cache/laterdog-apt").map((dir) => `home/${dir}`),
-  ...PROJECT_CACHE_DIRS,
+  ...PROJECT_CACHE_DIRS.filter((dir) => dir !== "target/doc"),
   ...DISPOSABLE_DIR_NAMES,
-  ...BROWSER_EXTRA_CACHE_NAMES,
-  ...BROWSER_SERVICE_WORKER_CACHE_DIRS,
 ];
 
 export const PACK_EXCLUDE_PATTERNS = [
@@ -98,14 +93,20 @@ export const PACK_EXCLUDE_PATTERNS = [
   ...CACHE_PACK_EXCLUDES,
 ];
 
-export const NOISE_DIR_NAMES = [
-  ...BROWSER_CORE_CACHE_NAMES,
-  ".cache",
-  ".npm",
-  "run",
-  "locks",
-  "_cacache",
-  ".pnpm-store",
-  ...BROWSER_EXTRA_CACHE_NAMES,
-  ...DISPOSABLE_DIR_NAMES,
+export const BROWSER_PROFILE_DIRS = ["chromium", "home/.config/chromium"];
+
+export const BROWSER_PACK_EXCLUDES = [
+  "Singleton*",
+  ...[...BROWSER_CORE_CACHE_NAMES, ...BROWSER_EXTRA_CACHE_NAMES, ...BROWSER_SERVICE_WORKER_CACHE_DIRS].flatMap((name) => [name, `*/${name}`]),
 ];
+
+export const dogPackExcludes = (dog) => [
+  ...PACK_EXCLUDE_PATTERNS,
+  ...BROWSER_PROFILE_DIRS.flatMap((root) => BROWSER_PACK_EXCLUDES.map((pattern) => `${dog}/${root}/${pattern}`)),
+];
+
+export const NOISE_ANYWHERE = [".cache", ".npm", "_cacache", ".pnpm-store", ...DISPOSABLE_DIR_NAMES];
+
+export const NOISE_IN_HIDDEN_FOLDERS = ["run", "locks"];
+
+export const NOISE_IN_BROWSER = [...BROWSER_CORE_CACHE_NAMES, ...BROWSER_EXTRA_CACHE_NAMES];

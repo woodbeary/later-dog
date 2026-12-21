@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { PACK_EXCLUDES as BOX_PROGRAM_EXCLUDES } from "../container/box-pack.mjs";
-import { PACK_COMPRESSION, PACK_EXCLUDES, PACK_LIMIT_MS, PARTS_AT_ONCE, PART_BYTES, SAVE_RUNS, beginPackScript, clearPackScript, packInParts, packProgram, packStateScript, readPack, type BoxShell, type PackBox, type PackPlaces, type PackRun } from "../src/box-save";
+import { packExcludes as boxProgramExcludes } from "../container/box-pack.mjs";
+import { dogPackExcludes } from "../src/box-disposable";
+import { PACK_COMPRESSION, PACK_LIMIT_MS, PARTS_AT_ONCE, PART_BYTES, SAVE_RUNS, beginPackScript, clearPackScript, packInParts, packProgram, packStateScript, readPack, type BoxShell, type PackBox, type PackPlaces, type PackRun } from "../src/box-save";
 import { workerStreams } from "./memory-bucket";
 
 const childProcessModule = "node:child_process";
@@ -27,8 +28,10 @@ function place(): PackPlaces & { root: string } {
   const profiles = join(root, "profiles");
   const runs = join(root, "runs");
   mkdirSync(join(profiles, "dog-a", "home", "Cache"), { recursive: true });
+  mkdirSync(join(profiles, "dog-a", "chromium", "Default", "Cache"), { recursive: true });
+  writeFileSync(join(profiles, "dog-a", "chromium", "Default", "Cache", "page"), "left out");
   writeFileSync(join(profiles, "dog-a", "home", "notes.txt"), "kept");
-  writeFileSync(join(profiles, "dog-a", "home", "Cache", "page"), "left out");
+  writeFileSync(join(profiles, "dog-a", "home", "Cache", "page"), "a person's own file");
   return { root, profiles, runs, lists: join(root, "lists") };
 }
 
@@ -101,7 +104,8 @@ describe("the computers service packing a dog's home on the box", () => {
     const listed = execFileSync("tar", ["-tzf", copy], { encoding: "utf8" });
     expect(listed).toContain("dog-a/home/notes.txt");
     expect(listed).toContain("dog-a/home/big.bin");
-    expect(listed).not.toContain("Cache");
+    expect(listed).toContain("dog-a/home/Cache/page");
+    expect(listed).not.toContain("chromium/Default/Cache/page");
     expect(readdirSync(places.runs)).toEqual([]);
   });
 
@@ -135,7 +139,7 @@ describe("the computers service packing a dog's home on the box", () => {
   });
 
   it("leaves out what the box program's own pack leaves out, including package and build caches while keeping source and installed packages", async () => {
-    expect(PACK_EXCLUDES.map((pattern) => `--exclude=${pattern}`)).toEqual(BOX_PROGRAM_EXCLUDES);
+    expect(dogPackExcludes("dog-a").map((pattern) => `--exclude=${pattern}`)).toEqual(boxProgramExcludes("dog-a"));
     const places = place();
     mkdirSync(join(places.profiles, "dog-a", "home", ".local", "share", "pnpm", "store", "v10"), { recursive: true });
     mkdirSync(join(places.profiles, "dog-a", "home", ".npm", "_cacache"), { recursive: true });

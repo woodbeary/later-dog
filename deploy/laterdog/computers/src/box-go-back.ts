@@ -1,4 +1,4 @@
-import { NOISE_DIRS, dailyKey, dailyPrefix, type RestKept, type Rested } from "./box-keeping";
+import { dailyKey, dailyPrefix, noisePrune, type RestKept, type Rested } from "./box-keeping";
 import { BOX_PROFILES } from "./box-machine";
 import { changesBeside, changesUnder, copyHome, homeFacts, type ChangesCopy } from "./box-changes";
 
@@ -41,7 +41,7 @@ export function leaveScript(dog: string, uid: number, savedAt: number, stop: boo
   if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid <= 0 || !(savedAt > 0)) return "echo 'kept unknown'";
   const home = `${BOX_PROFILES}/${dog}`;
   const away = `${BOX_PROFILES}/.leaving-${dog}`;
-  const prune = NOISE_DIRS.map((name) => `-name '${name}'`).join(" -o ");
+  const prune = noisePrune(home);
   const running = `pgrep -U ${uid} >/dev/null 2>&1`;
   return [
     "set -u",
