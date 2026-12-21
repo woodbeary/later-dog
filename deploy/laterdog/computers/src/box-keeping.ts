@@ -1,5 +1,5 @@
 import { BOX_PROFILES, PLACE_LOCKS, PLACES } from "./box-machine";
-import { NOISE_DIR_NAMES } from "./box-disposable";
+import { BROWSER_PROFILE_DIRS, NOISE_ANYWHERE, NOISE_IN_BROWSER, NOISE_IN_HIDDEN_FOLDERS } from "./box-disposable";
 import { PYTHON_REST_PLACE_CLEAN } from "./box-place-clean";
 import { profileKey } from "./box-routes";
 import { copyHome, homeFacts, removeHome } from "./box-changes";
@@ -11,7 +11,15 @@ export const HEAVY_DOG_SAVE_BYTES = 500 * 1024 * 1024;
 export const HEAVY_DOG_SAVE_EVERY_MS = 30 * 60_000;
 export const HEAVY_DOG_PROMOTE_BYTES = 1536 * 1024 * 1024;
 export const HEAVY_DOG_NOTICE_EVERY_MS = 6 * 60 * 60_000;
-export const NOISE_DIRS = NOISE_DIR_NAMES;
+const named = (names: readonly string[]): string => `\\( ${names.map((name) => `-name '${name}'`).join(" -o ")} \\)`;
+export function noisePrune(home: string): string {
+  const browser = BROWSER_PROFILE_DIRS.map((dir) => `-path '${home}/${dir}/*'`).join(" -o ");
+  return [
+    named(NOISE_ANYWHERE),
+    `\\( -path '${home}/*/.*' ${named(NOISE_IN_HIDDEN_FOLDERS)} \\)`,
+    `\\( \\( ${browser} \\) ${named(NOISE_IN_BROWSER)} \\)`,
+  ].join(" -o ");
+}
 
 export type DogSaves = Record<string, number>;
 export type DogSizes = Record<string, number>;
@@ -30,10 +38,9 @@ export function heavyDogNoticeLine(dog: string, bytes: number): string {
 export interface CopyNote { dog: string; savedAt: string; bytes: number }
 
 export function changedScript(dogs: string[], saves: DogSaves): string {
-  const prune = NOISE_DIRS.map((name) => `-name '${name}'`).join(" -o ");
   const checks = dogs.map((dog) => {
     const since = Math.floor((saves[dog] ?? 0) / 1000);
-    return `if [ -n "$(find '${BOX_PROFILES}/${dog}' -xdev \\( ${prune} \\) -prune -o -newermt @${since} -print -quit 2>/dev/null)" ]; then echo '${dog}'; fi`;
+    return `if [ -n "$(find '${BOX_PROFILES}/${dog}' -xdev \\( ${noisePrune(`${BOX_PROFILES}/${dog}`)} \\) -prune -o -newermt @${since} -print -quit 2>/dev/null)" ]; then echo '${dog}'; fi`;
   });
   return ["set -u", ...checks].join("\n");
 }
@@ -57,7 +64,7 @@ export function restScript(dog: string, uid: number, savedAt: number, paths?: { 
   const home = `${profiles}/${dog}`;
   const away = `${profiles}/.leaving-${dog}`;
   const place = `${places}/${dog}`;
-  const prune = NOISE_DIRS.map((name) => `-name '${name}'`).join(" -o ");
+  const prune = noisePrune(home);
   const cleanPlace = `python3 -I -c ${shellQuote(PYTHON_REST_PLACE_CLEAN)} '${place}' '${uid}' '${locks}'`;
   return [
     "set -u",

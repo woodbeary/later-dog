@@ -54,7 +54,7 @@ rows=[entry.split(b"\\t",2) for entry in raw if entry]
 if budget>0: rows.sort(key=lambda row:int(row[1]))
 for kind,size,path in rows:
   name=path.rsplit(b"/",1)[-1].decode("utf-8","replace")
-  if name.startswith("Singleton"): continue
+  if name.startswith("Singleton") and path.startswith((b".config/chromium/", b"chromium/")): continue
   if path.startswith(b".laterdog-engine/") and name in keeper: signins+=1; continue
   full=os.path.join(home.encode(),path)
   if kind==b"l": links+=1; keep.append(path); continue

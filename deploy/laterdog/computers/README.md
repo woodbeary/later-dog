@@ -309,7 +309,8 @@ engines, folder helpers and desktops, so it keeps them apart:
   home and browser profile (`/home/dog/box/<dog>`, mode 700) are what is saved to storage and restored, owned by the
   dog's uid; its other places live in `/var/lib/laterdog/dogs/<dog>`, owned by root, so a dog cannot swap them.
 - **Saved as it changes.** Every 10 minutes the box object asks the box which dogs' homes changed since each one's
-  own last save (caches left out) and saves those and every dog with an open desktop, the longest-waiting first, for at
+  own last save (only the browser's own caches and locks, under its profile folders, and package and
+  build caches are left out of a save; every other file is kept whatever it is named) and saves those and every dog with an open desktop, the longest-waiting first, for at
   most 10 minutes a round; a dog's home is also saved when its desktop closes and before a planned restart. A save
   counts when a dog's programs write files while its home is packed: the copy holds each file as it was read. A pack
   that could not read a file answers `pack_failed` with what the pack tool said. A save needs no room on the box's

@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { PACK_EXCLUDE_PATTERNS } from "./box-disposable.mjs";
+import { dogPackExcludes } from "./box-disposable.mjs";
 
-export const PACK_EXCLUDES = PACK_EXCLUDE_PATTERNS.map((pattern) => `--exclude=${pattern}`);
+export const packExcludes = (dog) => dogPackExcludes(dog).map((pattern) => `--exclude=${pattern}`);
 export const PACK_LIMIT_MS = 300_000;
 const FILES_CHANGED_WHILE_READ = 1;
 const KEPT_WARNINGS = 2000;
@@ -40,7 +40,7 @@ export function packVerdict(ran, limitMs = PACK_LIMIT_MS) {
 export async function packHome(profiles, dog, tmp, { command = "tar", limitMs = PACK_LIMIT_MS } = {}) {
   if (!existsSync(join(profiles, dog))) return { missing: true };
   const file = join(tmp, `box-pack-${dog}-${Date.now()}.tgz`);
-  const verdict = packVerdict(await runTar(command, ["-czf", file, ...PACK_EXCLUDES, "-C", profiles, dog], limitMs), limitMs);
+  const verdict = packVerdict(await runTar(command, ["-czf", file, ...packExcludes(dog), "-C", profiles, dog], limitMs), limitMs);
   if (!verdict.packed) {
     rmSync(file, { force: true });
     return { failed: verdict.reason };

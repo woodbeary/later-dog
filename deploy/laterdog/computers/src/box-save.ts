@@ -1,5 +1,5 @@
 import { BOX_PROFILES } from "./box-machine";
-import { PACK_EXCLUDE_PATTERNS } from "./box-disposable";
+import { dogPackExcludes } from "./box-disposable";
 
 export const SAVE_RUNS = "/var/tmp/laterdog-box-save";
 export const SAVE_LISTS = "/var/lib/laterdog-box-save";
@@ -7,7 +7,7 @@ export const NO_LIST = "the box holds no list of this dog's last whole copy";
 export const PACK_LIMIT_MS = 12 * 60_000;
 export const PACK_EXIT_MS = 30_000;
 export const PACK_COMPRESSION = "gzip -1";
-export const PACK_EXCLUDES = PACK_EXCLUDE_PATTERNS;
+export const SAVE_RULES = 2;
 export const PART_BYTES = 8 * 1024 * 1024;
 export const PARTS_AT_ONCE = 3;
 
@@ -53,12 +53,12 @@ export function beginPackScript(dog: string, places: PackPlaces = BOX_PLACES, ov
   if (!DOG_ID.test(dog) || (over !== undefined && !SHA256.test(over))) return "echo refused";
   const run = `${places.runs}/${dog}`;
   const lists = `${places.lists}/${dog}`;
-  const excludes = PACK_EXCLUDES.map((pattern) => `--exclude='${pattern}'`).join(" ");
+  const excludes = dogPackExcludes(dog).map((pattern) => `--exclude='${pattern}'`).join(" ");
   return [
     "set -u",
     ...clearLines(places.runs),
     `[ -d '${places.profiles}/${dog}' ] || { echo missing; exit 0; }`,
-    ...(over ? [`[ -f '${lists}/base.snar' ] && [ "$(cat '${lists}/over' 2>/dev/null)" = '${over}' ] || { echo nolist; exit 0; }`] : []),
+    ...(over ? [`[ -f '${lists}/base.snar' ] && [ "$(cat '${lists}/over' 2>/dev/null)" = '${over} ${SAVE_RULES}' ] || { echo nolist; exit 0; }`] : []),
     "umask 077",
     `mkdir -p '${run}' && mkfifo '${run}/pipe' || { echo refused; exit 0; }`,
     `cat > '${run}/pack.sh' <<'LATERDOG_PACK' || { echo refused; exit 0; }`,
@@ -90,7 +90,7 @@ export function adoptListScript(dog: string, whole: string, places: PackPlaces =
     `case "$at" in ''|*[!0-9]*) none ;; esac`,
     `{ head -n 1 "$lists/next.snar"; tail -n +2 "$lists/next.snar" | { IFS= read -r -d '' was; printf '%s\\0' "$((was - ${LIST_EARLIER_S}))"; cat; }; } > "$lists/early.snar" || none`,
     `rm -f "$lists/next.snar"`,
-    `mv -f "$lists/early.snar" "$lists/base.snar" && printf '%s' '${whole}' > "$lists/over" || none`,
+    `mv -f "$lists/early.snar" "$lists/base.snar" && printf '%s' '${whole} ${SAVE_RULES}' > "$lists/over" || none`,
     "echo adopted",
   ].join("\n");
 }

@@ -466,7 +466,7 @@ describe("the personal box makes room on a full disk", () => {
   const running = (instance: PersonalBox, saves: Record<string, number>) => {
     const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
     storage.kv.put("box", { person: "person-1", generation: 2, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });
-    storage.kv.put("dog-saves", saves);
+    storage.kv.put("dog-saves-2", saves);
     storage.kv.put("saved-at", Date.now() + 24 * 60 * 60_000);
     return storage;
   };
@@ -761,7 +761,7 @@ describe("the personal box makes room on a full disk", () => {
     const savedDogs: string[] = [];
     (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { savedDogs.push(dog); return { dog }; };
     const now = Date.now();
-    storage.kv.put("dog-saves", { "dog-a": now - 10 * 60_000, "dog-b": now - 10 * 60_000 });
+    storage.kv.put("dog-saves-2", { "dog-a": now - 10 * 60_000, "dog-b": now - 10 * 60_000 });
     storage.kv.put("dog-sizes", { "dog-a": HEAVY_DOG_SAVE_BYTES + 1, "dog-b": 10 * 1024 * 1024 });
     storage.kv.put("saved-at", 0);
     await (instance as unknown as { saveRound(open: string[]): Promise<void> }).saveRound([]);
