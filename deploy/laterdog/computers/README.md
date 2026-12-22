@@ -323,7 +323,7 @@ engines, folder helpers and desktops, so it keeps them apart:
   it as it arrives into `/home/dog/box/.incoming-<dog>` and works out its checksum on the way, so the box needs room
   for the home and none for the packed copy. The home is given to the dog and moved into place only when the checksum
   is the saved one and the unpack ended well; otherwise what was unpacked is removed, the dog's computer does not
-  open, and the journal line says which of the two failed. An unpack is given 20 minutes. When the reader of a save goes away
+  open, and the journal line says which of the two failed. A pack is stopped after 30 minutes and an unpack after 45. When the reader of a save goes away
   mid-stream (the box object restarting on new code, a failed write to storage), the box program drops that copy and
   keeps running; a failure no step caught is written to its error output and it keeps running, because the box program
   is the box's main process and every dog's computer stops with it. The first

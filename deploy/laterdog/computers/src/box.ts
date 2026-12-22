@@ -7,10 +7,10 @@ import { dogQuotaBytes, parseDogQuotaUsage, readDogQuotaUsageScript, type DogQuo
 import { withoutFolderProgress } from "./folder-progress";
 import { DOGS_UNLISTED, DOG_ELSEWHERE, DOG_MOVING, HOLDER_UNKNOWN, MOVE_LOST, MOVE_RUNNING, NO_ROOM_THERE, OWN_COMPUTER, dropDogMove, finishDogMove, holderOf, leftBehind, moveDog, moveRefusal, readVerifiedProfileMetadata, samePin, startDogMove, stillWorking, type BoxSpot, type CopyPin, type Departed, type DogPlacementMap, type DogPlacementRecord, type DogPlacementTier, type Holder, type MovePorts, type MoveRefusal, type MoveStep, type PromotedReason } from "./box-promote";
 import { moveProfile, type MoveOutcome } from "./box-migrate";
-import { NO_LIST, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
+import { NO_LIST, PACK_LIMIT_MS, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
 import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, changesUnder, dropChanges, removeHome, savesChanges, type ChangesCopy } from "./box-changes";
 import { copyInRanges } from "./box-copy-stream";
-import { unpackFromStream, type UnpackRun } from "./box-restore";
+import { UNPACK_LIMIT_MS, unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, stopProgramsScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
 import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, countSendTries, type SendTries, KEEP_TRIES_END, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
@@ -82,6 +82,7 @@ const AGENT_START_MS = 90_000;
 const ALWAYS_ON_MS = 5 * 60 * 60_000;
 const KEEP_AWAKE_MS = 30_000;
 export const ALARM_WAIT_MS = 5 * 60_000;
+export const UPKEEP_STUCK_MS = 3 * 60 * 60_000;
 const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
 const DOG_SAVES = "dog-saves-2";
@@ -114,7 +115,10 @@ export const MOVE_QUIET_ASK_MS = 5 * 60_000;
 export const MOVE_QUIET_SCREEN_MS = 10 * 60_000;
 export const MOVE_AFTER_DEPLOY_MS = 5 * 60_000;
 const OWN_INSTANCE = { ...NAMED_CUSTOM_INSTANCES.lean! };
-const MOVE_STEP_MS = { readiness: 5 * 60_000, prepare: 10 * 60_000, depart: 40 * 60_000, arrive: 50 * 60_000, check: 5 * 60_000, drop: 15 * 60_000 };
+const MOVE_STEP_MS = {
+  readiness: 5 * 60_000, prepare: 10 * 60_000, check: 5 * 60_000,
+  depart: 2 * PACK_LIMIT_MS + 10 * 60_000, arrive: 2 * UNPACK_LIMIT_MS + 10 * 60_000, drop: PACK_LIMIT_MS + 10 * 60_000,
+};
 const DRAIN_MS = 15_000;
 const CLOSE_LIMIT_MS = 90_000;
 const MEASURE_LIMIT_MS = 2 * 60_000;
@@ -1664,10 +1668,16 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   private tending: Promise<boolean> | undefined;
+  private tendingSince = 0;
 
   override async alarm(): Promise<void> {
     const record = this.record();
     if (!record) return;
+    if (this.tending && Date.now() - this.tendingSince > UPKEEP_STUCK_MS) {
+      console.error(`laterdog computers: [box] the upkeep pass has run for ${Math.round((Date.now() - this.tendingSince) / 60_000)} min; restarting the object that waits on it`);
+      this.ctx.abort("laterdog computers: [box] upkeep stuck");
+      return;
+    }
     if (!this.ctx.container?.running) {
       if (this.tending) return this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
       if (this.ctx.storage.kv.get<number>(SLEPT_AT) !== undefined) return;
@@ -1678,6 +1688,7 @@ export class PersonalBox extends DurableObject<Env> {
     const status = await this.status();
     await this.bill(record, status);
     if (!this.tending) {
+      this.tendingSince = Date.now();
       this.tending = this.tend(record, status)
         .catch((error: unknown) => {
           console.error(`laterdog computers: [box] upkeep failed: ${error instanceof Error ? error.message : String(error)}`);
