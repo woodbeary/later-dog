@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 2:30 AM Pacific)
+### 2.0 Where the work stands (22 December, about 2:50 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -123,13 +123,15 @@ Update this section after anything lands, deploys or publishes.
   #646. Fixtures only.
 - A turn that clicked or typed on a cloud screen is journalled as `computer.turn-screen` with how
   many of those inputs nothing was seen after (`server/laterdog/screen-checks.ts`). Report only.
+- A paid or home account that runs out of computer time is told that, not that a free trial ran
+  out. Computers only; not deployed, it goes with the full deploy below.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
 
 **Next, in order**
 
-1. The pointer is at main 45e05d9dd (#654), released 2:20 AM; anything after it needs another
-   release (`release.mjs now`, which builds on this Mac, so wait for any local test run). The home
+1. The pointer is at main a982eef95 (#655), released 2:31 AM; any home change after it needs
+   another release (`release.mjs now`, which builds on this Mac, so wait for any local test run). The home
    still ran rel-89b3c7a23997 (#608) because a dog was working on its own for hours. It switches
    when none is, or when the person presses restart to update. Then look at a Mac card and a
    background run, and read the next `pool.lost` for the file it names.
@@ -141,9 +143,11 @@ Update this section after anything lands, deploys or publishes.
    computer calls to fail in that window. Before it, `GET /v1/box/placements` must show no record
    with a `computerId`.
 3. Move the heavy dogs one at a time, smallest first. b73ed631 may not fit a 20 GB computer.
-4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
-   questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
-   the security session and draft #635.
+4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
+   was not built: Settings already shows today's use against each daily limit, thirty days of
+   history and computer time, and there is no weekly or monthly limit to show. A weekly computer
+   window and a storage quota are the person's call, and both change trial-registry.ts, which the
+   security session and draft #635 also change.
 5. Lane C: #640, #643, #648, the kept card answers and the screen input rule covered one exact
    call, lent redelivery, a yes after a restart, lost command and input answers and waiting
    follow-ups. After a few days, read `pnpm diagnostics --kind computer.turn-screen`: how often a

@@ -48,6 +48,7 @@ import { trialListing, trialPolicy } from "./trial";
 import { OWNER_BOX } from "./box-sleep";
 import { machineSpend } from "./usage-cost";
 import { trials } from "./trial-registry";
+import { timeWords } from "./time-words";
 import { QUIT_BROWSER_SCRIPT, QUIT_BROWSER_WAIT_MS } from "./quit-browser";
 import { DESKTOP_GRACE_MS, DESKTOP_SCRIPT, PAINT_GRACE_MS, READY_POLL_MS, type Upstream, answersRfb, desktopFromExit, holdUpstream } from "./ready";
 import { messagePage, newNonce, pageHeaders, viewerPage } from "./viewer";
@@ -1171,7 +1172,7 @@ export class DogComputer extends DurableObject<Env> {
     const slept = await this.sleep(decision.reason);
     if (slept.ok) return;
     const overdue = decision.reason === "budget" && Date.now() - (record.budgetEndsAt ?? Date.now()) >= BUDGET_GRACE_MS;
-    if (overdue) await this.stopUnsaved("This free trial ran out of minutes and the computer could not be saved, so it was stopped.");
+    if (overdue) await this.stopUnsaved(timeWords(Boolean(record.fullAllowance)).unsaved);
     else await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
   }
 
@@ -1254,16 +1255,17 @@ export class DogComputer extends DurableObject<Env> {
     const record = this.load();
     if (!record?.trial) return ok(undefined);
     await this.charge(true);
+    const words = timeWords(Boolean(record.fullAllowance));
     let left: number | null;
     try {
       left = await trials(this.env).budgetLeft(record.trial);
     } catch (error) {
       console.error(`laterdog computers: ${record.id} could not read its trial: ${describeError(error)}`);
-      return fail(503, "trial_unavailable", "The free trial could not be checked. Try again in a minute.");
+      return fail(503, "trial_unavailable", words.unread);
     }
-    if (left === null) return fail(409, "trial_ended", "This free trial has ended.");
+    if (left === null) return fail(409, "trial_ended", words.ended);
     const usable = left - (this.load()?.unchargedMs ?? 0);
-    if (usable < MINUTE) return fail(409, "trial_used_up", "This free trial has no minutes left.");
+    if (usable < MINUTE) return fail(409, "trial_used_up", words.spent);
     return ok(usable);
   }
 

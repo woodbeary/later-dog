@@ -441,6 +441,7 @@ describe("free trials, end to end", () => {
     const status = await included.describe();
     expect(status.ok && status.value.state).toBe("sleeping");
     expect(w.logs).toHaveBeenCalledWith("laterdog computers: cmp_aaaaabbbbbcc is going to sleep (budget)");
+    expect(JSON.stringify(await included.wake({ fullAllowance: true }))).toContain("Your cloud computer time for this period is used up.");
   });
 
   it("charges a trial computer's running time to its person at its size's memory and disk price", async () => {
