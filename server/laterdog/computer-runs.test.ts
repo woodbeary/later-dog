@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -63,6 +63,86 @@ describe("a heavy command on the dog's own computer", () => {
     expect(await later.finish(offline, record)).toMatchObject({ id: result.id, state: "finished", outputs: "remote", exitCode: 7, output: "done\n" });
     const another = await later.run(box, { botId: "dog", folder, outputs: "remote", command: "cat report.txt" });
     expect(another).toMatchObject({ state: "finished", sentFiles: 0, output: "scratch\n" });
+  });
+
+  const losingTheAnswerTo = (box: RunBox, wanted: (command: string) => boolean, after: (command: string) => Promise<void>): RunBox => ({
+    ...box,
+    async exec(command, timeoutMs) {
+      if (!wanted(command)) return box.exec(command, timeoutMs);
+      await after(command);
+      throw new Error("the connection was lost");
+    },
+  });
+  const launches = (command: string) => command.endsWith("echo started");
+
+  it("follows a command whose start was never answered instead of leaving it unrecorded", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const lost = losingTheAnswerTo(box, launches, async (command) => {
+      await box.exec(command, 30_000);
+      const id = /runs\/\.logs\/([0-9a-f]{8})\.lock/.exec(command)![1];
+      await expect.poll(() => existsSync(join(computer, "runs/.logs", `${id}.exit`))).toBe(true);
+    });
+    const runs = new ComputerRuns(state, fast);
+    const started: RunRecord[] = [];
+    const result = await runs.run(lost, { botId: "dog", folder, outputs: "remote", command: "echo once >> count.txt", started: (record) => started.push(record) });
+    expect(result).toMatchObject({ state: "finished", exitCode: 0 });
+    expect(started.map((record) => record.id)).toEqual([result.id]);
+    expect(readFileSync(join(computer, "runs", runKey(folder), "count.txt"), "utf8")).toBe("once\n");
+  });
+
+  it.each([["no exit code", null], ["a failed exec", -1], ["a timeout", 124], ["a kill", 137]])("keeps the record when the start comes back with %s", async (_what, exitCode) => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const answering: RunBox = {
+      ...box,
+      async exec(command, timeoutMs) {
+        const answer = await box.exec(command, timeoutMs);
+        if (!launches(command)) return answer;
+        const id = /runs\/\.logs\/([0-9a-f]{8})\.lock/.exec(command)![1];
+        await expect.poll(() => existsSync(join(computer, "runs/.logs", `${id}.exit`))).toBe(true);
+        return { exitCode, stdout: "", stderr: "" };
+      },
+    };
+    const runs = new ComputerRuns(state, fast);
+    const result = await runs.run(answering, { botId: "dog", folder, outputs: "remote", command: "echo once >> count.txt" });
+    expect(result).toMatchObject({ state: "finished", exitCode: 0 });
+    expect(readFileSync(join(computer, "runs", runKey(folder), "count.txt"), "utf8")).toBe("once\n");
+  });
+
+  it("follows a command it cannot confirm, and only later says it did not finish", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    let clock = Date.now();
+    const runs = new ComputerRuns(state, { ...fast, now: () => clock });
+    const started: RunRecord[] = [];
+    const failed = await runs.start(losingTheAnswerTo(box, launches, async () => undefined), { botId: "dog", folder, outputs: "remote", command: "echo never", started: (record) => started.push(record) })
+      .then(() => null, (error: Error & { code?: string }) => error);
+    expect(failed!.code).toBe("start_unconfirmed");
+    const id = /run_id ([0-9a-f]{8})/.exec(failed!.message)![1];
+    expect(started.map((record) => record.id)).toEqual([id]);
+    const record = runs.record("dog", id)!;
+    expect(record).toMatchObject({ command: "echo never", unconfirmed: true });
+    const early = await runs.finish(box, record, undefined, () => 0);
+    expect(early).toMatchObject({ id, state: "running" });
+    expect(early.note).toContain("Nothing shows yet that it started");
+    clock += 4 * 60_000;
+    expect(await runs.finish(box, record)).toMatchObject({ id, state: "failed", exitCode: null });
+  });
+
+  it("keeps no record of a command the computer refused to start", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const refusing: RunBox = { ...box, exec: async (command, timeoutMs) => launches(command) ? { exitCode: 1, stdout: "", stderr: "no room" } : box.exec(command, timeoutMs) };
+    const runs = new ComputerRuns(state, fast);
+    const started: RunRecord[] = [];
+    await expect(runs.start(refusing, { botId: "dog", folder, command: "echo no", started: (record) => started.push(record) })).rejects.toThrow("no room");
+    expect(started).toEqual([]);
+    expect(readdirSync(join(state, "dog")).filter((name) => name.startsWith("run-"))).toEqual([]);
   });
 
   it("gives back the same run id if recording its result fails, so the caller can retry without another command", async () => {

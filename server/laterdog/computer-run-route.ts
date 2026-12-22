@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { COMPUTER_COMMAND_MAX_CHARS, tooLongCommand } from "./computer-command.ts";
 import { runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
-import { completedRemoteRun, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
+import { completedRemoteRun, START_UNCONFIRMED, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
 import { noteDiagnostic } from "./diagnostics-journal.ts";
 import { noteLeftRunning, runLeftRunningNote } from "./left-running.ts";
@@ -173,6 +173,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       noteDiagnostic("run.out-of-time-before-start", { botId: request.botId, ...(threadId ? { threadId } : {}), note: "the call's time ran out before the command started", fields: { waitMs: windowMs, folder: managedFolder ? "assigned" : "sent", wrote: wrote() } });
       return { status: 200, text: wrote() ? WROTE_BEFORE_START_TEXT : WINDOW_ENDED_TEXT };
     }
+    if ((error as { code?: unknown })?.code === START_UNCONFIRMED) return { status: 502, error: (error as Error).message };
     if ((error as { code?: unknown })?.code === "cancelled" || (request.active && !request.active())) return { status: 409, error: ENDED_TEXT };
     return { status: 502, error: maskValues(error instanceof Error ? error.message : String(error), handed.secrets) };
   } finally {

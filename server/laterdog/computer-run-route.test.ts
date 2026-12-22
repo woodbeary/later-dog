@@ -55,6 +55,20 @@ describe("which folder a dog may send", () => {
 });
 
 describe("a run_on_computer call", () => {
+  it("keeps the run id when the turn was stopped while a start went unanswered", async () => {
+    const root = home();
+    let stopped = false;
+    const runs = {
+      record: () => null,
+      run: async () => {
+        stopped = true;
+        throw Object.assign(new Error("No answer came back when starting the command (run_id abcd1234)."), { code: "start_unconfirmed" });
+      },
+    } as unknown as ComputerRuns;
+    const answer = await handleComputerRun({ botId: "dog", body: { command: "pnpm test", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root, active: () => !stopped }, { runs, computer: async () => ({ box: {} as never }) });
+    expect(answer).toEqual({ status: 502, error: "No answer came back when starting the command (run_id abcd1234)." });
+  });
+
   it("runs a command, and finishes a run by its id, including one recorded by an older home that asked to rest the computer", async () => {
     const root = home();
     const computer = async () => ({ box: {} as never });

@@ -17,6 +17,8 @@ export const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_BRING_BACK_BYTES = 512 * 1024 * 1024;
 export const WAIT_IN_ONE_CALL_MS = 4 * 60_000;
 export const MAX_RUN_MS = 2 * 60 * 60_000;
+export const UNCONFIRMED_START_MS = 3 * 60_000;
+export const START_UNCONFIRMED = "start_unconfirmed";
 export const POLL_MS = 10_000;
 export const LEAST_POLL_MS = 50;
 
@@ -91,6 +93,7 @@ export interface RunRecord {
   sent: FolderStamps;
   reusedSetup?: boolean;
   marked?: boolean;
+  unconfirmed?: boolean;
   outputs?: "remote";
   receipt?: RemoteRunReceipt;
   vault?: string[];
@@ -413,11 +416,26 @@ export class ComputerRuns {
       ? `${hand.stdin} | ${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 &`
       : `${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 < /dev/null &`;
     if (hand && !this.#mask) throw new Error("vault items need a mask for the command's output");
-    must(await box.exec(`exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`, 30_000), "starting the command");
+    const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), record);
+    const confirmed = await this.#launch(box, record, launch);
     input.started?.(record);
+    if (!confirmed) throw Object.assign(new Error(`No answer came back when starting the command, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
     return { ...record, sentFiles, sentBytes };
+  }
+
+  async #launch(box: RunBox, record: RunRecord, launch: string): Promise<boolean> {
+    const answer = await box.exec(launch, 30_000).catch(() => null);
+    const code = answer?.exitCode ?? null;
+    if (answer && code === 0) return true;
+    if (answer && code !== null && code > 0 && code < 124) {
+      rmSync(this.#runPath(record.botId, record.id), { force: true });
+      must(answer, "starting the command");
+    }
+    this.#writeJson(this.#runPath(record.botId, record.id), { ...record, unconfirmed: true }, true);
+    const seen = await this.liveness(box, record).catch((): RunLiveness => "unsure");
+    return seen === "alive" || seen === "exited";
   }
 
   record(botId: string, id: string): RunRecord | null {
@@ -501,8 +519,14 @@ export class ComputerRuns {
       + `if [ -n "$pg" ] && kill -0 -- -$pg 2>/dev/null; then echo alive; exit 0; fi; left=$(${survivorsOf(record.id)}); `
       + `if [ "$left" = "unsure" ]; then [ -n "$pg" ] && echo dead || echo unsure; elif [ -n "$left" ]; then echo alive; else echo dead; fi`;
     const said = stripVTControlCharacters((await box.exec(script, 30_000)).stdout).trim();
-    if (!record.computerId && (said === "exited" || said === "alive")) this.#bindConfirmedRun(box, record);
-    return said === "exited" || said === "alive" || said === "dead" ? said : "unsure";
+    const stored = this.record(record.botId, record.id);
+    if (said === "exited" || said === "alive") {
+      if (stored?.unconfirmed) this.#writeJson(this.#runPath(record.botId, record.id), { ...stored, unconfirmed: false }, true);
+      if (!record.computerId) this.#bindConfirmedRun(box, record);
+      return said;
+    }
+    if (said !== "dead") return "unsure";
+    return stored?.unconfirmed && this.#now() - stored.startedAt < UNCONFIRMED_START_MS ? "unsure" : "dead";
   }
 
   async leftBehind(box: RunBox, record: Pick<RunRecord, "id" | "computerId">): Promise<LeftProcess[]> {
@@ -567,7 +591,9 @@ export class ComputerRuns {
       const overdue = !box.durableJobs && this.#now() - record.startedAt >= MAX_RUN_MS;
       if (overdue) await this.stop(box, record).catch(() => "alive");
       return { id: record.id, state: overdue ? "failed" : "running", exitCode: null, output: state.output, broughtBack: [], skipped: [], ...sent,
-        note: overdue ? "Stopped after 2 hours." : `Still running. Call run_on_computer again with run_id "${record.id}" to keep waiting. That call waits up to its wait_minutes (default 4).` };
+        note: overdue ? "Stopped after 2 hours." : this.record(record.botId, record.id)?.unconfirmed
+          ? `Nothing shows yet that it started. Call run_on_computer again with run_id "${record.id}" in a few minutes before running it again.`
+          : `Still running. Call run_on_computer again with run_id "${record.id}" to keep waiting. That call waits up to its wait_minutes (default 4).` };
     }
     if (record.managedFolder || record.outputs === "remote") {
       if (state.exitCode === null || !Number.isInteger(state.exitCode)) throw new Error("The cloud computer returned an invalid exit code.");
