@@ -1,3 +1,5 @@
+import { redactSecretsInText } from "../../shared/redact.ts";
+import type { Shown } from "./card-text.ts";
 import { codeReach, scriptReach, type CodeLanguage } from "./inline-code.ts";
 import { readShell, type ShellCommand, type ShellScript, type ShellWord } from "./shell-words.ts";
 
@@ -70,16 +72,55 @@ export function commandSends(command: string | undefined): CommandSend | null {
   return sendsIn((command ?? "").trim(), 0);
 }
 
-export const bothEnds = (text: string): string => (text.length > 200 ? `${text.slice(0, 140)}…${text.slice(-60)}` : text);
+const scriptText = (name: string) => String.raw`"(?<${name}>(?:[^"\\]|\\["\\])*)"`;
+const ONE_SEND = String.raw`send ${scriptText("text")} to (?:buddy|participant) ${scriptText("to")}`;
+const TELL_MESSAGES = String.raw`tell application "Messages"`;
+const ONE_SEND_SCRIPTS = [
+  String.raw`^\s*${TELL_MESSAGES} to ${ONE_SEND}\s*$`,
+  String.raw`^\s*${TELL_MESSAGES}[ \t]*\n\s*${ONE_SEND}[ \t]*\n\s*end tell\s*$`,
+  String.raw`^\s*${TELL_MESSAGES}[ \t]*\n\s*set (?<service>[A-Za-z]+) to 1st (?:service|account) whose service type = iMessage[ \t]*\n\s*${ONE_SEND}(?: of \k<service>)?[ \t]*\n\s*end tell\s*$`,
+].map((pattern) => new RegExp(pattern));
+const AS_WRITTEN = /^(?:'[^']*'|"(?:[^"\\$`]|\\[^\r])*"|\\[^\r\n]|[A-Za-z0-9_./-])+$/;
+const HIDDEN_OR_QUOTE_LIKE = /(?![\n\t])\p{Cc}|[\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\u201C\u201D]/u;
+const BETWEEN_WORDS = /^(?:[ \t]|\\\n)*$/;
 
-export function commandSendWords(send: CommandSend, command: string): string {
-  if (send.to && send.text) return `To ${send.to}\n\n${send.text}`;
-  const shown = command.trim().replace(/\s+/g, " ");
-  const clipped = bothEnds(shown);
-  if (send.reaches) return `This runs ${send.app} that ${send.reaches}, so it could send a message from your Mac. It asks first.\n\n${clipped}`;
-  if (send.unread) return `This ${send.unread}, which later.dog can't read, so it can't tell whether it sends a message from your Mac. It asks first.\n\n${clipped}`;
+const unquoted = (value: string) => value.replace(/\\(["\\])/g, "$1");
+
+function onlyOneSend(command: string): { to: string; text: string } | null {
+  const script = HIDDEN_OR_QUOTE_LIKE.test(command) ? null : readShell(command);
+  if (!script || script.nested.length || script.commands.length !== 1) return null;
+  const { words, inputs, stdin } = script.commands[0]!;
+  if (inputs.length || stdin.length || !/^(?:\/usr\/bin\/)?osascript$/.test(words[0]?.text ?? "")) return null;
+  if (!words.every((word) => AS_WRITTEN.test(command.slice(word.start, word.end)))) return null;
+  const gaps = [...words.map((word, i) => command.slice(i ? words[i - 1]!.end : 0, word.start)), command.slice(words.at(-1)!.end)];
+  if (!gaps.every((gap) => BETWEEN_WORDS.test(gap))) return null;
+  const lines: string[] = [];
+  for (let i = 1; i < words.length; i += 2) {
+    const line = words[i + 1];
+    if (words[i]!.text !== "-e" || !line || line.dynamic) return null;
+    lines.push(line.text);
+  }
+  const source = lines.join("\n");
+  for (const form of ONE_SEND_SCRIPTS) {
+    const found = form.exec(source)?.groups;
+    if (found) return { text: unquoted(found.text!), to: unquoted(found.to!) };
+  }
+  return null;
+}
+
+function whyItAsks(send: CommandSend): string {
+  if (send.reaches) return `This runs ${send.app} that ${send.reaches}, so it could send a message from your Mac. It asks first.`;
+  if (send.unread) return `This ${send.unread}, which later.dog can't read, so it can't tell whether it sends a message from your Mac. It asks first.`;
+  if (send.to && send.text) return "This sends a message from your Mac, and later.dog can't tell that it does only that. It asks first.";
   const who = send.to ? ` to ${send.to}` : "";
-  return `This sends a message${who} from your Mac with ${send.app}. later.dog can't read ${send.to ? "what it says" : "who it goes to or what it says"}, so it asks first.\n\n${clipped}`;
+  return `This sends a message${who} from your Mac with ${send.app}. later.dog can't read ${send.to ? "what it says" : "who it goes to or what it says"}, so it asks first.`;
+}
+
+export function commandSendWords(send: CommandSend, command: string, shown?: Shown): string {
+  const only = onlyOneSend(command.trim());
+  if (only) return `To ${only.to}\n\n${only.text}`;
+  const whole = [redactSecretsInText((shown?.command ?? command).trim()), ...(shown?.notes ?? [])].join("\n");
+  return `${whyItAsks(send)}\n\n${whole}`;
 }
 
 const SYSTEM_PLACES = /^(?:\/usr\/bin|\/bin|\/usr\/sbin|\/sbin|\/usr\/libexec|\/opt\/homebrew\/(?:s?bin|opt)|\/usr\/local\/(?:s?bin|opt)|\/System|\/Library\/Apple)\//;

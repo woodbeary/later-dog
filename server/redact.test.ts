@@ -181,6 +181,29 @@ describe("redactSecretsInText", () => {
     expect(redactSecretsInText('curl -H "Authorization: Bearer abc.def-ghi_jkl123456789"')).toBe('curl -H "Authorization: Bearer «redacted 24 chars»"');
   });
 
+  it("keeps a command that sits between private key marker lines", () => {
+    const begin = "-----BEGIN PRIVATE KEY-----";
+    const end = "-----END PRIVATE KEY-----";
+    for (const text of [
+      `echo "${begin}"; rm -rf ~/work; echo "${end}"`,
+      `ls\n# ${begin}\nrm -rf ~/Documents\n# ${end}`,
+    ]) expect(redactSecretsInText(text)).toBe(text);
+    const long = "c2VjcmV0".repeat(8);
+    const mixed = redactSecretsInText(`${begin}\n${long}\nrm -rf ~/work\n${long}\nc2U=\n${end}`);
+    expect(mixed).toContain("rm -rf ~/work");
+    expect(mixed).not.toContain(long);
+    expect(mixed).not.toContain("c2U=");
+    expect(redactSecretsInText(mixed)).toBe(mixed);
+  });
+
+  it("masks a private key folded onto one line, quoted line by line, or with its slashes escaped", () => {
+    const line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEA".padEnd(64, "A");
+    for (const body of [`${line} ${line} c2VjcmV0`, `\n> ${line}\n> ${line}\n`, `\n"${line}\\n" +\n"${line}"\n`, `\\n${line.slice(0, 20)}\\/${line.slice(20)}\\n`]) {
+      const out = redactSecretsInText(`-----BEGIN PRIVATE KEY-----${body}-----END PRIVATE KEY-----`);
+      expect(out).not.toContain(line.slice(24));
+    }
+  });
+
   it("is byte-for-byte idempotent for PEM blocks", () => {
     const privateKeyBody = "c3VwZXItc2VjcmV0LXByaXZhdGUta2V5LWJ5dGVz";
     const pem = [

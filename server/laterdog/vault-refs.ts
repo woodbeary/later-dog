@@ -92,6 +92,15 @@ export function vaultHandOver(uses: readonly ResolvedUse[]): VaultHandOver {
   };
 }
 
+export function vaultNotes(uses: readonly ResolvedUse[], capture?: string): string[] {
+  return [
+    ...uses.map((use) => use.as === "env" ? `# later.dog puts ${use.name} from the vault in ${use.env}`
+      : use.as === "file" ? `# later.dog saves ${use.name} from the vault to ${use.path}`
+      : `# later.dog gives ${use.name} from the vault to the command as its input`),
+    ...(capture === undefined ? [] : [`# later.dog keeps what the command prints in the vault as ${capture}`]),
+  ];
+}
+
 export function wrapVaultCommand(command: string, uses: readonly ResolvedUse[], captureTo?: string): string {
   if (!uses.length && captureTo === undefined) return command;
   const lines: string[] = [];

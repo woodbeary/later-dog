@@ -64,6 +64,8 @@ describe("the digest of one exact call", () => {
 
   it("shows both ends of a long command", () => {
     expect(cardDetail("short")).toBe("short");
+    const token = "q".repeat(40);
+    expect(cardDetail(`${"a ".repeat(400)}deploy --token ${token} ${"b".repeat(150)}`)).not.toContain(token);
     const long = `begin ${"y".repeat(2_000)} end`;
     expect(cardDetail(long).startsWith("begin ")).toBe(true);
     expect(cardDetail(long).endsWith(" end")).toBe(true);

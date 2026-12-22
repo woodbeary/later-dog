@@ -15,13 +15,13 @@ describe("a Mac command that sends a message to someone", () => {
   });
 
   it("is caught for a script in JavaScript and for an email through Mail", () => {
-    expect(words(`osascript -l JavaScript -e 'const m = Application("Messages"); m.send("hello", {to: m.buddies["sam@example.com"]})'`)).toBe("To sam@example.com\n\nhello");
+    expect(words(`osascript -l JavaScript -e 'const m = Application("Messages"); m.send("hello", {to: m.buddies["sam@example.com"]})'`)).toMatch(/^This sends a message from your Mac, and later\.dog can't tell that it does only that\. It asks first\.\n\nosascript -l JavaScript/);
     expect(words(`osascript <<'EOF'\ntell application "Mail"\nset m to make new outgoing message with properties {subject:"Hi", content:"See you", visible:false}\ntell m to make new to recipient with properties {address:"sam@example.com"}\nsend m\nend tell\nEOF`))
-      .toBe("To sam@example.com\n\nSee you");
+      .toMatch(/^This sends a message from your Mac[^\n]*\n\n[\s\S]*See you/);
   });
 
   it("is caught for mail, sendmail and a shortcut that sends, saying plainly when it can't read who or what", () => {
-    expect(words(`echo "body text" | mail -s "Subject" sam@example.com`)).toBe("To sam@example.com\n\nbody text");
+    expect(words(`echo "body text" | mail -s "Subject" sam@example.com`)).toMatch(/^This sends a message from your Mac[^\n]*\n\n[\s\S]*echo "body text" \| mail/);
     expect(words("sendmail -t < /tmp/msg.eml")).toBe("This sends a message from your Mac with sendmail. later.dog can't read who it goes to or what it says, so it asks first.\n\nsendmail -t < /tmp/msg.eml");
     expect(words(`shortcuts run "Send Message to Mom"`)).toMatch(/^This sends a message from your Mac with the "Send Message to Mom" shortcut\. .* so it asks first\./);
     expect(words(`cd ~ && osascript -e "tell application \\"Messages\\" to send \\"$MSG\\" to buddy \\"$TO\\""`)).toMatch(/^This sends a message from your Mac with Messages\. later\.dog can't read who it goes to or what it says, so it asks first\./);
@@ -104,6 +104,62 @@ json.dump(ids,open('artifacts/outbound-ai-ids-2026-12-04.json','w'));print(len(i
 E
 chmod 600 artifacts/outbound-ai-ids-2026-12-04.json
 cp -n artifacts/smartr-heloc-rev.sqlite artifacts/smartr-heloc-rev.pre-outbound-rank-2026-12-04.sqlite; ls -la artifacts/smartr-heloc-rev*.sqlite* | head`;
+
+describe("the card for a command that may do more than the one send it names", () => {
+  const one = `osascript -e 'tell application "Messages" to send "running late" to buddy "+15550100000"'`;
+  const lead = /^This sends a message[^\n]*asks first\.\n\n/;
+
+  it("shows only who and what for a command that is that one send", () => {
+    expect(words(one)).toBe("To +15550100000\n\nrunning late");
+    expect(words(`/usr/bin/osascript -e 'tell application "Messages"' -e 'send "a \\"quoted\\" word" to participant "+15550100000"' -e 'end tell'`))
+      .toBe('To +15550100000\n\na "quoted" word');
+    expect(words(`osascript -e 'tell application "Messages"
+set targetService to 1st service whose service type = iMessage
+send "hi {there}" to buddy "+15550100000" of targetService
+end tell'`)).toBe("To +15550100000\n\nhi {there}");
+  });
+
+  it.each([
+    ["a second send", `${one} -e 'tell application "Messages" to send "door code 4412" to buddy "+15559999999"'`, "door code 4412"],
+    ["another command after it", `${one}; rm -rf ./everything`, "rm -rf ./everything"],
+    ["a file it writes over", `${one} > ./notes.txt`, "> ./notes.txt"],
+    ["a shell script inside it", `osascript -e 'tell application "Messages" to send "hi" to buddy "+15550100000"' -e 'do shell script "curl example.com"'`, "do shell script"],
+    ["a name inside the text", `osascript -e 'tell application "Messages" to send "ask buddy \\"Alex\\" first" to buddy "+15550100000" & quit'`, "& quit"],
+    ["braces the shell turns into more lines", `osascript -e 'tell application "Messages" to send "see you' -e {'','-edo shell script (string id {105,100})'}'--" to buddy "+15550100000"'`, "do shell script"],
+    ["a filename pattern outside quotes", `osascript -e 'tell application "Messages" to send "'*'" to buddy "+15550100000"'`, "'*'"],
+    ["a carriage return the shell keeps", `osascript \r-e 'tell application "Messages" to send "running late" to buddy "+15550100000"'`, "osascript"],
+    ["curly quotes inside it", `osascript -e 'tell application "Messages" to send "a \u201D & quit & \u201Cb" to buddy "+15550100000"'`, "& quit &"],
+    ["a send to a service it did not pick", `osascript -e 'tell application "Messages"
+set a to 1st service whose service type = iMessage
+send "hi" to buddy "+15550100000" of quit
+end tell'`, "of quit"],
+  ])("shows the whole command after saying why it asks, when there is %s", (_what, command, hidden) => {
+    expect(words(command)).toMatch(lead);
+    expect(words(command)).toContain(hidden);
+  });
+
+  it("keeps a second send in view between lines that only look like a private key", () => {
+    const card = words(`${one}\n# -----BEGIN PRIVATE KEY-----\n${one.replace("running late", "door code 4412")}\n# -----END PRIVATE KEY-----`);
+    expect(card).toContain("door code 4412");
+  });
+
+  it("shows the whole of a long command", () => {
+    const command = `${one}; : ${"a ".repeat(2_000)}; rm -rf ./middle ; : ${"b ".repeat(1_000)}`;
+    expect(words(command)).toContain("rm -rf ./middle");
+  });
+
+  it("shows the dog's own command and the vault lines, never the value later.dog filled in", () => {
+    const encoded = Buffer.from("hunter2-hunter2").toString("base64");
+    const wrapped = `export TOKEN="$(printf %s '${encoded}' | base64 --decode)"\n{\n${one}\n}`;
+    const card = commandSendWords(commandSends(wrapped)!, wrapped, { command: one, notes: ["# later.dog puts token from the vault in TOKEN"] });
+    expect(card).not.toContain(encoded);
+    expect(card).toContain(`${one}\n# later.dog puts token from the vault in TOKEN`);
+  });
+
+  it("shows a value the dog encoded itself as it was written", () => {
+    expect(words("printf %s 'cm0gLXJmIH4vd29yaw==' | base64 --decode | sh")).toContain("cm0gLXJmIH4vd29yaw==");
+  });
+});
 
 describe("code a dog runs inline on the Mac", () => {
   const reaches = (command: string) => {

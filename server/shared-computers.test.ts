@@ -18,6 +18,18 @@ const nothingQueued = async (broker: SharedComputers, id: string) => {
   return poll;
 };
 describe("shared computer authority and lifecycle", () => {
+  it("keeps what only a person is shown away from the Mac, whose app refuses fields it does not know", async () => {
+    const broker = new SharedComputers(() => true);
+    const desktop = registration({ terminal: true }); broker.register(desktop, alice, secret);
+    const asked = broker.request({ computer_id: desktop.id, action: "run_command", command: "true", shown: { command: "gh auth status", notes: ["# a note"] } }, alice.person, () => true);
+    const job = await broker.poll(desktop.id, "owner", secret);
+    expect(job?.operation).toEqual({ computer_id: desktop.id, action: "run_command", command: "true" });
+    broker.complete(desktop.id, "owner", secret, job!.id, { ok: true });
+    await expect(asked).resolves.toEqual({ ok: true });
+    expect(sharedComputerOperation.safeParse({ action: "run_command", command: "true", shown: { command: "ls" } }).success).toBe(false);
+    broker.close();
+  });
+
   it("sends a Mac only the actions its later.dog app says it can do", async () => {
     const broker = new SharedComputers(() => true);
     const folder = { id: randomUUID(), name: "Home", write: true };

@@ -24,6 +24,8 @@ describe("reading what a command left running", () => {
   it("ignores a block with another call's mark, one that is not at the very end, and lines that are not a pid and a command", () => {
     const other = block("ffffffffffff", "4242\tpython3 serve.py");
     expect(takeLeftRunning(other, MARK)).toEqual({ stderr: other, processes: [] });
+    const filled = takeLeftRunning(block(MARK, "7\t/bin/bash -c export T=\"$(printf %s 'aHVudGVyMi1odW50ZXIy' | base64 --decode)\"\n8\tbash -c printf %s 'aHVudGVyMi1od"), MARK);
+    expect(leftRunningNote(filled.processes)).not.toMatch(/aHVudGVy/);
     const early = `${block(MARK, "4242\tpython3 serve.py")}more output\n`;
     expect(takeLeftRunning(early, MARK)).toEqual({ stderr: early, processes: [] });
     expect(takeLeftRunning(block(MARK, "abc\tpython3\n1\tinit\n77\t\n4242\tnode server.js"), MARK).processes).toEqual([{ pid: 4242, command: "node server.js" }]);

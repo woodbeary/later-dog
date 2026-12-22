@@ -268,15 +268,28 @@ describe("Mac approval gate", () => {
   });
 
   it("asks again for a different send command, even one that reads the same on a card", async () => {
-    const send = (who: string) =>
-      `osascript -e 'tell application "Messages" to send "${"a long message ".repeat(20)}" to buddy "${who}"' ${"# ".repeat(60)}`;
-    const first = ask({ action: "run_command", command: send("+15550104477") });
-    const second = ask({ action: "run_command", command: send("+15550109999") });
+    const written = `osascript -e 'tell application "Messages" to send "hi" to buddy "+15550104477"' > code.txt`;
+    const send = (file: string) => ({ action: "run_command", command: `${written} > ${file}`, shown: { command: written, notes: ["# later.dog keeps what the command prints in the vault as code"] } });
+    const first = ask(send("one"));
+    const second = ask(send("two"));
     expect(openCards()).toHaveLength(2);
+    expect(openCards()[0]!.card!.subtitle).toBe(openCards()[1]!.card!.subtitle);
     gate.resolve(openCards()[0]!.card!.requestId!, "allow");
     gate.resolve(openCards()[0]!.card!.requestId!, "deny");
     await expect(first).resolves.toEqual({ ok: true });
     await expect(second).resolves.toMatchObject({ ok: false });
+  });
+
+  it("puts the dog's own command and what later.dog adds on the card for a command that uses the vault", () => {
+    expect(macDetail({ action: "run_command", command: "( umask 077; true )", shown: { command: "gh auth status", notes: ["# later.dog saves key from the vault to ~/key.pem"] } }))
+      .toBe("gh auth status\n# later.dog saves key from the vault to ~/key.pem");
+  });
+
+  it("never joins two send commands it cannot tell apart", async () => {
+    const send = (who: string) => ({ action: "run_command", command: `osascript -e 'tell application "Messages" to send "hi" to buddy "${who}"'`, arguments: { x: [[[[[[[[[[0]]]]]]]]]] } });
+    void ask(send("+15550104477"));
+    void ask(send("+15550109999"));
+    expect(openCards()).toHaveLength(2);
   });
 
   it("shows no card at all for a dog on Full access when the home never asks, and reports what went ahead", async () => {
@@ -590,6 +603,8 @@ describe("Mac card wording", () => {
     expect(macDetail({ action: "computer_call", tool_name: "click" })).toBe("");
     const long = macDetail({ action: "run_command", command: `cd /tmp ${"&& true ".repeat(40)}&& rm -rf ./everything` });
     expect(long).toHaveLength(201);
+    const token = "q".repeat(40);
+    expect(macDetail({ action: "run_command", command: `${"echo a; ".repeat(30)}deploy --token ${token} ${"b".repeat(15)}` })).not.toContain(token);
     expect(long.startsWith("cd /tmp && true")).toBe(true);
     expect(long.endsWith("&& rm -rf ./everything")).toBe(true);
     expect(long).toContain("…");
