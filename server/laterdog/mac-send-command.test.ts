@@ -163,13 +163,13 @@ end tell'`, "of quit"],
 
 describe("a vault item handed to a command as its input", () => {
   it("asks when a program takes that input as what to run", () => {
-    for (const command of ["osascript", "osascript -", "osascript -l JavaScript", "bash", "sh -s", "bash -e", "bash -o pipefail", "sudo -E -H osascript", "sudo -u jo bash", "nice -n 10 bash", "/usr/bin/env bash", "python3 -", "python3 -u", "node", "cd /tmp && bash", "bash -c 'osascript'", "xargs -0 osascript -e", "xargs -n 1 mail -s hi", "xargs env", "xargs -I{} {}", "read -r X; $X", "while read -r line; do eval \"$line\"; done", "at now + 1 minute", "crontab -", 'echo "$(osascript)"', "(bash)"]) {
+    for (const command of ["osascript", "osascript -", "osascript -l JavaScript", "bash", "sh -s", "bash -e", "bash -o pipefail", "sudo -E -H osascript", "sudo -u jo bash", "nice -n 10 bash", "/usr/bin/env bash", "python3 -", "python3 -u", "node", "cd /tmp && bash", "bash -c 'osascript'", "xargs -0 osascript -e", "xargs -n 1 mail -s hi", "xargs env", "xargs -I{} {}", "xargs -I {} {}", "xargs -I % osascript -e %", "read -r X; $X", "while read -r line; do eval \"$line\"; done", "at now + 1 minute", "crontab -", 'echo "$(osascript)"', "(bash)"]) {
       expect(inputSends(command), command).not.toBeNull();
     }
   });
 
   it("does not ask when the input is only data", () => {
-    for (const command of ["cat", "docker login --password-stdin", "docker login --password-stdin && node --test", "gh auth login --with-token", "gh secret set TOKEN && bun test", "jq .token", "python3 -m keyring set github jo", "python3 -mjson.tool", "python3 -I -c 'import sys; print(len(sys.stdin.read()))'", "node deploy", "node --version", "php artisan key:import", "bash ./deploy.sh", "bash -euo pipefail -c 'gh secret set TOKEN'", "bash < ./script.sh", "bash <<<''", "xargs -I{} gh secret set KEY -b {}", '"$HOME/bin/tool" login --token-stdin', "bun x wrangler secret put KEY", "wrangler secret put KEY", "crontab -l", "curl -d @- https://api.example.com", "sudo -S true"]) {
+    for (const command of ["cat", "docker login --password-stdin", "docker login --password-stdin && node --test", "gh auth login --with-token", "gh secret set TOKEN && bun test", "jq .token", "python3 -m keyring set github jo", "python3 -mjson.tool", "python3 -I -c 'import sys; print(len(sys.stdin.read()))'", "node deploy", "node --version", "php artisan key:import", "bash ./deploy.sh", "bash -euo pipefail -c 'gh secret set TOKEN'", "bash < ./script.sh", "bash <<<''", "xargs -I{} gh secret set KEY -b {}", "xargs -I {} gh secret set KEY --body {}", "command -v node && gh auth login --with-token", "gh auth login --with-token && command -v python3", '"$HOME/bin/tool" login --token-stdin', "bun x wrangler secret put KEY", "wrangler secret put KEY", "crontab -l", "curl -d @- https://api.example.com", "sudo -S true"]) {
       expect(inputSends(command), command).toBeNull();
     }
   });
@@ -192,7 +192,7 @@ describe("text typed into a command already running on the Mac", () => {
   });
 
   it("is left alone when it is an ordinary answer", () => {
-    for (const typed of ["y", "exit", "ls -la", "mail", "mail templates: fix spacing", "fix(api): retry (mail worker) on 429", "mutt config", "my mail is fine", "/Users/jo/code/app", "woodbeary/later-dog", "n/a", "fix: don't save twice", "America/Los_Angeles", 'print("a/b")', "conn.send_message(msg)", "mail.example.com"]) expect(typedSends(typed), typed).toBeNull();
+    for (const typed of ["y", "exit", "ls -la", "mail", "mail templates: fix spacing", "fix(api): retry (mail worker) on 429", "mutt config", "my mail is fine", "/Users/jo/code/app", "woodbeary/later-dog", "n/a", "fix: don't save twice", "America/Los_Angeles", 'print("a/b")', "conn.send_message(msg)", "mail.example.com", "mail parser: handle <br> tags", "fix(api): retry (mail worker) on 429\n\nCo-Authored-By: X <x@example.com>\n"]) expect(typedSends(typed), typed).toBeNull();
   });
 });
 

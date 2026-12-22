@@ -79,9 +79,9 @@ export function inputSends(command: string | undefined): CommandSend | null {
 export function typedSends(input: string | undefined): CommandSend | null {
   const typed = (input ?? "").trim();
   if (!typed) return null;
-  const mail = mailSend(typed);
+  const mail = typed.split("\n").map((line) => ({ line, send: mailSend(line) })).find(({ line, send }) => send && (send.to || TYPED_MAIL_EVIDENCE.test(line)));
   return scriptSend(`osascript\n${typed}`)
-    ?? (mail && (mail.to || TYPED_MAIL_EVIDENCE.test(typed)) ? mail : null)
+    ?? mail?.send
     ?? shortcutSend(typed)
     ?? (PYTHON_MAILS.test(typed) ? { app: "Mail" } : null);
 }
@@ -157,7 +157,7 @@ const TAKES_A_VALUE = new Set(["-l", "-o", "-O", "+o", "+O", "--rcfile", "--init
 const CODE_FROM_ELSEWHERE = /^(?:-m.*|-V|--version|--help|--test|--run(?:=.*)?)$/;
 const WHOLE_VARIABLE = /^\$(?:\{?\w+\}?$|\()/;
 const GROUP_PIPED = /(?<!\|)\|&?\s*(?:\(|\{\s)\s*$/;
-const TYPED_MAIL_EVIDENCE = /\s-[st](?:\s|$)|</;
+const TYPED_MAIL_EVIDENCE = /\s-[st](?:\s|$)|\s<\s|<</;
 const PYTHON_MAILS = /\.sendmail\s*\(/;
 const MOST_NESTING = 6;
 const RUNNERS = new Set(["uv", "uvx", "poetry", "pipenv", "pdm", "rye", "hatch", "pixi", "conda", "pnpm", "npx", "yarn", "bunx", "mise", "pyenv", "rbenv", "nodenv", "timeout", "gtimeout"]);
@@ -286,8 +286,11 @@ function evalsUnknown(command: string): boolean {
 }
 
 function readsCodeFromInput(command: ShellCommand, depth: number): boolean {
+  if (command.words.some((word, i) => word.text === "command" && /^-[vV]$/.test(command.words[i + 1]?.text ?? ""))) return false;
+  const flag = command.words.findIndex((word) => word.text === "-I" || word.text === "-J");
+  const replaced = flag < 0 ? undefined : command.words[flag + 1];
   let words = commandWords(command);
-  while (words[0] && (words[0].text.startsWith("-") || LEADERS.has(baseName(words[0].text)))) words = words.slice(1);
+  while (words[0] && (words[0] === replaced || words[0].text.startsWith("-") || LEADERS.has(baseName(words[0].text)))) words = words.slice(1);
   const [name, ...rest] = words;
   if (command.words.some((word) => word.text === "xargs")) {
     return !name || name.text === "{}" || command.words.some((word) => RUNS_INPUT.test(baseName(word.text)) || SENDERS_BY_NAME.has(baseName(word.text)));

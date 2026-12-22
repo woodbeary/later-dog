@@ -113,12 +113,14 @@ function listed(value: unknown): string {
 function sendsFromCommand(operation: MacOperation): CommandSend | null {
   if (operation.action === "command_input") return operation.shown?.input === undefined ? typedSends(operation.input) : null;
   if (operation.action !== "run_command") return null;
-  return commandSends(operation.command) ?? (operation.shown?.fed ? inputSends(operation.shown.command) : null);
+  const own = commandSends(operation.command);
+  const fed = operation.shown?.fed ? inputSends(operation.shown.command) : null;
+  return fed && own?.app === "a decoded command" ? fed : own ?? fed;
 }
 
 function sendWords(operation: MacOperation): string | null {
   const fromCommand = sendsFromCommand(operation);
-  if (fromCommand) return commandSendWords(fromCommand, operation.command ?? operation.input ?? "", operation.shown);
+  if (fromCommand) return commandSendWords(fromCommand, (operation.action === "command_input" ? operation.input : operation.command) ?? "", operation.shown);
   const args = operation.arguments ?? {};
   if (operation.action === "send_text") return `To ${String(args.to ?? "")}\n\n${String(args.text ?? "")}`;
   if (operation.action !== "send_email") return null;

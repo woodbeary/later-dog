@@ -58,14 +58,19 @@ describe("Mac approval gate", () => {
 
   it("asks each time before a vault item is handed to a program that may run it, and before typed text that sends", async () => {
     const operations = [
-      { action: "run_command", command: "printf %s 'eA==' | base64 --decode | {\ncd /tmp && osascript\n}", shown: { command: "cd /tmp && osascript", notes: ["# later.dog gives script from the vault to the command as its input"], fed: true as const } },
-      { action: "command_input", input: 'tell application "Messages" to send "hi" to buddy "+15550104477"' },
+      { action: "run_command", command: "printf %s 'eA==' | base64 --decode | {\nosascript\n}", shown: { command: "osascript", notes: ["# later.dog gives script from the vault to the command as its input"], fed: true as const } },
+      { action: "command_input", command: 'osascript -e \'tell application "Messages" to send "not this" to buddy "+15550100000"\'', input: 'tell application "Messages" to send "hi" to buddy "+15550104477"\n' },
     ];
-    for (const operation of operations) {
+    const shown = [
+      ["hands a vault item to a program that may run it", "# later.dog gives script from the vault"],
+      ['buddy "+15550104477"'],
+    ];
+    for (const [index, operation] of operations.entries()) {
       const waiting = ask(operation);
       await vi.waitFor(() => expect(openCards()).toHaveLength(1));
       const card = openCards()[0]!.card!;
-      expect(card.detail).toContain(operation.action === "run_command" ? "# later.dog gives script from the vault" : "To +15550104477");
+      for (const words of shown[index]!) expect(card.subtitle).toContain(words);
+      expect(card.subtitle).not.toContain("not this");
       gate.resolve(card.requestId!, "allow");
       expect(await waiting).toEqual({ ok: true });
     }
