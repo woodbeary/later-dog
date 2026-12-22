@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 11 AM Pacific)
+### 2.0 Where the work stands (22 December, about noon Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -91,6 +91,12 @@ Update this section after anything lands, deploys or publishes.
   over a whole copy are opened only once the whole copy is unpacked. Without this the largest home
   could not be restored at all, on its own computer or a shared one. Computers deployed code-only
   (version a0f3ab32, healthz 200; before it 7bbf040e).
+- #663: a very large home can be saved. Packing may take 30 minutes and unpacking 45, the alarm
+  leaves a long upkeep pass running instead of hitting the 15 minute alarm limit, a pass that has
+  not ended after 3 hours restarts the object, and the move and go-back waits follow the new
+  limits. Computers deployed code-only (version b219dad7, healthz 200; before it a0f3ab32) and the
+  home released as rel-ac6d0ed3f3c0, checks passing. Not seen live: an upkeep pass longer than five
+  minutes started by the alarm itself (both long saves were asked for).
 
 **Computers**
 
@@ -109,9 +115,14 @@ Update this section after anything lands, deploys or publishes.
   missing) and first save made: 7aecd3c8, 89e6b9ea, cb7bb205, 13e1e9d2, 9fc67378 and 74259685
   (its files outside the saved home were packed, moved and put back; the archive is kept in its
   home as `computer-files-kept-2026-12-22.tgz`).
-B73
-- A whole save has a 12 minute packing limit, and a restore makes the next save whole. The 12 GB
-  test home passed the limit once on a shared computer. Watch `could not save` for large homes.
+- b73ed631, the largest (19 GB unpacked, half a million files), moved at 10:14 AM. Its first whole
+  save there was stopped at the old 12 minute packing limit; after #663 it took 19 minutes, and the
+  next save took 4.5 minutes and sent only the 6 MB that changed. A whole copy older than a day is
+  packed again in full, so expect one 19 minute save a day from it, and about 20 minutes to restore
+  it. The archive of files that were outside its saved home stays there as
+  `.kept-outside-home-20261222.tgz` (256 MB).
+- A deploy of the computers service resets a computer's object about five minutes later, which cuts
+  a save that is still running. Start a long save after that, not right after a deploy.
 
 **Next, in order**
 
