@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (21 December, about 9:30 PM Pacific)
+### 2.0 Where the work stands (21 December, about 10 PM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -95,13 +95,20 @@ Update this section after anything lands, deploys or publishes.
   when the command is that one send and otherwise says why it asks and shows all of it; a typed
   saved password is not written to the reply's action rows; a computer says why it did not publish
   a save. The Mac app's part (its activity list) ships with the next desktop release.
+- A command run in the background on a cloud computer is recorded before it is started. A start
+  with no answer is followed, not repeated: the dog gets the run id, and the run is reported as
+  stopped only after three minutes of no sign of it. A start the service refused leaves no record.
+  An error after a start names the run, and a Stop pressed while a start is in flight stops that
+  run. Home only; no computers change.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Not seen on a device after publishing.
 
 **Next, in order**
 
-1. Release main to the owner's home with `release.mjs now --wait 1` if `release.mjs status` still
-   shows an older release than the pointer's. It switches by itself once no dog is working.
+1. The pointer was moved to main 8b1e4804b (#644) at 9:54 PM Pacific; the home still ran
+   rel-89b3c7a23997 because dogs were working. It switches by itself once none is. Check with
+   `release.mjs status`, release again if main has moved, and look at a Mac card and a background
+   run on the new release.
 2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while
    no dog is working on a shared computer and after every present dog has a new full save. A 9 GiB
    packed home comes back on a fresh computer in about 11 minutes, inside the restore's 20. A dog
@@ -114,9 +121,8 @@ Update this section after anything lands, deploys or publishes.
    questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
    the security session and draft #635.
 5. Lane C: #640 and #643 covered one exact call and lent redelivery. The rest of the order is in
-   `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of every changing action
-   (and a record written before a background run starts), actions bound to what the dog saw, and
-   done backed by evidence.
+   `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of every changing action,
+   actions bound to what the dog saw, and done backed by evidence.
 6. Lanes D to G, then present Lane H's checklist.
 7. A Mac command that takes a vault item in an environment value or a file still asks every time,
    because the send check reads the command with later.dog's own decode lines in it.

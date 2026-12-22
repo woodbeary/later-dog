@@ -133,6 +133,15 @@ describe("a heavy command on the dog's own computer", () => {
     expect(await runs.finish(box, record)).toMatchObject({ id, state: "failed", exitCode: null });
   });
 
+  it("gives the computer's reason when a start is answered with an error it cannot rule out", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const failing: RunBox = { ...box, exec: async (command, timeoutMs) => launches(command) ? { exitCode: null, stdout: "", stderr: "The container stopped answering." } : box.exec(command, timeoutMs) };
+    const runs = new ComputerRuns(state, fast);
+    await expect(runs.start(failing, { botId: "dog", folder, command: "echo maybe" })).rejects.toThrow(/failed: The container stopped answering\., so it may or may not be running \(run_id [0-9a-f]{8}\)/);
+  });
+
   it("keeps the reason and no record when the service refused before running anything", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);

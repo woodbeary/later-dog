@@ -292,8 +292,10 @@ export function parts(bytes: Buffer, size = PART_BYTES): Buffer[] {
   return out.length ? out : [Buffer.alloc(0)];
 }
 
+const saidBy = (result: BoxExec): string => (result.stderr || result.stdout).trim().slice(-600) || `exit ${result.exitCode}`;
+
 function must(result: BoxExec, what: string): BoxExec {
-  if (result.exitCode !== 0) throw new Error(`${what} on the cloud computer failed: ${(result.stderr || result.stdout).trim().slice(-600) || `exit ${result.exitCode}`}`);
+  if (result.exitCode !== 0) throw new Error(`${what} on the cloud computer failed: ${saidBy(result)}`);
   return result;
 }
 
@@ -422,25 +424,26 @@ export class ComputerRuns {
     const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), { ...record, unconfirmed: true });
-    const confirmed = await this.#launch(box, record, launch);
+    const unconfirmed = await this.#launch(box, record, launch);
     input.started?.(record);
-    if (!confirmed) throw Object.assign(new Error(`No answer came back when starting the command, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
+    if (unconfirmed) throw Object.assign(new Error(`${unconfirmed}, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
     return { ...record, sentFiles, sentBytes };
   }
 
-  async #launch(box: RunBox, record: RunRecord, launch: string): Promise<boolean> {
+  async #launch(box: RunBox, record: RunRecord, launch: string): Promise<string | null> {
     const path = this.#runPath(record.botId, record.id);
     const answer = await box.exec(launch, 30_000).catch(() => null);
     if (answer?.exitCode === 0) {
       try { this.#writeJson(path, record, true); } catch {}
-      return true;
+      return null;
     }
     if (answer && (answer.refused || (answer.exitCode !== null && answer.exitCode > 0 && answer.exitCode < 124))) {
       rmSync(path, { force: true });
       must(answer, "starting the command");
     }
     const seen = await this.liveness(box, record).catch((): RunLiveness => "unsure");
-    return seen === "alive" || seen === "exited";
+    if (seen === "alive" || seen === "exited") return null;
+    return answer ? `Starting the command on the cloud computer failed: ${saidBy(answer)}` : "No answer came back when starting the command";
   }
 
   record(botId: string, id: string): RunRecord | null {
