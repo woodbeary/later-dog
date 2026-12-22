@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (21 December, about 10 PM Pacific)
+### 2.0 Where the work stands (22 December, about 12:30 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -100,13 +100,22 @@ Update this section after anything lands, deploys or publishes.
   stopped only after three minutes of no sign of it. A start the service refused leaves no record.
   An error after a start names the run, and a Stop pressed while a start is in flight stops that
   run. Home only; no computers change.
+- #646: a shared computer run that was sent and never answered is reported as unconfirmed, not as
+  never sent. The computers part is not deployed; it goes with the full deploy below.
+- #647: a Mac command that hands input to a program, or types a message into one, asks each time.
+- #648: when the answer to a dog's cloud command is lost (`exec` or `run_on_computer`), the next
+  identical command is held back once with a note that it may have run
+  (`server/laterdog/unanswered-commands.ts`). Fixtures only; no live computer was exercised.
+- A card answered while the dog could not start yet is kept across a planned restart and starts the
+  dog once, and a release hold that lapses starts it too (`server/laterdog/held-follow-ups.ts`). A
+  crash still loses it, as before. Fixtures only.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
-  published to beta (group 70ef0b48). Not seen on a device after publishing.
+  published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
 
 **Next, in order**
 
-1. The pointer was moved to main 8b1e4804b (#644) at 9:54 PM Pacific; the home still ran
-   rel-89b3c7a23997 because dogs were working. It switches by itself once none is. Check with
+1. The pointer was moved to main 47ddcdea9 (#648) at 12 AM Pacific on the 22nd; the home still ran
+   rel-89b3c7a23997 because a dog was working. It switches by itself once none is. Check with
    `release.mjs status`, release again if main has moved, and look at a Mac card and a background
    run on the new release.
 2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while
@@ -120,9 +129,11 @@ Update this section after anything lands, deploys or publishes.
 4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
    questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
    the security session and draft #635.
-5. Lane C: #640 and #643 covered one exact call and lent redelivery. The rest of the order is in
-   `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of every changing action,
-   actions bound to what the dog saw, and done backed by evidence.
+5. Lane C: #640, #643, #648 and the kept card answers covered one exact call, lent redelivery, a
+   yes after a restart, lost command answers and waiting follow-ups. Still open, from
+   `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of screen and file changes,
+   actions bound to what the dog saw (measure false refusals before it refuses anything), and done
+   backed by evidence.
 6. Lanes D to G, then present Lane H's checklist.
 7. A Mac command that takes a vault item in an environment value or a file still asks every time,
    because the send check reads the command with later.dog's own decode lines in it.

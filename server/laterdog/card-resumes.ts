@@ -22,6 +22,7 @@ import {
   deviceApprovalRenewPrompt,
   deviceApprovalRenewable,
 } from "./device-approval-wait.ts";
+import type { HeldFollowUps } from "./held-follow-ups.ts";
 import { updatesByChat } from "./parked-updates.ts";
 import { steerWhileRunning } from "./queued-steer.ts";
 import { steerParkedResume } from "./resume-steer.ts";
@@ -180,6 +181,8 @@ export interface CardResumes {
   dispatchTakeoverResume(entry: TakeoverResumeEntry): void;
   drainTakeoverResumes(): void;
   drainAll(): void;
+  heldFollowUps(): HeldFollowUps;
+  parkHeldFollowUps(held: HeldFollowUps): void;
 }
 
 export function createCardResumes(deps: CardResumesDeps): CardResumes {
@@ -772,6 +775,18 @@ export function createCardResumes(deps: CardResumesDeps): CardResumes {
     }
   }
 
+  function heldFollowUps(): HeldFollowUps {
+    const idle = <Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>) =>
+      [...parked.values()].filter((entry) => !deps.threadBusy(entry.botId, entry.threadId));
+    return { connector: idle(pendingConnectorResumes), secret: idle(pendingSecretResumes), takeover: idle(pendingTakeoverResumes) };
+  }
+
+  function parkHeldFollowUps(held: HeldFollowUps): void {
+    for (const entry of held.connector) pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
+    for (const entry of held.secret) pendingSecretResumes.set(`${entry.threadId}:${entry.messageId}`, entry);
+    for (const entry of held.takeover) pendingTakeoverResumes.set(`${entry.threadId}:${entry.messageId}`, entry);
+  }
+
   function drainAll(): void {
     drainConnectorResumes();
     drainComputerResumes();
@@ -816,5 +831,7 @@ export function createCardResumes(deps: CardResumesDeps): CardResumes {
     dispatchTakeoverResume,
     drainTakeoverResumes,
     drainAll,
+    heldFollowUps,
+    parkHeldFollowUps,
   };
 }

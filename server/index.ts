@@ -738,6 +738,7 @@ import { cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, star
 import { SCREEN_DID_NOT_START_TEXT, START_RAN_OUT, carryingOnRow, cloudDidNotStart, startRanOutOfTime } from "./laterdog/computer-start.ts";
 import { createIdleReload } from "./laterdog/idle-reload.ts";
 import { switchDrain } from "./laterdog/switch-drain.ts";
+import { saveHeldFollowUps, takeHeldFollowUps } from "./laterdog/held-follow-ups.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
@@ -3716,8 +3717,13 @@ function parksBehindCoordination(botId: string, threadId: string): boolean {
   return (store.projectBotForTask(botId, threadId) ?? store.bot(botId))?.parkDirectMessages === true;
 }
 
+function drainHeldWork(): void {
+  drainQueuedSends();
+  cardResumes.drainAll();
+}
+
 function botAtThreadCapacity(botId: string): boolean {
-  if (switchDrain.holds(drainQueuedSends)) return true;
+  if (switchDrain.holds(drainHeldWork)) return true;
   return store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length >= maxConcurrentBotThreads(cfg);
 }
 
@@ -13793,6 +13799,9 @@ const {
   drainTakeoverResumes,
 } = cardResumes;
 
+const heldFollowUpsFile = join(DATA_DIR, "held-follow-ups.json");
+cardResumes.parkHeldFollowUps(takeHeldFollowUps(heldFollowUpsFile));
+
 const secureForms = new SecureForms({
   inThread: (botId, threadId) => {
     const owner = connectorThread(botId, threadId);
@@ -23307,7 +23316,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   }).finally(() => {
     pickingUpAfterRestart = false;
     awaitingPickup.clear();
-    drainQueuedSends();
+    drainHeldWork();
     finishRestartPickup();
   });
 });
@@ -23316,6 +23325,7 @@ const gracefulShutdown = createGracefulShutdown({
   cleanup: [
     () => {
       store.flushBots();
+      if (!restartRequested) saveHeldFollowUps(heldFollowUpsFile, cardResumes.heldFollowUps());
       followupsReady = false;
       companyShutdown = true;
       inflightTurns.markPlanned();
