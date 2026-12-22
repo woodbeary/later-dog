@@ -33,7 +33,7 @@ export type FilePlace = "cloud-computer" | "local-vm" | "folders";
 export function missingFileText(path: string, place: FilePlace): string {
   if (place === "local-vm") return `No file was found at ${path}. Save it under /home/cua/workspace (or your working folder) and pass its exact path.`;
   if (place === "cloud-computer") {
-    return `No file was found at ${path} in your folders or on your cloud computer. Pass the exact path of the finished file: one in your working folder, or one on your cloud computer such as /tmp/out/report.pdf.`;
+    return `No file was found at ${path} in your folders or on your cloud computer. Pass the exact path of the finished file: one in your working folder such as report.pdf, or the full path of one on your cloud computer.`;
   }
   return `No file was found at ${path}. Save it in your working folder and pass its exact path.`;
 }

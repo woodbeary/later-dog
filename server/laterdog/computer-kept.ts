@@ -1,0 +1,1 @@
+export const COMPUTER_KEPT_WORDS = "Keep what you need later in your home folder, your working folder or a project folder; when this computer restarts, sleeps or rests you, /tmp and other places may be cleared.";

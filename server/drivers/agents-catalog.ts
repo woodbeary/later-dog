@@ -4,6 +4,7 @@ import { OPTIONS_CARD_LIMITS, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/o
 import { TAKEOVER_REASONS } from "../../shared/takeover.ts";
 import { agentToolAnnotations } from "../agent-tool-policy.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "../laterdog/computer-command.ts";
+import { COMPUTER_KEPT_WORDS } from "../laterdog/computer-kept.ts";
 import { COMPUTER_RULE } from "../laterdog/mac-computer.ts";
 import { MACHINE_SIZE_HINT, MACHINE_SIZES } from "../laterdog/machine-size-words.ts";
 
@@ -434,7 +435,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "run_on_computer",
     description:
-      'Run a command on your own cloud computer: heavy work (install, build, typecheck, test suite, browser test, media processing), so it can\'t freeze the home all dogs share, and anything that must keep running, such as a server, tunnel or preview link. Copies the folder there (changes only, no node_modules or build output), runs it, and shows the end of the output. Use outputs "remote" for checks, servers or scratch work whose files should stay on the computer. The default "home" brings back files it made or changed. Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, past its usual 8 hours awake (a trial still sleeps at 8 hours or when its minutes run out; another provider stops a run at 2 hours), and may wake you when it ends. Run a server in the foreground, not through a command that starts it and returns, with wait_minutes 1. Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it.',
+      'Run a command on your own cloud computer: heavy work (install, build, typecheck, test suite, browser test, media processing), so it can\'t freeze the home all dogs share, and anything that must keep running, such as a server, tunnel or preview link. Copies the folder there (changes only, no node_modules or build output), runs it, and shows the end of the output. Use outputs "remote" for checks, servers or scratch work whose files should stay on the computer. The default "home" brings back files it made or changed. Packages stay installed there between runs. One call waits until the command ends, up to wait_minutes (default 4, at most 60). A run still going then keeps going and gives you its run_id. later.dog checks it every 30 seconds, which keeps your computer awake while it runs, past its usual 8 hours awake (a trial still sleeps at 8 hours or when its minutes run out; another provider stops a run at 2 hours), and may wake you when it ends. Run a server in the foreground, not through a command that starts it and returns, with wait_minutes 1. Do your other work first, then call again with only run_id when you need the result. That call itself waits up to its wait_minutes (default 4), so never sleep or loop before it. ' + COMPUTER_KEPT_WORDS,
     inputSchema: { type: "object", additionalProperties: false, properties: {
       command: { type: "string", maxLength: COMPUTER_COMMAND_MAX_CHARS, description: "Shell command run with bash in the folder." },
       folder: { type: "string", description: "Absolute project folder here, e.g. /data/site. Default: your working folder." },
@@ -466,12 +467,12 @@ const TOOL_DEFINITIONS = [
   {
     name: "attach_file",
     description:
-      "Attach a finished file of any type to the chat so the user can preview and download it, such as an image, video, audio clip, PDF, spreadsheet, slide deck, archive, code or data file you made. Pass its exact path: a file in your working folder, a file on your cloud computer (for example one you made there with exec, such as /tmp/out/report.pdf), or a path inside a Local VM's /home/cua/workspace. It is read from where it is, so do not copy it anywhere first. Do this instead of pasting a computer path as a link; a path on a computer cannot be opened from chat. Up to 100 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.",
+      "Attach a finished file of any type to the chat so the user can preview and download it, such as an image, video, audio clip, PDF, spreadsheet, slide deck, archive, code or data file you made. Pass its exact path: a file in your working folder (such as report.pdf), a file on your cloud computer (for example one you made there with exec), or a path inside a Local VM's /home/cua/workspace. It is read from where it is, so do not copy it anywhere first. Do this instead of pasting a computer path as a link; a path on a computer cannot be opened from chat. Up to 100 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        path: { type: "string", description: "The file's exact path, for example /tmp/out/report.pdf on your cloud computer or report.pdf in your working folder." },
+        path: { type: "string", description: "The file's exact path, for example report.pdf in your working folder, or a full path on your cloud computer." },
         name: { type: "string", description: "Optional file name to show the user. Defaults to the file's own name." },
       },
       required: ["path"],

@@ -4,6 +4,7 @@ import type { AppConfig } from "./config.ts";
 import { CONTROL_REFUSAL_PLAIN } from "./control-client.ts";
 import { compileToolSchema, schemaProblems } from "./mcp-schema-validator.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "./laterdog/computer-command.ts";
+import { COMPUTER_KEPT_WORDS } from "./laterdog/computer-kept.ts";
 import { resolveUses, VAULT_OWNER_ONLY, type VaultItems } from "./laterdog/vault-commands.ts";
 import { capturedValue, maskValues, secretNameProblem, vaultFingerprint, VAULT_CAPTURE_SCHEMA, VAULT_USES_SCHEMA, wrapVaultCommand } from "./laterdog/vault-refs.ts";
 import { closeTabsScript, parseTargets, splitTabListing, TAB_TRACKED_TOOLS, withTabListing, type Opened } from "./laterdog/cloud-tabs.ts";
@@ -40,7 +41,7 @@ export const CLOUD_COMPUTER_TOOLS = [
   tool("scroll", "Scroll at a point on the cloud desktop.", { x: coordinate, y: coordinate, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 30 } }, ["x", "y", "direction"]),
   RUN_ACTIONS_TOOL,
   tool("open_url", "Open an HTTP or HTTPS URL in your tab of the cloud computer's browser. Tabs you open close when your turn ends, except the one on screen.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
-  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes and is for commands that finish; check on work with short calls that do not begin with sleep, and to wait for work, run it with run_on_computer and wait on its run_id. Something that must keep running after the call (a server, tunnel, watcher or preview link) goes through run_on_computer, which keeps the computer awake while it runs; what an exec command leaves running stops when the computer sleeps. A file the person attached to the chat is copied to ~/attachments when a command names it. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
+  tool("exec", "Run a shell command on the assigned cloud computer. One call gets about two minutes and is for commands that finish; check on work with short calls that do not begin with sleep, and to wait for work, run it with run_on_computer and wait on its run_id. Something that must keep running after the call (a server, tunnel, watcher or preview link) goes through run_on_computer, which keeps the computer awake while it runs; what an exec command leaves running stops when the computer sleeps. " + COMPUTER_KEPT_WORDS + " A file the person attached to the chat is copied to ~/attachments when a command names it. For a token, password or key, pass vault items by name with vault and keep a printed one with vault_capture; never echo, cat or generate a secret in the command itself.", {
     command: { type: "string", minLength: 1, maxLength: COMPUTER_COMMAND_MAX_CHARS },
     vault: VAULT_USES_SCHEMA,
     vault_capture: VAULT_CAPTURE_SCHEMA,

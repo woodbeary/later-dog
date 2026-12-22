@@ -589,14 +589,14 @@
     },
     {
       "name": "attach_file",
-      "description": "Attach a finished file of any type to the chat so the user can preview and download it, such as an image, video, audio clip, PDF, spreadsheet, slide deck, archive, code or data file you made. Pass its exact path: a file in your working folder, a file on your cloud computer (for example one you made there with exec, such as /tmp/out/report.pdf), or a path inside a Local VM's /home/cua/workspace. It is read from where it is, so do not copy it anywhere first. Do this instead of pasting a computer path as a link; a path on a computer cannot be opened from chat. Up to 100 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.",
+      "description": "Attach a finished file of any type to the chat so the user can preview and download it, such as an image, video, audio clip, PDF, spreadsheet, slide deck, archive, code or data file you made. Pass its exact path: a file in your working folder (such as report.pdf), a file on your cloud computer (for example one you made there with exec), or a path inside a Local VM's /home/cua/workspace. It is read from where it is, so do not copy it anywhere first. Do this instead of pasting a computer path as a link; a path on a computer cannot be opened from chat. Up to 100 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "path": {
             "type": "string",
-            "description": "The file's exact path, for example /tmp/out/report.pdf on your cloud computer or report.pdf in your working folder."
+            "description": "The file's exact path, for example report.pdf in your working folder, or a full path on your cloud computer."
           },
           "name": {
             "type": "string",
