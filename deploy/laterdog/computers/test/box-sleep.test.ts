@@ -189,7 +189,7 @@ describe("a customer's idle box goes to sleep", () => {
     ]);
   }));
 
-  it("sleeps at the fourth try though a dog's working folder files cannot be sent home, and says they do not come back", () => timed(async (said) => {
+  it("sleeps at the fourth try though a dog's working folder files cannot be sent home, having packed them into its home", () => timed(async (said) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { container, instance } = quietBox({ person: "trial:trl_a", unsent: ["dog-b"] });
     const saves = vi.spyOn(instance, "save").mockResolvedValue({ bytes: 1 } as never);

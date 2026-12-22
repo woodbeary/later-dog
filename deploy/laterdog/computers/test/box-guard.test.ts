@@ -218,7 +218,7 @@ describe("the personal box restarts without losing a dog's files", () => {
       expect(said.join("\n")).toContain("working folder files of 1 of its dogs could not be sent home (dog-b)");
       expect(container.starts).toHaveLength(0);
       expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 3 });
-      expect(said.join("\n")).toContain("the working folder files of 1 of its dogs could not be sent home in 4 tries (dog-b); those files do not come back");
+      expect(said.join("\n")).toContain("the working folder files of 1 of its dogs could not be sent home in 4 tries (dog-b); what could be packed is in each dog's home under unsent-work/");
     } finally {
       vi.useRealTimers();
       vi.restoreAllMocks();
