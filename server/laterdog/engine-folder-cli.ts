@@ -45,6 +45,22 @@ async function lockedWork(action: string, path: string, state: string, input: st
   }
 }
 
+async function flushRegistered(file: string, name: string, state: string): Promise<void> {
+  const binding = JSON.parse(readFileSync(file, "utf8")) as EngineWorkFolder;
+  if (guestFolderDir(binding.path, state) !== join(state, name))
+    throw new Error("Invalid guest working folder registration");
+  try {
+    await runLocked(binding.path, state, "", LOCK_WAIT_MS, "save-locked");
+  } catch (error) {
+    if (error instanceof FolderGone) {
+      process.stderr.write(`skipped a working folder that is deleted or was never published in durable storage, so there is nothing to save it into: ${binding.path}\n`);
+      return;
+    }
+    if (!(error instanceof FolderBusy)) throw error;
+    process.stderr.write(`skipped a working folder another checkout holds; its saved copy stays in durable storage: ${binding.path}\n`);
+  }
+}
+
 async function main() {
   const [, , action, path, state = ENGINE_FOLDER_STATE] = process.argv;
   const dataRoot = process.env.LATERDOG_FOLDER_DATA_ROOT ?? "/data";
@@ -70,25 +86,20 @@ async function main() {
     return;
   }
   if (action === "flush-all") {
-    if (!existsSync(ENGINE_FOLDER_STATE)) return;
-    for (const name of readdirSync(ENGINE_FOLDER_STATE)) {
+    if (!existsSync(state)) return;
+    let unsaved: unknown;
+    for (const name of readdirSync(state)) {
       if (!/^[a-f0-9]{64}$/.test(name)) continue;
-      const file = join(ENGINE_FOLDER_STATE, name, "grant.json");
+      const file = join(state, name, "grant.json");
       if (!existsSync(file)) continue;
-      const binding = JSON.parse(readFileSync(file, "utf8")) as EngineWorkFolder;
-      if (guestFolderDir(binding.path) !== join(ENGINE_FOLDER_STATE, name))
-        throw new Error("Invalid guest working folder registration");
       try {
-        await runLocked(binding.path, ENGINE_FOLDER_STATE, "", LOCK_WAIT_MS, "save-locked");
+        await flushRegistered(file, name, state);
       } catch (error) {
-        if (error instanceof FolderGone) {
-          process.stderr.write(`skipped a working folder that is deleted or was never published in durable storage, so there is nothing to save it into: ${binding.path}\n`);
-          continue;
-        }
-        if (!(error instanceof FolderBusy)) throw error;
-        process.stderr.write(`skipped a working folder another checkout holds; its saved copy stays in durable storage: ${binding.path}\n`);
+        process.stderr.write(`could not save the working folder registered at ${file}\n`);
+        unsaved ??= error;
       }
     }
+    if (unsaved) throw unsaved;
     return;
   }
   if (!["locked", "save-locked", "hydrate", "checkpoint"].includes(action) || !path)
