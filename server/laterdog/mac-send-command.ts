@@ -70,10 +70,12 @@ export function commandSends(command: string | undefined): CommandSend | null {
   return sendsIn((command ?? "").trim(), 0);
 }
 
+export const bothEnds = (text: string): string => (text.length > 200 ? `${text.slice(0, 140)}…${text.slice(-60)}` : text);
+
 export function commandSendWords(send: CommandSend, command: string): string {
   if (send.to && send.text) return `To ${send.to}\n\n${send.text}`;
   const shown = command.trim().replace(/\s+/g, " ");
-  const clipped = shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
+  const clipped = bothEnds(shown);
   if (send.reaches) return `This runs ${send.app} that ${send.reaches}, so it could send a message from your Mac. It asks first.\n\n${clipped}`;
   if (send.unread) return `This ${send.unread}, which later.dog can't read, so it can't tell whether it sends a message from your Mac. It asks first.\n\n${clipped}`;
   const who = send.to ? ` to ${send.to}` : "";

@@ -4,7 +4,8 @@ import { MAC_ALLOW_KEY } from "../shared/cloud-home.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
 import { composeNotification, type NotificationOutcome } from "./notify.ts";
-import { commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
+import { bothEnds, commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
+import { callDigest } from "./laterdog/approval-digest.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 export type MacMode = "ask" | "always" | "never";
@@ -94,7 +95,7 @@ export function macDetail(operation: MacOperation): string {
     : operation.action === "run_command" ? (operation.command ?? "").trim()
     : operation.action === "computer_call" ? appLabel(operation)
       : macPathLabel(operation.path);
-  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  return bothEnds(text);
 }
 
 export function macPathLabel(path: string | undefined): string {
@@ -149,6 +150,7 @@ interface OpenCard {
   requestMessageId: string | undefined;
   kind: MacKind;
   detail: string;
+  call: string | undefined;
   waiters: Set<Waiter>;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -250,10 +252,10 @@ export class MacApprovals {
     const grant = this.grants.get(grantKey(input.threadId, input.bot.id, input.computerId));
     if (!eachTime && grant && grant.kinds.has(kind) && grant.messageId === requestMessageId) return ALLOWED;
     if (!input.active()) return { ok: false, status: 401, error: TURN_ENDED };
-    const detail = macDetail(input.operation);
+    const call = callDigest(tool, input.operation);
     const card = [...this.open.values()].find((candidate) =>
       candidate.threadId === input.threadId && candidate.botId === input.bot.id && candidate.computerId === input.computerId &&
-      candidate.kind === kind && (eachTime ? candidate.detail === detail : candidate.requestMessageId === requestMessageId))
+      candidate.kind === kind && (eachTime ? candidate.call === call : candidate.requestMessageId === requestMessageId))
       ?? this.openCard(input, tool, kind, requestMessageId);
     return await new Promise<MacVerdict>((resolve) => {
       card.waiters.add({ resolve, active: input.active });
@@ -324,7 +326,7 @@ export class MacApprovals {
     });
     const cardMs = this.deps.cardMs ?? MAC_CARD_MS;
     const card: OpenCard = {
-      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, waiters: new Set(),
+      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, call: callDigest(tool, input.operation), waiters: new Set(),
       timer: setTimeout(() => {
         const open = this.open.get(requestId);
         if (open) this.settle(open, { answered: "unavailable", expired: true }, { ok: false, status: 408, error: MAC_EXPIRED });
