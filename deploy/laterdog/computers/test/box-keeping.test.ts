@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { KEEP_DAYS, HEAVY_DOG_PROMOTE_BYTES, HEAVY_DOG_SAVE_BYTES, HEAVY_DOG_SAVE_EVERY_MS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, heavyDogNoticeLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, saveDueForRound, writeJournal, madeRoomLine, noRoomLine, restScript, rested, DISK_REPORT_SCRIPT, diskReportLine } from "../src/box-keeping";
+import { KEEP_DAYS, HEAVY_DOG_PROMOTE_BYTES, HEAVY_DOG_SAVE_BYTES, HEAVY_DOG_SAVE_EVERY_MS, changedDogs, changedScript, dailyKey, diskNote, foundStoppedLine, heavyDogNoticeLine, holdScript, journalKey, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, olderThanKept, restartPutOffLine, restoredLine, roundLine, saveDueForRound, writeJournal, madeRoomLine, noRoomLine, restScript, rested, DISK_REPORT_SCRIPT, diskReportLine, countSendTries, SEND_MEMORY_MS } from "../src/box-keeping";
 import { profileKey } from "../src/box-routes";
 import { memoryBucket, workerStreams } from "./memory-bucket";
 
@@ -158,6 +158,21 @@ describe("a restart that keeps each dog's files", () => {
     expect(restartPutOffLine(4, { present: [], saved: [], failed: [], unlisted: true }, {})).toBe(
       "laterdog computers: [box] generation 4 keeps running and does not restart: the box did not say which dogs are on it, so none could be saved; it tries again after 30 min",
     );
+  });
+});
+
+describe("counting failed sends of working folder files", () => {
+  it("counts each dog on its own, forgets a dog that sent, and leaves a dog the time limit never started as it was", () => {
+    const first = countSendTries({}, ["dog-a"], [], 1_000);
+    expect(first).toEqual({ "dog-a": { tries: 1, at: 1_000 } });
+    const second = countSendTries(first, ["dog-b"], ["dog-a"], 2_000);
+    expect(second).toEqual({ "dog-a": { tries: 1, at: 2_000 }, "dog-b": { tries: 1, at: 2_000 } });
+    expect(countSendTries(second, ["dog-b"], [], 3_000)).toEqual({ "dog-b": { tries: 2, at: 3_000 } });
+  });
+
+  it("starts a dog's count again when its last failed send is older than six hours", () => {
+    const before = { "dog-a": { tries: 3, at: 1_000 } };
+    expect(countSendTries(before, ["dog-a"], [], 1_000 + SEND_MEMORY_MS)).toEqual({ "dog-a": { tries: 1, at: 1_000 + SEND_MEMORY_MS } });
   });
 });
 

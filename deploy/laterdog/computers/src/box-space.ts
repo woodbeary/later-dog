@@ -120,96 +120,58 @@ def safe_lstat(path):
         return None
 
 def rm_stale_tree(root, cutoff, remove_root=True):
-    st = safe_lstat(root)
-    if st is None or os.path.islink(root):
+    st = lstat_path(root)
+    if st is None or stat.S_ISLNK(st.st_mode):
         return 0
-    if not os.path.isdir(root):
-        if st.st_mtime <= cutoff:
-            try:
-                os.unlink(root)
-                return st.st_size
-            except OSError:
-                return 0
-        return 0
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_size if st.st_mtime <= cutoff and remove_path(root) else 0
     freed = 0
-    for cur, dirs, files in os.walk(root, topdown=False, followlinks=False):
+    for cur, dirs, files, fd in walk_at(root):
         for name in files:
-            p = os.path.join(cur, name)
-            fst = safe_lstat(p)
-            if fst is None:
-                continue
-            if os.path.islink(p):
-                if fst.st_mtime <= cutoff:
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
-                continue
-            if fst.st_mtime <= cutoff:
-                try:
-                    os.unlink(p)
-                    freed += fst.st_size
-                except OSError:
-                    pass
+            fst = stat_at(fd, name)
+            if fst is not None and fst.st_mtime <= cutoff and remove_at(fd, name) and not stat.S_ISLNK(fst.st_mode):
+                freed += fst.st_size
         for name in dirs:
-            p = os.path.join(cur, name)
-            if os.path.islink(p):
-                continue
-            try:
-                os.rmdir(p)
-            except OSError:
-                pass
+            dst = stat_at(fd, name)
+            if dst is not None and stat.S_ISDIR(dst.st_mode):
+                remove_at(fd, name, True)
     if remove_root:
-        try:
-            os.rmdir(root)
-        except OSError:
-            pass
+        remove_path(root, True)
     return freed
 
 def is_protected_tmp_name(name):
     return name in SYSTEM_TMP_SKIP_NAMES or any(name.startswith(prefix) for prefix in SYSTEM_TMP_SKIP_PREFIXES)
 
 def rm_stale_system_tree(root, cutoff, remove_root=True):
-    st = safe_lstat(root)
+    st = lstat_path(root)
     if st is None or not stat.S_ISDIR(st.st_mode):
         return 0
     root_mtime = st.st_mtime
+    above = os.path.dirname(os.path.abspath(root))
     freed = 0
     dirs_to_prune = []
-    for cur, dirs, files in os.walk(root, topdown=True, followlinks=False):
+    for cur, dirs, files, fd in walk_at(root, True):
         kept_dirs = []
         for name in dirs:
             if is_protected_tmp_name(name):
                 continue
-            p = os.path.join(cur, name)
-            dst = safe_lstat(p)
+            dst = stat_at(fd, name)
             if dst is not None and stat.S_ISDIR(dst.st_mode):
                 kept_dirs.append(name)
-                dirs_to_prune.append(p)
+                dirs_to_prune.append(os.path.join(above, cur, name))
         dirs[:] = kept_dirs
         for name in files:
             if is_protected_tmp_name(name):
                 continue
-            p = os.path.join(cur, name)
-            fst = safe_lstat(p)
+            fst = stat_at(fd, name)
             if fst is None or not stat.S_ISREG(fst.st_mode):
                 continue
-            if fst.st_mtime <= cutoff:
-                try:
-                    os.unlink(p)
-                    freed += fst.st_size
-                except OSError:
-                    pass
+            if fst.st_mtime <= cutoff and remove_at(fd, name):
+                freed += fst.st_size
     for p in reversed(dirs_to_prune):
-        try:
-            os.rmdir(p)
-        except OSError:
-            pass
+        remove_path(p, True)
     if remove_root and root_mtime <= cutoff:
-        try:
-            os.rmdir(root)
-        except OSError:
-            pass
+        remove_path(root, True)
     return freed
 
 def clean_system_tmp_dir(root, cutoff):
@@ -228,12 +190,8 @@ def clean_system_tmp_dir(root, cutoff):
         if est is None:
             continue
         if stat.S_ISREG(est.st_mode):
-            if est.st_mtime <= cutoff:
-                try:
-                    os.unlink(entry.path)
-                    freed += est.st_size
-                except OSError:
-                    pass
+            if est.st_mtime <= cutoff and remove_path(entry.path):
+                freed += est.st_size
         elif stat.S_ISDIR(est.st_mode):
             freed += rm_stale_system_tree(entry.path, cutoff, remove_root=True)
     return freed
@@ -464,12 +422,8 @@ if clean_caches:
             for entry in os.scandir(apt_cache):
                 if entry.name.endswith(".deb") and not entry.is_symlink() and entry.is_file(follow_symlinks=False):
                     fst = safe_lstat(entry.path)
-                    if fst and fst.st_mtime <= fresh_cutoff:
-                        try:
-                            os.unlink(entry.path)
-                            caches_bytes += fst.st_size
-                        except OSError:
-                            pass
+                    if fst and fst.st_mtime <= fresh_cutoff and remove_path(entry.path):
+                        caches_bytes += fst.st_size
         except OSError:
             pass
 

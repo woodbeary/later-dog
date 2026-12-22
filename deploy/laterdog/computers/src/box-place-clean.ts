@@ -16,7 +16,7 @@ export const WORK_FOLDER_FLUSH_COMMAND =
 export function flushDogWorkFoldersScript(
   dog: string,
   uid: number,
-  paths: { profiles?: string; places?: string } = {},
+  paths: { profiles?: string; places?: string; boxStopping?: boolean } = {},
 ): string {
   if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid < FIRST_DOG_UID) return "exit 0";
   const profiles = checkedPath(paths.profiles ?? BOX_PROFILES, "profiles");
@@ -24,11 +24,13 @@ export function flushDogWorkFoldersScript(
   const place = `${places}/${dog}`;
   const home = paths.profiles ? `${profiles}/${dog}/home` : boxHome(dog);
   const inner = WORK_FOLDER_FLUSH_COMMAND.replace(/'/g, "'\\''");
+  const idle = paths.boxStopping ? "" : `! pgrep -U ${uid} >/dev/null 2>&1`;
   return [
     "set -u",
     `d='${place}/engine-upper/work-folders'`,
-    `[ -d "$d" ] && mountpoint -q '${place}/engine' && [ -e '/run/netns/ldbox${uid}' ] && ! pgrep -U ${uid} >/dev/null 2>&1 || exit 0`,
     `compgen -G "$d/*/grant.json" >/dev/null || exit 0`,
+    `mountpoint -q '${place}/engine' && [ -e '/run/netns/ldbox${uid}' ] || exit ${paths.boxStopping ? 1 : 0}`,
+    ...(idle ? [`${idle} || exit 0`] : []),
     `exec env HOME='${home}' USER=dog LOGNAME=dog SHELL=/bin/bash LANG=C.UTF-8 TZ=UTC NO_AT_BRIDGE=1 LATERDOG_BOX_DOG='${dog}' LATERDOG_CWD='${home}' '${ENTER_DOG}' '${dog}' '${uid}' bash -c '${inner}'`,
   ].join("\n");
 }
@@ -46,49 +48,79 @@ def place_lstat(path):
     except OSError:
         return None
 
+def open_parent(path):
+    full = os.path.abspath(path)
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    for part in [p for p in os.path.dirname(full).split("/") if p]:
+        try:
+            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = below
+    return fd, os.path.basename(full)
+def stat_at(fd, name):
+    try:
+        return os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except OSError:
+        return None
+def remove_at(fd, name, directory=False):
+    try:
+        if directory:
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+        return True
+    except OSError:
+        return False
+def lstat_path(path):
+    try:
+        fd, name = open_parent(path)
+    except OSError:
+        return None
+    try:
+        return stat_at(fd, name)
+    finally:
+        os.close(fd)
+def remove_path(path, directory=False):
+    try:
+        fd, name = open_parent(path)
+    except OSError:
+        return False
+    try:
+        return remove_at(fd, name, directory)
+    finally:
+        os.close(fd)
+def walk_at(root, topdown=False):
+    try:
+        fd, name = open_parent(root)
+    except OSError:
+        return
+    try:
+        yield from os.fwalk(name, topdown=topdown, follow_symlinks=False, dir_fd=fd)
+    except OSError:
+        return
+    finally:
+        os.close(fd)
 def rm_tree_all(root):
-    st = place_lstat(root)
+    st = lstat_path(root)
     if st is None:
         return 0
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-        try:
-            os.unlink(root)
-            return st.st_size if stat.S_ISREG(st.st_mode) else 0
-        except OSError:
-            return 0
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_size if remove_path(root) and stat.S_ISREG(st.st_mode) else 0
     freed = 0
-    for cur, dirs, files in os.walk(root, topdown=False, followlinks=False):
+    for cur, dirs, files, fd in walk_at(root):
         for name in files:
-            p = os.path.join(cur, name)
-            fst = place_lstat(p)
-            if fst is None:
-                continue
-            try:
-                os.unlink(p)
-                if stat.S_ISREG(fst.st_mode):
-                    freed += fst.st_size
-            except OSError:
-                pass
+            fst = stat_at(fd, name)
+            if fst is not None and remove_at(fd, name) and stat.S_ISREG(fst.st_mode):
+                freed += fst.st_size
         for name in dirs:
-            p = os.path.join(cur, name)
-            dst = place_lstat(p)
-            if dst is None:
-                continue
-            try:
-                if stat.S_ISLNK(dst.st_mode):
-                    os.unlink(p)
-                else:
-                    os.rmdir(p)
-            except OSError:
-                pass
-    try:
-        os.rmdir(root)
-    except OSError:
-        pass
+            dst = stat_at(fd, name)
+            if dst is not None:
+                remove_at(fd, name, stat.S_ISDIR(dst.st_mode))
+    remove_path(root, True)
     return freed
-
 def rm_tree_contents(root):
-    st = place_lstat(root)
+    st = lstat_path(root)
     if st is None or not stat.S_ISDIR(st.st_mode):
         return 0
     freed = 0
@@ -99,25 +131,16 @@ def rm_tree_contents(root):
     for entry in entries:
         freed += rm_tree_all(entry.path)
     return freed
-
 def prune_empty_tree(root):
-    st = place_lstat(root)
+    st = lstat_path(root)
     if st is None or not stat.S_ISDIR(st.st_mode):
         return
-    for cur, dirs, _ in os.walk(root, topdown=False, followlinks=False):
+    for cur, dirs, _, fd in walk_at(root):
         for name in dirs:
-            p = os.path.join(cur, name)
-            dst = place_lstat(p)
+            dst = stat_at(fd, name)
             if dst is not None and stat.S_ISDIR(dst.st_mode):
-                try:
-                    os.rmdir(p)
-                except OSError:
-                    pass
-    try:
-        os.rmdir(root)
-    except OSError:
-        pass
-
+                remove_at(fd, name, True)
+    remove_path(root, True)
 def acquire_place_lock(lock_dir, dog):
     if not lock_dir or not PLACE_DOG_ID.match(dog):
         return None
@@ -458,19 +481,14 @@ def clean_engine_launch_dir(launch_dir):
                 if has_items:
                     preserve_state = True
                 else:
-                    try:
-                        os.rmdir(entry.path)
-                    except OSError:
+                    if not remove_path(entry.path, True):
                         preserve_state = True
             else:
                 preserve_state = True
             continue
         freed += rm_tree_all(entry.path)
     if not preserve_state:
-        try:
-            os.rmdir(launch_dir)
-        except OSError:
-            pass
+        remove_path(launch_dir, True)
     return freed, preserve_state
 
 def providers_has_uncheckpointed_transcripts(providers_dir, state_dir):

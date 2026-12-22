@@ -3,7 +3,7 @@ import { WHOLE_EVERY_MS, WHOLE_WHEN_CHANGES_PASS, changesBeside, changesIncoming
 import { savedCopies } from "../src/box-go-back";
 import { dailyKey, keepDailyCopy } from "../src/box-keeping";
 import { applyChangesScript, unpackFromStream, type UnpackBox } from "../src/box-restore";
-import { LIST_EARLIER_S, NO_LIST, SAVE_LISTS, adoptListScript, beginPackScript, dropListScript, packInParts, type PackBox, type PackPlaces, type PackRun, type Packed } from "../src/box-save";
+import { LIST_EARLIER_S, NO_LIST, SAVE_LISTS, adoptListScript, SAVE_RULES, beginPackScript, dropListScript, packInParts, type PackBox, type PackPlaces, type PackRun, type Packed } from "../src/box-save";
 import { memoryBucket, workerStreams } from "./memory-bucket";
 
 const childProcessModule = "node:child_process";
@@ -193,7 +193,7 @@ describe("when a save sends only what changed", () => {
     expect(adoptListScript("dog-a", `${A}'; rm -rf /`)).toBe("echo none");
     expect(() => applyChangesScript("dog-a", { uid: 1, gid: 1 }, "zz")).toThrow("bad checksum");
     expect(() => applyChangesScript("../x", { uid: 1, gid: 1 }, A)).toThrow("bad dog id");
-    expect(beginPackScript("dog-a", undefined, A)).toContain(`[ "$(cat '/var/lib/laterdog-box-save/dog-a/over' 2>/dev/null)" = '${A}' ] || { echo nolist; exit 0; }`);
+    expect(beginPackScript("dog-a", undefined, A)).toContain(`[ "$(cat '/var/lib/laterdog-box-save/dog-a/over' 2>/dev/null)" = '${A} ${SAVE_RULES}' ] || { echo nolist; exit 0; }`);
     expect(beginPackScript("dog-a")).not.toContain("nolist");
   });
 });
@@ -258,14 +258,14 @@ async function changesCopy(places: Places, over: string): Promise<{ sha256: stri
   return { sha256: packed.sha256, bytes };
 }
 
-function tree(root: string, skip = new Set(["Cache"])): string[] {
+function tree(root: string, skip = new Set(["./chromium/Default/Cache"])): string[] {
   const lines: string[] = [];
   const walk = (at: string, name: string): void => {
     const seen = lstatSync(at);
     if (seen.isSymbolicLink()) { lines.push(`${name} -> ${readlinkSync(at)}`); return; }
     if (seen.isDirectory()) {
       lines.push(`${name}/ ${(seen.mode & 0o777).toString(8)}`);
-      for (const child of (readdirSync(at) as string[]).sort()) if (!skip.has(child)) walk(join(at, child), `${name}/${child}`);
+      for (const child of (readdirSync(at) as string[]).sort()) if (!skip.has(`${name}/${child}`)) walk(join(at, child), `${name}/${child}`);
       return;
     }
     lines.push(`${name} ${(seen.mode & 0o777).toString(8)} ${Math.floor(seen.mtimeMs / 1000)} ${sha(readFileSync(at))}`);
@@ -296,7 +296,10 @@ describe.runIf(listing)("a whole copy and the changes since it, packed and unpac
     writeFileSync(join(home, "olddir", "in", "o.txt"), "o");
     writeFileSync(join(home, "gone", "x", "g.txt"), "g");
     writeFileSync(join(home, "kind"), "a plain file");
-    writeFileSync(join(home, "Cache", "page"), "left out");
+    writeFileSync(join(home, "Cache", "page"), "a person's own file");
+    const browserCache = join(places.profiles, "dog-a", "chromium", "Default", "Cache");
+    mkdirSync(browserCache, { recursive: true });
+    writeFileSync(join(browserCache, "page"), "left out");
     writeFileSync(join(home, "big.bin"), randomBytes(600_000));
     mkdirSync(join(places.root, "outside", "moved", "in"), { recursive: true });
     writeFileSync(join(places.root, "outside", "moved", "in", "m.txt"), "m");
@@ -324,7 +327,8 @@ describe.runIf(listing)("a whole copy and the changes since it, packed and unpac
     writeFileSync(join(home, "pkg", "node_modules", "a", "index.js"), "module");
     utimesSync(join(home, "pkg", "node_modules", "a", "index.js"), long, long);
     chmodSync(join(home, "keep", "f6.txt"), 0o600);
-    writeFileSync(join(home, "Cache", "page"), "still left out");
+    writeFileSync(join(home, "Cache", "page"), "edited");
+    writeFileSync(join(browserCache, "page"), "still left out");
 
     const changes = await changesCopy(places, whole.sha256);
     expect(changes.bytes.length).toBeLessThan(whole.bytes.length / 20);
@@ -333,7 +337,8 @@ describe.runIf(listing)("a whole copy and the changes since it, packed and unpac
     expect(await broughtBack(places, whole, changes)).toBe(true);
     expect(tree(join(places.back.profiles, "dog-a"))).toEqual(tree(join(places.profiles, "dog-a")));
     expect(existsSync(join(places.back.profiles, "dog-a", "home", "gone"))).toBe(false);
-    expect(existsSync(join(places.back.profiles, "dog-a", "home", "Cache"))).toBe(false);
+    expect(readFileSync(join(places.back.profiles, "dog-a", "home", "Cache", "page"), "utf8")).toBe("edited");
+    expect(existsSync(join(places.back.profiles, "dog-a", "chromium", "Default", "Cache"))).toBe(false);
     expect(readdirSync(places.back.profiles)).toEqual(["dog-a"]);
     expect(existsSync(places.back.runs) ? readdirSync(places.back.runs) : []).toEqual([]);
 
@@ -363,7 +368,10 @@ describe.runIf(listing)("a whole copy and the changes since it, packed and unpac
     expect((await pack(places, B)).packed).toBe(NO_LIST);
     expect(typeof (await pack(places, whole.sha256)).packed).toBe("object");
     expect(readdirSync(join(places.lists, "dog-a")).sort()).toEqual(["base.snar", "over"]);
-    expect(readFileSync(join(places.lists, "dog-a", "over"), "utf8")).toBe(whole.sha256);
+    expect(readFileSync(join(places.lists, "dog-a", "over"), "utf8")).toBe(`${whole.sha256} ${SAVE_RULES}`);
+    writeFileSync(join(places.lists, "dog-a", "over"), whole.sha256);
+    expect((await pack(places, whole.sha256)).packed).toBe(NO_LIST);
+    writeFileSync(join(places.lists, "dog-a", "over"), `${whole.sha256} ${SAVE_RULES}`);
     expect(readdirSync(places.runs)).toEqual([]);
     writeFileSync(join(places.profiles, "dog-a", "home", "notes.txt"), "kept, then edited");
     const again = await pack(places);

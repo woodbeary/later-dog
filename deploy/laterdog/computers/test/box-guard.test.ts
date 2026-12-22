@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, BOX_KEY_HEADER, BOX_UID_HEADER, CRITICAL_RECLAIM_AT, CRITICAL_RECLAIM_MS, PersonalBox } from "../src/box";
-import { HEAVY_DOG_PROMOTE_BYTES, HEAVY_DOG_SAVE_BYTES, HEAVY_DOG_SAVE_EVERY_MS, REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS } from "../src/box-keeping";
+import { HEAVY_DOG_PROMOTE_BYTES, HEAVY_DOG_SAVE_BYTES, HEAVY_DOG_SAVE_EVERY_MS, REST_AFTER_MS, RESTART_RETRY_MS, ROOM_CHECK_EVERY_MS, SEND_TRIES } from "../src/box-keeping";
 import { ENTER_DOG } from "../src/box-machine";
 import { profileKey } from "../src/box-routes";
 import { besidePrefix, changesBeside, changesIncomingKey, changesSwitchKey } from "../src/box-changes";
@@ -182,6 +182,46 @@ describe("the personal box restarts without losing a dog's files", () => {
       expect(container.starts).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("sends every dog's working folder files home before holding them and again while they are held, busy dogs included", async () => {
+    const { container, instance } = box();
+    container.running = true;
+    older(instance);
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => ({ dog });
+    expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 3 });
+    const scripts = container.execs.map((one) => one.cmd[2] ?? "");
+    const stopAt = scripts.findIndex((script) => script.includes("pkill -STOP"));
+    const sends = (from: string[]) => from.filter((script) => script.includes("flush-all"));
+    expect(sends(scripts.slice(0, stopAt))).toHaveLength(2);
+    expect(sends(scripts.slice(stopAt))).toHaveLength(2);
+    expect(sends(scripts).map((script) => script.includes("pgrep"))).toEqual([false, false, false, false]);
+  });
+
+  it("keeps running while a dog's working folder files cannot be sent home, and goes ahead after the fourth try, naming that dog", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-21T17:00:00Z"), toFake: ["Date"] });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const said: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => { said.push(line); });
+    try {
+      const { container, instance } = box();
+      container.running = true;
+      older(instance);
+      container.reply = (cmd) => ((cmd[2] ?? "").includes("flush-all") && (cmd[2] ?? "").includes("'dog-b'") ? { exitCode: 1 } : everyDogChanged(cmd));
+      (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => ({ dog });
+      for (let tried = 1; tried < SEND_TRIES; tried++) {
+        expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 2 });
+        expect(signals(container).at(-1)).toBe("pkill -CONT -U 30001\npkill -CONT -U 30002\ntrue");
+        vi.setSystemTime(Date.now() + RESTART_RETRY_MS + 1000);
+      }
+      expect(said.join("\n")).toContain("working folder files of 1 of its dogs could not be sent home (dog-b)");
+      expect(container.starts).toHaveLength(0);
+      expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 3 });
+      expect(said.join("\n")).toContain("the working folder files of 1 of its dogs could not be sent home in 4 tries (dog-b); those files do not come back");
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
     }
   });
 
@@ -466,7 +506,7 @@ describe("the personal box makes room on a full disk", () => {
   const running = (instance: PersonalBox, saves: Record<string, number>) => {
     const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
     storage.kv.put("box", { person: "person-1", generation: 2, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });
-    storage.kv.put("dog-saves", saves);
+    storage.kv.put("dog-saves-2", saves);
     storage.kv.put("saved-at", Date.now() + 24 * 60 * 60_000);
     return storage;
   };
@@ -739,6 +779,24 @@ describe("the personal box makes room on a full disk", () => {
     expect(calls).toHaveLength(2);
   }));
 
+  it("keeps a resting dog's home on the box when its working folder files cannot be sent home first", () => timed(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { container, instance } = box(() => ({ size: 1 }));
+    container.running = true;
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script.includes("df -B1")) return { stdout: `0.5 1/100 1\n4\n/dev/root ${19 * GB} ${15 * GB} ${4 * GB} 79% /\n90\n` };
+      if (script.includes("flush-all")) return { exitCode: 1 };
+      return undefined;
+    };
+    running(instance, { "dog-a": START - 60_000, "dog-b": START - 3_600_000 });
+    vi.setSystemTime(START + REST_AFTER_MS + 1000);
+    await instance.alarm();
+    const scripts = container.execs.map((one) => one.cmd[2] ?? "");
+    expect(scripts.some((script) => script.includes("flush-all"))).toBe(true);
+    expect(scripts.filter((script) => script.includes(".leaving-"))).toEqual([]);
+  }));
+
   it("flushes registered WorkFolders before resting a dog and throttles >500 MiB dogs to 30m save rounds while noticing >=1.5 GiB dogs", () => timed(async () => {
     const { container, instance } = box(() => ({ size: 1 }));
     container.running = true;
@@ -761,7 +819,7 @@ describe("the personal box makes room on a full disk", () => {
     const savedDogs: string[] = [];
     (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => { savedDogs.push(dog); return { dog }; };
     const now = Date.now();
-    storage.kv.put("dog-saves", { "dog-a": now - 10 * 60_000, "dog-b": now - 10 * 60_000 });
+    storage.kv.put("dog-saves-2", { "dog-a": now - 10 * 60_000, "dog-b": now - 10 * 60_000 });
     storage.kv.put("dog-sizes", { "dog-a": HEAVY_DOG_SAVE_BYTES + 1, "dog-b": 10 * 1024 * 1024 });
     storage.kv.put("saved-at", 0);
     await (instance as unknown as { saveRound(open: string[]): Promise<void> }).saveRound([]);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { PACK_EXCLUDES, packHome, packVerdict } from "../container/box-pack.mjs";
+import { packExcludes, packHome, packVerdict } from "../container/box-pack.mjs";
 
 const childProcessModule = "node:child_process";
 const fsModule = "node:fs";
@@ -88,7 +88,8 @@ describe("packing a dog's home on the box", () => {
     expect(verdict.packed).toBe(false);
     expect(verdict.reason).toMatch(/^tar exit 2: .{100}$/);
     expect(verdict.reason).toMatch(/Cannot open: Permission denied$/);
-    expect(PACK_EXCLUDES).toContain("--exclude=Cache");
+    expect(packExcludes("dog-a")).toContain("--exclude=dog-a/chromium/*/Cache");
+    expect(packExcludes("dog-a")).not.toContain("--exclude=Cache");
   });
 });
 

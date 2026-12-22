@@ -1,4 +1,4 @@
-import { putOffReason, type RestartKeep } from "./box-keeping";
+import { keptBackReason, type RestartKeep } from "./box-keeping";
 
 export const OWNER_BOX = "registry";
 export const SLEEP_AFTER_MS = 2 * 60 * 60_000;
@@ -34,7 +34,7 @@ export function sleptLine(generation: number, keep: RestartKeep, idleMs: number)
 }
 
 export function sleepPutOffLine(generation: number, keep: RestartKeep): string {
-  return `laterdog computers: [box] generation ${generation} stays awake: ${putOffReason(keep)}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
+  return `laterdog computers: [box] generation ${generation} stays awake: ${keptBackReason(keep)}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
 }
 
 export function ownAwakeLine(generation: number, why: string): string {

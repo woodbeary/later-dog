@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { PACK_EXCLUDES as BOX_PACK_EXCLUDES } from "../container/box-pack.mjs";
-import { CACHE_PACK_EXCLUDES, DISPOSABLE_DIR_NAMES, HOME_CACHE_DIRS, NOISE_DIR_NAMES, PACK_EXCLUDE_PATTERNS, PROJECT_CACHE_DIRS } from "../src/box-disposable";
-import { NOISE_DIRS } from "../src/box-keeping";
-import { PYTHON_REST_PLACE_CLEAN, flushDogWorkFoldersScript } from "../src/box-place-clean";
-import { PACK_EXCLUDES as SAVE_PACK_EXCLUDES } from "../src/box-save";
+import { packExcludes } from "../container/box-pack.mjs";
+import { CACHE_PACK_EXCLUDES, DISPOSABLE_DIR_NAMES, HOME_CACHE_DIRS, NOISE_ANYWHERE, NOISE_IN_BROWSER, PACK_EXCLUDE_PATTERNS, PROJECT_CACHE_DIRS, dogPackExcludes } from "../src/box-disposable";
+import { noisePrune } from "../src/box-keeping";
+import { PYTHON_PLACE_CLEAN_LIB, PYTHON_REST_PLACE_CLEAN, flushDogWorkFoldersScript } from "../src/box-place-clean";
 import { CACHE_PACK_EXCLUDES as SPACE_CACHE_EXCLUDES } from "../src/box-space";
 
 const childProcessModule = "node:child_process";
@@ -96,10 +95,10 @@ function runPlaceClean(place: string, locks: string, uid = 39996): number {
 
 describe("unified disposable exclusion lists", () => {
   it("keeps box-space, box-save, box-keeping and container/box-pack derived from one deduplicated source", () => {
-    expect(SAVE_PACK_EXCLUDES).toEqual(PACK_EXCLUDE_PATTERNS);
-    expect(BOX_PACK_EXCLUDES).toEqual(PACK_EXCLUDE_PATTERNS.map((pattern) => `--exclude=${pattern}`));
+    expect(dogPackExcludes("dog-a").slice(0, PACK_EXCLUDE_PATTERNS.length)).toEqual(PACK_EXCLUDE_PATTERNS);
+    expect(packExcludes("dog-a")).toEqual(dogPackExcludes("dog-a").map((pattern) => `--exclude=${pattern}`));
     expect(SPACE_CACHE_EXCLUDES).toEqual(CACHE_PACK_EXCLUDES);
-    expect(NOISE_DIRS).toEqual(NOISE_DIR_NAMES);
+    for (const name of [...NOISE_ANYWHERE, ...NOISE_IN_BROWSER]) expect(noisePrune("/home/dog/box/dog-a")).toContain(`-name '${name}'`);
     expect(new Set(PACK_EXCLUDE_PATTERNS).size).toBe(PACK_EXCLUDE_PATTERNS.length);
     expect(new Set(HOME_CACHE_DIRS).size).toBe(HOME_CACHE_DIRS.length);
     expect(new Set(PROJECT_CACHE_DIRS).size).toBe(PROJECT_CACHE_DIRS.length);
@@ -309,5 +308,32 @@ describe("safe rested-place WorkFolder verification and cleanup", () => {
 
     expect(() => flushDogWorkFoldersScript("dog-a", 30001, { places: "/tmp/../etc" })).toThrow();
     expect(() => flushDogWorkFoldersScript("dog-a", 30001, { profiles: "/tmp'; rm -rf /" })).toThrow();
+  });
+});
+
+describe("root cleanup of a dog's folders", () => {
+  it("deletes only inside the folder it was given, even where a folder on the way is a link", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-nofollow-")));
+    try {
+      mkdirSync(join(root, "other", "inner"), { recursive: true });
+      writeFileSync(join(root, "other", "inner", "kept.txt"), "kept");
+      mkdirSync(join(root, "place", "data"), { recursive: true });
+      symlinkSync(join(root, "other"), join(root, "place", "data", "swapped"));
+      mkdirSync(join(root, "place", "data", "own", "deep"), { recursive: true });
+      writeFileSync(join(root, "place", "data", "own", "deep", "gone.txt"), "gone");
+      symlinkSync(join(root, "other"), join(root, "place", "data", "own", "link"));
+      const run = [
+        PYTHON_PLACE_CLEAN_LIB,
+        "root = sys.argv[1]",
+        "rm_tree_all(os.path.join(root, 'place', 'data', 'swapped', 'inner'))",
+        "prune_empty_tree(os.path.join(root, 'place', 'data', 'swapped'))",
+        "rm_tree_contents(os.path.join(root, 'place', 'data', 'own'))",
+      ].join("\n");
+      execFileSync("python3", ["-I", "-c", run, root], { encoding: "utf8" });
+      expect(readFileSync(join(root, "other", "inner", "kept.txt"), "utf8")).toBe("kept");
+      expect(readdirSync(join(root, "place", "data", "own"))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
