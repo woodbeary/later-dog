@@ -496,6 +496,23 @@ describe("a send whose answer was lost", () => {
     lent.broker.close();
   });
 
+  it("keeps the hold for a resend whose turn has already stopped", async () => {
+    const lent = lentMac();
+    const first = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    lent.turn.wanted = false;
+    await lent.ends(0, "iMessage");
+    expect(await first).toEqual(sent);
+    const before = lent.operations.length;
+    await expect(sendText(text, lent.mac)).rejects.toThrow("The requesting turn ended");
+    expect(lent.operations).toHaveLength(before);
+    expect(lent.asked).toHaveLength(1);
+    lent.turn.wanted = true;
+    expect(await sendText(text, lent.mac)).toEqual(heldText);
+    lent.broker.close();
+  });
+
   it("is not held after the script failed, nothing was allowed, or the Mac never took the script", async () => {
     vi.useFakeTimers();
     const lent = lentMac();

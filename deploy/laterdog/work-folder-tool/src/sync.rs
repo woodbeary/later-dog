@@ -313,18 +313,22 @@ fn reconcile_aliases(path: &str, previous: &OMap<String>, next: &OMap<String>, r
     Ok(())
 }
 
-fn clear_only_sockets_and_fifos(path: &str, store: &Store, head: &Head) -> R<()> {
+fn only_sockets_and_fifos(path: &str) -> R<Vec<String>> {
     let names = read_dir_names(path)?;
-    if names.is_empty() {
-        return Ok(());
-    }
     for name in &names {
         if !lstat_or_none(&join2(path, name))?.is_some_and(|found| found.is_socket_or_fifo()) {
-            return Ok(());
+            return Ok(Vec::new());
         }
     }
+    Ok(names)
+}
+
+fn clear_only_sockets_and_fifos(path: &str, store: &Store, head: &Head) -> R<()> {
+    if only_sockets_and_fifos(path)?.is_empty() {
+        return Ok(());
+    }
     store.require_empty(head)?;
-    for name in &names {
+    for name in &only_sockets_and_fifos(path)? {
         unlink(&join2(path, name))?;
     }
     Ok(())

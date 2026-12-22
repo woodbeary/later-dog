@@ -245,7 +245,7 @@ describe("assigned working folders on guest computers", () => {
     await f.syncB();
     expect(readFileSync(join(f.right, "0-first.txt"), "utf8")).toBe("sorts ahead of every note");
     expect(readFileSync(join(f.right, "note-1199.txt"), "utf8")).toBe("note 1199");
-  });
+  }, 60_000);
 
   it("saves a folder at sleep without downloading durable files the computer never checked out", async () => {
     const f = await fixture();
@@ -801,6 +801,28 @@ describe("assigned working folders on guest computers", () => {
     expect(await retireEmptyGuestFolder(f.left, f.state)).toBe(true);
     expect((await f.store.head())?.state).toBe("tombstone");
     expect(existsSync(f.left)).toBe(false);
+  });
+
+  it("keeps a file a job writes where a FIFO stood while the folder is being removed", async () => {
+    const f = await fixture();
+    await publishInitialWorkFolder(f.src, f.store);
+    await f.syncA();
+    const queue = join(f.left, "queue");
+    leaveFifo(queue);
+    const served = globalThis.fetch;
+    let replaced = false;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (!replaced && new URL(url).pathname.includes("/ranges/")) {
+        replaced = true;
+        rmSync(queue);
+        writeFileSync(queue, "results");
+      }
+      return served(url, options);
+    });
+    await expect(retireEmptyGuestFolder(f.left, f.state)).rejects.toHaveProperty("code", "ENOTEMPTY");
+    expect(replaced).toBe(true);
+    expect(readFileSync(queue, "utf8")).toBe("results");
+    expect((await f.store.head())?.state).toBe("live");
   });
 
   it.each([

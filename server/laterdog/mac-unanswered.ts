@@ -9,6 +9,8 @@ const addressSet = (addresses: string[] = []) => addresses.map((address) => addr
 export const macEmailKey = (email: { to: string[]; cc?: string[]; subject: string; body: string }) =>
   `\0mac-email\0${JSON.stringify([addressSet(email.to), addressSet(email.cc), email.subject, email.body])}`;
 
+export const macCallerGone = () => Object.assign(new Error("The requesting turn ended"), { status: 401 });
+
 export function heldMacResend(commands: DogCommands, macs: Pick<SharedComputers, "list" | "known">, principal: string | null, input: Record<string, unknown>): string | null {
   const { action, command, cwd, computer_id: named } = input;
   if (action !== "run_command" || typeof command !== "string" || !command) return null;
@@ -32,6 +34,7 @@ export async function onceOnMac(
 ): Promise<unknown> {
   const written = operation.action === "run_command" ? operation.shown?.command ?? operation.command : undefined;
   if (!written) return await run((request) => request());
+  if (!wanted()) throw macCallerGone();
   const opened = commands.open(macCommandKey(computerId ?? "", operation.cwd ?? "", written), wanted, { refusal: UNANSWERED_MAC_COMMAND_TEXT });
   if ("refusal" in opened) return { content: [{ type: "text", text: opened.refusal }], isError: true };
   const { ticket } = opened;

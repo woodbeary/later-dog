@@ -528,6 +528,17 @@ describe("an identical command after a lost answer", () => {
     return { broker, mac, connect, commands, turn, run, queued, delivered, taken, answers, goesThrough, lostOnTheLine };
   };
 
+  it("keeps the hold for a resend whose turn has already stopped", async () => {
+    const { broker, run, turn, goesThrough, lostOnTheLine } = lent();
+    await lostOnTheLine();
+    turn.wanted = false;
+    await expect(run()).rejects.toThrow("The requesting turn ended");
+    turn.wanted = true;
+    await expect(run()).resolves.toEqual(held);
+    await goesThrough();
+    broker.close();
+  });
+
   it("is held back once when the line dropped after the Mac took it, then goes through", async () => {
     const { broker, run, goesThrough, lostOnTheLine } = lent();
     await lostOnTheLine();

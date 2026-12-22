@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { didNotRun, type SharedComputerOperation } from "../shared-computers.ts";
-import { macEmailKey, macTextKey } from "./mac-unanswered.ts";
+import { macCallerGone, macEmailKey, macTextKey } from "./mac-unanswered.ts";
 import { readMacReport } from "./mac-waits.ts";
 import type { DogCommands } from "./unanswered-commands.ts";
 
@@ -473,6 +473,7 @@ interface Send {
 }
 
 async function sendOnce(mac: MessagesMac, send: Send): Promise<MessagesAnswer> {
+  if (!mac.wanted()) throw macCallerGone();
   const opened = mac.commands.open(send.key, () => mac.wanted(), { refusal: MAC_MESSAGES_WORDS.held(send.app) });
   if ("refusal" in opened) return failed(opened.refusal);
   const { ticket } = opened;

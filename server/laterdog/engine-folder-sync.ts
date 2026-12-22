@@ -237,10 +237,9 @@ export async function retireEmptyGuestFolder(path: string, state = ENGINE_FOLDER
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (entry && !entry.isDirectory()) throw new Error("Working folder root changed");
   if (entry) {
-    const left = onlySocketsAndFifos(path);
-    if (left.length) {
+    if (onlySocketsAndFifos(path).length) {
       await store.requireEmpty(head);
-      for (const name of left) unlinkSync(join(path, name));
+      for (const name of onlySocketsAndFifos(path)) unlinkSync(join(path, name));
     }
     rmdirSync(path);
   }
