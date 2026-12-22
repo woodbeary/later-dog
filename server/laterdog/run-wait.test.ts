@@ -6,7 +6,7 @@ import { PERSON_WROTE_TEXT, WROTE_BEFORE_START_TEXT, handleComputerRun, stoppedW
 import { ComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox, type RunOutcome } from "./computer-runs.ts";
 import { ComputerJobs, type ComputerJobProbe } from "./computer-jobs.ts";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
-import { BAD_WAIT_TEXT, STILL_RUNNING_TAIL_CHARS, stillRunningTail, waitCapMs, waitWindowMs } from "./run-wait.ts";
+import { BAD_WAIT_TEXT, CLAUDE_QUIET_CALL_MINUTES, STILL_RUNNING_TAIL_CHARS, stillRunningTail, waitCapMs, waitWindowMs } from "./run-wait.ts";
 import { isPoll, pollAnswer } from "../testing/poll-answer.ts";
 
 const MINUTE = 60_000;
@@ -49,12 +49,18 @@ function job(endsAfterMs: number, onWrite: () => void = () => {}) {
 }
 
 describe("waiting for a computer job with one call", () => {
-  it("waits for a job that ends after 50 minutes in one call, where the 4-minute window took 13", async () => {
+  it("waits for a long job in few calls, where the 4-minute window took 13", async () => {
     const polled = await job(50 * MINUTE).waitOut({});
     expect(polled).toHaveLength(13);
     const waited = await job(50 * MINUTE).waitOut({ wait_minutes: 60 }, waitCapMs("claudeAgent", 10));
-    expect(waited).toHaveLength(1);
-    expect(waited[0]).toMatch(/^Finished on your cloud computer with exit code 0/);
+    expect(waited).toHaveLength(2);
+    expect(waited[1]).toMatch(/^Finished on your cloud computer with exit code 0/);
+  });
+
+  it("answers before the engine gives up on a call that says nothing", () => {
+    for (const driver of ["claudeAgent", undefined]) {
+      expect(waitWindowMs(60, waitCapMs(driver, 120))!).toBeLessThan(CLAUDE_QUIET_CALL_MINUTES * MINUTE);
+    }
   });
 
   it("keeps a still-running answer short and gives the whole tail once the job ends", async () => {
@@ -65,12 +71,12 @@ describe("waiting for a computer job with one call", () => {
   });
 
   it("never waits longer than the engine lets a tool call last, and keeps the old window when no wait is asked", () => {
-    expect(waitCapMs("claudeAgent", 10)).toBe(60 * MINUTE);
+    expect(waitCapMs("claudeAgent", 10)).toBe(25 * MINUTE);
     expect(waitCapMs("codex", 10)).toBe(9 * MINUTE);
     expect(waitCapMs("codex", 3)).toBe(WAIT_IN_ONE_CALL_MS);
     expect(waitCapMs("piAgent", 30)).toBe(9 * MINUTE);
     expect(waitCapMs("piAgent", 5)).toBe(WAIT_IN_ONE_CALL_MS);
-    expect(waitCapMs(undefined, 120)).toBe(60 * MINUTE);
+    expect(waitCapMs(undefined, 120)).toBe(25 * MINUTE);
     expect(waitWindowMs(undefined, 60 * MINUTE)).toBe(WAIT_IN_ONE_CALL_MS);
     expect(waitWindowMs(30, 60 * MINUTE)).toBe(30 * MINUTE);
     expect(waitWindowMs(60, 9 * MINUTE)).toBe(9 * MINUTE);
@@ -133,18 +139,18 @@ describe("waiting for a computer job with one call", () => {
     expect(stillRunningTail("short and fine")).toBe("short and fine");
   });
 
-  it("gives a 30-minute wait the whole 30 minutes through the route, never the old 4", async () => {
+  it("gives a 20-minute wait the whole 20 minutes through the route, never the old 4", async () => {
     const root = mkdtempSync(join(tmpdir(), "run-wait-window-"));
     mkdirSync(join(root, "site"), { recursive: true });
     const windows: number[] = [];
     const runs = { record: () => null, run: async (_box: unknown, input: { left: () => number }) => { windows.push(input.left()); return { id: "abcd1234", state: "finished", exitCode: 0, output: "ok", broughtBack: [], skipped: [], sentFiles: 0, sentBytes: 0 }; }, leftBehind: async () => [] } as unknown as ComputerRuns;
     const computer = async () => ({ box: {} as RunBox });
     const budgets: number[] = [];
-    const answer = await handleComputerRun({ botId: "dog", body: { command: "pnpm gate", folder: join(root, "site"), wait_minutes: 30 }, workingFolder: null, allowedRoots: [], home: root, maxWaitMs: waitCapMs("claudeAgent", 10) },
+    const answer = await handleComputerRun({ botId: "dog", body: { command: "pnpm gate", folder: join(root, "site"), wait_minutes: 20 }, workingFolder: null, allowedRoots: [], home: root, maxWaitMs: waitCapMs("claudeAgent", 10) },
       { runs, computer: async (_bot, options) => { budgets.push(options?.budgetMs ?? 0); return computer(); }, now: () => 5_000_000 });
     expect(answer.status).toBe(200);
-    expect(windows).toEqual([30 * MINUTE]);
-    expect(budgets).toEqual([30 * MINUTE]);
+    expect(windows).toEqual([20 * MINUTE]);
+    expect(budgets).toEqual([20 * MINUTE]);
   });
 
   it("says a new message arrived and the command was not started when it comes while the folder is sent", async () => {

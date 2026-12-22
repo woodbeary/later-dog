@@ -2,6 +2,8 @@ import { WAIT_IN_ONE_CALL_MS } from "./computer-runs.ts";
 
 export const LONGEST_WAIT_MINUTES = 60;
 export const PI_TOOL_CALL_MINUTES = 10;
+export const CLAUDE_QUIET_CALL_MINUTES = 30;
+const CLAUDE_ANSWER_MARGIN_MINUTES = 5;
 export const STILL_RUNNING_TAIL_CHARS = 2_000;
 export const BAD_WAIT_TEXT = `wait_minutes must be a whole number of minutes from 1 to ${LONGEST_WAIT_MINUTES}.`;
 
@@ -10,7 +12,7 @@ const ERROR_LINE = /\b(?:error|errors|failed|failure|fail|fatal|exception|traceb
 const ZERO_COUNT = /\b(?:0|no|zero)\s+(?:errors?|failures?|failed|fails?|exceptions?)\b|\b(?:errors?|failures?|failed|fails?)\s*[:=]\s*0(?!\s+\w)\b/gi;
 
 export function waitCapMs(driverKind: string | undefined, mcpCallTimeoutMinutes: number): number {
-  if (driverKind === "claudeAgent") return LONGEST_WAIT_MINUTES * MINUTE_MS;
+  if (driverKind === undefined || driverKind === "claudeAgent") return (CLAUDE_QUIET_CALL_MINUTES - CLAUDE_ANSWER_MARGIN_MINUTES) * MINUTE_MS;
   const engineMinutes = driverKind === "piAgent" ? Math.min(PI_TOOL_CALL_MINUTES, mcpCallTimeoutMinutes) : mcpCallTimeoutMinutes;
   return Math.max(WAIT_IN_ONE_CALL_MS, Math.min(LONGEST_WAIT_MINUTES, engineMinutes - 1) * MINUTE_MS);
 }
