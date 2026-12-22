@@ -1,6 +1,7 @@
 import { releaseGuestProject as releaseOnNode } from "./engine-folder-release.ts";
 import {
   existsSync,
+  lstatSync,
   readdirSync,
   mkdtempSync,
   mkdirSync,
@@ -24,6 +25,7 @@ import { publishInitialWorkFolder } from "./engine-folder-files.ts";
 import { FolderGone, retireEmptyGuestFolder as retireOnNode, syncFolder as syncOnNode } from "./engine-folder-sync.ts";
 import { FOLDER_TOOL_TEST_BIN, nativeFolderTool, runFolderTool } from "../testing/folder-tool-native.ts";
 import { fileURLToPath } from "node:url";
+import { leaveFifo, leaveSocket } from "../testing/special-files.ts";
 
 const native = nativeFolderTool();
 const syncFolder = native?.syncFolder ?? syncOnNode;
@@ -45,6 +47,8 @@ function blobsRead(url: string, options?: RequestInit): number {
   if (batch) return batch.op === "get" ? batch.objects.filter((object) => object.kind === "blobs").length : 0;
   return new URL(url).pathname.split("/").at(-2) === "blobs" && (options?.method ?? "GET") === "GET" ? 1 : 0;
 }
+
+const paths = (root: string) => (readdirSync(root, { recursive: true }) as string[]).sort();
 
 async function fixture() {
   const origin = "http://127.0.0.1:7490",
@@ -660,6 +664,91 @@ describe("assigned working folders on guest computers", () => {
     await expect(f.syncB()).rejects.toThrow("hard link");
     expect(inode(f.right, "a")).toBe(inode(f.right, "nested/b"));
   });
+  it("saves and opens a folder a job left a socket and a FIFO in, and leaves them where they are", async () => {
+    const f = await fixture();
+    mkdirSync(join(f.src, "tmp"));
+    await publishInitialWorkFolder(f.src, f.store);
+    await f.syncA();
+    leaveFifo(join(f.left, "queue"));
+    leaveSocket(join(f.left, "tmp", "job.sock"));
+    writeFileSync(join(f.left, "tmp", "result"), "written after the job");
+    const saved = await f.syncA();
+    expect([...(await f.store.tree(saved.manifest)).entries.keys()].sort()).toEqual(["tmp", "tmp/result"]);
+    await f.syncB();
+    expect(paths(f.right)).toEqual(["tmp", join("tmp", "result")]);
+    writeFileSync(join(f.right, "tmp", "reply"), "from the other computer");
+    await f.syncB();
+    await f.syncA();
+    expect(readFileSync(join(f.left, "tmp", "reply"), "utf8")).toBe("from the other computer");
+    expect(lstatSync(join(f.left, "queue")).isFIFO()).toBe(true);
+    expect(lstatSync(join(f.left, "tmp", "job.sock")).isSocket()).toBe(true);
+  });
+
+  it.each([
+    {
+      inTheWay: "a new file where a FIFO stands",
+      block: (left: string) => leaveFifo(join(left, "report")),
+      change: (right: string) => writeFileSync(join(right, "report"), "saved"),
+      file: "report",
+    },
+    {
+      inTheWay: "a changed file that a socket replaced",
+      block: (left: string) => {
+        rmSync(join(left, "run", "pid"));
+        leaveSocket(join(left, "run", "pid"));
+      },
+      change: (right: string) => writeFileSync(join(right, "run", "pid"), "saved"),
+      file: join("run", "pid"),
+    },
+    {
+      inTheWay: "a folder where a socket stands",
+      block: (left: string) => leaveSocket(join(left, "logs")),
+      change: (right: string) => {
+        mkdirSync(join(right, "logs"));
+        writeFileSync(join(right, "logs", "out"), "saved");
+      },
+      file: join("logs", "out"),
+    },
+    {
+      inTheWay: "removed folders that still hold a socket and a FIFO",
+      block: (left: string) => {
+        leaveFifo(join(left, "run", "pipe"));
+        leaveSocket(join(left, "run", "deep", "job.sock"));
+      },
+      change: (right: string) => {
+        rmSync(join(right, "run"), { recursive: true });
+        writeFileSync(join(right, "after"), "saved");
+      },
+      file: "after",
+    },
+    {
+      inTheWay: "a file where a folder holding a FIFO stands",
+      block: (left: string) => leaveFifo(join(left, "run", "deep", "pipe")),
+      change: (right: string) => {
+        rmSync(join(right, "run"), { recursive: true });
+        writeFileSync(join(right, "run"), "saved");
+      },
+      file: "run",
+    },
+  ])("opens $inTheWay with the saved copy", async ({ block, change, file }) => {
+    const f = await fixture();
+    mkdirSync(join(f.src, "run", "deep"), { recursive: true });
+    writeFileSync(join(f.src, "run", "pid"), "1");
+    writeFileSync(join(f.src, "run", "deep", "state"), "up");
+    await publishInitialWorkFolder(f.src, f.store);
+    await f.syncA();
+    await f.syncB();
+    block(f.left);
+    change(f.right);
+    await f.syncB();
+    await f.syncA();
+    expect(paths(f.left)).toEqual(paths(f.right));
+    expect(lstatSync(join(f.left, file)).isFile()).toBe(true);
+    expect(readFileSync(join(f.left, file), "utf8")).toBe("saved");
+    const settled = await f.syncA();
+    expect(settled.revision).toBe((await f.syncB()).revision);
+  });
+
   it("refuses a branch whose remote file bytes do not match the published hash, preserving the resident copy", async () => {
     const f = await fixture();
     writeFileSync(join(f.src, "out"), "old");

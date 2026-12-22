@@ -348,6 +348,10 @@ impl Stat {
     pub fn is_symlink(&self) -> bool {
         self.mode & libc::S_IFMT == libc::S_IFLNK
     }
+    pub fn is_socket_or_fifo(&self) -> bool {
+        let kind = self.mode & libc::S_IFMT;
+        kind == libc::S_IFSOCK || kind == libc::S_IFIFO
+    }
     pub fn stamp(&self) -> String {
         format!("{}:{}:{}:{}:{}:{}", self.dev, self.ino, self.size, self.mode, self.mtime_ns, self.ctime_ns)
     }

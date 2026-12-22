@@ -41,6 +41,7 @@ type Stat = Awaited<ReturnType<typeof statPhysical>>;
 const statPhysical = (path: string) => lstat(path, { bigint: true });
 const stamp = (s: Stat) => [s.dev, s.ino, s.size, s.mode, s.mtimeNs, s.ctimeNs].join(":");
 const mode = (s: Stat) => Number(s.mode & 0o7777n);
+const socketOrFifo = (s: Stat) => s.isSocket() || s.isFIFO();
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 async function fileSha256(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -55,6 +56,13 @@ async function existing(path: string): Promise<Stat | null> {
     if (missing(e)) return null;
     throw e;
   }
+}
+
+async function clearSocketOrFifo(path: string): Promise<Stat | null> {
+  const found = await existing(path);
+  if (!found || !socketOrFifo(found)) return found;
+  await rm(path);
+  return null;
 }
 
 const mtime = (s: Stat) => Number(s.mtimeNs / 1000n) / 1000;
@@ -197,6 +205,7 @@ export async function visitFolder(
       if (!safeWorkFolderPath(name)) throw new Error("Invalid working folder path");
       const path = join(directory, filename),
         s = found[index] ?? await statPhysical(path);
+      if (socketOrFifo(s)) continue;
       let e: WorkFolderEntry;
       if (s.isDirectory()) {
         e = { path: name, kind: "dir", mode: mode(s) };
@@ -458,6 +467,7 @@ export async function applyFolder(
       if (e.kind === "dir") {
         if (!s.isDirectory() || mode(s) !== e.mode)
           throw new Error("Working folder directory changed during checkout: " + e.path);
+        for (const name of await readdir(path)) await clearSocketOrFifo(join(path, name));
         await rmdir(path);
         changedOriginal = true;
       } else {
@@ -480,7 +490,7 @@ export async function applyFolder(
     }
     for (const e of changed.filter((e) => e.kind === "dir").sort((a, b) => a.path.length - b.path.length)) {
       const path = await diskPath(folder, e.path),
-        s = await existing(path);
+        s = await clearSocketOrFifo(path);
       if (!s) await mkdir(path, { mode: 0o700 });
       else if (!s.isDirectory() || local.tree.entries.get(e.path)?.kind !== "dir")
         throw new Error("Unexpected working folder directory: " + e.path);
@@ -508,7 +518,7 @@ export async function applyFolder(
       .filter((e) => e.kind !== "dir")
       .sort((a, b) => Number(a.kind === "file" && !!a.hardlink) - Number(b.kind === "file" && !!b.hardlink))) {
       const path = await diskPath(folder, e.path),
-        s = await existing(path);
+        s = await clearSocketOrFifo(path);
       if (s) {
         const expected = local.stamps.get(e.path),
           current = stamp(s);

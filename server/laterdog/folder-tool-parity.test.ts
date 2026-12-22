@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { handleWorkFolder, type WorkFolderBucket } from "../../deploy/laterdog/home/src/work-folder-store.ts";
 import { workFolderAuthority, type WorkFolderGrant } from "../../shared/work-folder-store.ts";
 import { FOLDER_STORE_ORIGIN, FOLDER_TOOL_TEST_BIN, relayFolderStore, runFolderTool, type ToolRun } from "../testing/folder-tool-native.ts";
+import { leaveFifo, leaveSocket } from "../testing/special-files.ts";
 import { folderHash, FolderStore } from "./engine-folder-store.ts";
 import { publishInitialWorkFolder } from "./engine-folder-files.ts";
 import { syncFolder } from "./engine-folder-sync.ts";
@@ -99,6 +100,7 @@ function folderPicture(root: string): string[] {
         rows.push(`dir ${label} ${mode} ${s.mtimeNs}`);
         visit(path, key);
       } else if (s.isSymbolicLink()) rows.push(`link ${label} -> ${readlinkSync(path)} ${s.mtimeNs}`);
+      else if (s.isFIFO() || s.isSocket()) rows.push(`${s.isFIFO() ? "fifo" : "socket"} ${label}`);
       else {
         const first = inodes.get(Number(s.ino)) ?? label;
         inodes.set(Number(s.ino), first);
@@ -250,6 +252,8 @@ describe.skipIf(!binary || process.platform !== "linux")("the Rust folder tool m
       mkdirSync(join(folder, "made"), { mode: 0o700 });
       symlinkSync("../added.txt", join(folder, "made", "up"));
       linkSync(join(folder, "added.txt"), join(folder, "made", "again"));
+      leaveFifo(join(folder, "made", "queue"));
+      leaveSocket(join(folder, "made", "job.sock"));
       lutimesSync(join(folder, "made", "up"), 1690000000.5, 1690000000.5);
       at(join(folder, "added.txt"), 1690000000.999);
       at(join(folder, "src", "deep", "f0002.txt"), 1690000001.001);
@@ -322,6 +326,19 @@ describe.skipIf(!binary || process.platform !== "linux")("the Rust folder tool m
       rmSync(join(folder, "dropped"), { recursive: true });
       settleTimes(folder, 1695000002);
       await tool("a deleted folder the other side changed comes back", ["checkpoint", folder, state], input(project), {}, folder, false);
+      await syncFolder({ path: other, grant: otherGrant }, otherState);
+      rmSync(join(other, "made"), { recursive: true });
+      writeFileSync(join(other, "over-fifo"), "saved");
+      at(join(other, "over-fifo"), 1696000000);
+      mkdirSync(join(other, "over-socket"));
+      writeFileSync(join(other, "over-socket", "kept"), "saved");
+      at(join(other, "over-socket", "kept"), 1696000001);
+      settleTimes(other, 1696000002);
+      await syncFolder({ path: other, grant: otherGrant }, otherState);
+      leaveFifo(join(folder, "over-fifo"));
+      leaveSocket(join(folder, "over-socket"));
+      settleTimes(folder, 1696000003);
+      await tool("the saved copy takes the place of sockets and FIFOs", ["checkpoint", folder, state], input(project), {}, folder, false);
       return steps;
     }
 
@@ -344,6 +361,12 @@ describe.skipIf(!binary || process.platform !== "linux")("the Rust folder tool m
     const back = node.find((s) => s.name === "a deleted folder the other side changed comes back")!;
     expect(back.run.code).toBe(0);
     expect(back.folder.filter((row) => row.startsWith("file dropped/")).map((row) => row.split(" ")[1])).toEqual(["dropped/inner/status.md", "dropped/kept.ts"]);
+    const specials = (rows: string[]) => rows.filter((row) => /^(fifo|socket) /.test(row));
+    expect(specials(node.find((s) => s.name === "checkpoint")!.folder)).toEqual(["socket made/job.sock", "fifo made/queue"]);
+    const cleared = node.find((s) => s.name === "the saved copy takes the place of sockets and FIFOs")!;
+    expect(cleared.run.code).toBe(0);
+    expect(specials(cleared.folder)).toEqual([]);
+    expect(cleared.folder.filter((row) => /^(file|dir) (made|over-)/.test(row)).map((row) => row.split(" ")[1])).toEqual(["over-fifo", "over-socket", "over-socket/kept"]);
     if (sudo) expect(node.find((s) => s.name === "release a member")!.run.stdout).toContain('{"released":true}');
   }, 600_000);
 });

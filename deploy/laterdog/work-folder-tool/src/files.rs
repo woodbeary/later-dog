@@ -42,6 +42,16 @@ pub fn disk_path(folder: &str, name: &str) -> R<String> {
     Ok(join2(folder, name))
 }
 
+fn clear_socket_or_fifo(path: &str) -> R<Option<Stat>> {
+    match lstat_maybe(path)? {
+        Some(found) if found.is_socket_or_fifo() => {
+            unlink(path)?;
+            Ok(None)
+        }
+        found => Ok(found),
+    }
+}
+
 fn open_nofollow(path: &str) -> R<fs::File> {
     fs::OpenOptions::new()
         .read(true)
@@ -217,6 +227,9 @@ fn walk(
             Some(s) => s,
             None => lstat(&path)?,
         };
+        if s.is_socket_or_fifo() {
+            continue;
+        }
         let e: Obj;
         if s.is_dir() {
             e = obj(vec![("path", Json::str(&name)), ("kind", Json::str("dir")), ("mode", Json::Num(s.perm() as f64))]);
@@ -857,6 +870,9 @@ pub fn apply_folder(store: &Store, folder: &str, local: &Visit, wanted: &Tree, l
                 if !s.is_dir() || (s.perm() as f64) != num(e, "mode") {
                     return fail(format!("Working folder directory changed during checkout: {p}"));
                 }
+                for name in read_dir_names(&path)? {
+                    clear_socket_or_fifo(&join2(&path, &name))?;
+                }
                 rmdir(&path)?;
                 changed_original = true;
             } else {
@@ -877,7 +893,7 @@ pub fn apply_folder(store: &Store, folder: &str, local: &Visit, wanted: &Tree, l
         for e in dirs {
             let p = path_of(e);
             let path = disk_path(folder, &p)?;
-            match lstat_maybe(&path)? {
+            match clear_socket_or_fifo(&path)? {
                 None => mkdir(&path, 0o700)?,
                 Some(s) => {
                     if !s.is_dir() || !kind_is(local.tree.entries.get(&p), "dir") {
@@ -919,7 +935,7 @@ pub fn apply_folder(store: &Store, folder: &str, local: &Visit, wanted: &Tree, l
         for e in rest {
             let p = path_of(e);
             let path = disk_path(folder, &p)?;
-            match lstat_maybe(&path)? {
+            match clear_socket_or_fifo(&path)? {
                 Some(s) => {
                     let expected = local.stamps.get(&p).cloned();
                     let current = s.stamp();
