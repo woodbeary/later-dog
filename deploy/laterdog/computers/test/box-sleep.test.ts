@@ -219,3 +219,17 @@ describe("a customer's idle box goes to sleep", () => {
     expect(container.running).toBe(true);
   }));
 });
+
+describe("a command on a shared computer", () => {
+  it("is not reported as never sent when the computer was sent it and did not answer", () => timed(async () => {
+    const { container, instance } = quietBox({ person: "trial:trl_a", desktops: ["dog-a"] });
+    const agent = container.agent!;
+    container.agent = { fetch: async (input, init) => {
+      if (new URL(input).pathname.endsWith("/run")) throw new Error("the connection dropped");
+      return agent.fetch(input, init);
+    } };
+    const ran = await instance.run("dog-a", { command: "true" });
+    expect(ran?.status).toBe(504);
+    expect(JSON.parse(ran!.text)).toEqual({ error: { code: "run_unconfirmed", message: "The computer was sent the command and did not answer" } });
+  }));
+});

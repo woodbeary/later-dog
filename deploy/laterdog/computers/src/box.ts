@@ -198,6 +198,7 @@ export interface BoxAnswer {
 
 const NO_MACHINE: MachineAnswer = { status: 503, body: { error: { code: "box_starting", message: "The personal box is starting; try again in a few seconds." } } };
 
+const RUN_UNANSWERED: BoxAnswer = { status: 504, body: { error: { code: "run_unconfirmed", message: "The computer was sent the command and did not answer" } } };
 const BOX_STARTING: BoxAnswer = { status: 503, body: { error: { code: "box_starting", message: "The dog's place on the box is not ready; try again in a few seconds." } } };
 const PROFILE_REFUSED: BoxAnswer = { status: 422, body: { error: { code: "profile_refused", message: "The dog's saved home could not be brought back, so its computer was not opened. The saved copy is kept." } } };
 
@@ -924,7 +925,7 @@ export class PersonalBox extends DurableObject<Env> {
       if (opened?.status !== 200) return opened ? { status: opened.status, text: JSON.stringify(opened.body) } : undefined;
       response = await call();
     }
-    return response ? { status: response.status, text: await response.text() } : undefined;
+    return response ? { status: response.status, text: await response.text() } : { status: RUN_UNANSWERED.status, text: JSON.stringify(RUN_UNANSWERED.body) };
   }
 
   input(dog: string, body: unknown): Promise<BoxAnswer | undefined> {
