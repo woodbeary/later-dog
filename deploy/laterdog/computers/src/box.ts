@@ -12,8 +12,9 @@ import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, chang
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, stopProgramsScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
-import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, countSendTries, type SendTries, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
-import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript, leftoversScript, readLeftovers } from "./box-place-clean";
+import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, countSendTries, type SendTries, KEEP_TRIES_END, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript, keepUnsentWorkScript, leftoversScript, readLeftovers } from "./box-place-clean";
+import { KEEP_UNSENT_TIMEOUT_MS, PARTLY_PACKED_EXIT } from "./unsent-work";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { objectIdFor, placedObject, reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, ownAwakeLine, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
@@ -538,10 +539,45 @@ export class PersonalBox extends DurableObject<Env> {
       const failed: string[] = [];
       for (const dog of changed) ((await this.save(dog, why)) ? saved : failed).push(dog);
       const kept: RestartKeep = { present, saved, failed, ...this.countUnsent(await this.sendWorkFolders(present)) };
+      if (kept.givenUp) await this.keepUnsent(kept, why);
       if (!restartMayGo(kept)) await this.holdDogs(present, false);
       return kept;
     } finally {
       this.keeping = false;
+    }
+  }
+
+  private async keepUnsent(kept: RestartKeep, why: string): Promise<void> {
+    const tries = this.ctx.storage.kv.get<SendTries>(UNSENT_TRIES) ?? {};
+    for (const dog of kept.unsent ?? []) {
+      const packed = await this.packUnsentWork(dog);
+      const saved = packed !== "none" && Boolean(await this.save(dog, why));
+      if (packed === "all" && saved) continue;
+      if ((tries[dog]?.tries ?? 0) >= KEEP_TRIES_END) (kept.lost ??= []).push(dog);
+      else (kept.unkept ??= []).push(dog);
+    }
+  }
+
+  private async packUnsentWork(dog: string): Promise<"all" | "some" | "none"> {
+    try {
+      const generation = this.record()?.generation ?? 0;
+      const child = await this.container().exec(["/bin/bash", "-c", keepUnsentWorkScript(dog, this.dog(dog).uid, generation)], { env: ROOT_ENV });
+      const out = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
+      const err = collect(child.stderr as ReadableStream<Uint8Array> | null, 1024);
+      const code = await within(child.exitCode, KEEP_UNSENT_TIMEOUT_MS);
+      if (code === undefined) {
+        try { child.kill?.(); } catch {}
+      }
+      const [stdout, stderr] = await Promise.all([out.settle(2_000), err.settle(2_000)]);
+      if (code === 0) {
+        console.log(`laterdog computers: [box] unsent files of ${dog}: ${outputText(stdout).trim().slice(-300) || "none to pack"}`);
+        return "all";
+      }
+      console.warn(`laterdog computers: [box] unsent files of ${dog} were not all packed: ${code === undefined ? "timed out" : `exit ${code} ${outputText(stderr).trim().slice(-300)}`}`);
+      return code === PARTLY_PACKED_EXIT ? "some" : "none";
+    } catch (error) {
+      console.warn(`laterdog computers: [box] unsent files of ${dog} were not all packed: ${error instanceof Error ? error.message : String(error)}`);
+      return "none";
     }
   }
 

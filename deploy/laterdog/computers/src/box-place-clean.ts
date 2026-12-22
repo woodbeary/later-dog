@@ -1,4 +1,5 @@
-import { BOX_PROFILES, ENTER_DOG, FIRST_DOG_UID, PLACE_LOCKS, PLACES, boxHome } from "./box-machine";
+import { ENTER_DOG, FIRST_DOG_UID, PLACE_LOCKS, PLACES, boxHome } from "./box-machine";
+import { keepUnsentCommand, mayKeepUnsent } from "./unsent-work";
 
 const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SAFE_PATH = /^\/[A-Za-z0-9_./-]{1,200}$/;
@@ -19,20 +20,34 @@ export function flushDogWorkFoldersScript(
   paths: { profiles?: string; places?: string; boxStopping?: boolean } = {},
 ): string {
   if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid < FIRST_DOG_UID) return "exit 0";
-  const profiles = checkedPath(paths.profiles ?? BOX_PROFILES, "profiles");
   const places = checkedPath(paths.places ?? PLACES, "places");
   const place = `${places}/${dog}`;
-  const home = paths.profiles ? `${profiles}/${dog}/home` : boxHome(dog);
-  const inner = WORK_FOLDER_FLUSH_COMMAND.replace(/'/g, "'\\''");
   const idle = paths.boxStopping ? "" : `! pgrep -U ${uid} >/dev/null 2>&1`;
+  return [
+    ...inPlaceWithWorkFolders(place, uid, paths.boxStopping ? 1 : 0),
+    ...(idle ? [`${idle} || exit 0`] : []),
+    asDog(dog, uid, WORK_FOLDER_FLUSH_COMMAND, paths.profiles),
+  ].join("\n");
+}
+
+export function keepUnsentWorkScript(dog: string, uid: number, generation: number): string {
+  if (!DOG_ID.test(dog) || !mayKeepUnsent(uid)) return "exit 0";
+  return [...inPlaceWithWorkFolders(`${PLACES}/${dog}`, uid, 1), asDog(dog, uid, keepUnsentCommand(generation))].join("\n");
+}
+
+function inPlaceWithWorkFolders(place: string, uid: number, notMounted: number): string[] {
   return [
     "set -u",
     `d='${place}/engine-upper/work-folders'`,
     `compgen -G "$d/*/grant.json" >/dev/null || exit 0`,
-    `mountpoint -q '${place}/engine' && [ -e '/run/netns/ldbox${uid}' ] || exit ${paths.boxStopping ? 1 : 0}`,
-    ...(idle ? [`${idle} || exit 0`] : []),
-    `exec env HOME='${home}' USER=dog LOGNAME=dog SHELL=/bin/bash LANG=C.UTF-8 TZ=UTC NO_AT_BRIDGE=1 LATERDOG_BOX_DOG='${dog}' LATERDOG_CWD='${home}' '${ENTER_DOG}' '${dog}' '${uid}' bash -c '${inner}'`,
-  ].join("\n");
+    `mountpoint -q '${place}/engine' && [ -e '/run/netns/ldbox${uid}' ] || exit ${notMounted}`,
+  ];
+}
+
+function asDog(dog: string, uid: number, command: string, profiles?: string): string {
+  const home = profiles ? `${checkedPath(profiles, "profiles")}/${dog}/home` : boxHome(dog);
+  const inner = command.replace(/'/g, "'\\''");
+  return `exec env HOME='${home}' USER=dog LOGNAME=dog SHELL=/bin/bash LANG=C.UTF-8 TZ=UTC NO_AT_BRIDGE=1 LATERDOG_BOX_DOG='${dog}' LATERDOG_CWD='${home}' '${ENTER_DOG}' '${dog}' '${uid}' bash -c '${inner}'`;
 }
 
 export const PYTHON_PLACE_CLEAN_LIB = `import fcntl, hashlib, json, os, re, stat, subprocess, sys

@@ -1,3 +1,4 @@
+import { UNSENT_FOLDER } from "./unsent-work";
 import { BOX_PROFILES, PLACE_LOCKS, PLACES } from "./box-machine";
 import { BROWSER_PROFILE_DIRS, NOISE_ANYWHERE, NOISE_IN_BROWSER, NOISE_IN_HIDDEN_FOLDERS } from "./box-disposable";
 import { PYTHON_REST_PLACE_CLEAN } from "./box-place-clean";
@@ -110,9 +111,10 @@ export function holdScript(uids: number[], hold: boolean): string {
   return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
 }
 
-export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unsent?: string[]; givenUp?: true; unlisted?: true; moving?: string[] }
+export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unsent?: string[]; givenUp?: true; unkept?: string[]; lost?: string[]; unlisted?: true; moving?: string[] }
 
 export const SEND_TRIES = 4;
+export const KEEP_TRIES_END = 2 * SEND_TRIES;
 export const SEND_PASS_LIMIT_MS = 3 * 60_000;
 export const SENDS_AT_ONCE = 4;
 export const SEND_MEMORY_MS = 6 * 60 * 60_000;
@@ -128,12 +130,13 @@ export function countSendTries(before: SendTries, failed: string[], notStarted: 
 }
 
 export function restartMayGo(keep: RestartKeep): boolean {
-  return !keep.unlisted && keep.failed.length === 0 && !keep.moving?.length && (!keep.unsent?.length || Boolean(keep.givenUp));
+  return !keep.unlisted && keep.failed.length === 0 && !keep.unkept?.length && !keep.moving?.length && (!keep.unsent?.length || Boolean(keep.givenUp));
 }
 
 export function filesLeftLine(generation: number, keep: RestartKeep): string {
   const dogs = keep.unsent ?? [];
-  return `laterdog computers: [box] generation ${generation} goes ahead though the working folder files of ${dogs.length} of its dogs could not be sent home in ${SEND_TRIES} tries (${dogs.join(", ")}); those files do not come back`;
+  const rest = keep.lost?.length ? `, but not all of it could be packed for ${keep.lost.join(", ")}: the rest does not come back` : "";
+  return `laterdog computers: [box] generation ${generation} goes ahead though the working folder files of ${dogs.length} of its dogs could not be sent home in ${SEND_TRIES} tries (${dogs.join(", ")}); what could be packed is in each dog's home under ${UNSENT_FOLDER}/${rest}`;
 }
 
 export function keptLine(keep: RestartKeep): string {
@@ -154,6 +157,7 @@ export function keptBackReason(keep: RestartKeep): string {
   return [
     ...(keep.failed.length ? [`${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`] : []),
     ...(keep.unsent?.length ? [`working folder files of ${keep.unsent.length} of its dogs could not be sent home (${keep.unsent.join(", ")})`] : []),
+    ...(keep.unkept?.length ? [`those of ${keep.unkept.join(", ")} could not be packed into its home either`] : []),
   ].join(", and ");
 }
 
