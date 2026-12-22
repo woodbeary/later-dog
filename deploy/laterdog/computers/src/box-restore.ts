@@ -12,7 +12,7 @@ export interface UnpackPlaces { profiles: string; runs: string }
 
 const BOX_PLACES: UnpackPlaces = { profiles: BOX_PROFILES, runs: RESTORE_RUNS };
 
-export interface UnpackRun { stdout: ReadableStream<Uint8Array> }
+export interface UnpackRun { stdout: ReadableStream<Uint8Array>; kill?(signal?: number): void }
 export type UnpackBox = (argv: string[], copy: ReadableStream<Uint8Array>) => Promise<UnpackRun>;
 
 export const unpackName = (dog: string): string => `laterdog-unpack-${dog}`;
@@ -115,7 +115,10 @@ export async function unpackFromStream(run: UnpackBox, dog: string, owner: HomeO
   const step = async (script: string, from: ReadableStream<Uint8Array>, wanted: "ok" | "staged", what: string): Promise<true | string> => {
     const child = await run(["/bin/bash", "-c", script, unpackName(dog)], from);
     const out = await soon(new Response(child.stdout).text(), limitMs);
-    if (out === LATE) return `late: ${what} not unpacked within ${Math.round(limitMs / 60_000)} min`;
+    if (out === LATE) {
+      child.kill?.(9);
+      return `late: ${what} not unpacked within ${Math.round(limitMs / 60_000)} min`;
+    }
     return readUnpack(out, wanted);
   };
   try {

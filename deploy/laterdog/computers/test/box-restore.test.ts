@@ -114,6 +114,15 @@ describe("bringing a dog's home back from its saved copy", () => {
     expect(readFileSync(join(places.profiles, "dog-a", "home", "big.bin"), "utf8")).toBe(noise);
   });
 
+  it("stops an unpack it gives up on, so it cannot put the home in place later", async () => {
+    const places = place();
+    const copy = packedHome(places.root);
+    const signals: Array<number | undefined> = [];
+    const silent = async () => ({ stdout: new ReadableStream<Uint8Array>(), kill: (signal?: number) => { signals.push(signal); } });
+    expect(await unpackFromStream(silent, "dog-a", me, whole(copy), sha(copy), 5, places)).toBe("late: the copy was not unpacked within 0 min");
+    expect(signals).toEqual([9]);
+  });
+
   it("refuses a copy that is not the saved one, and leaves the home that was there", async () => {
     const places = place();
     mkdirSync(join(places.profiles, "dog-a", "home"), { recursive: true });

@@ -26,6 +26,7 @@ export interface ReclaimOptions {
   cleanSystemTmp?: boolean;
   cleanRestedPlaces?: boolean;
   skipDogs?: readonly string[];
+  keepDogs?: readonly string[];
   dedupBudgetS?: number;
   minDedupBytes?: number;
   tmpMaxAgeS?: number;
@@ -70,7 +71,8 @@ place_locks = sys.argv[14] if len(sys.argv) > 14 and sys.argv[14] else "${PLACE_
 raw_skip_dogs = sys.argv[15] if len(sys.argv) > 15 else ""
 
 DOG = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-SKIP_DOGS = {name for name in raw_skip_dogs.split(",") if DOG.match(name)}
+KEEP_DOGS = {name for name in (sys.argv[16] if len(sys.argv) > 16 else "").split(",") if DOG.match(name)}
+SKIP_DOGS = {name for name in raw_skip_dogs.split(",") if DOG.match(name)} | KEEP_DOGS
 KEEP_MARKER = ${JSON.stringify(DISPOSABLE_KEEP_MARKER)}
 HOME_CACHES = tuple(${JSON.stringify(HOME_CACHE_DIRS)})
 PROJECT_CACHE_SUBPATHS = tuple(${JSON.stringify(PROJECT_CACHE_DIRS)})
@@ -403,7 +405,7 @@ if clean_caches:
         except OSError:
             dog_entries = []
         for entry in dog_entries:
-            if not DOG.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            if not DOG.match(entry.name) or entry.name in KEEP_DOGS or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
                 continue
             home = os.path.join(entry.path, "home")
             if os.path.isdir(home) and not os.path.islink(home):
@@ -439,7 +441,7 @@ if clean_tmp and os.path.isdir(places):
     except OSError:
         place_entries = []
     for entry in place_entries:
-        if not DOG.match(entry.name) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+        if not DOG.match(entry.name) or entry.name in KEEP_DOGS or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
             continue
         dog_tmp = os.path.join(entry.path, "tmp")
         if not os.path.isdir(dog_tmp) or os.path.islink(dog_tmp):
@@ -495,14 +497,14 @@ if dedup_budget > 0:
         if os.path.isdir(profiles):
             try:
                 for e in os.scandir(profiles):
-                    if DOG.match(e.name) and not e.is_symlink() and e.is_dir(follow_symlinks=False):
+                    if DOG.match(e.name) and e.name not in KEEP_DOGS and not e.is_symlink() and e.is_dir(follow_symlinks=False):
                         scan_roots.append(e.path)
             except OSError:
                 pass
         if os.path.isdir(places):
             try:
                 for e in os.scandir(places):
-                    if DOG.match(e.name) and not e.is_symlink() and e.is_dir(follow_symlinks=False):
+                    if DOG.match(e.name) and e.name not in KEEP_DOGS and not e.is_symlink() and e.is_dir(follow_symlinks=False):
                         d = os.path.join(e.path, "data")
                         if os.path.isdir(d) and not os.path.islink(d):
                             scan_roots.append(d)
@@ -651,7 +653,8 @@ export function reclaimSpaceArgv(options: ReclaimOptions = {}): string[] {
   const minDedupBytes = String(Math.max(4096, Math.round(options.minDedupBytes ?? DEDUP_MIN_BYTES)));
   const tmpMaxAgeS = String(Math.max(0, Math.round(options.tmpMaxAgeS ?? TMP_MAX_AGE_S)));
   const freshSkipS = String(Math.max(0, Math.round(options.freshSkipS ?? FRESH_SKIP_S)));
-  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp, cleanRestedPlaces, locks, skipDogs];
+  const keepDogs = [...new Set((options.keepDogs ?? []).filter((dog) => DOG_ID.test(dog)))].join(",");
+  return ["python3", "-I", "-c", PYTHON_RECLAIM, profiles, places, aptCache, cleanCaches, cleanTmp, dedupBudgetS, minDedupBytes, tmpMaxAgeS, freshSkipS, cleanSystemTmp, systemTmp, varTmp, cleanRestedPlaces, locks, skipDogs, ...(keepDogs ? [keepDogs] : [])];
 }
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;

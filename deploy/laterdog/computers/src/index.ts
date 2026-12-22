@@ -90,7 +90,7 @@ declare global {
   }
 }
 
-type Caller = { registry: DurableObjectStub<ComputerRegistry>; trial?: TrialRecord; keySha256?: string; fullAllowance?: boolean; home?: boolean };
+type Caller = { registry: DurableObjectStub<ComputerRegistry>; trial?: TrialRecord; keySha256?: string; fullAllowance?: boolean; home?: boolean; operator?: boolean };
 
 const trialLimited = (caller: Caller): boolean => Boolean(caller.trial && !caller.fullAllowance);
 
@@ -164,7 +164,7 @@ async function identify(request: Request, env: Env, via: Via, settlePending = fa
   }
   const refusal = await refuseApiRequest(request.headers, env.COMPUTERS_KEY_SHA256);
   if (refusal) return { ok: false, response: apiError(refusal, refusal.status === 401 ? CHALLENGE : {}) };
-  return { ok: true, caller: { registry: registry(env) } };
+  return { ok: true, caller: { registry: registry(env), operator: true } };
 }
 
 const homeKeys = knownHomeKeys();
@@ -1217,8 +1217,8 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
       if (!identified.ok) return identified.response;
       const owner = identified.caller;
       return await boxRequest(box, request, { boxes: env.BOX, state: env.BOX_STATE, perBox: Number(env.BOX_DOGS_PER_BOX) || BOX_DOGS_PER_BOX }, {
-        person: registryName(owner), trial: trialLimited(owner) && !owner.home,
-        computers: async () => await owner.registry.list(), computer: (id) => computer(env, id),
+        person: registryName(owner), trial: trialLimited(owner) && !owner.home, operator: owner.operator === true,
+        computers: async () => await owner.registry.list(),
       });
     }
     const artifacts = artifactsRoute(request.method, url.pathname);

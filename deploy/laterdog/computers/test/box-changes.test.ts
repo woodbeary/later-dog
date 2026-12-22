@@ -46,7 +46,7 @@ describe("where a home's changes are kept", () => {
   it("puts changes beside the whole copy they belong to, under a place no list of homes reads", () => {
     expect(changesBeside(LATEST, A)).toBe(`box/person-1/changes/profiles/dog-a.${A}.tgz`);
     expect(changesBeside(DAY, B)).toBe(`box/person-1/changes/profiles-daily/dog-a/2026-12-18.${B}.tgz`);
-    expect(changesIncomingKey("person-1", "dog-a")).toBe("box/person-1/changes-incoming/dog-a.tgz");
+    expect(changesIncomingKey("person-1", "dog-a", "box-1")).toBe("box/person-1/changes-incoming/dog-a.box-1.tgz");
     expect(changesSwitchKey("person-1")).toBe("box/person-1/changes-on");
     expect(() => changesBeside(LATEST, "zz")).toThrow("checksum");
     expect(() => changesBeside(changesBeside(LATEST, A), A)).toThrow("no place for changes");

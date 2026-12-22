@@ -110,7 +110,7 @@ export function holdScript(uids: number[], hold: boolean): string {
   return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
 }
 
-export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unsent?: string[]; givenUp?: true; unlisted?: true }
+export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unsent?: string[]; givenUp?: true; unlisted?: true; moving?: string[] }
 
 export const SEND_TRIES = 4;
 export const SEND_PASS_LIMIT_MS = 3 * 60_000;
@@ -128,7 +128,7 @@ export function countSendTries(before: SendTries, failed: string[], notStarted: 
 }
 
 export function restartMayGo(keep: RestartKeep): boolean {
-  return !keep.unlisted && keep.failed.length === 0 && (!keep.unsent?.length || Boolean(keep.givenUp));
+  return !keep.unlisted && keep.failed.length === 0 && !keep.moving?.length && (!keep.unsent?.length || Boolean(keep.givenUp));
 }
 
 export function filesLeftLine(generation: number, keep: RestartKeep): string {
@@ -150,6 +150,7 @@ export function diskNote(disk: DiskUse): string {
 
 export function keptBackReason(keep: RestartKeep): string {
   if (keep.unlisted) return "the box did not say which dogs are on it, so none could be saved";
+  if (keep.moving?.length) return `${keep.moving.join(", ")} is moving to or from it`;
   return [
     ...(keep.failed.length ? [`${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`] : []),
     ...(keep.unsent?.length ? [`working folder files of ${keep.unsent.length} of its dogs could not be sent home (${keep.unsent.join(", ")})`] : []),
@@ -220,7 +221,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "files-left" | "promoted" | "not-promoted";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "files-left" | "moved" | "not-moved";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 
