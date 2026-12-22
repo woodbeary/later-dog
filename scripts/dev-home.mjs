@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readFileSync, readSync, rmSync, watch, writeFileSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,12 +148,17 @@ export async function packServer(root, release, { window = false } = {}) {
   const releaseFile = join(root, "dist-server", RELEASE_FILE);
   if (release) writeFileSync(releaseFile, JSON.stringify(release));
   else rmSync(releaseFile, { force: true });
-  const archive = join(await mkdtemp(join(tmpdir(), "laterdog-dev-code-")), "server.tgz");
-  await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._") && (window || !inWindow(path)), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory", entry.type === "File" && startsWithShebang(entry.absolute)); } }, ["."]);
-  const problems = await archiveProblems(archive, window ? [...SERVER_ENTRIES, WINDOW_PAGE] : SERVER_ENTRIES);
-  if (problems.length > 0) throw new Error(`the server bundle would not start on a home: ${problems.join("; ")}`);
-  const bytes = await readFile(archive);
-  return { archive, bytes, hash: createHash("sha256").update(bytes).digest("hex") };
+  const folder = await mkdtemp(join(tmpdir(), "laterdog-dev-code-"));
+  try {
+    const archive = join(folder, "server.tgz");
+    await createTar({ gzip: true, file: archive, cwd: join(root, "dist-server"), portable: true, filter: (path) => !basename(path).startsWith("._") && (window || !inWindow(path)), onWriteEntry: (entry) => { entry.stat.mode = shippedMode(entry.stat.mode, entry.type === "Directory", entry.type === "File" && startsWithShebang(entry.absolute)); } }, ["."]);
+    const problems = await archiveProblems(archive, window ? [...SERVER_ENTRIES, WINDOW_PAGE] : SERVER_ENTRIES);
+    if (problems.length > 0) throw new Error(`the server bundle would not start on a home: ${problems.join("; ")}`);
+    const bytes = await readFile(archive);
+    return { bytes, hash: createHash("sha256").update(bytes).digest("hex") };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 export const SERVER_ENTRIES = [DEV_CODE_LAUNCHER, "index.js"];
