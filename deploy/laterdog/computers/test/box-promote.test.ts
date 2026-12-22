@@ -18,6 +18,7 @@ import {
   type MoveStep,
 } from "../src/box-promote";
 import { boxRequest, boxRoute, profileKey, type BoxOwner } from "../src/box-routes";
+import { incomingKey } from "../src/box-store";
 import { FakeNamespace, ShellBox, fakeState, type ShellStep, type Slot } from "./fakes";
 import { memoryBucket, workerStreams } from "./memory-bucket";
 
@@ -617,6 +618,38 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
     expect(w.machine(w.names.shard(1)).running).toBe(false);
     expect(w.record()?.leftover).toBeUndefined();
     expect(await w.admits()).toEqual([w.names.own()]);
+  });
+
+  it("removes an emptied extra computer once it is free, and keeps trying until it is", async () => {
+    const w = world();
+    await w.seed();
+    expect((await w.promote()).body.ok).toBe(true);
+    const shared = w.machine(w.names.shared);
+    shared.used = 0.9 * shared.total;
+    expect((await w.demote()).body).toMatchObject({ ok: true, placement: { shard: 1 } });
+    const extra = w.raw(w.names.shard(1)) as unknown as { moveDogs: Set<string> };
+    extra.moveDogs.add("arriving");
+    w.quiet(w.names.shard(1));
+    expect((await w.promote()).body).toMatchObject({ ok: true, cleaned: true });
+    expect(w.machine(w.names.shard(1)).running).toBe(true);
+    expect(w.record()?.leftover).toBe(1);
+    extra.moveDogs.delete("arriving");
+    expect((await w.promote()).body).toMatchObject({ ok: true, already: true, cleaned: true });
+    expect(w.machine(w.names.shard(1)).running).toBe(false);
+    expect(w.record()?.leftover).toBeUndefined();
+  });
+
+  it("clears an upload this computer left half made when its copy of a dog is dropped", async () => {
+    const w = world();
+    await w.seed();
+    w.stepOn(w.names.shared, (label) => (label === "rest" ? { stdout: "kept unknown\n" } : undefined));
+    expect((await w.promote()).body).toMatchObject({ ok: true, cleaned: false });
+    w.stepOn(w.names.shared, undefined);
+    const writer = (w.raw(w.names.shared) as unknown as { ctx: { id: { toString(): string } } }).ctx.id.toString();
+    const stranded = incomingKey(PERSON, DOG, writer);
+    w.bucket.objects.set(stranded, { bytes: new Uint8Array([1]), uploaded: new Date() });
+    expect((await w.promote()).body).toMatchObject({ ok: true, already: true, cleaned: true });
+    expect([...w.bucket.objects.keys()]).not.toContain(stranded);
   });
 
   it("removes a home that landed after the unpack was given up on", async () => {

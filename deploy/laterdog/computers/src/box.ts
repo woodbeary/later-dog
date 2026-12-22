@@ -1292,6 +1292,9 @@ export class PersonalBox extends DurableObject<Env> {
       const holder = (await this.holdersFor(person, [dog]))?.[dog];
       if (!holder || holder.at === "moving") return HOLDER_UNKNOWN;
       if (this.isHere(person, dog, holder)) return { ok: true };
+      const writer = this.ctx.id.toString();
+      await this.env.BOX_STATE.delete(incomingKey(person, dog, writer)).catch(() => undefined);
+      await this.env.BOX_STATE.delete(changesIncomingKey(person, dog, writer)).catch(() => undefined);
       if (this.ctx.container?.running) {
         const listed = await this.presentDogs();
         if (!listed) return DOGS_UNLISTED;
@@ -1303,13 +1306,17 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   async removeIfEmpty(): Promise<boolean> {
-    if (this.streams > 0 || this.keeping) return false;
+    if (this.holdsWork()) return false;
     if (this.ctx.container?.running) {
       const listed = await this.presentDogs();
-      if (!listed || listed.length) return false;
+      if (!listed || listed.length || this.holdsWork()) return false;
     }
     await this.stop();
     return true;
+  }
+
+  private holdsWork(): boolean {
+    return this.streams > 0 || this.keeping || this.ensuring !== undefined || this.busy.size > 0 || this.moveDogs.size > 0 || this.sharing > 0;
   }
 
   private async removeHomeIfSaved(dog: string): Promise<boolean> {
@@ -1374,18 +1381,21 @@ export class PersonalBox extends DurableObject<Env> {
 
   private async dropLeftover(person: string, dog: string, spot: BoxSpot): Promise<MoveStep> {
     const dropped = await bounded(this.boxAt(person, dog, spot).dropCopy(person, dog), MOVE_STEP_MS.drop);
+    if (!dropped.ok) return dropped;
+    const settled = !this.extraBoxUnused(spot) || await this.boxAt(person, dog, spot).removeIfEmpty().catch(() => false);
     const record = this.dogPlacements()[dog];
-    if (dropped.ok && record?.leftover === spot) {
+    if (settled && record?.leftover === spot) {
       const { leftover: _cleared, ...kept } = record;
       this.writePlacement(kept);
     }
-    if (dropped.ok && this.extraBoxUnused(spot)) await this.boxAt(person, dog, spot).removeIfEmpty().catch(() => false);
     return dropped;
   }
 
   private extraBoxUnused(spot: BoxSpot): boolean {
     if (spot === "own" || spot === 0) return false;
-    return !Object.values(this.placements().dogs).includes(spot) && !Object.values(this.dogPlacements()).some((record) => record.migrating?.shard === spot);
+    const records = this.dogPlacements();
+    const held = Object.entries(this.placements().dogs).some(([dog, shard]) => shard === spot && records[dog]?.tier !== "dedicated");
+    return !held && !Object.values(records).some((record) => record.migrating?.shard === spot);
   }
 
   private movePorts(person: string, dog: string, leaseId: string, source: BoxSpot, to: DogPlacementTier, ask: MoveAsk): MovePorts {
