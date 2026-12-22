@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { finishMacVault, prepareMacVault, type VaultItems } from "./vault-commands.ts";
-import { CommandSecrets, generateSecret, maskValues, parseVaultUses, secretNameProblem, vaultFingerprint, wrapVaultCommand } from "./vault-refs.ts";
+import { CommandSecrets, generateSecret, maskValues, parseVaultUses, secretNameProblem, vaultFingerprint, vaultLinesAsAssigned, wrapVaultCommand } from "./vault-refs.ts";
+import { commandSends } from "./mac-send-command.ts";
 import { VaultStore } from "./vault.ts";
 
 const KEY = Buffer.alloc(32, 7);
@@ -84,6 +85,39 @@ describe("handing vault items to a command", () => {
     const masked = maskValues({ output: "x abc123 y", nested: [Buffer.from("abc123").toString("base64")] }, ["abc123"]);
     expect(JSON.stringify(masked)).not.toContain("abc123");
     expect(JSON.stringify(masked)).not.toContain(Buffer.from("abc123").toString("base64"));
+  });
+});
+
+describe("what the send check reads for a vault command", () => {
+  const sends = (command: string, uses: Parameters<typeof wrapVaultCommand>[1]) => commandSends(vaultLinesAsAssigned(wrapVaultCommand(command, uses), command))?.app ?? null;
+  const env = (value: string, name = "TOKEN") => [{ name: "t", as: "env" as const, env: name, value }];
+  const file = (value: string) => [{ name: "t", as: "file" as const, path: "~/key", value }];
+  const send = `osascript -e 'tell application "Messages" to send "hi" to buddy "+15550100"'`;
+
+  it("does not mistake later.dog's own decoding of a plain value for a hidden command", () => {
+    expect(sends('curl -H "Authorization: Bearer $TOKEN" https://example.com/me', env("sk_live-1.2/3+4="))).toBeNull();
+    expect(sends('curl -H "x-key: $(cat ~/key)" https://example.com', file("abc123"))).toBeNull();
+  });
+
+  it("still sees what the dog's own command sends", () => {
+    expect(sends(send, env("abc123"))).toBe("Messages");
+  });
+
+  it("still asks when the value could be more than a word, or is run", () => {
+    for (const value of ["two words", "$(id)", "a;b", "line\nline", "~/x", "a*", "q'q"]) expect(sends("echo ok", env(value)), value).toBe("a decoded command");
+    for (const command of ["$TOKEN a@example.com", '"${TOKEN}" now', "sudo $TOKEN", "true && $TOKEN", "echo hi | xargs $TOKEN", "{ $TOKEN; }"]) {
+      expect(sends(command, env("sendmail")), command).not.toBeNull();
+    }
+    expect(sends('eval "$TOKEN"', env("abc"))).not.toBeNull();
+    expect(sends('bash -c "$TOKEN"', env("abc"))).not.toBeNull();
+    expect(sends("node app.js", env("abc", "NODE_OPTIONS"))).not.toBeNull();
+    expect(sends('curl "$(cat ~/key)"', file("two words"))).toBe("a decoded command");
+  });
+
+  it("reads only the lines later.dog added, never the same line written by the dog", () => {
+    const own = `export X="$(printf %s 'c2VuZG1haWw=' | base64 --decode)"\n$X a@example.com`;
+    expect(commandSends(own)?.app).toBe("a decoded command");
+    expect(sends(own, env("abc"))).toBe("a decoded command");
   });
 });
 

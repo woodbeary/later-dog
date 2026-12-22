@@ -77,6 +77,35 @@ const shellPath = (path: string) => path === "~" ? '"$HOME"' : path.startsWith("
 const envLine = (use: ResolvedUse) => `export ${use.env}="$(${decoded(use.value)})"`;
 const fileLine = (use: ResolvedUse) => `( umask 077; ${decoded(use.value)} > ${shellPath(use.path!)} ) && chmod 600 ${shellPath(use.path!)}`;
 
+const PLAIN_WORD = /^[A-Za-z0-9_.:/+=@%,-]+$/;
+const OWN_DECODE = String.raw`printf %s '([A-Za-z0-9+/=]*)' \| base64 --decode`;
+const OWN_ENV_LINE = new RegExp(String.raw`^export ([A-Za-z_]\w*)="\$\(${OWN_DECODE}\)"$`);
+const OWN_FILE_LINE = new RegExp(String.raw`^\( umask 077; ${OWN_DECODE} > (.+) \) && chmod 600 (.+)$`);
+
+function plainWord(encoded: string): string | null {
+  const value = Buffer.from(encoded, "base64").toString("utf8");
+  return PLAIN_WORD.test(value) ? value : null;
+}
+
+const runsAsCommand = (command: string, name: string) =>
+  new RegExp(String.raw`(?:^|[;&|({\n\x60]|\b(?:sudo|env|exec|command|nohup|time|xargs|nice|then|do|else))\s*(?:-\S+\s+)*["']?\$\{?${name}\b`).test(command);
+
+export function vaultLinesAsAssigned(wrapped: string, written: string): string {
+  const body = wrapped.indexOf(`{\n${written}\n}`);
+  if (body < 0) return wrapped;
+  const added = wrapped.slice(0, body).split("\n").map((line) => {
+    const env = OWN_ENV_LINE.exec(line);
+    if (env) {
+      const value = plainWord(env[2]!);
+      return value === null || runsAsCommand(written, env[1]!) ? line : `export ${env[1]}=${value}`;
+    }
+    const file = OWN_FILE_LINE.exec(line);
+    const value = file && plainWord(file[1]!);
+    return value ? `( umask 077; printf %s ${value} > ${file![2]} ) && chmod 600 ${file![3]}` : line;
+  });
+  return added.join("\n") + wrapped.slice(body);
+}
+
 export interface VaultHandOver {
   env: string[];
   files: string[];

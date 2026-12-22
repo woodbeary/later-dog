@@ -5,6 +5,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
 import { composeNotification, type NotificationOutcome } from "./notify.ts";
 import { commandSends, commandSendWords, inputSends, typedSends, type CommandSend } from "./laterdog/mac-send-command.ts";
+import { vaultLinesAsAssigned } from "./laterdog/vault-refs.ts";
 import { callDigest } from "./laterdog/approval-digest.ts";
 import { bothEnds, type Shown } from "./laterdog/card-text.ts";
 import type { BotRecord, Store } from "./store.ts";
@@ -113,7 +114,8 @@ function listed(value: unknown): string {
 function sendsFromCommand(operation: MacOperation): CommandSend | null {
   if (operation.action === "command_input") return operation.shown?.input === undefined ? typedSends(operation.input) : null;
   if (operation.action !== "run_command") return null;
-  const own = commandSends(operation.command);
+  const written = operation.shown?.command;
+  const own = commandSends(written === undefined ? operation.command : vaultLinesAsAssigned(operation.command ?? "", written));
   const fed = operation.shown?.fed ? inputSends(operation.shown.command) : null;
   return fed && own?.app === "a decoded command" ? fed : own ?? fed;
 }
