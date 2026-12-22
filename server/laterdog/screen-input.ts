@@ -16,7 +16,7 @@ export function screenInputKey(screen: string, name: string, args: Record<string
 
 export type ScreenStep = <R extends { isError?: boolean }>(name: string, args: Record<string, unknown>, act: (ticket?: CommandTicket) => Promise<R>) => Promise<R | { isError: true; content: [{ type: "text"; text: string }] }>;
 
-export function screenInputs(commands: DogCommands | undefined, screen: string, wanted: () => boolean) {
+export function screenInputs(commands: DogCommands | undefined, screen: string, wanted: () => boolean, used?: (tool: string, ok: boolean) => void) {
   const sent: CommandTicket[] = [];
   let looked = false;
   const step: ScreenStep = async (name, args, act) => {
@@ -24,9 +24,15 @@ export function screenInputs(commands: DogCommands | undefined, screen: string, 
     const opened = key === null ? undefined : commands?.open(key, wanted, { refusal: UNANSWERED_INPUT_TEXT, untilSeen: screen });
     if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
     if (opened) sent.push(opened.ticket);
-    const result = await act(opened?.ticket);
-    looked ||= LOOKS.has(name) && !result.isError;
-    return result;
+    let ok = false;
+    try {
+      const result = await act(opened?.ticket);
+      ok = !result.isError;
+      looked ||= LOOKS.has(name) && ok;
+      return result;
+    } finally {
+      used?.(name, ok);
+    }
   };
   const settle = async (answered: boolean) => {
     if (!sent.length && !looked) return;

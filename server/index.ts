@@ -162,6 +162,7 @@ import { ReplyTyping } from "./laterdog/reply-typing.ts";
 import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
 import { bringBackRoom, ComputerRuns, ROOM_FOR_EVERYTHING } from "./laterdog/computer-runs.ts";
 import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
+import { createScreenChecks } from "./laterdog/screen-checks.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
 import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
@@ -6536,6 +6537,7 @@ const TURN_STALL_MS = Math.max(60_000, Number(process.env.LATERDOG_TURN_STALL_MS
 const GROUP_MEMBER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.LATERDOG_GROUP_WAIT_MAX_MS) || 30 * 60_000);
 const COMPUTER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.LATERDOG_COMPUTER_WAIT_MAX_MS) || 30 * 60_000);
 const roomStallCompletions = new RoomTurnStallRegistry();
+const screenChecks = createScreenChecks(({ botId, inputs, unseen }) => noteDiagnostic("computer.turn-screen", { botId, fields: { inputs, unseen } }));
 const helperBoard = new HelperBoard();
 const nativeRunStore = new NativeRunStore(nativeRunDatabase);
 nativeRunStore.recoverInterrupted();
@@ -6649,6 +6651,7 @@ bus.subscribe((event: RuntimeEvent) => {
     if (helperBoard.runningCount(event.threadId) !== before || nativeRuns.runningCount(event.threadId) !== nativeBefore) announceHelpersChanged(event.threadId);
   }
   if (event.type === "turn.completed") helperBoard.settle(event.threadId);
+  if (event.type === "turn.completed") screenChecks.ended(event.threadId);
   watchdog.observeTool(event);
   if (event.type === "request.opened") { watchdog.setWaitingOnHuman(event.threadId, true); announceHelpersChanged(event.threadId); }
   else if (event.type === "request.resolved") { watchdog.setWaitingOnHuman(event.threadId, false); announceHelpersChanged(event.threadId); }
@@ -16159,6 +16162,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           vault: vaultItemsFor(internalCapability),
           screen,
           commands: unansweredCommands.for(internalSender.id),
+          used: (tool, ok) => screenChecks.used(internalCapability.threadId, internalSender.id, tool, ok),
           screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
           leftRunning: found => noteLeftRunning(found, { botId: internalSender.id, threadId: internalCapability.threadId }),

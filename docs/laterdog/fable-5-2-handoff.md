@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 2:10 AM Pacific)
+### 2.0 Where the work stands (22 December, about 2:30 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -117,15 +117,18 @@ Update this section after anything lands, deploys or publishes.
   the engine drops a tool call that is silent for 30, which happened twice on 21 December.
 - #653: a backup stopped by a file that changed while it was copied names the file.
 - A click, drag, typed text or key press on a cloud computer whose answer was lost says it may have
-  happened, and the next identical one is held back once (`server/laterdog/screen-input.ts`). On a
-  shared computer a lost answer still reads "box starting", and counts as never run, until the
-  computers deploy carries #646. Fixtures only.
+  happened, and the next identical one is held back once (`server/laterdog/screen-input.ts`). The
+  hold lifts when the dog looks at that screen, or after 15 minutes. On a shared computer a lost
+  answer still reads "box starting", and counts as never run, until the computers deploy carries
+  #646. Fixtures only.
+- A turn that clicked or typed on a cloud screen is journalled as `computer.turn-screen` with how
+  many of those inputs nothing was seen after (`server/laterdog/screen-checks.ts`). Report only.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
 
 **Next, in order**
 
-1. The pointer is at main cafd9af62 (#653), released 1:51 AM; anything after it needs another
+1. The pointer is at main 45e05d9dd (#654), released 2:20 AM; anything after it needs another
    release (`release.mjs now`, which builds on this Mac, so wait for any local test run). The home
    still ran rel-89b3c7a23997 (#608) because a dog was working on its own for hours. It switches
    when none is, or when the person presses restart to update. Then look at a Mac card and a
@@ -143,7 +146,8 @@ Update this section after anything lands, deploys or publishes.
    the security session and draft #635.
 5. Lane C: #640, #643, #648, the kept card answers and the screen input rule covered one exact
    call, lent redelivery, a yes after a restart, lost command and input answers and waiting
-   follow-ups. Still open, from
+   follow-ups. After a few days, read `pnpm diagnostics --kind computer.turn-screen`: how often a
+   turn ends with inputs unseen decides whether done should need a look. Still open, from
    `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of screen and file changes,
    actions bound to what the dog saw (measure false refusals before it refuses anything), and done
    backed by evidence.

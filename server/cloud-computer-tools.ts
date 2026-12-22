@@ -259,6 +259,7 @@ export async function cloudComputerRpc(
     leftRunning?(found: LeftRunning): void;
     egress?(boxId: string, onBoxScreen: boolean): Promise<EgressCommand | undefined>;
     commands?: DogCommands;
+    used?(tool: string, ok: boolean): void;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   if (request?.method === "tools/list") {
@@ -324,7 +325,7 @@ export async function cloudComputerRpc(
   const opened = params.name === "exec" ? deps.commands?.open(String((args as { command: unknown }).command), stillWanted) : undefined;
   if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
   const ticket = opened?.ticket;
-  const inputs = screenInputs(deps.commands, onScreen ? BOX_SCREEN : boxId, stillWanted);
+  const inputs = screenInputs(deps.commands, onScreen ? BOX_SCREEN : boxId, stillWanted, deps.used);
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;

@@ -153,6 +153,15 @@ describe("screen input whose answer never came", () => {
     expect((await after.call("click", { x: 30, y: 40 })).isError).toBe(false);
   });
 
+  it("tells the caller of each action it ran, the steps of a run included, and none it held back", async () => {
+    const seen: string[] = [];
+    const inputs = screenInputs(undefined, "bx_one", () => true, (tool, ok) => seen.push(`${tool} ${ok}`));
+    await inputs.step("click", {}, async () => ({ isError: false }));
+    await expect(inputs.step("key_press", { key: "Return" }, async () => { throw new Error("lost"); })).rejects.toThrow("lost");
+    await inputs.step("screenshot", {}, async () => ({ isError: true }));
+    expect(seen).toEqual(["click true", "key_press false", "screenshot false"]);
+  });
+
   it("holds a lost step of a run back, both inside a run and on its own", async () => {
     const { call, answers, sent } = desk();
     answers.push(LOST);
