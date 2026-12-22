@@ -277,7 +277,7 @@ function tree(root: string, skip = new Set(["./chromium/Default/Cache"])): strin
 async function broughtBack(places: Places, whole: { sha256: string; bytes: Uint8Array }, changes?: { sha256: string; bytes: Uint8Array }): Promise<true | string> {
   rmSync(join(places.back.profiles, "dog-a"), { recursive: true, force: true });
   const me = { uid: idOf("-u"), gid: idOf("-g") };
-  return unpackFromStream(unpackBox, "dog-a", me, stream(whole.bytes), whole.sha256, 60_000, places.back, changes ? { copy: stream(changes.bytes), sha256: changes.sha256 } : undefined);
+  return unpackFromStream(unpackBox, "dog-a", me, stream(whole.bytes), whole.sha256, 60_000, places.back, changes ? { open: async () => stream(changes.bytes), sha256: changes.sha256 } : undefined);
 }
 
 const names = (packed: Uint8Array, root: string): string[] => {

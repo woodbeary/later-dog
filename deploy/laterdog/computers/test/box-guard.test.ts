@@ -354,6 +354,31 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(await instance.restore("dog-a")).toBe("refused");
   });
 
+  it("reads the changes only once the whole copy is unpacked, since a large one takes longer than an unread download lasts", async () => {
+    const { container, bucket, instance, key, ready } = changesBox(true);
+    await ready();
+    await instance.save("dog-a");
+    container.agent = unlisted(() => Response.json({ profiles: [] }));
+    const order: string[] = [];
+    const get = bucket.get.bind(bucket);
+    vi.spyOn(bucket, "get").mockImplementation(async (name: string, options?: Parameters<typeof get>[1]) => {
+      order.push(name === key ? "read the whole copy" : "read the changes");
+      return get(name, options);
+    });
+    container.reply = (cmd) => {
+      const script = cmd[2] ?? "";
+      if (script.includes("echo staged")) {
+        order.push("unpack the whole copy");
+        return { stdout: "staged\n" };
+      }
+      if (!script.includes("--listed-incremental=/dev/null")) return undefined;
+      order.push("apply the changes");
+      return { stdout: "ok\n" };
+    };
+    expect(await instance.restore("dog-a")).toBe("restored");
+    expect(order).toEqual(["read the whole copy", "unpack the whole copy", "read the changes", "apply the changes"]);
+  });
+
   const unlisted = (profiles: () => Response) => ({ fetch: async (input: string) => (new URL(input).pathname === "/profiles" ? profiles() : Response.json({ box: { uptimeMs: 1, maxDesktops: 6, idleMs: 1, memory: null }, desktops: [] })) }) as never;
   const scriptsOf = (container: FakeContainer) => container.execs.map((one) => one.cmd[2] ?? "");
 

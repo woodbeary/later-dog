@@ -109,7 +109,7 @@ async function soon<T>(wanted: Promise<T>, ms: number): Promise<T | typeof LATE>
   }
 }
 
-export interface ChangesToApply { copy: ReadableStream<Uint8Array>; sha256: string }
+export interface ChangesToApply { open: () => Promise<ReadableStream<Uint8Array> | undefined>; sha256: string }
 
 export async function unpackFromStream(run: UnpackBox, dog: string, owner: HomeOwner, copy: ReadableStream<Uint8Array>, sha256: string, limitMs: number = UNPACK_LIMIT_MS, places: UnpackPlaces = BOX_PLACES, changes?: ChangesToApply): Promise<true | string> {
   const step = async (script: string, from: ReadableStream<Uint8Array>, wanted: "ok" | "staged", what: string): Promise<true | string> => {
@@ -123,11 +123,10 @@ export async function unpackFromStream(run: UnpackBox, dog: string, owner: HomeO
   };
   try {
     const whole = await step(unpackScript(dog, owner, sha256, places, Boolean(changes)), copy, changes ? "staged" : "ok", "the copy was");
-    if (whole !== true || !changes) {
-      await changes?.copy.cancel().catch(() => undefined);
-      return whole;
-    }
-    const applied = await step(applyChangesScript(dog, owner, changes.sha256, places), changes.copy, "ok", "the changes were");
+    if (whole !== true || !changes) return whole;
+    const late = await changes.open().catch(() => undefined);
+    const applied = await step(applyChangesScript(dog, owner, changes.sha256, places), late ?? (new Blob().stream() as ReadableStream<Uint8Array>), "ok", "the changes were");
+    if (!late) return "changes refused: the changes stored beside this copy could not be read";
     return applied === true ? true : `changes ${applied}`;
   } catch (error) {
     return `failed: ${(error instanceof Error ? error.message : String(error)).slice(-KEPT_REASON)}`;

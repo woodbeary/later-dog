@@ -2,6 +2,7 @@ use crate::batch;
 use crate::json::{self, obj, spread, Json, Obj};
 use crate::shared::*;
 use crate::store::{chunk_page_texts, Net, Store};
+use crate::survivors::{bring_back_deleted, only_the_folder_itself, unlinked};
 use crate::util::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -322,6 +323,7 @@ pub fn clashing_files(base: Option<&Tree>, local: &Tree, remote: &Tree) -> Vec<S
 
 pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remote: &HashSet<String>) -> R<Tree> {
     let mut entries: OMap<Obj> = OMap::new();
+    let mut changed_after_delete: Vec<String> = Vec::new();
     let mut keys: OMap<()> = OMap::new();
     if let Some(b) = base {
         for k in b.entries.keys() {
@@ -339,11 +341,19 @@ pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remot
         let a = local.entries.get(key);
         let b = remote.entries.get(key);
         let chosen: Option<Obj>;
-        if kind_is(a, "dir") && kind_is(b, "dir") && json::strict_eq(&field(a.unwrap(), "mode"), &field(b.unwrap(), "mode")) {
+        let mode_before = before.filter(|old| kind_is(Some(*old), "dir")).and_then(|old| field(old, "mode"));
+        let mode_of = |side: Option<&Obj>| side.and_then(|entry| field(entry, "mode"));
+        let keeps_mode = |side: Option<&Obj>| mode_before.is_some() && json::strict_eq(&mode_of(side), &mode_before);
+        if kind_is(a, "dir") && kind_is(b, "dir") && (json::strict_eq(&mode_of(a), &mode_of(b)) || keeps_mode(a) || keeps_mode(b)) {
             let am = field(a.unwrap(), "mtimeMs").map(|v| v.to_number()).unwrap_or(f64::NEG_INFINITY);
             let bm = field(b.unwrap(), "mtimeMs").map(|v| v.to_number()).unwrap_or(f64::NEG_INFINITY);
             let m = if am.is_nan() || bm.is_nan() { f64::NAN } else { am.max(bm) };
             let c = spread(a.unwrap());
+            if keeps_mode(a) {
+                if let Some(mode) = mode_of(b) {
+                    set(&c, "mode", mode);
+                }
+            }
             set(&c, "mtimeMs", Json::Num(m));
             chosen = Some(c);
         } else if same_entry(a, b) || same_entry(a, before) {
@@ -352,6 +362,13 @@ pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remot
             chosen = a.cloned();
         } else if take_remote.contains(key) && kind_is(a, "file") && kind_is(b, "file") {
             chosen = b.cloned();
+        } else if let (Some(old), Some(kept), true) = (before, a.or(b), a.is_none() || b.is_none()) {
+            if only_the_folder_itself(old, kept) || same_entry(Some(&unlinked(old)), Some(kept)) {
+                chosen = None;
+            } else {
+                chosen = Some(kept.clone());
+                changed_after_delete.push(key.clone());
+            }
         } else {
             return fail(format!("Working folder changed on both the computer and durable storage: {key}"));
         }
@@ -360,6 +377,14 @@ pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remot
                 c.borrow_mut().remove("mtimeMs");
             }
             entries.set(key, c);
+        }
+    }
+    for path in bring_back_deleted(&mut entries, local, remote, changed_after_delete) {
+        let Some(entry) = entries.get(&path).cloned() else { continue };
+        let Some(original) = text(&entry, "hardlink") else { continue };
+        let plain = unlinked(&entry);
+        if kind_is(Some(&entry), "file") && !same_entry(Some(&plain), entries.get(&original)) {
+            entries.set(&path, plain);
         }
     }
     for key in entries.keys() {
