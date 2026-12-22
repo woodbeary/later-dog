@@ -26,7 +26,7 @@ import { foldPoint } from "./compaction-summary.ts";
 import { compactBudget, contextWindowFor, shouldCompact } from "./context-budget.ts";
 import { createMacScreenPoller } from "./mac-screen-poller.ts";
 import { completeSharedOperation, EGRESS_ACTION, provenRequestPerson, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerRegistration, sharedComputerScopeRefusal, type SharedComputerOperation, type SharedComputerRegistration } from "./shared-computers.ts";
-import { MAC_ALLOW_KEY, MacApprovals, type MacLasting } from "./mac-approval.ts";
+import { MAC_CALLER_GONE, MAC_ALLOW_KEY, MacApprovals, type MacLasting } from "./mac-approval.ts";
 import { createOwnerRunNowScope, legacyCancelledStatusIsNeutral } from "./laterdog/routine-provenance.ts";
 import { cloudHomeMacLendingRefusal, cloudHomeLendingRefusal, createCloudRoutineAuthors, ownerOnlyConversation, reportFromOthers, routineReportMark, type CloudLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
@@ -1994,7 +1994,7 @@ function vaultItemsFor(capability: InternalCapability): VaultItems {
   };
 }
 
-async function useMac(requested: SharedComputerOperation, capability: InternalCapability, personSaidYes = false): Promise<unknown> {
+async function useMac(requested: SharedComputerOperation, capability: InternalCapability, personSaidYes = false, gone: () => boolean = () => false): Promise<unknown> {
   const principal = sharedComputerPrincipal(capability, true);
   const unavailable = macLendingNotice(capability, principal);
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
@@ -2016,7 +2016,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   const operation = completeSharedOperation(target, requested);
   const refusal = sharedComputerScopeRefusal(target, operation);
   if (refusal) throw Object.assign(new Error(refusal), { status: 403 });
-  await approveMac(capability, target, operation, active, personSaidYes);
+  await approveMac(capability, target, operation, active, personSaidYes, gone);
   return flagMacPrompt(capability, await macWaits.run(capability.threadId, operation, send));
 }
 
@@ -2065,21 +2065,22 @@ async function pickMac(principal: string | null, computerId: string | undefined)
   return online;
 }
 
-async function approveMac(capability: InternalCapability, target: SharedComputerRegistration, operation: SharedComputerOperation | MacAsk, active: () => boolean, personSaidYes = false): Promise<void> {
+async function approveMac(capability: InternalCapability, target: SharedComputerRegistration, operation: SharedComputerOperation | MacAsk, active: () => boolean, personSaidYes = false, gone: () => boolean = () => false): Promise<void> {
   const bot = store.bot(capability.botId);
   if (!bot) throw Object.assign(new Error("This dog is gone."), { status: 404 });
   const requestMessageId = macRequestMessageId(capability);
   const verdict = await macApprovals.check({
-    bot, threadId: capability.threadId, computer: target.name, computerId: target.id, operation, active,
+    bot, threadId: capability.threadId, computer: target.name, computerId: target.id, operation, active: () => active() && !gone(),
     ...(requestMessageId ? { requestMessageId } : {}),
     ...(personSaidYes ? { personSaidYes } : {}),
     ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(bot.id, capability.threadId), ownerAutoScope(capability.threadId)),
     neverAsk: neverAskFor(bot.id, capability.threadId),
   });
   if (!verdict.ok) throw Object.assign(new Error(verdict.error), { status: verdict.status });
+  if (gone()) throw Object.assign(new Error(MAC_CALLER_GONE), { status: 409 });
 }
 
-async function messagesMac(capability: InternalCapability, computerId: string | undefined): Promise<MessagesMac> {
+async function messagesMac(capability: InternalCapability, computerId: string | undefined, gone: () => boolean): Promise<MessagesMac> {
   const principal = sharedComputerPrincipal(capability, true);
   const unavailable = macLendingNotice(capability, principal);
   if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
@@ -2090,7 +2091,7 @@ async function messagesMac(capability: InternalCapability, computerId: string | 
   return {
     name: target.name,
     never: macApprovals.modeFor(target.id) === "never",
-    approve: (ask) => approveMac(capability, target, ask, active),
+    approve: (ask) => approveMac(capability, target, ask, active, false, gone),
     run: (operation) => sharedComputers.request(completeSharedOperation(target, operation), principal, active),
     active,
   };
@@ -15234,9 +15235,9 @@ INTERNAL_ROUTES.push(createPlanRoute({
 INTERNAL_ROUTES.push(createEmailMeRoute({
   deliver: CLOUD_HOME ? deliverOwnerEmail : null,
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
-  readMacFile: async (operation, capability) => {
+  readMacFile: async (operation, capability, gone) => {
     if (!lendingEnabled()) throw Object.assign(new Error(CONNECT_MAC), { status: 409 });
-    return await useMac(sharedComputerOperation.parse(operation), capability as InternalCapability);
+    return await useMac(sharedComputerOperation.parse(operation), capability as InternalCapability, false, gone);
   },
 }));
 INTERNAL_ROUTES.push(createNearbyPlacesRoute({
@@ -15248,7 +15249,7 @@ INTERNAL_ROUTES.push(createNearbyPlacesRoute({
 INTERNAL_ROUTES.push(createMacMessagesRoute({
   enabled: () => CLOUD_HOME !== null && lendingEnabled(),
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
-  mac: (capability, computerId) => messagesMac(capability as InternalCapability, computerId),
+  mac: (capability, computerId, gone) => messagesMac(capability as InternalCapability, computerId, gone),
 }));
 const googleFetch: FetchLike = (target, init) => fetch(target, init);
 const googleTokens = new GoogleAccessTokens(googleFetch);
@@ -16202,7 +16203,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           return json(res, 403, { error: "This bot has no computer. Change its Computer setting to use a shared computer's apps and screen." });
         }
         try {
-          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}) }, internalCapability, personSaidYes), secret);
+          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}) }, internalCapability, personSaidYes, () => callerGone(res)), secret);
           const secrets = secret ? [...prepared.secrets, secret] : prepared.secrets;
           return json(res, 200, { result: await finishMacVault(parsed.data, result, { secrets, ...(prepared.capture ? { capture: prepared.capture } : {}) }, items, macCommandSecrets,
             (operation) => useMac(sharedComputerOperation.parse({ ...operation, ...(parsed.data.computer_id ? { computer_id: parsed.data.computer_id } : {}) }), internalCapability, true)) });

@@ -94,6 +94,12 @@ describe("what the send check reads for a vault command", () => {
   const file = (value: string) => [{ name: "t", as: "file" as const, path: "~/key", value }];
   const send = `osascript -e 'tell application "Messages" to send "hi" to buddy "+15550100"'`;
 
+  it("does not read its own input line as the command decoding something", () => {
+    const uses = [{ name: "TOKEN", as: "stdin" as const, value: "s3cret value" }];
+    expect(sends('gh secret set TOKEN -R "$(gh repo view --json nameWithOwner -q .nameWithOwner)"', uses)).toBeNull();
+    expect(sends('echo "$(echo aGk= | base64 --decode)" | mail -s x a@example.com', uses)).not.toBeNull();
+  });
+
   it("does not mistake later.dog's own decoding of a plain value for a hidden command", () => {
     expect(sends('curl -H "Authorization: Bearer $TOKEN" https://example.com/me', env("sk_live-1.2/3+4="))).toBeNull();
     expect(sends('curl -H "x-key: $(cat ~/key)" https://example.com', file("abc123"))).toBeNull();

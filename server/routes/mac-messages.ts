@@ -3,6 +3,7 @@ import {
   MAC_MESSAGES_WORDS, readTexts, readTextsInput, READ_TEXTS_PATH, sendEmail, sendEmailInput, SEND_EMAIL_PATH, sendText, sendTextInput, SEND_TEXT_PATH,
   type MessagesAnswer, type MessagesMac,
 } from "../laterdog/mac-messages.ts";
+import { callerGone } from "../laterdog/always-ask-hold.ts";
 import { MAC_NEVER } from "../mac-approval.ts";
 import type { InternalRouteHandler } from "./internal.ts";
 import { PASS } from "./table.ts";
@@ -10,7 +11,7 @@ import { PASS } from "./table.ts";
 export interface MacMessagesRouteDeps {
   enabled(): boolean;
   active(capability: unknown): boolean;
-  mac(capability: unknown, computerId: string | undefined): Promise<MessagesMac>;
+  mac(capability: unknown, computerId: string | undefined, gone: () => boolean): Promise<MessagesMac>;
 }
 
 function problems(error: ZodError): string {
@@ -36,7 +37,7 @@ export function createMacMessagesRoute(deps: MacMessagesRouteDeps): InternalRout
     const parsed = handler.input.safeParse(await readBody());
     if (!parsed.success) return json(res, 400, { error: `${path === READ_TEXTS_PATH ? "" : `${MAC_MESSAGES_WORDS.notSent} `}${problems(parsed.error)}` });
     const input = parsed.data;
-    const answer = await deps.mac(capability, input.computer_id)
+    const answer = await deps.mac(capability, input.computer_id, () => callerGone(res))
       .then((mac) => mac.never
         ? { status: 403, body: { error: MAC_NEVER } }
         : (handler.run as (value: typeof input, on: MessagesMac) => Promise<MessagesAnswer>)(input, mac))

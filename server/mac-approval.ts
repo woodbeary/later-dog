@@ -25,6 +25,7 @@ export const MAC_NEVER = "The person set this Mac to Never, so you can't use it.
 export const MAC_DENIED = "The person didn't allow it, so this didn't happen. Tell them in one line and don't retry unless they ask again.";
 export const MAC_EXPIRED = "The person didn't answer the card about their Mac in time, so this didn't happen. Tell them in one line; they can ask again.";
 export const MAC_CANCELLED = "The request to use the person's Mac was cancelled, so this didn't happen.";
+export const MAC_CALLER_GONE = "The call that asked for this had already ended, so nothing was done on the Mac.";
 const TURN_ENDED = "The requesting turn ended";
 
 const TOOLS: Record<string, MacTool> = {

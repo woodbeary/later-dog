@@ -260,6 +260,30 @@ it("the person's Mac connects by itself through the real connector, asks before 
   expect(existsSync(join(macHome, "never.txt"))).toBe(false);
   expect((await api("GET", "/api/mac-access", { token: owner })).body.macs[0].mode).toBe("never");
   expect((await api("PUT", "/api/mac-access", { token: owner, body: { mode: "always", computers: { [status[0].id]: "always" } } })).body.macs[0].mode).toBe("always");
+  await api("PUT", "/api/mac-access", { token: owner, body: { mode: "always", computers: { [status[0].id]: "ask" } } });
+  const rawCall = proxies.at(-1)!;
+  const appending = (file: string) => ({ action: "run_command", command: `echo run >> ${file}` });
+  const startAndCancel = async (id: number, args: unknown, meanwhile: () => Promise<void>) => {
+    rawCall.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "shared_computer", arguments: args } })}\n`);
+    const card = await openCard();
+    await meanwhile();
+    rawCall.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } })}\n`);
+    return card;
+  };
+  const dropped = await startAndCancel(9001, appending("dropped.txt"), async () => {});
+  await expect.poll(async () => (await macCards(bot.threadId)).find((message: any) => message.card.requestId === dropped.requestId)?.card.answered, { timeout: 8000 }).toBe("unavailable");
+  let retried: Promise<any> | undefined;
+  const joined = await startAndCancel(9002, appending("once.txt"), async () => {
+    retried = call("shared_computer", appending("once.txt"));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect((await api("POST", `/api/threads/${bot.threadId}/respond`, { token: owner, body: { requestId: joined.requestId, behavior: "allow" } })).status).toBe(200);
+  expect((await retried!).isError).toBeFalsy();
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  expect(readFileSync(join(macHome, "once.txt"), "utf8")).toBe("run\n");
+  expect(existsSync(join(macHome, "dropped.txt"))).toBe(false);
+  await api("PUT", "/api/mac-access", { token: owner, body: { mode: "always", computers: { [status[0].id]: "always" } } });
 
   const helper = await newBot("Helper");
   const handedOn = await proxyFor(async () => {

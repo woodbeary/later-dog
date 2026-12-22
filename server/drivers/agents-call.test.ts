@@ -93,19 +93,28 @@ describe("run_on_computer on the Mac", () => {
     expect(macCommand({ computer: "mac", run_id: "cmd-7" })).toEqual({ action: "command_output", command_id: "cmd-7" });
   });
 
-  it("sends the command through the lent Mac and passes its answer back", async () => {
+  it("sends the command through the lent Mac, waits out the card and passes the answer back", async () => {
     const calls: Array<{ path: string; body: any }> = [];
+    const waits: number[] = [];
+    const stop = new AbortController();
+    const signals: Array<AbortSignal | undefined> = [];
     const result = await callTool("run_on_computer", { computer: "mac", command: "ls" }, context({
       sharedComputers: true,
+      signal: stop.signal,
       client: {
-        api: async (path, init) => {
-          calls.push({ path, body: JSON.parse(String(init?.body)) });
-          return { result: { exitCode: 0, output: "a.txt" } };
-        },
+        api: async () => ({}),
         apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+        apiWait: async (path, body, waitMs, signal) => {
+          calls.push({ path, body: JSON.parse(body) });
+          waits.push(waitMs);
+          signals.push(signal);
+          return { ok: true, status: 200, body: { result: { exitCode: 0, output: "a.txt" } } };
+        },
       },
     }));
     expect(calls).toEqual([{ path: "/api/internal/shared-computers", body: { action: "run_command", command: "ls" } }]);
+    expect(waits[0]).toBeGreaterThan(30 * 60_000);
+    expect(signals).toEqual([stop.signal]);
     expect(result).toEqual({ text: JSON.stringify({ exitCode: 0, output: "a.txt" }) });
   });
 

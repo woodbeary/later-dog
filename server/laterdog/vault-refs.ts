@@ -81,6 +81,7 @@ const PLAIN_WORD = /^[A-Za-z0-9_.:/+=@%,-]+$/;
 const OWN_DECODE = String.raw`printf %s '([A-Za-z0-9+/=]*)' \| base64 --decode`;
 const OWN_ENV_LINE = new RegExp(String.raw`^export ([A-Za-z_]\w*)="\$\(${OWN_DECODE}\)"$`);
 const OWN_FILE_LINE = new RegExp(String.raw`^\( umask 077; ${OWN_DECODE} > (.+) \) && chmod 600 (.+)$`);
+const OWN_INPUT_PREFIX = new RegExp(String.raw`^(\( umask 077; )?${OWN_DECODE} \| $`);
 
 function plainWord(encoded: string): string | null {
   const value = Buffer.from(encoded, "base64").toString("utf8");
@@ -99,6 +100,8 @@ export function vaultLinesAsAssigned(wrapped: string, written: string): string {
       const value = plainWord(env[2]!);
       return value === null || runsAsCommand(written, env[1]!) ? line : `export ${env[1]}=${value}`;
     }
+    const input = OWN_INPUT_PREFIX.exec(line);
+    if (input) return input[1] ?? "";
     const file = OWN_FILE_LINE.exec(line);
     const value = file && plainWord(file[1]!);
     return value ? `( umask 077; printf %s ${value} > ${file![2]} ) && chmod 600 ${file![3]}` : line;

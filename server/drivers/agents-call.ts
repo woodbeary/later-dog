@@ -349,6 +349,12 @@ export function callWaitMs(minutes: unknown): number {
   return asked + 2 * 60_000;
 }
 
+async function postAndStay(context: ToolCallContext, path: string, payload: Json): Promise<{ ok: boolean; status: number; body: Json }> {
+  const body = JSON.stringify(payload);
+  if (!context.client.apiWait) return context.client.apiResponse(path, { method: "POST", body });
+  return context.client.apiWait(path, body, callWaitMs(LONGEST_WAIT_MINUTES), context.signal);
+}
+
 export function macCommand(args: Json): Json {
   const target = typeof args.computer_id === "string" ? { computer_id: args.computer_id } : {};
   if (typeof args.run_id === "string" && args.run_id) return { action: "command_output", command_id: args.run_id, ...target };
@@ -403,12 +409,12 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   }
   if (MAC_MESSAGE_TOOL_NAMES.has(name)) {
     const path = name === "send_text" ? "/api/internal/mac/send-text" : name === "read_texts" ? "/api/internal/mac/read-texts" : "/api/internal/mac/send-email";
-    const { ok, body } = await apiResponse(path, { method: "POST", body: JSON.stringify(args) });
+    const { ok, body } = await postAndStay(context, path, args);
     if (!ok) return { text: String(body.error ?? "The Mac couldn't do it."), isError: true };
     return { text: name === "read_texts" ? readText("texts", JSON.stringify({ texts: body.texts ?? [], ...(body.note ? { note: body.note } : {}) })) : String(body.text ?? "Done.") };
   }
   if (name === "email_me") {
-    const { ok, body } = await apiResponse("/api/internal/email-me", { method: "POST", body: JSON.stringify(args) });
+    const { ok, body } = await postAndStay(context, "/api/internal/email-me", args);
     if (!ok) return { text: String(body.error ?? "The email could not be sent."), isError: true };
     const attached = Array.isArray(body.attachments) && body.attachments.length ? ` with ${body.attachments.join(", ")}` : "";
     return { text: `Emailed the person${attached}. It goes to the email they use for later.dog.` };
@@ -440,7 +446,8 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return { text: JSON.stringify(await api("/api/internal/shared-computers")) };
   }
   if (name === "shared_computer") {
-    const response = await api("/api/internal/shared-computers", { method: "POST", body: JSON.stringify(args) });
+    const { ok, status, body: response } = await postAndStay(context, "/api/internal/shared-computers", args);
+    if (!ok) throw new Error(String(response.error ?? `HTTP ${status}`));
     if (typeof response.error === "string" && response.result === undefined) return { text: response.error, isError: true };
     const result = response.result as Json;
     if (Array.isArray(result?.content)) return { text: "", passthrough: result };
