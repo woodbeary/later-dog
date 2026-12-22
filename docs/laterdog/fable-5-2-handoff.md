@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 2:50 AM Pacific)
+### 2.0 Where the work stands (22 December, about 3:30 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -125,24 +125,31 @@ Update this section after anything lands, deploys or publishes.
   many of those inputs nothing was seen after (`server/laterdog/screen-checks.ts`). Report only.
 - A paid or home account that runs out of computer time is told that, not that a free trial ran
   out. Computers only; not deployed, it goes with the full deploy below.
+- #657: the Mac tools wait as long as their card can, where they gave up after 5 minutes and a
+  later Allow still ran the call; a call that has ended does nothing. A vault item given as input
+  no longer forces a card. Checked end to end against a lending connector, not on a real Mac.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
 
 **Next, in order**
 
-1. The pointer is at main a982eef95 (#655), released 2:31 AM; any home change after it needs
-   another release (`release.mjs now`, which builds on this Mac, so wait for any local test run). The home
-   still ran rel-89b3c7a23997 (#608) because a dog was working on its own for hours. It switches
-   when none is, or when the person presses restart to update. Then look at a Mac card and a
-   background run, and read the next `pool.lost` for the file it names.
-2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while
-   no dog is working on a shared computer and after every present dog has a new full save. A 9 GiB
-   packed home comes back on a fresh computer in about 11 minutes, inside the restore's 20. A dog
-   was still working at 7:50 PM. Release the home first. Live per-person objects keep their old
-   code for up to about 5 minutes after a Worker deploy and do not have the new calls, so expect
-   computer calls to fail in that window. Before it, `GET /v1/box/placements` must show no record
-   with a `computerId`.
-3. Move the heavy dogs one at a time, smallest first. b73ed631 may not fit a 20 GB computer.
+1. The home runs rel-7f9d054f63d5 (main at #657) since 3:08 AM with every release health check
+   passing. Still to look at live, when one happens: a Mac card, a background run, and the next
+   `pool.lost` for the file it names.
+2. Full computers deploy (new box image 8810ccf2, pinned on main, the move routes, #646 and #656),
+   only while no dog is working on a shared computer and after every present dog has a new full
+   save. A 9 GiB packed home comes back on a fresh computer in about 11 minutes, inside the
+   restore's 20. Release the home first. Live per-person objects keep their old code for up to
+   about 5 minutes after a Worker deploy and do not have the new calls, so expect computer calls to
+   fail in that window. Before it, `GET /v1/box/placements` must show no record with a
+   `computerId`.
+3. Move the heavy dogs one at a time, smallest first. b73ed631 may not fit a 20 GB computer. A
+   read of the move code found no path that loses or overwrites a home when it is interrupted.
+   Around each move: no `migrating` or `leftover` in the placements before it; the dog idle with
+   its Computer tab closed; no deploy while it runs; run it from a machine that stays connected for
+   30 minutes; if the answer is lost, read the placements before anything else; repeat the call if
+   `cleaned` is false; confirm the first save on the new computer. Only about 315 MB has been moved
+   for real, and the departure save has 12 minutes, so try a disposable dog of the real size first.
 4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
    was not built: Settings already shows today's use against each daily limit, thirty days of
    history and computer time, and there is no weekly or monthly limit to show. A weekly computer
