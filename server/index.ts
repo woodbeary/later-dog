@@ -15173,7 +15173,7 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   owns: (botId, threadId) => connectorThread(botId, threadId) !== null,
   folders: (botId, threadId) => messageFileRootsForThread(botId, threadId).filter((root) => root !== ATTACHMENTS_DIR),
   runs: computerRuns,
-  jobs: computerJobs,
+  jobs: computerJobs, stopJob: stopJobs,
   attachments: (box, _botId, threadId, command) => carryAttachments(command, chatAttachments(threadId, async () => box)),
   ...(Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) > 0 ? { windowMs: Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) } : {}),
   computer: boat.heavyRunBox,

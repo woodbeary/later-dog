@@ -55,6 +55,42 @@ describe("which folder a dog may send", () => {
 });
 
 describe("a run_on_computer call", () => {
+  const afterStart = (record: Partial<RunRecord>, stop: () => void) => ({
+    record: () => null,
+    run: async (_box: RunBox, input: { started?: (run: RunRecord) => void }) => {
+      stop();
+      input.started?.(record as RunRecord);
+      throw new Error("fetch failed");
+    },
+  } as unknown as ComputerRuns);
+  const startedRecord = { id: "abcd1234", botId: "dog", command: "pnpm test", startedAt: 0 };
+
+  it("names the run when something fails after the command started, stopped or not", async () => {
+    const root = home();
+    const call = (active: () => boolean, stop: () => void) => handleComputerRun({ botId: "dog", body: { command: "pnpm test", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root, active }, { runs: afterStart(startedRecord, stop), computer: async () => ({ box: {} as never }) });
+    expect(await call(() => true, () => {})).toEqual({ status: 502, error: "fetch failed (run_id abcd1234). Call run_on_computer with that run_id to check on it before running the command again." });
+    let stopped = false;
+    expect(await call(() => !stopped, () => { stopped = true; })).toEqual({ status: 409, error: "This turn ended after the command had started (run_id abcd1234). Call run_on_computer with that run_id to check on it." });
+  });
+
+  it("stops a run that was still starting when the person pressed Stop, and only then", async () => {
+    const root = home();
+    const jobs = new ComputerJobs(null);
+    const asked: Array<[string, string]> = [];
+    const stopJob = async (threadId: string, id: string) => { asked.push([threadId, id]); };
+    const call = (stop: () => void) => handleComputerRun({ botId: "dog", threadId: "t1", body: { command: "pnpm test", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, { runs: afterStart(startedRecord, stop), computer: async () => ({ box: {} as never }), jobs, stopJob });
+    jobs.quiet("t1");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await call(() => {});
+    expect(asked).toEqual([]);
+    await call(() => jobs.quiet("t1"));
+    expect(asked).toEqual([["t1", "abcd1234"]]);
+  });
+
+  it("does not open an unconfirmed run as running", () => {
+    expect(outcomeText({ ...outcome("running", null), unconfirmed: true }).split("\n")[0]).toBe("Not confirmed as started on your cloud computer (run_id abcd1234).");
+  });
+
   it("keeps the run id when the turn was stopped while a start went unanswered", async () => {
     const root = home();
     let stopped = false;

@@ -45,6 +45,7 @@ export interface ComputerJobLedger {
   started(job: ComputerJob): void;
   hold(id: string): () => void;
   ended(id: string, end?: ComputerJobEnd): void;
+  stoppedSince(threadId: string, since: number): boolean;
 }
 
 export function jobEnd(exitCode: number | null, at: number): ComputerJobEnd {
@@ -69,6 +70,7 @@ export class ComputerJobs implements ComputerJobLedger {
   readonly #changed: (threadId: string) => void;
   readonly #jobs = new Map<string, ComputerJob>();
   readonly #held = new Map<string, number>();
+  readonly #stoppedAt = new Map<string, number>();
   #checking = false;
   readonly #seen = new Map<string, Sighting>();
   readonly #unverifiedLegacy = new Set<string>();
@@ -135,8 +137,13 @@ export class ComputerJobs implements ComputerJobLedger {
     this.#changed(job.threadId);
   }
 
-  quiet(threadId: string): ComputerJob[] {
-    const all = [...this.#jobs.values()].filter((job) => job.threadId === threadId);
+  stoppedSince(threadId: string, since: number): boolean {
+    return (this.#stoppedAt.get(threadId) ?? Number.NEGATIVE_INFINITY) >= since;
+  }
+
+  quiet(threadId: string, only?: string): ComputerJob[] {
+    if (only === undefined) this.#stoppedAt.set(threadId, this.#now());
+    const all = [...this.#jobs.values()].filter((job) => job.threadId === threadId && (only === undefined || job.id === only));
     if (!all.length) return [];
     for (const job of all) {
       if (job.end) this.#jobs.delete(job.id);

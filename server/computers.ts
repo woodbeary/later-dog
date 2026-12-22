@@ -10,7 +10,7 @@ import type { ServiceCredential } from "./included-services.ts";
 import {
   COMPUTER_ID, ComputersApiError, ComputersClient, computersConnection, computersKey, computersSelected, ownComputersChosen, trialInUse, type Computer,
 } from "./laterdog/cloud-computers.ts";
-import type { RunBox } from "./laterdog/computer-runs.ts";
+import { refusedBeforeRunning, type RunBox } from "./laterdog/computer-runs.ts";
 import { boxMachine } from "./laterdog/box-machine.ts";
 import { screenOnBox, workOnBox } from "./laterdog/box-screen.ts";
 import {
@@ -244,7 +244,7 @@ async function runOwn(client: ComputersClient, id: string, command: string, { ti
     const out = await client.exec(id, { command, timeoutMs }, { signal });
     return { ok: out.exitCode === 0, exitCode: out.exitCode, stdout: out.stdout, stderr: out.stderr };
   } catch (error) {
-    if (error instanceof ComputersApiError && error.httpStatus > 0) return { ok: false, exitCode: null, stdout: "", stderr: error.message };
+    if (error instanceof ComputersApiError && error.httpStatus > 0) return { ok: false, exitCode: null, stdout: "", stderr: error.message, ...(refusedBeforeRunning(error.httpStatus, error.code) ? { refused: true } : {}) };
     throw error;
   }
 }

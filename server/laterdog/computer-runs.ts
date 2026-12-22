@@ -19,6 +19,7 @@ export const WAIT_IN_ONE_CALL_MS = 4 * 60_000;
 export const MAX_RUN_MS = 2 * 60 * 60_000;
 export const UNCONFIRMED_START_MS = 3 * 60_000;
 export const START_UNCONFIRMED = "start_unconfirmed";
+export const refusedBeforeRunning = (status: number, code: string | undefined): boolean => code === "box_starting" || (status >= 400 && status < 500 && code !== "asleep");
 export const POLL_MS = 10_000;
 export const LEAST_POLL_MS = 50;
 
@@ -55,6 +56,7 @@ export interface BoxExec {
   exitCode: number | null;
   stdout: string;
   stderr: string;
+  refused?: boolean;
 }
 
 export interface RunBox {
@@ -111,6 +113,7 @@ export interface RunOutcome {
   sentBytes: number;
   outputs?: "remote";
   note?: string;
+  unconfirmed?: true;
 }
 
 export type SyncRunFolder = (box: RunBox, botId: string, scope: FolderScope, action: "hydrate" | "checkpoint") => Promise<void>;
@@ -418,7 +421,7 @@ export class ComputerRuns {
     if (hand && !this.#mask) throw new Error("vault items need a mask for the command's output");
     const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
-    this.#writeJson(this.#runPath(input.botId, id), record);
+    this.#writeJson(this.#runPath(input.botId, id), { ...record, unconfirmed: true });
     const confirmed = await this.#launch(box, record, launch);
     input.started?.(record);
     if (!confirmed) throw Object.assign(new Error(`No answer came back when starting the command, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
@@ -426,14 +429,16 @@ export class ComputerRuns {
   }
 
   async #launch(box: RunBox, record: RunRecord, launch: string): Promise<boolean> {
+    const path = this.#runPath(record.botId, record.id);
     const answer = await box.exec(launch, 30_000).catch(() => null);
-    const code = answer?.exitCode ?? null;
-    if (answer && code === 0) return true;
-    if (answer && code !== null && code > 0 && code < 124) {
-      rmSync(this.#runPath(record.botId, record.id), { force: true });
+    if (answer?.exitCode === 0) {
+      try { this.#writeJson(path, record, true); } catch {}
+      return true;
+    }
+    if (answer && (answer.refused || (answer.exitCode !== null && answer.exitCode > 0 && answer.exitCode < 124))) {
+      rmSync(path, { force: true });
       must(answer, "starting the command");
     }
-    this.#writeJson(this.#runPath(record.botId, record.id), { ...record, unconfirmed: true }, true);
     const seen = await this.liveness(box, record).catch((): RunLiveness => "unsure");
     return seen === "alive" || seen === "exited";
   }
@@ -590,8 +595,9 @@ export class ComputerRuns {
     if (!state.done) {
       const overdue = !box.durableJobs && this.#now() - record.startedAt >= MAX_RUN_MS;
       if (overdue) await this.stop(box, record).catch(() => "alive");
-      return { id: record.id, state: overdue ? "failed" : "running", exitCode: null, output: state.output, broughtBack: [], skipped: [], ...sent,
-        note: overdue ? "Stopped after 2 hours." : this.record(record.botId, record.id)?.unconfirmed
+      const unconfirmed = !overdue && this.record(record.botId, record.id)?.unconfirmed === true;
+      return { id: record.id, state: overdue ? "failed" : "running", exitCode: null, output: state.output, broughtBack: [], skipped: [], ...sent, ...(unconfirmed ? { unconfirmed } : {}),
+        note: overdue ? "Stopped after 2 hours." : unconfirmed
           ? `Nothing shows yet that it started. Call run_on_computer again with run_id "${record.id}" in a few minutes before running it again.`
           : `Still running. Call run_on_computer again with run_id "${record.id}" to keep waiting. That call waits up to its wait_minutes (default 4).` };
     }

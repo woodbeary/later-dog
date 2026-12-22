@@ -22,6 +22,8 @@ beforeAll(async () => {
     for await (const part of req) body += part;
     seen.push({ method: req.method ?? "", url: req.url ?? "", body, authorization: req.headers.authorization });
     const url = new URL(req.url ?? "/", "http://box");
+    const refusal = /"command":"refuse (\d{3}) (\w+)"/.exec(body);
+    if (url.pathname.endsWith("/exec") && refusal) { res.writeHead(Number(refusal[1]), { "content-type": "application/json" }); res.end(JSON.stringify({ error: { code: refusal[2], message: `The box said ${refusal[2]}.` } })); return; }
     if (url.pathname.endsWith("/exec")) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ exitCode: 3, stdout: "out", stderr: "err", timedOut: false })); return; }
     if (url.pathname.endsWith("/files") && req.method === "GET") { res.end("file-bytes"); return; }
     if (url.pathname.endsWith("/codex-guard") && req.method === "PUT") { res.setHeader("content-type", "application/json"); res.end("{\"installed\":true}"); return; }
@@ -61,6 +63,13 @@ describe("a switched dog's machine on the personal box", () => {
     expect(boxGuestId(DOG)).toMatch(/^cmp_[a-z0-9]{1,64}$/);
     expect(boxGuestId(DOG)).not.toBe(boxGuestId("other-dog"));
     expect(boxDogHome(DOG)).toBe(`/home/dog/box/${DOG}/home`);
+  });
+
+  it("says when the box refused a command before running anything", async () => {
+    const machine = boxMachine(DOG);
+    expect(await machine.box.exec("refuse 503 box_starting", 5_000)).toEqual({ exitCode: null, stdout: "", stderr: "The box said box_starting.", refused: true });
+    expect(await machine.box.exec("refuse 409 dog_moving", 5_000)).toMatchObject({ refused: true });
+    expect(await machine.box.exec("refuse 502 container_error", 5_000)).toEqual({ exitCode: null, stdout: "", stderr: "The box said container_error." });
   });
 
   it("runs commands, reads and writes files and opens a process stream on the box, never on a computer", async () => {

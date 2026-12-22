@@ -34,6 +34,7 @@ export interface ComputerRunDeps {
   repositoryOf?(folder: string): string | null;
   now?(): number;
   jobs?: ComputerJobLedger;
+  stopJob?(threadId: string, id: string): Promise<unknown>;
   windowMs?: number;
   attachments?(box: RunBox, botId: string, threadId: string, command: string): Promise<string>;
 }
@@ -69,6 +70,7 @@ export function stoppedWaitText(outcome: RunOutcome): string {
   return `The wait ended because this turn was stopped. ${job} Call run_on_computer with that run_id to check on it later.`;
 }
 const ENDED_TEXT = "This turn ended before the command started on the cloud computer, so nothing was run.";
+const endedAfterStart = (id: string) => `This turn ended after the command had started (run_id ${id}). Call run_on_computer with that run_id to check on it.`;
 const inside = (path: string, root: string) => { const rel = relative(root, path); return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)); };
 
 export function allowedFolder(requested: string, request: Pick<ComputerRunRequest, "workingFolder" | "allowedRoots" | "home">): string | null {
@@ -83,7 +85,8 @@ export function allowedFolder(requested: string, request: Pick<ComputerRunReques
 
 export function outcomeText(outcome: RunOutcome): string {
   const lines: string[] = [];
-  if (outcome.state === "running" && outcome.exitCode !== null) lines.push(`Finished on your cloud computer with exit code ${outcome.exitCode} (run_id ${outcome.id}); its files are still there.`);
+  if (outcome.unconfirmed) lines.push(`Not confirmed as started on your cloud computer (run_id ${outcome.id}).`);
+  else if (outcome.state === "running" && outcome.exitCode !== null) lines.push(`Finished on your cloud computer with exit code ${outcome.exitCode} (run_id ${outcome.id}); its files are still there.`);
   else if (outcome.state === "running") lines.push(`Still running on your cloud computer (run_id ${outcome.id}).`);
   else if (outcome.state === "failed") lines.push(`Stopped on your cloud computer (run_id ${outcome.id}).`);
   else lines.push(`Finished on your cloud computer with exit code ${outcome.exitCode} (run_id ${outcome.id}).`);
@@ -137,7 +140,9 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
   });
   const releases: Array<() => void> = [];
   if (record && jobs) releases.push(jobs.hold(record.id));
-  const recordJob = (run: RunRecord) => { if (!jobs) return; releases.push(jobs.hold(run.id)); jobs.started(job(run)); };
+  const calledAt = (deps.now ?? Date.now)();
+  let startedId: string | undefined;
+  const recordJob = (run: RunRecord) => { startedId = run.id; if (!jobs) return; releases.push(jobs.hold(run.id)); jobs.started(job(run)); };
   try {
     let outcome = record ? completedRemoteRun(record) : null;
     if (!outcome) {
@@ -174,9 +179,12 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       return { status: 200, text: wrote() ? WROTE_BEFORE_START_TEXT : WINDOW_ENDED_TEXT };
     }
     if ((error as { code?: unknown })?.code === START_UNCONFIRMED) return { status: 502, error: (error as Error).message };
-    if ((error as { code?: unknown })?.code === "cancelled" || (request.active && !request.active())) return { status: 409, error: ENDED_TEXT };
-    return { status: 502, error: maskValues(error instanceof Error ? error.message : String(error), handed.secrets) };
+    const running = record?.id ?? startedId;
+    const why = maskValues(error instanceof Error ? error.message : String(error), handed.secrets);
+    if ((error as { code?: unknown })?.code === "cancelled" || (request.active && !request.active())) return { status: 409, error: running ? endedAfterStart(running) : ENDED_TEXT };
+    return { status: 502, error: running && !why.includes(running) ? `${why} (run_id ${running}). Call run_on_computer with that run_id to check on it before running the command again.` : why };
   } finally {
     for (const release of releases) release();
+    if (startedId && threadId && jobs?.stoppedSince(threadId, calledAt)) void deps.stopJob?.(threadId, startedId).catch(() => {});
   }
 }

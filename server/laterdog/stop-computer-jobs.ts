@@ -27,11 +27,11 @@ export function partlyStoppedTool(name: string): StopLineTool {
   return { ...failedTurnTool(partlyStoppedLine(name), { written: true }), pickup: "computer" };
 }
 
-export async function stopComputerJobs(jobs: ComputerJobs, threadId: string, deps: StopComputerJobsDeps): Promise<{ stopped: string[]; partly: string[]; left: string[] }> {
+export async function stopComputerJobs(jobs: ComputerJobs, threadId: string, deps: StopComputerJobsDeps, only?: string): Promise<{ stopped: string[]; partly: string[]; left: string[] }> {
   const stopped: string[] = [];
   const partly: string[] = [];
   const left: string[] = [];
-  for (const job of jobs.quiet(threadId)) {
+  for (const job of jobs.quiet(threadId, only)) {
     const release = jobs.hold(job.id);
     let result: RunStop = "alive";
     try {
@@ -68,14 +68,14 @@ export interface JobStopHost {
   log(line: string): void;
 }
 
-export function createJobStop(jobs: ComputerJobs, host: JobStopHost): (threadId: string) => Promise<{ stopped: string[]; partly: string[]; left: string[] }> {
-  return async (threadId) => {
+export function createJobStop(jobs: ComputerJobs, host: JobStopHost): (threadId: string, only?: string) => Promise<{ stopped: string[]; partly: string[]; left: string[] }> {
+  return async (threadId, only) => {
     const result = await stopComputerJobs(jobs, threadId, {
       computer: host.computer,
       stop: host.stop,
       couldNotStop: (id) => host.append(id, couldNotStopTool(host.name(id))),
       partlyStopped: (id) => host.append(id, partlyStoppedTool(host.name(id))),
-    });
+    }, only);
     if (result.stopped.length || result.partly.length || result.left.length) {
       host.log(`stop ${threadId}: stopped ${result.stopped.join(", ") || "none"}, partly ${result.partly.join(", ") || "none"}, left ${result.left.join(", ") || "none"}`);
     }

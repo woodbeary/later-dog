@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ComputerJob, ComputerJobs, JOB_CHECK_MS } from "./computer-jobs.ts";
-import { bringBackList, bringBackRoom, changesSince, ComputerRuns, computerRunPollMs, LEAST_POLL_MS, MAX_BRING_BACK_BYTES, parts, POLL_MS, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
+import { bringBackList, bringBackRoom, changesSince, ComputerRuns, computerRunPollMs, LEAST_POLL_MS, MAX_BRING_BACK_BYTES, parts, POLL_MS, refusedBeforeRunning, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
 import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
 
 const ENVIRONMENTS_MODULE = "../../deploy/laterdog/computers/src/environments.ts";
@@ -127,10 +127,27 @@ describe("a heavy command on the dog's own computer", () => {
     const record = runs.record("dog", id)!;
     expect(record).toMatchObject({ command: "echo never", unconfirmed: true });
     const early = await runs.finish(box, record, undefined, () => 0);
-    expect(early).toMatchObject({ id, state: "running" });
+    expect(early).toMatchObject({ id, state: "running", unconfirmed: true });
     expect(early.note).toContain("Nothing shows yet that it started");
     clock += 4 * 60_000;
     expect(await runs.finish(box, record)).toMatchObject({ id, state: "failed", exitCode: null });
+  });
+
+  it("keeps the reason and no record when the service refused before running anything", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const refusing: RunBox = { ...box, exec: async (command, timeoutMs) => launches(command) ? { exitCode: null, stdout: "", stderr: "This dog is moving to another computer.", refused: true } : box.exec(command, timeoutMs) };
+    const runs = new ComputerRuns(state, fast);
+    const started: RunRecord[] = [];
+    await expect(runs.start(refusing, { botId: "dog", folder, command: "echo no", started: (record) => started.push(record) })).rejects.toThrow("This dog is moving");
+    expect(started).toEqual([]);
+    expect(readdirSync(join(state, "dog")).filter((name) => name.startsWith("run-"))).toEqual([]);
+  });
+
+  it("treats only refusals made before anything runs as certain", () => {
+    expect([[503, "box_starting"], [409, "dog_moving"], [409, "dog_moved"], [401, undefined], [413, "too_large"]].map(([status, code]) => refusedBeforeRunning(status as number, code as string | undefined))).toEqual([true, true, true, true, true]);
+    expect([[409, "asleep"], [502, "container_error"], [500, undefined], [504, undefined], [502, "invalid_response"]].map(([status, code]) => refusedBeforeRunning(status as number, code as string | undefined))).toEqual([false, false, false, false, false]);
   });
 
   it("keeps no record of a command the computer refused to start", async () => {

@@ -175,4 +175,26 @@ describe("stopping a command on the dog's computer", () => {
     expect(logged).toEqual(["stop t1: stopped aaaa0001, partly aaaa0003, left aaaa0002"]);
     expect(jobs.live("t1").map((j) => j.id)).toEqual(["aaaa0002"]);
   });
+
+  it("stops one named command without stopping the others or counting as the person's Stop", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started({ id: "aaaa0001", botId: "dog", threadId: "t1", command: "pnpm dev", startedAt: 1 });
+    jobs.started({ id: "aaaa0002", botId: "dog", threadId: "t1", command: "pnpm test", startedAt: 1 });
+    const stopped: string[] = [];
+    const stop = createJobStop(jobs, {
+      computer: async () => ({ state: "running", box: {} as RunBox }),
+      stop: async (_box, j) => { stopped.push(j.id); return "gone"; },
+      name: () => "Scout",
+      append: () => {},
+      log: () => {},
+    });
+    const before = Date.now();
+    await stop("t1", "aaaa0002");
+    expect(stopped).toEqual(["aaaa0002"]);
+    expect(jobs.live("t1").map((j) => j.id)).toEqual(["aaaa0001"]);
+    expect(jobs.stoppedSince("t1", before)).toBe(false);
+    await stop("t1");
+    expect(jobs.stoppedSince("t1", before)).toBe(true);
+    expect(jobs.stoppedSince("t2", before)).toBe(false);
+  });
 });

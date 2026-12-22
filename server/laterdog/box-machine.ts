@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import WebSocket from "ws";
 import { computersConnection, computersKey, type ComputersConnection } from "./cloud-computers.ts";
-import type { RunBox } from "./computer-runs.ts";
+import { refusedBeforeRunning, type RunBox } from "./computer-runs.ts";
 import type { EngineBox } from "./engine-computer.ts";
 
 const DOG = /^[\w-]{1,64}$/;
@@ -25,14 +25,16 @@ function connected(): { connection: ComputersConnection; key: string } {
   return { connection, key: computersKey(connection) };
 }
 
-async function failure(response: Response): Promise<string> {
+async function failed(response: Response): Promise<{ message: string; code?: string }> {
   const text = await response.text().catch(() => "");
   try {
-    const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
-    if (typeof message === "string") return message;
+    const error = (JSON.parse(text) as { error?: { message?: unknown; code?: unknown } }).error;
+    if (typeof error?.message === "string") return { message: error.message, ...(typeof error.code === "string" ? { code: error.code } : {}) };
   } catch {}
-  return `The personal box answered ${response.status}.`;
+  return { message: `The personal box answered ${response.status}.` };
 }
+
+const failure = async (response: Response): Promise<string> => (await failed(response)).message;
 
 export function boxMachine(dog: string, signal?: AbortSignal, send: typeof fetch = fetch): BoxMachine {
   if (!DOG.test(dog)) throw new BoxMachineError("invalid dog id");
@@ -58,7 +60,10 @@ export function boxMachine(dog: string, signal?: AbortSignal, send: typeof fetch
         method: "POST", headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ command, timeoutMs }), signal: timed(timeoutMs + 60_000),
       });
-      if (!response.ok) return { exitCode: null, stdout: "", stderr: await failure(response) };
+      if (!response.ok) {
+        const { message, code } = await failed(response);
+        return { exitCode: null, stdout: "", stderr: message, ...(refusedBeforeRunning(response.status, code) ? { refused: true } : {}) };
+      }
       const body = await response.json() as { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
       return {
         exitCode: typeof body.exitCode === "number" ? body.exitCode : null,
