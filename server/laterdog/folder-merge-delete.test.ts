@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkFolderEntry } from "../../shared/work-folder-store.ts";
-import { mergeFolder } from "./engine-folder-files.ts";
+import { mergeFolder, validateFolderHardlinks } from "./engine-folder-files.ts";
 import type { FolderTree } from "./engine-folder-store.ts";
 
 const dir = (mtimeMs = 1_000, mode = 0o755) => ({ kind: "dir" as const, mode, mtimeMs });
@@ -54,10 +54,36 @@ describe("a folder one side deleted while the other side changed something in it
     expect(mergeFolder(base, tree({ notes: file("two", 2_000) }), tree({})).entries.get("notes")).toMatchObject({ sha256: "two" });
   });
 
-  it("brings back the original a returned hard link points at", () => {
+  it("returns a hard link as a file of its own when its original was deleted or rewritten", () => {
+    const linked = { a: file("same"), pack: dir(), "pack/twin": file("same", 1_000, { hardlink: "a" }) };
+    const added = tree({ ...linked, pack: dir(2_000), "pack/more": file("more") });
+    const gone = mergeFolder(tree(linked), tree({}), added);
+    expect([...gone.entries.keys()].sort()).toEqual(["pack", "pack/more", "pack/twin"]);
+    expect(gone.entries.get("pack/twin")).not.toHaveProperty("hardlink");
+    const rewritten = mergeFolder(tree(linked), tree({ a: file("new", 2_000) }), added);
+    expect(rewritten.entries.get("a")).toMatchObject({ sha256: "new" });
+    expect(rewritten.entries.get("pack/twin")).toMatchObject({ sha256: "same" });
+    expect(rewritten.entries.get("pack/twin")).not.toHaveProperty("hardlink");
+    expect(() => validateFolderHardlinks(rewritten)).not.toThrow();
+    expect(mergeFolder(tree(linked), tree({ a: file("same") }), added).entries.get("pack/twin")).toHaveProperty("hardlink", "a");
+  });
+
+  it("lets a deletion win where all that changed is that a link lost its original", () => {
     const base = tree({ a: file("same"), pack: dir(), "pack/twin": file("same", 1_000, { hardlink: "a" }) });
-    const remote = tree({ a: file("same"), pack: dir(2_000), "pack/twin": file("same", 1_000, { hardlink: "a" }), "pack/more": file("more") });
-    expect(merged(base, tree({}), remote)).toEqual(["a", "pack", "pack/more", "pack/twin"]);
+    const without = tree({ pack: dir(2_000), "pack/twin": file("same") });
+    expect(merged(base, tree({ a: file("same") }), without)).toEqual([]);
+  });
+
+  it("takes a folder's new mode from one side and its new contents from the other", () => {
+    const base = tree({ app: dir(), "app/a": file("a") });
+    const shut = tree({ app: dir(1_000, 0o700), "app/a": file("a") });
+    const grown = tree({ app: dir(2_000), "app/a": file("a"), "app/b": file("b") });
+    for (const [local, remote] of [[shut, grown], [grown, shut]] as const) {
+      const result = mergeFolder(base, local, remote);
+      expect(result.entries.get("app")).toMatchObject({ mode: 0o700, mtimeMs: 2_000 });
+      expect([...result.entries.keys()].sort()).toEqual(["app", "app/a", "app/b"]);
+    }
+    expect(() => mergeFolder(base, shut, tree({ app: dir(2_000, 0o750), "app/a": file("a") }))).toThrow("changed on both");
   });
 
   it("still stops when both sides changed one file", () => {

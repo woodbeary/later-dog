@@ -236,7 +236,7 @@ describe.skipIf(!binary || process.platform !== "linux")("the Rust folder tool m
       const tool = async (name: string, args: string[], input = "", env: NodeJS.ProcessEnv = {}, root = folder, keepBucket = true) => {
         const run = await runFolderTool(command[0]!, [...command.slice(1), ...args], input, env);
         const fresh = root.endsWith("/deleted") || root.endsWith("/never");
-        const timed = (rows: string[]) => (keepBucket ? rows : rows.map((row) => row.replace(/\b17[5-9]\d{16}\b/g, "NOW").replace(/\b17[5-9]\d{10}(\.\d+)?\b/g, "NOW").replace(/\b[a-f0-9]{64}\b/g, "HASH")));
+        const timed = (rows: string[]) => (keepBucket ? rows : rows.map((row) => row.replace(/\b(?:17[5-9]|1[89]\d)\d{16}\b/g, "NOW").replace(/\b(?:17[5-9]|1[89]\d)\d{10}(\.\d+)?\b/g, "NOW").replace(/\b[a-f0-9]{64}\b/g, "HASH")));
         const cleaned = clean(run);
         steps.push({ name, run: keepBucket ? cleaned : { ...cleaned, stdout: cleaned.stdout.replace(/[a-f0-9]{24}COMMIT/g, "HASH") }, folder: timed(folderPicture(root).map((row) => (fresh && row.startsWith("root ") ? row.replace(/ \d+$/, " made-now") : row))), state: timed(statePicture(w, ["folder", "other", "other-state"])), ...(keepBucket ? { bucket: bucketPicture(objects) } : {}) });
         return run;

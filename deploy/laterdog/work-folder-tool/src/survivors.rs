@@ -5,6 +5,12 @@ pub fn only_the_folder_itself(before: &Obj, kept: &Obj) -> bool {
     kind_is(Some(before), "dir") && kind_is(Some(kept), "dir") && json::strict_eq(&field(before, "mode"), &field(kept, "mode"))
 }
 
+pub fn unlinked(entry: &Obj) -> Obj {
+    let plain = json::spread(entry);
+    plain.borrow_mut().remove("hardlink");
+    plain
+}
+
 fn within(path: &str, root: &str) -> bool {
     path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
@@ -22,15 +28,13 @@ fn outermost_deleted(path: &str, deleter: &Tree) -> String {
     path.to_string()
 }
 
-pub fn bring_back_deleted(entries: &mut OMap<Obj>, local: &Tree, remote: &Tree, changed_after_delete: Vec<String>) {
+pub fn bring_back_deleted(entries: &mut OMap<Obj>, local: &Tree, remote: &Tree, changed_after_delete: Vec<String>) -> Vec<String> {
     let mut wanted = changed_after_delete;
     let orphans: Vec<String> = entries.keys().filter(|path| lacks_folder(entries, path)).cloned().collect();
     wanted.extend(orphans);
     let mut brought: Vec<String> = Vec::new();
-    let mut next = 0;
-    while next < wanted.len() {
-        let path = wanted[next].clone();
-        next += 1;
+    let mut returned: Vec<String> = Vec::new();
+    for path in wanted {
         if brought.iter().any(|root| within(&path, root)) {
             continue;
         }
@@ -44,14 +48,9 @@ pub fn bring_back_deleted(entries: &mut OMap<Obj>, local: &Tree, remote: &Tree, 
                 continue;
             }
             entries.set(under, entry.clone());
-            if kind_is(Some(entry), "file") {
-                if let Some(original) = text(entry, "hardlink") {
-                    if !entries.has(&original) {
-                        wanted.push(original);
-                    }
-                }
-            }
+            returned.push(under.to_string());
         }
         brought.push(root);
     }
+    returned
 }

@@ -30,7 +30,7 @@ import {
 } from "../../shared/work-folder-store.ts";
 import { freeVolumeBytes, TRANSFER_SPACE_MARGIN } from "./volume-space.ts";
 import { FolderStore, type FolderTreeReader, type FolderTree } from "./engine-folder-store.ts";
-import { bringBackDeleted, onlyTheFolderItself } from "./folder-merge-delete.ts";
+import { bringBackDeleted, onlyTheFolderItself, unlinked } from "./folder-merge-delete.ts";
 
 export interface FolderVisit {
   tree: FolderTree;
@@ -277,14 +277,15 @@ export function mergeFolder(base: FolderTree | undefined, local: FolderTree, rem
       a = local.entries.get(key),
       b = remote.entries.get(key);
     let chosen;
-    if (a?.kind === "dir" && b?.kind === "dir" && a.mode === b.mode)
-      chosen = { ...a, mtimeMs: Math.max(a.mtimeMs ?? -Infinity, b.mtimeMs ?? -Infinity) };
+    const modeBefore = before?.kind === "dir" ? before.mode : undefined;
+    if (a?.kind === "dir" && b?.kind === "dir" && (a.mode === b.mode || a.mode === modeBefore || b.mode === modeBefore))
+      chosen = { ...a, mode: a.mode === modeBefore ? b.mode : a.mode, mtimeMs: Math.max(a.mtimeMs ?? -Infinity, b.mtimeMs ?? -Infinity) };
     else if (sameFolderEntry(a, b) || sameFolderEntry(a, before)) chosen = b;
     else if (sameFolderEntry(b, before)) chosen = a;
     else if (takeRemote.has(key) && a?.kind === "file" && b?.kind === "file") chosen = b;
     else if (!a || !b) {
       const kept = (a ?? b)!;
-      if (!onlyTheFolderItself(before!, kept)) {
+      if (!onlyTheFolderItself(before!, kept) && !sameFolderEntry(unlinked(before!), kept)) {
         chosen = kept;
         changedAfterDelete.push(key);
       }
@@ -294,7 +295,11 @@ export function mergeFolder(base: FolderTree | undefined, local: FolderTree, rem
       entries.set(key, chosen);
     }
   }
-  bringBackDeleted(entries, local, remote, changedAfterDelete);
+  for (const path of bringBackDeleted(entries, local, remote, changedAfterDelete)) {
+    const entry = entries.get(path)!;
+    if (entry.kind === "file" && entry.hardlink !== undefined && !sameFolderEntry(unlinked(entry), entries.get(entry.hardlink)))
+      entries.set(path, unlinked(entry));
+  }
   for (const key of entries.keys()) {
     const slash = key.lastIndexOf("/");
     if (slash >= 0 && entries.get(key.slice(0, slash))?.kind !== "dir")
