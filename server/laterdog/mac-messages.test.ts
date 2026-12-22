@@ -1,15 +1,17 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { SharedComputerOperation } from "../shared-computers.ts";
+import { NEVER_CONFIRMED, SHARED_ACTIONS, sharedActionsHeader, SharedComputers, type SharedComputerOperation } from "../shared-computers.ts";
 import {
   attributedText, contactsForHandlesCommand, contactsFrom, contactsNamedCommand, handleKey, MAC_MESSAGES_WORDS, macMessagesError,
   lendingApp, namedTexts, readTexts, readTextsCommand, readTextsInput, recipientFrom, runOnMac, SEND_EMAIL_COMMAND, SEND_TEXT_COMMAND, sendEmail, sendEmailFields,
   sendEmailInput, sendText, sendTextFields, sendTextInput, textHandle, textsFrom, type MacAsk, type MessagesMac,
 } from "./mac-messages.ts";
+import { openUnansweredCommands } from "./unanswered-commands.ts";
 
 const SQLITE = "/usr/bin/sqlite3";
 const hasSqlite = existsSync(SQLITE);
@@ -43,8 +45,16 @@ function bash(command: string, options: { input?: string; home?: string } = {}) 
   return { exitCode: ran.status, output: `${ran.stdout}${ran.stderr}` };
 }
 
+let holds: string;
+beforeAll(() => { holds = mkdtempSync(join(tmpdir(), "laterdog-mac-holds-")); });
+afterAll(() => rmSync(holds, { recursive: true, force: true }));
+afterEach(() => vi.useRealTimers());
+const dogCommands = () => openUnansweredCommands(join(holds, `${randomUUID()}.json`)).for("dog");
+
 function localMac(home: string, asked: MacAsk[] = []): MessagesMac {
   return {
+    wanted: () => true,
+    commands: dogCommands(),
     name: "Jo's MacBook Air",
     never: false,
     approve: async (ask) => { asked.push(ask); },
@@ -72,6 +82,8 @@ function scriptedMac(answers: Record<string, unknown>[], options: { active?: () 
       if (options.refuse) throw options.refuse;
     },
     active: options.active ?? (() => true),
+    wanted: () => true,
+    commands: dogCommands(),
     run: async (operation) => {
       operations.push(operation);
       if (operation.action === "command_input" || operation.action === "command_stop") return report({ command_id: "c1", running: true });
@@ -361,5 +373,181 @@ describe("sending from the Mac", () => {
     expect(macMessagesError("something else", "Messages")).toBeNull();
     expect((await sendText({ to: "+15551234567", text: "hi" }, scriptedMac([{ command_id: "c1", running: false, exitCode: 1, output: "execution error: odd (-1)" }]).mac)).body)
       .toEqual({ error: `${MAC_MESSAGES_WORDS.notSent} ${MAC_MESSAGES_WORDS.failed("Messages", "execution error: odd (-1)")}` });
+  });
+});
+
+function lentMac() {
+  const owner = { session: "owner", person: "p_jo" };
+  const secret = "a".repeat(64);
+  const broker = new SharedComputers(() => true);
+  const computer = { id: randomUUID(), name: "Jo's MacBook Air", environmentId: randomUUID(), folders: [], terminal: true, computer: false };
+  const connect = () => broker.register(computer, owner, secret, sharedActionsHeader(SHARED_ACTIONS.join(",")), true);
+  connect();
+  const asked: MacAsk[] = [];
+  const operations: string[] = [];
+  const turn = { wanted: true, ended: "" };
+  const mac: MessagesMac = {
+    name: computer.name,
+    never: false,
+    approve: async (ask) => { asked.push(ask); },
+    active: () => true,
+    wanted: () => turn.wanted,
+    commands: dogCommands(),
+    run: (operation) => {
+      operations.push(operation.action);
+      return broker.request({ ...operation, computer_id: computer.id }, owner.person, () => operation.action !== turn.ended);
+    },
+  };
+  const taken = async () => {
+    const job = (await broker.poll(computer.id, owner.session, secret))!;
+    expect(broker.liveJob(computer.id, owner.session, secret, job.id)).toBe(true);
+    return job;
+  };
+  const answers = async (value: Record<string, unknown>) => {
+    const job = await taken();
+    broker.complete(computer.id, owner.session, secret, job.id, report(value));
+    return job.operation.action;
+  };
+  const refuses = async (message: string) => {
+    const job = await taken();
+    broker.complete(computer.id, owner.session, secret, job.id, { content: [{ type: "text", text: message }], isError: true });
+    return job.operation.action;
+  };
+  const queued = (action: string) => vi.waitFor(() => expect(operations.at(-1)).toBe(action));
+  const starts = () => answers({ command_id: "c1", running: true, output: "" });
+  const takesInput = () => answers({ command_id: "c1", running: true, sent: 1 });
+  const ends = (exitCode: number, output: string) => answers({ command_id: "c1", running: false, exitCode, output });
+  return { broker, connect, mac, asked, operations, turn, answers, refuses, queued, starts, takesInput, ends };
+}
+
+describe("a send whose answer was lost", () => {
+  const text = { to: "+15551234567", text: "Running late" };
+  const lost = { status: 504, body: { error: MAC_MESSAGES_WORDS.mayHaveSent("Messages") } };
+  const heldText = { status: 409, body: { error: MAC_MESSAGES_WORDS.held("Messages") } };
+  const sent = { status: 200, body: { text: MAC_MESSAGES_WORDS.sentText("+15551234567", "iMessage", "Jo's MacBook Air") } };
+
+  async function sends(lent: ReturnType<typeof lentMac>, input = text) {
+    const answer = sendText(input, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.ends(0, "iMessage");
+    expect(await answer).toEqual(sent);
+  }
+
+  it("may have gone when the Mac took the message and then never took the next step, and is held back once", async () => {
+    vi.useFakeTimers();
+    const lent = lentMac();
+    const first = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.queued("command_output");
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(await first).toEqual(lost);
+    lent.connect();
+    const before = lent.operations.length;
+    expect(await sendText(text, lent.mac)).toEqual(heldText);
+    expect(lent.operations).toHaveLength(before);
+    expect(lent.asked).toHaveLength(1);
+    await sends(lent);
+    expect(lent.asked).toHaveLength(2);
+    lent.broker.close();
+  });
+
+  it("never tells the dog to try again when the Mac's next answer cannot be read", async () => {
+    const lent = lentMac();
+    const first = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.refuses("No such command on this Mac.");
+    expect(await first).toEqual(lost);
+    expect(await sendText(text, lent.mac)).toEqual(heldText);
+    lent.broker.close();
+  });
+
+  it("may have gone when the script was killed or did not finish in time", async () => {
+    const lent = lentMac();
+    const killed = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.answers({ command_id: "c1", running: false, signal: "SIGKILL", output: "" });
+    expect(await killed).toEqual(lost);
+    expect(await sendText(text, lent.mac)).toEqual(heldText);
+    const { mac, operations } = scriptedMac([{ command_id: "c1", running: true, output: "" }]);
+    const slow = await sendText(text, { ...mac, active: () => false });
+    expect(slow).toEqual({ status: 504, body: { error: MAC_MESSAGES_WORDS.stillWaiting("Messages", lendingApp("").app) } });
+    expect(operations.map((operation) => operation.action)).toEqual(["run_command", "command_input", "command_stop"]);
+    expect(await sendText(text, mac)).toEqual(heldText);
+    lent.broker.close();
+  });
+
+  it("is held back once when the message went but the dog never got the answer", async () => {
+    const lent = lentMac();
+    const first = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    lent.turn.wanted = false;
+    await lent.ends(0, "iMessage");
+    expect(await first).toEqual(sent);
+    lent.turn.wanted = true;
+    expect(await sendText(text, lent.mac)).toEqual(heldText);
+    await sends(lent);
+    await sends(lent);
+    lent.broker.close();
+  });
+
+  it("is not held after the script failed, nothing was allowed, or the Mac never took the script", async () => {
+    vi.useFakeTimers();
+    const lent = lentMac();
+    const failing = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.ends(1, "execution error: odd (-1)");
+    expect((await failing).body.error).toContain(MAC_MESSAGES_WORDS.notSent);
+    await sends(lent);
+    const untaken = expect(sendText(text, lent.mac)).rejects.toThrow(NEVER_CONFIRMED);
+    await lent.queued("run_command");
+    await vi.advanceTimersByTimeAsync(45_000);
+    await untaken;
+    lent.connect();
+    await sends(lent);
+    const { mac } = scriptedMac([], { refuse: new Error("The person didn't allow it.") });
+    await expect(sendText(text, mac)).rejects.toThrow("didn't allow");
+    await expect(sendText(text, mac)).rejects.toThrow("didn't allow");
+    lent.broker.close();
+  });
+
+  it("says nothing was sent and holds nothing when the message never reached the script", async () => {
+    const lent = lentMac();
+    lent.turn.ended = "command_input";
+    const first = expect(sendText(text, lent.mac)).rejects.toThrow(MAC_MESSAGES_WORDS.neverArrived);
+    await lent.starts();
+    await lent.answers({ command_id: "c1", running: false, exitCode: null, output: "" });
+    await first;
+    expect(lent.operations).toEqual(["run_command", "command_input", "command_stop"]);
+    lent.turn.ended = "";
+    await sends(lent);
+    lent.broker.close();
+  });
+
+  it("holds an email by who it goes to and what it says", async () => {
+    const lent = lentMac();
+    const email = { to: ["sam@example.com"], subject: "Friday", body: "See you." };
+    const first = sendEmail(email, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.refuses("Computer access was revoked.");
+    expect(await first).toEqual({ status: 504, body: { error: MAC_MESSAGES_WORDS.mayHaveSent("Mail") } });
+    const other = sendEmail({ ...email, body: "See you at noon." }, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.ends(0, "sent");
+    expect((await other).status).toBe(200);
+    expect(await sendEmail(email, lent.mac)).toEqual({ status: 409, body: { error: MAC_MESSAGES_WORDS.held("Mail") } });
+    const through = sendEmail(email, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.ends(0, "sent");
+    expect((await through).status).toBe(200);
+    lent.broker.close();
   });
 });

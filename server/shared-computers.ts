@@ -72,6 +72,8 @@ type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME;
 type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; sentAt?: number; leased: boolean; confirming?: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; confirms?: boolean; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
+const unrun = (error: Error) => Object.assign(error, { didNotRun: true });
+export const didNotRun = (error: unknown): boolean => error instanceof Error && (error as { didNotRun?: unknown }).didNotRun === true;
 export const NEVER_CONFIRMED = "The computer never confirmed this action, so it did not run. Try again.";
 const FIRST_ACTIONS: ReadonlySet<string> = new Set(FIRST_SHARED_ACTIONS);
 const TOTAL = 100;
@@ -86,6 +88,8 @@ const knownFile = z.object({
     home: z.boolean(), lastSeenAt: z.number().int().nonnegative(),
   }).strict()).max(TOTAL),
 }).strict();
+
+const neverTaken = (job: Job) => !job.leased && job.confirming !== false;
 
 export function sharedComputerScopeRefusal(registration: Registration, operation: Pick<Operation, "action" | "folder_id">): string | null {
   if (COMMAND_ACTIONS.has(operation.action)) return registration.terminal ? null : "Terminal access is not lent to this server.";
@@ -323,17 +327,18 @@ export class SharedComputers {
     this.presenceChanged();
   }
   request(requested: SharedComputerOperation, principal: string | null, active: () => boolean, by?: string): Promise<unknown> {
+    const refused = (error: Error) => Promise.reject(unrun(error));
     let registration: Registration | null;
-    try { registration = this.pick(principal, requested.computer_id); } catch (error) { return Promise.reject(error); }
+    try { registration = this.pick(principal, requested.computer_id); } catch (error) { return refused(error as Error); }
     const entry = registration && [...this.computers.values()].find(candidate => candidate.registration === registration);
-    if (!entry) return Promise.reject(failure(OFFLINE));
+    if (!entry) return refused(failure(OFFLINE));
     const operation: SharedComputerOperation = completeSharedOperation(entry.registration, requested);
     delete operation.shown;
     const refusal = sharedComputerScopeRefusal(entry.registration, operation);
-    if (refusal) return Promise.reject(failure(refusal, 403));
-    if (!(entry.actions ?? FIRST_ACTIONS).has(operation.action)) return Promise.reject(failure(macTooOld(operation.action)));
-    if (entry.jobs.size >= SHARED_JOBS_PER_COMPUTER) return Promise.reject(failure("This shared computer is busy with other actions. Wait a moment and try again."));
-    if (!active()) return Promise.reject(failure("The requesting turn ended", 401));
+    if (refusal) return refused(failure(refusal, 403));
+    if (!(entry.actions ?? FIRST_ACTIONS).has(operation.action)) return refused(failure(macTooOld(operation.action)));
+    if (entry.jobs.size >= SHARED_JOBS_PER_COMPUTER) return refused(failure("This shared computer is busy with other actions. Wait a moment and try again."));
+    if (!active()) return refused(failure("The requesting turn ended", 401));
     return this.enqueue(entry, operation, active, by);
   }
   private screenEntry(principal: string | null, computerId: string): Computer | undefined {
@@ -355,7 +360,7 @@ export class SharedComputers {
   private enqueue(entry: Computer, operation: Operation | FrameOperation, active: () => boolean, by?: string): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const lapsed = () => this.finish(entry, job, failure(!job.leased && job.confirming !== false && !REPEATABLE_ACTIONS.has(operation.action)
+      const lapsed = () => this.finish(entry, job, failure(neverTaken(job) && !REPEATABLE_ACTIONS.has(operation.action)
         ? NEVER_CONFIRMED
         : "Computer action timed out. Its outcome is unknown; inspect before retrying."));
       const job: Job = { id, operation, ...(by ? { by: by.slice(0, 60) } : {}), active, sent: false, leased: false, resolve, reject, timer: setTimeout(lapsed, 45_000) };
@@ -404,6 +409,6 @@ export class SharedComputers {
   }
   private finish(entry: Computer, job: Job, error: Error | null, result?: unknown) {
     clearTimeout(job.timer); entry.jobs.delete(job.id);
-    if (error) job.reject(error); else job.resolve(result);
+    if (error) job.reject(neverTaken(job) ? unrun(error) : error); else job.resolve(result);
   }
 }

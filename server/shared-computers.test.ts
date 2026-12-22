@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { EGRESS_ACTION, MAX_SHARED_COMMAND, NEVER_CONFIRMED, macTooOld, provenRequestPerson, SHARED_ACTIONS, SHARED_JOBS_PER_COMPUTER, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerScopeRefusal } from "./shared-computers.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { EGRESS_ACTION, MAX_SHARED_COMMAND, NEVER_CONFIRMED, macTooOld, provenRequestPerson, SHARED_ACTIONS, SHARED_JOBS_PER_COMPUTER, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerScopeRefusal, type SharedComputerOperation } from "./shared-computers.ts";
+import { onceOnMac, UNANSWERED_MAC_COMMAND_TEXT } from "./laterdog/mac-unanswered.ts";
+import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
+import { prepareMacVault, type VaultItems } from "./laterdog/vault-commands.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
 import { TurnResources } from "./turn-resources.ts";
 
@@ -478,6 +484,185 @@ describe("the Mac that may carry a Cloud home's web traffic", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(next, "news is told once, so the Mac's next poll waits again").toBe(false);
     broker.nudge(null);
+    broker.close();
+  });
+});
+
+describe("an identical command after a lost answer", () => {
+  const command: SharedComputerOperation = { action: "run_command", command: "date >> log" };
+  const held = { content: [{ type: "text", text: UNANSWERED_MAC_COMMAND_TEXT }], isError: true };
+  const done = { content: [{ type: "text", text: JSON.stringify({ command_id: "c1", running: false, exitCode: 0, output: "" }) }] };
+  let folder: string;
+  beforeAll(() => { folder = mkdtempSync(join(tmpdir(), "laterdog-mac-unanswered-")); });
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  const lent = () => {
+    const broker = new SharedComputers(() => true);
+    const mac = registration({ terminal: true });
+    const connect = (grant: typeof mac = mac) => broker.register(grant, alice, secret, undefined, true);
+    connect();
+    const commands = openUnansweredCommands(join(folder, `${randomUUID()}.json`)).for("dog");
+    const turn = { active: true, wanted: true };
+    const run = (operation: SharedComputerOperation = command) =>
+      onceOnMac(commands, mac.id, operation, () => turn.wanted, (handOver) => handOver(() => broker.request(operation, alice.person, () => turn.active)));
+    const queued = () => vi.waitFor(() => expect(broker.status(alice.person)[0]?.busy).toBe(true));
+    const delivered = async () => (await broker.poll(mac.id, "owner", secret))!;
+    const taken = async () => {
+      const job = await delivered();
+      expect(broker.liveJob(mac.id, "owner", secret, job.id)).toBe(true);
+      return job;
+    };
+    const answers = async (result: unknown) => broker.complete(mac.id, "owner", secret, (await taken()).id, result);
+    const goesThrough = async (operation: SharedComputerOperation = command) => {
+      const next = run(operation);
+      await answers(done);
+      await expect(next).resolves.toEqual(done);
+    };
+    const lostOnTheLine = async (operation: SharedComputerOperation = command) => {
+      const lost = expect(run(operation)).rejects.toThrow("may have completed");
+      await taken();
+      broker.disconnect(mac.id, "owner", secret);
+      await lost;
+      connect();
+    };
+    return { broker, mac, connect, commands, turn, run, queued, delivered, taken, answers, goesThrough, lostOnTheLine };
+  };
+
+  it("is held back once when the line dropped after the Mac took it, then goes through", async () => {
+    const { broker, run, goesThrough, lostOnTheLine } = lent();
+    await lostOnTheLine();
+    await expect(run()).resolves.toEqual(held);
+    expect(broker.status(alice.person)[0]?.busy).toBe(false);
+    await goesThrough();
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is held back once after a Mac that took it never answered in time", async () => {
+    vi.useFakeTimers();
+    const { broker, connect, run, taken, goesThrough } = lent();
+    const lost = expect(run()).rejects.toThrow("Its outcome is unknown");
+    await taken();
+    await vi.advanceTimersByTimeAsync(45_000);
+    await lost;
+    connect();
+    await expect(run()).resolves.toEqual(held);
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is held back once when the answer arrived after the turn or the caller was gone", async () => {
+    const { broker, mac, turn, run, taken, goesThrough } = lent();
+    const ended = expect(run()).rejects.toThrow("turn ended");
+    const job = await taken();
+    turn.active = false;
+    broker.complete(mac.id, "owner", secret, job.id, done);
+    await ended;
+    turn.active = true;
+    await expect(run()).resolves.toEqual(held);
+    const unheard = run();
+    const next = await taken();
+    turn.wanted = false;
+    broker.complete(mac.id, "owner", secret, next.id, done);
+    await expect(unheard).resolves.toEqual(done);
+    turn.wanted = true;
+    await expect(run()).resolves.toEqual(held);
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is not held when the server refused it before the Mac saw it", async () => {
+    const { broker, mac, connect, turn, run, goesThrough } = lent();
+    broker.disconnect(mac.id, "owner", secret);
+    await expect(run()).rejects.toThrow(/offline/);
+    connect();
+    await goesThrough();
+    turn.active = false;
+    await expect(run()).rejects.toThrow("turn ended");
+    turn.active = true;
+    await goesThrough();
+    connect({ ...mac, terminal: false });
+    await expect(run()).rejects.toThrow(/Terminal access/);
+    connect();
+    await goesThrough();
+    const others = Array.from({ length: SHARED_JOBS_PER_COMPUTER }, () => expect(broker.request({ ...command, command: "true" }, alice.person, () => true)).rejects.toThrow());
+    await expect(run()).rejects.toThrow(/busy/);
+    broker.disconnect(mac.id, "owner", secret);
+    await Promise.all(others);
+    connect();
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is not held when the Mac never took it", async () => {
+    vi.useFakeTimers();
+    const { broker, mac, connect, turn, run, queued, delivered, goesThrough } = lent();
+    const unconfirmed = expect(run()).rejects.toThrow(NEVER_CONFIRMED);
+    await delivered();
+    await vi.advanceTimersByTimeAsync(45_000);
+    await unconfirmed;
+    connect();
+    await goesThrough();
+    const stopped = expect(run()).rejects.toThrow("turn ended");
+    await queued();
+    turn.active = false;
+    const poll = broker.poll(mac.id, "owner", secret);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(poll).resolves.toBeNull();
+    await stopped;
+    turn.active = true;
+    await goesThrough();
+    const dropped = expect(run()).rejects.toThrow("disconnected");
+    await queued();
+    broker.disconnect(mac.id, "owner", secret);
+    await dropped;
+    connect();
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is not held when the queue answered without handing it over", async () => {
+    const { broker, mac, commands, goesThrough } = lent();
+    const busy = { content: [{ type: "text", text: "busy" }], isError: true };
+    await expect(onceOnMac(commands, mac.id, command, () => true, async () => busy)).resolves.toEqual(busy);
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is not held after a long running command reported that it is still running", async () => {
+    const { broker, run, answers, goesThrough } = lent();
+    const running = { content: [{ type: "text", text: JSON.stringify({ command_id: "c9", running: true, output: "" }) }] };
+    const first = run();
+    await answers(running);
+    await expect(first).resolves.toEqual(running);
+    await goesThrough();
+    broker.close();
+  });
+
+  it("is known by what the dog wrote, so a resend that captures into the vault is held", async () => {
+    const { broker, run, goesThrough, lostOnTheLine } = lent();
+    const items: VaultItems = { owner: true, by: "Rex", secret: () => null, names: () => [], save: () => ({ replaced: false }) };
+    const prepared = () => {
+      const made = prepareMacVault({ action: "run_command", command: "gh auth token", vault_capture: "gh_token" }, items);
+      if (!made.ok) throw new Error(made.error);
+      return { ...made.operation, shown: made.shown } as SharedComputerOperation;
+    };
+    const first = prepared();
+    const again = prepared();
+    expect(again.command).not.toBe(first.command);
+    await lostOnTheLine(first);
+    await expect(run(again)).resolves.toEqual(held);
+    await goesThrough(prepared());
+    broker.close();
+  });
+
+  it("is its own command in another folder, and apart from the same words sent to the cloud computer", async () => {
+    const { broker, commands, run, goesThrough, lostOnTheLine } = lent();
+    await lostOnTheLine({ ...command, cwd: "~/a" });
+    await goesThrough({ ...command, cwd: "~/b" });
+    await goesThrough();
+    expect(commands.open("date >> log")).toHaveProperty("ticket");
+    await expect(run({ ...command, cwd: "~/a" })).resolves.toEqual(held);
     broker.close();
   });
 });

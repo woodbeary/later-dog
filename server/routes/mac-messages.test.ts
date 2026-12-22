@@ -1,9 +1,14 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
 import { MAC_MESSAGES_WORDS, READ_TEXTS_PATH, SEND_EMAIL_PATH, SEND_TEXT_PATH, type MacAsk, type MessagesMac } from "../laterdog/mac-messages.ts";
+import { openUnansweredCommands } from "../laterdog/unanswered-commands.ts";
 import type { SharedComputerOperation } from "../shared-computers.ts";
 import type { BotRecord } from "../store.ts";
 import { MAC_NEVER } from "../mac-approval.ts";
@@ -13,6 +18,9 @@ import { createMacMessagesRoute } from "./mac-messages.ts";
 const SENDER = { id: "dog-olive", name: "Olive" } as BotRecord;
 const MAC_ID = "6f1c1d1e-1111-4222-8333-444455556666";
 const servers: Server[] = [];
+let holds: string;
+beforeAll(() => { holds = mkdtempSync(join(tmpdir(), "laterdog-mac-routes-")); });
+afterAll(() => rmSync(holds, { recursive: true, force: true }));
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => { server.closeAllConnections(); server.close(done); })));
@@ -27,6 +35,8 @@ async function serve(options: { enabled?: boolean; active?: boolean; macError?: 
     never: options.never ?? false,
     approve: async (ask) => { asked.push(ask); },
     active: () => true,
+    wanted: () => true,
+    commands: openUnansweredCommands(join(holds, `${randomUUID()}.json`)).for("dog"),
     run: async (operation) => {
       ran.push(operation);
       return { content: [{ type: "text", text: JSON.stringify({ command_id: "c1", running: false, exitCode: 0, output: options.output ?? "iMessage" }) }] };

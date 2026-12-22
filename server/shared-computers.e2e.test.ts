@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-laterdog.ts";
 import { createComputerSharing, type SharedFolder } from "../electron/computer-sharing.mjs";
+import { UNANSWERED_MAC_COMMAND_TEXT } from "./laterdog/mac-unanswered.ts";
 import { sessionCookieName } from "./request-auth.ts";
 import { agentsToken } from "./testing/comms-token.ts";
 
@@ -292,6 +293,31 @@ it("disabling the local gate cancels a live job even while the remote workspace 
   await expect(connector.identity(env)).rejects.toThrow("turned off on this computer");
   expect((await operation("read_file", { path: "brief.txt" })).isError).toBe(true);
   evidence.push("local flag withdrawal cancels a live remote command and prevents further access despite remote opt-in");
+}, 45_000);
+
+it.skipIf(process.platform === "win32")("holds an identical command back once after its answer was lost, then runs it", async () => {
+  connector.close(); localSharingEnabled = true;
+  connector = createComputerSharing({
+    file: grantFile, environments: () => [env], cuaConnection: async () => null,
+    enabled: async () => localSharingEnabled,
+    fetch: (url: string, init: RequestInit) => fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${pairing.token}` } }),
+  });
+  await connector.save(env, { folders: [folder], terminal: true, computer: false }, await connector.identity(env));
+  await expect.poll(() => connector.state(env.id).connected, { timeout: 8000 }).toBe(true);
+  const ran = join(folder.path, "sent-again.log");
+  const command = `echo ran >> '${ran}'; sleep 6`;
+  const runs = () => existsSync(ran) ? readFileSync(ran, "utf8") : "";
+  const lost = operation("run_command", { command });
+  await expect.poll(runs, { timeout: 15_000 }).toBe("ran\n");
+  const grant = storedGrant();
+  expect((await api("POST", `/api/shared-computers/${grant.id}/disconnect`, {}, { authorization: `Bearer ${pairing.token}`, "x-laterdog-computer-secret": grant.secret })).status).toBe(200);
+  expect((await lost).isError).toBe(true);
+  await expect.poll(computers, { timeout: 15_000 }).toHaveLength(1);
+  expect(await operation("run_command", { command })).toMatchObject({ isError: true, content: [{ type: "text", text: UNANSWERED_MAC_COMMAND_TEXT }] });
+  expect(runs()).toBe("ran\n");
+  expect(data(await operation("run_command", { command, wait_seconds: 10 }))).toMatchObject({ running: false, exitCode: 0 });
+  expect(runs()).toBe("ran\nran\n");
+  evidence.push("a command whose answer was lost is refused once and runs only when sent again after that");
 }, 45_000);
 
 it("withdrawing the workspace flag closes pending jobs and refuses a previously advertised tool", async () => {

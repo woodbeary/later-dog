@@ -946,6 +946,7 @@ import { signInNeeded } from "./laterdog/sign-in-needed.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
+import { onceOnMac, type MacHandOver } from "./laterdog/mac-unanswered.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
 import { createNotifier } from "./laterdog/push-decisions.ts";
 import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
@@ -2001,8 +2002,8 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   const active = () => lendingEnabled() && internalCapabilityIsActive(capability);
   const by = store.bot(capability.botId)?.name;
   const peek = (operation: SharedComputerOperation) => macWaits.peek(operation, (probe) => sharedComputers.request(probe, principal, lendingEnabled, by));
-  const send = (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
-    const result = await sharedComputers.request(operation, principal, active, by);
+  const sendThrough = (handOver: MacHandOver) => (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
+    const result = await handOver(() => sharedComputers.request(operation, principal, active, by));
     if (operation.action === "computer_call") {
       try {
         const lent = sharedComputers.pick(principal, operation.computer_id);
@@ -2011,13 +2012,21 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
     }
     return result;
   }, peek);
-  if (!CLOUD_HOME) return flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, send));
+  const commands = unansweredCommands.for(capability.botId);
+  const wanted = () => internalCapabilityIsActive(capability) && !gone();
+  if (!CLOUD_HOME) {
+    const computerId = requested.computer_id ?? sharedComputers.list(principal)[0]?.id;
+    return await onceOnMac(commands, computerId, requested, wanted, async (handOver) =>
+      flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, sendThrough(handOver))));
+  }
   const target = await pickMac(principal, requested.computer_id);
   const operation = completeSharedOperation(target, requested);
   const refusal = sharedComputerScopeRefusal(target, operation);
   if (refusal) throw Object.assign(new Error(refusal), { status: 403 });
-  await approveMac(capability, target, operation, active, personSaidYes, gone);
-  return flagMacPrompt(capability, await macWaits.run(capability.threadId, operation, send));
+  return await onceOnMac(commands, target.id, operation, wanted, async (handOver) => {
+    await approveMac(capability, target, operation, active, personSaidYes, gone);
+    return flagMacPrompt(capability, await macWaits.run(capability.threadId, operation, sendThrough(handOver)));
+  });
 }
 
 const macScreens = new Map<string, { botId: string; poller: ReturnType<typeof createMacScreenPoller> }>();
@@ -2094,6 +2103,8 @@ async function messagesMac(capability: InternalCapability, computerId: string | 
     approve: (ask) => approveMac(capability, target, ask, active, false, gone),
     run: (operation) => sharedComputers.request(completeSharedOperation(target, operation), principal, active),
     active,
+    wanted: () => internalCapabilityIsActive(capability) && !gone(),
+    commands: unansweredCommands.for(capability.botId),
   };
 }
 

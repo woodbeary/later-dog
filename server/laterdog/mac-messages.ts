@@ -1,6 +1,8 @@
 import { z } from "zod";
-import type { SharedComputerOperation } from "../shared-computers.ts";
+import { didNotRun, type SharedComputerOperation } from "../shared-computers.ts";
+import { macEmailKey, macTextKey } from "./mac-unanswered.ts";
 import { readMacReport } from "./mac-waits.ts";
+import type { DogCommands } from "./unanswered-commands.ts";
 
 export const SEND_TEXT_PATH = "/api/internal/mac/send-text";
 export const READ_TEXTS_PATH = "/api/internal/mac/read-texts";
@@ -339,7 +341,10 @@ export const MAC_MESSAGES_WORDS = {
   fullDiskAccess: (by: LendingApp) => `Reading texts needs Full Disk Access for ${by.label} on the Mac${shared(by)}. Tell the person: on the Mac, open System Settings → Privacy & Security → Full Disk Access, ${grant(by)}, then ${by.restart}, and try again.`,
   noMail: "Mail on the Mac has no account to send from. Tell the person to add one in Mail, then try again.",
   noSms: "Messages on the Mac couldn't send to that number: it isn't on iMessage, and this Mac can't send SMS, which needs Text Message Forwarding turned on for it on their iPhone. Tell the person.",
-  stillWaiting: (app: string, by: LendingApp) => `${app} on the Mac didn't finish in time, so later.dog stopped waiting. macOS may be asking on the Mac whether ${by.label} can control ${app}: tell the person to answer it and to check ${app} before you try again.`,
+  stillWaiting: (app: string, by: LendingApp) => `${app} on the Mac didn't finish in time, so later.dog stopped waiting, and it may have been sent. macOS may be asking on the Mac whether ${by.label} can control ${app}: tell the person to answer it, and check ${app} before sending again.`,
+  mayHaveSent: (app: string) => `No answer came back from the Mac, so it may have been sent; check ${app} before sending again.`,
+  held: (app: string) => `Not sent this time. Exactly this was already handed to ${app} on the Mac and no answer came back, so it may have been sent. Check ${app}, and send it again only if it is still needed.`,
+  neverArrived: "Nothing was sent. The message never reached the Mac. Send it again in a moment.",
   readTimedOut: "Reading texts on the Mac took too long, so later.dog stopped. Try again with a smaller limit.",
   failed: (app: string, output: string) => `${app} on the Mac couldn't do it${lastLine(output) ? `: ${lastLine(output)}` : ""}. Tell the person in one line.`,
   unreadable: "The Mac answered with something later.dog couldn't read. Try once more; if it happens again, tell the person.",
@@ -383,6 +388,13 @@ export interface MessagesMac {
   approve(ask: MacAsk): Promise<void>;
   run(operation: SharedComputerOperation): Promise<unknown>;
   active(): boolean;
+  wanted(): boolean;
+  commands: DogCommands;
+}
+
+export interface InputHold {
+  handOver(): Promise<void>;
+  nothingSent(): void;
 }
 
 export interface CommandEnd {
@@ -405,7 +417,7 @@ function report(result: unknown) {
 export async function runOnMac(
   mac: Pick<MessagesMac, "run" | "active">,
   command: string,
-  options: { input?: string; waitMs: number; now?: () => number },
+  options: { input?: string; waitMs: number; now?: () => number; hold?: InputHold },
 ): Promise<CommandEnd> {
   const now = options.now ?? Date.now;
   const deadline = now() + options.waitMs;
@@ -413,7 +425,16 @@ export async function runOnMac(
   const commandId = typeof current.command_id === "string" ? current.command_id : undefined;
   let output = typeof current.output === "string" ? current.output : "";
   if (options.input !== undefined && current.running && commandId) {
-    await mac.run({ action: "command_input", command_id: commandId, input: options.input, close_input: true }).catch(() => undefined);
+    await options.hold?.handOver();
+    try {
+      await mac.run({ action: "command_input", command_id: commandId, input: options.input, close_input: true });
+    } catch (error) {
+      if (options.hold && didNotRun(error)) {
+        options.hold.nothingSent();
+        await mac.run({ action: "command_stop", command_id: commandId }).catch(() => undefined);
+        throw Object.assign(new Error(MAC_MESSAGES_WORDS.neverArrived), { status: 409 });
+      }
+    }
   }
   while (current.running && commandId) {
     if (!mac.active() || now() >= deadline) {
@@ -438,26 +459,77 @@ async function recipient(name: string, mac: MessagesMac): Promise<Recipient> {
   return recipientFrom(name, found.contacts);
 }
 
+interface Send {
+  app: "Messages" | "Mail";
+  key: string;
+  ask: MacAsk;
+  command: string;
+  input: string;
+  sent(output: string): string;
+}
+
+async function sendOnce(mac: MessagesMac, send: Send): Promise<MessagesAnswer> {
+  const opened = mac.commands.open(send.key, () => mac.wanted(), { refusal: MAC_MESSAGES_WORDS.held(send.app) });
+  if ("refusal" in opened) return failed(opened.refusal);
+  const { ticket } = opened;
+  let handed = false;
+  let answered = false;
+  const hold: InputHold = {
+    handOver: () => {
+      handed = true;
+      return ticket.send();
+    },
+    nothingSent: () => {
+      handed = false;
+      ticket.notSent();
+    },
+  };
+  const deliver = async (): Promise<MessagesAnswer> => {
+    await mac.approve(send.ask);
+    const end = await runOnMac(mac, send.command, { input: send.input, waitMs: MAC_SEND_WAIT_MS, hold });
+    if (!end.finished) return failed(MAC_MESSAGES_WORDS.stillWaiting(send.app, lendingApp(end.output).app), 504);
+    if (end.exitCode === null && handed) return failed(MAC_MESSAGES_WORDS.mayHaveSent(send.app), 504);
+    if (end.exitCode !== 0) {
+      ticket.notSent();
+      return notSent(macMessagesError(end.output, send.app) ?? MAC_MESSAGES_WORDS.failed(send.app, lendingApp(end.output).rest));
+    }
+    ticket.saw({ exitCode: 0 });
+    return { status: 200, body: { text: send.sent(end.output) } };
+  };
+  try {
+    const answer = await deliver();
+    answered = true;
+    return answer;
+  } catch (error) {
+    if (!handed) throw error;
+    return failed(MAC_MESSAGES_WORDS.mayHaveSent(send.app), 504);
+  } finally {
+    await ticket.close(answered && mac.wanted());
+  }
+}
+
 export async function sendText(input: SendTextInput, mac: MessagesMac): Promise<MessagesAnswer> {
   const chosen = await recipient(input.to, mac);
   if ("error" in chosen) return notSent(chosen.error, chosen.status);
-  await mac.approve({ action: "send_text", arguments: { to: chosen.shown, text: input.text } });
-  const end = await runOnMac(mac, SEND_TEXT_COMMAND, { input: sendTextFields({ to: chosen.to, text: input.text }), waitMs: MAC_SEND_WAIT_MS });
-  if (!end.finished) return failed(MAC_MESSAGES_WORDS.stillWaiting("Messages", lendingApp(end.output).app), 504);
-  if (end.exitCode !== 0) return notSent(macMessagesError(end.output, "Messages") ?? MAC_MESSAGES_WORDS.failed("Messages", lendingApp(end.output).rest));
-  const via = /\bSMS\b/.test(end.output) ? "SMS" : "iMessage";
-  return { status: 200, body: { text: MAC_MESSAGES_WORDS.sentText(chosen.shown, via, mac.name) } };
+  return await sendOnce(mac, {
+    app: "Messages",
+    key: macTextKey(chosen.to, input.text),
+    ask: { action: "send_text", arguments: { to: chosen.shown, text: input.text } },
+    command: SEND_TEXT_COMMAND,
+    input: sendTextFields({ to: chosen.to, text: input.text }),
+    sent: (output) => MAC_MESSAGES_WORDS.sentText(chosen.shown, /\bSMS\b/.test(output) ? "SMS" : "iMessage", mac.name),
+  });
 }
 
 export async function sendEmail(input: SendEmailInput, mac: MessagesMac): Promise<MessagesAnswer> {
-  await mac.approve({
-    action: "send_email",
-    arguments: { to: input.to, ...(input.cc?.length ? { cc: input.cc } : {}), subject: input.subject, body: input.body },
+  return await sendOnce(mac, {
+    app: "Mail",
+    key: macEmailKey(input),
+    ask: { action: "send_email", arguments: { to: input.to, ...(input.cc?.length ? { cc: input.cc } : {}), subject: input.subject, body: input.body } },
+    command: SEND_EMAIL_COMMAND,
+    input: sendEmailFields(input),
+    sent: () => MAC_MESSAGES_WORDS.sentEmail([...input.to, ...(input.cc ?? [])], mac.name),
   });
-  const end = await runOnMac(mac, SEND_EMAIL_COMMAND, { input: sendEmailFields(input), waitMs: MAC_SEND_WAIT_MS });
-  if (!end.finished) return failed(MAC_MESSAGES_WORDS.stillWaiting("Mail", lendingApp(end.output).app), 504);
-  if (end.exitCode !== 0) return notSent(macMessagesError(end.output, "Mail") ?? MAC_MESSAGES_WORDS.failed("Mail", lendingApp(end.output).rest));
-  return { status: 200, body: { text: MAC_MESSAGES_WORDS.sentEmail([...input.to, ...(input.cc ?? [])], mac.name) } };
 }
 
 async function readContacts(mac: MessagesMac, command: string | null): Promise<{ contacts: Contact[]; refused: boolean; by: LendingApp }> {
