@@ -1,4 +1,4 @@
-import { TooLarge, json, readLimited } from "./http";
+import { TooLarge, json, readLimited, STOPPED_MIDWAY } from "./http";
 import { JSON_MAX_BYTES } from "./inputs";
 import { MCP_PROTOCOL_VERSIONS, MCP_SERVER_NAME, MCP_SERVER_VERSION, TOOLS, argumentProblem, toolNamed } from "./mcp-tools";
 import { type ScreenCheck, actionCommand, actionSummary, actionTimeoutMs, checkRequest, readScreenCheck } from "./mcp-screen";
@@ -174,7 +174,7 @@ async function actionExec(backend: McpDeps["backend"], id: string, input: unknow
   });
   if (!sent) throw new ToolFailure(MAY_HAVE_RUN);
   const refused = sent.ok ? undefined : await failure(sent);
-  if (refused) throw refused.message === SERVER_PROBLEM ? new ToolFailure(MAY_HAVE_RUN) : refused;
+  if (refused) throw refused.message === SERVER_PROBLEM || refused.message === STOPPED_MIDWAY ? new ToolFailure(MAY_HAVE_RUN) : refused;
   return data(sent).catch((error: unknown) => {
     console.error(`laterdog computers: mcp action exec answer unreadable: ${error instanceof Error ? error.message : String(error)}`);
     throw new ToolFailure(MAY_HAVE_RUN);
@@ -190,6 +190,7 @@ async function actionTool(deps: McpDeps, id: string, args: Record<string, unknow
   const before = checking ? await picture(await backend.computer("screenshot", id)) : new Uint8Array(0);
   const ran = await actionExec(backend, id, { command: command.command, timeoutMs: actionTimeoutMs(args) });
   if (ran.timedOut === true) throw new ToolFailure(PARTLY_RUN);
+  if (typeof ran.exitCode !== "number" || ran.exitCode < 0 || ran.exitCode >= 128) throw new ToolFailure(MAY_HAVE_RUN);
   if (ran.exitCode !== 0) {
     const reason = typeof ran.stderr === "string" && ran.stderr.trim() ? ran.stderr.trim().slice(0, 500) : `exit code ${String(ran.exitCode)}`;
     throw new ToolFailure(`The action did not work: ${reason}`);

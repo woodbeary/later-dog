@@ -76,6 +76,31 @@ describe("shared computer authority and lifecycle", () => {
     await started;
     broker.close();
   });
+  it("never offers again a change an app took without confirming, whatever app connects next", async () => {
+    vi.useFakeTimers();
+    const broker = new SharedComputers(() => true);
+    const folder = { id: randomUUID(), name: "Home", write: true };
+    const mac = registration({ folders: [folder], terminal: true }); broker.register(mac, alice, secret);
+    const ran = expect(broker.request({ computer_id: mac.id, folder_id: folder.id, action: "run_command", command: "date >> log" }, alice.person, () => true)).rejects.toThrow("Its outcome is unknown");
+    expect(await broker.poll(mac.id, "owner", secret)).toBeTruthy();
+    broker.register(mac, alice, secret, undefined, true);
+    const next = broker.poll(mac.id, "owner", secret);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await next).toBeNull();
+    await vi.advanceTimersByTimeAsync(25_000);
+    await ran;
+    broker.close();
+  });
+  it("names the one online computer as part of an exact call, and nothing when it cannot", () => {
+    const broker = new SharedComputers(() => true);
+    const first = registration({ terminal: true }); broker.register(first, alice, secret);
+    expect(broker.pinned(alice.person, { action: "run_command" })).toEqual({ action: "run_command", computer_id: first.id });
+    expect(broker.pinned(alice.person, { action: "run_command", computer_id: "named" })).toEqual({ action: "run_command", computer_id: "named" });
+    expect(broker.pinned(bob.person, { action: "run_command" })).toBeNull();
+    broker.register(registration({ terminal: true }), { session: "second", person: alice.person }, other);
+    expect(broker.pinned(alice.person, { action: "run_command" })).toBeNull();
+    broker.close();
+  });
   it("tells the Mac which dog asked for each action, and nothing when no dog is named", async () => {
     const broker = new SharedComputers(() => true);
     const computer = registration({ computer: true }); broker.register(computer, alice, secret);

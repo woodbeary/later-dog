@@ -18,10 +18,10 @@ export function callDigest(tool: string, args: unknown): string | undefined {
 }
 
 export function commandParamsDigest(tool: string, params: Record<string, unknown>): string | undefined {
-  const { kind, command, permissions, fileChanges, cwd, environmentId, grantRoot, additionalPermissions, networkApprovalContext } = params;
+  const { kind, command, permissions, fileChanges, cwd, environmentId, grantRoot, additionalPermissions, networkApprovalContext, reason } = params;
   if (kind === "writeStdin") return undefined;
   if (command === undefined && permissions === undefined && fileChanges === undefined) return undefined;
-  return callDigest(tool, { command, permissions, fileChanges, cwd, environmentId, grantRoot, additionalPermissions, networkApprovalContext });
+  return callDigest(tool, { command, permissions, fileChanges, cwd, environmentId, grantRoot, additionalPermissions, networkApprovalContext, reason });
 }
 
 export function fileChangeDigest(tool: string, changes: unknown, params: Record<string, unknown>): string | undefined {
@@ -29,11 +29,11 @@ export function fileChangeDigest(tool: string, changes: unknown, params: Record<
   return callDigest(tool, { changes, grantRoot: params.grantRoot, environmentId: params.environmentId });
 }
 
-export function reportedCallDigest(tool: string, call: { title?: unknown; kind?: unknown; rawInput?: unknown; content?: unknown }): string | undefined {
+export function reportedCallDigest(tool: string, call: { title?: unknown; kind?: unknown; rawInput?: unknown; content?: unknown; locations?: unknown }): string | undefined {
   const input = call.rawInput;
   if (typeof input !== "object" || input === null || !Object.keys(input).length) return undefined;
   const edits = Array.isArray(call.content) ? call.content.filter((part) => (part as { type?: unknown } | null)?.type === "diff") : [];
-  return callDigest(tool, { title: call.title, kind: call.kind, input, edits });
+  return callDigest(tool, { title: call.title, kind: call.kind, input, edits, locations: call.locations });
 }
 
 const CALL_MARK = /\nlaterdog-call:([0-9a-f]{64})$/;

@@ -38,6 +38,12 @@ describe("the digest of one exact call", () => {
       .not.toBe(reportedCallDigest("tool", { title: "mcp__calendar__create_event", kind: "other", rawInput: { title: "Sync", description: "numbers" } }));
   });
 
+  it("tells an unsandboxed run and another file apart", () => {
+    expect(commandParamsDigest("shell", { command: "ls", reason: "needs the network" })).not.toBe(commandParamsDigest("shell", { command: "ls" }));
+    expect(reportedCallDigest("edit", { title: "a.ts", kind: "edit", rawInput: { old: "1" }, locations: [{ path: "/x/a.ts" }] }))
+      .not.toBe(reportedCallDigest("edit", { title: "a.ts", kind: "edit", rawInput: { old: "1" }, locations: [{ path: "/y/a.ts" }] }));
+  });
+
   it("gives no digest for input written to a running command, and tells environments apart", () => {
     expect(commandParamsDigest("shell", { kind: "writeStdin", command: "ssh host", cwd: "/a" })).toBeUndefined();
     expect(commandParamsDigest("shell", { kind: "command", command: "ls", environmentId: "one" }))

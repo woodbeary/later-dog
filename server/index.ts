@@ -11732,10 +11732,10 @@ const alwaysAskHolds = new OutboundRequestService();
 const lateAsks = new Set<string>();
 const TOO_LATE = "Too late: the dog stopped waiting for this answer, so nothing ran. It will ask again if it still needs to.";
 
-async function askPersonFirst(bot: BotRecord, threadId: string, request: AlwaysAskRequest, hit: AlwaysAsk, caller: AbortSignal): Promise<string | null> {
+async function askPersonFirst(bot: BotRecord, threadId: string, request: AlwaysAskRequest, hit: AlwaysAsk, caller: AbortSignal, exact: unknown = request.input ?? {}): Promise<string | null> {
   const input = request.input ?? {};
   const detail = [input.command, input.url, input.path].find((value): value is string => typeof value === "string") ?? request.tool;
-  const digest = callDigest(request.tool, input);
+  const digest = callDigest(request.tool, exact);
   if (lateDecisions.takeAllow(threadId, request.tool, digest)) return null;
   let cardId: string | undefined;
   const answer = await holdForPerson({
@@ -15954,7 +15954,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         if (asked) noteWaivedAsk(internalSender.id, internalCapability.threadId, asked, guard);
         const hit = asked && alwaysAsks(asked, guard);
         if (callerGone(res)) caller.abort();
-        const refused = asked && hit ? await askPersonFirst(internalSender, internalCapability.threadId, asked, hit, caller.signal) : null;
+        const exact = asked && path === "/api/internal/shared-computers"
+          ? sharedComputers.pinned(sharedComputerPrincipal(internalCapability, true), asked.input ?? {})
+          : asked?.input ?? {};
+        const refused = asked && hit ? await askPersonFirst(internalSender, internalCapability.threadId, asked, hit, caller.signal, exact) : null;
         if (caller.signal.aborted || callerGone(res)) return;
         if (refused) return path.endsWith("/mcp") ? json(res, 200, { result: { content: [{ type: "text", text: refused }], isError: true } }) : json(res, 403, { error: refused });
         personSaidYes = Boolean(hit);

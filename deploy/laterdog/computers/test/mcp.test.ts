@@ -356,6 +356,9 @@ describe("computer_action over MCP", () => {
     const lost = await call(w, OWNER_KEY, "computer_action", { computer_id: id, action: "click", x: 10, y: 20 });
     expect(lost.isError).toBe(true);
     expect(say(lost)).toBe("The computer did not say how the action ended, so it may have run. Do not repeat it: take a screenshot first.");
+    w.containers.get(id)!.reply = (cmd) => (cmd.join(" ").includes("xdotool") ? { exitCode: 137 } : undefined);
+    const killed = await call(w, OWNER_KEY, "computer_action", { computer_id: id, action: "type", text: "hello" });
+    expect(say(killed)).toBe("The computer did not say how the action ended, so it may have run. Do not repeat it: take a screenshot first.");
     w.containers.get(id)!.reply = (cmd) => (cmd.join(" ").includes("xdotool") ? { exitCode: 124 } : undefined);
     const started = Date.now();
     let tick = 0;

@@ -67,7 +67,7 @@ export type SharedComputerStatus = {
   scopes: { folders: { id: string; name: string; write: boolean }[]; terminal: boolean; screen: boolean };
 };
 type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME; computer_id: string };
-type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; confirming?: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; confirms?: boolean; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
 export const NEVER_CONFIRMED = "The computer never confirmed this action, so it did not run. Try again.";
@@ -178,6 +178,13 @@ export class SharedComputers {
     const names = online.map(entry => `${entry.registration.name} (computer_id ${entry.registration.id})`).join(", ");
     throw failure(`More than one computer is online: ${names}. Ask which one they mean, then pass its computer_id.`);
   }
+  pinned(principal: string | null, input: Record<string, unknown>): Record<string, unknown> | null {
+    if (typeof input.computer_id === "string") return input;
+    try {
+      const lent = this.pick(principal);
+      return lent ? { ...input, computer_id: lent.id } : null;
+    } catch { return null; }
+  }
   waitOnline(principal: string | null, ms: number): Promise<boolean> {
     if (!principal) return Promise.resolve(false);
     if (this.list(principal).length > 0) return Promise.resolve(true);
@@ -263,11 +270,11 @@ export class SharedComputers {
     const returned = this.heard(entry);
     this.arrived(entry.owner.person);
     if (returned) this.presenceChanged();
-    for (const job of entry.jobs.values()) if (job.sent && !job.leased && (entry.confirms || REPEATABLE_ACTIONS.has(job.operation.action))) job.sent = false;
+    for (const job of entry.jobs.values()) if (job.sent && !job.leased && (job.confirming || REPEATABLE_ACTIONS.has(job.operation.action))) job.sent = false;
     const next = () => {
       for (const job of entry.jobs.values()) {
         if (!job.active()) { this.finish(entry, job, failure("The requesting turn ended")); continue; }
-        if (!job.sent) { job.sent = true; return { id: job.id, operation: job.operation, ...(job.by ? { by: job.by } : {}) }; }
+        if (!job.sent) { job.sent = true; job.confirming = entry.confirms === true; return { id: job.id, operation: job.operation, ...(job.by ? { by: job.by } : {}) }; }
       }
       return null;
     };
@@ -340,7 +347,7 @@ export class SharedComputers {
   private enqueue(entry: Computer, operation: Operation | FrameOperation, active: () => boolean, by?: string): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const lapsed = () => this.finish(entry, job, failure(entry.confirms && !job.leased && !REPEATABLE_ACTIONS.has(operation.action)
+      const lapsed = () => this.finish(entry, job, failure(!job.leased && job.confirming !== false && !REPEATABLE_ACTIONS.has(operation.action)
         ? NEVER_CONFIRMED
         : "Computer action timed out. Its outcome is unknown; inspect before retrying."));
       const job: Job = { id, operation, ...(by ? { by: by.slice(0, 60) } : {}), active, sent: false, leased: false, resolve, reject, timer: setTimeout(lapsed, 45_000) };

@@ -38,7 +38,7 @@ import {
   setupCommand,
   setupRunKey,
 } from "./environments";
-import { type Collected, collect, json, outputText, within } from "./http";
+import { type Collected, STOPPED_MIDWAY, collect, json, outputText, within } from "./http";
 import { withoutFolderProgress } from "./folder-progress";
 import { type IdlePolicy, MINUTE, QUIET_LIMIT_MS, type SleepReason, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, type SizeInstance, commandEnv, containerInstance, describeInstance, redact, sameInstance } from "./inputs";
@@ -1560,7 +1560,7 @@ export class DogComputer extends DurableObject<Env> {
     } catch (error) {
       await this.reconcile();
       const after = this.load()?.state;
-      if (after !== "running" && !(options.whileStarting === true && after === "starting")) return fail(409, "asleep", "The computer stopped while the request was running.");
+      if (after !== "running" && !(options.whileStarting === true && after === "starting")) return fail(409, "asleep", STOPPED_MIDWAY);
       console.error(`laterdog computers: ${record.id} operation failed: ${describeError(error)}`);
       return fail(502, "container_error", describeError(error));
     } finally {
