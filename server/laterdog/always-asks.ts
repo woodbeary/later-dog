@@ -12,6 +12,7 @@ export interface AlwaysAskRequest {
   command?: string;
   summary?: string;
   input?: Record<string, unknown>;
+  onLentComputer?: boolean;
 }
 
 export interface AlwaysAsk {
@@ -548,7 +549,7 @@ export const ALWAYS_ASK_PATHS = new Set(["/api/internal/computer/mcp", "/api/int
 export function internalCallRequest(path: string, body: unknown): AlwaysAskRequest | null {
   const call = objectOf(body);
   if (path === COMPUTER_RUN_PATH) return { tool: "mcp__agents__run_on_computer", input: call };
-  if (path === "/api/internal/shared-computers") return { tool: "mcp__agents__shared_computer", input: call };
+  if (path === "/api/internal/shared-computers") return { tool: "mcp__agents__shared_computer", input: call, onLentComputer: true };
   if (call.method !== "tools/call") return null;
   const params = objectOf(call.params);
   const name = text(params.name);

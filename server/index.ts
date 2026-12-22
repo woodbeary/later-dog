@@ -15954,9 +15954,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         if (asked) noteWaivedAsk(internalSender.id, internalCapability.threadId, asked, guard);
         const hit = asked && alwaysAsks(asked, guard);
         if (callerGone(res)) caller.abort();
-        const exact = asked && path === "/api/internal/shared-computers"
-          ? sharedComputers.pinned(sharedComputerPrincipal(internalCapability, true), asked.input ?? {})
-          : asked?.input ?? {};
+        const exact = asked?.onLentComputer ? sharedComputers.pinned(sharedComputerPrincipal(internalCapability, true), asked.input ?? {}) : asked?.input ?? {};
         const refused = asked && hit ? await askPersonFirst(internalSender, internalCapability.threadId, asked, hit, caller.signal, exact) : null;
         if (caller.signal.aborted || callerGone(res)) return;
         if (refused) return path.endsWith("/mcp") ? json(res, 200, { result: { content: [{ type: "text", text: refused }], isError: true } }) : json(res, 403, { error: refused });

@@ -20,6 +20,7 @@ const COMMAND_ACTIONS: ReadonlySet<string> = new Set(["run_command", "command_ou
 const FILE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "write_file", "edit_file", "delete_file", "search_files"]);
 const WRITING_ACTIONS: ReadonlySet<string> = new Set(["write_file", "edit_file", "delete_file"]);
 const REPEATABLE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "search_files", "computer_tools", SCREEN_FRAME]);
+const UNCONFIRMED_WAIT_MS = 5_000;
 
 export function sharedActionsHeader(raw: unknown): ReadonlySet<string> | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
@@ -67,7 +68,7 @@ export type SharedComputerStatus = {
   scopes: { folders: { id: string; name: string; write: boolean }[]; terminal: boolean; screen: boolean };
 };
 type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME; computer_id: string };
-type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; confirming?: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; sentAt?: number; leased: boolean; confirming?: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; confirms?: boolean; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
 export const NEVER_CONFIRMED = "The computer never confirmed this action, so it did not run. Try again.";
@@ -178,12 +179,13 @@ export class SharedComputers {
     const names = online.map(entry => `${entry.registration.name} (computer_id ${entry.registration.id})`).join(", ");
     throw failure(`More than one computer is online: ${names}. Ask which one they mean, then pass its computer_id.`);
   }
-  pinned(principal: string | null, input: Record<string, unknown>): Record<string, unknown> | null {
+  pinned(principal: string | null, input: Record<string, unknown>): Record<string, unknown> {
     if (typeof input.computer_id === "string") return input;
     try {
       const lent = this.pick(principal);
-      return lent ? { ...input, computer_id: lent.id } : null;
-    } catch { return null; }
+      if (lent) return { ...input, computer_id: lent.id };
+    } catch {}
+    return { ...input, unresolved: randomUUID() };
   }
   waitOnline(principal: string | null, ms: number): Promise<boolean> {
     if (!principal) return Promise.resolve(false);
@@ -270,11 +272,14 @@ export class SharedComputers {
     const returned = this.heard(entry);
     this.arrived(entry.owner.person);
     if (returned) this.presenceChanged();
-    for (const job of entry.jobs.values()) if (job.sent && !job.leased && (job.confirming || REPEATABLE_ACTIONS.has(job.operation.action))) job.sent = false;
+    const unheard = () => [...entry.jobs.values()].filter(job => job.sent && !job.leased);
+    const dueIn = (job: Job) => job.confirming || REPEATABLE_ACTIONS.has(job.operation.action) ? 0 : Math.max(0, (job.sentAt ?? 0) + UNCONFIRMED_WAIT_MS - Date.now());
+    const offerAgain = () => { for (const job of unheard()) if (dueIn(job) === 0) job.sent = false; };
+    offerAgain();
     const next = () => {
       for (const job of entry.jobs.values()) {
         if (!job.active()) { this.finish(entry, job, failure("The requesting turn ended")); continue; }
-        if (!job.sent) { job.sent = true; job.confirming = entry.confirms === true; return { id: job.id, operation: job.operation, ...(job.by ? { by: job.by } : {}) }; }
+        if (!job.sent) { job.sent = true; job.sentAt = Date.now(); job.confirming = entry.confirms === true; return { id: job.id, operation: job.operation, ...(job.by ? { by: job.by } : {}) }; }
       }
       return null;
     };
@@ -284,7 +289,7 @@ export class SharedComputers {
     if (entry.nudged) { entry.nudged = false; return null; }
     await new Promise<void>(resolve => {
       const wake = () => { clearTimeout(timer); gone?.removeEventListener("abort", wake); if (entry.wake === wake) entry.wake = undefined; resolve(); };
-      const timer = setTimeout(wake, 20_000);
+      const timer = setTimeout(wake, Math.min(20_000, ...unheard().map(dueIn)));
       entry.wake = wake;
       gone?.addEventListener("abort", wake, { once: true });
     });
@@ -292,6 +297,7 @@ export class SharedComputers {
     this.authorize(id, session, secret);
     if (entry.polls !== turn) return null;
     if (this.heard(entry)) this.presenceChanged();
+    offerAgain();
     return next();
   }
   liveJob(id: string, session: string, secret: string, jobId: string) {

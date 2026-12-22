@@ -38,16 +38,10 @@ describe("shared computer authority and lifecycle", () => {
     expect(sharedActionsHeader(undefined)).toBeUndefined();
     broker.close();
   });
-  it("offers an unconfirmed read again but never an unconfirmed change", async () => {
+  it("offers an unconfirmed read again at once", async () => {
     const broker = new SharedComputers(() => true);
     const folder = { id: randomUUID(), name: "Home", write: true };
     const mac = registration({ folders: [folder], terminal: true }); broker.register(mac, alice, secret);
-    const ran = broker.request({ computer_id: mac.id, folder_id: folder.id, action: "run_command", command: "date >> log" }, alice.person, () => true);
-    const offered = await broker.poll(mac.id, "owner", secret);
-    expect(await nothingQueued(broker, mac.id)).toBeNull();
-    vi.useRealTimers();
-    broker.complete(mac.id, "owner", secret, offered!.id, { ok: true });
-    await expect(ran).resolves.toEqual({ ok: true });
     const listed = broker.request({ computer_id: mac.id, folder_id: folder.id, action: "list_files" }, alice.person, () => true);
     const first = await broker.poll(mac.id, "owner", secret);
     const again = await broker.poll(mac.id, "owner", secret);
@@ -76,19 +70,32 @@ describe("shared computer authority and lifecycle", () => {
     await started;
     broker.close();
   });
-  it("never offers again a change an app took without confirming, whatever app connects next", async () => {
+  it("waits before offering a change again to an app that does not confirm, and never once it said it is running it", async () => {
     vi.useFakeTimers();
     const broker = new SharedComputers(() => true);
     const folder = { id: randomUUID(), name: "Home", write: true };
     const mac = registration({ folders: [folder], terminal: true }); broker.register(mac, alice, secret);
-    const ran = expect(broker.request({ computer_id: mac.id, folder_id: folder.id, action: "run_command", command: "date >> log" }, alice.person, () => true)).rejects.toThrow("Its outcome is unknown");
-    expect(await broker.poll(mac.id, "owner", secret)).toBeTruthy();
-    broker.register(mac, alice, secret, undefined, true);
+    const change = { computer_id: mac.id, folder_id: folder.id, action: "run_command" as const, command: "date >> log" };
+    const lost = broker.request(change, alice.person, () => true);
+    const first = await broker.poll(mac.id, "owner", secret);
+    const again = broker.poll(mac.id, "owner", secret);
+    let offered: unknown;
+    void again.then((job) => { offered = job; });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(offered).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await again).toMatchObject({ id: first!.id });
+    broker.complete(mac.id, "owner", secret, first!.id, { ok: true });
+    await expect(lost).resolves.toEqual({ ok: true });
+
+    const running = broker.request(change, alice.person, () => true);
+    const job = await broker.poll(mac.id, "owner", secret);
+    expect(broker.liveJob(mac.id, "owner", secret, job!.id)).toBe(true);
     const next = broker.poll(mac.id, "owner", secret);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(await next).toBeNull();
-    await vi.advanceTimersByTimeAsync(25_000);
-    await ran;
+    broker.complete(mac.id, "owner", secret, job!.id, { ok: true });
+    await expect(running).resolves.toEqual({ ok: true });
     broker.close();
   });
   it("names the one online computer as part of an exact call, and nothing when it cannot", () => {
@@ -96,9 +103,9 @@ describe("shared computer authority and lifecycle", () => {
     const first = registration({ terminal: true }); broker.register(first, alice, secret);
     expect(broker.pinned(alice.person, { action: "run_command" })).toEqual({ action: "run_command", computer_id: first.id });
     expect(broker.pinned(alice.person, { action: "run_command", computer_id: "named" })).toEqual({ action: "run_command", computer_id: "named" });
-    expect(broker.pinned(bob.person, { action: "run_command" })).toBeNull();
+    expect(broker.pinned(bob.person, { action: "run_command" })).toHaveProperty("unresolved");
     broker.register(registration({ terminal: true }), { session: "second", person: alice.person }, other);
-    expect(broker.pinned(alice.person, { action: "run_command" })).toBeNull();
+    expect(broker.pinned(alice.person, { action: "run_command" }).unresolved).not.toBe(broker.pinned(alice.person, { action: "run_command" }).unresolved);
     broker.close();
   });
   it("tells the Mac which dog asked for each action, and nothing when no dog is named", async () => {
