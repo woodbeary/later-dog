@@ -153,6 +153,27 @@ describe("a run_on_computer call", () => {
     expect(await call(false)).toEqual({ status: 409, error: UNANSWERED_COMMAND_TEXT });
   });
 
+  it("holds back a retry sent while the first run is still finishing for a caller who has gone", async () => {
+    const root = home();
+    const commands = openUnansweredCommands(join(root, "unanswered-commands.json"));
+    let here = true;
+    let finish = () => {};
+    const stillFinishing = new Promise<void>((resolve) => { finish = resolve; });
+    let launched = () => {};
+    const started = new Promise<void>((resolve) => { launched = resolve; });
+    const call = (active: () => boolean) => handleComputerRun({ botId: "dog", body: { command: "git push", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root, active }, {
+      runs: { record: () => null, leftBehind: async () => [], run: async (_box: RunBox, input: { launching?: () => Promise<void> }) => { await input.launching?.(); launched(); await stillFinishing; return outcome("finished"); } } as unknown as ComputerRuns,
+      computer: async () => ({ box: {} as never }),
+      commands: (botId) => commands.for(botId),
+    });
+    const first = call(() => here);
+    await started;
+    here = false;
+    expect(await call(() => true)).toEqual({ status: 409, error: UNANSWERED_COMMAND_TEXT });
+    finish();
+    await first;
+  });
+
   it("keeps the run id when the turn was stopped while a start went unanswered", async () => {
     const root = home();
     let stopped = false;

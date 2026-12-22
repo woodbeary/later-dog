@@ -10,15 +10,22 @@ const KEPT = 200;
 const WRITE_WAIT_MS = 2_000;
 const NOT_RUNNING = /^The computer is not running/;
 const NEVER_CONNECTED = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]);
+const UNREACHABLE_ON_CONNECT = new Set(["ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "ETIMEDOUT"]);
 
 type CommandResult = { exitCode: number | null; stderr?: string; refused?: boolean };
 
 export const neverRan = (result: CommandResult): boolean => Boolean(result.refused) || result.exitCode === null && NOT_RUNNING.test(result.stderr ?? "");
 
+function failedToConnect(error: unknown): boolean {
+  const { code, syscall } = (error ?? {}) as { code?: unknown; syscall?: unknown };
+  return NEVER_CONNECTED.has(String(code)) || syscall === "connect" && UNREACHABLE_ON_CONNECT.has(String(code));
+}
+
 export function neverConnected(error: unknown): boolean {
   let cause = error;
   for (let depth = 0; depth < 4 && cause && typeof cause === "object"; depth += 1) {
-    if (NEVER_CONNECTED.has(String((cause as { code?: unknown }).code))) return true;
+    const { errors } = cause as { errors?: unknown };
+    if (Array.isArray(errors) && errors.length ? errors.every(failedToConnect) : failedToConnect(cause)) return true;
     cause = (cause as { cause?: unknown }).cause;
   }
   return false;
@@ -33,12 +40,11 @@ export interface CommandTicket {
   send(): Promise<void>;
   saw(result: CommandResult): void;
   notSent(): void;
-  abandon(): Promise<void>;
   close(delivered: boolean): Promise<void>;
 }
 
 export interface DogCommands {
-  open(command: string): { refusal: string } | { ticket: CommandTicket };
+  open(command: string, wanted?: () => boolean): { refusal: string } | { ticket: CommandTicket };
 }
 
 export interface UnansweredCommands {
@@ -46,7 +52,7 @@ export interface UnansweredCommands {
   settled(): Promise<void>;
 }
 
-type Held = { at: number; lost: boolean; running: number; told: number };
+type Held = { at: number; lost: boolean; told: number; copies: Set<() => boolean> };
 
 export function openUnansweredCommands(file: string, options: { now?: () => number } = {}): UnansweredCommands {
   const now = options.now ?? Date.now;
@@ -56,14 +62,14 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as { commands?: unknown };
     for (const [hash, at] of Object.entries(saved.commands ?? {})) {
-      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, running: 0, told: 0 });
+      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, told: 0, copies: new Set() });
     }
   } catch {}
 
   const prune = () => {
     const oldest = now() - KEPT_MS;
-    for (const [hash, entry] of held) if (!entry.running && entry.at < oldest) held.delete(hash);
-    const spare = [...held].filter(([, entry]) => !entry.running).sort((left, right) => left[1].at - right[1].at);
+    for (const [hash, entry] of held) if (!entry.copies.size && entry.at < oldest) held.delete(hash);
+    const spare = [...held].filter(([, entry]) => !entry.copies.size).sort((left, right) => left[1].at - right[1].at);
     for (const [hash] of spare.slice(0, Math.max(0, held.size - KEPT))) held.delete(hash);
   };
 
@@ -81,33 +87,32 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
 
   return {
     for: (botId) => ({
-      open(command) {
+      open(command, wanted = () => true) {
         const hash = createHash("sha256").update(`${botId}\0${command.trim()}`).digest("hex");
         prune();
         const earlier = held.get(hash);
-        if (earlier?.lost) {
+        if (earlier && (earlier.lost || [...earlier.copies].some((abandoned) => abandoned()))) {
           earlier.lost = false;
           earlier.told += 1;
-          if (!earlier.running) held.delete(hash);
+          if (!earlier.copies.size) held.delete(hash);
           void save();
           noteDiagnostic("commands.unanswered-held-back", { botId });
           return { refusal: UNANSWERED_COMMAND_TEXT };
         }
-        let sent = false;
         let answer: "none" | "ran" | "not_sent" = "none";
-        let closed = false;
         let toldWhenSent = 0;
-        const unreported = (entry: Held) => entry.told === toldWhenSent;
+        let closed = false;
+        let copy: (() => boolean) | undefined;
         return {
           ticket: {
             async send() {
               answer = "none";
-              if (sent) return;
-              sent = true;
-              const entry = held.get(hash) ?? { at: now(), lost: false, running: 0, told: 0 };
+              if (copy) return;
+              const entry = held.get(hash) ?? { at: now(), lost: false, told: 0, copies: new Set<() => boolean>() };
               entry.at = now();
-              entry.running += 1;
               toldWhenSent = entry.told;
+              copy = () => answer !== "not_sent" && entry.told === toldWhenSent && !wanted();
+              entry.copies.add(copy);
               held.set(hash, entry);
               await save();
             },
@@ -118,23 +123,16 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
             notSent() {
               answer = "not_sent";
             },
-            async abandon() {
-              const entry = held.get(hash);
-              if (!sent || closed || answer !== "ran" || !entry || !unreported(entry)) return;
-              entry.lost = true;
-              entry.at = now();
-              await save();
-            },
             async close(delivered) {
-              if (!sent || closed) return;
+              if (!copy || closed) return;
               closed = true;
               const entry = held.get(hash);
               if (!entry) return;
-              entry.running -= 1;
-              if (unreported(entry) && (answer === "none" || (answer === "ran" && !delivered))) {
+              entry.copies.delete(copy);
+              if (entry.told === toldWhenSent && (answer === "none" || (answer === "ran" && !delivered))) {
                 entry.lost = true;
                 entry.at = now();
-              } else if (!entry.lost && !entry.running) held.delete(hash);
+              } else if (!entry.lost && !entry.copies.size) held.delete(hash);
               await save();
             },
           },

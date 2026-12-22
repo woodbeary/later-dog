@@ -53,18 +53,35 @@ describe("a command whose answer never came", () => {
 
   it("is told only once when the dog tries again while the lost call is still finishing", async () => {
     const dog = openUnansweredCommands(file()).for("dog-1");
-    const first = sending(dog, "./deploy.sh");
-    await first.send();
-    first.saw({ exitCode: 0 });
-    await first.abandon();
+    let here = true;
+    const opened = dog.open("./deploy.sh", () => here);
+    if ("refusal" in opened) throw new Error("held back");
+    await opened.ticket.send();
+    expect(dog.open("./deploy.sh")).toHaveProperty("ticket");
+    here = false;
     expect(dog.open("./deploy.sh")).toEqual(held);
-    await first.close(false);
+    expect(dog.open("./deploy.sh")).toHaveProperty("ticket");
+    await opened.ticket.close(false);
+    expect(dog.open("./deploy.sh")).toHaveProperty("ticket");
+  });
+
+  it("is not assumed for a copy that certainly never ran, even when its caller has gone", async () => {
+    const dog = openUnansweredCommands(file()).for("dog-1");
+    const opened = dog.open("./deploy.sh", () => false);
+    if ("refusal" in opened) throw new Error("held back");
+    await opened.ticket.send();
+    opened.ticket.saw({ exitCode: null, refused: true });
     expect(dog.open("./deploy.sh")).toHaveProperty("ticket");
   });
 
   it("is not left by a failure to connect or a refusal made before sending", () => {
     expect(neverConnected(new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }) }))).toBe(true);
     expect(neverConnected(new TypeError("fetch failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) }))).toBe(false);
+    const unreachable = (syscall: string) => Object.assign(new Error("no route"), { code: "ENETUNREACH", syscall });
+    expect(neverConnected(new TypeError("fetch failed", { cause: unreachable("connect") }))).toBe(true);
+    expect(neverConnected(new TypeError("fetch failed", { cause: unreachable("write") }))).toBe(false);
+    expect(neverConnected(new TypeError("fetch failed", { cause: new AggregateError([unreachable("connect"), unreachable("connect")]) }))).toBe(true);
+    expect(neverConnected(new TypeError("fetch failed", { cause: new AggregateError([unreachable("connect"), unreachable("write")]) }))).toBe(false);
     expect(refusedBeforeSending(Object.assign(new Error("being deleted"), { status: 409 }))).toBe(true);
     expect(refusedBeforeSending(Object.assign(new Error("timed out"), { status: 408 }))).toBe(false);
     expect(refusedBeforeSending(new Error("no answer"))).toBe(false);

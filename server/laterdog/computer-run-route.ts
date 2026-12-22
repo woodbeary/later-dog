@@ -136,7 +136,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
   const wrote = () => Boolean(request.interrupted?.());
   const threadId = request.threadId;
   const jobs = threadId ? deps.jobs : undefined;
-  const opened = record ? undefined : deps.commands?.(request.botId).open(command);
+  const opened = record ? undefined : deps.commands?.(request.botId).open(command, () => !stopped());
   if (opened && "refusal" in opened) return { status: 409, error: opened.refusal };
   const ticket = opened?.ticket;
   let assignedBox: RunBox | undefined;

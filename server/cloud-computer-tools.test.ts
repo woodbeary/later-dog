@@ -90,6 +90,26 @@ describe("an exec command whose answer never came", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("is not left when the provider could not be reached at all", async () => {
+    const commands = openUnansweredCommands(join(mkdtempSync(join(tmpdir(), "unanswered-offline-")), "unanswered-commands.json")).for("dog-1");
+    const call = () => Promise.resolve(tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "./deploy.sh" } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {}, commands,
+    })).then(() => "answered", () => "failed");
+    const closed = createServer();
+    await new Promise<void>(resolve => closed.listen(0, "127.0.0.1", resolve));
+    const { port } = closed.address() as { port: number };
+    await new Promise<void>(resolve => closed.close(() => resolve()));
+    const reachable = process.env.LATERDOG_BOX_API;
+    vi.stubEnv("LATERDOG_BOX_API", `http://127.0.0.1:${port}`);
+    try {
+      expect(await call()).toBe("failed");
+    } finally {
+      vi.stubEnv("LATERDOG_BOX_API", reachable);
+    }
+    expect(await call()).toBe("answered");
+    expect(calls).toHaveLength(1);
+  });
+
   it("counts an answer the dog never got because it left while the folder was saved", async () => {
     const commands = openUnansweredCommands(join(mkdtempSync(join(tmpdir(), "unanswered-save-")), "unanswered-commands.json")).for("dog-1");
     const call = (save: () => Promise<void>, signal: AbortSignal) => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "git push" } } }, {

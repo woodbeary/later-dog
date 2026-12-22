@@ -112,6 +112,23 @@ describe("a heavy command on the dog's own computer", () => {
     expect(readFileSync(join(computer, "runs", runKey(folder), "count.txt"), "utf8")).toBe("once\n");
   });
 
+  it("keeps no record of a command sent to a computer that was not running", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    let id = "";
+    const asleep: RunBox = { ...box, exec: async (command, timeoutMs) => {
+      if (!launches(command)) return box.exec(command, timeoutMs);
+      id = /runs\/\.logs\/([0-9a-f]{8})\.lock/.exec(command)![1];
+      return { exitCode: null, stdout: "", stderr: "The computer is not running (it is asleep; wake it first)." };
+    } };
+    const runs = new ComputerRuns(state, fast);
+    const failed = await runs.start(asleep, { botId: "dog", folder, outputs: "remote", command: "echo never" }).then(() => null, (error: Error & { code?: string }) => error);
+    expect(failed!.message).toContain("not running");
+    expect(failed!.code).not.toBe("start_unconfirmed");
+    expect(runs.record("dog", id)).toBeNull();
+  });
+
   it("says a command is about to leave before it sends it", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);

@@ -311,18 +311,16 @@ export async function cloudComputerRpc(
     deps.assertActive();
     return now.held ? now.blockedReason || CONTROL_REFUSAL_PLAIN : null;
   };
-  const opened = params.name === "exec" ? deps.commands?.open(String((args as { command: unknown }).command)) : undefined;
+  const stillWanted = () => {
+    if (deps.signal.aborted) return false;
+    try { deps.assertActive(); return true; } catch { return false; }
+  };
+  const opened = params.name === "exec" ? deps.commands?.open(String((args as { command: unknown }).command), stillWanted) : undefined;
   if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
   const ticket = opened?.ticket;
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
-  const abandoned = () => { void ticket?.abandon(); };
-  deps.signal.addEventListener("abort", abandoned, { once: true });
-  const stillWanted = () => {
-    if (deps.signal.aborted) return false;
-    try { deps.assertActive(); return true; } catch { return false; }
-  };
   let delivered = false;
   try {
     let result: CloudComputerResult;
@@ -341,7 +339,6 @@ export async function cloudComputerRpc(
     delivered = !ticket || stillWanted();
     return result;
   } finally {
-    deps.signal.removeEventListener("abort", abandoned);
     await ticket?.close(delivered);
   }
 }
