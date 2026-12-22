@@ -115,6 +115,17 @@ export interface RestartKeep { present: string[]; saved: string[]; failed: strin
 export const SEND_TRIES = 4;
 export const SEND_PASS_LIMIT_MS = 3 * 60_000;
 export const SENDS_AT_ONCE = 4;
+export const SEND_MEMORY_MS = 6 * 60 * 60_000;
+
+export type SendTries = Record<string, { tries: number; at: number }>;
+
+export function countSendTries(before: SendTries, failed: string[], notStarted: string[], now: number): SendTries {
+  const recent = (dog: string) => (before[dog] && now - before[dog].at < SEND_MEMORY_MS ? before[dog].tries : 0);
+  return Object.fromEntries([
+    ...failed.map((dog) => [dog, { tries: recent(dog) + 1, at: now }]),
+    ...notStarted.map((dog) => [dog, { tries: recent(dog), at: now }]),
+  ]);
+}
 
 export function restartMayGo(keep: RestartKeep): boolean {
   return !keep.unlisted && keep.failed.length === 0 && (!keep.unsent?.length || Boolean(keep.givenUp));

@@ -11,7 +11,7 @@ import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, chang
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
-import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, countSendTries, type SendTries, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
@@ -463,27 +463,31 @@ export class PersonalBox extends DurableObject<Env> {
     }
   }
 
-  private async sendWorkFolders(dogs: string[]): Promise<string[]> {
+  private async sendWorkFolders(dogs: string[]): Promise<{ failed: string[]; notStarted: string[] }> {
     const giveUpAt = Date.now() + SEND_PASS_LIMIT_MS;
-    const waiting = [...dogs];
-    const unsent = new Set<string>();
+    const tries = this.ctx.storage.kv.get<SendTries>(UNSENT_TRIES) ?? {};
+    const waiting = [...dogs].sort((one, other) => (tries[one]?.tries ?? 0) - (tries[other]?.tries ?? 0));
+    const failed: string[] = [];
+    const notStarted: string[] = [];
     const sendNext = async (): Promise<void> => {
       for (let dog = waiting.shift(); dog !== undefined; dog = waiting.shift()) {
-        if (Date.now() >= giveUpAt || !(await this.flushDogWorkFolders(dog, true))) unsent.add(dog);
+        if (Date.now() >= giveUpAt) notStarted.push(dog);
+        else if (!(await this.flushDogWorkFolders(dog, true))) failed.push(dog);
       }
     };
     await Promise.all(Array.from({ length: SENDS_AT_ONCE }, () => sendNext()));
-    return dogs.filter((dog) => unsent.has(dog));
+    return { failed, notStarted };
   }
 
-  private countUnsent(unsent: string[]): Pick<RestartKeep, "unsent" | "givenUp"> {
+  private countUnsent({ failed, notStarted }: { failed: string[]; notStarted: string[] }): Pick<RestartKeep, "unsent" | "givenUp"> {
+    const unsent = [...failed, ...notStarted].sort();
     if (!unsent.length) {
       this.ctx.storage.kv.delete(UNSENT_TRIES);
       return {};
     }
-    const tries = (this.ctx.storage.kv.get<number>(UNSENT_TRIES) ?? 0) + 1;
+    const tries = countSendTries(this.ctx.storage.kv.get<SendTries>(UNSENT_TRIES) ?? {}, failed, notStarted, Date.now());
     this.ctx.storage.kv.put(UNSENT_TRIES, tries);
-    return { unsent, ...(tries >= SEND_TRIES ? { givenUp: true as const } : {}) };
+    return { unsent, ...(unsent.every((dog) => (tries[dog]?.tries ?? 0) >= SEND_TRIES) ? { givenUp: true as const } : {}) };
   }
 
   private async changedSinceSaved(dogs: string[]): Promise<string[]> {
