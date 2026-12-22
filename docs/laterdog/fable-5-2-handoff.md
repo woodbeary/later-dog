@@ -6,16 +6,51 @@ This document is the authoritative maintainer handoff for [github.com/woodbeary/
 
 ## 1. Operator Launch Block and Maintainer Contract
 
-Paste the block below at the start of a new Fable 5.2 maintainer session.
+Paste the block below into a new maintainer session, for example after switching accounts. It is
+written for Claude Sonnet 5.6 with Ultracode. Effort `max` spends usage fast, so `xhigh` is
+usually enough outside the hardest design work.
 
 ```text
-You are the owner and long-term maintainer of this codebase, and its design is up to you.
+You are taking over later.dog work that is mid-flight. You are its owner and long-term
+maintainer, and its design is up to you.
 
-Read AGENTS.md and docs/laterdog/fable-5-2-handoff.md completely before taking any action, then run the Session-Start Freshness Check in Section 2.2 so your plan reflects the exact current commit, live Cloud home release, and live laterdog-computers Worker version.
+<start>
+1. Read AGENTS.md, then docs/laterdog/fable-5-2-handoff.md in ~/code/dog at origin/main: section
+   2.0 says where the work stands, section 3 the guardrails, section 4 the lanes. If origin/main
+   has no section 2.0, read it from branch claude/handoff-state.
+2. Run the freshness check in section 2.2 and reconcile it with 2.0 before changing anything.
+   Other sessions may have worked since it was written.
+3. Say in a sentence or two what you will do first, then do it.
+</start>
 
-Avoid stopping while there is still work to complete. Before you say any lane is complete, run the relevant automated tests, the full 20-part remote merge gate (scripts/train.mjs), and live verification checks, and show verbatim results. If any check fails, investigate and fix it before moving on.
+<work>
+Continue the next steps in section 2.0 in order, and keep going while there is work left. The
+user has said to fix anything else worth fixing too, without asking first. Before you call a
+lane done, run its tests, the full remote merge gate (scripts/train.mjs) and a live check, and
+show the result lines verbatim.
+Finish the whole task before you reply. If a detail is unclear, choose the most sensible option,
+keep going, and say what you chose. Only stop to ask before a step that is risky or hard to undo
+and that the user hasn't approved.
+Before you start, tell the user in a sentence or two what you plan to do. While you work, give a
+short update alongside your next tool call whenever you start a major new part of the work,
+change your plan, or launch something slow.
+When you report, mention every change you made and anything that failed, that you assumed, or
+that you did not read or test. Only state as fact what your tool results show. Leave out routine
+steps.
+</work>
 
-Work through the ordered lanes in Section 4 (starting with Lane A unless I direct otherwise). Respect every operational guardrail in Section 3 without exception, and pause only when you reach a human-only gate in Lane H or a genuine architectural ambiguity that requires my product decision.
+<limits>
+This Mac has 8 GB of memory: run at most one agent that edits and runs tests at a time;
+read-only agents may run beside it. Check the phone app on Revyl's cloud iPhones, never a local
+simulator or Xcode.
+Usage limits cut sessions off. After each change that lands, deploys or publishes, record it in
+section 2.0 or a memory note before the next step, and keep unfinished work committed on its
+branch. When the user says usage is low: stop agent jobs, commit work in progress, update
+section 2.0, and give them this block again.
+Never cut a running turn on the user's Cloud home. Never type secrets or click consent screens.
+Never change pricing or publish the site without their sign-off. Test on test accounts and test
+homes only.
+</limits>
 ```
 
 ### Effort Calibration
@@ -32,6 +67,73 @@ You have full authority over code structure, module decomposition, types, tests,
 ---
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
+
+### 2.0 Where the work stands (21 December, about 3:40 PM Pacific)
+
+Update this section after anything lands, deploys or publishes.
+
+**Landed and live**
+
+- Home restarts itself after a hang (#626) and no longer freezes on a signal during a folder call
+  (#627). Deployed and checked.
+- Computers data safety (#630) and included chat going to Grok. Deployed; routing checked live.
+- Desktop fixes from a visual audit (#634: dogs' chat column, task bar title, group rows, titles
+  cut at words). Released to the owner's home as rel-6d27a5d34eb3, which it takes once no dog is
+  working (`node scripts/release.mjs status`).
+- Phone: title centring, "Waiting for you", credits wording (later-dog-phone #364), published to
+  beta.
+- A box save kept everything but any `Cache` folder, `Singleton*` or `*.tmp` file (#636). Gate
+  `VERDICT: PASS`, computers deployed code-only (version c1110009). Checked in the log: after it,
+  all six dogs whose homes were on the shared computers got a full save (23:06 to 23:21 UTC), with
+  no failed save.
+- Cleanup hardening (#637) passed the gate, landed (45c4aa629) and computers was deployed
+  code-only (version 480be66d, healthz 200).
+- The rebuilt box image (8810ccf2) passed on the test service (read-only tools, no view of other
+  dogs' mounts). Live computers still runs 695aec82.
+
+**In flight**
+
+- This note (#638): its train was stopped part way by the session switch; land it with the next
+  train.
+- Phone: no word behind the clock in chats, and a refresh spinner below the header. Branch
+  `claude/clock-and-spinner` in `/Volumes/fable-work/PHONE/fix` (3 commits, not pushed). Phone
+  suite 538 files passed, iOS bundle 8,070,572 of 8,071,168 bytes. Left: one iPhone look at the
+  spinner (test build e0b32db2 keeps refreshing 30 s: gallery home, and laterdog://spinner-lab),
+  then pull request, `pnpm train`, `pnpm ota --remote`.
+- Dog move (Lane A): branch `claude/move-a-dog` in `/Volumes/fable-work/MOVE/wt`, local only.
+  First commit is the object methods with no caller; then a WIP commit (805a38bf5) that was never
+  type checked or tested after its last edits. Rebase on main, finish it, have it attacked in
+  review, make the move routes accept only the operator key, then live-test on the test service
+  (`laterdog-computers-claude-dogs200`; its settings take the test key's fingerprint as a plain
+  variable, so no secret step). Design: `/Volumes/fable-work/HANDOFF-12-21/dog-move-design.md`.
+  Test scripts: `box-proof*.mjs` and `box-mounts.mjs` in the same folder.
+
+**Next, in order**
+
+1. Full computers deploy of the new image (pinned on main, not yet live), only while no dog is
+   working on a shared computer and after every present dog has a new full save. At 3:30 PM two
+   dogs were working, one of them on a shared computer, so it waits. First settle whether the 8.3 GB
+   dog comes back within the restore's 20 minutes on a fresh computer.
+2. Finish the phone change.
+3. Finish the dog move, then move the heavy dogs one at a time, smallest first. b73ed631 may not
+   fit a 20 GB computer.
+4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
+   questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
+   the security session and draft #635.
+5. Lane C: map and plan in `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`; nobody has
+   challenged the plan yet.
+6. Lanes D to G, then present Lane H's checklist.
+
+**Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
+`/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless
+the user asks you to take it over. It is on a local branch
+`private/security-fixes` (computers usage-reserve.ts, ai.ts, trial-registry.ts; home account
+deletion; release runner; scripts/train.mjs; control-plane device tokens; later box-machine.ts,
+box-agent.mjs, box-shared.mjs, engines.rs). One train at a time. Its report is private, in
+`/Volumes/fable-work/SECURITY/`: read it before touching box root scripts, and keep vulnerability
+details out of this public repository until fixed and deployed. This work owns findings
+X-8aab42678f (in #637) and X-5d579c315f.
+
 
 ### 2.1 Workspace and Runtime Layout
 
