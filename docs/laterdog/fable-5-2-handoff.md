@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 12:30 AM Pacific)
+### 2.0 Where the work stands (22 December, about 1:15 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -109,15 +109,21 @@ Update this section after anything lands, deploys or publishes.
 - A card answered while the dog could not start yet is kept across a planned restart and starts the
   dog once, and a release hold that lapses starts it too (`server/laterdog/held-follow-ups.ts`). A
   crash still loses it, as before. Fixtures only.
+- #650: a stopped engine relay names the file it stopped on. The journal had recorded "conflicts
+  with a newer home copy" three times in a week with no file.
+- #651: a Mac command that takes a plain vault value in an environment variable no longer asks
+  every time. Not run against a real Mac.
+- A Claude dog's `run_on_computer` wait answers "still running" at 25 minutes. It allowed 60, and
+  the engine drops a tool call that is silent for 30, which happened twice on 21 December.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
 
 **Next, in order**
 
-1. The pointer was moved to main 47ddcdea9 (#648) at 12 AM Pacific on the 22nd; the home still ran
-   rel-89b3c7a23997 because a dog was working. It switches by itself once none is. Check with
-   `release.mjs status`, release again if main has moved, and look at a Mac card and a background
-   run on the new release.
+1. The pointer is at main 47ddcdea9 (#648); everything after it needs a release. Release
+   (`release.mjs now`, which builds on this Mac, so wait for any local test run), let the home
+   switch once no dog is working, then look at a Mac card and a background run, and read the next
+   `pool.lost` for the file it names.
 2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while
    no dog is working on a shared computer and after every present dog has a new full save. A 9 GiB
    packed home comes back on a fresh computer in about 11 minutes, inside the restore's 20. A dog
@@ -135,8 +141,6 @@ Update this section after anything lands, deploys or publishes.
    actions bound to what the dog saw (measure false refusals before it refuses anything), and done
    backed by evidence.
 6. Lanes D to G, then present Lane H's checklist.
-7. A Mac command that takes a vault item in an environment value or a file still asks every time,
-   because the send check reads the command with later.dog's own decode lines in it.
 
 **Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless
