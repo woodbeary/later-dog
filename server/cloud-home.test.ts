@@ -380,7 +380,7 @@ it("the Cloud launcher says how each part of the home ended and what the kernel 
     .toBe("cloud home: the edge was ended by SIGKILL after 0 s; the kernel has ended 2 processes for lack of memory since the machine started; the home stops");
   expect(childExitLine("the server", null, null, 1, false, null)).toBe("cloud home: the server exited with code none after 1 s; the home stops");
   expect(cloudHomeServerArguments("/app/dist-server", "/data/.laterdog/fatal-error-reports")).toEqual([
-    "--report-on-fatalerror", "--report-exclude-env", "--report-exclude-network", "--report-directory=/data/.laterdog/fatal-error-reports",
+    "--disable-sigusr1", "--no-global-search-paths", "--report-on-fatalerror", "--report-exclude-env", "--report-exclude-network", "--report-directory=/data/.laterdog/fatal-error-reports",
     join("/app/dist-server", "index.js"),
   ]);
 });
