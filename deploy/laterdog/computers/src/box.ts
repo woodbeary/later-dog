@@ -14,7 +14,7 @@ import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, stopProgramsScri
 import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, countSendTries, type SendTries, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript, leftoversScript, readLeftovers } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
-import { placedObject, reportPlacement } from "../../../../shared/placement";
+import { objectIdFor, placedObject, reportPlacement } from "../../../../shared/placement";
 import { awakeForWorkLine, maySleep, ownAwakeLine, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
 import { boxSpend } from "./usage-cost";
@@ -1015,7 +1015,7 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   private named(name: string): boolean {
-    return this.env.BOX.idFromName(name).toString() === this.ctx.id.toString();
+    return objectIdFor(this.env.BOX, name) === this.ctx.id.toString();
   }
 
   private directoryOf(person: string): Directory {
