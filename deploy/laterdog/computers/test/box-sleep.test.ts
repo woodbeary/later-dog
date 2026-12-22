@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BOX_INSTANCE, PersonalBox } from "../src/box";
+import { ALARM_WAIT_MS, BOX_INSTANCE, PersonalBox, UPKEEP_STUCK_MS } from "../src/box";
 import { KEEP_TRIES_END, SEND_TRIES } from "../src/box-keeping";
 import { OWNER_BOX, SLEEP_AFTER_MS, SLEEP_RETRY_MS, maySleep, type SleepFacts } from "../src/box-sleep";
 import { FakeContainer, fakeState, loneBoxes } from "./fakes";
@@ -100,6 +100,85 @@ const timed = async (run: (said: string[]) => Promise<void>) => {
     vi.restoreAllMocks();
   }
 };
+
+describe("a save that outlasts one alarm", () => {
+  it("lets the alarm end while the pass goes on, keeps waking and billing the computer, and starts no second pass", async () => {
+    vi.useFakeTimers({ now: START, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const charged: Array<{ person: string; spend: unknown }> = [];
+      const { instance, storage } = quietBox({ person: "trial:trl_a", charged });
+      storage.kv.put("saved-at", 0);
+      storage.kv.put("asked-at", START);
+      let finish = (): void => undefined;
+      const round = vi.spyOn(instance as unknown as { saveRound: () => Promise<void> }, "saveRound").mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+      const first = instance.alarm();
+      await vi.waitFor(() => expect(round).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(ALARM_WAIT_MS);
+      await first;
+      expect(await storage.getAlarm()).toBeGreaterThanOrEqual(START + ALARM_WAIT_MS + 30_000);
+      expect(await storage.getAlarm()).toBeLessThanOrEqual(Date.now() + 30_000);
+
+      storage.kv.put("saved-at", 0);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const before = charged.length;
+      await instance.alarm();
+      expect(charged.length).toBeGreaterThan(before);
+      expect(round).toHaveBeenCalledTimes(1);
+      expect(await storage.getAlarm()).toBe(Date.now() + 30_000);
+
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      storage.kv.put("saved-at", 0);
+      const next = instance.alarm();
+      await vi.waitFor(() => expect(round).toHaveBeenCalledTimes(2));
+      finish();
+      await next;
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("restarts the object when a pass has not ended for hours", async () => {
+    vi.useFakeTimers({ now: START, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { instance, storage } = quietBox({ person: "trial:trl_a" });
+      storage.kv.put("saved-at", 0);
+      storage.kv.put("asked-at", START);
+      const abort = vi.fn();
+      Object.assign((instance as unknown as { ctx: object }).ctx, { abort });
+      const round = vi.spyOn(instance as unknown as { saveRound: () => Promise<void> }, "saveRound").mockImplementation(() => new Promise<void>(() => undefined));
+      const first = instance.alarm();
+      await vi.waitFor(() => expect(round).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(ALARM_WAIT_MS);
+      await first;
+
+      vi.setSystemTime(START + UPKEEP_STUCK_MS);
+      await instance.alarm();
+      expect(abort).not.toHaveBeenCalled();
+      vi.setSystemTime(START + UPKEEP_STUCK_MS + 60_000);
+      await instance.alarm();
+      expect(abort).toHaveBeenCalledWith("laterdog computers: [box] upkeep stuck");
+      expect(errors.mock.calls.flat().join(" ")).toContain("the upkeep pass has run for 181 min");
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("stays quiet when a waking alarm finds the computer was put to sleep", () => timed(async (said) => {
+    const { container, instance, storage } = quietBox({ person: "trial:trl_a" });
+    await instance.alarm();
+    expect(container.running).toBe(false);
+    await storage.setAlarm(0);
+    await instance.alarm();
+    expect(said.some((line) => line.includes("is not running"))).toBe(false);
+    expect(await storage.getAlarm()).toBe(0);
+  }));
+});
 
 describe("a customer's idle box goes to sleep", () => {
   it("saves its dogs, stops, and says so; the next request starts it on a new generation", () => timed(async (said) => {

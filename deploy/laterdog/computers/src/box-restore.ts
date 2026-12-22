@@ -1,7 +1,7 @@
 import { BOX_PROFILES } from "./box-machine";
 
 export const RESTORE_RUNS = "/var/tmp/laterdog-box-restore";
-export const UNPACK_LIMIT_MS = 20 * 60_000;
+export const UNPACK_LIMIT_MS = 45 * 60_000;
 
 const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;

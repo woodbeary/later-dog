@@ -57,7 +57,7 @@ const realBox: UnpackBox = async (argv, copy) => {
 describe("bringing a dog's home back from its saved copy", () => {
   it("keeps its limits and names where callers expect them", () => {
     expect(RESTORE_RUNS).toBe("/var/tmp/laterdog-box-restore");
-    expect(UNPACK_LIMIT_MS).toBe(20 * 60_000);
+    expect(UNPACK_LIMIT_MS).toBe(45 * 60_000);
     expect(unpackName("dog-a")).toBe("laterdog-unpack-dog-a");
     expect(stagingPlace("dog-a", { profiles: "/p", runs: "/r" })).toBe("/p/.incoming-dog-a");
   });

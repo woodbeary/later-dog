@@ -12,7 +12,7 @@ export interface CopiesView { copies: BoxCopy[]; going: GoingBack | null; last: 
 export interface Answered { status: number; body: unknown }
 
 export const LIST_MS = 15_000;
-export const GO_BACK_MS = 30 * 60_000;
+export const GO_BACK_MS = 3 * 60 * 60_000;
 export const LAST_SHOWN_MS = 10 * 60_000;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
