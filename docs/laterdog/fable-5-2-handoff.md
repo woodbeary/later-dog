@@ -68,60 +68,46 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (21 December, about 3:40 PM Pacific)
+### 2.0 Where the work stands (21 December, about 8 PM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
-**Landed and live**
+**Landed**
 
-- Home restarts itself after a hang (#626) and no longer freezes on a signal during a folder call
-  (#627). Deployed and checked.
-- Computers data safety (#630) and included chat going to Grok. Deployed; routing checked live.
-- Desktop fixes from a visual audit (#634: dogs' chat column, task bar title, group rows, titles
-  cut at words). Released to the owner's home as rel-6d27a5d34eb3, which it takes once no dog is
-  working (`node scripts/release.mjs status`).
-- Phone: title centring, "Waiting for you", credits wording (later-dog-phone #364), published to
-  beta.
-- A box save kept everything but any `Cache` folder, `Singleton*` or `*.tmp` file (#636). Gate
-  `VERDICT: PASS`, computers deployed code-only (version c1110009). Checked in the log: after it,
-  all six dogs whose homes were on the shared computers got a full save (23:06 to 23:21 UTC), with
-  no failed save.
-- Cleanup hardening (#637) passed the gate, landed (45c4aa629) and computers was deployed
-  code-only (version 480be66d, healthz 200).
-- The rebuilt box image (8810ccf2) passed on the test service (read-only tools, no view of other
-  dogs' mounts). Live computers still runs 695aec82.
-
-**In flight**
-
-- This note (#638): its train was stopped part way by the session switch; land it with the next
-  train.
-- Phone: no word behind the clock in chats, and a refresh spinner below the header. Branch
-  `claude/clock-and-spinner` in `/Volumes/fable-work/PHONE/fix` (3 commits, not pushed). Phone
-  suite 538 files passed, iOS bundle 8,070,572 of 8,071,168 bytes. Left: one iPhone look at the
-  spinner (test build e0b32db2 keeps refreshing 30 s: gallery home, and laterdog://spinner-lab),
-  then pull request, `pnpm train`, `pnpm ota --remote`.
-- Dog move (Lane A): branch `claude/move-a-dog` in `/Volumes/fable-work/MOVE/wt`, local only.
-  First commit is the object methods with no caller; then a WIP commit (805a38bf5) that was never
-  type checked or tested after its last edits. Rebase on main, finish it, have it attacked in
-  review, make the move routes accept only the operator key, then live-test on the test service
-  (`laterdog-computers-claude-dogs200`; its settings take the test key's fingerprint as a plain
-  variable, so no secret step). Design: `/Volumes/fable-work/HANDOFF-12-21/dog-move-design.md`.
-  Test scripts: `box-proof*.mjs` and `box-mounts.mjs` in the same folder.
+- Everything up to #638: the hang restart and freeze fixes (#626, #627), computers data safety
+  (#630, #636, #637) and the flush of working folders before a shared computer restarts or sleeps
+  (#639). Computers deployed code-only from main; live computers still runs the box image 695aec82.
+- #640: an approval applies to one exact call, and a lent computer runs a change once. Computers
+  deployed code-only (version 5effdcdf, healthz 200). On a test home: card, approve, one run. A yes
+  given after a restart was not exercised live (the test home's image is older than the restart
+  rules, so it never restarts while a turn waits). The lending app's half ships with the next
+  desktop release.
+- #641: the operator can move one dog to a computer of its own and back. Checked on the test
+  service `laterdog-computers-claude-dogs200` with a 300 MB dog (driver in
+  `/Volumes/fable-work/MOVE/svc/`); no live dog has moved and computers is not deployed with it yet.
+  Never deploy a computers build from before it while a dog is on its own computer.
+- #642: a working folder that cannot be saved no longer stops the others being saved before a
+  restart.
+- #643: a Mac send card stands for one exact command and shows both ends of a long one. Not looked
+  at in the app.
+- Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
+  published to beta (group 70ef0b48). Not seen on a device after publishing.
 
 **Next, in order**
 
-1. Full computers deploy of the new image (pinned on main, not yet live), only while no dog is
-   working on a shared computer and after every present dog has a new full save. At 3:30 PM two
-   dogs were working, one of them on a shared computer, so it waits. First settle whether the 8.3 GB
-   dog comes back within the restore's 20 minutes on a fresh computer.
-2. Finish the phone change.
-3. Finish the dog move, then move the heavy dogs one at a time, smallest first. b73ed631 may not
-   fit a 20 GB computer.
+1. Release main to the owner's home with `release.mjs now --wait 1` if `release.mjs status` still
+   shows an older release than the pointer's. It switches by itself once no dog is working.
+2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while no dog is working on a shared
+   computer and after every present dog has a new full save. A 9 GiB packed home comes back on a
+   fresh computer in about 11 minutes, inside the restore's 20. A dog was still working at 7:50 PM.
+3. Move the heavy dogs one at a time, smallest first. b73ed631 may not fit a 20 GB computer.
 4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
    questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
    the security session and draft #635.
-5. Lane C: map and plan in `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`; nobody has
-   challenged the plan yet.
+5. Lane C: #640 and #643 covered one exact call and lent redelivery. The rest of the order is in
+   `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of every changing action
+   (and a record written before a background run starts), actions bound to what the dog saw, and
+   done backed by evidence.
 6. Lanes D to G, then present Lane H's checklist.
 
 **Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
