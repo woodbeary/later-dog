@@ -50,7 +50,6 @@ const { join } = await import(pathModule);
 const PERSON = "registry";
 const DOG = "dog-a";
 const place = `/var/lib/laterdog/dogs/${DOG}`;
-const GB = 1024 ** 3;
 const boxes: ShellBox[] = [];
 
 beforeAll(() => {
@@ -320,7 +319,7 @@ describe("placements and move routes", () => {
     expect(view.shards).toEqual([{ shard: 0, dogs: 2, bytes: bigBytes + 1024 }, { shard: 1, dogs: 1, bytes: hugeBytes }]);
     const directory = { placements: async () => ({ dogs: { "dog-small": 0 } }), dogPlacements: async () => ({}), ensure: () => { throw new Error("box should not wake"); } };
     const namespace = { idFromName: (name: string) => name, get: () => directory } as never;
-    const owner = { person: PERSON, trial: false, computers: async () => [] };
+    const owner = { person: PERSON, trial: false, operator: false, computers: async () => [] };
     const response = await boxRequest({ op: "placements" }, new Request("https://x/v1/box/placements"), { boxes: namespace, state: bucket }, owner);
     expect(await response.json()).toMatchObject({ heavyThresholdBytes: HEAVY_DOG_PROMOTE_BYTES, dogs: { "dog-small": 0 }, promotionCandidates: [] });
   });

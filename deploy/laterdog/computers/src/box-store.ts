@@ -3,7 +3,7 @@ import type { PartSink } from "./box-save";
 export const COPY_PART_BYTES = 64 * 1024 * 1024;
 export const COPY_PARTS_AT_ONCE = 4;
 
-export const incomingKey = (person: string, dog: string): string => `box/${person}/profiles-incoming/${dog}.tgz`;
+export const incomingKey = (person: string, dog: string, writer: string): string => `box/${person}/profiles-incoming/${dog}.${writer}.tgz`;
 
 export async function storeInParts<T>(bucket: R2Bucket, key: string, fill: (sink: PartSink) => Promise<T | string>): Promise<T | string> {
   let creating: Promise<R2MultipartUpload> | undefined;

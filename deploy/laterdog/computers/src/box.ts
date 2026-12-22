@@ -391,7 +391,7 @@ export class PersonalBox extends DurableObject<Env> {
   private async saveNow(dog: string, why: string, keep?: string): Promise<SavedProfile | undefined> {
     const started = Date.now();
     try {
-      const saved = await this.saveOnce(dog, keep);
+      const saved = (await this.refusal(dog)) ? HELD_ELSEWHERE : await this.saveOnce(dog, keep);
       if (saved === HELD_ELSEWHERE) {
         this.fenced.add(dog);
         console.log(notSavedLine(dog, why, saved));
@@ -456,7 +456,7 @@ export class PersonalBox extends DurableObject<Env> {
   private async saveChanges(dog: string, key: string, whole: { sha256: string; bytes: number }, keep?: string): Promise<SavedProfile | string> {
     const savedAt = new Date().toISOString();
     const bucket = this.env.BOX_STATE;
-    const incoming = changesIncomingKey(this.person(), dog);
+    const incoming = changesIncomingKey(this.person(), dog, this.ctx.id.toString());
     try {
       const packed = await storeInParts(bucket, incoming, (sink) => packInParts(this.packBox(), dog, sink, {}, undefined, whole.sha256));
       if (typeof packed === "string") return packed;
@@ -472,7 +472,7 @@ export class PersonalBox extends DurableObject<Env> {
   private async saveWhole(dog: string, key: string, keep?: string, options: { settled?: boolean; publish?: () => Promise<boolean> } = {}): Promise<SavedProfile | string> {
     const savedAt = new Date().toISOString();
     const bucket = this.env.BOX_STATE;
-    const incoming = incomingKey(this.person(), dog);
+    const incoming = incomingKey(this.person(), dog, this.ctx.id.toString());
     try {
       const packed = await storeInParts(bucket, incoming, (sink) => packInParts(this.packBox(), dog, sink));
       if (typeof packed === "string") return packed;

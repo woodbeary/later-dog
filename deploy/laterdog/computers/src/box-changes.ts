@@ -18,7 +18,7 @@ export function changesBeside(key: string, whole: string): string {
   return `${besidePrefix(key)}${whole}.tgz`;
 }
 
-export const changesIncomingKey = (person: string, dog: string): string => `box/${person}/changes-incoming/${dog}.tgz`;
+export const changesIncomingKey = (person: string, dog: string, writer: string): string => `box/${person}/changes-incoming/${dog}.${writer}.tgz`;
 export const changesSwitchKey = (person: string): string => `box/${person}/changes-on`;
 
 export interface ChangesCopy { key: string; sha256: string; savedAt: string; bytes: number; over: string }

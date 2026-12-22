@@ -259,7 +259,7 @@ describe("the personal box restarts without losing a dog's files", () => {
     expect(Date.parse(saved!.savedAt)).toBeGreaterThanOrEqual(before);
     const homes = [...bucket.objects.entries()].filter(([key]) => key.includes("/profiles"));
     expect(homes.map(([key, stored]) => ({ key, text: new TextDecoder().decode(stored.bytes), facts: stored.customMetadata }))).toEqual([{ key: profileKey("person-1", "dog-a"), text: "packed", facts: { sha256: sum, savedAt: saved!.savedAt } }]);
-    expect(bucket.uploads.map((upload) => [upload.key, upload.state])).toEqual([[incomingKey("person-1", "dog-a"), "complete"], [profileKey("person-1", "dog-a"), "complete"]]);
+    expect(bucket.uploads.map((upload) => [upload.key, upload.state])).toEqual([[incomingKey("person-1", "dog-a", "lone box"), "complete"], [profileKey("person-1", "dog-a"), "complete"]]);
     const ran = container.execs.map((one) => (one.cmd[0] === "/bin/bash" && one.cmd[1] !== "-c" ? `run ${one.cmd[1]}` : one.cmd[2] ?? ""));
     const from = ran.indexOf(beginPackScript("dog-a"));
     expect(ran.slice(from)).toEqual([beginPackScript("dog-a"), `run ${packProgram("dog-a")}`, packStateScript("dog-a"), clearPackScript(), adoptListScript("dog-a", sum)]);
@@ -305,7 +305,7 @@ describe("the personal box restarts without losing a dog's files", () => {
     const changes = bucket.objects.get(changesBeside(key, whole))!;
     expect(new TextDecoder().decode(changes.bytes)).toBe("packed");
     expect(changes.customMetadata).toEqual({ sha256: sum, savedAt: saved!.savedAt, over: whole });
-    expect(bucket.objects.has(changesIncomingKey("person-1", "dog-a"))).toBe(false);
+    expect(bucket.objects.has(changesIncomingKey("person-1", "dog-a", "lone box"))).toBe(false);
     expect(await instance.saved()).toEqual([{ dog: "dog-a", bytes: 14, sha256: whole, savedAt: saved!.savedAt, changesBytes: 6 }]);
   });
 

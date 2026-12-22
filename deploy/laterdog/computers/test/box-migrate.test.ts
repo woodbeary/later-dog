@@ -93,7 +93,7 @@ describe("moving a dog's browser profile to the box", () => {
 
   it("only moves computers that belong to the caller", async () => {
     const never = new Proxy({}, { get() { throw new Error("reached"); } }) as never;
-    const owner = { person: "registry", trial: false, computers: async () => [], computer: () => never };
+    const owner = { person: "registry", trial: false, operator: false, computers: async () => [], computer: () => never };
     const refused = await boxRequest({ op: "move", dog: "dog-1", computer: "cmp_other" }, new Request("https://x"), { boxes: { idFromName: () => "id", get: () => ({}) } as never, state: never }, owner);
     expect(refused.status).toBe(404);
   });

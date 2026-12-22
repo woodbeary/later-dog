@@ -18,7 +18,7 @@ describe("storing a dog's packed home in parts", () => {
     expect(stored).toEqual({ bytes: 19 });
     expect(bucket.objects.get("box/p/profiles-incoming/dog-a.tgz")!.bytes.length).toBe(19);
     expect(bucket.uploads).toEqual([{ key: "box/p/profiles-incoming/dog-a.tgz", parts: [8, 8, 3], state: "complete" }]);
-    expect(incomingKey("p", "dog-a")).toBe("box/p/profiles-incoming/dog-a.tgz");
+    expect(incomingKey("p", "dog-a", "box-1")).toBe("box/p/profiles-incoming/dog-a.box-1.tgz");
   });
 
   it("puts parts that land out of order back in order, and opens one upload however many parts arrive together", async () => {
