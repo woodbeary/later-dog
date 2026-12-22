@@ -143,3 +143,30 @@ it("refuses managed Google tokens as command inputs and capture names", () => {
   expect(secretNameProblem("google/lopez731_at_gmail.com/REFRESH_TOKEN")).toContain("managed by later.dog");
   expect(parseVaultUses([{ name: "google/lopez731_at_gmail.com/REFRESH_TOKEN", as: "stdin" }]).ok).toBe(false);
 });
+
+describe("what a person is shown for a command that uses the vault", () => {
+  it("is the dog's own command and a line for each thing later.dog adds, with no value", () => {
+    const values: Record<string, string> = { one: "first-secret-value", two: "second-secret-value", three: "third-secret-value" };
+    const prepared = prepareMacVault(
+      {
+        action: "run_command",
+        command: "gh auth status",
+        vault: [{ name: "one", as: "env", env: "TOKEN" }, { name: "two", as: "file", path: "~/key.pem" }, { name: "three", as: "stdin" }],
+        vault_capture: "four",
+      },
+      { owner: true, by: "Scout", secret: (name) => values[name] ?? null, names: () => Object.keys(values), save: () => ({ replaced: false }) },
+    );
+    if (!prepared.ok) throw new Error(prepared.error);
+    expect(prepared.shown).toEqual({
+      command: "gh auth status",
+      notes: [
+        "# later.dog puts one from the vault in TOKEN",
+        "# later.dog saves two from the vault to ~/key.pem",
+        "# later.dog gives three from the vault to the command as its input",
+        "# later.dog keeps what the command prints in the vault as four",
+      ],
+    });
+    for (const value of Object.values(values)) expect(JSON.stringify(prepared.shown)).not.toContain(Buffer.from(value).toString("base64"));
+    expect(prepared.operation).not.toHaveProperty("shown");
+  });
+});

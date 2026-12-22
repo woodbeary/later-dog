@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createComputerSharing, validSharedOperation } from "./computer-sharing.mjs";
 import { executeSharedOperation, LENT_SCREEN_TOOLS } from "./shared-computer-access.mjs";
 import { LENT_SCREEN_ARGUMENTS, lentScreenArguments } from "./lent-screen-tools.mjs";
-import { createLendingActivity } from "./lending-activity.mjs";
+import { createLendingActivity, describeSharedOperation } from "./lending-activity.mjs";
 
 async function scratch(t) {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "laterdog-lending-guards-")));
@@ -394,4 +394,11 @@ test("a command offered again after the line drops and reconnects runs once", as
   assert.equal(results[0]?.isError, undefined, text(results[0]));
   await new Promise(resolve => setTimeout(resolve, 2500));
   assert.equal(await readFile(counted, "utf8"), "ran\n");
+});
+
+test("the activity list leaves out the encoded values a command carries", () => {
+  const command = `export T="$(printf %s 'aHVudGVyMi1odW50ZXIy' | base64 --decode)"\n{\ngh auth status\n}`;
+  const detail = describeSharedOperation({ folders: [] }, { action: "run_command", command });
+  assert.doesNotMatch(detail, /aHVudGVy/);
+  assert.match(detail, /gh auth status/);
 });

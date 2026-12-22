@@ -1,4 +1,5 @@
 import { clipWords, MOST_WENT_AHEAD_ENTRIES, wentAheadLabel, type WentAheadEntry } from "../../shared/went-ahead.ts";
+import type { Shown } from "./card-text.ts";
 
 export interface NeverAskFeatures {
   neverAskOnFullAccess?: boolean;
@@ -55,6 +56,7 @@ export interface MacRan {
   input?: string;
   arguments?: Record<string, unknown>;
   tool_name?: string;
+  shown?: Shown;
 }
 
 export function macEntry(operation: MacRan, sends: boolean, at = Date.now()): WentAheadEntry {
@@ -64,8 +66,8 @@ export function macEntry(operation: MacRan, sends: boolean, at = Date.now()): We
   const path = text(operation.path) ?? "a file";
   switch (operation.action) {
     case "run_command": {
-      const command = operation.command ?? "";
-      return entry("Mac", ranCommand(command), skipped, command, reason, at);
+      const command = operation.shown?.command ?? operation.command ?? "";
+      return entry("Mac", ranCommand(command), skipped, [command, ...(operation.shown?.notes ?? [])].join("\n"), reason, at);
     }
     case "send_text":
       return entry("Mac", `texted ${listed(args.to) ?? "someone"}`, skipped, text(args.text), reason, at);
@@ -81,7 +83,7 @@ export function macEntry(operation: MacRan, sends: boolean, at = Date.now()): We
     case "computer_call":
       return entry("Mac", `used ${text(args.name) ?? text(args.bundle_id) ?? "apps"}`, skipped, undefined, reason, at);
     case "command_input":
-      return entry("Mac", "typed into a running command", skipped, operation.input, reason, at);
+      return entry("Mac", "typed into a running command", skipped, operation.shown?.input ?? operation.input, reason, at);
     default:
       return entry("Mac", `looked at ${clipWords(path, SHORT)}`, skipped, undefined, reason, at);
   }

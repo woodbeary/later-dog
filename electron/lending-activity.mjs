@@ -5,6 +5,8 @@ const KEEP = 500;
 // oxlint-disable-next-line no-control-regex
 const clean = (value, max) => typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, max) : undefined;
 
+const ENCODED_VALUE = /printf %s '[A-Za-z0-9+/=]+'/g;
+
 export function describeSharedOperation(grant, operation) {
   switch (operation?.action) {
     case "list_files":
@@ -18,7 +20,10 @@ export function describeSharedOperation(grant, operation) {
       const looking = operation.action === "search_files" && typeof operation.pattern === "string" ? ` for ${operation.pattern}` : "";
       return clean(`${folder?.name ?? "unknown folder"}${where}${looking}`, 300);
     }
-    case "run_command": return clean(operation.cwd ? `${operation.command} (in ${operation.cwd})` : operation.command, 300);
+    case "run_command": {
+      const command = String(operation.command ?? "").replace(ENCODED_VALUE, "printf %s ‹encoded›");
+      return clean(operation.cwd ? `${command} (in ${operation.cwd})` : command, 300);
+    }
     case "command_output":
     case "command_input":
     case "command_stop": return clean(`command ${String(operation.command_id ?? "").slice(0, 8)}`, 60);

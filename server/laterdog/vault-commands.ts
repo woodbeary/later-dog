@@ -6,9 +6,11 @@ import {
   parseVaultUses,
   secretNameProblem,
   vaultFingerprint,
+  vaultNotes,
   wrapVaultCommand,
   type ResolvedUse,
 } from "./vault-refs.ts";
+import type { Shown } from "./card-text.ts";
 
 export const VAULT_OWNER_ONLY = "Only the owner's own dogs, working for the owner, can use vault items.";
 
@@ -22,7 +24,7 @@ export interface VaultItems {
 
 export type PreparedVault =
   | { ok: false; status: number; error: string }
-  | { ok: true; operation: Record<string, unknown>; secrets: string[]; capture?: { name: string; path: string } };
+  | { ok: true; operation: Record<string, unknown>; secrets: string[]; shown?: Shown; capture?: { name: string; path: string } };
 
 function missing(name: string, items: VaultItems): string {
   const names = items.names();
@@ -57,6 +59,7 @@ export function prepareMacVault(raw: Record<string, unknown>, items: VaultItems,
     ok: true,
     operation: { ...operation, command: wrapVaultCommand(operation.command, resolved.uses, path) },
     secrets: resolved.uses.map((use) => use.value),
+    shown: { command: operation.command, notes: vaultNotes(resolved.uses, capture as string | undefined) },
     ...(capture !== undefined ? { capture: { name: capture as string, path: path! } } : {}),
   };
 }

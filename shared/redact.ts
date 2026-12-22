@@ -19,6 +19,43 @@ const KEY_PREFIXES: RegExp[] = [
   /\bnpm_[A-Za-z0-9]{20,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
 ];
+const LINE_BREAK = /(\r?\n|\\r\\n|\\n)/;
+const AROUND_KEY_LINE = /^[\s"'`,+>|#*]+|(?<![\s"'`,+\\])[\s"'`,+\\]+$/g;
+const KEY_LINE = /^(?:[A-Za-z0-9+/=]{32,}[ \t]+)*[A-Za-z0-9+/=]{32,}(?:[ \t]+[A-Za-z0-9+/=]+)?$/;
+const KEY_TAIL = /^[A-Za-z0-9+/=]+$/;
+const KEY_RUN = /[A-Za-z0-9+/=]{32,}/g;
+
+function maskKeyBlock(open: string, body: string, close: string): string {
+  const parts = body.split(LINE_BREAK);
+  let out = "";
+  let held = "";
+  let secretive = false;
+  let kept = false;
+  const release = () => {
+    const key = held.trim();
+    out += secretive ? held.replace(key, () => mask(key)) : held;
+    held = "";
+    secretive = false;
+  };
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i]!;
+    const whole = line + (parts[i + 1] ?? "");
+    const bare = line.replaceAll("\\/", "/").replace(AROUND_KEY_LINE, "");
+    const secret: boolean = REDACTION_MARKER.test(bare) || KEY_LINE.test(bare) || (secretive && KEY_TAIL.test(bare));
+    if (!bare || secret) {
+      held += whole;
+      secretive ||= secret;
+      continue;
+    }
+    release();
+    kept = true;
+    out += whole.replace(KEY_RUN, mask);
+  }
+  if (!kept) return `${open}\n${mask(body.trim())}\n${close}`;
+  release();
+  return `${open}${out}${close}`;
+}
+
 const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})/g;
 const PEM_BLOCK = /(-----BEGIN [A-Z ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z ]*PRIVATE KEY-----)/g;
 const KEY_VALUE =
@@ -30,7 +67,7 @@ const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(@)/
 export function redactSecretsInText(text: string): string {
   if (!text || text.length < 8) return text;
   let out = text;
-  out = out.replace(PEM_BLOCK, (_m, open: string, body: string, close: string) => `${open}\n${mask(body.trim())}\n${close}`);
+  out = out.replace(PEM_BLOCK, (_m, open: string, body: string, close: string) => maskKeyBlock(open, body, close));
   for (const re of KEY_PREFIXES) out = out.replace(re, (m) => mask(m));
   out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${mask(tok)}`);
   out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);

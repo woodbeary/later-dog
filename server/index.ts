@@ -16162,6 +16162,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           : { ok: true as const, operation: rawBody as Record<string, unknown>, secrets: [] };
         if (!prepared.ok) return json(res, prepared.status, { error: prepared.error });
         const rawOperation: unknown = prepared.operation;
+        let shown = prepared.shown;
         let secret = "";
         let operationBody = rawOperation;
         if (rawOperation && typeof rawOperation === "object" && "vault_login" in rawOperation) {
@@ -16174,6 +16175,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           if (!typed.ok) return json(res, 404, { error: typed.error });
           secret = typed.secret;
           operationBody = { ...rest, input: typed.input };
+          shown = { input: "the saved password" };
         }
         const parsed = sharedComputerOperation.safeParse(operationBody);
         if (!lendingEnabled()) return json(res, 404, { error: "unknown internal endpoint" });
@@ -16182,7 +16184,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           return json(res, 403, { error: "This bot has no computer. Change its Computer setting to use a shared computer's apps and screen." });
         }
         try {
-          const result = withoutSecret(await useMac(parsed.data, internalCapability, personSaidYes), secret);
+          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}) }, internalCapability, personSaidYes), secret);
           const secrets = secret ? [...prepared.secrets, secret] : prepared.secrets;
           return json(res, 200, { result: await finishMacVault(parsed.data, result, { secrets, ...(prepared.capture ? { capture: prepared.capture } : {}) }, items, macCommandSecrets,
             (operation) => useMac(sharedComputerOperation.parse({ ...operation, ...(parsed.data.computer_id ? { computer_id: parsed.data.computer_id } : {}) }), internalCapability, true)) });

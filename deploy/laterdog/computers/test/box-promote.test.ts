@@ -506,6 +506,21 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
     expect(await w.admits()).toEqual([w.names.own()]);
   });
 
+  it("says why a save was not published when it cannot confirm which computer holds the dog", async () => {
+    const w = world();
+    const holder = await w.seed();
+    const kept = sha(w.stored()!.bytes);
+    w.machine(holder).write(`${boxHome(DOG)}/notes.txt`, "later notes");
+    vi.spyOn(w.raw(holder) as unknown as { holdersFor(person: string, dogs: string[]): Promise<undefined> }, "holdersFor").mockResolvedValue(undefined);
+
+    expect(await w.raw(holder).save(DOG)).toBeUndefined();
+
+    const journal = [...w.bucket.objects.entries()].filter(([key]) => key.includes("/journal/")).map(([, value]) => new TextDecoder().decode(value.bytes)).join("\n");
+    expect(journal).toContain("it could not be confirmed which computer holds this dog");
+    expect(sha(w.stored()!.bytes)).toBe(kept);
+    vi.restoreAllMocks();
+  });
+
   it("refuses a call that chose the old computer before the move and arrives after it, and writes nothing", async () => {
     const w = world();
     await w.seed();

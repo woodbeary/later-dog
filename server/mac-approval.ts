@@ -4,8 +4,9 @@ import { MAC_ALLOW_KEY } from "../shared/cloud-home.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
 import { composeNotification, type NotificationOutcome } from "./notify.ts";
-import { bothEnds, commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
+import { commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
 import { callDigest } from "./laterdog/approval-digest.ts";
+import { bothEnds, type Shown } from "./laterdog/card-text.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 export type MacMode = "ask" | "always" | "never";
@@ -84,7 +85,7 @@ export function macTool(action: string): MacTool | null {
   return Object.hasOwn(TOOLS, action) ? TOOLS[action]! : null;
 }
 
-type MacOperation = { action: string; path?: string; command?: string; tool_name?: string; arguments?: Record<string, unknown> };
+type MacOperation = { action: string; path?: string; command?: string; tool_name?: string; arguments?: Record<string, unknown>; shown?: Shown };
 const FOLLOW_UPS = new Set(["command_output", "command_input", "command_stop"]);
 
 export function macDetail(operation: MacOperation): string {
@@ -92,10 +93,10 @@ export function macDetail(operation: MacOperation): string {
   if (words !== null) return words;
   const text = FOLLOW_UPS.has(operation.action) ? "a command it already started"
     : operation.action === "read_texts" ? textsLabel(operation.arguments)
-    : operation.action === "run_command" ? (operation.command ?? "").trim()
+    : operation.action === "run_command" ? (operation.shown?.command ?? operation.command ?? "").trim()
     : operation.action === "computer_call" ? appLabel(operation)
       : macPathLabel(operation.path);
-  return bothEnds(text);
+  return [bothEnds(text), ...(operation.shown?.notes ?? [])].join("\n");
 }
 
 export function macPathLabel(path: string | undefined): string {
@@ -115,7 +116,7 @@ function sendsFromCommand(operation: MacOperation): CommandSend | null {
 
 function sendWords(operation: MacOperation): string | null {
   const fromCommand = sendsFromCommand(operation);
-  if (fromCommand) return commandSendWords(fromCommand, operation.command ?? "");
+  if (fromCommand) return commandSendWords(fromCommand, operation.command ?? "", operation.shown);
   const args = operation.arguments ?? {};
   if (operation.action === "send_text") return `To ${String(args.to ?? "")}\n\n${String(args.text ?? "")}`;
   if (operation.action !== "send_email") return null;
@@ -255,8 +256,8 @@ export class MacApprovals {
     const call = callDigest(tool, input.operation);
     const card = [...this.open.values()].find((candidate) =>
       candidate.threadId === input.threadId && candidate.botId === input.bot.id && candidate.computerId === input.computerId &&
-      candidate.kind === kind && (eachTime ? candidate.call === call : candidate.requestMessageId === requestMessageId))
-      ?? this.openCard(input, tool, kind, requestMessageId);
+      candidate.kind === kind && (eachTime ? call !== undefined && candidate.call === call : candidate.requestMessageId === requestMessageId))
+      ?? this.openCard(input, tool, kind, requestMessageId, call);
     return await new Promise<MacVerdict>((resolve) => {
       card.waiters.add({ resolve, active: input.active });
       this.sweep(true);
@@ -302,7 +303,7 @@ export class MacApprovals {
     this.sweeper = null;
   }
 
-  private openCard(input: MacCheck, tool: MacTool, kind: MacKind, requestMessageId: string | undefined): OpenCard {
+  private openCard(input: MacCheck, tool: MacTool, kind: MacKind, requestMessageId: string | undefined, call: string | undefined): OpenCard {
     const { store } = this.deps;
     const { bot, threadId } = input;
     const requestId = newId();
@@ -326,7 +327,7 @@ export class MacApprovals {
     });
     const cardMs = this.deps.cardMs ?? MAC_CARD_MS;
     const card: OpenCard = {
-      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, call: callDigest(tool, input.operation), waiters: new Set(),
+      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, call, waiters: new Set(),
       timer: setTimeout(() => {
         const open = this.open.get(requestId);
         if (open) this.settle(open, { answered: "unavailable", expired: true }, { ok: false, status: 408, error: MAC_EXPIRED });
