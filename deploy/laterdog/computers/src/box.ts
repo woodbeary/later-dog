@@ -9,6 +9,7 @@ import { DOGS_UNLISTED, DOG_ELSEWHERE, DOG_MOVING, HOLDER_UNKNOWN, MOVE_LOST, MO
 import { moveProfile, type MoveOutcome } from "./box-migrate";
 import { NO_LIST, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
 import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, changesUnder, dropChanges, removeHome, savesChanges, type ChangesCopy } from "./box-changes";
+import { copyInRanges } from "./box-copy-stream";
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, stopProgramsScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
@@ -831,6 +832,11 @@ export class PersonalBox extends DurableObject<Env> {
     await this.note("round", undefined, roundLine(saved, failed, Date.now() - started, waiting), failed.length > 0);
   }
 
+  private async openSaved(key: string, sha256: string): Promise<ReadableStream<Uint8Array> | undefined> {
+    const head = await this.env.BOX_STATE.head(key);
+    return head?.customMetadata?.sha256 === sha256 ? copyInRanges(this.env.BOX_STATE, key, head) : undefined;
+  }
+
   async restore(dog: string, { room = true, pinned }: { room?: boolean; pinned?: CopyPin } = {}): Promise<"present" | "restored" | "none" | "refused"> {
     const listed = await this.agent("/profiles");
     if (listed?.status !== 200) {
@@ -839,23 +845,20 @@ export class PersonalBox extends DurableObject<Env> {
       return "refused";
     }
     if (((await listed.json()) as { profiles: Array<{ dog: string }> }).profiles.some((profile) => profile.dog === dog)) return "present";
-    const saved = await this.env.BOX_STATE.get(profileKey(this.person(), dog));
+    const key = profileKey(this.person(), dog);
+    const saved = await this.env.BOX_STATE.head(key);
     if (!saved) {
       await this.note("restored", dog, restoredLine(dog, undefined, "started"));
       return "none";
     }
     const sha256 = saved.customMetadata?.sha256 ?? "";
     if (!SHA256.test(sha256)) {
-      await saved.body.cancel();
       await this.note("not-restored", dog, restoredLine(dog, { dog, savedAt: saved.customMetadata?.savedAt ?? saved.uploaded.toISOString(), bytes: saved.size }, "refused (no valid checksum)"), true);
       return "refused";
     }
-    const changes = await changesOver(this.env.BOX_STATE, profileKey(this.person(), dog), sha256);
-    const changed = changes ? await this.env.BOX_STATE.get(changes.key) : null;
-    const copy = { dog, savedAt: (changed && changes?.savedAt) || (saved.customMetadata?.savedAt ?? saved.uploaded.toISOString()), bytes: saved.size + (changed?.size ?? 0) };
-    if (pinned && (!samePin(pinned, { sha256, ...(changes ? { changes: changes.sha256 } : {}) }) || Boolean(changes) !== Boolean(changed))) {
-      await saved.body.cancel();
-      await changed?.body.cancel();
+    const changes = await changesOver(this.env.BOX_STATE, key, sha256);
+    const copy = { dog, savedAt: changes?.savedAt || (saved.customMetadata?.savedAt ?? saved.uploaded.toISOString()), bytes: saved.size + (changes?.bytes ?? 0) };
+    if (pinned && !samePin(pinned, { sha256, ...(changes ? { changes: changes.sha256 } : {}) })) {
       await this.note("not-restored", dog, restoredLine(dog, copy, "refused (not the copy this move saved)"), true);
       return "refused";
     }
@@ -864,8 +867,13 @@ export class PersonalBox extends DurableObject<Env> {
       const open = (await this.status())?.desktops.map((desktop) => desktop.dog) ?? [];
       await this.makeRoom(open, beforeDisk).catch(() => undefined);
     }
+    const whole = await this.openSaved(key, sha256);
+    if (!whole) {
+      await this.note("not-restored", dog, restoredLine(dog, copy, "refused (the saved copy was replaced before it was read)"), true);
+      return "refused";
+    }
     this.ctx.storage.kv.put(DOG_SAVES, { ...this.ctx.storage.kv.get<DogSaves>(DOG_SAVES), [dog]: Date.now() });
-    const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256, undefined, undefined, changed && changes ? { copy: changed.body, sha256: changes.sha256 } : undefined);
+    const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, whole, sha256, undefined, undefined, changes ? { sha256: changes.sha256, open: () => this.openSaved(changes.key, changes.sha256) } : undefined);
     const restored = went === true;
     if (restored) {
       const saves = this.ctx.storage.kv.get<DogSaves>(DOG_SAVES) ?? {};
