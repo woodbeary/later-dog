@@ -38,6 +38,24 @@ describe("shared computer authority and lifecycle", () => {
     expect(sharedActionsHeader(undefined)).toBeUndefined();
     broker.close();
   });
+  it("offers an unconfirmed read again but never an unconfirmed change", async () => {
+    const broker = new SharedComputers(() => true);
+    const folder = { id: randomUUID(), name: "Home", write: true };
+    const mac = registration({ folders: [folder], terminal: true }); broker.register(mac, alice, secret);
+    const ran = broker.request({ computer_id: mac.id, folder_id: folder.id, action: "run_command", command: "date >> log" }, alice.person, () => true);
+    const offered = await broker.poll(mac.id, "owner", secret);
+    expect(await nothingQueued(broker, mac.id)).toBeNull();
+    vi.useRealTimers();
+    broker.complete(mac.id, "owner", secret, offered!.id, { ok: true });
+    await expect(ran).resolves.toEqual({ ok: true });
+    const listed = broker.request({ computer_id: mac.id, folder_id: folder.id, action: "list_files" }, alice.person, () => true);
+    const first = await broker.poll(mac.id, "owner", secret);
+    const again = await broker.poll(mac.id, "owner", secret);
+    expect(again!.id).toBe(first!.id);
+    broker.complete(mac.id, "owner", secret, again!.id, { ok: true });
+    await expect(listed).resolves.toEqual({ ok: true });
+    broker.close();
+  });
   it("tells the Mac which dog asked for each action, and nothing when no dog is named", async () => {
     const broker = new SharedComputers(() => true);
     const computer = registration({ computer: true }); broker.register(computer, alice, secret);

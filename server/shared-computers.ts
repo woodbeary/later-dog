@@ -19,6 +19,7 @@ export const EGRESS_ACTION = "egress";
 const COMMAND_ACTIONS: ReadonlySet<string> = new Set(["run_command", "command_output", "command_input", "command_stop"]);
 const FILE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "write_file", "edit_file", "delete_file", "search_files"]);
 const WRITING_ACTIONS: ReadonlySet<string> = new Set(["write_file", "edit_file", "delete_file"]);
+const REPEATABLE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "search_files", "computer_tools", SCREEN_FRAME]);
 
 export function sharedActionsHeader(raw: unknown): ReadonlySet<string> | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
@@ -261,7 +262,7 @@ export class SharedComputers {
     const returned = this.heard(entry);
     this.arrived(entry.owner.person);
     if (returned) this.presenceChanged();
-    for (const job of entry.jobs.values()) if (job.sent && !job.leased) job.sent = false;
+    for (const job of entry.jobs.values()) if (job.sent && !job.leased && REPEATABLE_ACTIONS.has(job.operation.action)) job.sent = false;
     const next = () => {
       for (const job of entry.jobs.values()) {
         if (!job.active()) { this.finish(entry, job, failure("The requesting turn ended")); continue; }
