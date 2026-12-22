@@ -8,7 +8,7 @@ export const GOING_POLL_MS = 3000;
 
 interface CopyName { kind: "day" | "before"; name: string }
 interface Copy extends CopyName { savedAt: string }
-type Went = { went: true | "at next use"; copy: CopyName } | { went: false; why: string };
+type Went = { went: true | "at next use"; copy: CopyName } | { went: false; why: string; stopped?: true };
 interface CopiesView {
   copies: Copy[];
   going: { copy: CopyName } | null;
@@ -29,7 +29,9 @@ export function copyMoment(copy: CopyName, copies: readonly Copy[]): string {
   return new Intl.DateTimeFormat(activeLocale(), { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(savedAt));
 }
 
-function refusal(why: string, name: string): string {
+function refusal(why: string, name: string, stopped?: true): string {
+  if (why === "unknown" || why === "outcome unknown") return t(stopped ? "botSettings.computer.copies.unsureStopped" : "botSettings.computer.copies.unsure", { name });
+  if (stopped) return t("botSettings.computer.copies.notStopped", { name });
   if (why === "working") return t("botSettings.computer.copies.notWorking", { name });
   if (why === "changed") return t("botSettings.computer.copies.notChanged", { name });
   if (why === "no such copy" || why === "copy not sound") return t("botSettings.computer.copies.notKept");
@@ -60,6 +62,7 @@ export function ComputerCopies({ bot }: { bot: Pick<Bot, "id" | "name"> }) {
   const going = view?.going ?? null;
   useEffect(() => {
     if (!going) return;
+    setRefused(null);
     const leaving = new AbortController();
     const timer = setInterval(() => void load(leaving.signal), GOING_POLL_MS);
     return () => {
@@ -78,8 +81,13 @@ export function ComputerCopies({ bot }: { bot: Pick<Bot, "id" | "name"> }) {
       setAsking(null);
       await load();
     } catch (error) {
-      const code = error instanceof ApiError ? error.body?.code : undefined;
-      setRefused(refusal(code === "working" ? "working" : "other", bot.name));
+      const turnedAway = error instanceof ApiError && error.status < 500;
+      const code = turnedAway ? error.body?.code : undefined;
+      if (code !== "going") setRefused(refusal(!turnedAway ? "outcome unknown" : code === "working" ? "working" : "other", bot.name));
+      if (!turnedAway || code === "going") {
+        setAsking(null);
+        await load();
+      }
     } finally {
       setSending(false);
     }
@@ -88,7 +96,7 @@ export function ComputerCopies({ bot }: { bot: Pick<Bot, "id" | "name"> }) {
   const last = going ? null : view.last;
   const outcome = last
     ? last.went.went === false
-      ? refusal(last.went.why, bot.name)
+      ? refusal(last.went.why, bot.name, last.went.stopped)
       : t(last.went.went === true ? "botSettings.computer.copies.went" : "botSettings.computer.copies.wentNextUse", { name: bot.name, when: copyMoment(last.copy, view.copies) })
     : null;
 

@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { LAST_SHOWN_MS, copiesIn, copyIn, createBoxCopies, wentBackIn, type WentBack } from "./box-copies.ts";
 
@@ -72,7 +74,7 @@ describe("a dog's saved copies, asked for from the app", () => {
     expect((await copies.list("dog-1")).body).toMatchObject({ going: null, last: null });
   });
 
-  it("refuses while the dog is working, and reports a service that does not answer as the box not answering", async () => {
+  it("refuses while the dog is working, and says it cannot tell how a return the service gave up on ended", async () => {
     const { calls, send } = service({ went: () => ({ error: { code: "go_back_failed", message: "x" } }) });
     let working = true;
     const copies = createBoxCopies({ onBox: () => true, working: () => working, box: () => BOX, send });
@@ -81,6 +83,59 @@ describe("a dog's saved copies, asked for from the app", () => {
     working = false;
     expect(copies.goBack("dog-1", { copy: DAY }).status).toBe(202);
     await copies.settled("dog-1");
-    expect((await copies.list("dog-1")).body).toMatchObject({ last: { went: { went: false, why: "box not answering" } } });
+    expect((await copies.list("dog-1")).body).toMatchObject({ last: { went: { went: false, why: "outcome unknown" } } });
+  });
+});
+
+async function returned(box: typeof BOX, send?: typeof fetch): Promise<WentBack | undefined> {
+  let said: WentBack | undefined;
+  const copies = createBoxCopies({ onBox: () => true, working: () => false, box: () => box, send, wentBack: (_dog, went) => { said = went; } });
+  copies.goBack("dog-1", { copy: DAY });
+  await copies.settled("dog-1");
+  return said;
+}
+
+const answering = (status: number, text: string) => (async () => new Response(text, { status })) as typeof fetch;
+
+const failing = (error: Error) => (async () => { throw error; }) as typeof fetch;
+
+const dropped = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) });
+
+describe("what a return says when the service gives no plain answer", () => {
+  const nothingDone = { went: false, why: "box not answering" };
+  const unknown = { went: false, why: "outcome unknown" };
+
+  it.each([
+    ["a refusal", 409, '{"error":{"code":"dog_moving","message":"x"}}', nothingDone],
+    ["a failure before the return started", 500, '{"error":{"code":"internal","message":"x"}}', nothingDone],
+    ["a failure after it started", 200, '  {"error":{"code":"go_back_failed","message":"x"}}', unknown],
+    ["a gateway page", 524, "<html>timeout</html>", unknown],
+    ["an error without a code", 502, '{"error":"bad gateway"}', unknown],
+    ["an answer cut short", 200, "    ", unknown],
+    ["an answer of another shape", 200, '{"went":{"went":true}}', unknown],
+  ])("reads %s", async (_name, status, text, went) => {
+    expect(await returned(BOX, answering(status, text))).toEqual(went);
+  });
+
+  it.each([
+    ["a name that does not resolve", dropped("ENOTFOUND"), nothingDone],
+    ["a refused connection", dropped("ECONNREFUSED"), nothingDone],
+    ["a connection reset after sending", dropped("ECONNRESET"), unknown],
+    ["a wait that ran out", new DOMException("timed out", "TimeoutError"), unknown],
+  ])("reads %s", async (_name, error, went) => {
+    expect(await returned(BOX, failing(error))).toEqual(went);
+  });
+
+  it("tells a connection lost on the way back from one that never opened, over a real connection", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write("   ", () => res.destroy());
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const box = { api: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, key: "test-key" };
+    expect(await returned(box)).toEqual(unknown);
+    server.closeAllConnections();
+    await new Promise((closed) => server.close(closed));
+    expect(await returned(box)).toEqual(nothingDone);
   });
 });

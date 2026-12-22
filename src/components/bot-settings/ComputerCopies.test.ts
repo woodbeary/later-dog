@@ -108,4 +108,49 @@ describe("the saved days of a dog's computer", () => {
     await show();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Biscuit's files changed while they were being saved, so nothing was changed. Try again.");
   });
+
+  const unsure = "later.dog could not tell whether Biscuit's computer went back. Check the computer in a few minutes before you try again.";
+  const alert = () => host.querySelector('[role="alert"]')?.textContent;
+  const pressGoBack = async () => {
+    const row = host.querySelector("[data-computer-copy]")!;
+    await press(button(row, "Go back"));
+    await press(button(row, "Go back"));
+    await settle();
+  };
+
+  it.each([
+    ["no answer came back", { why: "outcome unknown" }, unsure],
+    ["the service could not tell", { why: "unknown" }, unsure],
+    ["the service could not tell after stopping programs", { why: "unknown", stopped: true }, "later.dog could not tell whether Biscuit's computer went back. Its open programs were stopped. Check the computer in a few minutes before you try again."],
+    ["it did not go back but had stopped programs", { why: "could not set the copy", stopped: true }, "Biscuit's computer could not go back. Its files are as they were, but its open programs were stopped. Try again in a minute."],
+    ["nothing was sent", { why: "box not answering" }, "Biscuit's computer could not go back, and nothing was changed. Try again in a minute."],
+  ])("words a return where %s", async (_name, went, words) => {
+    vi.mocked(api).mockResolvedValue(resting([DAY], { copy: DAY, at: 1, went: { went: false, ...went } }));
+    await show();
+    expect(alert()).toBe(words);
+  });
+
+  it.each([
+    ["the request got no answer", new TypeError("Failed to fetch")],
+    ["something between gave up on the request", new ApiError("bad gateway", 502)],
+  ])("does not say nothing changed when %s", async (_name, error) => {
+    vi.mocked(api).mockResolvedValueOnce(resting()).mockRejectedValueOnce(error).mockResolvedValue(resting());
+    await show();
+    await pressGoBack();
+    expect(alert()).toBe(unsure);
+    expect(vi.mocked(api)).toHaveBeenCalledTimes(3);
+    expect(host.textContent).not.toContain("open programs stop");
+  });
+
+  it.each([
+    ["a lost answer", new TypeError("Failed to fetch")],
+    ["a return already running", new ApiError("going", 409, { code: "going" })],
+  ])("shows the return that is running after %s, with no refusal beside it", async (_name, error) => {
+    vi.mocked(api).mockResolvedValueOnce(resting()).mockRejectedValueOnce(error).mockResolvedValue({ copies: [DAY], going: { copy: DAY, startedAt: 1 }, last: null });
+    await show();
+    await pressGoBack();
+    expect(host.querySelector("[data-computer-copies]")?.getAttribute("data-computer-copies")).toBe("going");
+    expect(alert()).toBeUndefined();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(`Going back to ${when(DAY)}. This takes a few minutes.`);
+  });
 });

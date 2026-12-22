@@ -1,4 +1,5 @@
 import { boxServiceHere, type BoxService } from "./box-room.ts";
+import { neverConnected } from "./unanswered-commands.ts";
 
 export type CopyKind = "day" | "before";
 export interface CopyName { kind: CopyKind; name: string }
@@ -46,6 +47,8 @@ export function wentBackIn(body: unknown): WentBack | null {
   return { went: went.went, copy, savedAt: went.savedAt, ...(typeof went.before === "string" && MOMENT.test(went.before) ? { before: went.before } : {}) };
 }
 
+const turnedAway = (response: Response, body: unknown): boolean => !response.ok && typeof record(record(body).error).code === "string";
+
 export interface BoxCopiesDeps {
   onBox(dog: string): boolean;
   working(dog: string): boolean;
@@ -69,6 +72,7 @@ export function createBoxCopies(deps: BoxCopiesDeps) {
   };
 
   async function ask(box: BoxService, dog: string, copy: CopyName): Promise<WentBack> {
+    let nothingDone = false;
     try {
       const response = await send(`${box.api}/box/desktops/${encodeURIComponent(dog)}/go-back`, {
         method: "POST",
@@ -76,10 +80,14 @@ export function createBoxCopies(deps: BoxCopiesDeps) {
         body: JSON.stringify({ copy, stop: true }),
         signal: AbortSignal.timeout(GO_BACK_MS),
       });
-      return wentBackIn(JSON.parse(await response.text())) ?? { went: false, why: "box not answering" };
-    } catch {
-      return { went: false, why: "box not answering" };
+      const body: unknown = JSON.parse(await response.text());
+      const went = wentBackIn(body);
+      if (went) return went;
+      nothingDone = turnedAway(response, body);
+    } catch (error) {
+      nothingDone = neverConnected(error);
     }
+    return { went: false, why: nothingDone ? "box not answering" : "outcome unknown" };
   }
 
   return {
