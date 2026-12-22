@@ -16,6 +16,7 @@ import { refusedBeforeSending, type CommandTicket, type DogCommands } from "./la
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
 import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
+import { screenInputKey, screenInputs, sentInput, type ScreenInputs } from "./laterdog/screen-input.ts";
 import { withEgressExports, type EgressCommand } from "./laterdog/egress-command.ts";
 
 export type { RemoteExec };
@@ -85,6 +86,7 @@ export async function runCloudComputerTool(
   leftRunning?: (found: LeftRunning) => void,
   proxy?: EgressCommand,
   ticket?: CommandTicket,
+  inputs?: ScreenInputs,
 ): Promise<CloudComputerResult> {
   const exec: RemoteExec = ownExec ?? ((command, abort) => runCommand(cfg, boxId, isolatedRemoteCommand(command), { signal: abort }));
   const fullSize = !ownExec && !servedByComputers(boxId);
@@ -97,25 +99,29 @@ export async function runCloudComputerTool(
       reading: args.reading as "page" | "screenshot" | undefined,
       pageTools: pageToolsEnabled(cfg),
       problem: cloudComputerCallProblem,
-      run: (step, stepArgs) => runCloudComputerTool(cfg, boxId, step, stepArgs, signal, tabs, vault, ownExec),
+      run: (step, stepArgs) => {
+        const act = (stepTicket?: CommandTicket) => runCloudComputerTool(cfg, boxId, step, stepArgs, signal, tabs, vault, ownExec, undefined, undefined, undefined, undefined, stepTicket);
+        return inputs ? inputs(step, stepArgs, act) : act();
+      },
       checkpoint,
       wait: abortableWait(signal),
     });
   }
+  const input = sentInput(exec, screenInputKey(name, args) === null ? undefined : ticket);
   if (PAGE_TOOL_NAMES.has(name)) {
     if (!pageToolsEnabled(cfg)) return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool. Use one of the advertised computer tools." }] };
     const tracked = tabs && PAGE_TRACKED_TOOLS.has(name) ? tabs : undefined;
     const listed: { tabs?: TabListing } = {};
     const pageExec: RemoteExec = tracked ? async (command, abort) => {
-      const raw = await exec(withTabListing(command), abort);
+      const raw = await input.send(withTabListing(command), abort);
       const split = splitTabListing(raw.stdout);
       listed.tabs = { before: split.before, after: split.targets };
       return { ...raw, stdout: split.stdout };
-    } : exec;
+    } : input.send;
     const page = await runPageAgent(pageExec, name, args, signal, tracked && name === "page_open" ? choose(tracked) : undefined);
     signal.throwIfAborted();
     if (tracked && listed.tabs) await keepTidy(tracked, listed.tabs, page.tab ? { id: page.tab, keep: args.keep_open === true } : null, exec, signal);
-    return page.result;
+    return input.noted(page.result);
   }
   if (name === "screenshot" && fullSize) {
     const shot = await screenshotBoat(cfg, "", boxId, { signal, nativeSize: true });
@@ -175,7 +181,7 @@ export async function runCloudComputerTool(
     default: return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool." }] };
   }
   const tracked = tabs && TAB_TRACKED_TOOLS.has(name) ? tabs : undefined;
-  const raw = await exec(tracked ? withTabListing(command) : command, signal);
+  const raw = await input.send(tracked ? withTabListing(command) : command, signal);
   signal.throwIfAborted();
   let result = raw;
   let listing: TabListing | null = null;
@@ -188,7 +194,7 @@ export async function runCloudComputerTool(
   const tab = agentTab(answer);
   if (tracked && listing) await keepTidy(tracked, listing, tab ? { id: tab, keep: a.keep_open === true } : null, exec, signal);
   if (name === "open_url") return openedResult(result.ok, answer);
-  return { isError: !result.ok, content: [{ type: "text", text: JSON.stringify(result) }] };
+  return input.noted({ isError: !result.ok, content: [{ type: "text", text: JSON.stringify(result) }] });
 }
 
 function choose(tabs: TabWatch) {
@@ -318,6 +324,7 @@ export async function cloudComputerRpc(
   const opened = params.name === "exec" ? deps.commands?.open(String((args as { command: unknown }).command), stillWanted) : undefined;
   if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
   const ticket = opened?.ticket;
+  const inputs = screenInputs(deps.commands, stillWanted);
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
@@ -327,8 +334,8 @@ export async function cloudComputerRpc(
     try {
       if (folder) deps.assertActive();
       const proxy = exportsEgressProxy(params.name as string, Boolean(onScreen)) ? route : undefined;
-      result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
-        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, ticket);
+      result = await inputs(params.name as string, ran, (inputTicket) => runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
+        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, inputTicket ?? ticket, inputs));
       deps.assertActive();
     } catch (error) {
       await ticket?.close(false);

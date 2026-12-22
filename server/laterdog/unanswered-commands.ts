@@ -44,7 +44,7 @@ export interface CommandTicket {
 }
 
 export interface DogCommands {
-  open(command: string, wanted?: () => boolean): { refusal: string } | { ticket: CommandTicket };
+  open(command: string, wanted?: () => boolean, refusal?: string): { refusal: string } | { ticket: CommandTicket };
 }
 
 export interface UnansweredCommands {
@@ -92,7 +92,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
 
   return {
     for: (botId) => ({
-      open(command, wanted = () => true) {
+      open(command, wanted = () => true, refusal = UNANSWERED_COMMAND_TEXT) {
         const hash = createHash("sha256").update(`${botId}\0${command.trim()}`).digest("hex");
         prune();
         const earlier = held.get(hash);
@@ -103,7 +103,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
           if (!earlier.copies.size) held.delete(hash);
           void save();
           noteDiagnostic("commands.unanswered-held-back", { botId });
-          return { refusal: UNANSWERED_COMMAND_TEXT };
+          return { refusal };
         }
         const copy: Copy = { answer: "none", reported: false, wanted };
         let sent = false;
