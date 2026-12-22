@@ -6,7 +6,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, wr
 import { isAbsolute, dirname, join, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { HomeSpace } from "./disk-budget.ts";
-import { neverRan } from "./unanswered-commands.ts";
+import { neverConnected, neverRan } from "./unanswered-commands.ts";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
 import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
 import { WINDOW_LOOK_MS, leaveWhenWindowEnds, withinRunWindow } from "./run-window.ts";
@@ -435,7 +435,7 @@ export class ComputerRuns {
 
   async #launch(box: RunBox, record: RunRecord, launch: string): Promise<string | null> {
     const path = this.#runPath(record.botId, record.id);
-    const answer = await box.exec(launch, 30_000).catch(() => null);
+    const answer = await box.exec(launch, 30_000).catch((error: unknown) => neverConnected(error) ? { exitCode: null, stdout: "", stderr: "the computer could not be reached", refused: true } : null);
     if (answer?.exitCode === 0) {
       try { this.#writeJson(path, record, true); } catch {}
       return null;

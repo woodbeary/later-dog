@@ -129,6 +129,23 @@ describe("a heavy command on the dog's own computer", () => {
     expect(runs.record("dog", id)).toBeNull();
   });
 
+  it("keeps no record of a command whose start could not connect", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    let id = "";
+    const unreachable: RunBox = { ...box, exec: async (command, timeoutMs) => {
+      if (!launches(command)) return box.exec(command, timeoutMs);
+      id = /runs\/\.logs\/([0-9a-f]{8})\.lock/.exec(command)![1];
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo"), { code: "EAI_AGAIN" }) });
+    } };
+    const runs = new ComputerRuns(state, fast);
+    const failed = await runs.start(unreachable, { botId: "dog", folder, outputs: "remote", command: "echo never" }).then(() => null, (error: Error & { code?: string }) => error);
+    expect(failed!.message).toContain("could not be reached");
+    expect(failed!.code).not.toBe("start_unconfirmed");
+    expect(runs.record("dog", id)).toBeNull();
+  });
+
   it("says a command is about to leave before it sends it", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);

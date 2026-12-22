@@ -65,6 +65,39 @@ describe("a command whose answer never came", () => {
     expect(dog.open("./deploy.sh")).toHaveProperty("ticket");
   });
 
+  it("is told for each copy that loses its answer, not once for all of them", async () => {
+    const dog = openUnansweredCommands(file()).for("dog-1");
+    const here = { first: true, second: true };
+    const copy = async (wanted: () => boolean) => {
+      const opened = dog.open("pnpm test", wanted);
+      if ("refusal" in opened) throw new Error("held back");
+      await opened.ticket.send();
+      return opened.ticket;
+    };
+    await copy(() => here.first);
+    await copy(() => here.second);
+    here.first = false;
+    expect(dog.open("pnpm test")).toEqual(held);
+    expect(dog.open("pnpm test")).toHaveProperty("ticket");
+    here.second = false;
+    expect(dog.open("pnpm test")).toEqual(held);
+  });
+
+  it("is not remembered past a restart once told, or when the command never ran", async () => {
+    const path = file();
+    const commands = openUnansweredCommands(path);
+    const dog = commands.for("dog-1");
+    const refused = sending(dog, "refused while the folder saves");
+    await refused.send();
+    refused.saw({ exitCode: null, refused: true });
+    const opened = dog.open("told while still running", () => false);
+    if ("refusal" in opened) throw new Error("held back");
+    await opened.ticket.send();
+    expect(dog.open("told while still running")).toEqual(held);
+    await commands.settled();
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ commands: {} });
+  });
+
   it("is not assumed for a copy that certainly never ran, even when its caller has gone", async () => {
     const dog = openUnansweredCommands(file()).for("dog-1");
     const opened = dog.open("./deploy.sh", () => false);

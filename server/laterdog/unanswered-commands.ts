@@ -52,7 +52,11 @@ export interface UnansweredCommands {
   settled(): Promise<void>;
 }
 
-type Held = { at: number; lost: boolean; told: number; copies: Set<() => boolean> };
+type Copy = { answer: "none" | "ran" | "not_sent"; reported: boolean; wanted: () => boolean };
+type Held = { at: number; lost: boolean; copies: Set<Copy> };
+
+const owesReport = (copy: Copy): boolean => !copy.reported && copy.answer !== "not_sent";
+const abandoned = (copy: Copy): boolean => owesReport(copy) && !copy.wanted();
 
 export function openUnansweredCommands(file: string, options: { now?: () => number } = {}): UnansweredCommands {
   const now = options.now ?? Date.now;
@@ -62,7 +66,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as { commands?: unknown };
     for (const [hash, at] of Object.entries(saved.commands ?? {})) {
-      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, told: 0, copies: new Set() });
+      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, copies: new Set() });
     }
   } catch {}
 
@@ -75,7 +79,8 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
 
   const save = async () => {
     prune();
-    const text = JSON.stringify({ commands: Object.fromEntries([...held].map(([hash, entry]) => [hash, entry.at])) });
+    const owed = [...held].filter(([, entry]) => entry.lost || [...entry.copies].some(owesReport));
+    const text = JSON.stringify({ commands: Object.fromEntries(owed.map(([hash, entry]) => [hash, entry.at])) });
     const write = writes.then(() => writeFileAtomicWhileCurrent(file, text, () => true, { durable: false, mode: 0o600 })).catch((error: unknown) => {
       noteDiagnostic("commands.unanswered-unsaved", { note: error instanceof Error ? error.message : String(error) });
     });
@@ -91,45 +96,47 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
         const hash = createHash("sha256").update(`${botId}\0${command.trim()}`).digest("hex");
         prune();
         const earlier = held.get(hash);
-        if (earlier && (earlier.lost || [...earlier.copies].some((abandoned) => abandoned()))) {
+        const gone = earlier ? [...earlier.copies].filter(abandoned) : [];
+        if (earlier && (earlier.lost || gone.length)) {
           earlier.lost = false;
-          earlier.told += 1;
+          for (const copy of gone) copy.reported = true;
           if (!earlier.copies.size) held.delete(hash);
           void save();
           noteDiagnostic("commands.unanswered-held-back", { botId });
           return { refusal: UNANSWERED_COMMAND_TEXT };
         }
-        let answer: "none" | "ran" | "not_sent" = "none";
-        let toldWhenSent = 0;
+        const copy: Copy = { answer: "none", reported: false, wanted };
+        let sent = false;
         let closed = false;
-        let copy: (() => boolean) | undefined;
+        const neverLeft = () => {
+          copy.answer = "not_sent";
+          if (sent && !closed) void save();
+        };
         return {
           ticket: {
             async send() {
-              answer = "none";
-              if (copy) return;
-              const entry = held.get(hash) ?? { at: now(), lost: false, told: 0, copies: new Set<() => boolean>() };
-              entry.at = now();
-              toldWhenSent = entry.told;
-              copy = () => answer !== "not_sent" && entry.told === toldWhenSent && !wanted();
-              entry.copies.add(copy);
-              held.set(hash, entry);
+              copy.answer = "none";
+              if (!sent) {
+                sent = true;
+                const entry = held.get(hash) ?? { at: now(), lost: false, copies: new Set<Copy>() };
+                entry.at = now();
+                entry.copies.add(copy);
+                held.set(hash, entry);
+              }
               await save();
             },
             saw(result) {
-              if (neverRan(result)) answer = "not_sent";
-              else answer = result.exitCode === null ? "none" : "ran";
+              if (neverRan(result)) neverLeft();
+              else copy.answer = result.exitCode === null ? "none" : "ran";
             },
-            notSent() {
-              answer = "not_sent";
-            },
+            notSent: neverLeft,
             async close(delivered) {
-              if (!copy || closed) return;
+              if (!sent || closed) return;
               closed = true;
               const entry = held.get(hash);
               if (!entry) return;
               entry.copies.delete(copy);
-              if (entry.told === toldWhenSent && (answer === "none" || (answer === "ran" && !delivered))) {
+              if (!copy.reported && (copy.answer === "none" || (copy.answer === "ran" && !delivered))) {
                 entry.lost = true;
                 entry.at = now();
               } else if (!entry.lost && !entry.copies.size) held.delete(hash);
