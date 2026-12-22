@@ -4,7 +4,7 @@ import type { Message } from "../store.ts";
 export const CARRIED_NOTE = "later.dog restarted while this waited for you. Answer it and the dog carries on.";
 export const LATE_ALLOW_MS = 30 * 60_000;
 
-type Card = Pick<OptionCardData, "requestId" | "requestType" | "answered" | "dismissed" | "expired" | "tool" | "title" | "subtitle">;
+type Card = Pick<OptionCardData, "requestId" | "requestType" | "answered" | "dismissed" | "expired" | "tool" | "title" | "subtitle" | "callDigest">;
 
 export function carriesAcrossRestart(card: Card | undefined): card is Card & { requestId: string } {
   return Boolean(card?.requestId && !card.answered && !card.dismissed && !card.expired && card.requestType === "permission");
@@ -40,7 +40,7 @@ export function lateDecisionPrompt(card: Pick<Card, "title" | "subtitle" | "tool
 
 interface Grant {
   tool: string;
-  subtitle: string;
+  digest: string;
   until: number;
 }
 
@@ -61,22 +61,21 @@ export class LateDecisions {
     return this.carried.has(`${threadId}\n${requestId}`);
   }
 
-  settle(threadId: string, requestId: string, card: Pick<Card, "tool" | "subtitle">, allowed: boolean): boolean {
+  settle(threadId: string, requestId: string, card: Pick<Card, "tool" | "callDigest">, allowed: boolean): boolean {
     if (!this.carried.delete(`${threadId}\n${requestId}`)) return false;
-    if (allowed && card.tool && card.subtitle) {
+    if (allowed && card.tool && card.callDigest) {
       const live = (this.grants.get(threadId) ?? []).filter((grant) => grant.until > this.now());
-      live.push({ tool: card.tool, subtitle: card.subtitle, until: this.now() + LATE_ALLOW_MS });
+      live.push({ tool: card.tool, digest: card.callDigest, until: this.now() + LATE_ALLOW_MS });
       this.grants.set(threadId, live);
     }
     return true;
   }
 
-  takeAllow(threadId: string, tool: string | undefined, detail: string | undefined): boolean {
+  takeAllow(threadId: string, tool: string | undefined, digest: string | undefined): boolean {
     const grants = this.grants.get(threadId);
-    if (!grants || !tool || !detail?.trim()) return false;
+    if (!grants || !tool || !digest) return false;
     const now = this.now();
-    const at = grants.findIndex((grant) => grant.until > now && grant.tool === tool &&
-      (grant.subtitle === detail || grant.subtitle.endsWith(`\n\n${detail}`)));
+    const at = grants.findIndex((grant) => grant.until > now && grant.tool === tool && grant.digest === digest);
     const live = grants.filter((grant, index) => index !== at && grant.until > now);
     if (live.length) this.grants.set(threadId, live);
     else this.grants.delete(threadId);

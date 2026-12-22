@@ -19,6 +19,8 @@ export const EGRESS_ACTION = "egress";
 const COMMAND_ACTIONS: ReadonlySet<string> = new Set(["run_command", "command_output", "command_input", "command_stop"]);
 const FILE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "write_file", "edit_file", "delete_file", "search_files"]);
 const WRITING_ACTIONS: ReadonlySet<string> = new Set(["write_file", "edit_file", "delete_file"]);
+const REPEATABLE_ACTIONS: ReadonlySet<string> = new Set(["list_files", "read_file", "search_files", "computer_tools", SCREEN_FRAME]);
+const UNCONFIRMED_WAIT_MS = 5_000;
 
 export function sharedActionsHeader(raw: unknown): ReadonlySet<string> | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
@@ -66,9 +68,10 @@ export type SharedComputerStatus = {
   scopes: { folders: { id: string; name: string; write: boolean }[]; terminal: boolean; screen: boolean };
 };
 type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME; computer_id: string };
-type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
+type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; sentAt?: number; leased: boolean; confirming?: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; confirms?: boolean; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
+export const NEVER_CONFIRMED = "The computer never confirmed this action, so it did not run. Try again.";
 const FIRST_ACTIONS: ReadonlySet<string> = new Set(FIRST_SHARED_ACTIONS);
 const TOTAL = 100;
 const RETAIN_MS = 14 * 24 * 60 * 60_000;
@@ -127,13 +130,13 @@ export class SharedComputers {
     this.remembered = this.load();
   }
   private static key(session: string, id: string) { return `${session}\n${id}`; }
-  register(registration: Registration, owner: SharedComputerOwner, secret: string, actions?: ReadonlySet<string>) {
+  register(registration: Registration, owner: SharedComputerOwner, secret: string, actions?: ReadonlySet<string>, confirms = false) {
     if (!/^[a-f0-9]{64}$/.test(secret)) throw failure("Invalid computer credential", 400);
     const key = SharedComputers.key(owner.session, registration.id);
     const old = this.computers.get(key);
     if (old) {
       this.authorize(registration.id, owner.session, secret);
-      old.registration = registration; old.actions = actions;
+      old.registration = registration; old.actions = actions; old.confirms = confirms;
       this.heard(old);
       this.remember(registration, owner);
       this.arrived(owner.person);
@@ -147,7 +150,7 @@ export class SharedComputers {
       for (const job of entry.jobs.values()) this.finish(entry, job, failure("This computer's access changed. An in-flight action may have completed; inspect before retrying."));
     }
     if (this.computers.size >= TOTAL) throw failure("Too many shared computers");
-    const entry: Computer = { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0, ...(actions ? { actions } : {}) };
+    const entry: Computer = { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0, confirms, ...(actions ? { actions } : {}) };
     this.computers.set(key, entry);
     this.watchOffline(entry);
     this.remember(registration, owner);
@@ -175,6 +178,14 @@ export class SharedComputers {
     if (online.length <= 1) return online[0]?.registration ?? null;
     const names = online.map(entry => `${entry.registration.name} (computer_id ${entry.registration.id})`).join(", ");
     throw failure(`More than one computer is online: ${names}. Ask which one they mean, then pass its computer_id.`);
+  }
+  pinned(principal: string | null, input: Record<string, unknown>): Record<string, unknown> {
+    if (typeof input.computer_id === "string") return input;
+    try {
+      const lent = this.pick(principal);
+      if (lent) return { ...input, computer_id: lent.id };
+    } catch {}
+    return { ...input, unresolved: randomUUID() };
   }
   waitOnline(principal: string | null, ms: number): Promise<boolean> {
     if (!principal) return Promise.resolve(false);
@@ -261,11 +272,14 @@ export class SharedComputers {
     const returned = this.heard(entry);
     this.arrived(entry.owner.person);
     if (returned) this.presenceChanged();
-    for (const job of entry.jobs.values()) if (job.sent && !job.leased) job.sent = false;
+    const unheard = () => [...entry.jobs.values()].filter(job => job.sent && !job.leased);
+    const dueIn = (job: Job) => job.confirming || REPEATABLE_ACTIONS.has(job.operation.action) ? 0 : Math.max(0, (job.sentAt ?? 0) + UNCONFIRMED_WAIT_MS - Date.now());
+    const offerAgain = () => { for (const job of unheard()) if (dueIn(job) === 0) job.sent = false; };
+    offerAgain();
     const next = () => {
       for (const job of entry.jobs.values()) {
         if (!job.active()) { this.finish(entry, job, failure("The requesting turn ended")); continue; }
-        if (!job.sent) { job.sent = true; return { id: job.id, operation: job.operation, ...(job.by ? { by: job.by } : {}) }; }
+        if (!job.sent) { job.sent = true; job.sentAt = Date.now(); job.confirming = entry.confirms === true; return { id: job.id, operation: job.operation, ...(job.by ? { by: job.by } : {}) }; }
       }
       return null;
     };
@@ -275,7 +289,7 @@ export class SharedComputers {
     if (entry.nudged) { entry.nudged = false; return null; }
     await new Promise<void>(resolve => {
       const wake = () => { clearTimeout(timer); gone?.removeEventListener("abort", wake); if (entry.wake === wake) entry.wake = undefined; resolve(); };
-      const timer = setTimeout(wake, 20_000);
+      const timer = setTimeout(wake, Math.min(20_000, ...unheard().map(dueIn)));
       entry.wake = wake;
       gone?.addEventListener("abort", wake, { once: true });
     });
@@ -283,6 +297,7 @@ export class SharedComputers {
     this.authorize(id, session, secret);
     if (entry.polls !== turn) return null;
     if (this.heard(entry)) this.presenceChanged();
+    offerAgain();
     return next();
   }
   liveJob(id: string, session: string, secret: string, jobId: string) {
@@ -338,7 +353,10 @@ export class SharedComputers {
   private enqueue(entry: Computer, operation: Operation | FrameOperation, active: () => boolean, by?: string): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const job: Job = { id, operation, ...(by ? { by: by.slice(0, 60) } : {}), active, sent: false, leased: false, resolve, reject, timer: setTimeout(() => this.finish(entry, job, failure("Computer action timed out. Its outcome is unknown; inspect before retrying.")), 45_000) };
+      const lapsed = () => this.finish(entry, job, failure(!job.leased && job.confirming !== false && !REPEATABLE_ACTIONS.has(operation.action)
+        ? NEVER_CONFIRMED
+        : "Computer action timed out. Its outcome is unknown; inspect before retrying."));
+      const job: Job = { id, operation, ...(by ? { by: by.slice(0, 60) } : {}), active, sent: false, leased: false, resolve, reject, timer: setTimeout(lapsed, 45_000) };
       entry.jobs.set(id, job); entry.wake?.();
     });
   }

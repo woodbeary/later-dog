@@ -46,6 +46,7 @@ import { gateServer, mcpStdioServer, resultBudget } from "../mcp-gate-config.ts"
 import { remoteMcpSpec } from "../mcp-http.ts";
 import { SteerReads } from "./steer-reads.ts";
 import { notThere, unreadCli, type CliVersion } from "../laterdog/cli-version.ts";
+import { markedDigest } from "../laterdog/approval-digest.ts";
 
 const DRIVER_KIND = "piAgent";
 const PI_ARGS = ["--mode", "rpc", "--no-session"];
@@ -837,6 +838,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
                 requestType: isQuestion ? "question" : "permission",
                 tool: String(evt.title ?? "pi"),
                 summary,
+                ...(isQuestion ? {} : { callDigest: markedDigest(evt.message) }),
                 ...(choices ? { choices } : {}),
                 ...(question ? { questions: [question] } : {}),
               });
