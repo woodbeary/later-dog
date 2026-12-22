@@ -154,7 +154,7 @@ interface Directory {
   sharedTools(): Promise<SharedLayer>;
 }
 
-type Mover = Pick<PersonalBox, "moveReadiness" | "prepareArrival" | "departFor" | "arriveFrom" | "recheckSource" | "holdsArrival" | "dropCopy">;
+type Mover = Pick<PersonalBox, "moveReadiness" | "prepareArrival" | "departFor" | "arriveFrom" | "recheckSource" | "holdsArrival" | "dropCopy" | "removeIfEmpty">;
 
 export interface MoveAsk { stop: boolean; reason: PromotedReason; perBox: number; checkOnly?: boolean }
 
@@ -1300,6 +1300,16 @@ export class PersonalBox extends DurableObject<Env> {
     }));
   }
 
+  async removeIfEmpty(): Promise<boolean> {
+    if (this.streams > 0 || this.keeping) return false;
+    if (this.ctx.container?.running) {
+      const listed = await this.presentDogs();
+      if (!listed || listed.length) return false;
+    }
+    await this.stop();
+    return true;
+  }
+
   private async removeHomeIfSaved(dog: string): Promise<boolean> {
     this.homes.delete(dog);
     const out = await this.root(restScript(dog, this.dog(dog).uid, this.ctx.storage.kv.get<DogSaves>(DOG_SAVES)?.[dog] ?? 0), REMOVE_LIMIT_MS);
@@ -1367,7 +1377,13 @@ export class PersonalBox extends DurableObject<Env> {
       const { leftover: _cleared, ...kept } = record;
       this.writePlacement(kept);
     }
+    if (dropped.ok && this.extraBoxUnused(spot)) await this.boxAt(person, dog, spot).removeIfEmpty().catch(() => false);
     return dropped;
+  }
+
+  private extraBoxUnused(spot: BoxSpot): boolean {
+    if (spot === "own" || spot === 0) return false;
+    return !Object.values(this.placements().dogs).includes(spot) && !Object.values(this.dogPlacements()).some((record) => record.migrating?.shard === spot);
   }
 
   private movePorts(person: string, dog: string, leaseId: string, source: BoxSpot, to: DogPlacementTier, ask: MoveAsk): MovePorts {

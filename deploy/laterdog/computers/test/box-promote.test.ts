@@ -602,6 +602,24 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
     expect(await w.admits()).toEqual([w.names.shard(1)]);
   });
 
+  it("removes the extra shared computer it started for a move that then failed", async () => {
+    const w = world();
+    await w.seed();
+    expect((await w.promote()).body.ok).toBe(true);
+    const shared = w.machine(w.names.shared);
+    shared.used = 0.9 * shared.total;
+    w.stepOn(w.names.shard(1), (label) => {
+      if (label !== "du") return;
+      w.bucket.objects.set(profileKey(PERSON, DOG), { bytes: new Uint8Array([1]), customMetadata: { sha256: "c".repeat(64) }, uploaded: new Date() });
+    });
+    const back = await w.demote();
+    expect(back.body).toMatchObject({ ok: false, error: { code: "copy_changed" } });
+    expect(w.machine(w.names.shard(1)).seen).toContain("unpack");
+    expect(w.machine(w.names.shard(1)).running).toBe(false);
+    expect(w.record()?.leftover).toBeUndefined();
+    expect(await w.admits()).toEqual([w.names.own()]);
+  });
+
   it("clears what a move left behind when asked for the same move again", async () => {
     const w = world();
     await w.seed();
