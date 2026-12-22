@@ -1,4 +1,4 @@
-import { ENTER_DOG, FIRST_DOG_UID, PLACE_LOCKS, PLACES, boxHome } from "./box-machine";
+import { COMMAND_SHELL_LEVEL, ENTER_DOG, FIRST_DOG_UID, PLACE_LOCKS, PLACES, boxHome } from "./box-machine";
 import { keepUnsentCommand, mayKeepUnsent } from "./unsent-work";
 
 const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -47,7 +47,7 @@ function inPlaceWithWorkFolders(place: string, uid: number, notMounted: number):
 function asDog(dog: string, uid: number, command: string, profiles?: string): string {
   const home = profiles ? `${checkedPath(profiles, "profiles")}/${dog}/home` : boxHome(dog);
   const inner = command.replace(/'/g, "'\\''");
-  return `exec env HOME='${home}' USER=dog LOGNAME=dog SHELL=/bin/bash LANG=C.UTF-8 TZ=UTC NO_AT_BRIDGE=1 LATERDOG_BOX_DOG='${dog}' LATERDOG_CWD='${home}' '${ENTER_DOG}' '${dog}' '${uid}' bash -c '${inner}'`;
+  return `exec env HOME='${home}' USER=dog LOGNAME=dog SHELL=/bin/bash LANG=C.UTF-8 TZ=UTC NO_AT_BRIDGE=1 SHLVL=${COMMAND_SHELL_LEVEL} LATERDOG_BOX_DOG='${dog}' LATERDOG_CWD='${home}' '${ENTER_DOG}' '${dog}' '${uid}' bash -c '${inner}'`;
 }
 
 export const PYTHON_PLACE_CLEAN_LIB = `import fcntl, hashlib, json, os, re, stat, subprocess, sys

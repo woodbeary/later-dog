@@ -49,7 +49,7 @@ export const JSON_MAX_BYTES = 1024 * 1024;
 export const ENV_MAX_ENTRIES = 32;
 export const ENV_VALUE_MAX_BYTES = 16 * 1024;
 export const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
-export const RESERVED_ENV_NAMES: readonly string[] = ["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ENV", "SHELLOPTS", "PS4", "IFS", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES"];
+export const RESERVED_ENV_NAMES: readonly string[] = ["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ENV", "SHELLOPTS", "PS4", "IFS", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "SHLVL", "SSH_CLIENT", "SSH2_CLIENT"];
 export const RESERVED_ENV_PREFIXES: readonly string[] = ["LD_", "BASH", "LIBMOUNT_", "LIBBLKID_"];
 const RESERVED_ENV_SAID = `env may not set ${RESERVED_ENV_NAMES.join(", ")}, or a name that starts with ${RESERVED_ENV_PREFIXES.join(", ")}.`;
 

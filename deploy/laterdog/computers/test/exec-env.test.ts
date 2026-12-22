@@ -53,7 +53,7 @@ describe("parseEnv", () => {
   });
 
   it("refuses every reserved name", () => {
-    expect(RESERVED_ENV_NAMES).toEqual(["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ENV", "SHELLOPTS", "PS4", "IFS", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES"]);
+    expect(RESERVED_ENV_NAMES).toEqual(["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ENV", "SHELLOPTS", "PS4", "IFS", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "SHLVL", "SSH_CLIENT", "SSH2_CLIENT"]);
     expect(RESERVED_ENV_PREFIXES).toEqual(["LD_", "BASH", "LIBMOUNT_", "LIBBLKID_"]);
     for (const name of [...RESERVED_ENV_NAMES, "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "BASH_ENV", "BASHOPTS", "LIBMOUNT_FSTAB", "LIBBLKID_FILE"]) {
       expect(parseEnv({ [name]: "/tmp" }), name).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_env" } });
@@ -63,8 +63,8 @@ describe("parseEnv", () => {
   it("starts the script that enters a dog's place so that the caller's env cannot change what it runs", () => {
     const enter = readContainerFile("../container/enter-dog");
     expect(enter.startsWith("#!/bin/bash -p\n")).toBe(true);
-    expect(enter).toContain("/bin/bash -p -c ");
-    expect(enter.match(/\/bin\/bash -c /g)).toBeNull();
+    expect(enter).toContain("/bin/bash --norc -p -c ");
+    expect(enter.match(/\/bin\/bash (-c|-p -c) /g)).toBeNull();
   });
 
   it("refuses more than 32 entries", () => {
