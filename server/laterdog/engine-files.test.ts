@@ -60,8 +60,8 @@ it("keeps a newer home edit and refuses a conflicting deletion", () => {
   const baseline = engineInventory([{ id: "workspace", path, writable: true }]);
   const receiver = new EngineFileReceiver([{ id: "workspace", path, writable: true }], baseline);
   writeFileSync(join(path, "result.txt"), "new home edit");
-  expect(() => receiver.begin(file("remote edit"))).toThrow("newer home copy");
-  expect(() => receiver.remove(file("before"))).toThrow("newer home copy");
+  expect(() => receiver.begin(file("remote edit"))).toThrow("newer home copy: workspace/result.txt");
+  expect(() => receiver.remove(file("before"))).toThrow("newer home copy: workspace/result.txt");
   expect(readFileSync(join(path, "result.txt"), "utf8")).toBe("new home edit");
 });
 

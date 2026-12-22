@@ -307,7 +307,7 @@ export function* inventoryWork(roots: readonly EngineFileRoot[], changing?: Chan
     }
     if (!stat.isFile()) throw new Error("Engine sync needs regular files");
     if (!selectedTranscript(root, path) && !streamedTree(root)) total += stat.size;
-    if (!fileSizeAllowed(root, path, stat.size) || total > ENGINE_TRANSFER_LIMIT) throw new Error("Engine workspace is too large to transfer safely");
+    if (!fileSizeAllowed(root, path, stat.size) || total > ENGINE_TRANSFER_LIMIT) throw new Error(`Engine workspace is too large to transfer safely: ${root.id}/${path}`);
     const snapshot = yield* fileSnapshotWork(root, path);
     if (snapshot === "gone") return;
     if (snapshot === "changing") {
@@ -396,8 +396,8 @@ export class EngineFileReceiver {
     if (prefix && (!transcript || !before || !Number.isSafeInteger(prefix.size) || prefix.size <= 0 || prefix.size >= file.size || prefix.size !== before.size || prefix.hash !== before.hash)) throw new Error("Invalid engine transcript prefix");
     if (lstatSync(path, { throwIfNoEntry: false }) && !prefix) {
       const actual = yield* residentIdentity(root, file);
-      if (workspace ? !sameEngineFile(actual, before) && !sameEngineFile(actual, file) : actual?.hash !== before?.hash && actual?.hash !== file.hash) throw new Error("Engine file conflicts with a newer home copy");
-    } else if (before && !lstatSync(path, { throwIfNoEntry: false })) throw new Error("Engine file was removed on the home");
+      if (workspace ? !sameEngineFile(actual, before) && !sameEngineFile(actual, file) : actual?.hash !== before?.hash && actual?.hash !== file.hash) throw new Error(`Engine file conflicts with a newer home copy: ${file.root}/${file.path}`);
+    } else if (before && !lstatSync(path, { throwIfNoEntry: false })) throw new Error(`Engine file was removed on the home: ${file.root}/${file.path}`);
     const homeCopy = homeCopyBytes(path);
     if (file.directory === undefined && file.link === undefined) this.#homeRoomFor(root, file.size - homeCopy, path);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -410,7 +410,7 @@ export class EngineFileReceiver {
     if (prefix) {
       try {
         for (const bytes of engineFileChunks(root, file.path, ENGINE_WINDOW_BYTES, 0, prefix.size)) { this.chunk(bytes); yield; }
-        if (this.#open.hash.copy().digest("hex") !== prefix.hash) throw new Error("Engine transcript conflicts with a newer copy");
+        if (this.#open.hash.copy().digest("hex") !== prefix.hash) throw new Error(`Engine transcript conflicts with a newer copy: ${file.root}/${file.path}`);
       } catch (error) {
         this.close();
         throw error;
@@ -479,7 +479,7 @@ export class EngineFileReceiver {
     if (!lstatSync(path, { throwIfNoEntry: false })) { this.baseline.delete(engineFileKey(file)); return; }
     const before = this.baseline.get(engineFileKey(file));
     const actual = before && (yield* residentIdentity(root, before));
-    if (!before || (streamedTree(root) ? !sameEngineFile(actual, before) : actual?.hash !== before.hash)) throw new Error("Engine deletion conflicts with a newer home copy");
+    if (!before || (streamedTree(root) ? !sameEngineFile(actual, before) : actual?.hash !== before.hash)) throw new Error(`Engine deletion conflicts with a newer home copy: ${file.root}/${file.path}`);
     if (before.directory) rmdirSync(path);
     else unlinkSync(path);
     this.baseline.delete(engineFileKey(file));
