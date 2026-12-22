@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AppConfig } from "../config.ts";
 import { cloudComputerRpc } from "../cloud-computer-tools.ts";
-import { INPUT_MAY_HAVE_HAPPENED, UNANSWERED_INPUT_TEXT } from "./screen-input.ts";
+import { INPUT_MAY_HAVE_HAPPENED, screenInputs, UNANSWERED_INPUT_TEXT } from "./screen-input.ts";
 import type { ExecResult } from "./page-tools.ts";
 import { openUnansweredCommands, SCREEN_HOLD_MS } from "./unanswered-commands.ts";
 
@@ -99,16 +99,45 @@ describe("screen input whose answer never came", () => {
     expect((await call("click", { x: 10, y: 20 })).text).toBe(UNANSWERED_INPUT_TEXT);
   });
 
-  it("forgets a hold after a quarter of an hour, and never applies it to another computer", async () => {
+  it("forgets a hold after a quarter of an hour", async () => {
     const { call, answers, sent, clock } = desk();
-    answers.push(LOST, LOST);
+    answers.push(LOST);
     await call("click", { x: 10, y: 20 });
-    clock.computer = "bx_98765432";
-    expect((await call("click", { x: 10, y: 20 })).text).toContain(INPUT_MAY_HAVE_HAPPENED);
-    clock.computer = "bx_23456789";
     clock.at += SCREEN_HOLD_MS + 1;
     expect((await call("click", { x: 10, y: 20 })).isError).toBe(false);
-    expect(sent).toHaveLength(3);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("still holds on the box screen after the turn picks up a cloud computer", async () => {
+    const { call, answers, sent, clock } = desk();
+    answers.push(LOST);
+    await call("click", { x: 10, y: 20 });
+    clock.computer = "bx_98765432";
+    expect((await call("click", { x: 10, y: 20 })).text).toBe(UNANSWERED_INPUT_TEXT);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps one computer's hold apart from another's, so a look at one does not lift the other's", async () => {
+    const commands = openUnansweredCommands(join(mkdtempSync(join(tmpdir(), "screen-input-two-")), "unanswered-commands.json")).for("dog-1");
+    const click = async (computer: string, answer: ExecResult) => {
+      const inputs = screenInputs(commands, computer, () => true);
+      const result = await inputs.step("click", { x: 10, y: 20 }, async (ticket) => {
+        await ticket?.send();
+        ticket?.saw(answer);
+        return { isError: !answer.ok };
+      });
+      await inputs.settle(true);
+      return result;
+    };
+    const look = async (computer: string) => {
+      const inputs = screenInputs(commands, computer, () => true);
+      await inputs.step("screenshot", {}, async () => ({ isError: false }));
+      await inputs.settle(true);
+    };
+    await click("bx_one", LOST);
+    expect(await click("bx_two", RAN)).toEqual({ isError: false });
+    await look("bx_two");
+    expect(await click("bx_one", RAN)).toMatchObject({ content: [{ text: UNANSWERED_INPUT_TEXT }] });
   });
 
   it("keeps a hold across a restart, and a look still lifts it", async () => {
@@ -132,6 +161,15 @@ describe("screen input whose answer never came", () => {
     expect((await call("run_actions", run)).text).toContain(UNANSWERED_INPUT_TEXT);
     expect(sent.filter((command) => command.includes("xdotool click"))).toHaveLength(1);
     expect((await call("click", { x: 10, y: 20 })).isError).toBe(false);
+  });
+
+  it("lifts the hold when a run ends by showing the dog the screen", async () => {
+    const { call, answers, sent } = desk();
+    answers.push(LOST, PICTURE);
+    const run = { steps: [{ action: "click", x: 10, y: 20 }], reading: "screenshot" };
+    expect((await call("run_actions", run)).text).toContain(INPUT_MAY_HAVE_HAPPENED);
+    expect((await call("click", { x: 10, y: 20 })).isError).toBe(false);
+    expect(sent).toHaveLength(3);
   });
 
   it("holds an action back when the turn stopped before the dog saw its answer", async () => {

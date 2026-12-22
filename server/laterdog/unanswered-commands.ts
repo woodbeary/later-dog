@@ -8,6 +8,7 @@ export const UNANSWERED_COMMAND_TEXT = "Not run this time. A command with exactl
 const KEPT_MS = 24 * 60 * 60_000;
 export const SCREEN_HOLD_MS = 15 * 60_000;
 const KEPT = 200;
+const KEPT_SCREENS = 100;
 const WRITE_WAIT_MS = 2_000;
 const NOT_RUNNING = /^The computer is not running/;
 const NEVER_CONNECTED = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]);
@@ -46,12 +47,12 @@ export interface CommandTicket {
 
 export interface OpenOptions {
   refusal?: string;
-  untilSeen?: boolean;
+  untilSeen?: string;
 }
 
 export interface DogCommands {
   open(command: string, wanted?: () => boolean, options?: OpenOptions): { refusal: string } | { ticket: CommandTicket };
-  seen(): void;
+  seen(screen: string): void;
 }
 
 export interface UnansweredCommands {
@@ -84,8 +85,11 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
   const prune = () => {
     const at = now();
     for (const [hash, entry] of held) if (!entry.copies.size && entry.at < at - (entry.screen ? SCREEN_HOLD_MS : KEPT_MS)) held.delete(hash);
-    const spare = [...held].filter(([, entry]) => !entry.copies.size).sort((left, right) => left[1].at - right[1].at);
-    for (const [hash] of spare.slice(0, Math.max(0, held.size - KEPT))) held.delete(hash);
+    for (const screens of [false, true]) {
+      const kind = [...held].filter(([, entry]) => Boolean(entry.screen) === screens);
+      const spare = kind.filter(([, entry]) => !entry.copies.size).sort((left, right) => left[1].at - right[1].at);
+      for (const [hash] of spare.slice(0, Math.max(0, kind.length - (screens ? KEPT_SCREENS : KEPT)))) held.delete(hash);
+    }
   };
 
   const save = async () => {
@@ -107,7 +111,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
 
   return {
     for: (botId) => ({
-      open(command, wanted = () => true, { refusal = UNANSWERED_COMMAND_TEXT, untilSeen = false } = {}) {
+      open(command, wanted = () => true, { refusal = UNANSWERED_COMMAND_TEXT, untilSeen } = {}) {
         const hash = createHash("sha256").update(`${botId}\0${command.trim()}`).digest("hex");
         prune();
         const earlier = held.get(hash);
@@ -133,7 +137,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
               copy.answer = "none";
               if (!sent) {
                 sent = true;
-                const entry: Held = held.get(hash) ?? { at: now(), lost: false, copies: new Set<Copy>(), ...(untilSeen ? { screen: botId } : {}) };
+                const entry: Held = held.get(hash) ?? { at: now(), lost: false, copies: new Set<Copy>(), ...(untilSeen ? { screen: `${botId}\0${untilSeen}` } : {}) };
                 entry.at = now();
                 entry.copies.add(copy);
                 held.set(hash, entry);
@@ -160,10 +164,11 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
           },
         };
       },
-      seen() {
+      seen(screen) {
+        const seenScreen = `${botId}\0${screen}`;
         let released = false;
         for (const [hash, entry] of held) {
-          if (entry.screen !== botId) continue;
+          if (entry.screen !== seenScreen) continue;
           const gone = [...entry.copies].filter(abandoned);
           if (!entry.lost && !gone.length) continue;
           entry.lost = false;

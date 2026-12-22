@@ -16,7 +16,7 @@ import { refusedBeforeSending, type CommandTicket, type DogCommands } from "./la
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
 import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
-import { screenInputKey, screenInputs, sentInput, type ScreenStep } from "./laterdog/screen-input.ts";
+import { BOX_SCREEN, screenInputKey, screenInputs, sentInput, type ScreenStep } from "./laterdog/screen-input.ts";
 import { withEgressExports, type EgressCommand } from "./laterdog/egress-command.ts";
 
 export type { RemoteExec };
@@ -324,12 +324,12 @@ export async function cloudComputerRpc(
   const opened = params.name === "exec" ? deps.commands?.open(String((args as { command: unknown }).command), stillWanted) : undefined;
   if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
   const ticket = opened?.ticket;
-  const inputs = screenInputs(deps.commands, boxId, stillWanted);
+  const inputs = screenInputs(deps.commands, onScreen ? BOX_SCREEN : boxId, stillWanted);
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
   let delivered = false;
-  let answered: CloudComputerResult | null = null;
+  let answered = false;
   try {
     let result: CloudComputerResult;
     try {
@@ -338,7 +338,7 @@ export async function cloudComputerRpc(
       result = await inputs.step(params.name as string, ran, (inputTicket) => runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
         deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, inputTicket ?? ticket, inputs.step));
       deps.assertActive();
-      answered = result;
+      answered = true;
     } catch (error) {
       await ticket?.close(false);
       throw error;
@@ -349,6 +349,6 @@ export async function cloudComputerRpc(
     return result;
   } finally {
     await ticket?.close(delivered);
-    await inputs.settle(params.name as string, answered);
+    await inputs.settle(answered);
   }
 }

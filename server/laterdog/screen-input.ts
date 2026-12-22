@@ -5,31 +5,34 @@ export const UNANSWERED_INPUT_TEXT = "Not done this time. This same action was j
 export const INPUT_MAY_HAVE_HAPPENED = "No answer came back, so this may have happened. Take a screenshot before doing it again.";
 
 const INPUT_TOOLS: ReadonlySet<string> = new Set(["click", "drag", "type_text", "key_press", "page_click", "page_press"]);
-const LOOKS: ReadonlySet<string> = new Set(["screenshot", "zoom", "page_read", "page_text"]);
+const LOOKS: ReadonlySet<string> = new Set(["screenshot", "zoom", "page_read", "page_text", "page_open", "page_back"]);
 
-export function screenInputKey(computer: string, name: string, args: Record<string, unknown>): string | null {
+export const BOX_SCREEN = "box-screen";
+
+export function screenInputKey(screen: string, name: string, args: Record<string, unknown>): string | null {
   if (!INPUT_TOOLS.has(name)) return null;
-  return `\0screen\0${computer}\0${name}\0${JSON.stringify(Object.keys(args).sort().map((key) => [key, args[key]]))}`;
+  return `\0screen\0${screen}\0${name}\0${JSON.stringify(Object.keys(args).sort().map((key) => [key, args[key]]))}`;
 }
 
-export type ScreenStep = <R>(name: string, args: Record<string, unknown>, act: (ticket?: CommandTicket) => Promise<R>) => Promise<R | { isError: true; content: [{ type: "text"; text: string }] }>;
+export type ScreenStep = <R extends { isError?: boolean }>(name: string, args: Record<string, unknown>, act: (ticket?: CommandTicket) => Promise<R>) => Promise<R | { isError: true; content: [{ type: "text"; text: string }] }>;
 
-export function screenInputs(commands: DogCommands | undefined, computer: string, wanted: () => boolean) {
+export function screenInputs(commands: DogCommands | undefined, screen: string, wanted: () => boolean) {
   const sent: CommandTicket[] = [];
+  let looked = false;
   const step: ScreenStep = async (name, args, act) => {
-    const key = screenInputKey(computer, name, args);
-    const opened = key === null ? undefined : commands?.open(key, wanted, { refusal: UNANSWERED_INPUT_TEXT, untilSeen: true });
-    if (!opened) return act();
-    if ("refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
-    sent.push(opened.ticket);
-    return act(opened.ticket);
+    const key = screenInputKey(screen, name, args);
+    const opened = key === null ? undefined : commands?.open(key, wanted, { refusal: UNANSWERED_INPUT_TEXT, untilSeen: screen });
+    if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
+    if (opened) sent.push(opened.ticket);
+    const result = await act(opened?.ticket);
+    looked ||= LOOKS.has(name) && !result.isError;
+    return result;
   };
-  const settle = async (name: string, answered: { isError?: boolean } | null) => {
-    const looked = answered !== null && !answered.isError && LOOKS.has(name);
+  const settle = async (answered: boolean) => {
     if (!sent.length && !looked) return;
-    const delivered = answered !== null && wanted();
+    const delivered = answered && wanted();
     for (const ticket of sent.splice(0)) await ticket.close(delivered);
-    if (delivered && looked) commands?.seen();
+    if (delivered && looked) commands?.seen(screen);
   };
   return { step, settle };
 }
