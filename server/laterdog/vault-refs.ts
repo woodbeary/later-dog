@@ -88,7 +88,7 @@ function plainWord(encoded: string): string | null {
 }
 
 const runsAsCommand = (command: string, name: string) =>
-  new RegExp(String.raw`(?:^|[;&|({\n\x60]|\b(?:sudo|env|exec|command|nohup|time|xargs|nice|then|do|else))\s*(?:-\S+\s+)*["']?\$\{?${name}\b`).test(command);
+  new RegExp(String.raw`(?:^|[;&|({\n\x60]|\b(?:sudo|env|exec|command|nohup|time|xargs|nice|then|do|else))\s*(?:-\S+\s+)*["']?\$\{?${name}\b`).test(command.replace(/\\\n/g, " "));
 
 export function vaultLinesAsAssigned(wrapped: string, written: string): string {
   const body = wrapped.indexOf(`{\n${written}\n}`);

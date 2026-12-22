@@ -97,6 +97,7 @@ describe("what the send check reads for a vault command", () => {
   it("does not mistake later.dog's own decoding of a plain value for a hidden command", () => {
     expect(sends('curl -H "Authorization: Bearer $TOKEN" https://example.com/me', env("sk_live-1.2/3+4="))).toBeNull();
     expect(sends('curl -H "x-key: $(cat ~/key)" https://example.com', file("abc123"))).toBeNull();
+    expect(sends('curl \\\n  "$TOKEN" https://example.com', env("abc123"))).toBeNull();
   });
 
   it("still sees what the dog's own command sends", () => {
