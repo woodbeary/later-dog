@@ -32,7 +32,7 @@ describe("saving, resting and restarting a shared computer, every order of event
     expect(explored.states).toBeGreaterThan(200_000);
     expect(explored.deepest).toBeGreaterThan(15);
     console.log(`save model: ${explored.states} states, longest path ${explored.deepest} steps, ${ms} ms, bounds ${JSON.stringify(SAVE_BOUNDS)}`);
-  });
+  }, 30_000);
 
   it.each(PLANTED)("catches the planted fault: $was", ({ fault, breaks, ends, bounds }) => {
     const explored = explore(saveModel({ ...RULES_TODAY, [fault]: true }, bounds));

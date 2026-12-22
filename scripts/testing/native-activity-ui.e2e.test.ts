@@ -92,6 +92,7 @@ describe("native activity in the isolated real renderer", () => {
     const { info } = launched;
     const api = fixtureApi(info.url);
     const evaluate = async (js: string) => (await ui("eval", info.ui, "--js", js)).result;
+    const click = (selector: string) => expect.poll(() => evaluate(`(() => { const found = document.querySelector(${JSON.stringify(selector)}); if (!found) return false; found.click(); return true; })()`), { timeout: 20_000 }).toBe(true);
     const bot = (await api("GET", "/api/bots")).bots.find((row: { id: string }) => row.id === info.botId);
     const threadId = bot.threadId as string;
     const runs = () => api("GET", `/api/threads/${threadId}/runs`) as Promise<NativeRunList>;
@@ -115,7 +116,7 @@ describe("native activity in the isolated real renderer", () => {
     expect(await evaluate(`document.querySelector('[role="log"]')?.textContent`)).not.toContain("CHILD_ONLY_");
     mkdirSync(evidenceDir, { recursive: true });
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "native-activity-active.png"));
-    await evaluate(`document.querySelector('[data-work-line] button').click(); true`);
+    await click("[data-work-line] button");
     await expect.poll(() => evaluate(`document.querySelector('[data-work-panel]')?.getAttribute('data-page') ?? null`), { timeout: 10_000 }).toBe("work");
     await expect.poll(panelText, { timeout: 10_000 }).toContain("What Pepper is doing");
     await expect.poll(() => evaluate(`document.querySelectorAll('[data-work-panel] [data-step-id]').length`), { timeout: 10_000 }).toBeGreaterThan(0);
@@ -145,7 +146,7 @@ describe("native activity in the isolated real renderer", () => {
     await evaluate("setTimeout(() => location.reload(), 10); true");
     await expect.poll(() => evaluate(`document.querySelector('[data-fold-line]')?.textContent ?? null`), { timeout: 30_000 }).toBeTruthy();
     await expect.poll(() => evaluate(`document.querySelector('[role="log"]')?.textContent`), { timeout: 30_000 }).toContain("Parent: Native activity fixture complete.");
-    await evaluate(`document.querySelector('[data-fold-line]').click(); true`);
+    await click("[data-fold-line]");
     await expect.poll(panelText, { timeout: 10_000 }).toContain("What Pepper did");
     await expect.poll(() => evaluate(`document.querySelectorAll('[data-work-panel] [data-step-id]').length`), { timeout: 10_000 }).toBeGreaterThan(0);
     expect(await panelText()).not.toContain("CHILD_ONLY_");
