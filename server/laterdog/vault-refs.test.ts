@@ -165,6 +165,7 @@ describe("what a person is shown for a command that uses the vault", () => {
         "# later.dog gives three from the vault to the command as its input",
         "# later.dog keeps what the command prints in the vault as four",
       ],
+      fed: true,
     });
     for (const value of Object.values(values)) expect(JSON.stringify(prepared.shown)).not.toContain(Buffer.from(value).toString("base64"));
     expect(prepared.operation).not.toHaveProperty("shown");
